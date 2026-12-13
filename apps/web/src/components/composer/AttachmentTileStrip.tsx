@@ -1,21 +1,36 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import {
+  escapeUntrustedAttachmentTagContent,
+  formatLineNumberedExtract,
+  type AttachmentPreviewBlock,
+  type AttachmentSendPreview
+} from "@luka-ai-hub/core/attachments";
+import {
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
   CheckCircle2,
+  Download,
   File,
   FileArchive,
   FileCode2,
   FileText,
   FolderPlus,
   Image as ImageIcon,
+  Loader2,
   RotateCcw,
   ShieldAlert,
   Undo2,
   X
 } from "lucide-react";
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { fetchAttachmentContentBlob } from "../../api.ts";
+import { findPreviewBlock } from "../../utils/attachmentReview.ts";
+import {
+  RECEIPT_TEXT_PREVIEW_BYTES,
+  receiptDeliveryLabel,
+  receiptPreviewKind
+} from "../../utils/attachmentSend.ts";
 import {
   formatTileBytes,
   tileAriaLabel,
@@ -25,12 +40,17 @@ import {
   type AttachmentStripState,
   type AttachmentTileView
 } from "../../utils/attachmentTileStrip.ts";
+import { formatTokensShort } from "../../utils/cacheState.ts";
 import { holdNativeKeyboard } from "../../utils/nativeComposer.ts";
 import { SheetGrabber } from "../SheetGrabber.tsx";
 
 export interface AttachmentTileStripProps {
   state: AttachmentStripState;
   placement?: "card" | "dock";
+  preview?: AttachmentSendPreview | null;
+  previewLoading?: boolean;
+  scope?: { workspaceId: string; threadId?: string | null } | null;
+  engineLabel?: string;
   onRemove: (clientItemId: string) => void;
   onUndo: () => void;
   onDismissUndo: () => void;
@@ -117,6 +137,10 @@ function statusToneClass(state: AttachmentTileView["item"]["state"]): string {
 export function AttachmentTileStrip({
   state,
   placement = "card",
+  preview = null,
+  previewLoading = false,
+  scope = null,
+  engineLabel = "Agent",
   onRemove,
   onUndo,
   onDismissUndo,
@@ -134,6 +158,7 @@ export function AttachmentTileStrip({
   const suppressNextClickIdRef = useRef<string | null>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dropIndex, setDropIndex] = useState<number | null>(null);
+  const [viewerTab, setViewerTab] = useState<"agent" | "original">("agent");
 
   useEffect(() => {
     return () => {
@@ -144,14 +169,27 @@ export function AttachmentTileStrip({
     };
   }, []);
 
-  if (tiles.length === 0 && !undo) {
-    return null;
-  }
-
   const viewerIndex = viewerItemId
     ? tiles.findIndex((t) => t.item.clientItemId === viewerItemId)
     : -1;
   const viewerTile = viewerIndex >= 0 ? (tiles[viewerIndex] ?? null) : null;
+  const viewerHasAgentView = Boolean(
+    viewerTile?.item.attachmentId &&
+      (viewerTile.item.state === "ready" || viewerTile.item.state === "redacted") &&
+      (preview !== null || previewLoading)
+  );
+  const viewerBlock: AttachmentPreviewBlock | null = viewerTile
+    ? findPreviewBlock(preview, viewerTile.item.attachmentId)
+    : null;
+
+  useEffect(() => {
+    if (!viewerItemId) return;
+    setViewerTab(viewerHasAgentView ? "agent" : "original");
+  }, [viewerItemId, viewerHasAgentView]);
+
+  if (tiles.length === 0 && !undo) {
+    return null;
+  }
 
   const keepFocus = (e: { preventDefault: () => void }) => {
     if (placement === "card") e.preventDefault();
@@ -373,7 +411,12 @@ export function AttachmentTileStrip({
             const fraction = tileProgressFraction(item);
             const showRing = item.state === "uploading" || item.state === "paused";
             const prepLabel = tilePreparationLabel(tile);
-            const statusText = tileStatusLabel(tile);
+            const tileBlock = findPreviewBlock(preview, item.attachmentId);
+            const baseStatus = tileStatusLabel(tile);
+            const statusText =
+              tileBlock && (item.state === "ready" || item.state === "redacted")
+                ? `${baseStatus} · ${receiptDeliveryLabel(tileBlock)}`
+                : baseStatus;
             const isDragging = draggingId === item.clientItemId;
             const isDropTarget = dropIndex === index && draggingId !== null && !isDragging;
             const showRetry =
@@ -652,36 +695,151 @@ export function AttachmentTileStrip({
                 </div>
 
                 <p className="text-meta text-fg-3">
-                  {viewerTile.item.mimeType} · {formatTileBytes(viewerTile.item.sizeBytes)} ·{" "}
-                  {tileStatusLabel(viewerTile)}
+                  {viewerTile.item.mimeType} · {formatTileBytes(viewerTile.item.sizeBytes)}
+                  {tileStatusLabel(viewerTile) !== formatTileBytes(viewerTile.item.sizeBytes)
+                    ? ` · ${tileStatusLabel(viewerTile)}`
+                    : ""}
                   {tilePreparationLabel(viewerTile) ? ` · ${tilePreparationLabel(viewerTile)}` : ""}
+                  {viewerBlock ? ` · ${receiptDeliveryLabel(viewerBlock)}` : ""}
                 </p>
 
-                <div className="mt-3 flex max-h-[45dvh] min-h-[160px] items-center justify-center overflow-hidden rounded-xl border border-hairline bg-surface-raised p-3">
-                  {viewerTile.previewUrl ? (
-                    <img
-                      src={viewerTile.previewUrl}
-                      alt={viewerTile.item.filename}
-                      decoding="async"
-                      className="max-h-[40dvh] w-auto rounded-lg object-contain"
-                    />
-                  ) : (
-                    <div className="flex flex-col items-center gap-2 text-center text-fg-2">
-                      <TileKindIcon
-                        mimeType={viewerTile.item.mimeType}
-                        filename={viewerTile.item.filename}
+                {viewerHasAgentView && (
+                  <div
+                    role="tablist"
+                    aria-label="Attachment inspection views"
+                    className="att-viewer-tabs mt-3"
+                  >
+                    <button
+                      type="button"
+                      role="tab"
+                      data-viewer-tab="agent"
+                      aria-selected={viewerTab === "agent"}
+                      onClick={() => setViewerTab("agent")}
+                      className="att-viewer-tab hit-44"
+                    >
+                      What {engineLabel} sees
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      data-viewer-tab="original"
+                      aria-selected={viewerTab === "original"}
+                      onClick={() => setViewerTab("original")}
+                      className="att-viewer-tab hit-44"
+                    >
+                      Original
+                    </button>
+                  </div>
+                )}
+
+                {viewerHasAgentView && viewerTab === "agent" ? (
+                  <div data-agent-sees-panel className="att-agent-sees mt-3">
+                    {previewLoading && !viewerBlock ? (
+                      <div className="flex min-h-[160px] items-center justify-center gap-2 text-ui text-fg-3">
+                        <Loader2 aria-hidden className="h-4 w-4 motion-safe:animate-spin" />
+                        Checking what {engineLabel} receives…
+                      </div>
+                    ) : viewerBlock ? (
+                      <>
+                        <div className="att-agent-sees-meta">
+                          <span className="font-medium text-fg">
+                            {receiptDeliveryLabel(viewerBlock)}
+                          </span>
+                          <span>
+                            {viewerBlock.estimatedTokens > 0
+                              ? `~${formatTokensShort(viewerBlock.estimatedTokens)} tokens (est.)`
+                              : "Name, type and size only"}
+                          </span>
+                        </div>
+
+                        {preview && !preview.supported ? (
+                          <div data-agent-sees-unsupported className="att-agent-sees-note text-attention">
+                            <AlertTriangle aria-hidden className="h-4 w-4 shrink-0" />
+                            <span>{preview.unsupportedReason}</span>
+                          </div>
+                        ) : viewerBlock.deliveryMode === "inline_text" ? (
+                          <>
+                            {viewerBlock.truncated && (
+                              <div data-agent-sees-truncated className="att-agent-sees-note text-attention">
+                                <AlertTriangle aria-hidden className="h-4 w-4 shrink-0" />
+                                <span>
+                                  First part sent: {formatTileBytes(viewerBlock.includedBytes ?? 0)} of{" "}
+                                  {formatTileBytes(viewerBlock.sizeBytes)} go inline. The rest is left out.
+                                </span>
+                              </div>
+                            )}
+                            <pre
+                              data-agent-sees-payload
+                              tabIndex={0}
+                              aria-label={`What ${engineLabel} receives for ${viewerTile.item.filename}`}
+                              className="sent-att-text att-agent-sees-pre"
+                            >
+                              {formatLineNumberedExtract(
+                                escapeUntrustedAttachmentTagContent(viewerBlock.text ?? "")
+                              )}
+                            </pre>
+                          </>
+                        ) : (
+                          <div data-agent-sees-metadata-only className="att-agent-sees-metadata">
+                            <p className="text-ui font-medium text-fg">Name only</p>
+                            <p className="mt-1 text-meta text-fg-2">
+                              {viewerBlock.metadataOnlyReason ||
+                                "The contents of this file were not included. Only its name, type and size are known."}
+                            </p>
+                            <p className="mt-2 text-caption text-fg-3">
+                              {viewerBlock.filename} · {viewerBlock.mimeType} ·{" "}
+                              {formatTileBytes(viewerBlock.sizeBytes)}
+                            </p>
+                          </div>
+                        )}
+                      </>
+                    ) : (
+                      <div className="flex min-h-[120px] items-center justify-center px-4 text-center text-meta text-fg-3">
+                        Preview is unavailable right now.
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div
+                    data-original-panel
+                    className="mt-3 flex max-h-[45dvh] min-h-[160px] items-center justify-center overflow-hidden rounded-xl border border-hairline bg-surface-raised p-3"
+                  >
+                    {viewerTile.previewUrl ? (
+                      <img
+                        src={viewerTile.previewUrl}
+                        alt={viewerTile.item.filename}
+                        decoding="async"
+                        className="max-h-[40dvh] w-auto rounded-lg object-contain"
                       />
-                      <span className="text-ui font-medium text-fg">
-                        {viewerTile.item.filename}
-                      </span>
-                      <span className="text-meta text-fg-3">
-                        {viewerTile.item.statusNote ||
-                          viewerTile.errorMessage ||
-                          "Full local preview is available once prepared."}
-                      </span>
-                    </div>
-                  )}
-                </div>
+                    ) : viewerTile.item.attachmentId &&
+                      scope &&
+                      (viewerTile.item.state === "ready" || viewerTile.item.state === "redacted") ? (
+                      <DraftOriginalPreview
+                        key={viewerTile.item.attachmentId}
+                        attachmentId={viewerTile.item.attachmentId}
+                        filename={viewerTile.item.filename}
+                        mimeType={viewerTile.item.mimeType}
+                        sizeBytes={viewerTile.item.sizeBytes}
+                        scope={scope}
+                      />
+                    ) : (
+                      <div className="flex flex-col items-center gap-2 text-center text-fg-2">
+                        <TileKindIcon
+                          mimeType={viewerTile.item.mimeType}
+                          filename={viewerTile.item.filename}
+                        />
+                        <span className="text-ui font-medium text-fg">
+                          {viewerTile.item.filename}
+                        </span>
+                        <span className="text-meta text-fg-3">
+                          {viewerTile.item.statusNote ||
+                            viewerTile.errorMessage ||
+                            "Full local preview is available once prepared."}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 <dl className="mt-3 grid grid-cols-1 gap-2 rounded-lg bg-surface-raised p-3 text-meta sm:grid-cols-2">
                   <div>
@@ -789,5 +947,106 @@ export function AttachmentTileStrip({
         </Dialog.Portal>
       </Dialog.Root>
     </div>
+  );
+}
+
+type OriginalContent =
+  | { phase: "loading" }
+  | { phase: "error"; message: string }
+  | { phase: "idle" }
+  | { phase: "ready"; url: string; text: string | null; cut: boolean };
+
+function DraftOriginalPreview({
+  attachmentId,
+  filename,
+  mimeType,
+  sizeBytes,
+  scope
+}: {
+  attachmentId: string;
+  filename: string;
+  mimeType: string;
+  sizeBytes: number;
+  scope: { workspaceId: string; threadId?: string | null };
+}) {
+  const lower = mimeType.toLowerCase();
+  const kind = lower.startsWith("image/") && lower !== "image/svg+xml"
+    ? "image"
+    : lower.startsWith("text/") || /^application\/(json|xml|yaml|toml)$/.test(lower)
+      ? "text"
+      : "binary";
+  const preview = receiptPreviewKind({ kind, sizeBytes });
+  const [wanted, setWanted] = useState(preview !== "none");
+  const [content, setContent] = useState<OriginalContent>({ phase: wanted ? "loading" : "idle" });
+  const [imageFailed, setImageFailed] = useState(false);
+
+  useEffect(() => {
+    if (!wanted) return;
+    const ac = new AbortController();
+    let url: string | null = null;
+    setContent({ phase: "loading" });
+    void (async () => {
+      const blob = await fetchAttachmentContentBlob(attachmentId, scope, ac.signal);
+      const text = preview === "text" ? await blob.slice(0, RECEIPT_TEXT_PREVIEW_BYTES).text() : null;
+      if (ac.signal.aborted) return;
+      url = URL.createObjectURL(blob);
+      setContent({ phase: "ready", url, text, cut: blob.size > RECEIPT_TEXT_PREVIEW_BYTES });
+    })().catch((err: unknown) => {
+      if (!ac.signal.aborted) {
+        setContent({ phase: "error", message: err instanceof Error ? err.message : "Could not open this file" });
+      }
+    });
+    return () => {
+      ac.abort();
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [wanted, attachmentId, scope.workspaceId, scope.threadId, preview]);
+
+  if (content.phase === "loading") {
+    return (
+      <span role="status" className="inline-flex items-center gap-2 text-ui text-fg-3">
+        <Loader2 aria-hidden className="h-4 w-4 motion-safe:animate-spin" />
+        Opening original…
+      </span>
+    );
+  }
+  if (content.phase === "error") {
+    return <p role="alert" className="px-4 text-center text-ui text-fg-2">{content.message}</p>;
+  }
+  if (content.phase === "idle") {
+    return (
+      <div className="flex flex-col items-center gap-2 text-center">
+        <p className="px-4 text-ui text-fg-2">No inline preview for this file.</p>
+        <button type="button" onClick={() => setWanted(true)} className="btn btn-primary btn-sm hit-44">
+          <Download aria-hidden className="h-3.5 w-3.5" />
+          Get original
+        </button>
+      </div>
+    );
+  }
+  if (content.text !== null) {
+    return (
+      <pre tabIndex={0} aria-label={`Original contents of ${filename}`} className="sent-att-text">
+        {content.text}
+        {content.cut ? "\n… The preview ends here. Download the file to see the rest." : ""}
+      </pre>
+    );
+  }
+  if (preview === "image" && !imageFailed) {
+    return (
+      <img
+        src={content.url}
+        alt={filename}
+        decoding="async"
+        onError={() => setImageFailed(true)}
+        className="max-h-[40dvh] w-auto rounded-lg object-contain"
+      />
+    );
+  }
+  return (
+    <a href={content.url} download={filename} className="btn btn-primary btn-sm hit-44">
+      <Download aria-hidden className="h-3.5 w-3.5" />
+      Download original
+    </a>
   );
 }

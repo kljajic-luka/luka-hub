@@ -462,15 +462,58 @@ extension ComposerUITests {
     XCTAssertEqual(sent.count, 1)
   }
 
+  func test11_heavySendQuestionShowsOverNativeBar() throws {
+    let policy = hub("GET", "/api/me")["policy"] as? [String: Any]
+    try XCTSkipIf(policy?["attachments"] as? Bool != true, "Set HUB_ATTACHMENTS_TEST_ONLY=on to run the file checks.")
+    let title = "Practice streaks on the home screen"
+    let thread = try XCTUnwrap(threads[title])
+    let heavyText = Array(repeating: "swift-heavy-line-for-native-bar\n", count: 1400).joined()
+
+    draft(thread, file: "heavy-native.txt", words: "Check this", text: heavyText)
+    launch()
+    openThread(title, clear: false)
+    wait("the heavy draft words to load") { self.fieldText == "Check this" }
+
+    let tile = pageElement("heavy-native.txt")
+    XCTAssertTrue(tile.waitForExistence(timeout: 10), "the heavy file tile is missing")
+    tile.tap()
+    XCTAssertTrue(pageElement("What Antigravity sees").waitForExistence(timeout: 10), "viewer did not open on What the agent sees")
+    XCTAssertTrue(pageText("swift-heavy-line-for-native-bar").waitForExistence(timeout: 10), "prepared payload missing in viewer")
+    shot("native-viewer-agent-sees")
+    let closeViewer = app.webViews.buttons["Close attachment preview"].firstMatch
+    XCTAssertTrue(closeViewer.waitForExistence(timeout: 5))
+    closeViewer.tap()
+    wait("Send to be ready") { self.send.exists && self.send.isHittable }
+
+    send.tap()
+    let dialogHeading = pageText("Check before sending")
+    XCTAssertTrue(dialogHeading.waitForExistence(timeout: 10), "heavy-send question did not appear")
+    wait("the native bar to hide under the heavy-send sheet") { !self.send.exists || !self.send.isHittable }
+    shot("native-heavy-send-dialog")
+
+    let cancelBtn = app.webViews.buttons["Cancel"].firstMatch
+    XCTAssertTrue(cancelBtn.waitForExistence(timeout: 5))
+    cancelBtn.tap()
+    wait("the heavy-send sheet to close") { !dialogHeading.exists }
+    wait("the native bar to return after Cancel") { self.send.exists && self.send.isHittable }
+
+    send.tap()
+    let confirmBtn = app.webViews.buttons["Send anyway"].firstMatch
+    XCTAssertTrue(confirmBtn.waitForExistence(timeout: 10), "Send anyway button missing")
+    confirmBtn.tap()
+    XCTAssertTrue(pageText("I got 1 file: heavy-native.txt").waitForExistence(timeout: 30), "confirmed heavy send did not reach agent")
+    shot("native-heavy-sent")
+  }
+
   private func pageElement(_ text: String) -> XCUIElement {
     app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
   }
 
-  /// Puts one small text file and these words into the thread's draft, as another device would.
-  private func draft(_ thread: String, file: String, words: String) {
+  /// Puts one text file and these words into the thread's draft, as another device would.
+  private func draft(_ thread: String, file: String, words: String, text: String = "hello") {
     let scope: [String: Any] = ["workspaceId": "qa-rhythm", "threadId": thread]
     let query = "workspaceId=qa-rhythm&threadId=\(thread)"
-    let bytes = Data("hello".utf8)
+    let bytes = Data(text.utf8)
     let start = scope.merging(["filename": file, "mimeType": "text/plain", "expectedBytes": bytes.count]) { $1 }
     let upload = hub("POST", "/api/attachments/uploads", start)["upload"] as? [String: Any]
     let id = upload?["id"] as? String ?? ""

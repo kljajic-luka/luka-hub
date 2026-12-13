@@ -91,7 +91,13 @@ import {
 } from "@luka-ai-hub/core";
 import { AttachmentStorageError } from "./attachments/storage.js";
 import { redactAttachmentBuffer, scanAttachmentFile } from "./attachments/safety.js";
-import { prepareSentAttachments, validateAttachmentSendInputs, type PreparedSentAttachments } from "./attachments/send.js";
+import {
+  assertHeavySendApproved,
+  buildAttachmentSendPreview,
+  prepareSentAttachments,
+  validateAttachmentSendInputs,
+  type PreparedSentAttachments
+} from "./attachments/send.js";
 import { Hono, type Context } from "hono";
 import { streamSSE } from "hono/streaming";
 import { checkRequestOrigin, evaluateAuth, type AuthIdentity } from "./auth.js";
@@ -2435,6 +2441,50 @@ export function createAppServer(deps: AppServerDeps) {
     }
   }
 
+  /** Resolves the target engine and route using the same rules across preview, queue, and send. */
+  async function resolveTurnAgentRoute(opts: {
+    workspace: WorkspaceRecord;
+    store: LayeredContextStore;
+    thread: ThreadRecord | null;
+    promptText: string;
+    agent?: string;
+    persona?: string;
+    skipMentions?: boolean;
+  }) {
+    const [availableAgents, personas] = await Promise.all([
+      orchestrator.getAvailableAgentIds(),
+      opts.store.listPersonas()
+    ]);
+    const personaTarget = resolvePersonaTarget({
+      prompt: opts.promptText,
+      agent: opts.agent || opts.thread?.activeAgent,
+      persona: opts.persona,
+      personas,
+      availableAgents,
+      health: buildAgentRouteHealth(opts.workspace.id),
+      threadPin: opts.thread?.personaEngine,
+      skipMentions: Boolean(opts.skipMentions)
+    });
+    if (personaTarget && personaTarget.engine !== "grok") {
+      return { engine: personaTarget.engine as string, personaTarget, route: null, explicitPersona: undefined as string | undefined, personas };
+    }
+    const { agentInput, explicitPersona } = resolveGrokAgentInput(
+      personaTarget ? personaTarget.speaker : opts.agent || opts.thread?.activeAgent,
+      personaTarget ? undefined : opts.persona
+    );
+    const requested = agentInput || "auto";
+    const route = resolveChatRoute({
+      prompt: opts.promptText,
+      requested,
+      explicitPersona,
+      availableAgents,
+      knownPersonaIds: personas.map((p) => p.id),
+      agentHealth: buildAgentRouteHealth(opts.workspace.id),
+      skipGrokMentionOverride: Boolean(personaTarget) || opts.skipMentions
+    });
+    return { engine: route.agentId, personaTarget, route, explicitPersona, personas };
+  }
+
   function releaseTurnFiles(runId: string, files: PreparedSentAttachments | undefined) {
     if (files) db.releaseActiveTurnAttachmentRefs(runId);
   }
@@ -2615,8 +2665,10 @@ export function createAppServer(deps: AppServerDeps) {
       attachments?: unknown;
       draftRevision?: unknown;
       preThreadKey?: unknown;
+      heavySendApproval?: unknown;
     }>(c);
     const attachmentInputs = readSendAttachments(body.attachments);
+    const heavySendApproval = readOptionalString(body.heavySendApproval, "heavySendApproval") ?? null;
     const promptText = readSendPrompt(body.prompt, attachmentInputs.length);
     const chatProvenance = isTurnProvenance(body.provenance) ? body.provenance : null;
 
@@ -2645,22 +2697,26 @@ export function createAppServer(deps: AppServerDeps) {
       const { workspace, store } = resolveWorkspaceContext(resolvedWorkspaceId);
 
       const files = await prepareTurnFiles(thread, workspace, attachmentInputs);
-      const [availableAgents, personas] = await Promise.all([
-        orchestrator.getAvailableAgentIds(),
-        store.listPersonas()
-      ]);
-      const personaTarget = resolvePersonaTarget({
-        prompt: promptText,
-        agent: body.agent || thread?.activeAgent,
+      const resolved = await resolveTurnAgentRoute({
+        workspace,
+        store,
+        thread,
+        promptText,
+        agent: body.agent,
         persona: body.persona,
-        personas,
-        availableAgents,
-        health: buildAgentRouteHealth(workspace.id),
-        threadPin: thread?.personaEngine,
         skipMentions: Boolean(handoffIntent || handoffOverride !== undefined || body.explicitTarget)
       });
+      const { personaTarget, personas } = resolved;
       if (personaTarget && personaTarget.engine !== "grok") {
         await checkClaude(personaTarget.engine);
+        if (files) {
+          assertHeavySendApproved({
+            engine: personaTarget.engine,
+            items: attachmentInputs,
+            envelope: files.envelope,
+            approvalKey: heavySendApproval
+          });
+        }
         const turn = await startPersonaChatTurn({
           workspace,
           store,
@@ -2691,23 +2747,8 @@ export function createAppServer(deps: AppServerDeps) {
         );
       }
 
-      const { agentInput, explicitPersona } = resolveGrokAgentInput(
-        personaTarget ? personaTarget.speaker : body.agent || thread?.activeAgent,
-        personaTarget ? undefined : body.persona
-      );
-      const requested = agentInput || "auto";
-
-      const route = resolveChatRoute({
-        prompt: promptText,
-        requested,
-        explicitPersona,
-        availableAgents,
-        knownPersonaIds: personas.map((p) => p.id),
-        agentHealth: buildAgentRouteHealth(workspace.id),
-        skipGrokMentionOverride: Boolean(
-          personaTarget || handoffIntent || handoffOverride !== undefined || body.explicitTarget
-        )
-      });
+      const route = resolved.route!;
+      const explicitPersona = resolved.explicitPersona;
       await checkClaude(route.agentId);
       const adapter = adapterMap.get(route.agentId);
       if (!adapter) {
@@ -2715,6 +2756,14 @@ export function createAppServer(deps: AppServerDeps) {
       }
 
       refuseFilesForAgent(adapter.id, files);
+      if (files) {
+        assertHeavySendApproved({
+          engine: adapter.id,
+          items: attachmentInputs,
+          envelope: files.envelope,
+          approvalKey: heavySendApproval
+        });
+      }
       const personaMeta =
         adapter.id === "grok"
           ? resolvePersonaMeta(route.personaId ?? explicitPersona ?? "grok-pm", personas)
@@ -3114,6 +3163,8 @@ export function createAppServer(deps: AppServerDeps) {
       /** The draft revision these files and words came from: it is taken once, by one message. */
       draftRevision?: unknown;
       preThreadKey?: unknown;
+      /** Approval key matching a heavy-send warning (>10k tokens or >10 images). */
+      heavySendApproval?: unknown;
       /**
        * Sends a follow-up the hub holds. Its words, files, engine and mode come from the queue,
        * never from this request. `auto`: the page sends it by itself, so it waits its turn.
@@ -3128,22 +3179,25 @@ export function createAppServer(deps: AppServerDeps) {
       if (!home || typeof id !== "string") throw new HttpError(400, "A follow-up needs its id and its thread");
       const sent = db.getChatSendIdempotency(home.id, id);
       if (sent) return pipeEarlierSendToSSE(c, sent);
-      const item = followUps.get(id, home.id);
-      if (!item) throw followUpGone();
+      const queued = followUps.getWithSelections(id, home.id);
+      if (!queued) throw followUpGone();
+      const { item, sendItems } = queued;
       const hold = auto === true ? followUpHold(item) : null;
       if (hold) throw new AttachmentStorageError(409, "follow_up_waits", "This follow-up waits for you", { reason: hold });
       queueItemId = item.id;
       const { options } = item;
       Object.assign(body, {
-        prompt: item.text, attachments: item.files.map(({ attachmentId, clientItemId }) => ({ attachmentId, clientItemId })),
+        prompt: item.text, attachments: sendItems,
         agent: options.agent, persona: options.persona, mode: options.mode, provenance: options.provenance,
         tidyFrame: options.tidyFrame, handoffIntent: options.handoffIntent, handoffOverrideMarkdown: options.handoffOverrideMarkdown,
+        heavySendApproval: options.heavySendApproval,
         clientSendId: item.id, observedQuestionId: null, workspaceId: home.workspaceId,
         draftRevision: undefined, preThreadKey: undefined, questionReply: undefined, switchAgent: undefined, explicitTarget: undefined
       });
     }
     const origin: TurnOrigin = { draftRevision: body.draftRevision, preThreadKey: body.preThreadKey, queueItemId };
     const attachmentInputs = readSendAttachments(body.attachments);
+    const heavySendApproval = readOptionalString(body.heavySendApproval, "heavySendApproval") ?? null;
     const promptText = readSendPrompt(body.prompt, attachmentInputs.length);
     if (body.switchAgent && !isAccountAgent(body.agent ?? "")) {
       throw new HttpError(400, "switchAgent needs agent to be claude, antigravity or codex");
@@ -3193,25 +3247,29 @@ export function createAppServer(deps: AppServerDeps) {
       const { workspace, store } = resolveWorkspaceContext(resolvedWorkspaceId);
 
       const files = await prepareTurnFiles(thread, workspace, attachmentInputs);
-      const [availableAgents, personas] = await Promise.all([
-        orchestrator.getAvailableAgentIds(),
-        store.listPersonas()
-      ]);
       const skipMentions = Boolean(
         reply || handoffIntent || handoffOverride !== undefined || body.explicitTarget || body.switchAgent
       );
-      const personaTarget = resolvePersonaTarget({
-        prompt: promptText,
-        agent: body.agent || thread?.activeAgent,
+      const resolved = await resolveTurnAgentRoute({
+        workspace,
+        store,
+        thread,
+        promptText,
+        agent: body.agent,
         persona: body.persona,
-        personas,
-        availableAgents,
-        health: buildAgentRouteHealth(workspace.id),
-        threadPin: thread?.personaEngine,
         skipMentions
       });
+      const { personaTarget, personas } = resolved;
       if (personaTarget && personaTarget.engine !== "grok") {
         await checkClaude(personaTarget.engine);
+        if (files) {
+          assertHeavySendApproved({
+            engine: personaTarget.engine,
+            items: attachmentInputs,
+            envelope: files.envelope,
+            approvalKey: heavySendApproval
+          });
+        }
         const turn = await startPersonaChatTurn({
           workspace,
           store,
@@ -3231,21 +3289,8 @@ export function createAppServer(deps: AppServerDeps) {
         return pipeRunToSSE(c, turn.run.id, 0);
       }
 
-      const { agentInput, explicitPersona } = resolveGrokAgentInput(
-        personaTarget ? personaTarget.speaker : body.agent || thread?.activeAgent,
-        personaTarget ? undefined : body.persona
-      );
-      const requested = agentInput || "auto";
-
-      const route = resolveChatRoute({
-        prompt: promptText,
-        requested,
-        explicitPersona,
-        availableAgents,
-        knownPersonaIds: personas.map((p) => p.id),
-        agentHealth: buildAgentRouteHealth(workspace.id),
-        skipGrokMentionOverride: Boolean(personaTarget) || skipMentions
-      });
+      const route = resolved.route!;
+      const explicitPersona = resolved.explicitPersona;
       await checkClaude(route.agentId);
       const adapter = adapterMap.get(route.agentId);
       if (!adapter) {
@@ -3253,6 +3298,14 @@ export function createAppServer(deps: AppServerDeps) {
       }
 
       refuseFilesForAgent(adapter.id, files);
+      if (files) {
+        assertHeavySendApproved({
+          engine: adapter.id,
+          items: attachmentInputs,
+          envelope: files.envelope,
+          approvalKey: heavySendApproval
+        });
+      }
       const personaMeta =
         adapter.id === "grok"
           ? resolvePersonaMeta(route.personaId ?? explicitPersona ?? "grok-pm", personas)
@@ -4190,7 +4243,7 @@ export function createAppServer(deps: AppServerDeps) {
     refuseAutoRunThread(thread.id, "a follow-up with files");
     const body = await readJsonBody<{
       id?: unknown; text?: unknown; attachments?: unknown; options?: Record<string, unknown>; deviceId?: unknown;
-      draftRevision?: unknown; preThreadKey?: unknown;
+      draftRevision?: unknown; preThreadKey?: unknown; heavySendApproval?: unknown; explicitTarget?: unknown;
     }>(c);
     if (!isClientSendId(body.id)) throw new HttpError(400, "A follow-up needs an id");
     const id = body.id;
@@ -4201,6 +4254,9 @@ export function createAppServer(deps: AppServerDeps) {
     const word = (value: unknown) => (typeof value === "string" && value ? value : undefined);
     const agent = word(raw.agent);
     if (!agent) throw new HttpError(400, "A follow-up needs its agent");
+    const handoffIntent = readHandoffIntent(raw.handoffIntent);
+    const handoffOverrideMarkdown = readHandoffOverride(raw.handoffOverrideMarkdown);
+    const heavySendApproval = readOptionalString(body.heavySendApproval ?? raw.heavySendApproval, "heavySendApproval");
     const options = {
       agent,
       persona: word(raw.persona),
@@ -4208,17 +4264,35 @@ export function createAppServer(deps: AppServerDeps) {
       provenance: isTurnProvenance(raw.provenance) ? raw.provenance : undefined,
       tidyFrame: coerceTidyFrameChoice(raw.tidyFrame) ?? undefined,
       tidyFrameShown: word(raw.tidyFrameShown),
-      handoffIntent: readHandoffIntent(raw.handoffIntent),
-      handoffOverrideMarkdown: readHandoffOverride(raw.handoffOverrideMarkdown)
+      handoffIntent,
+      handoffOverrideMarkdown,
+      ...(heavySendApproval ? { heavySendApproval } : {})
     };
-    const { workspace } = resolveWorkspaceContext(thread.workspaceId);
+    const { workspace, store } = resolveWorkspaceContext(thread.workspaceId);
     const files = (await prepareTurnFiles(thread, workspace, items))!;
     // The first answer got lost and it went out since: nothing to queue again.
     if (db.getChatSendIdempotency(thread.id, id)) return c.json({ item: null, sent: true });
+    const resolved = await resolveTurnAgentRoute({
+      workspace,
+      store,
+      thread,
+      promptText: text,
+      agent,
+      persona: options.persona,
+      skipMentions: Boolean(body.explicitTarget || handoffIntent || handoffOverrideMarkdown !== undefined)
+    });
+    refuseFilesForAgent(resolved.engine, files);
+    assertHeavySendApproved({
+      engine: resolved.engine,
+      items,
+      envelope: files.envelope,
+      approvalKey: heavySendApproval ?? null
+    });
     const item = queue.add({
       id, text, options, threadId: thread.id, workspaceId: workspace.id, files: files.receipts,
       unassignedBlobIds: files.unassignedBlobIds, deviceId: readDeviceId(body.deviceId),
-      draft: readDraftClaim(workspace.id, thread.id, body)
+      draft: readDraftClaim(workspace.id, thread.id, body),
+      selections: items.map((entry) => entry.selection ?? null)
     });
     return c.json({ item, sent: false }, 201);
   });
@@ -10053,6 +10127,48 @@ export function createAppServer(deps: AppServerDeps) {
         deviceId
       })
     );
+  });
+
+  app.post("/api/attachments/preview", async (c) => {
+    const storeRef = await requireAttachmentsStore();
+    const body = await readJsonBody<{
+      workspaceId?: unknown;
+      threadId?: unknown;
+      agent?: unknown;
+      persona?: unknown;
+      prompt?: unknown;
+      explicitTarget?: unknown;
+      switchAgent?: unknown;
+      attachments?: unknown;
+    }>(c);
+    const scope = resolveRequiredAttachmentScope(c, body);
+    const thread = scope.threadId ? db.getThread(scope.threadId) : null;
+    const { workspace, store } = resolveWorkspaceContext(scope.workspaceId);
+    const items =
+      Array.isArray(body.attachments) && body.attachments.length === 0
+        ? []
+        : readSendAttachments(body.attachments);
+    const promptText = typeof body.prompt === "string" ? body.prompt : "";
+    const resolved = await resolveTurnAgentRoute({
+      workspace,
+      store,
+      thread,
+      promptText,
+      agent: readOptionalString(body.agent, "agent"),
+      persona: readOptionalString(body.persona, "persona"),
+      skipMentions: Boolean(body.explicitTarget || body.switchAgent)
+    });
+    const preview = await buildAttachmentSendPreview({
+      storage: storeRef,
+      items,
+      workspaceId: workspace.id,
+      threadId: thread?.id ?? null,
+      sentInOtherThread: (id, tid) => db.hasAttachmentMessageRefInOtherThread(id, tid),
+      engine: resolved.engine,
+      supported: isAccountAgent(resolved.engine),
+      userText: promptText
+    });
+    return c.json(preview);
   });
 
   app.get("/api/attachments/:id", async (c) => {

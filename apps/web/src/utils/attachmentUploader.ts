@@ -1,5 +1,6 @@
 import {
   ATTACHMENT_DEFAULT_CHUNK_BYTES,
+  ATTACHMENT_WARN_MOBILE_BYTES,
   isValidAttachmentId,
   type AttachmentDraftItem,
   type AttachmentDraftItemState,
@@ -42,11 +43,23 @@ const DEFAULT_UPLOAD_API: AttachmentUploadApi = {
   abortAttachmentUpload
 };
 
+export interface MobileUploadConfirmRequest {
+  targetKey: string;
+  totalBytes: number;
+  fileCount: number;
+  firstFilename: string;
+  source: AttachmentIntakeSource;
+  confirm: () => void;
+  cancel: () => void;
+}
+
 export interface AttachmentUploadHost {
   getItems(targetKey: string): AttachmentDraftItem[];
   updateStrip(targetKey: string, apply: (state: AttachmentStripState) => StripTransitionResult): void;
   onDraftChanged(targetKey: string): void;
   onNotice(message: string, tone?: "info" | "error" | "success"): void;
+  isMobileUpload?: () => boolean;
+  requestMobileUploadConfirm?: (pending: MobileUploadConfirmRequest) => void;
 }
 
 interface LocalUploadEntry {
@@ -523,6 +536,115 @@ export function createAttachmentUploadManager(opts: {
     }
   };
 
+  const commitAcceptedBatch = (
+    targetKey: string,
+    scope: AttachmentUploadScopeInput,
+    acceptedList: readonly AcceptedIntakeFile[]
+  ): AcceptedIntakeFile[] => {
+    if (managerDisposed || acceptedList.length === 0) return [];
+    const tiles: AttachmentTileView[] = acceptedList.map((accepted) => {
+      const clientItemId = nextUploadId("itm");
+      const entry: LocalUploadEntry = {
+        clientItemId,
+        targetKey,
+        scope: { workspaceId: scope.workspaceId, threadId: scope.threadId ?? null },
+        file: accepted.file,
+        filename: accepted.filename,
+        mimeType: accepted.mimeType,
+        sizeBytes: accepted.sizeBytes,
+        uploadId: null,
+        clientUploadKey: nextUploadId("ck"),
+        chunkSize: ATTACHMENT_DEFAULT_CHUNK_BYTES,
+        controller: null,
+        completed: false,
+        disposed: false
+      };
+      entries.set(clientItemId, entry);
+      targetByItemId.set(clientItemId, targetKey);
+      pendingQueue.push(clientItemId);
+
+      return {
+        item: {
+          clientItemId,
+          attachmentId: null,
+          uploadId: null,
+          filename: accepted.filename,
+          mimeType: accepted.mimeType,
+          sizeBytes: accepted.sizeBytes,
+          acknowledgedBytes: 0,
+          state: "uploading",
+          destination: "agent_only",
+          workspaceRelPath: null,
+          selection: null
+        },
+        previewUrl: createPreviewUrl(accepted.file, accepted.mimeType),
+        preparingStage: "idle",
+        isPlaceholder: true,
+        hasEntered: false
+      };
+    });
+
+    host.updateStrip(targetKey, (cur) => addPlaceholderTiles(cur, tiles));
+    pumpQueue();
+    return [...acceptedList];
+  };
+
+  const commitReselectFile = (
+    clientItemId: string,
+    targetKey: string,
+    scope: AttachmentUploadScopeInput,
+    accepted: AcceptedIntakeFile
+  ) => {
+    if (managerDisposed) return;
+    const prev = entries.get(clientItemId);
+    prev?.controller?.abort();
+
+    const entry: LocalUploadEntry = {
+      clientItemId,
+      targetKey,
+      scope: { workspaceId: scope.workspaceId, threadId: scope.threadId ?? null },
+      file: accepted.file,
+      filename: accepted.filename,
+      mimeType: accepted.mimeType,
+      sizeBytes: accepted.sizeBytes,
+      uploadId: null,
+      clientUploadKey: nextUploadId("ck"),
+      chunkSize: ATTACHMENT_DEFAULT_CHUNK_BYTES,
+      controller: null,
+      completed: false,
+      disposed: false
+    };
+    entries.set(clientItemId, entry);
+    targetByItemId.set(clientItemId, targetKey);
+
+    host.updateStrip(targetKey, (cur) =>
+      updateTileInPlace(cur, clientItemId, {
+        previewUrl: createPreviewUrl(accepted.file, accepted.mimeType),
+        isPlaceholder: false,
+        hasEntered: true,
+        preparingStage: "idle",
+        preparingLabel: null,
+        errorMessage: null,
+        item: {
+          attachmentId: null,
+          uploadId: null,
+          filename: accepted.filename,
+          mimeType: accepted.mimeType,
+          sizeBytes: accepted.sizeBytes,
+          acknowledgedBytes: 0,
+          state: "uploading",
+          safetyStatus: "pending",
+          sha256: null,
+          statusNote: null
+        }
+      })
+    );
+    if (!pendingQueue.includes(clientItemId)) {
+      pendingQueue.push(clientItemId);
+    }
+    pumpQueue();
+  };
+
   return {
     enqueueFiles({ targetKey, scope, files, source }) {
       if (managerDisposed || files.length === 0) return [];
@@ -533,51 +655,27 @@ export function createAttachmentUploadManager(opts: {
       }
       if (result.accepted.length === 0) return [];
 
-      const tiles: AttachmentTileView[] = result.accepted.map((accepted) => {
-        const clientItemId = nextUploadId("itm");
-        const entry: LocalUploadEntry = {
-          clientItemId,
+      const batchBytes = result.accepted.reduce((sum, f) => sum + f.sizeBytes, 0);
+      if (host.isMobileUpload?.() && batchBytes > ATTACHMENT_WARN_MOBILE_BYTES && host.requestMobileUploadConfirm) {
+        const queuedFiles = result.accepted.map((a) => a.file);
+        host.requestMobileUploadConfirm({
           targetKey,
-          scope: { workspaceId: scope.workspaceId, threadId: scope.threadId ?? null },
-          file: accepted.file,
-          filename: accepted.filename,
-          mimeType: accepted.mimeType,
-          sizeBytes: accepted.sizeBytes,
-          uploadId: null,
-          clientUploadKey: nextUploadId("ck"),
-          chunkSize: ATTACHMENT_DEFAULT_CHUNK_BYTES,
-          controller: null,
-          completed: false,
-          disposed: false
-        };
-        entries.set(clientItemId, entry);
-        targetByItemId.set(clientItemId, targetKey);
-        pendingQueue.push(clientItemId);
-
-        return {
-          item: {
-            clientItemId,
-            attachmentId: null,
-            uploadId: null,
-            filename: accepted.filename,
-            mimeType: accepted.mimeType,
-            sizeBytes: accepted.sizeBytes,
-            acknowledgedBytes: 0,
-            state: "uploading",
-            destination: "agent_only",
-            workspaceRelPath: null,
-            selection: null
+          totalBytes: batchBytes,
+          fileCount: result.accepted.length,
+          firstFilename: result.accepted[0]!.filename,
+          source,
+          confirm: () => {
+            if (managerDisposed) return;
+            const recheck = validateIntakeBatch(queuedFiles, host.getItems(targetKey), { source });
+            if (recheck.summaryMessage) host.onNotice(recheck.summaryMessage, "error");
+            commitAcceptedBatch(targetKey, scope, recheck.accepted);
           },
-          previewUrl: createPreviewUrl(accepted.file, accepted.mimeType),
-          preparingStage: "idle",
-          isPlaceholder: true,
-          hasEntered: false
-        };
-      });
+          cancel: () => {}
+        });
+        return [];
+      }
 
-      host.updateStrip(targetKey, (cur) => addPlaceholderTiles(cur, tiles));
-      pumpQueue();
-      return result.accepted;
+      return commitAcceptedBatch(targetKey, scope, result.accepted);
     },
 
     cancel(clientItemId) {
@@ -646,53 +744,26 @@ export function createAttachmentUploadManager(opts: {
       const accepted = check.accepted[0];
       if (!accepted) return false;
 
-      const prev = entries.get(clientItemId);
-      prev?.controller?.abort();
-
-      const entry: LocalUploadEntry = {
-        clientItemId,
-        targetKey,
-        scope: { workspaceId: scope.workspaceId, threadId: scope.threadId ?? null },
-        file: accepted.file,
-        filename: accepted.filename,
-        mimeType: accepted.mimeType,
-        sizeBytes: accepted.sizeBytes,
-        uploadId: null,
-        clientUploadKey: nextUploadId("ck"),
-        chunkSize: ATTACHMENT_DEFAULT_CHUNK_BYTES,
-        controller: null,
-        completed: false,
-        disposed: false
-      };
-      entries.set(clientItemId, entry);
-      targetByItemId.set(clientItemId, targetKey);
-
-      host.updateStrip(targetKey, (cur) =>
-        updateTileInPlace(cur, clientItemId, {
-          previewUrl: createPreviewUrl(accepted.file, accepted.mimeType),
-          isPlaceholder: false,
-          hasEntered: true,
-          preparingStage: "idle",
-          preparingLabel: null,
-          errorMessage: null,
-          item: {
-            attachmentId: null,
-            uploadId: null,
-            filename: accepted.filename,
-            mimeType: accepted.mimeType,
-            sizeBytes: accepted.sizeBytes,
-            acknowledgedBytes: 0,
-            state: "uploading",
-            safetyStatus: "pending",
-            sha256: null,
-            statusNote: null
-          }
-        })
-      );
-      if (!pendingQueue.includes(clientItemId)) {
-        pendingQueue.push(clientItemId);
+      if (host.isMobileUpload?.() && accepted.sizeBytes > ATTACHMENT_WARN_MOBILE_BYTES && host.requestMobileUploadConfirm) {
+        host.requestMobileUploadConfirm({
+          targetKey,
+          totalBytes: accepted.sizeBytes,
+          fileCount: 1,
+          firstFilename: accepted.filename,
+          source: "reselect",
+          confirm: () => {
+            if (managerDisposed) return;
+            const latestOthers = host.getItems(targetKey).filter((item) => item.clientItemId !== clientItemId);
+            const recheck = validateIntakeBatch([accepted.file], latestOthers, { source: "reselect" });
+            if (recheck.summaryMessage) host.onNotice(recheck.summaryMessage, "error");
+            if (recheck.accepted[0]) commitReselectFile(clientItemId, targetKey, scope, recheck.accepted[0]);
+          },
+          cancel: () => {}
+        });
+        return false;
       }
-      pumpQueue();
+
+      commitReselectFile(clientItemId, targetKey, scope, accepted);
       return true;
     },
 

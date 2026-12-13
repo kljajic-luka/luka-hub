@@ -7,6 +7,7 @@ import type {
   AttachmentDraftRecord,
   AttachmentSafetyReport,
   AttachmentSendItemInput,
+  AttachmentSendPreview,
   AttachmentStorageSummary,
   AttachmentUploadRecord,
   QueuedFollowUp,
@@ -1337,6 +1338,8 @@ export async function* streamChat(
     /** The draft these came from: the hub clears that revision once it accepts the message. */
     draftRevision?: number;
     preThreadKey?: string;
+    /** Approval key matching the heavy-send check when Luka confirmed sending it. */
+    heavySendApproval?: string;
     /** A follow-up the hub holds: it sends its own copy. `auto`: the page sends it, not a tap. */
     followUp?: { id: string; auto: boolean };
   } & HandoffOptions,
@@ -2624,6 +2627,36 @@ export async function abortAttachmentUpload(
     `/api/attachments/uploads/${encodeURIComponent(uploadId)}?${buildUploadScopeQuery(scope)}`,
     { method: "DELETE" }
   );
+}
+
+/** Read-only "What the agent sees" preview built on the hub from the real send formatter. */
+export async function previewAttachmentSend(
+  input: {
+    workspaceId: string;
+    threadId?: string | null;
+    agent: string;
+    persona?: string;
+    prompt?: string;
+    explicitTarget?: boolean;
+    switchAgent?: boolean;
+    attachments: AttachmentSendItemInput[];
+  },
+  signal?: AbortSignal
+): Promise<AttachmentSendPreview> {
+  return apiJson<AttachmentSendPreview>("/api/attachments/preview", {
+    method: "POST",
+    signal,
+    body: JSON.stringify({
+      workspaceId: input.workspaceId,
+      threadId: input.threadId ?? undefined,
+      agent: input.agent,
+      ...(input.persona ? { persona: input.persona } : {}),
+      ...(input.prompt !== undefined ? { prompt: input.prompt } : {}),
+      ...(input.explicitTarget ? { explicitTarget: true } : {}),
+      ...(input.switchAgent ? { switchAgent: true } : {}),
+      attachments: input.attachments
+    })
+  });
 }
 
 

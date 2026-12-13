@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ThreadCacheState, ThreadRecord } from "../src/types.ts";
+import { buildAttachmentCostHint } from "../src/utils/attachmentReview.ts";
 import { COLD_REREAD_MIN, MODEL_CHANGE_MIN, coldHint, modelChangeHint } from "../src/utils/sendHints.ts";
 
 const T0 = Date.parse("2026-12-12T12:00:00Z");
@@ -54,5 +55,49 @@ describe("the model-change hint", () => {
     expect(modelChangeHint(thread(500_000, cache({ windowSec: 0 }), "antigravity"), "antigravity", WARM)).toBeNull();
     expect(modelChangeHint(thread(500_000, null), "claude", WARM)).toBeNull();
     expect(modelChangeHint(null, "claude", WARM)).toBeNull();
+  });
+});
+
+describe("attachment cost hints are counted apart from cold-thread hints", () => {
+  it("keeps cold-thread token math independent of attachment estimates", () => {
+    expect(coldHint(thread(99_000), "claude", COLD)).toBeNull();
+    const attHint = buildAttachmentCostHint({
+      engine: "claude",
+      supported: true,
+      blocks: [
+        {
+          position: 1,
+          attachmentId: "att_12345678",
+          filename: "big.txt",
+          mimeType: "text/plain",
+          kind: "text",
+          sizeBytes: 8_000,
+          deliveryMode: "inline_text",
+          text: "x",
+          includedBytes: 8_000,
+          formattedBlock: "",
+          estimatedTokens: 2_000
+        }
+      ],
+      appendix: "",
+      prompt: "",
+      totalBytes: 8_000,
+      inlineBytes: 8_000,
+      inlineLimitBytes: 128 * 1024,
+      perFileInlineLimitBytes: 48 * 1024,
+      estimatedAddedTokens: 2_000,
+      estimateUncertain: true,
+      imageCount: 0,
+      heavy: {
+        required: false,
+        reasons: [],
+        approvalKey: "v1:claude:att_12345678",
+        estimatedAddedTokens: 2_000,
+        imageCount: 0,
+        tokenThreshold: 10_000,
+        imageThreshold: 10
+      }
+    });
+    expect(attHint?.text).toBe("~2.0k added tokens (est.)");
   });
 });
