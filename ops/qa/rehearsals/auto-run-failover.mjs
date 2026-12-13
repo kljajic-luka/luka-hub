@@ -25,13 +25,15 @@
  *             and its fix. The run moves to Codex (its switch turned on with a real click)
  *             in the same worktree, and still has to pass the guardrails, the four checks
  *             and the frozen proof before its branch is pushed.
- *   restart   Claude is the only seat. Three runs stop at the limit with no seat to move to:
- *             the first restart meets the kill switch and starts nothing; the second is due
- *             while the hub is down and is missed, never replayed; the third starts the next
- *             run one minute after the reset, with nobody clicking.
+ *   restart   Claude is the only seat. Four runs stop at the limit with no seat to move to:
+ *             the first restart meets the kill switch and starts nothing; the second meets a
+ *             used-up daily cap and starts nothing; the third is due while the hub is down
+ *             and is missed, never replayed; the fourth starts the next run one minute after
+ *             the reset, with nobody clicking.
  *
  * Screenshots (1440 and 390 px, dark and light) and `rehearsal.json` go to --out, by default
- * qa-gallery/auto-run-failover/native. Exits 1 when a step fails.
+ * qa-gallery/auto-run-failover/native. With --only, the other part's screenshots and record
+ * in --out are kept. Exits 1 when a step fails.
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
@@ -79,8 +81,15 @@ const until = async (what, fn, ms = 60_000, every = 500) => {
 };
 
 assert.ok(fs.existsSync(CLAUDE_CONFIG_DIR), "the personal Claude profile exists");
-fs.rmSync(OUT, { recursive: true, force: true });
+// A rerun of one part keeps what the other part left in --out.
+const RECORD = path.join(OUT, "rehearsal.json");
+const prior = only && fs.existsSync(RECORD) ? JSON.parse(fs.readFileSync(RECORD, "utf8")) : null;
+if (!only) fs.rmSync(OUT, { recursive: true, force: true });
 fs.mkdirSync(OUT, { recursive: true });
+const writeRecord = () => {
+  const byName = new Map([...(prior?.results ?? []), ...results].map((r) => [r.name, r]));
+  fs.writeFileSync(RECORD, JSON.stringify({ at: new Date().toISOString(), results: [...byName.values()], report: { ...prior?.report, ...report } }, null, 2));
+};
 const built = ensureBuild(OUT);
 if (built) log("build:", built);
 
@@ -413,7 +422,7 @@ if (!only || only === "failover") {
   }, 75 * 60_000, 5000);
   log("the run ended:", done.status, JSON.stringify(done.reasons), "| proof:", done.proof?.status, "| repairs:", done.repairs?.length ?? 0);
   report.failover.end = { status: done.status, reasons: done.reasons, proof: done.proof, usage: done.usage, repairs: done.repairs, branch: done.branch, prUrl: done.prUrl, model: done.model };
-  fs.writeFileSync(path.join(OUT, "rehearsal.json"), JSON.stringify({ at: new Date().toISOString(), results, report }, null, 2));
+  writeRecord();
   assert.equal(done.status, "ready", `the run reached the end of the gate: ${JSON.stringify(done.reasons)}`);
   assert.deepEqual(done.reasons, ["Merging is off for this run (--no-merge)."]);
   assert.equal(done.slot, CODEX);
@@ -439,6 +448,7 @@ if (!only || only === "failover") {
   assert.equal(ledger().runs.filter((r) => r.failover).length, 1);
   ok("after the move the run still passed the guardrails, the four checks and the frozen proof, and only then was pushed", `status ${done.status}; proof ${done.proof.status} on ${done.proof.receipt.head.slice(0, 7)} with red commit ${redCommit.slice(0, 7)}; branch ${done.branch}; commits ${pushed.map((c) => c.slice(0, 7) + c.slice(40)).join(" | ")}; tokens ${JSON.stringify(done.usage?.tokens ?? done.usage ?? null)}`);
   await shootAll("04-run-ready-after-move", `document.querySelector("[data-failover]")`);
+  writeRecord();
 }
 
 // 3. An all-out queue: the restart refused, missed, and done. --------------------------------
@@ -453,6 +463,9 @@ if (!only || only === "restart") {
   }
   const finding = await addFinding(SEEDS[1].note);
   report.restart = { finding: finding.id, cycles: [] };
+  // The rehearsal's own runs all start on Claude today: room for them under the scratch hub's cap.
+  const CAP = 10;
+  await api("PUT", "/api/auto-runs/cap", { cap: CAP });
 
   /** One run that Claude starts and that stops at the limit with no seat to move to. */
   const strand = async (name) => {
@@ -506,7 +519,22 @@ if (!only || only === "restart") {
     report.restart.cycles.push({ kind: "kill switch", run: a.id, job: refused, text: view.text });
   }
 
-  // 3b. The hub is down at the reset: the restart is missed and never replayed.
+  // 3b. Today's cap is used up at the reset: nothing starts, and the run says why.
+  {
+    const a = await strand("cap");
+    await api("PUT", "/api/auto-runs/cap", { cap: 1 });
+    const refused = await until("the restart to be refused by the cap", () => (jobState(a.job.id).state !== "waiting" && jobState(a.job.id).state !== "running" ? jobState(a.job.id) : null), 4 * 60_000, 2000);
+    assert.equal(refused.state, "failed", JSON.stringify(refused));
+    assert.match(refused.result, /^Claude: today's cap of 1 is used up\./);
+    const view = (await runOf(a.id)).restart;
+    assert.match(view.text, /^The restart at \d\d:\d\d did not start a run\. Claude: today's cap of 1 is used up\./);
+    assert.equal((await state()).runs.length, a.runs, "no run started past the cap");
+    await api("PUT", "/api/auto-runs/cap", { cap: CAP });
+    ok("with today's cap used up at the reset, the restart starts nothing and says why", view.text);
+    report.restart.cycles.push({ kind: "cap", run: a.id, job: refused, text: view.text });
+  }
+
+  // 3c. The hub is down at the reset: the restart is missed and never replayed.
   {
     const b = await strand("missed");
     await stopHub();
@@ -527,7 +555,7 @@ if (!only || only === "restart") {
     report.restart.cycles.push({ kind: "missed", run: b.id, job: missed, text: view.text });
   }
 
-  // 3c. Nobody clicks: one minute after the reset the hub starts the next run.
+  // 3d. Nobody clicks: one minute after the reset the hub starts the next run.
   {
     const c = await strand("restart");
     const next = await until("the hub to start the next run", async () => {
@@ -563,7 +591,7 @@ if (!only || only === "restart") {
 await until("every run to end", async () => ((await state()).runs.some((r) => r.status === "running") ? null : true), 120_000, 1000).catch(() => undefined);
 report.gh = ghCalls().map((c) => c.args.slice(0, 2).join(" "));
 report.jobs = jobs();
-fs.writeFileSync(path.join(OUT, "rehearsal.json"), JSON.stringify({ at: new Date().toISOString(), results, report }, null, 2));
+writeRecord();
 console.log("\n==== rehearsal ====");
 for (const r of results) console.log(`${r.ok ? "ok  " : "FAIL"} ${r.name}${r.detail ? `: ${r.detail}` : ""}`);
 await stopHub();
