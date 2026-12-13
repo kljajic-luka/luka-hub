@@ -2,6 +2,10 @@
 
 Done entries that left the active `STATE.md`, newest first (ADR 0042 decision 7). The hub moves entries here when it writes the state; agents editing `STATE.md` by hand move the oldest Done entry here too.
 
+## 2026-12-13 (moved by Tidy up slice 5)
+
+- **Keep-warm smoke tests (2026-12-13, `feat/keep-warm-smoke`)** Agents plan slice f, ADR 0057. Pings work on Claude and Codex. Keep-warm stays off; the gate waits for 14 days of numbers.
+
 ## 2026-12-13 (moved by Tidy up slice 4)
 
 - **Tidy up v3 slice 2 (2026-12-13, `feat/tidy-composer`)** Composer on web and iOS: words stream into the box, frame chips, Restore, Changes, Undo.

@@ -813,8 +813,8 @@ async function runBrowser(chromeBin) {
         await waitInPage(page, `!document.querySelector('[role="dialog"]')`, 3000);
         await page.sleep(400);
         await page.evaluate(TIDY_QA.mock);
-        // With references and questions, so the row carries every kind of chip while it is measured.
-        await page.evaluate(`(() => { window.__tidyMock.refs = ${JSON.stringify(TIDY_QA.refs)}; window.__tidyMock.questions = ${JSON.stringify(TIDY_QA.questions)}; return true; })()`);
+        // With references, questions and a clash, so the row carries every kind of chip while it is measured.
+        await page.evaluate(`(() => { window.__tidyMock.refs = ${JSON.stringify(TIDY_QA.refs)}; window.__tidyMock.questions = ${JSON.stringify(TIDY_QA.questions)}; window.__tidyMock.clashes = ${JSON.stringify(TIDY_QA.clashes)}; return true; })()`);
         await setDraft(page, TIDY_QA.original);
         await page.evaluate(TIDY_QA.watch);
         await page.sleep(50);

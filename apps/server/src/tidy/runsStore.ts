@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
+import { medianOf } from "./evalGate.js";
 import type { TidyCleanResult, TidyRunMode } from "./stream.js";
 
 /**
@@ -34,7 +35,8 @@ export const TIDY_RUNS_SCHEMA = `
     outcome_json TEXT,
     outcome_at TEXT,
     mode TEXT NOT NULL DEFAULT 'clean',
-    choices_json TEXT NOT NULL DEFAULT '[]'
+    choices_json TEXT NOT NULL DEFAULT '[]',
+    clashes_json TEXT NOT NULL DEFAULT '[]'
   ) STRICT;
 
   CREATE INDEX IF NOT EXISTS idx_tidy_runs_created ON tidy_runs(created_at);
@@ -68,6 +70,7 @@ export interface TidyRunRow {
   ambition: string | null;
   mode: TidyRunMode;
   choices: unknown[];
+  clashes: unknown[];
   trailerParsed: boolean;
   refs: unknown[];
   questions: unknown[];
@@ -79,6 +82,37 @@ export interface TidyRunRow {
   outcome: TidyRunOutcome | null;
   outcomeDetail: Record<string, unknown> | null;
   outcomeAt: string | null;
+}
+
+/** One week of Tidy up in numbers, for the line on Home (ADR 0061 decision 8). */
+export interface TidyWeek {
+  /** Finished tidies; `settled` of them were sent, edited or undone. */
+  runs: number;
+  settled: number;
+  sentAsIs: number;
+  undone: number;
+  firstWordMs: number | null;
+  questions: { answered: number; open: number; dismissed: number };
+  clashes: { shown: number; dismissed: number };
+}
+
+const count = (value: unknown): number => (typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.floor(value) : 0);
+const part = (value: unknown): Record<string, unknown> => (value && typeof value === "object" ? (value as Record<string, unknown>) : {});
+
+const percent = (n: number, of: number) => `${Math.round((n / of) * 100)}%`;
+
+/** "12 tidied · 75% sent as is · 8% undone · first words 0.7 s · questions 4 answered, 6 left open". */
+export function tidyWeekLine(week: TidyWeek): string | null {
+  if (week.runs === 0) return null;
+  const { answered, open, dismissed } = week.questions;
+  const asked = [answered ? `${answered} answered` : "", open ? `${open} left open` : "", dismissed ? `${dismissed} dismissed` : ""].filter(Boolean);
+  return [
+    `${week.runs} tidied`,
+    ...(week.settled ? [`${percent(week.sentAsIs, week.settled)} sent as is`, `${percent(week.undone, week.settled)} undone`] : []),
+    ...(week.firstWordMs === null ? [] : [`first words ${(week.firstWordMs / 1000).toFixed(1)} s`]),
+    ...(asked.length ? [`questions ${asked.join(", ")}`] : []),
+    ...(week.clashes.shown ? [`clashes ${week.clashes.shown} shown, ${week.clashes.dismissed} dismissed`] : [])
+  ].join(" · ");
 }
 
 const OUTCOME_DETAIL_MAX = 8_000;
@@ -105,8 +139,8 @@ export class TidyRunsStore {
         `INSERT INTO tidy_runs (
            id, created_at, workspace_id, thread_id, status, raw_text, cleaned_text, masked_count, agent, model,
            kind, ambition, trailer_parsed, refs_json, questions_json, guard_json, attempts_json, first_word_ms, total_ms, error,
-           mode, choices_json
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+           mode, choices_json, clashes_json
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         id,
@@ -130,7 +164,8 @@ export class TidyRunsStore {
         Math.round(result.totalMs),
         result.error ?? null,
         result.mode,
-        JSON.stringify(result.choices)
+        JSON.stringify(result.choices),
+        JSON.stringify(result.clashes)
       );
     return id;
   }
@@ -163,6 +198,7 @@ export class TidyRunsStore {
       ambition: (r.ambition as string | null) ?? null,
       mode: (r.mode as TidyRunMode | null) ?? "clean",
       choices: parseJson(r.choices_json, []),
+      clashes: parseJson(r.clashes_json, []),
       trailerParsed: Number(r.trailer_parsed) === 1,
       refs: parseJson(r.refs_json, []),
       questions: parseJson(r.questions_json, []),
@@ -175,6 +211,38 @@ export class TidyRunsStore {
       outcomeDetail: parseJson<Record<string, unknown> | null>(r.outcome_json, null),
       outcomeAt: (r.outcome_at as string | null) ?? null
     };
+  }
+
+  /** The numbers since a moment. Restructure runs are left out: each one belongs to a tidy already counted. */
+  week(since: string): TidyWeek {
+    const rows = this.db
+      .prepare(`SELECT first_word_ms, outcome, outcome_json FROM tidy_runs WHERE created_at >= ? AND status = 'done' AND mode = 'clean'`)
+      .all(since) as { first_word_ms: number | null; outcome: TidyRunOutcome | null; outcome_json: string | null }[];
+    const week: TidyWeek = {
+      runs: rows.length,
+      settled: 0,
+      sentAsIs: 0,
+      undone: 0,
+      firstWordMs: medianOf(rows.flatMap((r) => (r.first_word_ms === null ? [] : [Number(r.first_word_ms)]))),
+      questions: { answered: 0, open: 0, dismissed: 0 },
+      clashes: { shown: 0, dismissed: 0 }
+    };
+    for (const r of rows) {
+      if (!r.outcome) continue;
+      week.settled += 1;
+      if (r.outcome === "sent_as_is") week.sentAsIs += 1;
+      if (r.outcome === "undone") week.undone += 1;
+      // The detail is what a browser reported: read only as counts.
+      const detail = part(parseJson<unknown>(r.outcome_json, null));
+      const questions = part(detail.questions);
+      const clashes = part(detail.clashes);
+      week.questions.answered += count(questions.answered);
+      week.questions.open += count(questions.open);
+      week.questions.dismissed += count(questions.dropped);
+      week.clashes.shown += count(clashes.shown);
+      week.clashes.dismissed += count(clashes.dismissed);
+    }
+    return week;
   }
 
   count(): number {

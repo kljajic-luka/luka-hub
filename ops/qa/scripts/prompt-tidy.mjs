@@ -1,5 +1,5 @@
 /**
- * Tidy up v3 in the composer (ADR 0061, slices 2 to 4).
+ * Tidy up v3 in the composer (ADR 0061, slices 2 to 5).
  *
  *   node ops/qa/shots.mjs --script ops/qa/scripts/prompt-tidy.mjs --route /
  *
@@ -11,7 +11,8 @@
  * chips, "refs-which" the "Which one?" menu, "refs-streaming" a named file while the words
  * stream (slice 3). "questions" leaves the question chips, "questions-menu" one of them open,
  * "restructure" a long note with the Restructure chip, "restructuring" the grouped words half
- * way in and "grouped" the three-way switch (slice 4). TIDY_QA_REPORT=FILE appends the
+ * way in and "grouped" the three-way switch (slice 4). "clash" leaves the "Unclear" chip of a
+ * request that goes against a decision, "clash-menu" the two side by side (slice 5). TIDY_QA_REPORT=FILE appends the
  * measurements (time to pressed state, first words, frames) as one JSON line.
  */
 /* global process */
@@ -52,6 +53,15 @@ const QUESTIONS = [
   question("q2", "Which speakers to check?", ["Headphones", "Phone speaker", "Both"], 2),
   question("q3", "Change the slider too?", ["Leave it", "Match it"])
 ];
+/** What he asks for against an accepted decision (slice 5). */
+const CLASHES = [
+  {
+    id: "c1",
+    said: "keep the woodblock sound",
+    ref: ref("docs/adr/0005-woodblock-retired.md", "ADR 0005", "The woodblock sound is retired"),
+    decision: "The woodblock sound goes: people mistook it for a knock at the door, so the click is the only sound."
+  }
+];
 const sentences = (text) => text.split(/(?<=\.) /);
 const GROUPED = ["Click:", sentences(TIDIED)[0], "", "Do not touch:", sentences(TIDIED)[1], "", "Check:", sentences(TIDIED)[2]].join("\n");
 
@@ -81,7 +91,7 @@ const MOCK = `(() => {
         let over = false;
         const send = (event, data) => { if (!over) ctl.enqueue(enc.encode("event: " + event + "\\ndata: " + JSON.stringify(data) + "\\n\\n")); };
         signal.addEventListener("abort", () => { if (!over) { over = true; ctl.error(new DOMException("aborted", "AbortError")); } }, { once: true });
-        const modelLabel = grouping ? "Sonnet · medium" : "Sonnet · low";
+        const modelLabel = "Sonnet · low";
         send("runner", { agent: "claude", agentName: "Claude Sonnet", modelLabel, attempt: 1 });
         const refs = grouping ? undefined : window.__tidyMock.refs;
         if (refs) send("refs", refs.early);
@@ -101,6 +111,7 @@ const MOCK = `(() => {
           if (!grouping) send("trailer", { kind: "plan", ambition: "solid", refs: [], questions: window.__tidyMock.questions ?? [], parsed: true });
           send("guard", { hits: custom || grouping ? [] : [${JSON.stringify(NEVER)}, { kind: "unknown_path", token: "src/audio/songs.ts" }] });
           if (refs) send("refs", refs.final);
+          if (!grouping && window.__tidyMock.clashes) send("clash", { clashes: window.__tidyMock.clashes });
           const failed = grouping && window.__tidyMock.groupFail;
           send("done", { status: failed ? "failed_open" : "done", text: failed ? asked.text : tidied, runId: grouping ? "qa-run-2" : "qa-run", agent: "claude", agentName: "Claude Sonnet", modelLabel, firstWordMs: 300, totalMs: 1500 });
           over = true;
@@ -191,7 +202,7 @@ const WATCH = `(() => {
 const READ = `(() => { const w = window.__tidyWatch; w.on = false; const f = [...w.frames].sort((a, b) => a - b); return { pressed: w.pressed, dimmed: w.dimmed, words: w.words, frames: f.length, p50: f[f.length >> 1], p95: f[Math.floor(f.length * 0.95)], worst: f.at(-1), heights: [...w.heights], tops: [...w.fieldTops] }; })()`;
 
 /** The scripted stream and the frame watcher, for the craft gate's `tidy-stream` check. */
-export const TIDY_QA = { composer: COMPOSER, row: ROW, original: ORIGINAL, tidied: TIDIED, refs: REFS, questions: QUESTIONS, mock: MOCK, watch: WATCH, read: READ };
+export const TIDY_QA = { composer: COMPOSER, row: ROW, original: ORIGINAL, tidied: TIDIED, refs: REFS, questions: QUESTIONS, clashes: CLASHES, mock: MOCK, watch: WATCH, read: READ };
 
 export default async function ({ page, base, assert, control, width, theme }) {
   const end = process.env.TIDY_QA_END ?? "done";
@@ -652,6 +663,72 @@ export default async function ({ page, base, assert, control, width, theme }) {
     assert.deepEqual(detail.questions, { shown: 3, answered: 1, dropped: 1, open: 1 });
   });
   await q("(() => { window.__tidyMock.questions = undefined; window.__tidyMock.text = undefined; return true; })()");
+
+  /* ---------- A clash with a decision (slice 5) ---------- */
+  const withClash = async (questions) => {
+    await setComposer(ORIGINAL);
+    await q(`(() => { window.__tidyMock.clashes = ${JSON.stringify(CLASHES)}; window.__tidyMock.questions = ${JSON.stringify(questions)}; window.__tidyMock.text = ${JSON.stringify(TIDIED)}; return true; })()`);
+  };
+  const openClash = async () => {
+    await page.click((await has("[data-tidy-chips] [data-tidy-clash]")) ? "[data-tidy-chips] [data-tidy-clash]" : "[data-tidy-more]");
+    await until(`document.querySelector("[data-tidy-clash-detail]")`, "the request and the decision");
+    await page.sleep(150);
+  };
+  await withClash(QUESTIONS);
+  await control("a clash is one amber chip before the questions; nothing moves and none of it is sent", async () => {
+    await q(WATCH);
+    await page.sleep(50);
+    await realPress();
+    await untilDone();
+    await page.sleep(600);
+    const w = await q(READ);
+    assert.equal(w.heights.length, 1, `the box changed height: ${w.heights.join(", ")}`);
+    assert.equal(w.tops.length, 1, `the box moved: ${w.tops.join(", ")}`);
+    const line = await chips();
+    assert.deepEqual([line.cut, line.small, line.icons], [0, 0, 0], JSON.stringify(line));
+    assert.ok(line.waiting >= 1 && line.waiting <= 3, `${line.waiting} chips want a tap`);
+    const first = await q(`(() => { const c = [...document.querySelectorAll("[data-tidy-chips] [data-chip-id]")][0]; return { id: c?.dataset.chipId, tone: c?.dataset.tone, text: c?.innerText.trim() }; })()`);
+    assert.deepEqual(first, { id: "c1", tone: "attention", text: "Unclear: ADR 0005" });
+    assert.ok(await q(`[...document.querySelectorAll('[aria-live="polite"]')].some((n) => n.textContent.trim() === "Tidied. 4 things to check.")`));
+    assert.equal(await q(`document.querySelector('button[aria-label="Send message"]').disabled`), false, "a clash blocked Send");
+    assert.equal(await value(), TIDIED, "a clash never changes his words");
+    const text = await sentText();
+    assert.ok(!/0005|woodblock|Unclear/i.test(text), `a clash he has not touched is in what gets sent: ${text}`);
+  });
+  if (end === "clash") return;
+  await control("its menu shows what he asks and what was decided; Dismiss closes it for good", async () => {
+    const height = await rowHeight();
+    await openClash();
+    const detail = await q(`(() => { const d = document.querySelector("[data-tidy-clash-detail]"); const coarse = matchMedia("(pointer: coarse)").matches; return { text: d.innerText, small: [...d.querySelectorAll("button")].filter((b) => coarse && Math.max(b.offsetHeight, parseFloat(getComputedStyle(b, "::after").height) || 0) < 44).length, stays: [...d.querySelectorAll("button")].every((b) => b.hasAttribute("data-keeps-typing")) }; })()`);
+    assert.match(detail.text, /This may go against ADR 0005[\s\S]*You ask[\s\S]*keep the woodblock sound[\s\S]*Decided[\s\S]*The woodblock sound goes/);
+    assert.deepEqual([detail.small, detail.stays], [0, true]);
+    if (end === "clash-menu") return;
+    await page.click("[data-tidy-clash-dismiss]");
+    await closeMenus();
+    assert.equal(await has("[data-tidy-clash]"), false, "the chip stayed after Dismiss");
+    assert.equal(await rowHeight(), height, "the row changed height after Dismiss");
+    assert.ok(!/0005/.test(await sentText()));
+    await page.clickText("Undo");
+    assert.equal(await value(), ORIGINAL);
+    assert.deepEqual((await q("window.__tidyMock.outcomes")).at(-1).detail.clashes, { shown: 1, dismissed: 1, added: 0 });
+  });
+  if (end === "clash-menu") return;
+  await withClash([]);
+  await control("his tap sends the record along as a reference, never the warning", async () => {
+    await press();
+    await untilDone();
+    await page.sleep(500);
+    await openClash();
+    await page.click("[data-tidy-clash-add]");
+    await closeMenus();
+    assert.equal(await has("[data-tidy-clash]"), false);
+    const text = await sentText();
+    assert.match(text, /<references>\s*- docs\/adr\/0005-woodblock-retired\.md/);
+    assert.ok(!/knock at the door|Unclear/.test(text), text);
+    await page.clickText("Undo");
+    assert.deepEqual((await q("window.__tidyMock.outcomes")).at(-1).detail.clashes, { shown: 1, dismissed: 0, added: 1 });
+  });
+  await q("(() => { window.__tidyMock.clashes = undefined; window.__tidyMock.questions = undefined; window.__tidyMock.text = undefined; return true; })()");
 
   /* ---------- Restructure (slice 4) ---------- */
   const which = '[aria-label="Which version is in the box"]';

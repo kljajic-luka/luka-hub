@@ -33,6 +33,7 @@ import type { ResumableThread, ResumeReason } from "../utils/resumableThreads.ts
 import type { StatusQueues } from "../utils/needsYou.ts";
 import { HomeStatusLists } from "./HomeStatusLists.tsx";
 import { BrainDigestCard } from "./BrainDigestCard.tsx";
+import { TidyWeekLine } from "./TidyWeekLine.tsx";
 import { laneLabel } from "../utils/autoRunSupervisor.ts";
 
 interface CompanyHubProps {
@@ -335,6 +336,7 @@ export function CompanyHub({
 
         {/* Sunday mornings: the week's records from walks, at most 7 (ADR 0042 decision 8). */}
         <BrainDigestCard request={digestRequest} />
+        <TidyWeekLine />
 
         {onSearch && (
           <button

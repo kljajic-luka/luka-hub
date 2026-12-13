@@ -4,15 +4,13 @@
  * placeholder), then parses the trailer and runs the guard. It fails open: when no runner
  * answers, Luka's text comes back untouched. Nothing here sends anything to an agent.
  */
-import { collectStreamEvents, type AgentAdapter, type AgentEvent, type EffortLevel, type TidyRefChoice, type TidyRefs } from "@luka-ai-hub/core";
+import { collectStreamEvents, type AgentAdapter, type AgentEvent, type EffortLevel, type TidyClashChip, type TidyRefChoice, type TidyRefs } from "@luka-ai-hub/core";
 import type { TidyAmbition, TidyRunnerReply } from "../promptTidy.js";
 import {
   buildTidyCleanUserTurn,
   buildTidyRestructureUserTurn,
   fallbackTidyTrailer,
   parseTidyTrailer,
-  TIDY_CLEAN_SYSTEM_PROMPT,
-  TIDY_RESTRUCTURE_SYSTEM_PROMPT,
   TIDY_SENTINEL,
   tidyProtectedLiterals,
   type TidyChipQuestion,
@@ -22,7 +20,9 @@ import {
   type TidyThreadMessage,
   type TidyTrailer
 } from "./cleanPrompt.js";
-import { hasTidyRefs, type TidyGrounding } from "./grounding.js";
+import type { TidyClashes } from "./clashes.js";
+import { TIDY_PROMPTS, type TidyPrompts } from "./engine.js";
+import { hasTidyRefs, saidWithin, type TidyGrounding } from "./grounding.js";
 import { keptTidyQuestions } from "./questions.js";
 import { guardTidy, type TidyGuardHit } from "./guard.js";
 import { createMasker, partialPlaceholderTail, unmaskSecrets, type MaskedText } from "./mask.js";
@@ -31,7 +31,7 @@ import { createMasker, partialPlaceholderTail, unmaskSecrets, type MaskedText } 
 export const TIDY_FIRST_WORD_TIMEOUT_MS = 4_000;
 /** One clean call never runs longer than this. */
 export const TIDY_CALL_TIMEOUT_MS = 30_000;
-/** Restructure thinks at medium effort and rewrites a long text, so it is given longer. */
+/** Restructure rewrites a long text and sometimes thinks first, so it is given longer. */
 export const TIDY_RESTRUCTURE_FIRST_WORD_TIMEOUT_MS = 20_000;
 export const TIDY_RESTRUCTURE_CALL_TIMEOUT_MS = 90_000;
 
@@ -117,6 +117,8 @@ export type TidyStreamEvent =
   | { event: "delta"; data: { text: string } }
   /** The files he pointed at. Code's own hits come before the first word; the full set after it. */
   | { event: "refs"; data: TidyRefs }
+  /** What he asks for that an accepted decision rules out: shown, never sent. Only when there is one. */
+  | { event: "clash"; data: { clashes: TidyClashChip[] } }
   | { event: "trailer"; data: { kind: TidyKind; ambition: TidyAmbition; refs: TidyRef[]; questions: TidyChipQuestion[]; parsed: boolean } }
   | { event: "guard"; data: { hits: TidyGuardHit[] } }
   | { event: "done"; data: TidyDone };
@@ -160,6 +162,8 @@ export interface TidyCleanResult {
   mode: TidyRunMode;
   /** The "Which one?" chips of this run, kept so an untapped one can be written as open. */
   choices: TidyRefChoice[];
+  /** The clashes shown. Their words have secrets masked, like the rest of the log. */
+  clashes: TidyClashChip[];
 }
 
 export type TidyRunMode = "clean" | "restructure";
@@ -250,12 +254,16 @@ export async function runTidyClean(opts: {
   shortlist?: readonly TidyShortlistEntry[];
   /** The workspace's index for this message: its exact hits, shortlist and checks. */
   grounding?: TidyGrounding;
+  /** The accepted decisions his sentences touch, for the clash chips. */
+  clashes?: TidyClashes;
   /**
    * "restructure" groups the points of an already tidied `text`. The guard then compares the
    * reply with `source`, his own words from before Tidy up, so nothing lost on the way hides.
    */
   mode?: TidyRunMode;
   source?: string;
+  /** Another version of the prompts: only the gate passes one, to compare it with today's. */
+  prompts?: TidyPrompts;
   /** In order: the first that answers wins. */
   runners: readonly TidyCleanRunner[];
   signal: AbortSignal;
@@ -286,7 +294,8 @@ export async function runTidyClean(opts: {
   const guarded = masker(source);
   const mask = masker(original);
   const shortlist = opts.grounding?.shortlist ?? opts.shortlist;
-  const user = restructure ? buildTidyRestructureUserTurn(mask.masked) : buildTidyCleanUserTurn({ maskedText: mask.masked, thread: opts.thread, shortlist });
+  const { system, closing, decisions } = (opts.prompts ?? TIDY_PROMPTS)[mode];
+  const user = restructure ? buildTidyRestructureUserTurn(mask.masked, closing) : buildTidyCleanUserTurn({ maskedText: mask.masked, thread: opts.thread, shortlist, ...(decisions && opts.clashes ? { decisions: opts.clashes.decisions } : {}), closing });
   const shortlistPaths = (shortlist ?? []).map((e) => e.path);
   // A number or a file name he typed needs no model: it is a chip at once.
   if (opts.grounding && hasTidyRefs(opts.grounding.exact)) opts.emit({ event: "refs", data: opts.grounding.exact });
@@ -306,6 +315,7 @@ export async function runTidyClean(opts: {
       attempts,
       mode,
       choices: [],
+      clashes: [],
       ...partial
     };
     const runId = opts.onResult?.(result);
@@ -366,7 +376,7 @@ export async function runTidyClean(opts: {
     let reply: TidyRunnerReply;
     try {
       reply = await runner.run({
-        system: restructure ? TIDY_RESTRUCTURE_SYSTEM_PROMPT : TIDY_CLEAN_SYSTEM_PROMPT,
+        system,
         user,
         signal: abort.signal,
         onText: (delta) => {
@@ -426,9 +436,15 @@ export async function runTidyClean(opts: {
     const hits = hitsMasked.map((h) => unmaskHit(h, mask));
     if (!restructure) opts.emit({ event: "trailer", data: { kind: trailer.kind, ambition: trailer.ambition, refs: trailer.refs, questions: trailer.questions, parsed: trailer.parsed } });
     opts.emit({ event: "guard", data: { hits } });
-    const refs = opts.grounding?.resolve(trailer.refs);
+    const named = new Set(opts.grounding?.exact.refs.map((r) => r.path));
+    const clashes = restructure || !opts.clashes ? [] : opts.clashes.resolve(trailer.clashes.filter((c) => !c.said.includes(mask.tag))).filter((c) => !named.has(c.ref.path));
+    // The model also lists a clashing record as a reference, on the words of the request itself.
+    // He did not point at it, so it goes along only when he taps "Add".
+    const refs = opts.grounding?.resolve(trailer.refs.filter((r) => !clashes.some((c) => c.ref.path === r.path && saidWithin(r.said, c.said))));
     if (refs) opts.emit({ event: "refs", data: refs });
+    if (clashes.length) opts.emit({ event: "clash", data: { clashes } });
     return finish({
+      clashes,
       choices: refs?.choices ?? [],
       status: "done",
       cleanedMasked: ended.cleanedMasked,

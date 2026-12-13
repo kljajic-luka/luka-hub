@@ -1,6 +1,6 @@
 # Tidy up v3: the model cleans your words, code builds the frame
 
-**Approved by Luka on 12 December 2026. Recorded as [ADR 0061](../adr/0061-tidy-up-clean-words-code-frame.md). Slice 1 (server), slice 2 (composer, web and iOS), slice 3 (grounding) and slice 4 (question chips, Restructure) were built on 13 December 2026: see [Slice 1 result](#slice-1-result-2026-12-13), [Slice 2 result](#slice-2-result-2026-12-13), [Slice 3 result](#slice-3-result-2026-12-13) and [Slice 4 result](#slice-4-result-2026-12-13). Slice 5 is open; its kickoff is at the end.**
+**Approved by Luka on 12 December 2026. Recorded as [ADR 0061](../adr/0061-tidy-up-clean-words-code-frame.md). All five slices were built on 13 December 2026: see [Slice 1 result](#slice-1-result-2026-12-13), [Slice 2 result](#slice-2-result-2026-12-13), [Slice 3 result](#slice-3-result-2026-12-13), [Slice 4 result](#slice-4-result-2026-12-13) and [Slice 5 result](#slice-5-result-2026-12-13). The plan is finished.**
 
 - Date: 2026-12-12
 - Author: Claude Code (Fable 5.2) with Luka, nine interactive decisions
@@ -154,8 +154,8 @@ One slice per session and pull request. Each ends with typecheck, lint, test and
 | 1. Server (built 2026-12-13) | Adapter option for a replacement system prompt. Streaming endpoint. Clean prompt and trailer parser. Guard with negations. `tidy_runs`. Unit tests. The old endpoint stays. | A script streams a tidy through the hub and prints first-word and total times for the 10-prompt set. | Median first words through the server is over 1.5 s, or the guard fires falsely on more than 2 of the 10 prompts. |
 | 2. Composer (built 2026-12-13) | Stream in place on web and iOS. Frame row with the kind chip and guard chips. Restore. Toggle and Undo on the new state. Show changes. Voice notes use the same button; `/api/voice/tidy` removed. | Craft checks pass at 1440 and 390 px, and a real iPhone run shows no flicker. | The native field flickers and the land-whole fallback also feels wrong. |
 | 3. Grounding (built 2026-12-13) | `tidy_index`. Exact and shortlist references. Reference and "Which one?" chips. References block. Frame rendered per agent. Whisper word list. | "The reading edge ADR" resolves to the right file on the Hub and Rhythm workspaces. | More than 1 in 5 picked references is wrong on the set's reference cases. |
-| 4. Questions and Restructure | Question chips with defaults, Decided and Open lines. Restructure action and third toggle state. | Both work from the phone with one thumb. | You dismiss question chips unanswered on most tidies in the first week (from the log). |
-| 5. Eval and gate | The set, code checks, pairwise judge, weekly numbers. Clash chips, checked against the set. Ledger rows updated. | The gate runs in one command and blocks a deliberately bad prompt. | Clash chips are wrong more than 1 in 5 times; they stay off. |
+| 4. Questions and Restructure (built 2026-12-13) | Question chips with defaults, Decided and Open lines. Restructure action and third toggle state. | Both work from the phone with one thumb. | You dismiss question chips unanswered on most tidies in the first week (from the log). |
+| 5. Eval and gate (built 2026-12-13) | The set, code checks, pairwise judge, weekly numbers. Clash chips, checked against the set. Ledger rows updated. | The gate runs in one command and blocks a deliberately bad prompt. | Clash chips are wrong more than 1 in 5 times; they stay off. |
 
 ### Build models
 
@@ -358,6 +358,50 @@ Built on `feat/tidy-questions`. A vague request now gets question chips, and a l
 - Meaning lost in Restructure that has no number or negation. In one run before the prompt was tuned, "before the release" was lost from a split sentence and the guard could not see it. Slice 5's judge is the check.
 - At 390 px on the web, a chip next to "+N" shows only the first letters of its question; the menu has the whole of it.
 - The release gate (question chips dismissed unanswered on most tidies in the first week) needs a week of use.
+
+## Slice 5 result (2026-12-13)
+
+Built on `feat/tidy-eval`. One command now decides whether a prompt, model or effort change may merge, and a request that goes against an accepted decision shows as an "Unclear" chip. This was the last slice.
+
+**Measured.** All calls were real, on the personal subscription.
+
+| What | Result | How |
+| --- | --- | --- |
+| The shipped prompts (slice 4) against slice 3 | Blocked. No literal or negation was really lost, but Restructure's median first words were 2.32 s at medium effort, over the 1.5 s bar | `npm run eval:tidy`, first run, 135 calls |
+| Restructure, low against medium effort | Low: median 1.02 s, 0 of 21 failed a check. Medium: 1.09 s, 2 of 21 failed, one lost an "if it's free", and up to 12 s on the longest notes. The judge called 21 of 21 pairs a tie | 7 notes, 3 runs each |
+| The new prompts against the shipped ones | **Passed.** 0 lost literals, 0 lost negations, 56 ties, first words 0.76 s (clean) and 0.85 s (Restructure) | `npm run eval:tidy -- --accept`, 157 calls |
+| Two versions the gate stopped on the way | Restructure at 1.51 s on the app's real path, and a "no thinking" line that dropped one "probably" | Same; then 84 runs of the final wording: 0 dropped hedges, first words 0.74 s |
+| A deliberately bad prompt ("crisp and confident, no hedging") | **Blocked.** 5 lost negations, 2 texts too short, 9 losses to 0 wins | `--candidate`, 201 calls |
+| The judge on 16 planted pairs | 16 of 16 right | `npm run eval:tidy -- --judge`, 32 calls |
+| Clash chips, 50 made-up requests | 20 shown, **1 wrong (1 in 20)**, 19 of 24 clashes found, no chip on his own 30 prompts. The wrong one is in the half held back while tuning: 1 of 10 there on its first run, 2 of 11 on two later ones, before the ADR 0038 note below. That half alone comes close to the 1 in 5 limit, on a small sample | Same gate run |
+
+**How it works.**
+
+- **The set** is 53 prompts and 56 texts: his 10 private prompts, 20 more real ones, and 23 made-up ones in `ops/tidy-eval/cases.json`. Seven are Restructure runs. His own stay in `.hub/tidy-eval/`; the gate prints their ids, never their words.
+- **Code checks** (`apps/server/src/tidy/evalGate.ts`): literals, negations, unknown paths, length, preamble, trailer, and what a made-up case expects. Restructure must keep 75 to 105% of the length, measured without its headings. A negation that Restructure seems to lose may be a joined repeat, so Opus gets one yes-or-no question about that sentence.
+- **Restructure runs as in the app:** the text is tidied first, then grouped, and checked against his original words. Each note runs three times: all three texts are checked and the middle time counts, because one timing of 7 notes swings by seconds.
+- **The judge** (Sonnet) compares new with previous in both orders, one question per failure: dropped hedge, added requirement, flattened tone. It has to quote the words, code checks that the quote is really there, and a flip is a tie. Pairs with the same words are not judged.
+- **CI cannot be skipped past.** `--accept` writes `ops/tidy-eval/accepted.json` only when the run passes. `apps/server/test/tidyGate.test.ts` fails when the version there is not the one in the code, and checks the recorded made-up texts again with no call.
+- **Clash chips** need no second call. Code finds up to 8 decision lines that share words with a sentence, from records that are accepted and not replaced. The clean call may name one. Code drops the pick if he did not say it, if he named that record himself, or if the line is not on the list.
+- **A chip is only as right as the records.** One wrong chip quoted ADR 0038 decision 3, which ADR 0061 had replaced without a note in the old record. The note is there now, and code skips a line marked that way.
+- **The chip** reads "Unclear: ADR 0015". A tap shows what he asks and what was decided, with Dismiss and "Add ADR 0015", which sends the record along as a reference. Nothing about the clash is sent otherwise: a real call also listed the clashing record as a reference, so code drops a reference that rests only on the words of the clashing request.
+- **The week** is one line on Home: tidies, sent as is, undone, median first words, questions answered, left open and dismissed, clashes.
+
+**Differences from the spec above.**
+
+- `tidy_runs` was still empty in the live hub, so the 20 extra real prompts are messages he sent, read once from the same database, read only.
+- Restructure moved from medium to low effort (ADR 0061 decision 6). Luka chose it on a question card.
+- The Restructure prompt gained "without thinking first" (his longest note took 5 to 10 s in 4 of 6 runs without it) and names "probably" and "I guess" among the words that stay.
+- The clean prompt gained two lines: copy pasted code and logs exactly, and write nothing after the trailer. The second fixed a remark the model sometimes added after the JSON.
+- Two made-up cases were corrected during the runs, because the expectation was wrong and not the text: a question about a sound was read as one about the flame, and a shortened sentence still carried its condition.
+
+**Not verified.**
+
+- A real iPhone and an iPad. Simulator only.
+- Why a Restructure call sometimes waits 1.5 to 3 s before the first word. It comes in clusters, from the model call and not the hub (which adds 10 to 20 ms).
+- A note that says the same thing three times with different numbers still makes the model think for over 4 s, with the old prompt and the new one, and the hub then moves on to Haiku.
+- How often the chips are wrong in daily use. The 50 requests are made up, and the records are this project's own. The log counts shown and dismissed.
+- The gate cannot see a meaning change that has no number, negation or hedge, unless the judge catches it.
 
 ## Ledger and ADR changes
 
@@ -698,9 +742,9 @@ Your last message ends with, in this order:
 Do not start slice 5.
 ```
 
-## Slice 5 kickoff
+## Slice 5 kickoff (done)
 
-Paste this into a new Claude Code session in the hub, with the model set to Opus 5.5 and effort high.
+Built on 2026-12-13; the result is in "Slice 5 result" above. Kept for the record.
 
 ```text
 Build slice 5 of Tidy up v3 (ADR 0061) in luka-ai-hub: the eval, the gate and the clash

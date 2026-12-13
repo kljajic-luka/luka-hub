@@ -95,6 +95,19 @@ export interface TidySupersededChip extends TidyRefChip {
   by: TidyRefChip | null;
 }
 
+/**
+ * Something he asks for that an accepted decision rules out. It is shown as unclear and never
+ * settled for him: nothing here is ever part of the frame.
+ */
+export interface TidyClashChip {
+  id: string;
+  /** His own words for the request. */
+  said: string;
+  ref: TidyRefChip;
+  /** What the record decided, in its own words. */
+  decision: string;
+}
+
 /** "Which one?": two documents answer his words equally well. */
 export interface TidyRefChoice {
   id: string;

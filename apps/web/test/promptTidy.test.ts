@@ -22,6 +22,7 @@ import {
   placeTidyChipAtEnd,
   restoreTidyChip,
   seeTidyChip,
+  settleTidyClash,
   setTidyFrame,
   startTidy,
   tidyAnnouncement,
@@ -470,6 +471,46 @@ describe("question chips", () => {
     const state = finishTidy(startTidy("t1", RAW), RAW, { done: done(), trailer: { kind: "unknown", ambition: "solid", parsed: true, questions } }).state as TidyFinished;
     expect(tidyFrameChoice(state.frame, state.refs, state)).toMatchObject({ kind: "unknown", open: ["q1", "q2"] });
     expect(tidyFrameText(state.frame, state.refs, "claude", state)).toMatch(/^<open>/);
+  });
+});
+
+describe("a clash with a decision", () => {
+  const clash = { id: "c1", said: "push it to main", ref: { path: "docs/adr/0015-x.md", label: "ADR 0015", title: "Source control" }, decision: "main changes only through a pull request." };
+  const questions = [1, 2, 3].map((n) => ({ id: `q${n}`, question: `Question ${n}?`, options: ["Yes", "No"], defaultIndex: 0 }));
+  const clashing = (hits: TidyGuardHit[] = []) =>
+    finishTidy(startTidy("t1", RAW), RAW, { done: done(), trailer: { kind: "plan", ambition: "solid", parsed: true, questions }, hits, clashes: [clash] }).state as TidyFinished;
+  const sent = (s: TidyFinished) => tidyFrameText(s.frame, s.refs, "claude", s);
+
+  it("comes after what the guard found and before the questions, within the three in view", () => {
+    const state = clashing([NEVER]);
+    expect(tidyRowChips(state).map((c) => c.id)).toEqual(["g1", "c1", "q1", "q2", "q3"]);
+    expect(tidyChipLayout(state).inView.map((c) => c.id)).toEqual(["g1", "c1", "q1"]);
+    expect(tidyThingsToCheck(state)).toBe(5);
+  });
+
+  it("never reaches what is sent, touched or not", () => {
+    const state = clashing();
+    const dismissed = settleTidyClash(state, "c1", "dismissed") as TidyFinished;
+    for (const s of [state, dismissed]) {
+      expect(sent(s)).not.toMatch(/0015|pull request|push it/);
+      expect(JSON.stringify(tidyFrameChoice(s.frame, s.refs, s))).not.toMatch(/0015|c1/);
+    }
+    expect(tidyRowChips(dismissed).map((c) => c.type)).not.toContain("clash");
+    expect(tidyOutcome(dismissed, CLEAN).detail).toMatchObject({ clashes: { shown: 1, dismissed: 1, added: 0 } });
+  });
+
+  it("sends the record along as a reference on his tap, once", () => {
+    const added = settleTidyClash(clashing(), "c1", "added") as TidyFinished;
+    expect(tidyFrameChoice(added.frame, added.refs, added)).toMatchObject({ refs: ["docs/adr/0015-x.md"] });
+    expect(sent(added)).not.toContain("pull request");
+    expect(settleTidyClash(added, "c1", "dismissed")).toBe(added);
+    expect(tidyOutcome(added, CLEAN).detail).toMatchObject({ clashes: { shown: 1, dismissed: 0, added: 1 } });
+  });
+
+  it("stays with no frame, and goes with his own words back in the box", () => {
+    const off = setTidyFrame(clashing(), { kind: "none" }) as TidyFinished;
+    expect(tidyRowChips(off).map((c) => c.type)).toEqual(["clash"]);
+    expect(tidyRowChips(toggleTidy(clashing(), CLEAN).state as TidyFinished)).toEqual([]);
   });
 });
 
