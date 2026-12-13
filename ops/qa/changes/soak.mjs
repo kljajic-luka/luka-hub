@@ -1,6 +1,8 @@
 /* global console, performance, setTimeout */
 // ADR 0058 slice 4. 200 edits with the review opened, read, pinned, updated, closed, sent to the
-// background and brought back, then everything must be back where it started.
+// background and brought back, then everything must be back where it started. A longer run
+// (`soak.mjs 500`) also proves the page's heap stays level once it is warm: a slow leak of 4 KiB a
+// cycle passed the 200 cycles.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -71,6 +73,7 @@ try {
   await close();
   await page.sleep(12_000);
   const start = await sample("start");
+  let warm;
   counter.reset();
   const cpu = hubCpu(hub.child.pid);
   const began = performance.now();
@@ -89,7 +92,10 @@ try {
     await page.evaluate(`document.querySelector('[data-craft="updates-available"]').click()`);
     await until(`!document.querySelector('[data-craft="updates-available"]')`);
     await close();
-    if ((i + 1) % 50 === 0) await sample(i + 1);
+    if ((i + 1) % 50 === 0) {
+      const now = await sample(i + 1);
+      if (i + 1 === 250) warm = now;
+    }
   }
   const used = counter.read();
   console.log(JSON.stringify({ cycles: CYCLES, minutes: +((performance.now() - began) / 60_000).toFixed(1), gitPerCycle: +(used.git / CYCLES).toFixed(1), capturesPerCycle: +(used.captures / CYCLES).toFixed(2), hubCpuS: +(hubCpu(hub.child.pid) - cpu).toFixed(1) }));
@@ -99,6 +105,7 @@ try {
   assert.equal(end.watches, 1);
   assert.ok(end.captures <= start.captures + 1, "captures left behind");
   assert.ok(end.heapMiB <= start.heapMiB + 4, "page heap grew");
+  if (warm) assert.ok(end.heapMiB <= warm.heapMiB + 0.5, "page heap keeps growing");
   assert.ok(end.nodes <= start.nodes * 1.2 + 200, "page nodes left behind");
   // Nobody looks any more: the watch goes, and within a minute so does the last capture.
   await page.close();

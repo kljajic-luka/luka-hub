@@ -96,7 +96,7 @@ import { ColdThreadHint, useSendHints } from "./components/SendHints.tsx";
 import type { CaptureDraft } from "./components/CaptureModal.tsx";
 import { HandoffSeamBar } from "./components/HandoffSeamBar.tsx";
 import { sendTargets } from "./utils/sendTargets.ts";
-import { isUsageLimitStop, wallTarget } from "./utils/quotaWall.ts";
+import { isUsageLimitStop, wallTargetFor } from "./utils/quotaWall.ts";
 import { BatonStrip } from "./components/BatonStrip.tsx";
 import { ThreadStatePanel } from "./components/ThreadStatePanel.tsx";
 import { ChainStrip } from "./components/ChainStrip.tsx";
@@ -3933,15 +3933,8 @@ export function App() {
       }),
     [accountsState.accounts, activeThread, messages, selectedAgent]
   );
-  const agentAvailable = useCallback(
-    (id: AccountAgentId) => telemetry?.agents.find((a) => a.id === id)?.available ?? false,
-    [telemetry?.agents]
-  );
-  /** The engine with the most room besides `from` (agents plan, slice d). */
-  const quotaTargetFor = useCallback(
-    (from: string) => wallTarget({ from, accounts: accountsState.accounts, isAvailable: agentAvailable }),
-    [accountsState.accounts, agentAvailable]
-  );
+  /** The engine with the most room besides the one given (agents plan, slice d). */
+  const quotaTargetFor = useMemo(() => wallTargetFor(accountsState.accounts, telemetry?.agents), [accountsState.accounts, telemetry?.agents]);
   const capacityStrip = useMemo(
     () => (capacityAlert ? capacityBanner(capacityAlert, capacityOptions, quotaTargetFor(capacityAlert.agent)) : null),
     [capacityAlert, capacityOptions, quotaTargetFor]
