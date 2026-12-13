@@ -5,7 +5,7 @@
  */
 
 /** Zero-width, soft-hyphen and bidi characters: they can hide text from him but not from a model. */
-const INVISIBLE = /[­؜᠎​-‏‪-‮⁠-⁤⁦-⁯﻿]/g;
+const INVISIBLE = /\u034F|[\u00AD\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u206F\uFEFF]/g;
 
 export function stripInvisible(text: string): string {
   return text.replace(INVISIBLE, "");

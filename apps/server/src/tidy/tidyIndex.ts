@@ -312,17 +312,6 @@ export class TidyIndex {
       db.close();
     }
   }
-
-  /** Titles and first paragraphs of the documents, for the speech engine's word list. */
-  texts(): { title: string; paragraph: string; file: string }[] {
-    if (!fs.existsSync(this.dbPath)) return [];
-    const db = new DatabaseSync(this.dbPath, { readOnly: true });
-    try {
-      return db.prepare("SELECT file, title, paragraph FROM tidy_docs ORDER BY path").all() as { title: string; paragraph: string; file: string }[];
-    } finally {
-      db.close();
-    }
-  }
 }
 
 /** One index per workspace, kept in the hub's own folder. */
