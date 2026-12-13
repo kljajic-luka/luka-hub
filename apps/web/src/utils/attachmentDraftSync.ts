@@ -524,6 +524,27 @@ export async function flushTarget(
   }
 }
 
+const flushing = new Map<string, Promise<unknown>>();
+
+/**
+ * One save at a time per draft. A send that saves while an earlier save is on its way would
+ * otherwise name the same revision twice and look like another device's edit.
+ */
+export function flushTargetInTurn(
+  target: AttachmentDraftTargetInput,
+  client: AttachmentDraftSyncClient = DEFAULT_CLIENT,
+  storage: DraftSyncStorage | null = defaultStorage()
+): Promise<FlushTargetResult> {
+  const key = draftTargetKey(target);
+  const run = (flushing.get(key) ?? Promise.resolve()).then(() => flushTarget(target, client, storage));
+  const settled = run.catch(() => undefined);
+  flushing.set(key, settled);
+  void settled.then(() => {
+    if (flushing.get(key) === settled) flushing.delete(key);
+  });
+  return run;
+}
+
 export async function promotePreThread(
   workspaceId: string,
   threadId: string,

@@ -405,3 +405,105 @@ extension ComposerUITests {
     shot("sent-edit")
   }
 }
+
+/// Follow-ups with files from the native bar (ADR 0064). Needs the attachments flag on the hub:
+/// `HUB_ATTACHMENTS_TEST_ONLY=on node ops/qa/iphone-sim.mjs --only ComposerUITests/test10_queuedFilesSurviveLeavingTheApp`.
+extension ComposerUITests {
+  func test10_queuedFilesSurviveLeavingTheApp() throws {
+    let policy = hub("GET", "/api/me")["policy"] as? [String: Any]
+    try XCTSkipIf(policy?["attachments"] as? Bool != true, "Set HUB_ATTACHMENTS_TEST_ONLY=on to run the file checks.")
+    let title = "Practice streaks on the home screen"
+    let thread = try XCTUnwrap(threads[title])
+
+    // The Mac started a draft with a file: its words and its file are here too.
+    draft(thread, file: "long.txt", words: "[wait 40s] go on")
+    launch()
+    openThread(title, clear: false)
+    wait("the Mac's words to arrive") { self.fieldText == "[wait 40s] go on" }
+    XCTAssertTrue(pageElement("long.txt").waitForExistence(timeout: 10), "the Mac's file is missing")
+    send.tap()
+    let started = Date()
+    wait("the run to start", timeout: 20) { self.send.label == "Stop generation" && self.send.isEnabled }
+
+    // Away from the app, the Mac adds a file. Back here it is in the composer, and queues alone.
+    XCUIDevice.shared.press(.home)
+    draft(thread, file: "notes.md", words: "")
+    app.activate()
+    wait("a file alone to be a follow-up", timeout: 15) { self.send.label == "Queue follow-up" }
+    shot("queue-file-ready")
+    send.tap()
+    let takeBack = app.webViews.buttons["Edit queued message"].firstMatch
+    XCTAssertTrue(takeBack.waitForExistence(timeout: 10), "the follow-up is not in the queue")
+    wait("the composer to be free again") { self.send.label == "Stop generation" }
+    shot("queue-file-waiting")
+
+    XCUIDevice.shared.press(.home)
+    RunLoop.current.run(until: Date().addingTimeInterval(3))
+    app.activate()
+    XCTAssertTrue(takeBack.waitForExistence(timeout: 10), "the follow-up was lost while the app was away")
+    takeBack.tap()
+    wait("the file to be back in the bar") { self.send.label == "Queue follow-up" }
+    wait("the chip to leave the queue") { !takeBack.exists }
+    field.tap()
+    field.typeText("Read this one")
+    shot("queue-file-taken-back")
+    send.tap()
+    XCTAssertTrue(takeBack.waitForExistence(timeout: 10))
+    XCTAssertTrue(fieldText.isEmpty)
+
+    // The run ends while the app is away. Back here, the follow-up goes out, once.
+    XCUIDevice.shared.press(.home)
+    RunLoop.current.run(until: max(Date().addingTimeInterval(2), started.addingTimeInterval(44)))
+    app.activate()
+    XCTAssertTrue(pageText("I got 1 file: notes.md").waitForExistence(timeout: 30), "the follow-up never reached the agent")
+    XCTAssertFalse(takeBack.exists)
+    shot("queue-file-sent")
+    let sent = (hub("GET", "/api/threads/\(thread)")["messages"] as? [[String: Any]] ?? []).filter { $0["content"] as? String == "Read this one" }
+    XCTAssertEqual(sent.count, 1)
+  }
+
+  private func pageElement(_ text: String) -> XCUIElement {
+    app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+  }
+
+  /// Puts one small text file and these words into the thread's draft, as another device would.
+  private func draft(_ thread: String, file: String, words: String) {
+    let scope: [String: Any] = ["workspaceId": "qa-rhythm", "threadId": thread]
+    let query = "workspaceId=qa-rhythm&threadId=\(thread)"
+    let bytes = Data("hello".utf8)
+    let start = scope.merging(["filename": file, "mimeType": "text/plain", "expectedBytes": bytes.count]) { $1 }
+    let upload = hub("POST", "/api/attachments/uploads", start)["upload"] as? [String: Any]
+    let id = upload?["id"] as? String ?? ""
+    _ = hub("PUT", "/api/attachments/uploads/\(id)/chunks?\(query)", raw: bytes)
+    let done = hub("POST", "/api/attachments/uploads/\(id)/complete", scope)["attachment"] as? [String: Any]
+    let revision = (hub("GET", "/api/attachments/drafts?\(query)")["draft"] as? [String: Any])?["revision"] as? Int ?? 0
+    let item: [String: Any] = [
+      "clientItemId": "itm_\(UUID().uuidString.lowercased())", "attachmentId": done?["id"] as? String ?? "", "filename": file,
+      "sizeBytes": bytes.count, "state": "ready"
+    ]
+    let saved = hub("PUT", "/api/attachments/drafts", scope.merging(["baseRevision": revision, "text": words, "items": [item], "deviceId": "dev_mac"]) { $1 })
+    XCTAssertNotNil(saved["draft"], "the Mac's draft was not saved: \(saved)")
+  }
+
+  /// One request to the QA hub.
+  private func hub(_ method: String, _ path: String, _ body: [String: Any]? = nil, raw: Data? = nil) -> [String: Any] {
+    var request = URLRequest(url: URL(string: hubURL + path)!)
+    request.httpMethod = method
+    if let body {
+      request.httpBody = try? JSONSerialization.data(withJSONObject: body)
+      request.setValue("application/json", forHTTPHeaderField: "content-type")
+    } else if let raw {
+      request.httpBody = raw
+      request.setValue("application/octet-stream", forHTTPHeaderField: "content-type")
+      request.setValue("0", forHTTPHeaderField: "x-upload-offset")
+    }
+    var result: [String: Any] = [:]
+    let answered = expectation(description: "\(method) \(path)")
+    URLSession.shared.dataTask(with: request) { data, _, _ in
+      result = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+      answered.fulfill()
+    }.resume()
+    wait(for: [answered], timeout: 15)
+    return result
+  }
+}

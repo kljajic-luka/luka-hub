@@ -43,7 +43,6 @@ import { ATTACHMENT_CAPABILITIES_SCHEMA, AttachmentCapabilityStore } from "./att
 import {
   ATTACHMENT_STORAGE_SCHEMA,
   AttachmentStorage,
-  AttachmentStorageError,
   type AttachmentStorageOptions
 } from "./attachments/storage.js";
 import {
@@ -53,6 +52,8 @@ import {
   deleteWorkspaceDraftRecords,
   type AttachmentDraftStoreOptions
 } from "./attachments/draftStore.js";
+import { ATTACHMENT_QUEUE_SCHEMA, AttachmentQueueStore } from "./attachments/queueStore.js";
+import { addFileRefs, bindFilesToThread, isFileSentInOtherThread, releaseFileRefs } from "./attachments/refs.js";
 import type { CacheBreak, PreviousTurnCache, ThreadCacheState } from "./usage/cacheBreak.js";
 import { usageKind, type BackgroundSpendRow, type UsageKind } from "./usage/kinds.js";
 import { describeUnseenUpdate, type UnseenUpdateKind } from "./unseenUpdates.js";
@@ -861,6 +862,11 @@ export class HubDatabase {
     });
   }
 
+  /** Follow-ups with files that wait for the running turn (PR 9 / ADR 0064). */
+  openAttachmentQueue(drafts: AttachmentDraftStore, opts?: { now?: () => number }): AttachmentQueueStore {
+    return new AttachmentQueueStore(this.db, (fn) => this.withWriteTx(fn), drafts, opts?.now);
+  }
+
   private txDepth = 0;
   private handoffStore?: HandoffStore;
   private changeHistoryStore?: ChangeHistoryStore;
@@ -1322,6 +1328,7 @@ export class HubDatabase {
     this.db.exec(ATTACHMENT_CAPABILITIES_SCHEMA);
     this.db.exec(ATTACHMENT_STORAGE_SCHEMA);
     this.db.exec(ATTACHMENT_DRAFTS_SCHEMA);
+    this.db.exec(ATTACHMENT_QUEUE_SCHEMA);
     this.db.exec(CHAT_SEND_IDEMPOTENCY_SCHEMA);
     this.db.exec(FINDINGS_SCHEMA);
     this.db.exec(COMPANY_FINDINGS_SCHEMA);
@@ -1799,6 +1806,9 @@ export class HubDatabase {
       this.db
         .prepare(`UPDATE attachment_draft_conflicts SET workspace_id = ? WHERE thread_id = ?`)
         .run(workspaceId, id);
+      this.db
+        .prepare(`UPDATE attachment_queue SET workspace_id = ? WHERE thread_id = ?`)
+        .run(workspaceId, id);
       return this.getThread(id);
     });
   }
@@ -1890,12 +1900,7 @@ export class HubDatabase {
 
   /** True when a message outside this thread already carries the file. */
   hasAttachmentMessageRefInOtherThread(attachmentId: string, threadId: string): boolean {
-    return this.db
-      .prepare(
-        `SELECT 1 FROM attachment_refs
-         WHERE attachment_id = ? AND ref_kind = 'message' AND (thread_id IS NULL OR thread_id != ?) LIMIT 1`
-      )
-      .get(attachmentId, threadId) !== undefined;
+    return isFileSentInOtherThread(this.db, attachmentId, threadId);
   }
 
   /**
@@ -1911,6 +1916,8 @@ export class HubDatabase {
     receipts: readonly MessageAttachmentReceipt[];
     /** Files uploaded before the thread existed. */
     unassignedBlobIds: readonly string[];
+    /** Takes what this turn came from (a draft revision, a queued follow-up). Throwing keeps everything as it was. */
+    claim?: () => void;
   }): { message: MessageRecord; duplicate: ChatSendRecord | null } {
     const { threadId } = opts.message;
     return this.withWriteTx(() => {
@@ -1918,29 +1925,11 @@ export class HubDatabase {
       const earlierMessage = earlier ? this.getMessage(earlier.userMessageId) : null;
       if (earlier && earlierMessage) return { message: earlierMessage, duplicate: earlier };
 
+      opts.claim?.();
       const now = new Date().toISOString();
-      for (const id of opts.unassignedBlobIds) {
-        if (this.hasAttachmentMessageRefInOtherThread(id, threadId)) {
-          throw new AttachmentStorageError(403, "forbidden_thread", "Attachment belongs to another thread");
-        }
-        this.db
-          .prepare(
-            `UPDATE attachment_blobs SET thread_id = ?, updated_at = ? WHERE id = ? AND workspace_id = ? AND thread_id IS NULL`
-          )
-          .run(threadId, now, id, opts.workspaceId);
-      }
-      // Re-checked under the write lock: a file may have moved or been deleted since it was read.
-      for (const receipt of opts.receipts) {
-        const owned = this.db
-          .prepare(
-            `SELECT 1 FROM attachment_blobs
-             WHERE id = ? AND workspace_id = ? AND thread_id = ? AND status IN ('ready', 'redacted')`
-          )
-          .get(receipt.attachmentId, opts.workspaceId, threadId);
-        if (!owned) {
-          throw new AttachmentStorageError(409, "attachment_changed", "A file changed while the message was being sent. Try again");
-        }
-      }
+      const { workspaceId, unassignedBlobIds } = opts;
+      const attachmentIds = opts.receipts.map((receipt) => receipt.attachmentId);
+      bindFilesToThread(this.db, { workspaceId, threadId, attachmentIds, unassignedBlobIds, now });
       const message = this.addChatMessage(
         {
           ...opts.message,
@@ -1957,27 +1946,41 @@ export class HubDatabase {
           )
           .run(threadId, opts.clientSendId, message.id, opts.runId, now);
       }
-      const addRef = this.db.prepare(
-        `INSERT INTO attachment_refs (id, attachment_id, ref_kind, ref_id, workspace_id, thread_id, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`
-      );
-      for (const receipt of opts.receipts) {
-        for (const [kind, refId] of [["message", message.id], ["active_turn", opts.runId]] as const) {
-          addRef.run(`ref_${randomUUID().replace(/-/g, "")}`, receipt.attachmentId, kind, refId, opts.workspaceId, threadId, now);
-        }
-      }
+      addFileRefs(this.db, { kind: "message", refId: message.id, workspaceId, threadId, attachmentIds, now });
+      addFileRefs(this.db, { kind: "active_turn", refId: opts.runId, workspaceId, threadId, attachmentIds, now });
       return { message, duplicate: null };
     });
   }
 
   /** The turn ended: its message keeps the files from here on. */
   releaseActiveTurnAttachmentRefs(runId: string): void {
-    this.db.prepare(`DELETE FROM attachment_refs WHERE ref_kind = 'active_turn' AND ref_id = ?`).run(runId);
+    releaseFileRefs(this.db, "active_turn", runId);
   }
 
   /** At start no run is alive, so a reference left by a crash is dropped. */
   releaseAllActiveTurnAttachmentRefs(): void {
     this.db.prepare(`DELETE FROM attachment_refs WHERE ref_kind = 'active_turn'`).run();
+  }
+
+  /** A request that waits for a usage reset holds its files until it is sent, dropped or refused. */
+  holdFilesForReset(jobId: string, opts: { workspaceId: string; threadId: string; attachmentIds: readonly string[] }): void {
+    addFileRefs(this.db, { ...opts, kind: "scheduled_retry", refId: jobId, now: new Date().toISOString() });
+  }
+
+  releaseFilesForReset(jobId: string): void {
+    releaseFileRefs(this.db, "scheduled_retry", jobId);
+  }
+
+  /**
+   * Drops the references of requests that no longer wait: missed while the Mac slept, or cut
+   * off by a crash between the send and the release. `running` counts only while this hub runs it.
+   */
+  releaseSettledResetFiles(atStart = false): void {
+    const jobs = this.db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'quota_jobs'`).get();
+    const held = jobs
+      ? `AND ref_id NOT IN (SELECT id FROM quota_jobs WHERE state ${atStart ? "= 'waiting'" : "IN ('waiting', 'running')"})`
+      : "";
+    this.db.prepare(`DELETE FROM attachment_refs WHERE ref_kind = 'scheduled_retry' ${held}`).run();
   }
 
   saveQuestionAnswers(messageId: string, threadId: string, answers: Record<string, string | string[]>) {

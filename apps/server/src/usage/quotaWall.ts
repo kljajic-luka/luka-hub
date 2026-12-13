@@ -99,6 +99,9 @@ export function resumePrompt(input: {
   return lines.join("\n");
 }
 
+/** A request he sent as files alone. */
+export const FILES_ONLY_REQUEST = "The attached files. They were sent without words.";
+
 const REQUEST_MARK = "\n\nThe request:\n";
 
 /**
@@ -177,12 +180,15 @@ export interface ResumeRequestPayload {
   messageId: string;
   agent: string;
   prompt: string;
+  /** The files of the request, in order (ADR 0064). Held by `scheduled_retry` references. */
+  attachmentIds?: string[];
 }
 
 export function readResumePayload(value: unknown): ResumeRequestPayload | null {
   const raw = value as Partial<ResumeRequestPayload> | null;
   return raw && typeof raw.threadId === "string" && typeof raw.messageId === "string" &&
-    typeof raw.agent === "string" && typeof raw.prompt === "string" ? (raw as ResumeRequestPayload) : null;
+    typeof raw.agent === "string" && typeof raw.prompt === "string" &&
+    (raw.attachmentIds === undefined || Array.isArray(raw.attachmentIds)) ? (raw as ResumeRequestPayload) : null;
 }
 
 /** Why a waiting request is not sent at the reset, as the card says it; null when it may go. */

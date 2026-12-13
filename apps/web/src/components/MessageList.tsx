@@ -38,6 +38,7 @@ import { hasKickoffBuildStarted } from "../utils/dayOne.ts";
 import { loadCommandRuns } from "../utils/commandRuns.ts";
 import { QuestionReceipt } from "./QuestionReceipt.tsx";
 import { copyToClipboard, formatModelBadge, getAgentVisual } from "../utils/format.ts";
+import type { MessageAttachmentReceipt } from "@luka-ai-hub/core/attachments";
 import type { RunErrorAction } from "../utils/runErrors.ts";
 import type { WallTarget } from "../utils/quotaWall.ts";
 import { maskStreamingHubQuestions } from "../utils/streamReducer.ts";
@@ -95,7 +96,9 @@ interface MessageListProps {
   kickoffBuildAgentLabel?: string;
   onStartKickoffStep?: (kickoffMessage: ThreadMessage, plan: KickoffPlanData) => Promise<void> | void;
   onOpenMascotLab?: () => void;
-  onEditResend?: (content: string) => void;
+  onEditResend?: (content: string, files?: MessageAttachmentReceipt[]) => void;
+  /** Edit and resend brings the message's files back too (ADR 0064). */
+  resendsFiles?: boolean;
   onOpenWorkspaceFile?: (relPath: string, absPath: string) => void;
   onContinueInterrupted?: (promptText?: string) => Promise<void>;
   onHandoff: (msg: ThreadMessage, targetAgent: string, targetPersona?: string) => Promise<void>;
@@ -168,7 +171,9 @@ interface MessageRowProps {
   copiedPack: boolean;
   compactOpen: boolean;
   capturingKind: "idea" | "adr" | "state" | null;
-  onEditResend?: (content: string) => void;
+  onEditResend?: (content: string, files?: MessageAttachmentReceipt[]) => void;
+  /** Edit and resend brings the message's files back too (ADR 0064). */
+  resendsFiles?: boolean;
   onOpenWorkspaceFile?: (relPath: string, absPath: string) => void;
   onContinueInterrupted?: (promptText?: string) => Promise<void>;
   onHandoff: (msg: ThreadMessage, targetAgent: string, targetPersona?: string) => Promise<void>;
@@ -261,6 +266,7 @@ const MessageRow = memo(function MessageRow({
   compactOpen,
   capturingKind,
   onEditResend,
+  resendsFiles,
   onOpenWorkspaceFile,
   onContinueInterrupted,
   onHandoff,
@@ -362,6 +368,7 @@ const MessageRow = memo(function MessageRow({
 
   if (isUser) {
     const sentFiles = Array.isArray(meta.attachments) ? meta.attachments : [];
+    const resendFiles = resendsFiles && sentFiles.length > 0 && !msg.id.startsWith("local-") ? sentFiles : undefined;
     return (
       <div data-message-id={msg.id} data-user-prompt data-prompt-key={msg.clientKey} className={`flex justify-end ${rowClass}`}>
         <div className="group flex min-w-0 max-w-[85%] flex-col items-end sm:max-w-[75%]">
@@ -369,7 +376,7 @@ const MessageRow = memo(function MessageRow({
             <SentAttachmentReceipts
               receipts={sentFiles}
               scope={workspaceId ? { workspaceId, threadId: msg.threadId } : null}
-              sending={msg.id.startsWith("local-")}
+              sending={msg.id.startsWith("local-") || Boolean(meta.attachmentsPending)}
             />
           )}
           {msg.content && (
@@ -383,8 +390,8 @@ const MessageRow = memo(function MessageRow({
               Sent by the hub after the usage limit reset
             </div>
           )}
-          {msg.content && <div className="sent-actions reveal-on-hover flex">
-            <button
+          {(msg.content || resendFiles) && <div className="sent-actions reveal-on-hover flex">
+            {msg.content && <button
               type="button"
               onClick={() => void onCopyText(msg.id, msg.content)}
               aria-label={isCopied ? "Copied" : "Copy message"}
@@ -396,11 +403,11 @@ const MessageRow = memo(function MessageRow({
               ) : (
                 <Copy className="h-3.5 w-3.5" />
               )}
-            </button>
+            </button>}
             {onEditResend && (
               <button
                 type="button"
-                onClick={() => onEditResend(msg.content)}
+                onClick={() => onEditResend(msg.content, resendFiles)}
                 aria-label="Edit and resend"
                 title="Edit and resend"
                 className="inline-flex items-center justify-center text-fg-3 press hover:text-fg"
@@ -1005,6 +1012,7 @@ export function MessageList({
   kickoffBuildAgentLabel,
   onStartKickoffStep,
   onEditResend,
+  resendsFiles,
   onOpenWorkspaceFile,
   onContinueInterrupted,
   onHandoff,
@@ -1222,6 +1230,7 @@ export function MessageList({
             compactOpen={Boolean(expandedCompacts[msg.id])}
             capturingKind={capturingState?.messageId === msg.id ? capturingState.kind : null}
             onEditResend={stableEditResend}
+            resendsFiles={resendsFiles}
             onOpenWorkspaceFile={stableOpenWorkspaceFile}
             onContinueInterrupted={stableContinueInterrupted}
             onHandoff={stableHandoff}

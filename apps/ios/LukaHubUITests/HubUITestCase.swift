@@ -42,6 +42,12 @@ class HubUITestCase: XCTestCase {
       print(app.debugDescription)
       return XCTFail("no row for \(title) in the drawer", file: file, line: line)
     }
+    // After other tests the list is longer, and its end lies under the drawer's footer.
+    for _ in 0..<4 where row.frame.maxY > app.frame.height - 90 {
+      let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.75))
+      from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -260)))
+      RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+    }
     row.tap()
     if !field.waitForExistence(timeout: 20) {
       shot("failure-open-thread")
