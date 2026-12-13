@@ -19,7 +19,7 @@ export function PromptRail({ prompts, active, onJump }: PromptRailProps) {
           aria-label={`Prompt ${index + 1} of ${prompts.length}: ${prompt.preview}`}
           aria-current={index === active ? "true" : undefined}
           onClick={() => onJump(index)}
-          className="group relative flex h-3 min-h-0 w-7 shrink items-center justify-end"
+          className="group relative flex h-[24px] min-h-0 w-[24px] shrink items-center justify-end"
         >
           <span
             aria-hidden

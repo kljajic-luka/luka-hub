@@ -449,7 +449,6 @@ export function CompanyHub({
                       <button
                         type="button"
                         onClick={(event) => onResumeThread(thread, reason, event.detail === 0)}
-                        aria-label={[thread.title, reason, headline].filter(Boolean).join(". ")}
                         className="flex min-h-[52px] min-w-0 flex-1 items-center gap-2 rounded-[inherit] py-2.5 pl-3 pr-1.5 text-left outline-offset-[-2px] transition-colors hover:bg-surface-hover sm:gap-3 sm:pl-4 sm:pr-2"
                       >
                         <span className="min-w-0 flex-1">
@@ -581,7 +580,7 @@ export function CompanyHub({
                 const editingRoles = editingRolesId === ws.id;
                 const wsReviewCount = reviewCountByWorkspace.get(ws.id) ?? 0;
                 return (
-                  <div key={ws.id} className={idx > 0 ? "border-t border-hairline" : ""}>
+                  <div key={ws.id} data-project-row={ws.id} className={idx > 0 ? "border-t border-hairline" : ""}>
                     <div className="group flex items-center gap-2 pr-2 transition-colors hover:bg-surface-hover">
                       <button
                         type="button"

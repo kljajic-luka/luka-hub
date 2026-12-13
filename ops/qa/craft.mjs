@@ -9,6 +9,8 @@ import process from "node:process";
 import { connect, findChrome, launchChrome } from "./cdp.mjs";
 import { armEscTimerInPage, backdropFiltersInPage, composerControlsInPage, focusStopInPage, detachedAfterWheelInPage, idleChromaInPage, pillTimerInPage, pointerCursorsInPage, ringOnCanvasInPage, runningAnimationsInPage, selectAllTextInPage, sidebarRowHeightsInPage, streamPerfInPage, streamShiftInPage, threadOpenInPage, webfontsInPage } from "./craft/browser.mjs";
 import { writeLongStream } from "./fixtures/longStream.mjs";
+import { auditCalm } from "./craft/calmAudit.mjs";
+import { rollback } from "./craft/calmRollback.mjs";
 import { CHECKS } from "./craft/config.mjs";
 import { BASELINE, compareToBaseline, countByKey, lintTokens, readBaseline } from "./craft/lint.mjs";
 import { CEILING_MS, motionCeiling } from "./craft/motion.mjs";
@@ -23,6 +25,7 @@ process.removeAllListeners("warning");
  *
  *   npm run craft                      every check (boots a throwaway hub in headless Chrome)
  *   npm run craft -- --static          contrast and token lint only, no browser (a second)
+ *   npm run craft -- --only calm-audit,calm-rollback --calm-out DIR   also save samples and motion
  *   npm run craft -- --matrix          also print the full contrast matrix as Markdown
  *   npm run craft -- --json FILE       write every result as JSON
  *   npm run craft -- --only a,b        run only those checks (by id from config.mjs)
@@ -86,7 +89,7 @@ if (CHECKS["motion-ceiling"].mode !== "skip") {
 }
 
 // ---- browser checks ----
-const browserIds = ["idle-chroma", "webfonts", "mac-conventions", "keyboard-motion", "press", "inspector", "inspector-overview", "changes-review", "review-comments", "files-context", "a11y-modes", "focus-ring", "sidebar-row-height", "stream-perf", "stream-shift", "composer", "tidy-stream", "thread-open"];
+const browserIds = ["idle-chroma", "webfonts", "mac-conventions", "keyboard-motion", "press", "inspector", "inspector-overview", "changes-review", "review-comments", "files-context", "a11y-modes", "focus-ring", "sidebar-row-height", "stream-perf", "stream-shift", "composer", "tidy-stream", "thread-open", "calm-rollback", "calm-audit"];
 const streamSeconds = Number(valueOf("--stream-seconds") ?? 20);
 const wantBrowser = !has("--static") && browserIds.some((id) => CHECKS[id].mode !== "skip");
 if (wantBrowser) {
@@ -851,9 +854,21 @@ async function runBrowser(chromeBin) {
       }
       await page.close();
     }
+
+    const proof = valueOf("--calm-out");
+    if (CHECKS["calm-rollback"].mode !== "skip") {
+      await rollback(browser, path.join(scratch, "rollback"), proof);
+      record("calm-rollback", true, "⌘K twice during a stream, queued chip, draft, selection and Settings reload at both widths");
+    }
+    if (CHECKS["calm-audit"].mode !== "skip") {
+      const samples = await auditCalm(browser, scratch, proof);
+      const failures = samples.flatMap(s => s.issues.map(i => `${s.name} ${i.rule} ${i.target.join(" ")}: ${i.reason}`));
+      const rows = samples.map(s => `${s.name} ${s.historical ? "historical " + s.historical.length + ", " : ""}${s.total} visible${s.fixture === "idle" ? ", " + s.fixed + " fixed" : ""}, AX ${s.exposed}, ${JSON.stringify(s.regions)}`);
+      record("calm-audit", !failures.length, `${samples.length} samples, +1 probe, ${failures.length} axe violations`, [...rows, ...failures]);
+    }
   } catch (err) {
     for (const id of browserIds) {
-      if (CHECKS[id].mode !== "skip" && !results.some((r) => r.id === id)) record(id, false, `browser run failed: ${err instanceof Error ? err.message.split("\n")[0] : String(err)}`);
+      if (CHECKS[id].mode !== "skip" && !results.some((r) => r.id === id)) record(id, false, `browser run failed: ${err instanceof Error ? err.message.slice(0, 1200) : String(err)}`);
     }
   } finally {
     await browser?.shutdown();

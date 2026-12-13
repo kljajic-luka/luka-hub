@@ -33,6 +33,11 @@ enum HubSettings {
     set { UserDefaults.standard.set(newValue, forKey: soundsKey) }
   }
   static let soundsKey = "soundsEnabled"
+  static let calmUiKey = "calmUi"
+  static var calmUi: Bool {
+    get { UserDefaults.standard.bool(forKey: calmUiKey) }
+    set { UserDefaults.standard.set(newValue, forKey: calmUiKey) }
+  }
 
   /// The page's last theme ("light" or "dark"), so the next launch starts in the same colours.
   static var lastTheme: String? {

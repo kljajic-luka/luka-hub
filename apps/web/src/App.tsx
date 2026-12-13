@@ -321,6 +321,7 @@ import {
   buildKickoffBuildPrompt,
   pickCodingTeammate
 } from "./utils/dayOne.ts";
+import { toggleCalmUi, useCalmUi } from "./utils/calmUi.ts";
 import { installSoundsBridge, playSound, setSoundsEnabled, soundsEnabled } from "./utils/sounds.ts";
 import {
   capacityBanner,
@@ -750,6 +751,7 @@ export function App() {
       return false;
     }
   });
+  const calmUi = useCalmUi();
   const [soundEnabled, setSoundEnabledState] = useState<boolean>(() => soundsEnabled());
   // The iPhone app's Settings → Sounds switch, and this page's own switch, in one state.
   useEffect(() => installSoundsBridge(setSoundEnabledState), []);
@@ -6132,6 +6134,7 @@ export function App() {
       personas,
       chains: CHAIN_PRESETS,
       theme,
+      calmUi,
       soundEnabled,
       pendingReviewCount: viewMode === "hub" ? pendingReviewItems.length : reviewItems.length,
       inspectorOpen: inspectorLayoutMode === "sheet" ? mobileInspectorOpen : inspector.open,
@@ -6188,6 +6191,7 @@ export function App() {
       toggleSidebar: () => (narrow ? setMobileNavOpen((v) => !v) : handleToggleSidebarRail()),
       cycleDensity: () => setDensity(nextDensity(density)),
       toggleTheme,
+      toggleCalmUi,
       toggleSound,
       openMascotLab: () => setMascotLabOpen(true)
     }
@@ -6575,7 +6579,7 @@ export function App() {
   );
 
   return (
-    <div className="studio-shell flex w-full overflow-hidden bg-surface-canvas text-fg">
+    <div data-calm-ui={calmUi} className="studio-shell flex w-full overflow-hidden bg-surface-canvas text-fg">
       {/* Desktop sidebar: shown from 900 px, hidden (drawer) below (ADR 0048 B4); 220–360 px, remembered. */}
       <aside
         ref={sidebarRef}
@@ -6743,7 +6747,7 @@ export function App() {
                   data-checkout={shownChanges.changes?.uncommitted?.checkout}
                   data-revision={shownChanges.changes?.revision}
                   data-state={selectedChanges.status}
-                  aria-label={`Review changes. ${mainFolder ? "Main folder" : selectedChanges.label}: ${changesView ? totalsLabel(changesView) : selectedChanges.note ?? "Unavailable"}${stagedCount > 0 ? `, ${stagedCount} staged` : ""}${changesHeadline ? `. ${changesHeadline}` : ""}`}
+                  aria-description={changesView ? totalsLabel(changesView) : selectedChanges.note ?? "Unavailable"}
                   title={changesView
                     ? `Review ${selectedChanges.label}: ${changedCount} changed file${changedCount === 1 ? "" : "s"} (${totalsText(changesView.files, changesView.totalAdditions, changesView.totalDeletions)})`
                     : `${selectedChanges.label}: ${selectedChanges.note ?? "Unavailable"}`}
@@ -6751,8 +6755,9 @@ export function App() {
                 >
                   {/* "partial" needs the room of the icon and the word "files" where the title bar is narrow. */}
                   <GitBranch className={`h-3.5 w-3.5 shrink-0 ${changesView && isPartial(changesView.files) ? "titlebar-low hidden sm:block" : ""}`} />
-                  <span className="hidden lg:inline">{mainFolder ? "Main folder" : selectedChanges.label}</span>
-                  {changesHeadline && <span>{changesHeadline}</span>}
+                  <span className="sr-only">Review changes. </span>
+                  <span className="sr-only lg:not-sr-only">{mainFolder ? "Main folder" : selectedChanges.label}</span>
+                  {changesHeadline && <span> {changesHeadline}</span>}
                   {changesView && <>
                     <span>{changedCount}</span>
                     {stagedCount > 0 && <span>· {stagedCount} staged</span>}

@@ -553,7 +553,7 @@ export function WorkspaceSidebar({
                 title="Filter threads"
                 aria-label="Filter threads"
                 aria-pressed={filterOpen}
-                className="btn-icon btn-icon-sm !h-6 !w-6"
+                className="btn-icon btn-icon-sm !h-[24px] !w-[24px]"
               >
                 <ListFilter className="h-4 w-4" />
               </button>
@@ -562,7 +562,7 @@ export function WorkspaceSidebar({
                 onClick={() => onNewThread(defaultNewThreadWsId)}
                 title="New thread"
                 aria-label="New thread"
-                className="btn-icon btn-icon-sm !h-6 !w-6"
+                className="btn-icon btn-icon-sm !h-[24px] !w-[24px]"
               >
                 <Plus className="h-4 w-4" />
               </button>
@@ -626,6 +626,7 @@ export function WorkspaceSidebar({
                 <div key={ws.id}>
                 <div
                   data-craft="sidebar-row"
+                  data-project-row={ws.kind === "repo" ? ws.id : undefined}
                   onContextMenu={(e) => {
                     e.preventDefault();
                     const native = showNativeMenu({ x: e.clientX, y: e.clientY }, [
@@ -656,7 +657,7 @@ export function WorkspaceSidebar({
                     onClick={() => toggleProject(ws.id)}
                     aria-expanded={isOpen}
                     aria-label={isOpen ? `Close ${ws.name}` : `Open ${ws.name}`}
-                    className="flex h-full w-6 shrink-0 items-center justify-center rounded-sm pl-1 text-fg-3 hover:text-fg"
+                    className="flex h-full w-[24px] shrink-0 items-center justify-center rounded-sm pl-1 text-fg-3 hover:text-fg"
                   >
                     <ChevronRight aria-hidden className={`h-3 w-3 transition-transform duration-[var(--dur-hover)] ${isOpen ? "rotate-90" : ""}`} />
                   </button>

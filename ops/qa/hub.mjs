@@ -96,7 +96,7 @@ export async function bootHub(scratch, o) {
   fs.mkdirSync(stateDir, { recursive: true });
   const repo = seedProjectRepo(path.join(scratch, "projects", "rhythm"));
   const dbPath = path.join(stateDir, "hub.sqlite");
-  await seedDatabase(ROOT, dbPath, repo);
+  await seedDatabase(ROOT, dbPath, repo, o.calmFixture);
   if (o.autoRuns) seedAccounts(stateDir);
   if (o.guards) await seedGuards(ROOT, dbPath, stateDir);
   fs.mkdirSync(path.join(scratch, "brain"), { recursive: true });
@@ -112,7 +112,7 @@ export async function bootHub(scratch, o) {
     HOST: "127.0.0.1",
     HUB_DIR: scratch,
     HUB_DB_PATH: dbPath,
-    WEB_DIST_DIR: path.join(ROOT, "apps", "web", "dist"),
+    WEB_DIST_DIR: o.webDist ?? path.join(ROOT, "apps", "web", "dist"),
     BRAIN_DIR: path.join(scratch, "brain"),
     PROJECTS_ROOT: path.join(scratch, "projects"),
     CLAUDE_BIN: inert,

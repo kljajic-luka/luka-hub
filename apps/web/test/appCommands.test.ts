@@ -20,6 +20,7 @@ const state: CommandState = {
   personas: [{ id: "grok-critic", handle: "@grok-critic", role: "Critic" }],
   chains: CHAIN_PRESETS,
   theme: "dark",
+  calmUi: false,
   soundEnabled: false,
   pendingReviewCount: 2,
   inspectorOpen: false,
