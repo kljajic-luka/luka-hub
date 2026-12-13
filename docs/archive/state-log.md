@@ -2,6 +2,10 @@
 
 Done entries that left the active `STATE.md`, newest first (ADR 0042 decision 7). The hub moves entries here when it writes the state; agents editing `STATE.md` by hand move the oldest Done entry here too.
 
+## 2026-12-13 (moved by the keep-warm smoke tests)
+
+- **Claude usage (2026-12-13, `fix/claude-usage`)** Usage refreshes both windows from personal /usage. Auto-start verifies credits separately.
+
 ## 2026-12-13 (moved by Tidy up slice 2)
 
 - **Changes slice 4 (2026-12-13, `feat/changes-s4-ship`)** ADR 0058, last slice. One shared watch, no polling, pinned reading with Updates available, full-screen files on the phone.
