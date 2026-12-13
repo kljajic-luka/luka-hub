@@ -8,7 +8,7 @@ import { interruptedWork } from "../usage/quotaWall.js";
 import { createAgyTurn, readLogTail, type AgentTurn, type AgentTurnResult } from "./agentTurn.js";
 import { WIP_COMMIT_SUBJECT, buildFailoverPrompt, clipLines, noSeatSentence, seatUnfit, wipPlan } from "./failover.js";
 import { AUTO_RUN_SLOTS, CLAUDE_SLOT, CODEX_SLOT, laneEngine, laneKey, laneLabel, reviewPlan, seatOrder } from "./lanes.js";
-import { killStrays } from "./strays.js";
+import { killStrays, parseLsofCwds } from "./strays.js";
 import {
   AUTO_RUN_EFFORT,
   AUTO_RUN_LABEL,
@@ -33,6 +33,7 @@ import {
   attemptSpent,
   emptyTiming,
   emptyUsage,
+  isNoChange,
   localDay,
   NO_CHANGE_REASON,
   withTurn,
@@ -330,21 +331,48 @@ function readText(file: string): string | null {
   }
 }
 
-type RunResultFile = { kind: "missing" } | { kind: "invalid"; error: string } | { kind: "valid"; result: AutoRunResult };
+type RunResultFile = { kind: "missing" } | { kind: "invalid"; error: string; details?: string } | { kind: "valid"; result: AutoRunResult };
+
+function stripResultCodeFence(text: string): string {
+  const trimmed = text.replace(/^\uFEFF/, "").trim();
+  const m = /^```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n```$/i.exec(trimmed);
+  return m ? m[1].trim() : trimmed;
+}
+
+function jsonParseDetails(text: string, err: unknown): string {
+  const msg = err instanceof Error ? err.message : String(err);
+  const pos = /position\s+(\d+)/i.exec(msg);
+  if (!pos) return `Parser error: ${msg.slice(0, 200)}`;
+  const at = Number(pos[1]);
+  const start = Math.max(0, at - 60);
+  const end = Math.min(text.length, at + 60);
+  const snippet = text.slice(start, end).replace(/\s+/g, " ");
+  return `Parser error: ${msg.slice(0, 180)}\nAround position ${at}: \`${snippet}\``;
+}
 
 function readResultFile(file: string): RunResultFile {
-  let text: string;
+  let rawText: string;
   try {
-    text = fs.readFileSync(file, "utf8");
+    rawText = fs.readFileSync(file, "utf8");
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") return { kind: "missing" };
     throw err;
   }
+  const cleanText = rawText.replace(/^\uFEFF/, "").trim();
   let raw: unknown;
   try {
-    raw = JSON.parse(text);
-  } catch {
-    return { kind: "invalid", error: "The result file contains invalid JSON." };
+    raw = JSON.parse(cleanText);
+  } catch (err) {
+    const unfenced = stripResultCodeFence(cleanText);
+    if (unfenced !== cleanText) {
+      try {
+        raw = JSON.parse(unfenced);
+      } catch (innerErr) {
+        return { kind: "invalid", error: "The result file contains invalid JSON.", details: jsonParseDetails(unfenced, innerErr) };
+      }
+    } else {
+      return { kind: "invalid", error: "The result file contains invalid JSON.", details: jsonParseDetails(cleanText, err) };
+    }
   }
   const parsed = parseRunResult(raw);
   return parsed.result
@@ -1204,6 +1232,16 @@ export class AutoRunner {
           }
         }
         if (file.kind === "missing") {
+          const cur = this.ledger.get(id);
+          const hasPr = Boolean(cur?.prUrl);
+          const alreadyRepaired = Boolean(cur?.repairs?.some((repair) => repair.kind === "result"));
+          if (!turn.wrapUp && !agent.aborted && !agent.timedOut && agent.errors.length === 0 && Boolean(cur?.conversationId) && !alreadyRepaired) {
+            const next = this.repairOrHold(id, p, { kind: "result", reasons: ["The agent finished without writing the result file."] }, hasPr);
+            if ("turn" in next) {
+              turn = next.turn;
+              continue;
+            }
+          }
           const why = agent.timedOut
             ? "The agent timed out."
             : agent.errors.length
@@ -1212,19 +1250,28 @@ export class AutoRunner {
           return (result = this.finish(id, { status: "failed", reasons: [why] }));
         }
         if (file.kind === "invalid") {
-          const hasPr = Boolean(this.ledger.get(id)?.prUrl);
+          const cur = this.ledger.get(id);
+          const hasPr = Boolean(cur?.prUrl);
           // A budget wrap-up already used its one extra turn to write the file.
-          if (turn.wrapUp || agent.aborted || agent.timedOut || agent.errors.length) {
+          if (turn.wrapUp || agent.aborted || agent.timedOut || (agent.errors.length > 0 && !cur?.conversationId)) {
             return (result = this.finish(id, { status: hasPr ? "ready" : "held", reasons: [file.error] }));
           }
-          const next = this.repairOrHold(id, p, { kind: "result", reasons: [file.error] }, hasPr);
+          const next = this.repairOrHold(id, p, { kind: "result", reasons: [file.error], ...(file.details ? { details: file.details } : {}) }, hasPr);
           if ("record" in next) return (result = next.record);
           turn = next.turn;
           continue;
         }
         const res = file.result;
         if (res.slug === "no-change") {
-          return (result = this.finish(id, { status: "held", title: res.title, notice: res.notice, reasons: [NO_CHANGE_REASON] }));
+          const clean = await this.isWorktreeClean(p.worktree);
+          if (clean) await this.cleanup(p.worktree, `auto/${id}`);
+          return (result = this.finish(id, {
+            status: "held",
+            title: res.title,
+            notice: res.notice,
+            ...(clean ? { worktree: undefined } : {}),
+            reasons: [NO_CHANGE_REASON]
+          }));
         }
         this.patch(id, { title: res.title, notice: res.notice });
 
@@ -1434,8 +1481,10 @@ export class AutoRunner {
     const google = laneEngine(slot).agent === "antigravity";
     const reading = google ? await this.readQuota(slot, AbortSignal.timeout(20_000)).catch(() => null) : (this.lane(slot)?.quota() ?? null);
     const now = this.now().getTime();
-    const full = (reading?.windows ?? []).filter((w) => w.usedFraction >= 0.99 && w.resetsAt && Date.parse(w.resetsAt) > now);
-    return full.length ? Math.max(...full.map((w) => (Date.parse(w.resetsAt!) - now) / 3_600_000)) : google ? 24 : 5;
+    const future = (reading?.windows ?? []).filter((w) => w.resetsAt && Date.parse(w.resetsAt) > now);
+    const full = future.filter((w) => w.usedFraction >= 0.99);
+    const near = full.length ? full : future.filter((w) => w.usedFraction >= 0.85);
+    return near.length ? Math.max(...near.map((w) => (Date.parse(w.resetsAt!) - now) / 3_600_000)) : google ? 24 : 5;
   }
 
   /** What the account's windows read when the run ended, next to the reading from its start. */
@@ -2470,6 +2519,30 @@ export class AutoRunner {
     await this.git(["branch", "-D", branch]);
   }
 
+  private async isWorktreeClean(worktree: string): Promise<boolean> {
+    if (!fs.existsSync(worktree)) return true;
+    const [commits, dirty] = await Promise.all([
+      this.git(["rev-list", "--count", "origin/main..HEAD"], worktree),
+      this.git(["status", "--porcelain"], worktree)
+    ]);
+    return commits.code === 0 && dirty.code === 0 && Number(commits.stdout.trim()) === 0 && dirty.stdout.trim().length === 0;
+  }
+
+  /** Removes empty worktrees left behind by completed no-change runs on earlier versions. */
+  private async sweepEmptyNoChangeWorktrees(): Promise<void> {
+    for (const rec of this.ledger.runs()) {
+      if (!isNoChange(rec) || !rec.worktree || this.controls.has(rec.id)) continue;
+      if (!fs.existsSync(rec.worktree)) {
+        this.patch(rec.id, { worktree: undefined });
+        continue;
+      }
+      if (await this.isWorktreeClean(rec.worktree)) {
+        await this.cleanup(rec.worktree, rec.branch ?? `auto/${rec.id}`);
+        this.patch(rec.id, { worktree: undefined });
+      }
+    }
+  }
+
   // ---- Controls (ADR 0027) ----
 
   /** Stops a live run. Returns the phase it was in. */
@@ -2662,7 +2735,7 @@ export class AutoRunner {
       const p = this.paths(rec);
       if (rec.agentPid && this.pidAlive(rec.agentPid)) {
         const ps = await this.sh("ps", ["-o", "command=", "-p", String(rec.agentPid)], { cwd: this.opts.repoDir });
-        if (ps.stdout.includes(p.runDir)) {
+        if (await this.isOrphanAgentProcess(rec, p.runDir, ps.stdout)) {
           try {
             process.kill(-rec.agentPid, "SIGKILL");
           } catch {
@@ -2697,6 +2770,7 @@ export class AutoRunner {
     }
     recovered.push(...(await this.settleReadyRuns()));
     await this.sweepProofTrees();
+    await this.sweepEmptyNoChangeWorktrees();
     await this.sweepWorktrees();
     return recovered;
   }
@@ -2748,6 +2822,18 @@ export class AutoRunner {
     }
     if (settled.length) await this.git(["worktree", "prune"]);
     return settled;
+  }
+
+  private async isOrphanAgentProcess(rec: AutoRunRecord, runDir: string, psCmd: string): Promise<boolean> {
+    if (psCmd.includes(runDir)) return true;
+    if (laneEngine(rec.slot).agent !== "codex" || !/\bcodex\b.*\bapp-server\b/.test(psCmd)) return false;
+    if (!rec.worktree) return true;
+    const lsof = fs.existsSync("/usr/sbin/lsof") ? "/usr/sbin/lsof" : "lsof";
+    const cwdRes = await this.sh(lsof, ["-w", "-a", "-d", "cwd", "-p", String(rec.agentPid), "-Fpn"], { cwd: this.opts.repoDir });
+    const cwd = rec.agentPid ? parseLsofCwds(cwdRes.stdout).get(rec.agentPid) : undefined;
+    if (!cwd) return false;
+    const inside = (root: string) => cwd === root || cwd.startsWith(`${root}${path.sep}`);
+    return inside(rec.worktree) || inside(runDir);
   }
 
   private async prState(prUrl: string): Promise<{ state: string; mergeCommit?: string } | null> {

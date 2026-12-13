@@ -601,6 +601,13 @@ export class AccountsService {
     };
   }
 
+  /** Cached Antigravity quota groups for one slot (read-only, no CLI spawn). */
+  agyQuotaSnapshot(slot: AgyAccountSlot): { at: string; groups: AgyUsage["groups"] } | null {
+    const cached = this.agyUsage.get(`${slot}` as AgyKey);
+    if (!cached || cached.value.error || cached.value.groups.length === 0) return null;
+    return { at: new Date(cached.at).toISOString(), groups: cached.value.groups };
+  }
+
   private async antigravitySnapshot(refresh: boolean): Promise<AccountSnapshot> {
     const key = this.activeKey();
     const slots = this.addedSlots();

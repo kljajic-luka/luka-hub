@@ -159,6 +159,46 @@ describe("repair turns", () => {
     expect(m.pushed()).toBe(false);
   });
 
+  it("unwraps a single markdown code fence around result.json, sends parse details on invalid JSON, and repairs a missing result when conversationId exists", async () => {
+    const m = fakeShell({ numstat });
+    // 1. Single markdown fence around valid JSON succeeds without a repair turn.
+    const fencedAgent = fakeTurn((input) => {
+      const out = writes()(input);
+      const raw = fs.readFileSync(path.join(input.addDirs[0], "result.json"), "utf8");
+      fs.writeFileSync(path.join(input.addDirs[0], "result.json"), `\uFEFF\`\`\`json\n${raw}\n\`\`\``);
+      return out;
+    });
+    const rFenced = await fixture(m.shell, fencedAgent.turn, { dryRun: true }).runOne(1, "");
+    expect(fencedAgent.inputs).toHaveLength(1);
+    expect(rFenced.proof?.status).toBe("proved");
+
+    // 2. Invalid JSON sends parser details in the repair prompt.
+    let nInvalid = 0;
+    const brokenThenFixed = fakeTurn((input) => {
+      nInvalid += 1;
+      if (nInvalid === 1) {
+        fs.writeFileSync(path.join(input.addDirs[0], "result.json"), '{"type":"fix","body":"bad "quote" here"}');
+        return { conversationId: "conv-json-1" };
+      }
+      return writes()(input);
+    });
+    const rInvalid = await fixture(m.shell, brokenThenFixed.turn, { dryRun: true }).runOne(1, "");
+    expect(brokenThenFixed.inputs).toHaveLength(2);
+    expect(brokenThenFixed.inputs[1].prompt).toMatch(/JSON|Unexpected|quote/i);
+    expect(rInvalid.proof?.status).toBe("proved");
+
+    // 3. Clean finish with missing result.json and a conversationId triggers 1 result repair turn.
+    let nMissing = 0;
+    const missingThenFixed = fakeTurn((input) => {
+      nMissing += 1;
+      if (nMissing === 1) return { conversationId: "conv-miss-1" };
+      return writes()(input);
+    });
+    const rMissing = await fixture(m.shell, missingThenFixed.turn, { dryRun: true }).runOne(1, "");
+    expect(missingThenFixed.inputs).toHaveLength(2);
+    expect(rMissing.proof?.status).toBe("proved");
+  });
+
   it("sends a conflict back to the same conversation, then merges", async () => {
     let rebased = false;
     const m = fakeShell({
@@ -913,6 +953,73 @@ describe("finding queue (ADR 0032, slice 2)", () => {
       expect(db.outcomes.cohortSummary().slots).toMatchObject({ requested: 2, started: 1, emptyQueue: 1 });
     } finally {
       db.close();
+    }
+  });
+
+  it("cleans up empty no-change worktrees while keeping worktrees with commits or uncommitted changes", async () => {
+    const emptyShell = fakeShell({
+      numstat: "",
+      on: (cmd, args) => {
+        if (cmd === "git" && args[0] === "rev-list" && args.includes("--count")) return { code: 0, stdout: "0\n" };
+        if (cmd === "git" && args[0] === "status" && args.includes("--porcelain")) return { code: 0, stdout: "" };
+        return undefined;
+      }
+    });
+    const cleanRunner = fixture(emptyShell.shell, fakeTurn(writes({ ...goodResult, slug: "no-change", title: "No change", notice: "Nothing to do" }, null)).turn);
+    const cleanRec = await cleanRunner.runOne(1, "");
+    expect(cleanRec.status).toBe("held");
+    expect(cleanRec.worktree).toBeUndefined();
+    expect(emptyShell.calls.some((c) => c.cmd === "git" && c.args[0] === "worktree" && c.args[1] === "remove")).toBe(true);
+
+    const dirtyShell = fakeShell({
+      numstat: "",
+      on: (cmd, args) => {
+        if (cmd === "git" && args[0] === "rev-list" && args.includes("--count")) return { code: 0, stdout: "0\n" };
+        if (cmd === "git" && args[0] === "status" && args.includes("--porcelain")) return { code: 0, stdout: " M apps/web/src/App.tsx\n" };
+        return undefined;
+      }
+    });
+    const dirtyRunner = fixture(dirtyShell.shell, fakeTurn(writes({ ...goodResult, slug: "no-change", title: "No change", notice: "Needs Luka" }, null)).turn);
+    const dirtyRec = await dirtyRunner.runOne(1, "");
+    expect(dirtyRec.status).toBe("held");
+    expect(dirtyRec.worktree).toBeDefined();
+  });
+
+  it("recoverOrphans recognizes orphaned codex app-server processes via cwd even when ps omits runDir", async () => {
+    const child = await import("node:child_process").then((cp) => cp.spawn("sleep", ["30"], { detached: true, stdio: "ignore" }));
+    const pid = child.pid!;
+    let exited = false;
+    child.once("exit", () => {
+      exited = true;
+    });
+    try {
+      const m = fakeShell({
+        numstat: "",
+        on: (cmd, args) => {
+          if (cmd === "ps" && args.includes(String(pid))) return { code: 0, stdout: "codex app-server\n" };
+          if (cmd.endsWith("lsof") && args.includes(String(pid))) return { code: 0, stdout: `p${pid}\nn${wt}\n` };
+          return undefined;
+        }
+      });
+      const runner = fixture(m.shell, fakeTurn().turn);
+      const wt = path.join(runner.autoRunDir, "worktrees", "codex-20261213-dead00");
+      fs.mkdirSync(wt, { recursive: true });
+      runner.ledger.start({ id: "codex-20261213-dead00", slot: 8 });
+      runner.ledger.update("codex-20261213-dead00", { phase: "building", agentPid: pid, worktree: wt, owner: { pid: 2 ** 22 + 12345, kind: "hub" } });
+      const recovered = await runner.recoverOrphans();
+      expect(recovered.map((r) => r.id)).toContain("codex-20261213-dead00");
+      await new Promise<void>((resolve) => {
+        if (exited) return resolve();
+        child.once("exit", () => resolve());
+        setTimeout(resolve, 1_500);
+      });
+      expect(exited).toBe(true);
+    } finally {
+      try {
+        process.kill(-pid, "SIGKILL");
+      } catch {
+        // already dead
+      }
     }
   });
 });
