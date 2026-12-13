@@ -152,7 +152,7 @@ process.on("exit", () => {
   chrome?.kill("SIGKILL");
   hub.kill("SIGKILL");
   if (keep) return;
-  fs.rmSync(SCR, { recursive: true, force: true });
+  fs.rmSync(SCR, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   // The Claude CLI keeps a session folder per working folder: drop the ones of this scratch hub.
   const projects = path.join(CLAUDE_CONFIG_DIR, "projects");
   for (const name of fs.existsSync(projects) ? fs.readdirSync(projects) : []) {

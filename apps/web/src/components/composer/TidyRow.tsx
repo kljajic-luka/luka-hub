@@ -488,7 +488,7 @@ function QuestionChip({ question, index, shrinks, openQuestions, onAnswer, onDef
           {answered ? <Check aria-hidden className="h-3.5 w-3.5 shrink-0" /> : <CircleHelp aria-hidden className="h-3.5 w-3.5 shrink-0" />}
           {/* The question gives way first: the answer it assumes stays readable. */}
           <span className={`min-w-0 truncate ${answered ? "text-fg-3" : ""}`}>{question.question}</span>
-          <span className={`max-w-[45%] shrink-0 truncate ${answered ? "font-semibold text-fg" : "text-fg-3"}`}>{option}</span>
+          <span className={`max-w-[55%] shrink-0 truncate ${answered ? "font-semibold text-fg" : "text-fg-3"}`}>{option}</span>
           <ChevronDown aria-hidden className="hidden h-3 w-3 shrink-0 opacity-60 sm:block" />
         </button>
       </Popover.Trigger>

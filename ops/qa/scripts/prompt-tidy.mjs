@@ -599,6 +599,8 @@ export default async function ({ page, base, assert, control, width, theme }) {
     await untilDone();
     await page.sleep(600);
     const w = await q(READ);
+    const cut = await q(`[...document.querySelectorAll('[data-tidy-chips] [data-tidy-question] span:nth-of-type(2)')].filter((s) => s.scrollWidth > s.clientWidth).map((s) => s.textContent)`);
+    assert.deepEqual(cut, [], "a short default is cut off in its chip");
     assert.equal(w.heights.length, 1, `the box changed height: ${w.heights.join(", ")}`);
     assert.equal(w.tops.length, 1, `the box moved: ${w.tops.join(", ")}`);
     const line = await chips();
