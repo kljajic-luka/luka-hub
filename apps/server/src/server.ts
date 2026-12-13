@@ -225,6 +225,9 @@ import {
   type TidyAnswer,
   type TidyRunner
 } from "./promptTidy.js";
+import { adapterTidyRunner, runTidyClean, type TidyCleanRunner, type TidyStreamEvent } from "./tidy/stream.js";
+import { maskSecrets } from "./tidy/mask.js";
+import { TIDY_OUTCOMES, type TidyRunOutcome } from "./tidy/runsStore.js";
 import { createThreadNamer, fallbackThreadTitle } from "./threadNaming.js";
 import { isPlaceholderText } from "./branchName.js";
 import { buildPriorThreadContext, buildResumeHandoffBrief, compactThreadSession } from "./compact.js";
@@ -354,6 +357,8 @@ export interface AppServerDeps {
   runs?: RunManager;
   /** SSE keep-alive interval for long silent agent turns (ms). */
   sseHeartbeatMs?: number;
+  /** Tidy up v3 timings and its neutral working folder (tests shorten and move them). */
+  tidy?: { firstWordTimeoutMs?: number; callTimeoutMs?: number; cwd?: string };
   /** Local speech-to-text for the mic button (whisper.cpp). Absent: voice is off. */
   transcriber?: Transcriber;
   /** Override 7-day retention for `.hub/voice/` recordings (mainly for tests). */
@@ -4131,6 +4136,131 @@ export function createAppServer(deps: AppServerDeps) {
       clearTimeout(timer);
       c.req.raw.signal?.removeEventListener("abort", onClientGone);
     }
+  });
+
+  /**
+   * Tidy up v3 (ADR 0061), server side: one streamed call that only cleans Luka's words.
+   * Events: `runner` (an attempt starts; earlier text is void), `delta` (cleaned words),
+   * `trailer` (kind, ambition, refs, questions), `guard` (hits with the sentence to restore)
+   * and `done` (the final text, timings and the log row's id). It fails open: when no runner
+   * answers, `done` carries his own text. The older `/api/prompt/tidy` is untouched.
+   */
+  app.post("/api/prompt/tidy/stream", async (c) => {
+    const body = await readJsonBody<{ text?: string; workspaceId?: string; threadId?: string }>(c);
+    const text = typeof body.text === "string" ? body.text.trim() : "";
+    if (!text) throw new HttpError(400, "text is required");
+    if (text.length > MAX_PROMPT_TIDY_CHARS) throw new HttpError(413, "This prompt is too long to tidy.");
+    const thread = body.threadId ? db.getThread(body.threadId) : null;
+    const { workspace } = resolveWorkspaceContext(body.workspaceId ?? thread?.workspaceId);
+
+    // A folder with no project in or above it: the call cleans words and needs no rules.
+    const tidyCwd = deps.tidy?.cwd ?? path.join(os.tmpdir(), "luka-hub-tidy");
+    fsSync.mkdirSync(tidyCwd, { recursive: true });
+    // ADR 0061 decision 2: Claude Sonnet at low effort, then Haiku, then Antigravity's fast model.
+    const runners: TidyCleanRunner[] = [];
+    const claude = adapterMap.get("claude");
+    if (claude && !claude.stub && (await claude.available().catch(() => false))) {
+      for (const [model, label] of [["sonnet", "Sonnet"], ["haiku", "Haiku"]] as const) {
+        runners.push(adapterTidyRunner({ adapter: claude, name: `Claude ${label}`, model, effort: "low", modelLabel: `${label} · low`, cwd: tidyCwd }));
+      }
+    }
+    const agy = adapterMap.get("antigravity");
+    if (agy && !agy.stub && (await agy.available().catch(() => false))) {
+      runners.push({
+        id: agy.id,
+        name: "Antigravity",
+        // The catalog is only read if the Claude runners have failed, so it never delays them.
+        run: async (call) => {
+          const catalog: BtwModelCatalog | undefined =
+            deps.accounts && isAccountAgent(agy.id) ? await deps.accounts.modelCatalog(agy.id).catch(() => undefined) : undefined;
+          const fast = resolveFastBtwModel(agy.id, catalog);
+          return adapterTidyRunner({
+            adapter: agy,
+            name: "Antigravity",
+            cwd: workspace.path,
+            workspaceName: workspace.name,
+            inlineSystem: true,
+            ...(fast.model ? { model: fast.model } : {}),
+            ...(fast.effort ? { effort: fast.effort } : {})
+          }).run(call);
+        }
+      });
+    }
+
+    const recent = thread
+      ? db
+          .listMessages(thread.id)
+          .filter((m) => m.role === "user" || m.role === "assistant")
+          .slice(-4)
+          .map((m) => ({ role: m.role, content: m.content }))
+      : [];
+    const repoFiles = workspace.kind === "repo" ? listRepoFiles(workspace.path) : Promise.resolve([] as string[]);
+
+    return streamSSE(c, async (stream) => {
+      const abort = new AbortController();
+      const onClientGone = () => abort.abort(new Error("cancelled"));
+      stream.onAbort(onClientGone);
+      c.req.raw.signal?.addEventListener("abort", onClientGone, { once: true });
+      let writing: Promise<unknown> = Promise.resolve();
+      const emit = (ev: TidyStreamEvent) => {
+        writing = writing.then(() => stream.writeSSE({ event: ev.event, data: JSON.stringify(ev.data) })).catch(() => undefined);
+      };
+      try {
+        await runTidyClean({
+          text,
+          thread: recent,
+          runners,
+          signal: abort.signal,
+          emit,
+          repoFiles,
+          ...(workspace.kind === "repo" ? { repoRoot: workspace.path } : {}),
+          ...(deps.tidy?.firstWordTimeoutMs !== undefined ? { firstWordTimeoutMs: deps.tidy.firstWordTimeoutMs } : {}),
+          ...(deps.tidy?.callTimeoutMs !== undefined ? { callTimeoutMs: deps.tidy.callTimeoutMs } : {}),
+          onAttempt: (runner, reply, attempt) => {
+            db.recordAgentUsage({
+              agent: runner.id,
+              workspaceId: workspace.id,
+              threadId: thread?.id ?? null,
+              model: runner.model ?? null,
+              kind: "prompt_tidy",
+              response: reply.response ?? reply,
+              durationMs: attempt.durationMs
+            });
+          },
+          onResult: (result) => {
+            try {
+              return db.tidyRuns.record(result, { workspaceId: workspace.id, threadId: thread?.id ?? null });
+            } catch (err) {
+              // The log is for learning later; losing a row must not cost him the tidy.
+              console.warn(`[tidy] run not logged: ${err instanceof Error ? err.message : String(err)}`);
+              return undefined;
+            }
+          }
+        });
+      } finally {
+        c.req.raw.signal?.removeEventListener("abort", onClientGone);
+        await writing;
+      }
+    });
+  });
+
+  /** What Luka did with a tidy (sent as is, edited, undone), for the local log. The composer reports it. */
+  app.post("/api/prompt/tidy/runs/:id/outcome", async (c) => {
+    const body = await readJsonBody<{ outcome?: string; sentText?: string; detail?: unknown }>(c);
+    if (!(TIDY_OUTCOMES as readonly string[]).includes(body.outcome ?? "")) {
+      throw new HttpError(400, `outcome must be one of ${TIDY_OUTCOMES.join(", ")}`);
+    }
+    const id = c.req.param("id");
+    if (!db.tidyRuns.get(id)) throw new HttpError(404, "Unknown tidy run");
+    const sentText = typeof body.sentText === "string" ? maskSecrets(body.sentText.slice(0, MAX_PROMPT_TIDY_CHARS)).masked : undefined;
+    const detail = body.detail && typeof body.detail === "object" && !Array.isArray(body.detail) ? (body.detail as Record<string, unknown>) : undefined;
+    const saved = db.tidyRuns.setOutcome(id, {
+      outcome: body.outcome as TidyRunOutcome,
+      ...(sentText !== undefined ? { sentText } : {}),
+      ...(detail ? { detail } : {})
+    });
+    if (!saved) throw new HttpError(409, "This tidy run already has an outcome");
+    return c.json({ ok: true });
   });
 
   app.post("/api/handoff", async (c) => {

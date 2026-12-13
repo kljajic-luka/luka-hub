@@ -59,7 +59,7 @@ describe("one-shot quota checks with a simulated idle-capable subscription", () 
     await advance(1);
     expect(provider.send.mock.calls.map(args => args[0])).toEqual(["Reply only OK"]);
     expect(job.status().result).toBe("Unconfirmed");
-    expect(vi.getTimerCount()).toBe(0);
+    expect(job.status().recovering).toBe(true);
   });
 
   it("claims once across shared models, two connections and restarts on either side of dispatch", async () => {
@@ -78,7 +78,7 @@ describe("one-shot quota checks with a simulated idle-capable subscription", () 
     await advance(hour);
     expect(recovered.status().result).toBe("Unconfirmed");
     expect(provider.send).toHaveBeenCalledTimes(1);
-    expect(provider.read).toHaveBeenCalledTimes(1);
+    expect(provider.read.mock.calls.length).toBeGreaterThan(1);
   });
 
   it("a user turn 30 seconds after reset supersedes the timer", async () => {
@@ -134,7 +134,7 @@ describe("one-shot quota checks with a simulated idle-capable subscription", () 
     job.reconcileWake();
     await advance(1);
     expect(provider.send).toHaveBeenCalledTimes(1);
-    expect(vi.getTimerCount()).toBe(0);
+    expect(job.status().recovering).toBe(true);
   });
 
   it("cancels when disabled during preflight", async () => {
@@ -144,6 +144,57 @@ describe("one-shot quota checks with a simulated idle-capable subscription", () 
       return reading();
     });
     await advance(2 * min);
+    expect(provider.send).not.toHaveBeenCalled();
+  });
+
+  it("retries a failed read across restart and resumes the next cycle", async () => {
+    const { job, provider } = schedule();
+    provider.read.mockResolvedValueOnce(null);
+    await advance(2 * min);
+    expect(job.status().checkAt).toBe(new Date(reset + 2 * min).toISOString());
+    job.stop();
+    const restarted = new QuotaKickoff(db, provider);
+    const peer = new QuotaKickoff(db, provider);
+    provider.read.mockImplementationOnce(async () => reading()).mockImplementationOnce(async () => active(reset + 5 * hour));
+    await advance(min);
+    expect(provider.send).toHaveBeenCalledTimes(1);
+    expect(restarted.status().result).toBe("Confirmed");
+    await advance(5 * hour - min);
+    expect(provider.send).toHaveBeenCalledTimes(2);
+    peer.stop();
+    restarted.stop();
+  });
+
+  it("recovers a delayed confirmation without another send", async () => {
+    const { job, provider } = schedule();
+    await advance(2 * min);
+    provider.read.mockImplementationOnce(async () => active(reset + 5 * hour));
+    await advance(min);
+    expect(job.status()).toMatchObject({ recovering: false, result: "Window confirmed" });
+    expect(provider.send).toHaveBeenCalledTimes(1);
+  });
+
+  it("uses a read-only recovery for a legacy claim with no session clock", async () => {
+    const { job, provider } = schedule();
+    job.stop();
+    db.prepare("UPDATE quota_kickoff SET reset=NULL, through=?, result='Unconfirmed'").run(reset - hour);
+    const restarted = new QuotaKickoff(db, provider);
+    await advance(min);
+    expect(provider.send).not.toHaveBeenCalled();
+    provider.read.mockImplementationOnce(async () => active(reset + 4 * hour));
+    await advance(3 * min);
+    expect(restarted.status().checkAt).toBe(new Date(reset + 4 * hour + min).toISOString());
+    expect(provider.send).not.toHaveBeenCalled();
+  });
+
+  it("cancels the retry when disabled and respects a busy account", async () => {
+    const { job, provider } = schedule();
+    provider.blocked.mockReturnValueOnce("Turn running");
+    await advance(2 * min);
+    expect(job.status().recovering).toBe(true);
+    job.select(null);
+    await advance(hour);
+    expect(provider.read).not.toHaveBeenCalled();
     expect(provider.send).not.toHaveBeenCalled();
   });
 

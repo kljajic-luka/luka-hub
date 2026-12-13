@@ -980,7 +980,10 @@ export class ClaudeCodeAdapter implements AgentAdapter {
     // A persona is not a planner: it answers in `dontAsk`, where anything not
     // pre-approved is denied, with only its own read-only tools loaded.
     const persona = req.personaTools;
-    const permissionMode = persona ? "dontAsk" : execMode === "edit" ? this.editPermissionMode : "plan";
+    // A side question is not one either, and it loads no tools at all. In `plan` the CLI
+    // (seen on 2.1.340) also answers `--model haiku` with Sonnet, so the cheap calls were not cheap.
+    const permissionMode =
+      persona || req.sideQuestion ? "dontAsk" : execMode === "edit" ? this.editPermissionMode : "plan";
     const args = [
       "-p",
       prompt,
@@ -1006,6 +1009,10 @@ export class ClaudeCodeAdapter implements AgentAdapter {
       // A /btw side question answers from the prompt alone: no built-in tools, no MCP
       // connectors (`--tools ""` leaves claude.ai connectors loaded), nothing saved.
       args.push("--tools", "", "--strict-mcp-config", "--no-session-persistence");
+      // ADR 0061 decision 2: a side question may bring its own short system prompt in place of
+      // Claude Code's default one. Never `--bare`: the personal sign-in and the guards stay.
+      const systemPrompt = req.systemPrompt?.trim();
+      if (systemPrompt) args.push("--system-prompt", systemPrompt);
     }
     if (persona) {
       const tools = [

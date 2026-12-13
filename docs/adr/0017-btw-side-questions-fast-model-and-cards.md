@@ -28,3 +28,7 @@
 - Measured live: Claude Haiku/low about 4.5-5.5s, Antigravity Gemini 4 Neon/low about 7.5-9.7s, with the orchestrator still the saved selection.
 - The fast-model choice depends on the `agy models` output format; with no catalog the hub sends no model flag rather than guessing.
 - `npm run lint` scans gitignored `.claude/worktrees/**` copies locally (a service worker there trips `no-undef`); CI is unaffected. Not changed here.
+
+## Amendment (2026-12-13): side questions leave plan mode
+
+In `--permission-mode plan`, Claude Code 2.1.340 answers `--model haiku` with Sonnet 5.5, so side questions, thread names, the Tidy up card and the other Haiku side calls ran on Sonnet. A Claude side question now runs in `dontAsk`, like a persona (anything not pre-approved is denied), still with `--tools ""` and no connectors. Ask-mode turns in a thread stay in `plan`.
