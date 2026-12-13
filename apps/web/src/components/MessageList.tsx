@@ -64,6 +64,7 @@ import { EditChips, TurnActivity, WarningRows } from "./thread/TurnActivity.tsx"
 import { WaitingLine } from "./thread/WaitingLine.tsx";
 import { buildLiveFileChips } from "./LiveFileChips.tsx";
 import { TurnCardChip } from "./TurnCardChip.tsx";
+import { SentAttachmentReceipts } from "./composer/SentAttachmentReceipts.tsx";
 
 interface MessageListProps {
   onHistoryMount?: React.RefObject<(() => void) | null>;
@@ -81,7 +82,7 @@ interface MessageListProps {
   preserveAnchorDuringToggle: (panel: HTMLElement | null, toggle: () => void) => void;
   activeRunId?: string | null;
   threadId?: string | null;
-  workspaceId?: string;
+  workspaceId?: string | null;
   workspaceName?: string;
   workspacePath?: string | null;
   worktreePath?: string | null;
@@ -157,6 +158,7 @@ interface MessageRowProps {
   isLastAssistant: boolean;
   animateRise: boolean;
   busy: boolean;
+  workspaceId?: string | null;
   workspacePath?: string | null;
   worktreePath?: string | null;
   personas: PersonaInfo[];
@@ -248,6 +250,7 @@ const MessageRow = memo(function MessageRow({
   isLastAssistant,
   animateRise,
   busy,
+  workspaceId,
   workspacePath,
   worktreePath,
   personas,
@@ -358,19 +361,29 @@ const MessageRow = memo(function MessageRow({
   const rowClass = `thread-message${isSettled ? " thread-message-settled" : ""}${riseClass}`;
 
   if (isUser) {
+    const sentFiles = Array.isArray(meta.attachments) ? meta.attachments : [];
     return (
       <div data-message-id={msg.id} data-user-prompt data-prompt-key={msg.clientKey} className={`flex justify-end ${rowClass}`}>
         <div className="group flex min-w-0 max-w-[85%] flex-col items-end sm:max-w-[75%]">
-          <div className="max-w-full rounded-2xl rounded-br-sm bg-surface-raised px-4 py-2.5 text-title leading-relaxed text-fg">
-            <div className="whitespace-pre-wrap break-words">{msg.content}</div>
-          </div>
+          {sentFiles.length > 0 && (
+            <SentAttachmentReceipts
+              receipts={sentFiles}
+              scope={workspaceId ? { workspaceId, threadId: msg.threadId } : null}
+              sending={msg.id.startsWith("local-")}
+            />
+          )}
+          {msg.content && (
+            <div className="max-w-full rounded-2xl rounded-br-sm bg-surface-raised px-4 py-2.5 text-title leading-relaxed text-fg">
+              <div className="whitespace-pre-wrap break-words">{msg.content}</div>
+            </div>
+          )}
           {meta.tidyFrame?.text && <SentFrame text={meta.tidyFrame.text} />}
           {meta.sentAfterReset && (
             <div data-sent-after-reset className="mt-1 text-caption text-fg-3">
               Sent by the hub after the usage limit reset
             </div>
           )}
-          <div className="sent-actions reveal-on-hover flex">
+          {msg.content && <div className="sent-actions reveal-on-hover flex">
             <button
               type="button"
               onClick={() => void onCopyText(msg.id, msg.content)}
@@ -395,7 +408,7 @@ const MessageRow = memo(function MessageRow({
                 <Pencil className="h-3.5 w-3.5" />
               </button>
             )}
-          </div>
+          </div>}
         </div>
       </div>
     );
@@ -981,6 +994,7 @@ export function MessageList({
   preserveAnchorDuringToggle,
   threadId,
   workspaceName,
+  workspaceId,
   workspacePath,
   worktreePath,
   agentName,
@@ -1197,6 +1211,7 @@ export function MessageList({
               isStreamingThis || msg.clientKey?.startsWith("local-") || msg.id.startsWith("local-")
             )}
             busy={busy}
+            workspaceId={workspaceId}
             workspacePath={workspacePath}
             worktreePath={worktreePath}
             personas={personas}

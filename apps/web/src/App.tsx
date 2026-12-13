@@ -162,8 +162,17 @@ import {
 import {
   flushTarget as flushAttachmentDraftTarget,
   getOrCreatePreThreadKey,
-  queueDraftSave as queueAttachmentDraftSave
+  promotePreThread,
+  queueDraftSave as queueAttachmentDraftSave,
+  resetPreThreadKey
 } from "./utils/attachmentDraftSync.ts";
+import {
+  attachmentSendLabel,
+  planAttachmentSend,
+  removeSentTiles,
+  type AttachmentSendFiles,
+  type AttachmentSendPlan
+} from "./utils/attachmentSend.ts";
 import {
   classifyClipboardPaste,
   decodeBase64ToFile,
@@ -269,7 +278,7 @@ import type {
   WorkspaceWithMeta,
   WorkspaceKind
 } from "./types.ts";
-import type { ThreadStatusView, UnseenThreadUpdate } from "./api.ts";
+import type { AttachmentDraftTargetInput, ThreadStatusView, UnseenThreadUpdate } from "./api.ts";
 import type { EffortLevel } from "./types.ts";
 import {
   buildKickoffBuildPrompt,
@@ -405,6 +414,14 @@ function updateStripMapForKey(
   }
   stripsRef.current = nextMap;
   setStrips(nextMap);
+}
+
+interface SendDraft {
+  target: AttachmentDraftTargetInput;
+  /** The revision that holds exactly this text and these files. Missing: the hub has another one, and keeps it. */
+  revision?: number;
+  /** Set only when the draft could not move into the new thread. */
+  preThreadKey?: string;
 }
 
 type QueuedPrompt = {
@@ -802,6 +819,7 @@ export function App() {
     threadId: activeThreadId ?? null
   };
   attachmentPromptKeyRef.current[attachmentStripKey] = draftKey;
+  const openThreadWorkspaceId = threads.find((t) => t.id === activeThreadId)?.workspaceId;
 
   useEffect(() => {
     const onVisibility = () => {
@@ -840,6 +858,8 @@ export function App() {
       return;
     }
     if (!activeWorkspaceId || hydratedAttachmentDraftKeysRef.current.has(attachmentStripKey)) return;
+    // While a thread opens, the project can lag a render behind it.
+    if (activeThreadId && openThreadWorkspaceId !== activeWorkspaceId) return;
     let cancelled = false;
     const target = activeThreadId
       ? { workspaceId: activeWorkspaceId, threadId: activeThreadId }
@@ -865,7 +885,7 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [attachmentsEnabled, activeWorkspaceId, activeThreadId, attachmentStripKey, draftKey]);
+  }, [attachmentsEnabled, activeWorkspaceId, activeThreadId, openThreadWorkspaceId, attachmentStripKey, draftKey]);
 
   const attachmentStripHandlers = useMemo(
     () => ({
@@ -997,6 +1017,7 @@ export function App() {
     []
   );
   const stripHere = attachmentsEnabled ? (attachmentStripsByKey[attachmentStripKey] ?? null) : null;
+  const hasFiles = Boolean(stripHere?.tiles.length);
 
   const prompt = draftsByThread[draftKey] ?? "";
   useLayoutEffect(() => {
@@ -2856,6 +2877,8 @@ export function App() {
       tidyFrame?: TidyFrameChoice;
       /** The same lines, to show under his words until the server's copy arrives. */
       tidyFrameShown?: string;
+      /** The files of this turn and the draft they came from (ADR 0064). */
+      files?: AttachmentSendFiles & { clientSendId?: string; draftRevision?: number; preThreadKey?: string };
     } & HandoffOptions): Promise<{ text: string; error?: string }> => {
       if (runsByThreadRef.current[opts.threadId]) {
         const msg = "This thread already has an active run in progress.";
@@ -2878,7 +2901,10 @@ export function App() {
         role: "user",
         agent: "luka",
         content: opts.promptText,
-        metadata: opts.tidyFrame && opts.tidyFrameShown ? { tidyFrame: { ...opts.tidyFrame, text: opts.tidyFrameShown } } : null,
+        metadata: {
+          ...(opts.tidyFrame && opts.tidyFrameShown ? { tidyFrame: { ...opts.tidyFrame, text: opts.tidyFrameShown } } : {}),
+          ...(opts.files ? { attachments: opts.files.receipts } : {})
+        },
         createdAt: new Date().toISOString()
       };
       const assistantId = `local-a-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -2911,7 +2937,7 @@ export function App() {
       const restorePosition = opts.placeAtTop && activeThreadIdRef.current === opts.threadId && viewModeRef.current === "thread"
         ? placePrompt(opts.threadId, userId) : undefined;
       const observed = opts.observedQuestionId;
-      const clientSendId = observed || opts.questionReply ? userId : undefined;
+      const clientSendId = opts.files?.clientSendId ?? (observed || opts.questionReply || opts.files ? userId : undefined);
       updateThreadMessages(opts.threadId, (prev) => [
         ...(observed ? prev.map(m => m.id === observed
           ? { ...m, metadata: { ...m.metadata, questionSupersededBy: userId } } : m) : prev),
@@ -2942,6 +2968,9 @@ export function App() {
               explicitTarget: opts.explicitTarget,
               switchAgent: opts.switchAgent,
               tidyFrame: opts.tidyFrame,
+              attachments: opts.files?.items,
+              draftRevision: opts.files?.draftRevision,
+              preThreadKey: opts.files?.preThreadKey,
               handoffIntent: opts.handoffIntent,
               handoffOverrideMarkdown: opts.handoffOverrideMarkdown
             },
@@ -3503,10 +3532,88 @@ export function App() {
     window.requestAnimationFrame(() => composerRef.current?.focus({ preventScroll: true }));
   }
 
+  const unconfirmedSendRef = useRef<{ signature: string; id: string } | null>(null);
+
+  /** Saves the draft as it is now, so the hub can clear this revision and no later one. */
+  async function flushDraftForSend(key: string): Promise<SendDraft> {
+    window.clearTimeout(attachmentSyncTimersRef.current[key]);
+    delete attachmentSyncTimersRef.current[key];
+    const target = attachmentDraftTargetRef.current[key] ?? (activeThreadId
+      ? { workspaceId: activeWorkspaceId, threadId: activeThreadId }
+      : { workspaceId: activeWorkspaceId, preThreadKey: getOrCreatePreThreadKey(activeWorkspaceId) });
+    queueAttachmentDraftSave(target, {
+      baseRevision: attachmentDraftRevisionRef.current[key] ?? 0,
+      text: prompt,
+      items: (attachmentStripsRef.current[key]?.tiles ?? []).map((t) => ({ ...t.item }))
+    });
+    const res = await flushAttachmentDraftTarget(target);
+    if (res.status !== "synced") return { target };
+    attachmentDraftRevisionRef.current[key] = res.draft.revision;
+    return { target, revision: res.draft.revision };
+  }
+
+  /** The new thread takes over the tiles, and the draft with them. */
+  async function moveDraftToThread(draft: SendDraft, fromKey: string, created: ThreadRecord) {
+    const target = { workspaceId: created.workspaceId, threadId: created.id };
+    const preThreadKey = draft.target.preThreadKey ?? undefined;
+    try {
+      const moved = await promotePreThread(created.workspaceId, created.id, { preThreadKey });
+      if (draft.revision !== undefined && moved) draft.revision = moved.draft.revision;
+      draft.target = target;
+    } catch {
+      // The files are still the workspace's, and the send binds them to the thread.
+      draft.preThreadKey = preThreadKey;
+      resetPreThreadKey(created.workspaceId);
+    }
+    const strip = attachmentStripsRef.current[fromKey];
+    const strips = { ...attachmentStripsRef.current };
+    delete strips[fromKey];
+    if (strip) strips[created.id] = strip;
+    attachmentStripsRef.current = strips;
+    setAttachmentStripsByKey(strips);
+    // The tiles are here already: the saved draft must not bring them back after they were sent.
+    hydratedAttachmentDraftKeysRef.current.add(created.id);
+    attachmentDraftTargetRef.current[created.id] = target;
+    attachmentPromptKeyRef.current[created.id] = created.id;
+    attachmentDraftRevisionRef.current[created.id] = draft.preThreadKey ? 0 : (draft.revision ?? 0);
+    delete attachmentDraftTargetRef.current[fromKey];
+    delete attachmentDraftRevisionRef.current[fromKey];
+  }
+
+  /** The hub has the message: its tiles go, and the revision follows what the hub cleared. */
+  function finishSentDraft(key: string, files: AttachmentSendFiles) {
+    const sent = new Set(files.receipts.map((r) => r.clientItemId ?? ""));
+    updateStripMapForKey(key, (cur) => removeSentTiles(cur, sent), attachmentStripsRef, setAttachmentStripsByKey);
+    const target = attachmentDraftTargetRef.current[key];
+    if (!target) return;
+    void fetchAttachmentDraft(target).then((res) => {
+      attachmentDraftRevisionRef.current[key] = res.draft.revision;
+      // A file added while the message was on its way belongs to the next draft.
+      if (attachmentStripsRef.current[key]?.tiles.length) scheduleAttachmentDraftSync(key);
+    }).catch(() => undefined);
+  }
+
   async function handleSend(e?: FormEvent, opts: { steer?: boolean } = {}) {
     e?.preventDefault();
     const trimmed = prompt.trim();
-    if (!trimmed || blockedClaude || awaitingHistory || sendingKeysRef.current.has(draftKey) || stoppingRunsRef.current.has(draftKey)) return;
+    const filePlan: AttachmentSendPlan = attachmentsEnabled
+      ? planAttachmentSend(attachmentStripsRef.current[attachmentStripKey]?.tiles ?? [])
+      : { status: "none" };
+    if ((!trimmed && filePlan.status === "none") || blockedClaude || awaitingHistory || sendingKeysRef.current.has(draftKey) || stoppingRunsRef.current.has(draftKey)) return;
+    if (filePlan.status === "waiting" || filePlan.status === "blocked") {
+      showToast(filePlan.message, "error");
+      return;
+    }
+    const files = filePlan.status === "ready" ? filePlan : null;
+    // Nothing that cannot carry the files sends the words without them.
+    if (files && activeThread?.autoRunId) {
+      showToast("An Auto Run cannot take files. Remove them to send your note.", "error");
+      return;
+    }
+    if (files && activeThread && runsByThreadRef.current[activeThread.id]) {
+      showToast("Files can be sent once this turn ends.", "error");
+      return;
+    }
     // Send never waits for Tidy up: mid-stream it sends his own text and drops the call.
     const tidyNow = tidyRef.current.phase !== "idle" && tidyRef.current.key === draftKey ? tidyRef.current : null;
     // Mid-Restructure the box still holds the tidied text, so it goes with that tidy's frame.
@@ -3582,12 +3689,15 @@ export function App() {
     };
 
     let thread = currentThread;
+    const title = deriveThreadTitle(trimmed || attachmentSendLabel(files?.receipts ?? []));
+    let stripKey = attachmentStripKey;
     try {
+      const draft = files ? await flushDraftForSend(stripKey) : undefined;
       if (!thread || thread.workspaceId !== activeWorkspaceId) {
         await waitForSelection(null, selectedAgent);
         const created = await createThread({
           workspaceId: activeWorkspaceId,
-          title: deriveThreadTitle(trimmed),
+          title,
           titleSource: "prompt",
           activeAgent: selectedAgent,
           mode: "ask",
@@ -3596,6 +3706,10 @@ export function App() {
         setDraftPersonaEngine(null);
         thread = created;
         setThreads((prev) => [created, ...prev]);
+        if (draft) {
+          await moveDraftToThread(draft, stripKey, created);
+          stripKey = created.id;
+        }
         if (
           activeThreadIdRef.current === activeThreadId &&
           activeWorkspaceIdRef.current === activeWorkspaceId &&
@@ -3611,14 +3725,23 @@ export function App() {
           saveLastThreadId(created.id);
         }
       } else if (thread.title === "New thread") {
-        const renamed = await updateThread(thread.id, { title: deriveThreadTitle(trimmed), titleSource: "prompt" });
+        const renamed = await updateThread(thread.id, { title, titleSource: "prompt" });
         thread = renamed;
         setThreads((prev) => prev.map((t) => (t.id === renamed.id ? renamed : t)));
       }
       setThreadError(thread.id, null);
 
+      // A send whose answer got lost keeps its id, so sending the same thing again cannot run it twice.
+      const signature = JSON.stringify([thread.id, trimmed, files?.items.map((i) => i.attachmentId)]);
+      const unconfirmed = unconfirmedSendRef.current;
+      const clientSendId = unconfirmed?.signature === signature ? unconfirmed.id : `send-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+      if (files) unconfirmedSendRef.current = { signature, id: clientSendId };
+
       await runStreamingTurn({
         promptText: trimmed,
+        ...(files && draft
+          ? { files: { items: files.items, receipts: files.receipts, clientSendId, draftRevision: draft.revision, preThreadKey: draft.preThreadKey } }
+          : {}),
         placeAtTop: true,
         observedQuestionId: pendingBatch(messages)?.id,
         provenance,
@@ -3635,6 +3758,10 @@ export function App() {
           reportTidied();
           clearHandoffDraft();
           for (const key of keys) setPromptForKey(key, (current) => current === prompt ? "" : current);
+          if (files) {
+            unconfirmedSendRef.current = null;
+            finishSentDraft(stripKey, files);
+          }
           finishSending();
         }
       });
@@ -5675,7 +5802,7 @@ export function App() {
     const titles = new Map<string, string>();
     let prompt: string | null = null;
     for (const m of messages) {
-      if (m.role === "user") prompt = m.content.split("\n")[0]!.trim().slice(0, 80);
+      if (m.role === "user") prompt = (m.content || attachmentSendLabel(m.metadata?.attachments ?? [])).split("\n")[0]!.trim().slice(0, 80);
       else if (prompt) titles.set(m.id, prompt);
     }
     return titles;
@@ -6179,6 +6306,7 @@ export function App() {
                       streamingMessageId={streamingMessageId}
                       preserveAnchorDuringToggle={preserveAnchorDuringToggle}
                       threadId={activeThreadId}
+                      workspaceId={activeThread?.workspaceId ?? activeWorkspaceId}
                       workspaceName={activeWorkspace.name}
                       workspacePath={activeWorkspace.path}
                       worktreePath={activeThread?.worktreePath}
@@ -6427,6 +6555,7 @@ export function App() {
                     stopping={stopping}
                     sending={sending}
                     canSend={!awaitingHistory && !blockedClaude}
+                    hasAttachments={hasFiles}
                     menu={{
                       agents: (["claude", "antigravity", "grok"] as const)
                         .map((id) => ({ id, telemetry: telemetry?.agents.find((a) => a.id === id) }))
@@ -6528,11 +6657,11 @@ export function App() {
                     onKeyDown={(e) => {
                       const action = composerKeyAction(
                         { key: e.key, metaKey: e.metaKey, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, altKey: e.altKey, isComposing: e.nativeEvent.isComposing },
-                        { running: composerRunning, hasText: Boolean(prompt.trim()) }
+                        { running: composerRunning, hasText: Boolean(prompt.trim()), hasAttachments: hasFiles }
                       );
                       if (!action) return;
                       if (action === "restore-last") {
-                        const last = [...messages].reverse().find((m) => m.role === "user")?.content;
+                        const last = [...messages].reverse().find((m) => m.role === "user" && m.content)?.content;
                         if (!last || prompt) return;
                         e.preventDefault();
                         handlePromptChange(last);
@@ -6676,7 +6805,7 @@ export function App() {
                       ) : (
                         <button
                           type="submit"
-                          disabled={!prompt.trim() || awaitingHistory || blockedClaude}
+                          disabled={(!prompt.trim() && !hasFiles) || awaitingHistory || blockedClaude}
                           aria-label="Send message"
                           // Wake the Taptic Engine at touch-down, so the send haptic lands on time.
                           onPointerDown={() => prepareHaptic("send")}

@@ -12,6 +12,12 @@ export interface ActiveThreadRun {
   startedAt: string;
 }
 
+/** The same words and the same files: two messages with files alone are both empty text. */
+function sameSend(a: ThreadMessage, b: ThreadMessage): boolean {
+  const files = (m: ThreadMessage) => (m.metadata?.attachments ?? []).map((f) => f.attachmentId).join();
+  return a.content === b.content && files(a) === files(b);
+}
+
 /**
  * Merges server-fetched DB messages with any active local streaming placeholder(s)
  * for the same thread so live UI tokens are never dropped during background refreshes
@@ -46,7 +52,7 @@ export function mergeFetchedMessagesWithLive(
       m.id === activeRun.userMessageId
     ) {
       const localUser = current.find(
-        (c) => c.role === "user" && c.id.startsWith("local-u-") && c.content === m.content
+        (c) => c.role === "user" && c.id.startsWith("local-u-") && sameSend(c, m)
       );
       if (localUser) {
         return { ...m, clientKey: localUser.clientKey ?? localUser.id };
@@ -80,7 +86,7 @@ export function mergeFetchedMessagesWithLive(
     if (
       msg.role === "user" &&
       (!activeRun.userMessageId || !fetchedIds.has(activeRun.userMessageId)) &&
-      !preservedFetched.some((f) => f.role === "user" && f.content === msg.content)
+      !preservedFetched.some((f) => f.role === "user" && sameSend(f, msg))
     ) {
       extras.push(msg);
     }

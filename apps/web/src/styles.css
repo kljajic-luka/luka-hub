@@ -2955,5 +2955,60 @@ html[data-input="keyboard"] :is(.btn, .btn-icon, .press, .buddy-button, .buddy-p
   animation-duration: var(--dur-fade-rm);
 }
 
+/* ---------- Files on a sent message (PR 8 / ADR 0064) ---------- */
 
+.sent-att-list {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  max-width: 100%;
+  margin-bottom: 6px;
+}
 
+.sent-att-chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(240px, 72vw);
+  min-height: 44px;
+  padding: 4px 12px;
+  border: 1px solid var(--color-hairline);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-raised);
+  transition: border-color var(--dur-hover) ease;
+}
+
+@media (hover: hover) {
+  .sent-att-chip:hover:not(:disabled) {
+    border-color: var(--color-hairline-strong);
+  }
+}
+
+.sent-att-body {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 160px;
+  margin-top: 12px;
+  overflow: hidden;
+  border: 1px solid var(--color-hairline);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-raised);
+}
+
+.sent-att-text {
+  align-self: stretch;
+  width: 100%;
+  max-height: 50dvh;
+  margin: 0;
+  padding: 12px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  color: var(--color-fg);
+  font-family: var(--font-mono);
+  font-size: var(--text-meta);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

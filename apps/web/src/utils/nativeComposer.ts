@@ -51,6 +51,8 @@ export interface NativeComposerState {
   sending: boolean;
   /** False while the thread's history is still loading. */
   canSend: boolean;
+  /** Files wait in the strip: Return and the send button work without words. An older app ignores it. */
+  hasAttachments: boolean;
   voice: NativeVoicePhase;
   voiceElapsed: number;
   menu: NativeMenuItem[];
