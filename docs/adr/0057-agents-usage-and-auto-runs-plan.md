@@ -1,7 +1,7 @@
 # 0057. Agents, usage and auto runs: nine decisions and the defaults
 
 - Date: 2026-12-12
-- Status: Accepted. Slices a, b and b2 are implemented; slices c to f follow, one pull request each.
+- Status: Accepted. Slices a, b, b2, c, d and e are implemented; slice f follows once 14 days of usage numbers exist.
 - Deciders: Luka (nine interactive answers, then the plan itself), Claude Code (the defaults below, which Luka can override)
 - Plan: [docs/ideas/2026-12-12-agents-usage-auto-runs-plan.md](../ideas/2026-12-12-agents-usage-auto-runs-plan.md)
 - Report: [docs/research/2026-12-12-agents-usage-auto-runs](../research/2026-12-12-agents-usage-auto-runs/ledger.md) (rows AU01 to AU22)
@@ -93,10 +93,19 @@ Luka can override any of these.
 - **One gate for turns the hub starts** (`apps/server/src/usage/guard.ts`): paused, not signed in, out of quota, or Gemini's last 5% for extras. Each refusal has a code and a sentence.
 - **Measured for real** (scratch hub, 2026-12-12; Claude Code 2.1.340, Codex 0.175.0, agy 1.5.30), first request of a thread's second turn: Claude 27,105 tokens with 66% from cache, Codex 21,775 with 98%, Antigravity 11,937 with 78%. A change from Haiku to Sonnet on Claude read 43% and was logged as a model change.
 
+## What slice e built
+
+- **One stored chain of seats.** Claude, A1, A3 and, while its switch is on, Codex, in an order kept with the ledger settings (`seatOrder` in `apps/server/src/autoRun/lanes.ts`). A start takes the first seat in that order that is signed in, free, not paused and not used up. The seat list numbers the seats in that order. The order is set with `PUT /api/auto-runs/seats`; the sheet has no control to reorder yet.
+- **The Codex seat sits behind a switch that is off.** The switch is under the seat list and says what turning it on does. With it on, Codex is the last seat, on the personal ChatGPT sign-in through the unmodified CLI and the hub's own adapter, so the sign-in check runs on every turn and the agent gets no pull-request workflow. With it off, no run starts on Codex and none moves to it.
+- **Failover at a quota wall.** When a turn ends on its engine's own limit, the runner pauses that seat until its reset and takes the next seat in order that passes the same gate as a start. Work in progress becomes its own commit on the run's branch, not pushed. The run goes on in the same worktree with a brief: the commits, the diff summary, the files the stopped turn changed and the commands it ran, the last check or proof output, then the run's own prompt. A run moves at most once. It keeps its id, its claim and fencing token, what is left of its budget and its frozen red test. A short rate limit (429) is not a wall and ends the run as before.
+- **Proof, review and fencing are unchanged** (`proof.ts`, `review.ts`, the claim code in `findings.ts`). The proof needs the first commit on a branch to be the red test alone, so the runner commits work in progress only on top of the agent's own first commit; before that the work stays in the worktree, uncommitted. Both engines count as authors, so the reviewer is a Claude model that wrote none of the change (Opus when Claude Sonnet wrote a part, else Sonnet); with none the pull request waits as `ready`, as before.
+- **Restart after the reset.** A run that stops at a wall with no seat to move to leaves one job on the reset clock, for the seat whose used-up windows reset first, and only when the provider reported that reset. One minute after it the hub does one ordinary Start of one run, so the kill switch, the sign-in, the seat gates and the daily cap all apply. This sends Luka's own queued work, not a quota prompt (ADR 0059). The stopped run's row says when the restart is due, what it started, or why it started nothing. A missed or unknown restart is never tried again. A Google seat is now paused until the reset its own reading names (24 hours when it names none).
+- **Rehearsed for real** on a scratch hub with `--no-merge` (`ops/qa/rehearsals/auto-run-failover.mjs`; Claude Code 2.1.340, Codex 0.175.0; the limit forced, GitHub a local origin and a stub `gh`). A forced Claude limit moved a real run to Codex in the same worktree, with the work in progress as its own commit, not pushed. Codex finished the fix. The guardrails, the four checks and the frozen proof then passed on the red test Claude had committed, and only after that was the branch pushed. With Claude as the only seat, four runs stopped at the limit: the restart started nothing with the kill switch on, started nothing with the cap used up, was missed while the hub was down and not tried again, and in the last cycle started the next run one second after its time with nobody clicking. Not exercised for real: a provider's own limit, a Google seat on either side of a move, the review of a moved run (merging was off) and the unknown end of a restart.
+
 ## Consequences
 
 - The auto-run loop is not rewritten. The report's separate jobs and attempts tables, a Tauri shell, native question tools and an MCP history tool are not built.
 - A larger brief can carry noise from the last reply. Its cap, the head-and-tail rule and `npm run eval:handoff` guard that, and slice b stops if the evals get worse.
 - Keep-warm may never ship. That is an accepted outcome when the numbers do not justify it.
-- The seat order Claude Sonnet, A1, A3 is fixed in code after slice a. Slice e stores it and adds failover.
+- The seat order Claude Sonnet, A1, A3 was fixed in code after slice a. Since slice e it is stored, Codex can join it behind its switch, and a run can move one seat down it at a quota wall.
 - The sheet has no per-seat Start button any more. Run next and Run on a finding choose the seat by the order above; Start all uses every free seat.

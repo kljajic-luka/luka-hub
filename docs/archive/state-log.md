@@ -2,6 +2,10 @@
 
 Done entries that left the active `STATE.md`, newest first (ADR 0042 decision 7). The hub moves entries here when it writes the state; agents editing `STATE.md` by hand move the oldest Done entry here too.
 
+## 2026-12-13 (moved by agents slice e)
+
+- **Tidy up v3 slice 1 (2026-12-13, `feat/tidy-stream-server`)** ADR 0061, server only. `/api/prompt/tidy/stream` cleans in one streamed Sonnet call with a guard, secret masking and `tidy_runs`. First words 0.8 s median on the 10 private prompts, guard fired on 0. Composer unchanged.
+
 ## 2026-12-13 (moved by quota recovery)
 
 - **Guards (2026-12-12, `feat/usage-guards`)** Agents plan slice d, ADR 0057. A turn that runs out of usage gets a card: Continue on the engine with room, or Wait for reset. Cold-thread and model-change hints.

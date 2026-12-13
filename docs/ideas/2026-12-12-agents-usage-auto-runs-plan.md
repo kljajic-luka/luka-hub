@@ -2,7 +2,7 @@
 
 - Date: 2026-12-12
 - Author: Claude Code, with Luka (9 interactive answers)
-- Status: **Approved by Luka on 2026-12-12 (9 answers, then the plan itself; ADR 0057). Slices a, b, b2, c and d are built (b2, Codex starts ahead, was added by Luka's answer on 2026-12-12); slice e is next.** The slice protocol and the slice a build spec were added the same day, so each slice can run on its own.
+- Status: **Approved by Luka on 2026-12-12 (9 answers, then the plan itself; ADR 0057). Slices a, b, b2, c, d and e are built (b2, Codex starts ahead, was added by Luka's answer on 2026-12-12); slice f is next, once 14 days of usage numbers exist (from 2026-12-26).** The slice protocol and the slice a build spec were added the same day, so each slice can run on its own.
 - Report: [docs/research/2026-12-12-agents-usage-auto-runs](../research/2026-12-12-agents-usage-auto-runs/ledger.md) (rows AU01 to AU22)
 - Builds on: ADR 0036 (handoff), ADR 0012 (capacity switcher), ADR 0008 (usage bars), ADR 0031 to 0035 and 0053 (auto runs)
 - Shares parts with: [the window kickoff idea](2026-12-12-subscription-window-kickoff.md) (PR #192)
@@ -173,6 +173,8 @@ Added on 2026-12-12 from slice b's numbers and Luka's answer (ledger AU04).
   - *The restart.* Only a run that stopped at a wall with no seat to move to leaves a job (`restart_auto_run`). It waits for the seat whose used-up windows reset first (`restartWindow`), and only for a reset the provider reported. One minute after it the hub does one ordinary Start of one run, so the kill switch, the sign-in, the seat gates and the daily cap apply; the finding the stopped run gave back is the likely pick. A Start click that finds every seat out still only shows its reasons. A missed or unknown restart is never tried again; the stopped run's row says so. There is no cancel control: the kill switch stops a waiting restart from starting anything.
   - *A Google seat's pause* now ends at the reset its own `agy usage` reading names (24 hours when it names none), so a restart one minute after that reset finds the seat free. Its readings also go to the reset clock.
   - *Tokens.* A run that ends on Codex counts its tokens apart from Google's and Claude's in the cohort view (`codexTokens`). A run that moved is counted for the seat it ended on.
+  - *The queue's own rule still counts.* A run that stops at a wall is one of its finding's three runs without a verdict (`MAX_FINDING_ATTEMPTS`, unchanged). A finding that meets three walls goes to Luka instead of back to the queue.
+  - *Rehearsed for real* (`ops/qa/rehearsals/auto-run-failover.mjs`, scratch hub, `--no-merge`, the limit forced, GitHub a local origin and a stub `gh`): Claude to Codex in one worktree with the gate passing on Claude's red test, and four restarts (kill switch on, cap used up, missed, started one second after its time). The first rehearsal found that the brief listed no commands for a Claude turn; fixed and rehearsed again. Not exercised for real: a provider's own limit, a Google seat on either side of a move, the review of a moved run, the unknown end of a restart.
 
 ### 9. Keep-warm, only where justified (slice f)
 
@@ -344,7 +346,8 @@ The architecture sections above are the spec. Each session starts with the check
 - A larger brief can carry noise from the last reply. The cap, the head-and-tail rule and the eval guard it.
 - A resumed engine can act on stale memory. The re-read list and the Git ancestry gate stay.
 - Re-running an interrupted request can repeat a step. The request that is sent again lists the files the stopped turn changed and the commands it ran, and slice d rehearsed it on real engines without a repeat. It is still an instruction to a model, not a lock: a command with a side effect outside the repo can run twice if an engine ignores it.
-- A second engine can misread half-done auto-run work. The frozen red test and the fail-closed review still decide the merge.
+- A second engine can misread half-done auto-run work. The frozen red test and the fail-closed review still decide the merge. Slice e's brief tells the next engine what is committed and what already ran; like slice d's note it is an instruction to a model, not a lock.
+- A restart after a reset starts real work with nobody clicking. It is one ordinary Start of one run, inside the cap and behind the kill switch, and it happens only after a run stopped at a wall; it is still the first place where the hub starts an auto run by itself.
 - The cache numbers cover Claude only, for 12 days, and include desktop sessions. Codex's shorter window may change decision 5; slice c is what tells.
 - `runner.ts` is large. Slices a and e change it in small steps behind tests.
 
@@ -352,8 +355,8 @@ The architecture sections above are the spec. Each session starts with the check
 
 | Fact | As of | Recheck by |
 |---|---|---|
-| The ChatGPT trial ends; the Codex seat and the Send-to-Codex path depend on a plan. Slice b checked on 2026-12-12: signed in with ChatGPT, plan type `team`, personal workspace | 2026-12-12 | 2026-12-25 |
-| Google's Antigravity terms and the reported suspensions of 3 to 10 December for ACP use (no statement from Google) | 2026-12-12 | 2026-12-14 |
+| The ChatGPT trial ends; the Codex seat and the Send-to-Codex path depend on a plan. Slice b checked on 2026-12-12: signed in with ChatGPT, plan type `team`, personal workspace. Slice e's rehearsal ran a real Codex turn on that sign-in on 2026-12-13 | 2026-12-13 | 2026-12-25 |
+| Google's Antigravity terms and the reported suspensions of 3 to 10 December for ACP use. Slice e searched once on 2026-12-13 (news reports, not the terms page itself): Google is reported to have rewritten the terms in late November so that the unmodified harness may run through supported interfaces (ACP, as a subagent, headless), a violation costs access to the tool and not the Google account, and using its sign-in tokens inside other software stays banned. Nothing was found on the December reports. The hub runs the unmodified `agy` with each account's own sign-in and reads no token | 2026-12-13 | before slice f, at the terms page itself |
 | Antigravity's implicit cache gets a 5-minute minimum lifetime and a write fee | 2026-12-12 | 2027-01-12 |
 | Claude Code setting names, checked by slice d against the docs and the 2.1.340 binary: `autoContinueAtUsageLimit` (waits only in the interactive app, never in `-p`), `promptCacheTtl` ("5m" or "1h", env `CLAUDE_CODE_PROMPT_CACHE_TTL`) and `idleCompaction` exist. The status line gives `rate_limits.five_hour` and `seven_day`; its cache fields are still unverified. `--fork-session`, `--no-session-persistence`, `agy acp` and `codex app-server daemon` exist in the installed versions (2.1.340, 1.5.30, 0.175.0) | 2026-12-12 | before slice f |
 | What Claude Code prints at the limit in `-p` mode ("You've hit your session limit · resets 3:45pm", then a non-zero exit, no wait). Read from the docs and the 2.1.340 binary; Luka's own logs hold no real limit failure yet, so the first real one should be compared with `HARD_LIMIT` in `usageParser.ts` | 2026-12-12 | at the first real Claude limit, or 2027-03-12 |
@@ -499,4 +502,23 @@ Rules: the proof, the review and the fencing are not changed; ask me if failover
 Done when: a rehearsed quota wall moves a run to the next seat in the same worktree and the gate still holds; an all-out queue restarts after the reset.
 
 End with "Slice e is finished. Status: Finalized." and the kickoff for slice f.
+```
+
+### Slice f
+
+Written by the slice e session on 2026-12-13. Not before 2026-12-26: the gate needs 14 days of slice c's numbers, and the meter began on 2026-12-12.
+
+```text
+Model and effort for this session: Opus 5.5, high. Set both before sending this.
+
+Run slice f of docs/ideas/2026-12-12-agents-usage-auto-runs-plan.md ("Keep-warm, if justified").
+
+Follow "How every slice runs" in that plan from start to finish. Work on your own. Ask me only what that section says to ask, as a card with the recommended option first.
+
+Scope: section 9 (smoke tests on the installed CLIs first, the gate to enable per engine, the rules if enabled) and the slice f row under "Slices b to f". Before building anything: run the smoke tests, pull 14 days of slice c's numbers, and reread the plan terms. Ledger rows AU06, AU07, AU08 and AU21.
+Carried over from the last slices: Do not start before 2026-12-26; the meter (usage_events with kind and first-request columns, slice c) began on 2026-12-12 and the gate needs 14 days. A keep-warm ping is a prompt the hub sends on its own: ADR 0059 allows only opt-in kickoffs, and ADR 0057 says a ping stays off unless I reopen that rule with the evidence, so the card is always asked, per engine, with the numbers and the recommended answer first. The reset clock (apps/server/src/quotaClock.ts) has two runners since slices d and e, registered as the third argument of accounts.startResetChecks in apps/server/src/index.ts: resume_request and restart_auto_run. A keep-warm job would be a third kind there, would go through accounts.guardHubTurn(agent, kind) and would be counted in the meter under its own kind. Slice e built the seat chain and failover (section 8, "As built"): a restart after a reset is real work the hub starts by itself, so a ping must never go to an auto-run seat's run or worktree, and Antigravity is never pinged. Slice e's pattern for "a switch that is off and says what it does" is CodexSeatRow in apps/web/src/components/AutoRunQueue.tsx with codexSeatCopy in apps/web/src/utils/autoRunStart.ts (text plus an ActionButton; the web app has no toggle component); the per-engine switch in Usage can follow it. Rehearsal helpers: ops/qa/rehearsals/personal-claude.mjs confirms the personal Claude account on a scratch hub only (I approved that on 2026-12-12; never on the live hub); ops/qa/rehearsals/measure-and-clock.mjs reads real first-request numbers per engine; ops/qa/rehearsals/auto-run-failover.mjs shows a scratch hub with a local origin and a stub gh. Real runs need the real HOME, USER and LOGNAME, CLAUDE_CONFIG_DIR=~/.claude-personal and HUB_BRAIN_REFRESH=off. Do not rebuild while a scratch hub runs from the checkout's dist; start a long rehearsal detached and wait for its exit line; assert on outcomes, not on an engine's exact words; merge origin/main before the last checks and before any rehearsal that spends quota. The stopped turn's commands are joined from two events for Claude (the command when a tool starts, the exit code when it ends, under one tool id) and come in one event for Codex; a test fake that copies only one engine's shape hides that. Facts that expire: the Claude Code setting names row is due before this slice, the ChatGPT plan row is due 2026-12-25 (if the plan has ended, the Codex smoke test cannot run: ask me), and the Antigravity terms row should be read at the terms page itself.
+Rules: Antigravity is never pinged. No paid API key and no new spend. Keep-warm stays off for every engine until I answer its card. If enabled: only threads over 100k tokens that are waiting on me, at most 2 pings per pause, stop at the first ping that reads under half from cache, one switch per engine in Usage, every ping counted in the meter and sent through the guard. A smoke test that fails or a gate that is not met means park with a reopen trigger, not build. Auto runs, their seats, the kill switch, proof, review and fencing are not touched. Rehearse only on a scratch hub with its own data folder.
+Done when: the smoke tests are recorded; keep-warm is enabled or parked per engine with the numbers behind it.
+
+End with "All six slices are finished. Status: Finalized." and no kickoff. Set the plan's status to complete.
 ```
