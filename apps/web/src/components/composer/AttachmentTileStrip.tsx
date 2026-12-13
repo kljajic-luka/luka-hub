@@ -27,7 +27,7 @@ import {
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { fetchAttachmentContentBlob } from "../../api.ts";
 import { canPickPages, documentNotes, isPreviewBlockStale } from "../../utils/attachmentPages.ts";
-import { isPictureFile, pictureNotes, pictureTruth } from "../../utils/attachmentPictures.ts";
+import { isPictureFile, PICTURE_SIZE_LABELS, pictureNotes, pictureTruth } from "../../utils/attachmentPictures.ts";
 import { findPreviewBlock } from "../../utils/attachmentReview.ts";
 import {
   RECEIPT_TEXT_PREVIEW_BYTES,
@@ -961,7 +961,7 @@ export function AttachmentTileStrip({
                               ? `Pages ${viewerTile.item.selection.pages.join(", ")}`
                               : null,
                           viewerTile.item.selection.resizePreset
-                            ? `Picture size: ${viewerTile.item.selection.resizePreset}`
+                            ? `Picture size: ${PICTURE_SIZE_LABELS[viewerTile.item.selection.resizePreset]}`
                             : null,
                           viewerTile.item.selection.mode
                             ? `Mode: ${viewerTile.item.selection.mode}`

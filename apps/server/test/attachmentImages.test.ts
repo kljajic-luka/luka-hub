@@ -230,7 +230,9 @@ describe("a picture in a message", () => {
     const s = await hubWith(tools);
     for (const bytes of [pngClaiming(60_000, 60_000), pngClaiming(800, 600).subarray(0, -9)]) {
       const file = await s.upload("bad.png", bytes, PNG);
-      expect((await get(s, file.id, "thumbnail")).status).toBe(422);
+      // No thumbnail is no error. Who asks for the copy itself hears why there is none.
+      expect((await get(s, file.id, "thumbnail")).status).toBe(204);
+      expect((await get(s, file.id, "picture")).status).toBe(422);
       await previewOf(s, [{ attachmentId: file.id }]);
     }
     expect(calls.filter((call) => call !== "wake")).toEqual([]);
@@ -391,7 +393,8 @@ describe("the picture routes", () => {
     }
     expect((await get(s, file.id, "picture?size=huge")).status).toBe(400);
     const notes = await s.upload("notes.txt", "just text");
-    expect((await get(s, notes.id, "thumbnail")).status).toBe(422);
+    expect((await get(s, notes.id, "thumbnail")).status).toBe(204);
+    expect((await get(s, notes.id, "picture")).status).toBe(422);
     s.raw.prepare(`UPDATE attachment_blobs SET status = 'quarantined', safety_status = 'warning' WHERE id = ?`).run(file.id);
     expect((await get(s, file.id, "thumbnail")).status).toBe(403);
     const off = await startServer({ attachmentsEnabled: false });

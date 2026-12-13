@@ -26,14 +26,14 @@ export interface PictureSizeChoice {
   height: number;
 }
 
-const SIZE_LABELS: Record<AttachmentImageSize, string> = { original: "Full", balanced: "Standard", compact: "Small" };
+export const PICTURE_SIZE_LABELS: Record<AttachmentImageSize, string> = { original: "Full", balanced: "Standard", compact: "Small" };
 
 /** The sizes that differ for this picture, largest first. Empty when there is nothing to choose. */
 export function pictureSizeChoices(picture: { width?: number; height?: number } | undefined, chosen: AttachmentImageSize): PictureSizeChoice[] {
   if (!picture?.width || !picture.height) return [];
   const all = (["original", "balanced", "compact"] as const).map((size) => ({
     size,
-    label: SIZE_LABELS[size],
+    label: PICTURE_SIZE_LABELS[size],
     ...imageCopySize({ width: picture.width!, height: picture.height! }, size)
   }));
   const same = (a: PictureSizeChoice, b: PictureSizeChoice) => a.width === b.width && a.height === b.height;
@@ -99,7 +99,7 @@ async function decodePicture(url: string): Promise<{ width: number; height: numb
 export function openHubPicture(
   fetchBlob: (signal: AbortSignal) => Promise<Blob>,
   onReady: (picture: HubPicture) => void,
-  onError: (message: string) => void,
+  onError: (message: string, hopeless?: boolean) => void,
   decode: (url: string) => Promise<{ width: number; height: number }> = decodePicture
 ): () => void {
   const ac = new AbortController();
@@ -107,6 +107,8 @@ export function openHubPicture(
   void (async () => {
     const blob = await fetchBlob(ac.signal);
     if (ac.signal.aborted) return;
+    // The hub answers with nothing when this picture cannot be opened at all.
+    if (blob.size === 0) return onError("This picture could not be opened.", true);
     url = URL.createObjectURL(blob);
     const size = await decode(url);
     if (!ac.signal.aborted) onReady({ url, ...size, bytes: blob.size, type: blob.type === "image/png" ? "PNG" : "JPEG" });

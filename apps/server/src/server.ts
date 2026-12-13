@@ -93,7 +93,7 @@ import {
 import { AttachmentStorageError } from "./attachments/storage.js";
 import { redactAttachmentBuffer, scanAttachmentFile } from "./attachments/safety.js";
 import { DocumentReader, type DocumentLimits } from "./attachments/documents.js";
-import { PictureReader, imageFailureReason, type ImageTools } from "./attachments/images.js";
+import { PictureReader, imageFailureReason, isPassingImageFailure, type ImageTools } from "./attachments/images.js";
 import {
   assertHeavySendApproved,
   buildAttachmentSendPreview,
@@ -10261,8 +10261,7 @@ export function createAppServer(deps: AppServerDeps) {
   const pictureResponse = (c: Context, picture: Awaited<ReturnType<PictureReader["copy"]>>) => {
     if ("failure" in picture) {
       const { failure } = picture;
-      const passing = failure === "too_heavy" || failure === "unavailable" || failure === "not_here";
-      return c.json({ error: imageFailureReason(failure), code: `picture_${failure}` }, passing ? 503 : 422);
+      return c.json({ error: imageFailureReason(failure), code: `picture_${failure}` }, isPassingImageFailure(failure) ? 503 : 422);
     }
     return new Response(new Uint8Array(picture.bytes), {
       status: 200,
@@ -10281,7 +10280,10 @@ export function createAppServer(deps: AppServerDeps) {
   app.get("/api/attachments/:id/thumbnail", async (c) => {
     const store = await requireAttachmentsStore();
     const scope = resolveRequiredAttachmentScope(c);
-    return pictureResponse(c, await pictures!.thumbnail(store.getDeliverableBlob(c.req.param("id"), scope), scope));
+    const picture = await pictures!.thumbnail(store.getDeliverableBlob(c.req.param("id"), scope), scope);
+    // A picture that cannot be opened has no thumbnail. The preview says why, so this is no error.
+    if ("failure" in picture && !isPassingImageFailure(picture.failure)) return c.body(null, 204);
+    return pictureResponse(c, picture);
   });
 
   app.get("/api/attachments/:id/picture", async (c) => {

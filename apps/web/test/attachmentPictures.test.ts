@@ -9,7 +9,7 @@ import { planAttachmentSend, receiptDeliveryLabel, receiptOmission } from "../sr
 import { createEmptyStripState, updateTileInPlace, type AttachmentStripState, type AttachmentTileView } from "../src/utils/attachmentTileStrip.ts";
 import { draftFilesSignature, filesToSend, tilesFromReceipts } from "../src/utils/followUps.ts";
 import { appendWords, screenshotChips, showsAnError } from "../src/utils/screenshotChips.ts";
-import { fitIn, maxZoom, scrollAfterZoom, zoomStep } from "../src/utils/zoom.ts";
+import { fitIn, maxZoom, scrollAfterZoom, zoomStart, zoomStep } from "../src/utils/zoom.ts";
 
 const CRASH = ["TypeError: Cannot read properties of undefined (reading 'total')", "    at renderCart (src/cart.tsx:42:17)", "    at commitRoot (react-dom.js:1204:5)"].join("\n");
 const block = (over: Partial<AttachmentPreviewBlock> = {}): AttachmentPreviewBlock => ({
@@ -215,6 +215,10 @@ describe("a picture fetched from the hub (PR 12)", () => {
     openHubPicture(async () => { throw new Error("This picture is damaged and could not be opened."); }, vi.fn(), failed);
     await settle();
     expect(failed).toHaveBeenCalledExactlyOnceWith("This picture is damaged and could not be opened.");
+    failed.mockClear();
+    openHubPicture(async () => new Blob([]), vi.fn(), failed);
+    await settle();
+    expect(failed).toHaveBeenCalledExactlyOnceWith("This picture could not be opened.", true);
   });
 });
 
@@ -225,7 +229,9 @@ describe("zooming a picture (PR 12)", () => {
     expect(fitIn({ width: 60, height: 30 }, box)).toEqual({ width: 60, height: 30 });
     const tall = { width: 1170, height: 11_700 };
     expect(fitIn(tall, box).width * zoomStep(tall, box)).toBeCloseTo(300);
+    expect(zoomStart(tall, box)).toEqual({ x: 150, y: 0 });
     expect(zoomStep({ width: 600, height: 600 }, box)).toBe(2.5);
+    expect(zoomStart({ width: 600, height: 600 }, box)).toEqual({ x: 150, y: 150 });
     expect(maxZoom({ width: 3000, height: 3000 }, box)).toBe(20);
   });
 

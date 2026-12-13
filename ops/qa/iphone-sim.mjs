@@ -97,6 +97,10 @@ async function main() {
   const only = [...o.only];
   if (o.unit) {
     only.push("LukaHubTests");
+    // The unit tests cannot start in the app that a UI run left behind ("No such process").
+    spawnSync("xcrun", ["simctl", "boot", udid]);
+    sh("xcrun", ["simctl", "bootstatus", udid, "-b"]);
+    spawnSync("xcrun", ["simctl", "uninstall", udid, BUNDLE_ID]);
   } else {
     console.log(`iphone-sim: web build ${ensureBuild(out)}`);
     const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "luka-hub-iphone-qa-"));

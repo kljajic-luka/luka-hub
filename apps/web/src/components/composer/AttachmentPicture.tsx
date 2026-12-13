@@ -16,7 +16,13 @@ export interface PictureScope {
   threadId?: string | null;
 }
 
-type HubPictureState = { picture: HubPicture | null; error: string | null; loading: boolean };
+interface HubPictureState {
+  picture: HubPicture | null;
+  error: string | null;
+  loading: boolean;
+  /** It cannot be opened, not here and not later. */
+  hopeless?: boolean;
+}
 
 /**
  * A picture the hub made, decoded and ready to show. The one before stays until the next is
@@ -32,7 +38,7 @@ function useHubPicture(attachmentId: string | null, what: "thumbnail" | Attachme
     return openHubPicture(
       (signal) => fetchAttachmentPictureBlob(attachmentId, what, { workspaceId, threadId }, signal),
       (picture) => setState({ picture, error: null, loading: false }),
-      (error) => setState({ picture: null, error, loading: false })
+      (error, hopeless) => setState({ picture: null, error, loading: false, hopeless })
     );
   }, [attachmentId, what, workspaceId, threadId]);
   return state;
@@ -49,9 +55,10 @@ export function PictureThumb({ localUrl, attachmentId, scope, children }: {
   scope: PictureScope | null;
   children: ReactNode;
 }) {
-  const { picture } = useHubPicture(attachmentId, "thumbnail", scope);
+  const { picture, hopeless } = useHubPicture(attachmentId, "thumbnail", scope);
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
-  const local = localUrl && localUrl !== failedUrl ? localUrl : null;
+  // A browser draws half a file as an empty picture. The hub knows better.
+  const local = localUrl && localUrl !== failedUrl && !hopeless ? localUrl : null;
   const src = picture?.url ?? local;
   if (!src) return children;
   return (
@@ -175,7 +182,7 @@ export function PreparedPicture({ block, selection, scope, onSize }: {
           loading && <Waiting>Preparing…</Waiting>
         )}
       </div>
-      <p className="text-caption text-fg-3">Agents cannot get pictures from the hub yet. This is the copy made for that.</p>
+      <p className="text-caption text-fg-3">Agents cannot get pictures from the hub yet.</p>
     </section>
   );
 }

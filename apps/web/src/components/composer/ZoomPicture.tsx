@@ -1,6 +1,6 @@
 import { Maximize2, ZoomIn } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { fitIn, maxZoom, scrollAfterZoom, zoomStep, type Size } from "../../utils/zoom.ts";
+import { fitIn, maxZoom, scrollAfterZoom, zoomStart, zoomStep, type Size } from "../../utils/zoom.ts";
 
 const DOUBLE_TAP_MS = 300;
 const DOUBLE_TAP_PX = 30;
@@ -37,8 +37,9 @@ export function ZoomPicture({ url, alt, onError }: { url: string; alt: string; o
     el.scrollTop = scroll.top;
     setZoomed(next > 1.01);
   };
-  const toggle = (at = middle()) => {
-    if (natural.current && box.current) zoomTo(zoom.current > 1.01 ? 1 : zoomStep(natural.current, room()), at);
+  const toggle = (at?: { x: number; y: number }) => {
+    if (!natural.current || !box.current) return;
+    zoomTo(zoom.current > 1.01 ? 1 : zoomStep(natural.current, room()), at ?? zoomStart(natural.current, room()));
   };
   const actions = useRef({ zoomTo, toggle });
   useLayoutEffect(() => {

@@ -187,7 +187,9 @@ export function imageFailureReason(failure: ImageFailure): string {
 }
 
 const PASSING_FAILURES: ReadonlySet<ImageFailure> = new Set(["too_heavy", "unavailable", "not_here"]);
-const passes = (value: { failure?: ImageFailure }) => value.failure !== undefined && PASSING_FAILURES.has(value.failure);
+/** It can go better the next time: this says nothing about the picture itself. */
+export const isPassingImageFailure = (failure: ImageFailure): boolean => PASSING_FAILURES.has(failure);
+const passes = (value: { failure?: ImageFailure }) => value.failure !== undefined && isPassingImageFailure(value.failure);
 const KNOWN_FORMATS = new Set(["image/jpeg", "image/png", "image/webp", "image/gif", "image/heic", "image/heif"]);
 
 type CopyFacts = { failure: ImageFailure } | { failure?: undefined; type: "png" | "jpg" };

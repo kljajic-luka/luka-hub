@@ -18,7 +18,13 @@ export function maxZoom(picture: Size, box: Size): number {
 
 /** One tap on Zoom: a tall screenshot fills the width, others become two and a half times as large. */
 export function zoomStep(picture: Size, box: Size): number {
-  return Math.min(maxZoom(picture, box), Math.max(2.5, box.width / fitIn(picture, box).width));
+  const fill = box.width / fitIn(picture, box).width;
+  return Math.min(maxZoom(picture, box), fill >= 1.5 ? fill : 2.5);
+}
+
+/** Where the Zoom button looks: a tall screenshot is read from its top, others from the middle. */
+export function zoomStart(picture: Size, box: Size): { x: number; y: number } {
+  return { x: box.width / 2, y: picture.height > picture.width * 1.5 ? 0 : box.height / 2 };
 }
 
 /**
