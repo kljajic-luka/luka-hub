@@ -277,6 +277,37 @@ export interface AutoRunRecord {
   timing?: AutoRunTiming;
   /** When Luka last looked at this finished run (clears "needs you"). */
   seenAt?: string;
+  /** The one move to another seat at a quota wall (ADR 0057, slice e). `slot` is the seat it is on now. */
+  failover?: AutoRunFailover;
+  /** A quota wall ended the run with no seat to move to. */
+  stranded?: AutoRunStranded;
+}
+
+/** A run moved to another seat in the same worktree, once, at a quota wall. */
+export interface AutoRunFailover {
+  at: string;
+  from: number;
+  to: number;
+  /** Why it moved, in one sentence: whose limit was reached. */
+  reason: string;
+  /**
+   * What happened to the work in progress. `committed`: one commit on the run's branch, not
+   * pushed. `uncommitted`: left in the worktree, because the branch had no commit yet and the
+   * first commit must be the red test alone. `none`: nothing had changed.
+   */
+  wip: "committed" | "uncommitted" | "none";
+  commit?: string;
+}
+
+/** Why a run stopped at a quota wall for good, and the restart that waits for the reset. */
+export interface AutoRunStranded {
+  at: string;
+  /** Why no seat took over, in one sentence. */
+  why: string;
+  /** The reset clock's job that starts one run after the earliest reset. */
+  restartJobId?: string;
+  /** Why no restart waits, in one sentence. */
+  restartRefused?: string;
 }
 
 interface LedgerFile {
@@ -284,7 +315,7 @@ interface LedgerFile {
   pausedUntil: Record<string, string>;
   /** Why each account is paused: Google pushed back, or Luka paused it. */
   pauseReasons?: Record<string, "quota" | "luka">;
-  settings?: { cap?: number };
+  settings?: { cap?: number; seatOrder?: number[]; codexSeat?: boolean };
 }
 
 export function emptyUsage(): AutoRunUsage {
@@ -412,6 +443,29 @@ export class AutoRunLedger {
     if (!isValidCap(cap)) throw new Error(`The cap must be a whole number from 0 to ${MAX_DAILY_CAP}.`);
     const data = this.read();
     data.settings = { ...data.settings, cap };
+    this.write(data);
+  }
+
+  /** Luka's own seat order, when he set one (`seatOrder` in lanes.ts fills in the rest). */
+  seatOrderSetting(): number[] | undefined {
+    const order = this.read().settings?.seatOrder;
+    return Array.isArray(order) ? order.filter((slot) => typeof slot === "number") : undefined;
+  }
+
+  setSeatOrder(order: readonly number[]): void {
+    const data = this.read();
+    data.settings = { ...data.settings, seatOrder: [...order] };
+    this.write(data);
+  }
+
+  /** The Codex seat's switch. Off unless Luka turned it on. */
+  codexSeat(): boolean {
+    return this.read().settings?.codexSeat === true;
+  }
+
+  setCodexSeat(on: boolean): void {
+    const data = this.read();
+    data.settings = { ...data.settings, codexSeat: on };
     this.write(data);
   }
 

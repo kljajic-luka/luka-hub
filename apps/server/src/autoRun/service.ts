@@ -20,9 +20,12 @@ import { upsertRunActivity, type RunManager } from "../runs.js";
 import { hubLink, type PushMessage, type PushOpen, type PushSender } from "../watch/push.js";
 import type { AgentTurn } from "./agentTurn.js";
 import { SIZE_LIMITS, type SizeLimits } from "./guardrails.js";
-import { AUTO_RUN_SLOTS, CLAUDE_SLOT, SEAT_ORDER, laneEngine, laneLabel } from "./lanes.js";
+import { isAgyAccountSlot } from "../agyAccounts.js";
+import type { QuotaJob } from "../quotaClock.js";
+import { readRestartPayload, restartView, restartWindow, type RestartPayload, type RestartView, type SeatWindows } from "./failover.js";
+import { AUTO_RUN_SLOTS, CLAUDE_SLOT, CODEX_SLOT, SEAT_ORDER, laneEngine, laneLabel, seatOrderProblem } from "./lanes.js";
 import { STAGE_BUDGETS } from "./budget.js";
-import { MIN_QUOTA_HEADROOM, claudeRoom, quotaRoom, readingFromClaudeSnapshot, type QuotaDeltaStatus, type QuotaReading } from "./quota.js";
+import { MIN_QUOTA_HEADROOM, claudeRoom, quotaRoom, readingFromClaudeSnapshot, readingFromCodexSnapshot, type QuotaDeltaStatus, type QuotaReading } from "./quota.js";
 import { DEFAULT_DAILY_CAP, FINAL_STATUSES, isValidCap, localDay, type AutoRunRecord } from "./ledger.js";
 import { findingLabel, type Finding, type FindingStatus } from "./findings.js";
 import {
@@ -45,6 +48,7 @@ import {
   phaseWords,
   type BatchStart,
   type ClaudeLane,
+  type EngineLane,
   type QaSweep,
   type Shell,
   type StartReason,
@@ -96,6 +100,11 @@ export interface AutoRunServiceOptions {
   agentTurn?: AgentTurn;
   /** The Claude lane's engine (ADR 0053); its quota comes from `accounts`. Unset: no Claude lane. */
   claudeLane?: Omit<ClaudeLane, "quota">;
+  /**
+   * The Codex seat's engine (ADR 0057, slice e); its quota comes from `accounts`. It is a
+   * seat only while Luka's switch is on. Unset: this hub has no Codex, and the switch says so.
+   */
+  codexLane?: Omit<EngineLane, "quota">;
   now?: () => Date;
   log?: (message: string) => void;
   /** Throttle for state snapshots (ms). */
@@ -145,6 +154,8 @@ export interface AutoRunView extends Omit<AutoRunRecord, "owner" | "agentPid" | 
   shots?: AutoRunShot[];
   /** Joined outcome, exposures, active owner time and quota deltas (ADR 0032 slice 5). */
   outcome?: AutoRunOutcomeView;
+  /** A run that stopped at a quota wall with no seat to move to: the restart that waits, or why none does. */
+  restart?: RestartView;
 }
 
 export interface AutoRunOutcomeView {
@@ -185,7 +196,7 @@ export interface AutoRunCohortView {
 
 function quotaView(r: QuotaReading | undefined, slot: number, now: Date): AutoRunAccountView["quota"] {
   if (!r) return null;
-  const { blocking } = slot === CLAUDE_SLOT ? claudeRoom(r, now) : quotaRoom(r, MIN_QUOTA_HEADROOM, now);
+  const { blocking } = laneEngine(slot).agent === "antigravity" ? quotaRoom(r, MIN_QUOTA_HEADROOM, now) : claudeRoom(r, now);
   if (blocking) {
     const resetsAt = r.windows.find((w) => w.window === blocking.window)?.resetsAt ?? null;
     return {
@@ -322,6 +333,8 @@ export interface AutoRunState {
   start: AutoRunStartView | null;
   /** Where "Run next" would go. */
   nextSeat: AutoRunNextSeat;
+  /** The Codex seat's switch (ADR 0057, slice e): off unless Luka turned it on. `accounts` is already in the chain's order. */
+  codexSeat: { available: boolean; on: boolean };
   /** Every start on this hub is a dry run (AUTO_RUN_FORCE_DRY_RUN). */
   dryRunOnly?: true;
   /** Cohort K14 yield, quota/attention denominators and pending verdicts (ADR 0032 slice 5). */
@@ -485,6 +498,7 @@ export class AutoRunService {
       ...(opts.shell ? { shell: opts.shell } : {}),
       ...(opts.agentTurn ? { agentTurn: opts.agentTurn } : {}),
       ...(opts.claudeLane ? { claude: { ...opts.claudeLane, quota: () => readingFromClaudeSnapshot(opts.accounts?.claudeQuotaSnapshot()) } } : {}),
+      ...(opts.codexLane ? { codex: { ...opts.codexLane, quota: () => readingFromCodexSnapshot(opts.accounts?.codexQuotaSnapshot()) } } : {}),
       ...(opts.ciPollMs ? { ciPollMs: opts.ciPollMs } : {}),
       ...(opts.agentTimeoutMs ? { agentTimeoutMs: opts.agentTimeoutMs } : {}),
       hooks: {
@@ -496,6 +510,10 @@ export class AutoRunService {
         },
         onTurn: (rec, turn) => this.openTurn(rec, turn),
         onFinish: (rec) => this.finished(rec),
+        // A Google seat's reading also tells the reset clock when that account comes back.
+        onQuota: (slot, reading) => {
+          if (isAgyAccountSlot(slot)) opts.accounts?.recordSeatReading(slot, reading);
+        },
         onBatchDone: (batchId, runs) => void this.batchDone(batchId, runs),
         onVerifiedFirstPass: (rec) => {
           if (rec.threadId) {
@@ -628,7 +646,7 @@ export class AutoRunService {
         pauseReason: ledger.pauseReason(a.slot),
         liveRunId: liveRun?.id ?? null,
         // Claude's reading is always at hand (the status line), so its seat is judged before the first Start too.
-        quota: quotaView((a.slot === CLAUDE_SLOT ? readingFromClaudeSnapshot(this.opts.accounts?.claudeQuotaSnapshot()) : null) ?? this.runner.lastQuota(a.slot), a.slot, now)
+        quota: quotaView(this.planReading(a.slot) ?? this.runner.lastQuota(a.slot), a.slot, now)
       };
     });
     const { cap, source } = this.cap();
@@ -645,10 +663,18 @@ export class AutoRunService {
       findings: this.findingsView(),
       sweep: this.runner.lastSweep(),
       start: this.startView ? { ...this.startView, steps: this.startView.steps.map((s) => ({ ...s })), reasons: [...this.startView.reasons], runIds: [...this.startView.runIds] } : null,
-      nextSeat: nextSeat(accounts),
+      nextSeat: nextSeat(accounts, this.runner.seatChain()),
+      codexSeat: this.runner.codexSeat(),
       ...(this.opts.forceDryRun ? { dryRunOnly: true as const } : {}),
       outcomes: this.outcomesView(now)
     };
+  }
+
+  /** Claude's and Codex's readings are always at hand, so their seats are judged before the first Start too. */
+  private planReading(slot: number): QuotaReading | null {
+    if (slot === CLAUDE_SLOT) return readingFromClaudeSnapshot(this.opts.accounts?.claudeQuotaSnapshot());
+    if (slot === CODEX_SLOT) return readingFromCodexSnapshot(this.opts.accounts?.codexQuotaSnapshot());
+    return null;
   }
 
   outcomesView(now: Date = this.now()): AutoRunCohortView {
@@ -747,6 +773,7 @@ export class AutoRunService {
       ...(running && r.repairs?.length && !r.repairs[r.repairs.length - 1].endedAt ? { repairing: r.repairs[r.repairs.length - 1].summary } : {}),
       ...this.shotsOf(r.id),
       ...(outcome ? { outcome } : {}),
+      ...(r.stranded && !running ? { restart: this.restartOf(r) } : {}),
       canStop: live && r.phase !== "merging",
       canSteer:
         (live && (r.phase === "preparing" || r.phase === "building" || r.phase === "checking")) ||
@@ -884,8 +911,8 @@ export class AutoRunService {
       const single = input.findingId !== undefined || input.max === 1;
       const seats = this.runner.accounts().map((a) => a.slot);
       // One run looks for a seat in the chain's order; "Start all" takes every signed-in seat.
-      const slots = input.accounts?.length ? input.accounts : single ? SEAT_ORDER.filter((slot) => seats.includes(slot)) : this.runner.signedInSlots();
-      if (slots.length === 0) throw failAt("seats", "No lane is ready: sign in a Google account or confirm your personal Claude sign-in in Usage.");
+      const slots = input.accounts?.length ? input.accounts : single ? seats : this.runner.signedInSlots();
+      if (slots.length === 0) throw failAt("seats", "No seat is ready: sign in a Google account or confirm your personal Claude sign-in in Usage.");
       const { done, ...batch } = await this.runner.startBatch(slots, this.cap().cap, {
         dryRun: this.opts.forceDryRun || input.dryRun,
         noMerge: input.noMerge,
@@ -1025,6 +1052,96 @@ export class AutoRunService {
     }
     this.changed(true);
     return { killSwitch: this.runner.killSwitchOn, stopped };
+  }
+
+  /**
+   * The seat chain's settings (ADR 0057, slice e): Luka's order, and the Codex switch. The
+   * switch only adds or removes the seat; a run on Codex still needs his ChatGPT sign-in.
+   */
+  setSeats(input: { order?: unknown; codex?: unknown }): { order: number[]; codexSeat: { available: boolean; on: boolean } } {
+    if (input.order !== undefined) {
+      const problem = seatOrderProblem(input.order);
+      if (problem) throw new RunnerError(400, problem);
+      this.runner.ledger.setSeatOrder(input.order as number[]);
+    }
+    if (input.codex !== undefined) {
+      if (typeof input.codex !== "boolean") throw new RunnerError(400, "codex must be true or false.");
+      if (input.codex && !this.runner.codexSeat().available) throw new RunnerError(409, "Codex is not set up on this hub, so it cannot be a seat.");
+      this.runner.ledger.setCodexSeat(input.codex);
+    }
+    this.changed(true);
+    return { order: this.runner.seatChain(), codexSeat: this.runner.codexSeat() };
+  }
+
+  // ---- Restart after a reset (ADR 0057, slice e) ----
+
+  /** The reset clock's rows for each signed-in seat's own account. */
+  private seatWindows(): SeatWindows[] {
+    const accounts = this.opts.accounts;
+    if (!accounts) return [];
+    return this.runner.accounts().flatMap((a) => {
+      if (!a.signedIn) return [];
+      const wall = isAgyAccountSlot(a.slot) ? accounts.wallRows("antigravity", a.slot) : accounts.wallRows(laneEngine(a.slot).agent);
+      return wall ? [{ slot: a.slot, rows: wall.rows }] : [];
+    });
+  }
+
+  /**
+   * A run stopped at a quota wall with no seat to move to: one job on the reset clock starts
+   * the next run a minute after the earliest reported reset. With no reported reset nothing
+   * waits, and the run's card says so.
+   */
+  private scheduleRestart(rec: AutoRunRecord): void {
+    if (!rec.stranded || rec.stranded.restartJobId || rec.stranded.restartRefused) return;
+    const clock = this.opts.accounts?.quotaClock;
+    const note = (patch: { restartJobId?: string; restartRefused?: string }) => this.runner.ledger.update(rec.id, { stranded: { ...rec.stranded!, ...patch } });
+    if (!clock) return void note({ restartRefused: "The reset clock is not running on this hub." });
+    const next = restartWindow(this.seatWindows(), this.now().getTime());
+    if (!next) return void note({ restartRefused: "No provider has said when its limit resets." });
+    const { provider, account, pool, window } = next.row;
+    const payload: RestartPayload = { runId: rec.id, ...(rec.dryRun ? { dryRun: true } : {}), ...(rec.noMerge ? { noMerge: true } : {}) };
+    const job = clock.schedule("restart_auto_run", { provider, account, pool, window }, payload);
+    note(job.ok ? { restartJobId: job.job.id } : { restartRefused: job.text });
+  }
+
+  private restartOf(rec: AutoRunRecord): RestartView {
+    const s = rec.stranded!;
+    const job = s.restartJobId ? (this.opts.accounts?.quotaClock?.job(s.restartJobId) ?? null) : null;
+    if (!job) return restartView(null, s.restartRefused ? { refused: s.restartRefused } : {});
+    const seat = this.seatWindows().find((w) => w.rows.some((r) => r.provider === job.provider && r.account === job.account))?.slot;
+    return restartView(job, seat !== undefined ? { slot: seat } : {});
+  }
+
+  /**
+   * The reset clock's runner (`restart_auto_run`). It runs at most once, a minute after the
+   * reset, and is one ordinary Start of one run: the kill switch, the sign-ins, every seat's
+   * quota gate, today's cap and the claim all apply as for a click. Anything that stops it
+   * throws, so the job ends as failed with that sentence. A missed or unknown job never
+   * reaches this.
+   */
+  async restartAfterReset(job: QuotaJob): Promise<string> {
+    const payload = readRestartPayload(job.payload);
+    if (!payload) throw new Error("The stored restart could not be read, so nothing was started.");
+    const tell = (title: string, body: string) => {
+      const url = this.openUrl();
+      void this.send({ title, body, ...(url ? { clickUrl: url, actions: [{ action: "view", label: "Open", url, clear: true }] } : {}), priority: 3, tags: ["hourglass"] });
+    };
+    try {
+      if (this.runner.killSwitchOn) throw new RunnerError(409, "The kill switch is on.");
+      const batch = await this.startRuns({ max: 1, ...(payload.dryRun ? { dryRun: true } : {}), ...(payload.noMerge ? { noMerge: true } : {}) });
+      const [run] = batch.runs;
+      if (!run) throw new RunnerError(409, batch.reasons.map((r) => r.text).join(" ") || "No seat was free.");
+      const at = this.now();
+      const text = `Started ${run.finding ? findingLabel(run.finding.id) : "a run"} on ${laneLabel(run.slot)} at ${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}, after the limit reset.`;
+      tell("Auto runs: restarted after the reset", text);
+      return text;
+    } catch (err) {
+      const why = (err instanceof Error ? err.message : String(err)).split("\n")[0];
+      tell("Auto runs: not restarted after the reset", why);
+      throw new Error(why);
+    } finally {
+      this.changed(true);
+    }
   }
 
   setCap(cap: number): { cap: number } {
@@ -1375,12 +1492,18 @@ export class AutoRunService {
     } catch (err) {
       this.opts.log?.(`[auto-run] could not add the receipt: ${err instanceof Error ? err.message : String(err)}`);
     }
+    try {
+      this.scheduleRestart(rec);
+    } catch (err) {
+      this.opts.log?.(`[auto-run] could not schedule the restart: ${err instanceof Error ? err.message : String(err)}`);
+    }
     if (!rec.dryRun && (rec.status === "ready" || rec.status === "failed")) {
       const paused = rec.status === "failed" && this.runner.ledger.pauseReason(rec.slot) === "quota";
+      const latest = this.runner.ledger.get(rec.id) ?? rec;
       void this.pushNeedsYou(
         rec,
         paused
-          ? `${laneLabel(rec.slot)} paused: ${rec.slot === CLAUDE_SLOT ? "Claude's limit was reached" : "Google pushed back"}. ${rec.reasons?.[0] ?? ""}`
+          ? `${(rec.reasons ?? []).join(" ")}${latest.stranded ? ` ${this.restartOf(latest).text}` : ""}`
           : `${laneLabel(rec.slot)} needs you: ${rec.title ?? rec.finding?.title ?? rec.id}. ${rec.reasons?.[0] ?? ""}`
       );
     }

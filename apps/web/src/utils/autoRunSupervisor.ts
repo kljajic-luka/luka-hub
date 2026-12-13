@@ -15,12 +15,13 @@ import type {
  * the day timeline reads, the phone-sized receipt, and the per-button action state.
  */
 
-/** The Claude lane's number (`apps/server/src/autoRun/lanes.ts`, ADR 0053). */
+/** The Claude and Codex seats' numbers (`apps/server/src/autoRun/lanes.ts`, ADR 0053 and 0057). */
 export const CLAUDE_SLOT = 9;
+export const CODEX_SLOT = 8;
 
-/** What Luka reads for a lane: "A1", "A3", "Claude". Old runs keep "A2". */
+/** What Luka reads for a seat: "A1", "A3", "Claude", "Codex". Old runs keep "A2". */
 export function laneLabel(slot: number): string {
-  return slot === CLAUDE_SLOT ? "Claude" : `A${slot}`;
+  return slot === CLAUDE_SLOT ? "Claude" : slot === CODEX_SLOT ? "Codex" : `A${slot}`;
 }
 
 export type PillTone = "building" | "attention" | "calm" | "idle" | "stopped";
@@ -418,7 +419,31 @@ export function quotaLine(account: AutoRunAccountView, now: Date): { text: strin
   const window = q.limiting === "5h" ? "5-hour" : q.limiting === "week" ? "weekly" : "";
   const resets = q.resetsAt ? `, resets ${pausedUntilText(q.resetsAt, now).replace(/^until /, "")}` : "";
   if (q.belowMinimum) return { text: q.neededPercent === 0 ? `Waiting for the ${window} window to reset${resets}.` : `Waiting for quota: ${q.headroomPercent}% left in the ${window} window, a run needs ${q.neededPercent ?? 20}%${resets}.`, tone: "warn" };
-  return { text: `${q.headroomPercent}% of the ${window} ${account.slot === CLAUDE_SLOT ? "Claude" : "Gemini"} window left${resets}.`, tone: "ok" };
+  return { text: `${q.headroomPercent}% of the ${window} ${account.slot === CLAUDE_SLOT ? "Claude" : account.slot === CODEX_SLOT ? "Codex" : "Gemini"} window left${resets}.`, tone: "ok" };
+}
+
+const WIP_WORDS = {
+  committed: "Its work so far is one commit on the run's branch, not pushed.",
+  uncommitted: "Its work so far stayed in the worktree, uncommitted.",
+  none: ""
+} as const;
+
+/** "Moved from Claude to A1 at 2:02 PM. Claude's limit was reached. ..." for a run that changed seats. */
+export function failoverLine(run: Pick<AutoRunView, "failover">): string | null {
+  const f = run.failover;
+  if (!f) return null;
+  const time = new Date(f.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  return [`Moved from ${laneLabel(f.from)} to ${laneLabel(f.to)} at ${time}.`, f.reason, WIP_WORDS[f.wip] ?? ""].filter(Boolean).join(" ");
+}
+
+/**
+ * The restart of a queue that stopped at a quota wall: when the hub starts the next run, or
+ * why it will not. A missed or unknown restart is never tried again, so it reads as a warning.
+ */
+export function restartLine(run: Pick<AutoRunView, "restart">): { text: string; tone: "plain" | "warn" } | null {
+  const r = run.restart;
+  if (!r) return null;
+  return { text: r.text, tone: r.state === "missed" || r.state === "unknown" || r.state === "failed" ? "warn" : "plain" };
 }
 
 /** "Repair 1 of 2: Resolving conflicts with main in App.tsx" while a repair runs. */

@@ -19,7 +19,7 @@ import path from "node:path";
 import { codexTurn, isolated, personalEnv, readCodex } from "./kickoffTurns.js";
 import { AccountsService } from "./accounts.js";
 import { BrainDeliveryService } from "./brainDelivery.js";
-import { createClaudeTurn } from "./autoRun/agentTurn.js";
+import { createClaudeTurn, createCodexTurn } from "./autoRun/agentTurn.js";
 import { authStartupWarnings } from "./auth.js";
 import { createAppServer } from "./server.js";
 import { WhisperServerTranscriber, resolveSocketPath } from "./transcribe.js";
@@ -345,6 +345,26 @@ async function main() {
                 }
               })
             },
+            // ADR 0057 slice e: Codex as a seat on Luka's own ChatGPT sign-in, only while its switch is on
+            // (off by default). The CLI owns the login: the hub reads no auth file and passes no key.
+            ...(codexAdapter && codexInstalled
+              ? {
+                  codexLane: {
+                    configured: () => accounts.codexSignedInSeen() !== false,
+                    available: () => codexAdapter.available(),
+                    signedIn: () => accounts.codexSignedIn(),
+                    turn: createCodexTurn({
+                      codex: {
+                        bin: config.codexBin,
+                        personalGhConfigDir,
+                        gitGuardHooksDir,
+                        ghShimDir: ghShimPath ? ghShimDir : undefined,
+                        onRateLimit: (snapshot) => late.accounts?.recordCodexRateLimit(snapshot)
+                      }
+                    })
+                  }
+                }
+              : {}),
             push,
             publicUrl: config.publicUrl,
             pushOpen: config.pushOpen,
@@ -417,8 +437,12 @@ async function main() {
         }
       : {})
   });
-  // A request Luka left waiting for a reset is the clock's one job kind so far (ADR 0057 decision 4).
-  accounts.startResetChecks(db, agent => runs.listActive().some(run => run.agent === agent), { resume_request: resumeAfterReset });
+  // The clock's jobs: a request Luka left waiting for a reset (ADR 0057 decision 4), and the
+  // next auto run after a queue stopped at a quota wall (decision 8, slice e).
+  accounts.startResetChecks(db, agent => runs.listActive().some(run => run.agent === agent), {
+    resume_request: resumeAfterReset,
+    ...(autoRun ? { restart_auto_run: job => autoRun.restartAfterReset(job) } : {})
+  });
   runs.onLifecycle(event => {
     if (event.phase === "start") accounts.noteActivity(runs.get(event.runId)?.agent ?? "");
   });

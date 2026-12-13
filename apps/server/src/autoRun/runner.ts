@@ -2,10 +2,12 @@ import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { buildAntigravityChildEnv, classifyUsageSignal, type AgentEvent, type GitIdentity } from "@luka-ai-hub/core";
+import { buildAntigravityChildEnv, classifyUsageSignal, type AgentEvent, type FileChangeSummary, type GitIdentity } from "@luka-ai-hub/core";
 import { AGY_ACCOUNT_SLOTS } from "../agyAccounts.js";
+import { interruptedWork } from "../usage/quotaWall.js";
 import { createAgyTurn, readLogTail, type AgentTurn, type AgentTurnResult } from "./agentTurn.js";
-import { AUTO_RUN_SLOTS, CLAUDE_SLOT, laneEngine, laneKey, laneLabel } from "./lanes.js";
+import { WIP_COMMIT_SUBJECT, buildFailoverPrompt, clipLines, noSeatSentence, seatUnfit, wipPlan } from "./failover.js";
+import { AUTO_RUN_SLOTS, CLAUDE_SLOT, CODEX_SLOT, laneEngine, laneKey, laneLabel, reviewPlan, seatOrder } from "./lanes.js";
 import { killStrays } from "./strays.js";
 import {
   AUTO_RUN_EFFORT,
@@ -193,20 +195,25 @@ export interface RunnerHooks {
   onSweep?: (sweep: QaSweep) => void;
   /** Run verified cleanly on its first pass (zero repair turns). */
   onVerifiedFirstPass?: (run: AutoRunRecord) => void;
+  /** A Google seat's quota was just read (`agy usage`), for the reset clock. */
+  onQuota?: (slot: number, reading: QuotaReading) => void;
 }
 
-/** What the runner needs from the hub's Claude setup to run the Claude lane. */
-export interface ClaudeLane {
-  /** The personal config dir is set up (a cheap check, for the supervisor's card). */
+/** What the runner needs from a seat that has an engine of its own (Claude, Codex). */
+export interface EngineLane {
+  /** The engine is set up on this hub (a cheap check, for the supervisor's card). */
   configured(): boolean;
   /** Live personal sign-in check before claiming work (ADR 0060). */
   signedIn?(): Promise<boolean>;
   /** The CLI answers; checked before each run. */
   available(): Promise<boolean>;
-  /** The newest reading of Claude's windows, or null before the first one. */
+  /** The newest reading of the plan's windows, or null before the first one. */
   quota(): QuotaReading | null;
   turn: AgentTurn;
 }
+
+/** The Claude lane (ADR 0053). */
+export type ClaudeLane = EngineLane;
 
 export interface AutoRunnerOptions {
   repoDir: string;
@@ -222,6 +229,11 @@ export interface AutoRunnerOptions {
   hooks?: RunnerHooks;
   /** Luka's Claude subscription as a lane of its own (ADR 0053). Without it only agy runs. */
   claude?: ClaudeLane;
+  /**
+   * Luka's ChatGPT plan as a seat (ADR 0057, slice e). It is a seat only while the ledger's
+   * Codex switch is on, and the switch is off unless Luka turned it on.
+   */
+  codex?: EngineLane;
   /** Who drives the runs: the hub server or the CLI fallback. */
   owner?: "hub" | "cli";
   now?: () => Date;
@@ -279,6 +291,9 @@ export const MAX_PUBLISH_ATTEMPTS = 3;
 export function isBehindMain(stderr: string): boolean {
   return /not up to date|out of date|is behind|base branch (?:was )?modified|head branch was modified/i.test(stderr);
 }
+
+/** A finished turn, with the commands it ran (the evidence a failover hands on). */
+type StepResult = AgentTurnResult & { tools: AgentEvent[] };
 
 /** One agy turn: the first brief, Luka's steer, or a repair request from the runner. */
 interface TurnSpec {
@@ -341,8 +356,8 @@ export function outputTail(text: string, maxLines = 40, maxChars = 4000): string
 const MUTATING_TOOL = /write|replace|edit|create|delete|remove|move|rename|patch|run_command|commit|^bash$/i;
 
 /**
- * Claude Code loads the repo's CLAUDE.md and AGENTS.md by itself, and both are written for a
- * session with Luka in it.
+ * Claude Code and Codex load the repo's CLAUDE.md or AGENTS.md by themselves, and both are
+ * written for a session with Luka in it.
  */
 const CLAUDE_LANE_NOTE = [
   "",
@@ -352,11 +367,28 @@ const CLAUDE_LANE_NOTE = [
   ""
 ].join("\n");
 
-/** Claude says in its error, not in a log line, that a limit was hit. */
-function claudePushback(errors: readonly string[]): "quota" | "transient" | null {
-  const signal = errors.length ? classifyUsageSignal({ agentId: "claude", error: errors.join("\n") }) : null;
+/**
+ * What a turn's end says about a usage limit: the seat is out ("quota") or was only slowed
+ * down ("transient"). Claude and Codex say it in the turn's own error. agy says it on stderr,
+ * so its log is read too, but only while the turn left no result: a finished turn's log can
+ * quote a 429 from a test it ran.
+ */
+export function turnPushback(slot: number, agent: Pick<AgentTurnResult, "errors" | "limit">, logTail: string | null): "quota" | "transient" | null {
+  const engine = laneEngine(slot).agent;
+  if (engine === "antigravity") {
+    if (logTail === null && agent.errors.length === 0) return null;
+    return classifyPushback(`${agent.errors.join("\n")}\n${logTail ?? ""}`);
+  }
+  if (agent.limit) return agent.limit;
+  const signal = agent.errors.length ? classifyUsageSignal({ agentId: engine, error: agent.errors.join("\n") }) : null;
   if (signal?.status !== "rate_limited") return null;
   return signal.code === "quota_exceeded" ? "quota" : "transient";
+}
+
+/** Whose limit it was, as the run's reason says it. */
+function limitSentence(slot: number): string {
+  const engine = laneEngine(slot).agent;
+  return engine === "antigravity" ? "Google pushed back (quota or rate limit)" : `${laneLabel(slot)}'s limit was reached`;
 }
 
 export const START_REASON_CODES = ["not_signed_in", "paused_by_luka", "paused_for_quota", "working", "low_quota", "cap", "empty_queue"] as const;
@@ -577,10 +609,32 @@ export class AutoRunner {
     return path.join(this.opts.stateDir, "agy-accounts", String(slot));
   }
 
-  /** Every lane: the Google accounts, then Claude when the hub has it. */
+  /** The engine of a seat that is not a Google account. Codex has one only while its switch is on. */
+  private lane(slot: number): EngineLane | undefined {
+    if (slot === CLAUDE_SLOT) return this.opts.claude;
+    if (slot === CODEX_SLOT) return this.codexSeat().on ? this.opts.codex : undefined;
+    return undefined;
+  }
+
+  /** The Codex seat's switch: whether this hub has Codex at all, and whether Luka turned the seat on. */
+  codexSeat(): { available: boolean; on: boolean } {
+    const available = Boolean(this.opts.codex);
+    return { available, on: available && this.ledger.codexSeat() };
+  }
+
+  /** The chain a run looks for a seat in: Luka's stored order, Codex only while its switch is on. */
+  seatChain(): number[] {
+    return seatOrder(this.ledger.seatOrderSetting(), { codex: this.codexSeat().on });
+  }
+
+  /** Every seat this hub has, in the chain's order. */
   accounts(): { slot: number; email: string | null; signedIn: boolean }[] {
-    const claude = this.opts.claude;
-    return [...agyAccounts(this.opts.stateDir), ...(claude ? [{ slot: CLAUDE_SLOT, email: null, signedIn: claude.configured() }] : [])];
+    const engine = (slot: number) => {
+      const lane = this.lane(slot);
+      return lane ? [{ slot, email: null, signedIn: lane.configured() }] : [];
+    };
+    const all = [...agyAccounts(this.opts.stateDir), ...engine(CLAUDE_SLOT), ...engine(CODEX_SLOT)];
+    return this.seatChain().flatMap((slot) => all.find((a) => a.slot === slot) ?? []);
   }
 
   signedInSlots(): number[] {
@@ -739,7 +793,7 @@ export class AutoRunner {
 
   /** Fails loudly when Hydrogen High is not on this account, instead of using another model. */
   async modelAvailable(slot: number, signal?: AbortSignal): Promise<boolean> {
-    if (slot === CLAUDE_SLOT) return (await this.opts.claude?.available().catch(() => false)) ?? false;
+    if (laneEngine(slot).agent !== "antigravity") return (await this.lane(slot)?.available().catch(() => false)) ?? false;
     const env = buildAntigravityChildEnv(process.env, { home: this.accountHome(slot) });
     const res = await this.sh(this.opts.agyBin, ["models"], { cwd: this.opts.repoDir, env, timeoutMs: 90_000, ...(signal ? { signal } : {}) });
     return res.code === 0 && new RegExp(`\\b${AUTO_RUN_MODEL}-${AUTO_RUN_EFFORT}\\b`).test(res.stdout);
@@ -750,8 +804,8 @@ export class AutoRunner {
    * own HOME (read-only: it spends no quota). Null when agy gave nothing usable.
    */
   async readQuota(slot: number, signal?: AbortSignal): Promise<QuotaReading | null> {
-    if (slot === CLAUDE_SLOT) {
-      const reading = this.opts.claude?.quota() ?? null;
+    if (laneEngine(slot).agent !== "antigravity") {
+      const reading = this.lane(slot)?.quota() ?? null;
       if (reading) this.quotaSeen.set(slot, reading);
       return reading;
     }
@@ -760,7 +814,10 @@ export class AutoRunner {
     if (res.code !== 0) return null;
     try {
       const reading = readingFromUsage(JSON.parse(res.stdout), AUTO_RUN_MODEL_LABEL, this.now());
-      if (reading) this.quotaSeen.set(slot, reading);
+      if (reading) {
+        this.quotaSeen.set(slot, reading);
+        this.opts.hooks?.onQuota?.(slot, reading);
+      }
       return reading;
     } catch {
       return null;
@@ -783,7 +840,7 @@ export class AutoRunner {
       this.log(`${laneLabel(slot)}: could not read its quota; starting without the headroom check.`);
       return { reading };
     }
-    const room = slot === CLAUDE_SLOT ? claudeRoom(reading, this.now()) : quotaRoom(reading, MIN_QUOTA_HEADROOM, this.now());
+    const room = laneEngine(slot).agent === "antigravity" ? quotaRoom(reading, MIN_QUOTA_HEADROOM, this.now()) : claudeRoom(reading, this.now());
     return room.ok ? { reading } : { reading, skip: lowQuotaReason(slot, reading, room) };
   }
 
@@ -846,9 +903,10 @@ export class AutoRunner {
     const free: number[] = [];
     for (const slot of slots) {
       const account = accounts.find((a) => a.slot === slot);
-      if (slot === CLAUDE_SLOT && this.opts.claude?.signedIn) {
-        if (!(await this.opts.claude.signedIn().catch(() => false))) {
-          reasons.push({ slot, code: "not_signed_in", text: "Claude is not signed in. Check your personal Claude sign-in in Usage." });
+      const lane = this.lane(slot);
+      if (lane?.signedIn) {
+        if (!(await lane.signedIn().catch(() => false))) {
+          reasons.push({ slot, code: "not_signed_in", text: slot === CODEX_SLOT ? "Codex is not signed in with your ChatGPT plan. Check it in Usage." : "Claude is not signed in. Check your personal Claude sign-in in Usage." });
           continue;
         }
       } else if (!account?.signedIn) {
@@ -1018,7 +1076,9 @@ export class AutoRunner {
     control: RunControl,
     start: { context: Promise<string> } | { steer: string }
   ): Promise<AutoRunRecord> {
-    const { id, slot } = rec;
+    const { id } = rec;
+    // The seat the run is on now: a failover changes it once (slice e).
+    let slot = rec.slot;
     const p = this.paths(rec);
     const label = rec.finding ? `${findingLabel(rec.finding.id)} ${rec.finding.title}` : "no finding";
     const stopped = (where: string) =>
@@ -1038,7 +1098,7 @@ export class AutoRunner {
         const modelOk = await this.modelAvailable(slot, control.step(false));
         if (control.stopRequested) return (result = stopped("before the agent started"));
         if (!modelOk) {
-          return (result = this.finish(id, { status: "failed", reasons: [slot === CLAUDE_SLOT ? "Claude Code is not available on this Mac." : `${AUTO_RUN_MODEL}-${AUTO_RUN_EFFORT} is not in agy models for ${laneLabel(slot)}.`] }));
+          return (result = this.finish(id, { status: "failed", reasons: [this.unavailableReason(slot)] }));
         }
         const context = await start.context;
         const wt = await this.git(["worktree", "add", "--quiet", "--no-track", "-b", `auto/${id}`, p.worktree, "origin/main"]);
@@ -1072,7 +1132,7 @@ export class AutoRunner {
           activeLessons: this.opts.activeLessons?.()
         });
         let prompt = fillAutoRunPrompt(template, { ...vars, pack: pack.text });
-        if (slot === CLAUDE_SLOT) prompt += CLAUDE_LANE_NOTE;
+        if (laneEngine(slot).agent !== "antigravity") prompt += CLAUDE_LANE_NOTE;
         const sizes = promptSizes(prompt);
         this.ledger.update(id, { pack: { taskTokens: estimateTokens(sizes.taskChars), staticTokens: estimateTokens(sizes.staticChars), ...pack.info } });
         if (control.steer) {
@@ -1113,15 +1173,18 @@ export class AutoRunner {
         } catch {
           raw = undefined;
         }
-        if (raw === undefined) {
-          const pushback = slot === CLAUDE_SLOT ? claudePushback(agent.errors) : classifyPushback(`${agent.errors.join("\n")}\n${readLogTail(p.logFile)}`);
-          if (pushback) {
-            const hours = pushback === "transient" ? 0.25 : slot === CLAUDE_SLOT ? this.claudeResetHours() : 24;
-            const until = this.ledger.pause(slot, hours);
-            const who = slot === CLAUDE_SLOT ? "Claude's limit was reached" : "Google pushed back (quota or rate limit)";
-            const detail = pushback === "transient" ? "Transient rate limit (429)" : who;
-            return (result = this.finish(id, { status: "failed", reasons: [`${detail}. ${laneLabel(slot)} paused until ${until.toISOString()}.`] }));
+        // A usage limit ended the turn: the seat pauses, and the run moves on once if it can (slice e).
+        const pushback = turnPushback(slot, agent, raw === undefined ? readLogTail(p.logFile) : null);
+        if (pushback) {
+          const next = await this.atWall(id, p, control, { slot, pushback, turn, agent, hasResult: raw !== undefined });
+          if (next !== "carry-on") {
+            if ("record" in next) return (result = next.record);
+            slot = next.slot;
+            turn = next.turn;
+            continue;
           }
+        }
+        if (raw === undefined) {
           const why = agent.timedOut
             ? "The agent timed out."
             : agent.errors.length
@@ -1188,6 +1251,163 @@ export class AutoRunner {
       const final = this.ledger.get(id) ?? result;
       if (final) this.opts.hooks?.onFinish?.(final);
     }
+  }
+
+  // ---- Failover at a quota wall (ADR 0057, slice e) ----
+
+  private unavailableReason(slot: number): string {
+    const engine = laneEngine(slot).agent;
+    if (engine === "claude") return "Claude Code is not available on this Mac.";
+    if (engine === "codex") return "Codex is not available on this Mac.";
+    return `${AUTO_RUN_MODEL}-${AUTO_RUN_EFFORT} is not in agy models for ${laneLabel(slot)}.`;
+  }
+
+  /**
+   * A turn ended on a usage limit. The seat pauses until its reset. A run that has not moved
+   * yet goes on with the next seat that passes its gate, in the same worktree; otherwise it
+   * ends here and says why. A turn that left a result file and has no seat to move to is
+   * judged by the normal gate ("carry-on"), as before.
+   */
+  private async atWall(
+    id: string,
+    p: RunPaths,
+    control: RunControl,
+    wall: { slot: number; pushback: "quota" | "transient"; turn: TurnSpec; agent: StepResult; hasResult: boolean }
+  ): Promise<{ record: AutoRunRecord } | { slot: number; turn: TurnSpec } | "carry-on"> {
+    const { slot, pushback, hasResult } = wall;
+    if (pushback === "transient") {
+      if (hasResult) return "carry-on";
+      const until = this.ledger.pause(slot, 0.25);
+      return { record: this.finish(id, { status: "failed", reasons: [`Transient rate limit (429). ${laneLabel(slot)} paused until ${until.toISOString()}.`] }) };
+    }
+    const until = this.ledger.pause(slot, await this.resetHours(slot));
+    const reason = `${limitSentence(slot)}.`;
+    const paused = `${reason} ${laneLabel(slot)} paused until ${until.toISOString()}.`;
+    const rec = this.ledger.get(id) as AutoRunRecord;
+    const stay = (why: string): { record: AutoRunRecord } | "carry-on" => {
+      this.log(`${laneLabel(slot)} ${id}: ${paused} ${why}`);
+      if (hasResult) return "carry-on";
+      return { record: this.finish(id, { status: "failed", reasons: [paused, why], stranded: { at: this.now().toISOString(), why } }) };
+    };
+    if (rec.failover) {
+      return stay(`This run already moved once, from ${laneLabel(rec.failover.from)} to ${laneLabel(rec.failover.to)}, so it stopped here.`);
+    }
+    this.setPhase(id, "preparing");
+    const seat = await this.nextSeatFor(id, slot, control.step(false));
+    control.abort = null;
+    if (control.stopRequested) return { record: this.finish(id, { status: "stopped", reasons: [`${control.stopReason} while the run looked for another seat.`] }) };
+    if (seat.slot === null) return stay(seat.why);
+
+    // Work in progress is committed on the run's branch, never pushed (`wipPlan` says when).
+    const dirty = (await this.git(["status", "--porcelain"], p.worktree)).stdout.trim().length > 0;
+    const commits = Number((await this.git(["rev-list", "--count", "origin/main..HEAD"], p.worktree)).stdout.trim()) || 0;
+    let wip: "committed" | "uncommitted" | "none" = "none";
+    let commit: string | undefined;
+    const plan = wipPlan({ commits, dirty });
+    if (plan === "commit") {
+      const who = this.opts.gitIdentity;
+      await this.git(["add", "-A"], p.worktree);
+      const made = await this.git(
+        [...(who.name && who.email ? ["-c", `user.name=${who.name}`, "-c", `user.email=${who.email}`] : []), "commit", "--quiet", "--no-verify", "-m", WIP_COMMIT_SUBJECT],
+        p.worktree
+      );
+      wip = made.code === 0 ? "committed" : "uncommitted";
+      if (made.code === 0) commit = (await this.git(["rev-parse", "--short", "HEAD"], p.worktree)).stdout.trim() || undefined;
+      else this.log(`${laneLabel(slot)} ${id}: could not commit the work in progress (${outputTail(made.stderr, 3, 300)}); it stays in the worktree.`);
+    } else if (plan === "leave") {
+      wip = "uncommitted";
+    }
+    const log = await this.git(["log", "--oneline", "--reverse", "origin/main..HEAD"], p.worktree);
+    const status = await this.git(["status", "--short"], p.worktree);
+    const stat = await this.git(["diff", "--stat", "origin/main...HEAD"], p.worktree);
+    const to = seat.slot;
+    const engine = laneEngine(to);
+    const original = readText(p.promptFile) ?? "";
+    const pending = wall.turn.steer ? `Luka's steer:\n\n${wall.turn.steer}` : wall.turn.repair || wall.turn.wrapUp ? wall.turn.prompt : undefined;
+    const proof = rec.proof && rec.proof.status !== "proved" && rec.proof.reason ? rec.proof.reason : undefined;
+    let prompt = buildFailoverPrompt({
+      original,
+      from: slot,
+      to,
+      reason,
+      wip,
+      ...(commit ? { commit } : {}),
+      commits: clipLines(log.stdout, 20, 2000).split("\n").filter(Boolean),
+      diffSummary: clipLines(`${status.stdout}\n${stat.stdout}`),
+      work: interruptedWork(wall.agent.tools, (rec.filesTouched ?? []).map((file) => ({ path: file }) as FileChangeSummary)),
+      ...(pending ? { pending } : {}),
+      ...(proof ? { proof } : {}),
+      boardFile: p.boardFile,
+      resultFile: p.resultFile,
+      claimFile: p.claimFile,
+      proofFile: p.proofFile
+    });
+    if (engine.agent !== "antigravity" && !original.includes(CLAUDE_LANE_NOTE)) prompt += CLAUDE_LANE_NOTE;
+    fs.writeFileSync(path.join(p.runDir, "failover.md"), prompt, { mode: 0o600 });
+    // Same run id, same claim and fencing token, same usage: only the seat and its conversation change.
+    this.patch(id, {
+      slot: to,
+      model: engine.model,
+      effort: engine.effort,
+      conversationId: undefined,
+      failover: { at: this.now().toISOString(), from: slot, to, reason, wip, ...(commit ? { commit } : {}) },
+      quota: seat.reading ? { before: seat.reading } : undefined
+    });
+    this.log(`${laneLabel(slot)} ${id}: ${paused} The run moved to ${laneLabel(to)} in the same worktree (work in progress: ${wip}).`);
+    return { slot: to, turn: { prompt, ...(wall.turn.repair ? { repair: wall.turn.repair } : {}), ...(wall.turn.wrapUp ? { wrapUp: true } : {}) } };
+  }
+
+  /**
+   * The first seat after `from` in the chain that can take a run over: signed in, not paused,
+   * not working, its engine there and its quota gate passed. The gate is the same one a start
+   * goes through; nothing is relaxed for a run that is already under way.
+   */
+  private async nextSeatFor(id: string, from: number, signal: AbortSignal): Promise<{ slot: number; reading: QuotaReading | null } | { slot: null; why: string }> {
+    const accounts = this.accounts();
+    const unfit: { slot: number; why: string }[] = [];
+    for (const account of accounts) {
+      const slot = account.slot;
+      if (slot === from) continue;
+      if (signal.aborted) break;
+      const lane = this.lane(slot);
+      const facts = {
+        slot,
+        signedIn: lane?.signedIn ? await lane.signedIn().catch(() => false) : account.signedIn,
+        paused: this.ledger.pausedUntil(slot) !== null,
+        working: this.ledger.runs().some((r) => r.slot === slot && r.status === "running" && r.id !== id),
+        available: true,
+        room: null as { ok: boolean } | null
+      };
+      let why = seatUnfit(facts);
+      let reading: QuotaReading | null = null;
+      if (!why) {
+        facts.available = await this.modelAvailable(slot, signal);
+        why = seatUnfit(facts);
+      }
+      if (!why) {
+        const gate = await this.quotaGate(slot);
+        reading = gate.reading;
+        facts.room = { ok: !gate.skip };
+        why = seatUnfit(facts);
+      }
+      if (!why) return { slot, reading };
+      unfit.push({ slot, why });
+    }
+    return { slot: null, why: noSeatSentence(unfit) };
+  }
+
+  /**
+   * Hours until the seat's used-up window resets, from its own reading (a fresh `agy usage`
+   * for a Google account, which spends nothing). Without a used-up window that names its
+   * reset: 24 hours for a Google account, 5 for a plan. The pause ends at the reset, so the
+   * restart one minute after it (`restartWindow`) finds the seat free.
+   */
+  private async resetHours(slot: number): Promise<number> {
+    const google = laneEngine(slot).agent === "antigravity";
+    const reading = google ? await this.readQuota(slot, AbortSignal.timeout(20_000)).catch(() => null) : (this.lane(slot)?.quota() ?? null);
+    const now = this.now().getTime();
+    const full = (reading?.windows ?? []).filter((w) => w.usedFraction >= 0.99 && w.resetsAt && Date.parse(w.resetsAt) > now);
+    return full.length ? Math.max(...full.map((w) => (Date.parse(w.resetsAt!) - now) / 3_600_000)) : google ? 24 : 5;
   }
 
   /** What the account's windows read when the run ended, next to the reading from its start. */
@@ -1544,23 +1764,21 @@ export class AutoRunner {
     };
   }
 
-  /** Who wrote the change and which model reviews it: never the same one (ADR 0053). */
+  /**
+   * Who wrote the change and which model reviews it: never one that wrote any of it (ADR
+   * 0053). A run that moved seats counts both engines as authors (`reviewPlan`).
+   */
   private reviewPair(id: string): { author: string; reviewModel: string } {
-    const slot = this.ledger.get(id)?.slot ?? AGY_ACCOUNT_SLOTS[0];
-    return { author: slot === CLAUDE_SLOT ? "Claude Sonnet" : "Gemini", reviewModel: laneEngine(slot).reviewModel };
+    const rec = this.ledger.get(id);
+    const slot = rec?.slot ?? AGY_ACCOUNT_SLOTS[0];
+    return reviewPlan(rec?.failover ? [rec.failover.from, slot] : [slot]);
   }
 
   private turnFor(slot: number): AgentTurn {
-    if (slot !== CLAUDE_SLOT) return this.agentTurn;
-    if (!this.opts.claude) throw new Error("The Claude lane is off on this hub.");
-    return this.opts.claude.turn;
-  }
-
-  /** Hours until the Claude window that is used up resets; 5 when no reading says so. */
-  private claudeResetHours(): number {
-    const now = this.now().getTime();
-    const full = (this.opts.claude?.quota()?.windows ?? []).filter((w) => w.usedFraction >= 0.99 && w.resetsAt && Date.parse(w.resetsAt) > now);
-    return full.length ? Math.max(...full.map((w) => (Date.parse(w.resetsAt!) - now) / 3_600_000)) : 5;
+    if (laneEngine(slot).agent === "antigravity") return this.agentTurn;
+    const lane = this.lane(slot);
+    if (!lane) throw new Error(`The ${laneLabel(slot)} seat is off on this hub.`);
+    return lane.turn;
   }
 
   /** The fail-closed review of one head (`review.ts`), recorded on the ledger. */
@@ -1650,7 +1868,7 @@ export class AutoRunner {
     };
   }
 
-  private async agentStep(id: string, p: RunPaths, control: RunControl, turn: TurnSpec): Promise<AgentTurnResult> {
+  private async agentStep(id: string, p: RunPaths, control: RunControl, turn: TurnSpec): Promise<StepResult> {
     const rec = this.ledger.get(id) as AutoRunRecord;
     const signal = control.step();
     const sink = this.opts.hooks?.onTurn?.(rec, {
@@ -1693,6 +1911,11 @@ export class AutoRunner {
     // The agent's first read of the board already shows this turn's ceilings.
     this.writeBoard(id);
     let lastLive = 0;
+    // The commands this turn ran: what the next seat is told not to repeat after a failover.
+    // Claude names a command when it starts and its exit code when it ends, under one tool id;
+    // Codex says both at the end. A command still running when the turn stopped is listed too.
+    const tools: AgentEvent[] = [];
+    const started = new Map<string, AgentEvent>();
     const engine = laneEngine(rec.slot);
     try {
       await sink?.begin?.(signal);
@@ -1701,7 +1924,7 @@ export class AutoRunner {
     }
     try {
     const res = await this.turnFor(rec.slot)({
-      ...(rec.slot === CLAUDE_SLOT ? {} : { home: this.accountHome(rec.slot) }),
+      ...(engine.agent === "antigravity" ? { home: this.accountHome(rec.slot) } : {}),
       cwd: p.worktree,
       prompt: turn.prompt,
       ...(turn.conversationId ? { conversationId: turn.conversationId } : {}),
@@ -1725,6 +1948,13 @@ export class AutoRunner {
       },
       onEvent: (ev) => {
         sink?.event(ev);
+        if (ev.type === "tool" && ev.toolStatus === "running" && ev.toolCommand && ev.toolId) started.set(ev.toolId, ev);
+        if (ev.type === "tool" && (ev.toolStatus === "done" || ev.toolStatus === "error")) {
+          const first = ev.toolId ? started.get(ev.toolId) : undefined;
+          if (ev.toolId) started.delete(ev.toolId);
+          const toolCommand = ev.toolCommand ?? first?.toolCommand;
+          if (toolCommand && tools.length < 400) tools.push({ ...ev, toolCommand });
+        }
         if (ev.conversationId && ev.conversationId !== this.ledger.get(id)?.conversationId) this.patch(id, { conversationId: ev.conversationId });
         if (ev.type === "tool" && (ev.toolStatus === "done" || ev.toolStatus === "error")) {
           refreshClaim();
@@ -1741,6 +1971,7 @@ export class AutoRunner {
     if (filesTimer) clearTimeout(filesTimer);
     refreshClaim();
     refreshFiles();
+    tools.push(...[...started.values()].slice(0, Math.max(0, 400 - tools.length)));
     if (res.conversationId) this.patch(id, { conversationId: res.conversationId });
     const after = this.ledger.get(id) ?? rec;
     const open = after.repairs?.length ? after.repairs[after.repairs.length - 1] : undefined;
@@ -1768,7 +1999,7 @@ export class AutoRunner {
     });
     const interrupted = control.steer !== null ? "steer" : control.stopRequested ? "stop" : res.timedOut ? "timeout" : null;
     await sink?.end(res, this.ledger.get(id) ?? rec, interrupted);
-    return res;
+    return { ...res, tools };
     } finally {
       await sink?.settle?.();
     }
@@ -2036,7 +2267,8 @@ export class AutoRunner {
 
       let branch = known?.branch;
       if (!branch) {
-        branch = autoRunBranchName(result, laneKey(p.slot), p.startedAt);
+        // The branch keeps the seat the run started on, like its id.
+        branch = autoRunBranchName(result, laneKey(known?.failover?.from ?? p.slot), p.startedAt);
         await this.git(["branch", "-m", branch], worktree);
         // Recorded before the push, so a crash between push and PR is recoverable.
         this.patch(id, { branch });
@@ -2065,7 +2297,7 @@ export class AutoRunner {
         const footer = [
           "",
           "---",
-          `Autonomous improvement run (ADR 0026): ${laneLabel(p.slot)}${f ? `, ${findingLabel(f.id)}` : ""}, ${laneEngine(p.slot).model} (${laneEngine(p.slot).effort}). The runner checked the size policy and protected paths, ran typecheck, lint, test and build on the rebased branch, and ran the frozen proof on main and on the change before pushing (ADR 0032). It merges only with a valid proof receipt and a complete review approval for the PR's head.${shots ? ` ${shots} screenshot${shots === 1 ? "" : "s"} of the change are in the hub's auto-run supervisor, with the receipt.` : ""}`
+          `Autonomous improvement run (ADR 0026): ${laneLabel(p.slot)}${f ? `, ${findingLabel(f.id)}` : ""}, ${laneEngine(p.slot).model} (${laneEngine(p.slot).effort}).${known?.failover ? ` It started on ${laneLabel(known.failover.from)} and moved to ${laneLabel(known.failover.to)} at a usage limit, so both engines wrote parts of it.` : ""} The runner checked the size policy and protected paths, ran typecheck, lint, test and build on the rebased branch, and ran the frozen proof on main and on the change before pushing (ADR 0032). It merges only with a valid proof receipt and a complete review approval for the PR's head.${shots ? ` ${shots} screenshot${shots === 1 ? "" : "s"} of the change are in the hub's auto-run supervisor, with the receipt.` : ""}`
         ].join("\n");
         const bodyFile = path.join(p.paths.runDir, "pr-body.md");
         fs.writeFileSync(bodyFile, `${result.body}${findingSection}\n\n${proofSection(this.ledger.get(id)?.proof ?? { status: "none", reason: "The runner has no proof verdict." })}${footer}\n`, { mode: 0o600 });
@@ -2251,7 +2483,7 @@ export class AutoRunner {
     const fresh = new RunControl();
     this.controls.set(id, fresh);
     const resumed =
-      this.patch(id, { status: "running", phase: "building", reasons: undefined, seenAt: undefined, owner: { pid: process.pid, kind: this.opts.owner ?? "cli" }, ...(finding ? { finding } : {}) }) ?? rec;
+      this.patch(id, { status: "running", phase: "building", reasons: undefined, seenAt: undefined, stranded: undefined, owner: { pid: process.pid, kind: this.opts.owner ?? "cli" }, ...(finding ? { finding } : {}) }) ?? rec;
     fresh.done = this.drive(resumed, fresh, { steer: text });
     return { mode: "resumed", done: fresh.done };
   }

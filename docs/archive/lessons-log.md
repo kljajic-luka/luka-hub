@@ -2,6 +2,10 @@
 
 Older lessons moved out of `docs/LESSONS.md` when it went over 40 (ADR 0042 decision 14, ledger B13). Newest moves on top; each block keeps the lessons word for word.
 
+## 2026-12-13 (moved by agents slice e)
+
+- 2026-12-11: The Mac window waited for the page's `firstPaint` while hidden (then at alpha 0) and only ever revealed on the timeout: WebKit doesn't run `requestAnimationFrame` in a window it thinks nobody can see → for reveal-on-paint, keep the window on screen at alpha 0 with occlusion detection off until reveal, and measure it (`ops/qa/launch-probe.mjs`) instead of assuming.
+
 ## 2026-12-12 (moved by guards)
 
 - 2026-12-11: Gave Luka a `.env` line with `<the Gemini automation's webhook URL>` as its value, and he pasted it as is, so the first Deep Research run failed → never put a `<placeholder>` in a copy-paste block: fill in the real value yourself, or give the exact click path to copy it from and a separate line saying what to replace.
