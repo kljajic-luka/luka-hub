@@ -56,7 +56,8 @@ export interface NativeComposerState {
   menu: NativeMenuItem[];
 }
 
-export type NativeAttachmentSource = "photos" | "camera" | "files";
+export type NativePickerSource = "photos" | "camera" | "files";
+export type NativeAttachmentSource = NativePickerSource | "paste" | "drop";
 
 export interface NativeAttachedFilePayload {
   filename: string;
@@ -146,7 +147,7 @@ export function nativeComposerSupportsAttachments(win?: Window): boolean {
 
 /** Requests the native bar to present Photos, Camera, or Files; returns false if v3 bridge is absent. */
 export function postNativeAttachmentPicker(
-  source: NativeAttachmentSource,
+  source: NativePickerSource,
   key: string,
   win?: Window
 ): boolean {

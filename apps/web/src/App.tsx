@@ -143,11 +143,22 @@ import { VoiceButton } from "./components/VoiceButton.tsx";
 import { useMobileViewport } from "./hooks/useMobileViewport.ts";
 import { TidyRow } from "./components/composer/TidyRow.tsx";
 import { TidyStreamField } from "./components/composer/TidyStreamField.tsx";
+import { AttachmentDropOverlay } from "./components/composer/AttachmentDropOverlay.tsx";
 import {
   AttachmentPlusMenu,
   MissingBytesNotice
 } from "./components/composer/AttachmentPlusMenu.tsx";
 import { AttachmentTileStrip } from "./components/composer/AttachmentTileStrip.tsx";
+import {
+  countDraggedFilesHint,
+  createDropEventDeduper,
+  createDropZoneState,
+  dropZoneReducer,
+  extractDroppedFiles,
+  hasFileDragPayload,
+  shouldAcceptDrop,
+  type DropZoneAction
+} from "./utils/attachmentDrop.ts";
 import {
   flushTarget as flushAttachmentDraftTarget,
   getOrCreatePreThreadKey,
@@ -5148,6 +5159,86 @@ export function App() {
     else if (kind === "effort" && isAccountAgent(selectedAgent)) void accountsState.select(selectedAgent, { effort: value as EffortLevel });
   };
 
+  const dropZoneRef = useRef(createDropZoneState());
+  const dropDeduperRef = useRef(createDropEventDeduper());
+  const [dropOverlayState, setDropOverlayState] = useState<{ active: boolean; countHint: number | null }>({
+    active: false,
+    countHint: null
+  });
+
+  const dispatchDropZone = useCallback((action: DropZoneAction) => {
+    const next = dropZoneReducer(dropZoneRef.current, action);
+    if (next === dropZoneRef.current) return;
+    dropZoneRef.current = next;
+    setDropOverlayState((prev) =>
+      prev.active === next.active && prev.countHint === next.fileCountHint
+        ? prev
+        : { active: next.active, countHint: next.fileCountHint }
+    );
+  }, []);
+
+  useEffect(() => {
+    if (!attachmentsEnabled || viewMode !== "thread") {
+      dispatchDropZone({ type: "reset" });
+      return;
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && dropZoneRef.current.active) {
+        e.preventDefault();
+        dispatchDropZone({ type: "escape_cancel" });
+      }
+    };
+    const onWindowDragOver = (e: DragEvent) => {
+      if (hasFileDragPayload(e.dataTransfer)) {
+        e.preventDefault();
+      }
+    };
+    const onWindowDrop = (e: DragEvent) => {
+      if (hasFileDragPayload(e.dataTransfer)) {
+        e.preventDefault();
+        dropDeduperRef.current.claim(e);
+        dispatchDropZone({ type: "drop" });
+      }
+    };
+    const onDragEnd = () => dispatchDropZone({ type: "drag_end" });
+    const onBlur = () => dispatchDropZone({ type: "drag_end" });
+
+    window.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("dragover", onWindowDragOver);
+    window.addEventListener("drop", onWindowDrop);
+    window.addEventListener("dragend", onDragEnd);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("dragover", onWindowDragOver);
+      window.removeEventListener("drop", onWindowDrop);
+      window.removeEventListener("dragend", onDragEnd);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, [attachmentsEnabled, viewMode, dispatchDropZone]);
+
+  const handleThreadCanvasDrop = (nativeEvent: object, dataTransfer: DataTransfer | null) => {
+    if (!attachmentsEnabled || viewMode !== "thread") return;
+    if (!hasFileDragPayload(dataTransfer)) return;
+    if (!dropDeduperRef.current.claim(nativeEvent)) return;
+    const accept = shouldAcceptDrop(dropZoneRef.current);
+    dispatchDropZone({ type: "drop" });
+    if (!accept) return;
+
+    const extracted = extractDroppedFiles(dataTransfer);
+    if (extracted.skippedDirectories.length > 0) {
+      const label = extracted.skippedDirectories.slice(0, 2).join(", ");
+      const suffix = extracted.skippedDirectories.length > 2 ? ", …" : "";
+      showToast(`Folders can't be attached directly — select the files inside ${label}${suffix}.`, "error");
+    }
+    if (extracted.files.length > 0) {
+      setMissingBytesKey((cur) => (cur === attachmentStripKey ? null : cur));
+      enqueuePickedFiles(extracted.files, "drop");
+    } else if (extracted.unreadableCount > 0 && extracted.skippedDirectories.length === 0) {
+      setMissingBytesKey(attachmentStripKey);
+    }
+  };
+
   const deepLinkAtRef = useRef<number | null>(null);
   const [projectSheetId, setProjectSheetId] = useState<string | null>(null);
   /** The palette's "Weekly brain digest" bumps this, so Home shows the digest on any day. */
@@ -5672,7 +5763,48 @@ export function App() {
       </aside>
 
       {/* Center canvas */}
-      <div className="relative flex min-w-0 flex-1 flex-col">
+      <div
+        className="relative flex min-w-0 flex-1 flex-col"
+        onDragEnter={(e) => {
+          if (!attachmentsEnabled || viewMode !== "thread") return;
+          if (!hasFileDragPayload(e.dataTransfer)) return;
+          e.preventDefault();
+          dispatchDropZone({ type: "drag_enter", fileCountHint: countDraggedFilesHint(e.dataTransfer) });
+        }}
+        onDragOver={(e) => {
+          if (!attachmentsEnabled || viewMode !== "thread") return;
+          if (!hasFileDragPayload(e.dataTransfer)) return;
+          e.preventDefault();
+          if (e.dataTransfer) {
+            try {
+              e.dataTransfer.dropEffect = dropZoneRef.current.cancelledByEscape ? "none" : "copy";
+            } catch {
+              // Ignore synthetic read-only dropEffect objects.
+            }
+          }
+          dispatchDropZone({ type: "drag_over", fileCountHint: countDraggedFilesHint(e.dataTransfer) });
+        }}
+        onDragLeave={(e) => {
+          if (!attachmentsEnabled || viewMode !== "thread") return;
+          if (!hasFileDragPayload(e.dataTransfer)) return;
+          const leftWindow =
+            e.relatedTarget === null ||
+            e.clientX <= 0 ||
+            e.clientY <= 0 ||
+            e.clientX >= window.innerWidth ||
+            e.clientY >= window.innerHeight;
+          dispatchDropZone({ type: leftWindow ? "leave_window" : "drag_leave" });
+        }}
+        onDrop={(e) => {
+          handleThreadCanvasDrop(e.nativeEvent, e.dataTransfer);
+        }}
+      >
+        {attachmentsEnabled && viewMode === "thread" && (
+          <AttachmentDropOverlay
+            active={dropOverlayState.active}
+            fileCountHint={dropOverlayState.countHint}
+          />
+        )}
         <header data-review-thread={activeThreadId ?? undefined} data-craft="thread-header" className="safe-pt shrink-0">
           <div ref={titlebarRow} className="titlebar-row flex h-[var(--titlebar-h)] items-center gap-1 px-1.5 sm:px-3">
             <button
