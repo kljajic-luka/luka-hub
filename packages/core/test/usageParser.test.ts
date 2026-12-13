@@ -84,4 +84,27 @@ describe("usageParser", () => {
     expect(authErr.code).toBe("auth_error");
     expect(authErr.label).toBe("Error");
   });
+  it("knows Claude Code's own words at its session and weekly limits", () => {
+    // Printed by `claude -p` 2.1.340, which then exits without waiting.
+    const now = new Date(2026, 11, 12, 14, 0, 0);
+    for (const text of [
+      "You've hit your session limit · resets 3:45pm",
+      "You've hit your weekly limit · resets Dec 15, 9am",
+      "You've hit your Opus limit · resets 3:45pm",
+      "You've hit your usage limit",
+      "You've hit your limit · resets 3pm",
+      "Claude usage limit reached"
+    ]) {
+      const signal = classifyUsageSignal({ agentId: "claude", error: text, now });
+      expect([text, signal.status, signal.code]).toEqual([text, "rate_limited", "quota_exceeded"]);
+    }
+    const session = classifyUsageSignal({ agentId: "claude", error: "You've hit your session limit · resets 3:45pm", now });
+    expect(session.cooldownUntil).toBe(new Date(2026, 11, 12, 15, 45, 0).toISOString());
+    expect(parseRetryAfterSeconds("You've hit your limit · resets 3pm", now).cooldownUntil).toBe(new Date(2026, 11, 12, 15, 0, 0).toISOString());
+    expect(parseRetryAfterSeconds("resets 12am", now).cooldownUntil).toBe(new Date(2026, 11, 13, 0, 0, 0).toISOString());
+    // A bare number is no clock time.
+    expect(parseRetryAfterSeconds("resets 3 times a day", now)).toEqual({});
+    // Other errors that mention limits stay what they were.
+    expect(classifyUsageSignal({ agentId: "claude", error: "The file is over the size limit" }).code).toBe("exit_error");
+  });
 });

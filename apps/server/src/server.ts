@@ -194,7 +194,7 @@ import {
   syncGlobalBrain,
   type ThreadWorktreeSummary
 } from "./git.js";
-import { SelectionError, isAccountAgent, validatedSelection, type AccountAgentId, type AccountsService } from "./accounts.js";
+import { ACCOUNT_AGENTS, SelectionError, isAccountAgent, validatedSelection, type AccountAgentId, type AccountsService } from "./accounts.js";
 import { wantsCodexAhead } from "./codexAhead.js";
 import { buildDeterministicRunSummary, createRunNarrator, summarizeCompletedRun } from "./narrator.js";
 import {
@@ -232,8 +232,12 @@ import { createToolEvidenceCollector, isHandoffAgent } from "./handoff/capture.j
 import { BRIEF_TOKEN_LIMIT, estimateHandoffTokens } from "./handoff/render.js";
 import { captureHandoffLedger, HandoffOverrideBudgetError, prepareHandoff, readSentHandoffBrief, seamMessageMeta } from "./handoff/service.js";
 import type { HandoffSeamPayload } from "./handoff/types.js";
-import { warmWindowSec } from "./handoff/router.js";
+import { isUsageLimitCode, warmWindowSec } from "./handoff/router.js";
 import { classifyCacheBreak, threadCacheState } from "./usage/cacheBreak.js";
+import {
+  engineName, interruptedWork, readInterruptedWork, readResumePayload, resetWaitView, resumePrompt, resumeRefusal, wallReading
+} from "./usage/quotaWall.js";
+import type { QuotaJob } from "./quotaClock.js";
 import { startOfLocalDay } from "./usage/kinds.js";
 import { RunManager, upsertRunActivity, type RunSnapshot } from "./runs.js";
 import {
@@ -1502,6 +1506,8 @@ export function createAppServer(deps: AppServerDeps) {
 
     let savedMessageId: string | null = null;
     // A card-only reply (e.g. a turn-card repair, ADR 0041) is still saved so its chip shows.
+    const hitLimit = Boolean(opts.errorMsg) && isUsageLimitCode(opts.usageSignal.code) && !opts.personaEngine;
+    const stoppedWork = hitLimit ? interruptedWork(opts.toolEvidence, opts.changedFiles) : null;
     if (threadId && (cleanedText || opts.errorMsg || opts.cancelled || baton || outputs.length)) {
       const errorContent =
         opts.errorMsg === "Aborted" && cleanedText.trim()
@@ -1525,6 +1531,8 @@ export function createAppServer(deps: AppServerDeps) {
               // ADR 0048 C1: the run footer's "Worked for" survives a reload.
               ...(opts.durationMs > 0 ? { durationMs: opts.durationMs } : {}),
               ...seamMessageMeta(opts.handoffSeam, opts.handoffFellBack),
+              // What a turn had done when a usage limit stopped it, for the request that carries on.
+              ...(stoppedWork ? { interruptedWork: stoppedWork } : {}),
               usage: opts.usageSignal
             }
           : {
@@ -1610,6 +1618,11 @@ export function createAppServer(deps: AppServerDeps) {
           agentSessions: nextSessions,
           agentContextUsage: nextAgentContextUsage,
           ...(clearLegacy ? { contextUsage: null } : {})
+        });
+      } else if (hitLimit && opts.sessionConversationId && currentThread.agentSessions?.[opts.agentId] !== opts.sessionConversationId) {
+        // The session holds what the stopped turn did, so the same engine can pick it up after the reset.
+        db.updateThread(currentThread.id, {
+          agentSessions: { ...currentThread.agentSessions, [opts.agentId]: opts.sessionConversationId }
         });
       } else if (!opts.errorMsg && !opts.cancelled && (opts.sessionConversationId || safeContextUsage || currentThread.compactedSummary)) {
         const nextSessions = opts.sessionConversationId
@@ -2366,6 +2379,7 @@ export function createAppServer(deps: AppServerDeps) {
         ((adapter.id === "grok" && !grokDropPoller) || (!adapter.stub && !savedConversationId))
           ? buildPriorThreadContext(priorMessages)
           : undefined;
+      dropResetWaits(target.activeThread?.id);
       const userMessage = target.activeThread
         ? db.addChatMessage({
             threadId: target.activeThread.id,
@@ -2850,6 +2864,7 @@ export function createAppServer(deps: AppServerDeps) {
         ((adapter.id === "grok" && !grokDropPoller) || (!adapter.stub && !savedConversationId))
           ? buildPriorThreadContext(priorMessages)
           : undefined;
+      dropResetWaits(target.activeThread?.id);
       const userMessage = target.activeThread
         ? reply
           ? db.addQuestionReply(reply.messageId, target.activeThread.id, reply.answers, promptText, body.clientSendId)
@@ -4774,6 +4789,7 @@ export function createAppServer(deps: AppServerDeps) {
       const answered = priorMessages.find((message) => message.id === reply.messageId);
       if (answered) answered.metadata = { ...answered.metadata, questionAnswers: reply.answers };
     }
+    dropResetWaits(thread?.id);
     const userMessage = thread
       ? reply
         ? db.addQuestionReply(reply.messageId, thread.id, reply.answers, opts.prompt, opts.clientSendId)
@@ -5068,7 +5084,8 @@ export function createAppServer(deps: AppServerDeps) {
 
   async function dispatchBatonToCodingAgent(opts: {
     thread: ThreadRecord;
-    agentId: "claude" | "antigravity";
+    /** Codex only for a request Luka himself left waiting on it (ADR 0057 decision 4). */
+    agentId: "claude" | "antigravity" | "codex";
     fromSpeaker: string;
     replyText: string;
     note: string | null;
@@ -7767,6 +7784,143 @@ export function createAppServer(deps: AppServerDeps) {
     return c.json({ thread, messages, activeRun, baton });
   });
 
+  // ---- Out of usage in a thread (agents plan, slice d; ADR 0057 decision 4) ----
+
+  /** The failed reply a card sits on, with what the clock knows about the limit that stopped it. */
+  function quotaWallOf(threadId: string, messageId: string) {
+    const thread = db.getThread(threadId);
+    if (!thread) throw new HttpError(404, `Unknown thread: ${threadId}`);
+    const messages = db.listMessages(threadId);
+    const index = messages.findIndex((message) => message.id === messageId);
+    const failed = messages[index];
+    const agent = failed?.agent ?? "";
+    if (!failed || failed.role !== "assistant" || !failed.metadata?.error || !isAccountAgent(agent)) {
+      throw new HttpError(404, "No stopped turn here");
+    }
+    const usage = failed.metadata.usage as { cooldownUntil?: string; code?: unknown } | undefined;
+    const request = messages.slice(0, index).findLast((message) => message.role === "user")?.content.trim() ?? "";
+    const found = deps.accounts?.wallRows(agent) ?? null;
+    const now = Date.now();
+    const reading = wallReading({
+      rows: found?.rows ?? [], errorText: String(failed.metadata.error), cooldownUntil: usage?.cooldownUntil,
+      turnStartedAt: Date.parse(failed.createdAt) - (Number(failed.metadata.durationMs) || 0), now
+    });
+    const clock = deps.accounts?.quotaClock;
+    const waitId = (failed.metadata.resetWait as { jobId?: string } | undefined)?.jobId;
+    const wait = waitId ? clock?.job(waitId) ?? null : null;
+    const row = found?.rows.find((candidate) => candidate.pool === reading.pool && candidate.window === reading.window);
+    // The clock waits only for a reset the provider itself reported.
+    const waitNote = !isUsageLimitCode(usage?.code) ? "This turn did not stop on a usage limit, so there is no reset to wait for."
+      : !request ? "The hub found no request to send again."
+      : index !== messages.length - 1 ? "The thread has moved on."
+        : !clock || !found || !row?.resetsAt || row.confidence !== "reported" ? "The provider has not confirmed when this limit resets, so the hub cannot wait for it."
+          : row.resetsAt <= now ? "This limit has already reset." : null;
+    return {
+      thread, failed, agent, request, reading, wait, waitNote, clock,
+      work: readInterruptedWork(failed.metadata.interruptedWork),
+      key: found && reading.pool ? { ...found.key, pool: reading.pool, window: reading.window } : null
+    };
+  }
+
+  function quotaWallView(wall: ReturnType<typeof quotaWallOf>) {
+    const prompts: Record<string, string> = {};
+    if (wall.request) {
+      for (const to of ACCOUNT_AGENTS) prompts[to] = resumePrompt({ request: wall.request, from: wall.agent, to, work: wall.work });
+    }
+    return {
+      agent: wall.agent,
+      window: wall.reading.window,
+      resetAt: wall.reading.resetAt ? new Date(wall.reading.resetAt).toISOString() : null,
+      confirmed: wall.reading.confirmed,
+      passed: wall.reading.passed,
+      waitNote: wall.waitNote,
+      wait: wall.wait ? resetWaitView(wall.wait) : null,
+      prompts
+    };
+  }
+
+  /** A waiting request is dropped the moment the thread moves on by any other turn. */
+  function dropResetWaits(threadId: string | null | undefined) {
+    const clock = deps.accounts?.quotaClock;
+    if (!threadId || !clock) return;
+    for (const job of clock.waiting("resume_request")) {
+      if (readResumePayload(job.payload)?.threadId === threadId) clock.cancel(job.id);
+    }
+  }
+
+  app.get("/api/threads/:id/quota-wall/:messageId", (c) => {
+    return c.json(quotaWallView(quotaWallOf(c.req.param("id"), c.req.param("messageId"))));
+  });
+
+  // Wait for reset: only this click stores the request, and the clock sends it once.
+  app.post("/api/threads/:id/quota-wall/:messageId/wait", (c) => {
+    const wall = quotaWallOf(c.req.param("id"), c.req.param("messageId"));
+    refuseAutoRunThread(wall.thread.id, "a waiting request");
+    if (wall.wait?.state === "waiting") return c.json(quotaWallView(wall));
+    if (wall.waitNote || !wall.clock || !wall.key) {
+      return c.json({ error: wall.waitNote ?? "The hub cannot wait for this limit.", code: "cannot_wait" }, 409);
+    }
+    const scheduled = wall.clock.schedule("resume_request", wall.key, {
+      threadId: wall.thread.id, messageId: wall.failed.id, agent: wall.agent,
+      prompt: resumePrompt({ request: wall.request, from: wall.agent, to: wall.agent, work: wall.work })
+    });
+    if (!scheduled.ok) return c.json({ error: scheduled.text, code: scheduled.code }, 409);
+    db.updateMessageMetadata(wall.failed.id, { resetWait: { jobId: scheduled.job.id } });
+    return c.json(quotaWallView({ ...wall, wait: scheduled.job }));
+  });
+
+  app.delete("/api/threads/:id/quota-wall/:messageId/wait", (c) => {
+    const wall = quotaWallOf(c.req.param("id"), c.req.param("messageId"));
+    if (wall.wait?.state === "waiting") wall.clock?.cancel(wall.wait.id);
+    return c.json(quotaWallView(quotaWallOf(wall.thread.id, wall.failed.id)));
+  });
+
+  /**
+   * The clock's runner for a waiting request. It runs at most once, one minute after the reset.
+   * A refusal throws, so the job ends as failed with the sentence the card then shows.
+   */
+  async function resumeAfterReset(job: QuotaJob): Promise<string> {
+    const payload = readResumePayload(job.payload);
+    if (!payload || !isAccountAgent(payload.agent)) throw new Error("The stored request could not be read, so this was not sent.");
+    const agent = payload.agent;
+    const thread = db.getThread(payload.threadId);
+    const refusal = resumeRefusal({
+      threadExists: Boolean(thread) && !thread?.autoRunId,
+      stillLast: thread ? db.listMessages(thread.id).at(-1)?.id === payload.messageId : false,
+      busy: thread ? runs.isThreadBusy(thread.id) : false,
+      guard: deps.accounts?.guardHubTurn(agent, "thread") ?? { ok: true }
+    });
+    const tell = (notSent: string | null) => {
+      if (thread) void notifications.notifyResetWait({ threadId: thread.id, threadTitle: thread.title, agentName: engineName(agent), notSent });
+    };
+    if (refusal || !thread) {
+      tell(refusal);
+      throw new Error(refusal ?? "The thread no longer exists, so this was not sent.");
+    }
+    if (!adapterMap.get(agent) || adapterMap.get(agent)?.stub) {
+      const text = `${engineName(agent)} is not available on this hub, so this was not sent.`;
+      tell(text);
+      throw new Error(text);
+    }
+    const started = await dispatchBatonToCodingAgent({
+      thread, agentId: agent, fromSpeaker: "hub", replyText: "", note: "Sent after the usage limit reset",
+      promptOverride: payload.prompt, bypassBatonBudget: true, skipBatonChaining: true,
+      extraMessageMetadata: { resetWaitOf: payload.messageId }
+    });
+    if (!started) {
+      const text = "The hub could not start the turn at the reset, so this was not sent.";
+      tell(text);
+      throw new Error(text);
+    }
+    // The request as it was sent, in the thread, marked as the hub's own send.
+    db.addMessage({
+      threadId: thread.id, role: "user", content: payload.prompt, metadata: { sentAfterReset: { of: payload.messageId, agent } }
+    });
+    tell(null);
+    const at = new Date();
+    return `Sent to ${engineName(agent)} at ${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}.`;
+  }
+
   app.get("/api/threads/:id/state", (c) => {
     const id = c.req.param("id");
     if (!db.getThread(id)) {
@@ -9070,6 +9224,7 @@ export function createAppServer(deps: AppServerDeps) {
     builder,
     stopRetroScheduler,
     grokDropPoller,
-    researchService
+    researchService,
+    resumeAfterReset
   };
 }
