@@ -351,6 +351,7 @@ import {
   answerTidyDefaults,
   answerTidyQuestion,
   cancelTidy,
+  clearTidyOnEmpty,
   createTidyStream,
   dropTidyQuestion,
   dropTidyRef,
@@ -2648,6 +2649,12 @@ export function App() {
 
   const tidyHere = tidy.phase !== "idle" && tidy.key === draftKey ? tidy : null;
   const tidyRunning = tidyHere?.phase === "streaming";
+  useLayoutEffect(() => {
+    const next = clearTidyOnEmpty(tidy, draftKey, prompt);
+    if (next === tidy) return;
+    setTidy(next);
+    setTidyField({ height: 0, scrollTop: 0, limit: 0 });
+  }, [tidy, draftKey, prompt, setTidy]);
   const tidyStreamHere = tidyRunning ? tidyStream : null;
   // The layer over the box goes away: the box shows the same place. Where the words landed,
   // or after Esc or a failure where his own text was scrolled to at the press.
