@@ -3,7 +3,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { DocumentPagePicker } from "../src/components/composer/DocumentPagePicker.tsx";
-import { documentNotes, isPreviewBlockStale, PAGE_BUTTONS_MAX, readPagesInput, togglePage } from "../src/utils/attachmentPages.ts";
+import { canPickPages, documentNotes, isPreviewBlockStale, PAGE_BUTTONS_MAX, readPagesInput, togglePage } from "../src/utils/attachmentPages.ts";
 import { planAttachmentSend, receiptDeliveryLabel, receiptOmission } from "../src/utils/attachmentSend.ts";
 import { fileTypeLabel, type AttachmentTileView } from "../src/utils/attachmentTileStrip.ts";
 import { draftFilesSignature, filesToSend, tilesFromReceipts } from "../src/utils/followUps.ts";
@@ -55,6 +55,17 @@ describe("picking pages (PR 11)", () => {
     expect(all).toContain('placeholder="All 5"');
     expect(all).not.toContain('aria-pressed="true"');
     expect(render(PAGE_BUTTONS_MAX + 1, null)).not.toContain("data-page=");
+  });
+
+  it("offers pages only where a choice changes something", () => {
+    const of = (document: AttachmentPreviewBlock["document"]) => canPickPages(block({ document }));
+    expect(of({ pageCount: 5, emptyPages: "3" })).toBe(true);
+    expect(of({ pageCount: 5, emptyPages: "1-5" })).toBe(false);
+    expect(of({ pageCount: 1 })).toBe(false);
+    expect(of({ pageCount: null })).toBe(false);
+    // Too heavy to read whole: fewer pages may still work.
+    expect(canPickPages(block({ deliveryMode: "metadata_only", document: { pageCount: 900 } }))).toBe(true);
+    expect(canPickPages(null)).toBe(false);
   });
 
   it("knows when the preview still shows the earlier choice", () => {

@@ -633,12 +633,15 @@ export function tilePreparationLabel(tile: AttachmentTileView): string | null {
 export function tileAriaLabel(
   tile: AttachmentTileView,
   index: number,
-  total: number
+  total: number,
+  /** What the agent will get of it, once that is known. */
+  delivery?: string
 ): string {
   const parts = [
     `${tile.item.filename}`,
     `attachment ${index + 1} of ${total}`,
-    tileStatusLabel(tile)
+    tileStatusLabel(tile),
+    ...(delivery ? [delivery] : [])
   ];
   const prep = tilePreparationLabel(tile);
   if (prep) parts.push(prep);

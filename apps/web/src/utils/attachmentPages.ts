@@ -38,6 +38,13 @@ export function isPreviewBlockStale(
   return Boolean(block) && pagesText(block?.selection) !== pagesText(selection);
 }
 
+/** Whether choosing pages can change anything: not for one page, and not when no page has text. */
+export function canPickPages(block: AttachmentPreviewBlock | null): boolean {
+  const { pageCount, emptyPages } = block?.document ?? {};
+  if (!pageCount || pageCount < 2) return false;
+  return !emptyPages || (parsePageRange(emptyPages)?.length ?? 0) < pageCount;
+}
+
 const plural = (pages: string) => /[,-]/.test(pages);
 
 /** What to know about a document's text before Send, in at most two short sentences. */

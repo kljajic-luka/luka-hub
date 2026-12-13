@@ -3045,6 +3045,7 @@ html[data-input="keyboard"] :is(.btn, .btn-icon, .press, .buddy-button, .buddy-p
 
 .att-agent-sees {
   display: flex;
+  flex: none; /* on a short screen the sheet scrolls, so the text never shrinks to a sliver */
   flex-direction: column;
   max-height: 45dvh;
   overflow: hidden;
@@ -3086,6 +3087,7 @@ html[data-input="keyboard"] :is(.btn, .btn-icon, .press, .buddy-button, .buddy-p
 
 .att-pages {
   display: flex;
+  flex: none;
   flex-direction: column;
   gap: 8px;
   margin-top: 12px;
@@ -3100,6 +3102,7 @@ html[data-input="keyboard"] :is(.btn, .btn-icon, .press, .buddy-button, .buddy-p
 .att-pages-input {
   flex: 1;
   min-width: 0;
+  border-color: var(--color-hairline-strong);
 }
 
 .att-page-buttons {
@@ -3107,7 +3110,9 @@ html[data-input="keyboard"] :is(.btn, .btn-icon, .press, .buddy-button, .buddy-p
   gap: 6px;
   overflow-x: auto;
   overscroll-behavior-x: contain;
-  padding-bottom: 2px;
+  /* Room for the focus ring, which a scrolling box would cut off. */
+  margin: -4px;
+  padding: 4px;
 }
 
 .att-page {

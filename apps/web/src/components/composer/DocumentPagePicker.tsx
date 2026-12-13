@@ -79,6 +79,13 @@ export function DocumentPagePicker({
             window.clearTimeout(timer.current);
             timer.current = window.setTimeout(() => commit(value, false), TYPING_PAUSE_MS);
           }}
+          onFocus={(e) => {
+            // A tap puts the cursor wherever it lands. Typing should replace the choice, not garble it.
+            const input = e.currentTarget;
+            window.setTimeout(() => {
+              if (document.activeElement === input && !typing.current) input.setSelectionRange(0, input.value.length);
+            }, 50);
+          }}
           onBlur={() => {
             if (typing.current) commit(text, true);
           }}
