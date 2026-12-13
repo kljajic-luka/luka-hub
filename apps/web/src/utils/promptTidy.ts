@@ -391,6 +391,8 @@ export interface TidyStream {
   /** A runner starts: what an earlier one streamed is void. */
   reset(): void;
   append(text: string): void;
+  /** Resolves once every word appended so far has gone to the listeners. */
+  flushed(): Promise<void>;
   close(): void;
 }
 
@@ -426,6 +428,12 @@ export function createTidyStream(
   let snapshot: TidyStreamSnapshot = { cleaned, firstTextMs, fresh: [], ...tidyStreamView(original, cleaned) };
   let cancel: (() => void) | null = null;
   let closed = false;
+  let waiting: (() => void)[] = [];
+  const release = () => {
+    const now = waiting;
+    waiting = [];
+    for (const done of now) done();
+  };
   const flush = () => {
     cancel = null;
     if (closed) return;
@@ -438,6 +446,7 @@ export function createTidyStream(
     offset = Math.max(offset, tidyStreamOffset(original, cleaned));
     snapshot = { cleaned, firstTextMs, fresh: marks.map((m) => m.from), ...tidyStreamView(original, cleaned, offset) };
     for (const l of [...listeners]) l();
+    release();
   };
   const dirty = () => {
     if (!cancel && !closed) cancel = schedule(flush);
@@ -460,11 +469,16 @@ export function createTidyStream(
       cleaned += text;
       dirty();
     },
+    flushed() {
+      if (!cancel || closed) return Promise.resolve();
+      return new Promise((resolve) => waiting.push(resolve));
+    },
     close() {
       closed = true;
       cancel?.();
       cancel = null;
       listeners.clear();
+      release();
     }
   };
 }

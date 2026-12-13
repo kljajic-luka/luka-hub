@@ -1986,7 +1986,7 @@ export function App() {
   const tidyAbortRef = useRef<AbortController | null>(null);
   // The field as it was at the press: its height is held until the row closes, so nothing moves
   // when the shorter text lands; the caret goes back where it was with his own text.
-  const [tidyField, setTidyField] = useState({ height: 0, scrollTop: 0 });
+  const [tidyField, setTidyField] = useState({ height: 0, scrollTop: 0, limit: 0 });
   const tidyCaretRef = useRef<{ start: number; end: number } | null>(null);
 
   const stopTidyCall = useCallback(() => {
@@ -1999,6 +1999,13 @@ export function App() {
   }, []);
 
   /** After the text changed: the caret at the end, or back where it was in his own text. */
+  /** The cleaned words need a taller box: it grows, and holds that height too. */
+  const growTidyField = useCallback((height: number) => {
+    setTidyField((f) => (height > f.height + 0.5 ? { ...f, height } : f));
+  }, []);
+  /** Where the streamed words were scrolled to when they landed: the field takes the same place. */
+  const tidyLandScrollRef = useRef<number | null>(null);
+
   const placeTidyCaret = useCallback((back: boolean) => {
     requestAnimationFrame(() => {
       const el = composerRef.current;
@@ -2021,7 +2028,7 @@ export function App() {
       const stream = createTidyStream({ original: text, startedAt: state.startedAt });
       const el = composerRef.current;
       // The exact height, not the rounded one: a third of a pixel would move every line.
-      setTidyField({ height: el?.getBoundingClientRect().height ?? 0, scrollTop: el?.scrollTop ?? 0 });
+      setTidyField({ height: el?.getBoundingClientRect().height ?? 0, scrollTop: el?.scrollTop ?? 0, limit: (el && parseFloat(getComputedStyle(el).maxHeight)) || 0 });
       tidyCaretRef.current = el ? { start: el.selectionStart, end: el.selectionEnd } : null;
       setTidyStream(stream);
       setTidy(state);
@@ -2049,8 +2056,17 @@ export function App() {
           setTidy(failTidy(state, "The connection dropped before Tidy up finished. Your text is unchanged."));
           return;
         }
+        // The end can arrive in the same moment as the last words. They are painted first and
+        // the text lands on the next frame, so the landing changes nothing. A hidden tab
+        // paints no frame and is not waited for.
+        if (document.visibilityState === "visible") {
+          const painted = stream.flushed().then(() => new Promise((resolve) => requestAnimationFrame(resolve)));
+          await Promise.race([painted, new Promise((resolve) => setTimeout(resolve, 120))]);
+          if (!isCurrent()) return;
+        }
         const next = finishTidy(state, draftsByThreadRef.current[key] ?? "", { done, trailer, hits });
         // One commit: the last streamed frame goes and the final text is in the field.
+        if (next.prompt !== undefined) tidyLandScrollRef.current = document.querySelector("[data-tidy-stream]")?.scrollTop ?? null;
         setTidy(next.state);
         if (next.prompt !== undefined) {
           setPromptForKey(key, next.prompt);
@@ -2156,6 +2172,17 @@ export function App() {
   const tidyHere = tidy.phase !== "idle" && tidy.key === draftKey ? tidy : null;
   const tidyRunning = tidyHere?.phase === "streaming";
   const tidyStreamHere = tidyRunning ? tidyStream : null;
+  // The layer over the box goes away: the box shows the same place. Where the words landed,
+  // or after Esc or a failure where his own text was scrolled to at the press.
+  const tidyLayerShown = Boolean(tidyStreamHere);
+  const tidyLayerRef = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (tidyLayerRef.current === draftKey && !tidyLayerShown && composerRef.current) {
+      composerRef.current.scrollTop = tidyLandScrollRef.current ?? tidyField.scrollTop;
+    }
+    if (!tidyLayerShown) tidyLandScrollRef.current = null;
+    tidyLayerRef.current = tidyLayerShown ? draftKey : null;
+  }, [tidyLayerShown, draftKey]);
 
   // Esc while the words stream cancels; with the tidied text in the box it goes back to his own
   // (the tidied one stays a tap away). It comes before Esc stops a run; a menu or dialog that is
@@ -5671,6 +5698,7 @@ export function App() {
                       contextFraction: activeThread && messages.length > 0 && contextFraction >= 0.01 ? contextFraction : null
                     }}
                     tidyStream={tidyStreamHere}
+                    tidyOpen={Boolean(tidyHere)}
                     onText={handlePromptChange}
                     onSubmit={({ steer }) => void handleSend(undefined, { steer })}
                     onStop={() => stopGeneration(activeThreadId)}
@@ -5735,6 +5763,8 @@ export function App() {
                       original={tidyHere.original}
                       whole={reduceMotion()}
                       scrollTop={tidyField.scrollTop}
+                      limit={tidyField.limit}
+                      onNeedHeight={growTidyField}
                       className={COMPOSER_TEXT}
                     />
                   )}

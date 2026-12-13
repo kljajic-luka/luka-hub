@@ -120,7 +120,9 @@ export type NativeTidyMessage =
   /** What the field shows: `settled` UTF-16 units in full colour, the rest dimmed. */
   | { phase: "text"; key: string; text: string; settled: number }
   /** The field takes input again and holds `text`; null leaves the draft as it was. */
-  | { phase: "end"; key: string; text: string | null };
+  | { phase: "end"; key: string; text: string | null }
+  /** The frame row closed: the bar, which held its height since the press, sizes to its text again. */
+  | { phase: "release"; key: string };
 
 export function postNativeComposerTidy(message: NativeTidyMessage, win?: Window): void {
   post({ cmd: "composerTidy", ...message }, win);

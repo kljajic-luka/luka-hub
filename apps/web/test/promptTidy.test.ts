@@ -200,6 +200,24 @@ describe("the stream as the box shows it", () => {
     expect(tidyStreamView(RAW, "The tidy thing feels slow, like 15 s. Could we stream it into the box? Never auto-send.")).toMatchObject({ pending: "" });
   });
 
+  it("says when every word so far has gone to the box, and never waits on a closed stream", async () => {
+    let flush: (() => void) | null = null;
+    const stream = createTidyStream({ original: RAW, schedule: (f) => ((flush = f), () => (flush = null)) });
+    await stream.flushed();
+    stream.append("The ");
+    let shown = false;
+    const waited = stream.flushed().then(() => (shown = true));
+    await Promise.resolve();
+    expect(shown).toBe(false);
+    flush!();
+    await waited;
+    expect(stream.get().cleaned).toBe("The ");
+    stream.append("click ");
+    const late = stream.flushed();
+    stream.close();
+    await late;
+  });
+
   it("never shows more of his text than is left, and never moves backwards", () => {
     let flush: (() => void) | null = null;
     const stream = createTidyStream({ original: RAW, schedule: (f) => ((flush = f), () => undefined) });

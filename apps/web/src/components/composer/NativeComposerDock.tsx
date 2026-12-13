@@ -36,6 +36,8 @@ export interface NativeComposerDockProps {
   menu: Omit<ComposerMenuInput, "hasText" | "hasRecordings" | "running" | "canStop">;
   /** Tidy up's words while they stream (ADR 0061); null otherwise. */
   tidyStream: TidyStream | null;
+  /** Tidy up's row is open for this draft: the bar holds its height until it closes. */
+  tidyOpen: boolean;
   /** The bar typed: same as the web field's change. */
   onText: (text: string) => void;
   /** Return or the send button. `steer` stops the run and sends now. */
@@ -72,7 +74,7 @@ export function isCovered(el: HTMLElement, doc: Document = document): boolean | 
 }
 
 export function NativeComposerDock(props: NativeComposerDockProps) {
-  const { draftKey, text, placeholder, running, canStop, stopping, sending, canSend, menu, voice, tidyStream } = props;
+  const { draftKey, text, placeholder, running, canStop, stopping, sending, canSend, menu, voice, tidyStream, tidyOpen } = props;
   const spaceRef = useRef<HTMLDivElement | null>(null);
   const handlers = useRef(props);
   handlers.current = props;
@@ -177,6 +179,14 @@ export function NativeComposerDock(props: NativeComposerDockProps) {
       postNativeComposerTidy({ phase: "end", key, text: changed ? now.text : null });
     };
   }, [origin, tidyStream, draftKey]);
+
+  // The bar held its height from the press; when the row closes it may size to its text again.
+  // After the effect above, so a cancelled stream ends first.
+  useEffect(() => {
+    if (!tidyOpen || !nativeComposerStreamsTidy()) return;
+    const key = draftKey;
+    return () => postNativeComposerTidy({ phase: "release", key });
+  }, [tidyOpen, draftKey]);
 
   useEffect(() => {
     const off = onNativeComposerMessage((message: NativeComposerMessage) => {
