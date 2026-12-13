@@ -911,10 +911,10 @@ export function UsageHeaderPill({
         <button
           type="button"
           title={tooltip}
-          aria-label={`${snap.displayName} usage${account ? ` on Google account ${account.label}` : ""}. Show all accounts`}
           data-usage-pill
           className="hit-44 inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md bg-surface-raised px-2 text-meta font-medium text-fg-2 transition-colors hover:bg-surface-hover hover:text-fg data-[state=open]:bg-surface-hover sm:gap-2 sm:px-2.5"
         >
+          <span className="sr-only">{snap.displayName} usage{account ? ` on Google account ${account.label}` : ""}. Show all accounts </span>
           {account && <AgyAccountBadge label={account.label} active title={account.email ?? undefined} />}
           {fiveState || weekState ? (
             <>
@@ -1158,7 +1158,7 @@ export function ThinkingPicker({ state, selectedAgent }: { state: AccountsState;
       <Popover.Trigger asChild>
         <button
           type="button"
-          aria-label={`Thinking: ${effort ? EFFORT_LABEL[effort] : "default"}. Change thinking level`}
+          aria-label={`Thinking: ${effort ? EFFORT_SHORT[effort] : "Auto"}. Change thinking level`}
           title="Thinking level (reasoning effort)"
           className={chipClass}
         >

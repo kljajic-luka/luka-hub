@@ -34,6 +34,7 @@ import {
   writeNotificationsEnabled
 } from "../utils/notifications.ts";
 import { hasNativeSettingsBridge, openNativeSettings } from "../utils/nativeVoice.ts";
+import { toggleCalmUi, useCalmUi } from "../utils/calmUi.ts";
 import { CompanionSetting } from "./CompanionSetting.tsx";
 import { groupOutputsByRun } from "../utils/contextBreakdown.ts";
 import { isUnread } from "../utils/reviewRows.ts";
@@ -178,6 +179,7 @@ export function InspectorPanel({
   onRefreshTools,
   onClose
 }: InspectorPanelProps) {
+  const calmUi = useCalmUi();
   const [tokenDraft, setTokenDraft] = useState(savedToken);
   const [showAllIdeas, setShowAllIdeas] = useState(false);
   const [showAllDecisions, setShowAllDecisions] = useState(false);
@@ -844,6 +846,17 @@ export function InspectorPanel({
                     <ChevronRight className="h-3.5 w-3.5" />
                   </span>
                 </Row>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={calmUi}
+                  aria-label="Calm UI"
+                  onClick={toggleCalmUi}
+                  className="flex min-h-[44px] w-full items-center justify-between gap-3 border-t border-hairline px-3 py-2.5 text-left text-ui text-fg hover:bg-surface-hover"
+                >
+                  <span>Calm UI</span>
+                  <span aria-hidden className="text-meta text-fg-2">{calmUi ? "On" : "Off"}</span>
+                </button>
                 <CompanionSetting />
                 <Row onClick={() => void handleToggleNotifications()}>
                   <span className="text-fg">Desktop notifications</span>

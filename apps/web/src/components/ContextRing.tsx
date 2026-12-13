@@ -135,7 +135,7 @@ export function ContextRing({
         <button
           type="button"
           title={`${headline} · ${detail}${cache ? ` · Cache: ${cache.label}` : ""}`}
-          aria-label={`Session context: ${headline}${cacheWord ? `, cache ${cacheWord}` : ""}`}
+          aria-label={`Session context: ${pctLabel ? pctLabel + ", " : ""}${headline.replace(/ \(\d+%\)$/, "")}${cacheWord ? `, cache ${cacheWord}` : ""}`}
           className="hit-44 inline-flex h-8 min-w-[32px] shrink-0 items-center justify-center gap-1.5 rounded-md px-1.5 text-caption font-medium text-fg-3 transition-colors hover:bg-surface-hover hover:text-fg data-[state=open]:bg-surface-hover"
         >
           <svg

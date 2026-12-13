@@ -52,6 +52,7 @@ export interface CommandState {
   personas: ReadonlyArray<Pick<PersonaInfo, "id" | "handle" | "role">>;
   chains: ReadonlyArray<TwoStepChainPreset>;
   theme: "dark" | "light";
+  calmUi: boolean;
   soundEnabled: boolean;
   pendingReviewCount: number;
   inspectorOpen: boolean;
@@ -93,6 +94,7 @@ export interface CommandActions {
   toggleSidebar: () => void;
   cycleDensity: () => void;
   toggleTheme: () => void;
+  toggleCalmUi: () => void;
   toggleSound: () => void;
   openMascotLab: () => void;
 }
@@ -165,6 +167,7 @@ export function buildCommands(s: CommandState, actions: () => CommandActions): A
       : []),
 
     { id: "toggle-theme", group: "Preferences", label: s.theme === "dark" ? "Light appearance" : "Dark appearance", menuTitle: s.theme === "dark" ? "Use Light Appearance" : "Use Dark Appearance", menu: "view", section: 3, run: () => actions().toggleTheme() },
+    { id: "toggle-calm-ui", group: "Preferences", label: "Toggle Calm UI", hint: s.calmUi ? "On · Return to the original layout" : "Off · Preview layout changes", menuTitle: s.calmUi ? "Turn Calm UI Off" : "Turn Calm UI On", menu: "view", section: 3, run: () => actions().toggleCalmUi() },
     { id: "toggle-sound", group: "Preferences", label: s.soundEnabled ? "Turn sounds off" : "Turn sounds on", hint: "Sent, needs you, done", menuTitle: s.soundEnabled ? "Turn Sounds Off" : "Turn Sounds On", menu: "view", section: 3, run: () => actions().toggleSound() },
     ...(s.mascotLab
       ? [{ id: "mascot-lab", group: "Preferences", label: "Open Mascot Lab", hint: "Pixel rig & motion", menu: "view", section: 3, run: () => actions().openMascotLab() } satisfies AppCommand]
