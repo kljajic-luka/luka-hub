@@ -33,6 +33,13 @@ export type AutoRunPhase = "preparing" | "building" | "checking" | "publishing" 
 
 export const FINAL_STATUSES: readonly AutoRunStatus[] = ["merged", "ready", "held", "failed", "stopped"];
 
+export const NO_CHANGE_REASON = "The agent found nothing to change.";
+
+/** The runner has written this exact reason for no-change results since before the view exposed them. */
+export function isNoChange(run: Pick<AutoRunRecord, "status" | "reasons">): boolean {
+  return run.status === "held" && run.reasons?.[0] === NO_CHANGE_REASON;
+}
+
 export interface AutoRunClaim {
   /** First line of the claim file: the topic. */
   topic: string;

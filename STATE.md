@@ -1,11 +1,11 @@
 # State
 
-Updated: 2026-12-13T10:55:00.000Z
+Updated: 2026-12-13T11:30:00.000Z
 
 ## Done
 - **Tidy up v3 slice 2 (2026-12-13, `feat/tidy-composer`)** ADR 0061, composer on web and iOS. One press streams the cleaned words into the box; frame row with kind and guard chips, Restore, Changes, Undo. First words 0.76 s, nothing moves.
-- **Changes slice 4 (2026-12-13, `feat/changes-s4-ship`)** ADR 0058, last slice. One shared watch, no polling, pinned reading with Updates available, full-screen files on the phone.
-- **Engine chain and failover (2026-12-13, `feat/auto-run-failover`)** Agents plan slice e, ADR 0057. Seats in one stored chain; Codex seat behind a switch, off. A run moves one seat at a quota wall; an all-out queue restarts after the reset.
+- **Auto-run receipts (2026-12-13)** Completed no-change runs show the agent’s reason, including existing runs.
+- **Claude usage (2026-12-13, `fix/claude-usage`)** Usage refreshes both windows from personal /usage. Auto-start verifies credits separately.
 
 Older entries and full text: `docs/archive/state-log.md`
 

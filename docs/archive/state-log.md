@@ -4,6 +4,14 @@ Done entries that left the active `STATE.md`, newest first (ADR 0042 decision 7)
 
 ## 2026-12-13 (moved by Tidy up slice 2)
 
+- **Changes slice 4 (2026-12-13, `feat/changes-s4-ship`)** ADR 0058, last slice. One shared watch, no polling, pinned reading with Updates available, full-screen files on the phone.
+
+## 2026-12-13 (moved by auto-run no-change receipts)
+
+- **Engine chain and failover (2026-12-13, `feat/auto-run-failover`)** Agents plan slice e, ADR 0057. Seats in one stored chain; Codex seat behind a switch, off. A run moves one seat at a quota wall; an all-out queue restarts after the reset.
+
+## 2026-12-13 (moved by Claude usage)
+
 - **Quota recovery (2026-12-13, `fix/quota-recovery`)** ADR 0063. Retry missed checks, verify uncertain prompts without replay and show the next check in Usage.
 
 ## 2026-12-13 (moved by Changes slice 4)

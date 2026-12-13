@@ -125,3 +125,64 @@ it.each([false, true])("isolated Codex app-server transcript, instruction source
   expect(turns).toHaveLength(dirty ? 0 : 1);
   if (!dirty) expect(turns[0][1]).toMatchObject({ effort: "low", input: [{ type: "text", text: "Reply only OK", text_elements: [] }] });
 });
+
+function liveAccounts(usage = vi.fn(async () => ({ ...claude(), observedAt: new Date().toISOString() }))) {
+  const scope = vi.fn(async (): Promise<string | null> => "claude:personal:subscription");
+  const print = vi.fn(async () => "");
+  const service = new AccountsService({
+    stateDir: dir, claudeScope: scope, claudeUsage: usage, kickoffPrint: print,
+    claudeEnv: () => ({ CLAUDE_CONFIG_DIR: dir }),
+    run: async () => ({ code: 0, stdout: "{}", stderr: "" })
+  });
+  service.startResetChecks(db, () => false);
+  return { service, usage, scope, print };
+}
+
+it("replaces both stale meters in one read, persists them and checks again before enabling", async () => {
+  const { service, usage, print } = liveAccounts();
+  const old = claude();
+  old.windows[0].resetsAt = old.observedAt;
+  old.windows[1].usedFraction = 0.65;
+  service.recordClaudeRateLimit(old);
+  expect((await service.snapshot("claude")).quota.readOnlyRefresh).toBe(true);
+  expect(usage).not.toHaveBeenCalled();
+  const fresh = { ...claude(), observedAt: new Date().toISOString() };
+  fresh.windows[0].usedFraction = 0.15;
+  fresh.windows[1].usedFraction = 0.02;
+  usage.mockResolvedValue(fresh);
+  const [a, b] = await Promise.all([service.refresh("claude"), service.snapshot("claude", { refresh: true })]);
+  expect(usage).toHaveBeenCalledTimes(1);
+  expect(a.quota).toEqual(b.quota);
+  expect(a.quota.source).toBe("live");
+  expect(a.quota.groups[0].windows).toEqual(fresh.windows);
+  expect(new AccountsService({ stateDir: dir }).claudeQuotaSnapshot()?.windows).toEqual(fresh.windows);
+  expect(a.resetCheck?.enabled).toBe(false);
+  expect((await service.setResetCheck(true, "claude", true)).resetCheck?.checkAt).toBe(new Date(reset + 60000).toISOString());
+  expect(usage).toHaveBeenCalledTimes(2);
+  expect(print).not.toHaveBeenCalled();
+});
+
+it("keeps the saved age on failure and never enables from stale, partial or unverified readings", async () => {
+  const { service, usage, scope, print } = liveAccounts();
+  service.recordClaudeRateLimit(claude());
+  scope.mockResolvedValueOnce(null);
+  await expect(service.setResetCheck(true, "claude", true)).rejects.toThrow(/sign-in/);
+  expect(usage).not.toHaveBeenCalled();
+  usage.mockRejectedValueOnce(new Error("private terminal contents"));
+  const failed = await service.refresh("claude");
+  expect(failed.quota).toMatchObject({ source: "last_run", observedAt: claude().observedAt });
+  expect(failed.quota.error).toMatch(/both windows/);
+  const fresh = { ...claude(), observedAt: new Date().toISOString() };
+  for (const bad of [claude(), { ...fresh, windows: fresh.windows.slice(0, 1) }, { ...fresh, observedAt: week }]) {
+    usage.mockResolvedValueOnce(bad);
+    await expect(service.setResetCheck(true, "claude", true)).rejects.toThrow(/both windows/);
+  }
+  scope.mockResolvedValueOnce("claude:personal:subscription").mockResolvedValueOnce(null);
+  await expect(service.setResetCheck(true, "claude", true)).rejects.toThrow(/changed/);
+  expect(service.claudeQuotaSnapshot()?.observedAt).toBe(claude().observedAt);
+  usage.mockResolvedValue({ ...fresh, usingOverage: true });
+  expect((await service.refresh("claude")).quota.error).toBeUndefined();
+  await expect(service.setResetCheck(true, "claude", true)).rejects.toThrow(/credits/);
+  expect((await service.snapshot("claude")).resetCheck?.enabled).toBe(false);
+  expect(print).not.toHaveBeenCalled();
+});

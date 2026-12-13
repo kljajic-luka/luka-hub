@@ -19,6 +19,7 @@ import {
   quotaLine,
   quotaSpentLine,
   receiptLines,
+  reasonLine,
   repairLine,
   restartLine,
   runTopic,
@@ -146,6 +147,17 @@ describe("auto-run timeline and receipts", () => {
     expect(receiptLines(run({ status: "held", dryRun: true }))[0]).toBe("Dry run: checked, nothing pushed.");
     expect(statusWords(run({ status: "merged", revert: { status: "merged", at: "x", mergeCommit: "1234567890" } })).label).toBe("Reverted");
     expect(statusWords(run({ status: "ready" }))).toEqual({ label: "PR ready", tone: "warn" });
+  });
+
+  it("shows why a completed no-change run finished on the row and in its receipt", () => {
+    const notice = "PR #161 fixed model selection per thread.";
+    const result = run({ status: "held", noChange: true, notice, reasons: ["The agent found nothing to change."] });
+    expect(statusWords(result).label).toBe("No change");
+    expect(reasonLine(result)).toBe(notice);
+    expect(receiptLines(result)).toEqual(["No change. Nothing was pushed.", notice]);
+    expect(reasonLine({ ...result, notice: undefined })).toBe("The agent found nothing to change.");
+    expect(reasonLine({ ...result, noChange: undefined, reasons: ["Worktree setup failed."] })).toBe("Worktree setup failed.");
+    expect(statusWords({ ...result, dryRun: true }).label).toBe("Dry run");
   });
 
   it("names the topic from the claim, then the title, then the finding", () => {

@@ -721,7 +721,7 @@ describe("finding queue (ADR 0032, slice 2)", () => {
     const nothing = await fixture(fakeShell({ numstat }).shell, fakeTurn(writes({ ...goodResult, slug: "no-change" })).turn, { findings }).runOne(1, "");
     expect(nothing.status).toBe("held");
     expect(findings.get(1)).toMatchObject({ status: "needs-luka", attempts: 2 });
-    expect(findings.get(1)?.outcome).toMatch(/was held: The agent found nothing to change/);
+    expect(findings.get(1)?.outcome).toBe(`No change: ${goodResult.notice}`);
   });
 
   it("the QA kit's sweep of main queues what it finds and skips the same main next time; a start never runs it", async () => {
