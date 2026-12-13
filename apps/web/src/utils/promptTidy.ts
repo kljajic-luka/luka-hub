@@ -3,12 +3,32 @@
  * the box; the draft itself is not touched until the stream ends, so Esc, a failure or a
  * reload always leave Luka's exact text. Afterwards this state keeps the other version, so
  * switching between original and tidied never loses an edit, and Undo brings back the text
- * from before the press. The frame (kind and ambition) is a choice here and text only in
- * `@luka-ai-hub/core/tidyFrame`: changing it never calls a model.
+ * from before the press. The frame (kind, ambition and references) is a choice here and text
+ * only in `@luka-ai-hub/core/tidyFrame`: changing it never calls a model.
  */
-import { composeTidyFrame, tidyFrameLabel, type TidyAmbition, type TidyFrameChoice, type TidyKind } from "@luka-ai-hub/core/tidyFrame";
+import {
+  composeTidyFrame,
+  tidyFrameLabel,
+  type TidyAmbition,
+  type TidyFrameChoice,
+  type TidyKind,
+  type TidyRefChip,
+  type TidyRefChoice,
+  type TidyRefs,
+  type TidySupersededChip
+} from "@luka-ai-hub/core/tidyFrame";
 
-export { TIDY_AMBITIONS, TIDY_MODES, type TidyAmbition, type TidyKind, type TidyMode } from "@luka-ai-hub/core/tidyFrame";
+export {
+  TIDY_AMBITIONS,
+  TIDY_MODES,
+  type TidyAmbition,
+  type TidyKind,
+  type TidyMode,
+  type TidyRefChip,
+  type TidyRefChoice,
+  type TidyRefs,
+  type TidySupersededChip
+} from "@luka-ai-hub/core/tidyFrame";
 
 /** The guard's findings, as `/api/prompt/tidy/stream` sends them (`apps/server/src/tidy/guard.ts`). */
 export type TidyGuardHit =
@@ -37,6 +57,7 @@ export interface TidyDone {
 export type TidyStreamEvent =
   | { event: "runner"; data: { agent: string; agentName: string; modelLabel?: string; attempt: number } }
   | { event: "delta"; data: { text: string } }
+  | { event: "refs"; data: TidyRefs }
   | { event: "trailer"; data: TidyTrailer }
   | { event: "guard"; data: { hits: TidyGuardHit[] } }
   | { event: "done"; data: TidyDone };
@@ -56,10 +77,21 @@ export interface TidyChip {
   status: "open" | "restored" | "seen";
 }
 
+export const NO_TIDY_REFS: TidyRefs = { refs: [], choices: [], superseded: [] };
+
 export type TidyState =
   | { phase: "idle" }
   /** The words are streaming. They live in a `TidyStream`, not here, so only the box re-renders. */
-  | { phase: "streaming"; key: string; original: string; startedAt: number }
+  | {
+      phase: "streaming";
+      key: string;
+      original: string;
+      startedAt: number;
+      /** Files he named outright: chips before the model has said a word. */
+      refs?: TidyRefs;
+      /** Chips he closed while it ran, so the final set does not bring them back. */
+      dropped?: string[];
+    }
   | {
       phase: "done";
       key: string;
@@ -76,13 +108,18 @@ export type TidyState =
       /** What the trailer said, kept to log whether he changed it. */
       readFrame: TidyFrame;
       chips: TidyChip[];
+      /** The files he pointed at, as they stand after his taps. */
+      refs: TidyRefs;
+      /** References he closed, and replaced records he added the newer one for, for the log. */
+      dropped: string[];
+      picked: string[];
       showing: "original" | "tidied";
       /** The version not in the composer, with any edits made to it. */
       other: string;
       /** The box changed while Tidy up ran, so the result waits for his tap. */
       editedMeanwhile: boolean;
     }
-  | { phase: "failed"; key: string; original: string; message: string };
+  | { phase: "failed"; key: string; original: string; message: string; refs?: TidyRefs };
 
 export const TIDY_IDLE: TidyState = { phase: "idle" };
 
@@ -94,6 +131,21 @@ export function startTidy(key: string, prompt: string, now = Date.now()): TidySt
 }
 
 const FALLBACK_TRAILER: TidyTrailer = { kind: "unknown", ambition: "solid", parsed: false };
+
+/** The set without what he closed. */
+function withoutDropped(refs: TidyRefs, dropped: readonly string[]): TidyRefs {
+  if (!dropped.length) return refs;
+  return {
+    refs: refs.refs.filter((r) => !dropped.includes(r.path)),
+    superseded: refs.superseded.filter((r) => !dropped.includes(r.path)),
+    choices: refs.choices.filter((c) => !dropped.includes(c.id))
+  };
+}
+
+/** A `refs` event while the words stream: code's own hits, then the checked set. */
+export function addTidyRefs(state: TidyState, refs: TidyRefs): TidyState {
+  return state.phase === "streaming" ? { ...state, refs: withoutDropped(refs, state.dropped ?? []) } : state;
+}
 
 /**
  * The stream ended. "done": if the box still holds what was tidied, the cleaned text goes in;
@@ -108,8 +160,12 @@ export function finishTidy(
   if (state.phase !== "streaming") return { state };
   const { done } = end;
   if (done.status === "cancelled") return { state: TIDY_IDLE };
+  const dropped = state.dropped ?? [];
+  const refs = withoutDropped(state.refs ?? NO_TIDY_REFS, dropped);
   if (done.status === "failed_open") {
-    return { state: { phase: "failed", key: state.key, original: state.original, message: done.error ?? "Tidy up could not clean this right now. Your text is unchanged." } };
+    // His text stays, and so does what code found in it without the model.
+    const found = refs.refs.length ? { refs: { ...NO_TIDY_REFS, refs: refs.refs } } : {};
+    return { state: { phase: "failed", key: state.key, original: state.original, message: done.error ?? "Tidy up could not clean this right now. Your text is unchanged.", ...found } };
   }
   const trailer = end.trailer ?? FALLBACK_TRAILER;
   const frame: TidyFrame = { kind: trailer.parsed ? trailer.kind : "unknown", ambition: trailer.ambition };
@@ -124,7 +180,10 @@ export function finishTidy(
     totalMs: done.totalMs,
     frame,
     readFrame: frame,
-    chips: (end.hits ?? []).map((hit, i) => ({ id: `g${i + 1}`, hit, status: "open" as const }))
+    chips: (end.hits ?? []).map((hit, i) => ({ id: `g${i + 1}`, hit, status: "open" as const })),
+    refs,
+    dropped: [...dropped],
+    picked: [] as string[]
   };
   if (current.trim() === state.original.trim()) {
     return { state: { ...base, original: state.original, showing: "tidied", other: current, editedMeanwhile: false }, prompt: done.text };
@@ -135,7 +194,8 @@ export function finishTidy(
 /** The request itself failed (no connection, a refused call): his text stays, with one line. */
 export function failTidy(state: TidyState, message: string): TidyState {
   if (state.phase !== "streaming") return state;
-  return { phase: "failed", key: state.key, original: state.original, message };
+  const found = state.refs?.refs.length ? { refs: { ...NO_TIDY_REFS, refs: state.refs.refs } } : {};
+  return { phase: "failed", key: state.key, original: state.original, message, ...found };
 }
 
 /** Swap the composer between original and tidied, keeping edits made to either one. */
@@ -161,15 +221,22 @@ export function setTidyFrame(state: TidyState, frame: Partial<TidyFrame>): TidyS
   return { ...state, frame: next };
 }
 
-/** The choice the server builds the frame from, or null when nothing follows his words. */
-export function tidyFrameChoice(frame: TidyFrame): TidyFrameChoice | null {
-  return frame.kind === "none" || frame.kind === "unknown" ? null : { kind: frame.kind, ambition: frame.ambition };
+/** The references that go with the frame. None with no frame: then only his words are sent. */
+export function tidySentRefs(frame: TidyFrame, refs: TidyRefs | undefined): TidyRefChip[] {
+  return frame.kind === "none" ? [] : (refs?.refs ?? []);
 }
 
-/** The exact text that will follow his words. Empty with no frame or an unknown kind. */
-export function tidyFrameText(frame: TidyFrame): string {
-  const choice = tidyFrameChoice(frame);
-  return choice ? composeTidyFrame(choice) : "";
+/** The choice the server builds the frame from, or null when nothing follows his words. */
+export function tidyFrameChoice(frame: TidyFrame, refs?: TidyRefs): TidyFrameChoice | null {
+  const paths = tidySentRefs(frame, refs).map((r) => r.path);
+  if (frame.kind === "none" || (frame.kind === "unknown" && !paths.length)) return null;
+  return { kind: frame.kind, ambition: frame.ambition, ...(paths.length ? { refs: paths } : {}) };
+}
+
+/** The exact text that will follow his words, shaped for the agent that gets it. */
+export function tidyFrameText(frame: TidyFrame, refs?: TidyRefs, agent?: string): string {
+  const choice = tidyFrameChoice(frame, refs);
+  return choice ? composeTidyFrame(choice, { refs: tidySentRefs(frame, refs), ...(agent && agent !== "auto" ? { agent } : {}) }) : "";
 }
 
 /** "Plan · solid", "Kind?" when the model could not tell, "No frame" when he took it off. */
@@ -181,20 +248,82 @@ export function tidyFrameChipLabel(frame: TidyFrame): string {
 /** At most this many chips that want a tap are in view; the rest fold into "+N". */
 export const TIDY_CHIPS_IN_VIEW = 3;
 
-/** The guard chips in view and the folded ones. An unknown kind takes one of the three places. */
-export function tidyChipLayout(state: TidyFinished): { inView: TidyChip[]; folded: TidyChip[] } {
-  const open = openTidyChips(state);
-  const room = TIDY_CHIPS_IN_VIEW - (state.frame.kind === "unknown" ? 1 : 0);
-  return { inView: open.slice(0, room), folded: open.slice(room) };
-}
+/** One chip of the row after the kind chip. */
+export type TidyRowChip =
+  | { id: string; type: "guard"; chip: TidyChip }
+  | { id: string; type: "choice"; choice: TidyRefChoice }
+  | { id: string; type: "superseded"; ref: TidySupersededChip }
+  | { id: string; type: "ref"; ref: TidyRefChip };
+
+/** A plain reference is already in the frame; the others wait for him. */
+export const tidyChipWantsTap = (c: TidyRowChip) => c.type !== "ref";
 
 export function openTidyChips(state: TidyFinished): TidyChip[] {
   return state.showing === "tidied" ? state.chips.filter((c) => c.status === "open") : [];
 }
 
-/** How many things want a look: open guard chips, plus the kind when the model could not tell. */
+/** The row's chips in order: what the guard found, then "Which one?", replaced, and references. */
+export function tidyRowChips(state: TidyFinished): TidyRowChip[] {
+  if (state.showing !== "tidied") return [];
+  const guard = openTidyChips(state).map((chip): TidyRowChip => ({ id: chip.id, type: "guard", chip }));
+  // With "No frame" nothing but his words is sent, so no reference is offered.
+  if (state.frame.kind === "none") return guard;
+  return [
+    ...guard,
+    ...state.refs.choices.map((choice): TidyRowChip => ({ id: choice.id, type: "choice", choice })),
+    ...state.refs.superseded.map((ref): TidyRowChip => ({ id: `s:${ref.path}`, type: "superseded", ref })),
+    ...state.refs.refs.map((ref): TidyRowChip => ({ id: `r:${ref.path}`, type: "ref", ref }))
+  ];
+}
+
+/** The chips in view and the folded ones. An unknown kind takes one of the three places. */
+export function tidyChipLayout(state: TidyFinished): { inView: TidyRowChip[]; folded: TidyRowChip[] } {
+  const all = tidyRowChips(state);
+  const room = TIDY_CHIPS_IN_VIEW - (state.frame.kind === "unknown" ? 1 : 0);
+  let waiting = 0;
+  const inView: TidyRowChip[] = [];
+  const folded: TidyRowChip[] = [];
+  for (const chip of all) {
+    if (tidyChipWantsTap(chip) && ++waiting > room) folded.push(chip);
+    else inView.push(chip);
+  }
+  return { inView, folded };
+}
+
+/** How many things want a look: open guard chips, references to settle, and an unknown kind. */
 export function tidyThingsToCheck(state: TidyFinished): number {
-  return openTidyChips(state).length + (state.frame.kind === "unknown" ? 1 : 0);
+  return tidyRowChips(state).filter(tidyChipWantsTap).length + (state.showing === "tidied" && state.frame.kind === "unknown" ? 1 : 0);
+}
+
+/** The x on a reference, a replaced record or a "Which one?": it is not sent. */
+export function dropTidyRef(state: TidyState, id: string): TidyState {
+  if (state.phase === "streaming") {
+    const refs = state.refs ?? NO_TIDY_REFS;
+    return { ...state, refs: withoutDropped(refs, [id]), dropped: [...(state.dropped ?? []), id] };
+  }
+  if (state.phase === "failed") return { ...state, ...(state.refs ? { refs: withoutDropped(state.refs, [id]) } : {}) };
+  if (state.phase !== "done") return state;
+  return { ...state, refs: withoutDropped(state.refs, [id]), dropped: [...state.dropped, id] };
+}
+
+/** His pick for "Which one?", or the newer record instead of a replaced one. */
+export function pickTidyRef(state: TidyState, from: { choice: string } | { superseded: string }, path: string): TidyState {
+  if (state.phase !== "done") return state;
+  const { refs } = state;
+  const ref =
+    "choice" in from
+      ? refs.choices.find((c) => c.id === from.choice)?.options.find((o) => o.path === path)
+      : refs.superseded.find((r) => r.path === from.superseded)?.by;
+  if (!ref || ref.path !== path) return state;
+  return {
+    ...state,
+    picked: [...state.picked, path],
+    refs: {
+      refs: refs.refs.some((r) => r.path === path) ? refs.refs : [...refs.refs, ref],
+      choices: "choice" in from ? refs.choices.filter((c) => c.id !== from.choice) : refs.choices,
+      superseded: "superseded" in from ? refs.superseded.filter((r) => r.path !== from.superseded) : refs.superseded
+    }
+  };
 }
 
 function markRestored(state: TidyFinished, chipId: string): TidyFinished {
@@ -291,7 +420,7 @@ export function tidyOutcome(state: TidyFinished, sentText: string | null): TidyO
         : sent === state.original.trim()
           ? "undone"
           : "edited";
-  const frameText = outcome === "undone" || !tidied ? "" : tidyFrameText(state.frame);
+  const frameText = outcome === "undone" || !tidied ? "" : tidyFrameText(state.frame, state.refs);
   return {
     outcome,
     ...(sentText !== null ? { sentText } : {}),
@@ -302,7 +431,12 @@ export function tidyOutcome(state: TidyFinished, sentText: string | null): TidyO
       restored: state.chips.filter((c) => c.status === "restored").map((c) => c.hit.kind),
       frame: state.frame,
       frameRead: state.readFrame,
-      frameSent: Boolean(frameText)
+      frameSent: Boolean(frameText),
+      refsSent: frameText ? tidySentRefs(state.frame, state.refs).map((r) => r.path) : [],
+      refsDropped: state.dropped,
+      refsPicked: state.picked,
+      refsOpen: state.refs.choices.length,
+      refsReplaced: state.refs.superseded.length
     }
   };
 }

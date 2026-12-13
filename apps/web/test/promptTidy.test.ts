@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   TIDY_IDLE,
+  addTidyRefs,
   createTidyStream,
+  dropTidyRef,
+  pickTidyRef,
+  tidyRowChips,
   failTidy,
   finishTidy,
   isTidyShortcut,
@@ -110,7 +114,7 @@ describe("the frame", () => {
     expect(plan).toMatch(/Don't edit any files yet/);
     const next = setTidyFrame(state, { kind: "execute", ambition: "conservative" }) as TidyFinished;
     expect(tidyFrameChipLabel(next.frame)).toBe("Execute · conservative");
-    expect(tidyFrameText(next.frame)).toMatch(/^Act by default/);
+    expect(tidyFrameText(next.frame)).toMatch(/^<approach>\nAct by default/);
     expect(tidyFrameText(next.frame)).toMatch(/Keep the change small/);
     expect(next.readFrame).toEqual({ kind: "plan", ambition: "solid" });
     expect(setTidyFrame(next, { kind: "execute" })).toBe(next);
@@ -332,5 +336,61 @@ describe("the chips in view", () => {
     const seen = seeTidyChip(state, "g1") as TidyFinished;
     expect(openTidyChips(seen).map((c) => c.id)).toEqual(["g0", "g2"]);
     expect(seeTidyChip(state, "g0")).toBe(state);
+  });
+});
+
+describe("references", () => {
+  const chip = (path: string) => ({ path, label: path, title: path });
+  const refs = {
+    refs: [chip("docs/adr/0031-a.md")],
+    choices: [{ id: "r1", said: "the ledger", options: [chip("a/ledger.md"), chip("b/ledger.md")] }],
+    superseded: [{ ...chip("docs/adr/0056-b.md"), by: chip("docs/adr/0059-c.md") }]
+  };
+  const end = (hits: TidyGuardHit[] = []) => ({ done: done(), trailer: { kind: "execute" as const, ambition: "solid" as const, parsed: true }, hits });
+  const grounded = (hits: TidyGuardHit[] = []) => finishTidy(addTidyRefs(startTidy("t1", RAW), refs), RAW, end(hits)).state as TidyFinished;
+
+  it("lists what waits for a tap before the references, and only those count", () => {
+    const state = grounded([NEVER]);
+    expect(tidyRowChips(state).map((c) => c.type)).toEqual(["guard", "choice", "superseded", "ref"]);
+    expect(tidyThingsToCheck(state)).toBe(3);
+    const full = grounded([NEVER, { kind: "shortened", ratio: 0.3 }, { kind: "unknown_path", token: "a/b.ts" }]);
+    expect(tidyChipLayout(full).inView.map((c) => c.type)).toEqual(["guard", "guard", "guard", "ref"]);
+    expect(tidyChipLayout(full).folded.map((c) => c.type)).toEqual(["choice", "superseded"]);
+  });
+
+  it("sends only the references he kept, and a pick adds one", () => {
+    let state: TidyState = grounded();
+    expect(tidyFrameChoice((state as TidyFinished).frame, (state as TidyFinished).refs)).toMatchObject({ refs: ["docs/adr/0031-a.md"] });
+    state = pickTidyRef(state, { choice: "r1" }, "b/ledger.md");
+    state = pickTidyRef(state, { superseded: "docs/adr/0056-b.md" }, "docs/adr/0059-c.md");
+    state = dropTidyRef(state, "docs/adr/0031-a.md");
+    const after = state as TidyFinished;
+    expect(after.refs.refs.map((r) => r.path)).toEqual(["b/ledger.md", "docs/adr/0059-c.md"]);
+    expect(tidyThingsToCheck(after)).toBe(0);
+    expect(tidyOutcome(after, CLEAN).detail).toMatchObject({
+      refsSent: ["b/ledger.md", "docs/adr/0059-c.md"],
+      refsDropped: ["docs/adr/0031-a.md"],
+      refsPicked: ["b/ledger.md", "docs/adr/0059-c.md"]
+    });
+    // A path that was not offered is never added.
+    expect(pickTidyRef(state, { choice: "r1" }, "secret.md")).toBe(state);
+  });
+
+  it("writes them under the words in the agent's shape, and none with no frame", () => {
+    const state = grounded();
+    expect(tidyFrameText(state.frame, state.refs, "claude")).toContain("<references>\n- docs/adr/0031-a.md");
+    expect(tidyFrameText(state.frame, state.refs, "codex")).toContain("References: docs/adr/0031-a.md");
+    const off = setTidyFrame(state, { kind: "none" }) as TidyFinished;
+    expect(tidyFrameChoice(off.frame, off.refs)).toBeNull();
+    expect(tidyRowChips(off)).toEqual([]);
+  });
+
+  it("keeps a chip he closed while it ran closed", () => {
+    let state: TidyState = addTidyRefs(startTidy("t1", RAW), refs);
+    state = dropTidyRef(state, "docs/adr/0031-a.md");
+    state = addTidyRefs(state, refs);
+    expect(state).toMatchObject({ refs: { refs: [] } });
+    const finishedState = finishTidy(state, RAW, end()).state as TidyFinished;
+    expect(finishedState.refs.refs).toEqual([]);
   });
 });
