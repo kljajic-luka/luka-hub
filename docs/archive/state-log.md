@@ -2,6 +2,10 @@
 
 Done entries that left the active `STATE.md`, newest first (ADR 0042 decision 7). The hub moves entries here when it writes the state; agents editing `STATE.md` by hand move the oldest Done entry here too.
 
+## 2026-12-13 (moved by Tidy up slice 3)
+
+- **Auto-run receipts (2026-12-13)** Completed no-change runs show the agent’s reason, including existing runs.
+
 ## 2026-12-13 (moved by the keep-warm smoke tests)
 
 - **Claude usage (2026-12-13, `fix/claude-usage`)** Usage refreshes both windows from personal /usage. Auto-start verifies credits separately.
