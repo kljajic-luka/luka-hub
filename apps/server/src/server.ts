@@ -2380,7 +2380,7 @@ export function createAppServer(deps: AppServerDeps) {
         ? (body.conversationId ?? target.activeThread?.agentSessions?.[adapter.id])
         : body.conversationId;
       const toolEvidence = createToolEvidenceCollector();
-      const savedSelection = selectionForTurn(target.activeThread, adapter.id);
+      const savedSelection = pinSelectionForTurn(target.activeThread, adapter.id);
       const priorThreadContext =
         !handoff?.payload &&
         target.activeThread &&
@@ -2865,7 +2865,7 @@ export function createAppServer(deps: AppServerDeps) {
         ? (body.conversationId ?? target.activeThread?.agentSessions?.[adapter.id])
         : body.conversationId;
       const toolEvidence = createToolEvidenceCollector();
-      const savedSelection = selectionForTurn(target.activeThread, adapter.id);
+      const savedSelection = pinSelectionForTurn(target.activeThread, adapter.id);
       const priorThreadContext =
         !handoff?.payload &&
         target.activeThread &&
@@ -5197,7 +5197,7 @@ export function createAppServer(deps: AppServerDeps) {
         ? handoff.conversationId
         : target.activeThread?.agentSessions?.[adapter.id];
       const toolEvidence = createToolEvidenceCollector();
-      const savedSelection = selectionForTurn(target.activeThread, adapter.id);
+      const savedSelection = pinSelectionForTurn(target.activeThread, adapter.id);
       const priorThreadContext =
         !handoff?.payload && !savedConversationId && target.activeThread && !target.activeThread.compactedSummary
           ? buildPriorThreadContext(priorMessages)
@@ -7398,6 +7398,19 @@ export function createAppServer(deps: AppServerDeps) {
     if (!isAccountAgent(agent)) return undefined;
     const saved = thread?.modelSelections?.[agent];
     return saved ? { model: saved.model, effort: saved.effort } : deps.accounts?.getSelection(agent);
+  }
+
+  /**
+   * A turn's model, kept with its thread (F2). A thread with no pick of its own ran on the hub-wide
+   * pick; save that as the thread's pick now, so a later hub-wide pick in another chat can't
+   * change what this thread shows. Without a model (the CLI default) there is nothing to save.
+   */
+  function pinSelectionForTurn(thread: ThreadRecord | null, agent: string) {
+    const selection = selectionForTurn(thread, agent);
+    if (thread && selection && isAccountAgent(agent) && !thread.modelSelections?.[agent] && selection.model) {
+      db.setThreadModelSelection(thread.id, agent, { model: selection.model, effort: selection.effort ?? null });
+    }
+    return selection;
   }
 
   async function saveThreadSelection(id: string, agent: AccountAgentId, input: { model?: unknown; effort?: unknown }) {

@@ -1660,6 +1660,44 @@ describe("HTTP/SSE Hono server", () => {
       expect(accounts.getSelection("claude")).toEqual({});
     });
 
+    async function twoChats() {
+      const ctx = await setup();
+      const { baseUrl, db } = ctx;
+      const put = (body: unknown) =>
+        fetch(`${baseUrl}/api/accounts/claude/selection`, {
+          method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body)
+        });
+      const chat = (threadId: string) =>
+        fetch(`${baseUrl}/api/chat`, {
+          method: "POST", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ threadId, agent: "claude", prompt: "Continue" })
+        });
+      const picked = db.createThread({ workspaceId: "global", title: "Picked" });
+      expect((await put({ threadId: picked.id, model: "sonnet" })).status).toBe(200);
+      // A new chat: Luka picks Haiku before the thread exists (hub-wide pick), then sends.
+      expect((await put({ model: "haiku" })).status).toBe(200);
+      const fresh = db.createThread({ workspaceId: "global", title: "Fresh" });
+      expect((await chat(fresh.id)).status).toBe(200);
+      expect((await chat(picked.id)).status).toBe(200);
+      // Later Luka picks Sonnet in yet another new chat (hub-wide again).
+      expect((await put({ model: "sonnet" })).status).toBe(200);
+      return { ...ctx, picked, fresh };
+    }
+
+    it("keeps a thread's own pick when the hub-wide pick changes later", async () => {
+      const { db, picked } = await twoChats();
+      expect(db.getThread(picked.id)?.modelSelections?.claude?.model, "a thread's own pick stays").toBe("sonnet");
+    });
+
+    it("keeps the model a thread ran on when the hub-wide pick changes later", async () => {
+      const { db, accounts, fresh } = await twoChats();
+      expect(accounts.getSelection("claude").model).toBe("sonnet");
+      expect(
+        db.getThread(fresh.id)?.modelSelections?.claude?.model,
+        "the thread that ran on Haiku still shows Haiku after the hub-wide pick moved"
+      ).toBe("haiku");
+    });
+
     type SwitchBody = {
       switchType: "pool_hop" | "cross_agent" | "account_switch";
       fromAgent: string;
