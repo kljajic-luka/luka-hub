@@ -959,7 +959,7 @@
   box-shadow: var(--shadow-elevated);
 }
 [data-line] {
-  scroll-margin-block: 8rem var(--review-clear, 5rem);
+  scroll-margin-block: 9.5rem var(--review-clear, 5rem);
 }
 [data-line][data-picked] {
   box-shadow: inset 3px 0 0 var(--color-accent-fg);

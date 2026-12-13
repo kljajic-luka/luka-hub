@@ -134,6 +134,18 @@ final class ChangesUITests: HubUITestCase {
     XCTAssertTrue(button("Add comment").waitForExistence(timeout: 10), "the comment box did not open")
     settle()
     shot("changes-comment")
+    // The sheet does not shrink for the keyboard, so the box and its buttons must sit above it.
+    let keyboard = app.keyboards.firstMatch
+    if keyboard.exists {
+      XCTAssertLessThan(button("Add comment").frame.maxY, keyboard.frame.minY, "the keyboard covers Add comment")
+      print("S4-PROOF Add comment ends \(Int(keyboard.frame.minY - button("Add comment").frame.maxY)) pt above the keyboard")
+    }
+    app.typeText("Simpler, please")
+    tap(button("Add comment"))
+    XCTAssertTrue(button("Edit comment: Simpler, please").waitForExistence(timeout: 10), "the comment was not kept")
+    XCTAssertTrue(button("Send to agent").exists, "nothing to send the comment with")
+    settle()
+    shot("changes-comment-saved")
   }
 
   func test03_updatesWaitWhileReadingAndArriveAfterTheBackground() {
