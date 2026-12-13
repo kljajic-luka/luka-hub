@@ -37,6 +37,8 @@ def screen():
                 break
             data += part
             text = " ".join(re.sub(r"\x1b\[[\d;?<>]*[A-Za-z]", " ", data.decode(errors="ignore")).split())
+            if stage == "ready" and "trust this folder" in text:
+                raise ValueError("folder not trusted by Claude Code")
             if stage == "ready" and re.search(r"Claude (Pro|Max)", text) and "❯" in text:
                 os.write(fd, b"/usage")
                 stage, data = "menu", b""
@@ -55,9 +57,9 @@ def screen():
                 stage, data = "fresh", b""
             elif stage == "fresh" and "Current session" in text and "Esc to close" in text.split("Current session")[-1]:
                 if "Failed to" in text:
-                    break
+                    raise ValueError("Claude could not load usage")
                 return text
-        raise ValueError()
+        raise ValueError("stopped at the " + stage + " step")
     finally:
         os.close(fd)
         try:
@@ -110,5 +112,6 @@ if __name__ == "__main__":
         if not os.environ.get("CLAUDE_CONFIG_DIR"):
             sys.exit(1)
         print(json.dumps(parse(screen())))
-    except Exception:
-        sys.exit("Claude usage unavailable")
+    except Exception as error:
+        # A short fixed reason only, never screen contents.
+        sys.exit("Claude usage unavailable" + (": " + str(error) if isinstance(error, ValueError) and str(error) else ""))
