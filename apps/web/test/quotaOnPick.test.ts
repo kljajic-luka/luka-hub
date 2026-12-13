@@ -16,7 +16,7 @@ const NOW = Date.parse("2026-12-11T12:00:00Z");
 
 function snap(
   agent: "claude" | "antigravity",
-  opts: { observedAgoMin: number | null; probe?: boolean; error?: string }
+  opts: { observedAgoMin: number | null; probe?: boolean; error?: string; readOnly?: boolean }
 ): AccountSnapshot {
   return {
     agent,
@@ -27,6 +27,7 @@ function snap(
       groups: [],
       activeGroup: null,
       ...(opts.probe ? { refreshCost: "Runs one tiny Haiku turn." } : {}),
+      ...(opts.readOnly ? { readOnlyRefresh: true } : {}),
       ...(opts.error ? { error: opts.error } : {})
     },
     models: [],
@@ -66,6 +67,19 @@ describe("quota refresh when the agent is picked (F1)", () => {
     expect(policy!({ agent: "claude", snapshot: snap("claude", { observedAgoMin: 90 }), now: NOW })).toBe("reload");
     expect(policy!({ agent: "claude", snapshot: snap("claude", { observedAgoMin: 90, probe: true, error: "probe failed" }), now: NOW })).toBe("reload");
     expect(policy!({ agent: "claude", snapshot: snap("claude", { observedAgoMin: 90, probe: true }), busy: true, now: NOW })).toBe("reload");
+  });
+
+  it("re-reads Claude live on a pick when the server offers the free, prompt-free read", () => {
+    expect(policy).toBeTypeOf("function");
+    expect(
+      policy!({ agent: "claude", snapshot: snap("claude", { observedAgoMin: 45, readOnly: true }), now: NOW }),
+      "picking Claude refreshes its usage by itself when the free read is offered"
+    ).toBe("live");
+  });
+
+  it("only reloads Claude while a run is going, even with the free read", () => {
+    expect(policy).toBeTypeOf("function");
+    expect(policy!({ agent: "claude", snapshot: snap("claude", { observedAgoMin: 45, readOnly: true }), busy: true, now: NOW })).toBe("reload");
   });
 
   it("does nothing for agents with no subscription quota", () => {

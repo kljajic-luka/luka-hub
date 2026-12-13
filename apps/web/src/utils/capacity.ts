@@ -65,7 +65,11 @@ export function windowRemaining(w: QuotaWindow | undefined, now = Date.now()): n
   return Math.min(1, Math.max(0, 1 - w.usedFraction));
 }
 
-/** Even an older server offering a paid Claude probe must only get a snapshot request. */
+/**
+ * Antigravity's check is free, so a pick re-reads it live. Claude is re-read live only when
+ * the server promises the prompt-free read (`readOnlyRefresh`) and no run is going; an older
+ * server offering a paid probe must only get a snapshot request.
+ */
 export function quotaRefreshOnPick(opts: {
   agent: string;
   snapshot: AccountSnapshot | undefined;
@@ -73,7 +77,8 @@ export function quotaRefreshOnPick(opts: {
   now?: number;
 }): "live" | "reload" | "none" {
   if (opts.agent === "antigravity") return "live";
-  return opts.agent === "claude" ? "reload" : "none";
+  if (opts.agent !== "claude") return "none";
+  return opts.snapshot?.quota.readOnlyRefresh && !opts.busy ? "live" : "reload";
 }
 
 function group(snap: AccountSnapshot, name: string | null | undefined) {
