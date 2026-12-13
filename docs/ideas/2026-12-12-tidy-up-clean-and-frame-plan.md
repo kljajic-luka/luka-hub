@@ -1,6 +1,6 @@
 # Tidy up v3: the model cleans your words, code builds the frame
 
-**Approved by Luka on 12 December 2026. Recorded as [ADR 0061](../adr/0061-tidy-up-clean-words-code-frame.md). Slice 1 (server), slice 2 (composer, web and iOS) and slice 3 (grounding) were built on 13 December 2026: see [Slice 1 result](#slice-1-result-2026-12-13), [Slice 2 result](#slice-2-result-2026-12-13) and [Slice 3 result](#slice-3-result-2026-12-13). Slices 4 and 5 are open; the slice 4 kickoff is at the end.**
+**Approved by Luka on 12 December 2026. Recorded as [ADR 0061](../adr/0061-tidy-up-clean-words-code-frame.md). Slice 1 (server), slice 2 (composer, web and iOS), slice 3 (grounding) and slice 4 (question chips, Restructure) were built on 13 December 2026: see [Slice 1 result](#slice-1-result-2026-12-13), [Slice 2 result](#slice-2-result-2026-12-13), [Slice 3 result](#slice-3-result-2026-12-13) and [Slice 4 result](#slice-4-result-2026-12-13). Slice 5 is open; its kickoff is at the end.**
 
 - Date: 2026-12-12
 - Author: Claude Code (Fable 5.2) with Luka, nine interactive decisions
@@ -323,6 +323,42 @@ No size had the fewest false hits and also did better in both runs, and 100 term
 - Whisper with Luka's own voice.
 - A reference to a file of a third repository, or of a repository without ADRs in this layout.
 
+## Slice 4 result (2026-12-13)
+
+Built on `feat/tidy-questions`. A vague request now gets question chips, and a long one can be grouped under headings.
+
+**Measured.**
+
+| What | Result | How |
+| --- | --- | --- |
+| Clean, first cleaned word on screen | median 0.87 s (0.73 to 1.01 s), landed 1.81 s; no frame over 50 ms; nothing moved at the landing (budget: median 1.5 s) | `ops/qa/rehearsals/tidy-composer.mjs`: real calls, a scratch hub, a made-up note, 3 runs at 1440 and 390 px |
+| Restructure, 186 words | first word 0.83 s (0.70 to 1.01 s), landed 2.14 s (max 2.45 s); guard fired on 0 of 6; grouped text 93 to 100% of the tidied length | Same, Sonnet at medium effort |
+| Questions on a short, vague note | 2 sensible questions in each of 4 runs; 0 on clear, debugging and question-only prompts | Same, and one-off probes |
+| Clean prompt on the 10 private prompts | 10 of 10 cleaned, first word median 0.82 s, total 1.59 s, guard fired on 0 | `ops/tidy-timing.mjs`, scratch hub |
+| Reference cases (rerun because the clean prompt changed) | 27 of 27; 0 of 21 picked references wrong; first words median 0.84 s (0.72 to 1.54 s, with the simulator building) | `ops/qa/rehearsals/tidy-refs.mjs` |
+
+**How it works.**
+
+- **Questions** come from the trailer, at most 3, each with 2 or 3 options and a default. The chip shows the question and the assumed answer; a tap opens the options, "Use defaults", and "Don't send this question". Nothing waits on them.
+- **Code drops a question about something he voiced doubt on** (`apps/server/src/tidy/questions.ts`). The prompt says never to ask it, and a real call asked anyway.
+- **The frame** gains `Decided` (tapped answers) and `Open, ask me before acting on these` (untapped questions, and an untapped "Which one?"). The client sends the run id and the answers; the server builds the text from the questions it saved for that run.
+- **Restructure** is offered when his text is 150 words or more, streams in place like Tidy up, and is checked by the same guard against his original words. The switch reads Original, Tidied, Grouped.
+
+**Differences from the spec above.**
+
+- "Use defaults" is in a question's menu and at the end of "+N", not a chip of its own.
+- Question chips are neutral, not attention colour: nothing is wrong and nothing blocks.
+- The clean prompt's rule for questions changed: as first worded it asked none.
+- The Restructure prompt asks to join repeats. On the test note it puts the two sentences on one line and does not always fuse them.
+
+**Not verified.**
+
+- A real iPhone, and an iPad. Simulator only.
+- Whether a question ever asks what the repository already answers. The clean call reads no file.
+- Meaning lost in Restructure that has no number or negation. In one run before the prompt was tuned, "before the release" was lost from a split sentence and the guard could not see it. Slice 5's judge is the check.
+- At 390 px on the web, a chip next to "+N" shows only the first letters of its question; the menu has the whole of it.
+- The release gate (question chips dismissed unanswered on most tidies in the first week) needs a week of use.
+
 ## Ledger and ADR changes
 
 | Row | Outcome |
@@ -561,9 +597,9 @@ Your last message ends with, in this order:
 Do not start slice 4.
 ```
 
-## Slice 4 kickoff
+## Slice 4 kickoff (done)
 
-Paste this into a new Claude Code session in the hub, with the model set to Sonnet 5.5 and effort high.
+Built on 2026-12-13; the result is in "Slice 4 result" above. Kept for the record.
 
 ```text
 Build slice 4 of Tidy up v3 (ADR 0061) in luka-ai-hub: question chips and Restructure. Run
@@ -660,4 +696,110 @@ Your last message ends with, in this order:
    every session passes the rule on. The last slice prints no kickoff.
 
 Do not start slice 5.
+```
+
+## Slice 5 kickoff
+
+Paste this into a new Claude Code session in the hub, with the model set to Opus 5.5 and effort high.
+
+```text
+Build slice 5 of Tidy up v3 (ADR 0061) in luka-ai-hub: the eval, the gate and the clash
+chips. Run it on Opus 5.5 at high effort. Work on your own until the PR is MERGED. This is
+the last slice.
+
+SETUP
+Run `git fetch origin` and start `feat/tidy-eval` from origin/main. Never edit, pull, switch
+branch or build in the main checkout: it runs the live hub. In a worktree make
+`@luka-ai-hub/*` resolve inside the worktree before you trust typecheck or tests. Unset
+GROK_BOT_WEBHOOK_AUTH_HEADER and the GIT_CONFIG_* variables before tests.
+
+READ FIRST
+AGENTS.md, docs/LESSONS.md, docs/adr/0061-tidy-up-clean-words-code-frame.md and
+docs/ideas/2026-12-12-tidy-up-clean-and-frame-plan.md ("Log and eval set" is the spec,
+"Phases" row 5 the bar; the four "Slice N result" sections say what was built and measured).
+Then ops/eval-tidy.mjs, ops/tidy-timing.mjs, ops/qa/rehearsals/tidy-refs.mjs and its cases,
+apps/server/src/tidy/ (cleanPrompt.ts, stream.ts, guard.ts, questions.ts, grounding.ts,
+tidyIndex.ts, runsStore.ts), apps/web/src/utils/promptTidy.ts and
+apps/web/src/components/composer/TidyRow.tsx.
+
+SCOPE
+- The set: the 10 prompts in `.hub/tidy-eval/`, about 20 more taken from `tidy_runs`, and
+  about 15 made-up ones written to attack known failures: negations, numbers and versions,
+  self-corrections, Serbian fragments, misheard identifiers, a request that clashes with an
+  accepted ADR, a mention of a superseded ADR, pasted code, a secret. Add, from slice 4, a
+  doubt he voices (no question chip may settle it) and long notes for Restructure with a
+  point said twice and a "before X" that a split sentence must keep.
+- Code checks in vitest: no lost literal, no lost negation, no unknown path, length within
+  60 to 105% of the original (Restructure has its own floor: decide it from real runs), no
+  preamble, sentinel parsed.
+- The judge: pairwise, the new prompt version against the previous one, both orders, a flip
+  is a tie (ADR 0047 decision 10). One question per failure mode: dropped hedge, added
+  requirement, flattened tone. Run it through ops/eval-tidy.mjs. No promptfoo.
+- One command that is the gate for any prompt or model change: zero lost literals or
+  negations, no net pairwise loss, median first words within 1.5 s. It covers the clean
+  prompt and the Restructure prompt.
+- The weekly line from the log: sent-as-is rate, undo rate, median first words, and how many
+  question chips were answered, left open or dismissed (`outcome_json.questions`).
+- Clash chips: a conflict with an accepted decision shows as an "Unclear" chip, never
+  resolved silently and never pasted into the prompt. Check them against the set.
+- Ledger rows TU02, TU10 and TU15.
+
+Not in this slice: any change to how the box streams, voice, a new engine, anything the
+gate has not passed.
+
+THE COMPOSER RULES (keep them, for the clash chip)
+- Nothing moves. The row's height is reserved from the press. A new chip fits the reserved
+  row or folds into "+N".
+- At most 3 chips that want a tap are in view (`tidyChipLayout`); the order is kind, guard,
+  clash, question, reference, Restructure.
+- Chips are buttons with 44 pt targets, plain words, an icon plus colour, never colour
+  alone. A button that only changes text needs `data-keeps-typing`.
+- The proof is in ops/qa/scripts/prompt-tidy.mjs (every state at 1440 and 390 px), the craft
+  check `tidy-stream`, the simulator tests `ComposerUITests/test08_tidyUpStreamsInTheField`
+  and `test09_tidyUpAsksAndRestructures` and the real-call rehearsals in ops/qa/rehearsals/.
+  Extend them; do not weaken them. Build the iPhone app and run the whole simulator suite
+  after any change in apps/ios or in the bridge (`node ops/qa/iphone-sim.mjs`).
+
+ASK LUKA ONLY IF
+A choice changes what he sees and the plan does not settle it, or a stop gate fires. Ask
+with a question card, recommended option first, and flag any clash with an ADR. Decide
+everything else yourself and note it in the PR.
+
+STOP GATE
+Clash chips that are wrong more than 1 in 5 times stay off; say so. Stop and ask instead of
+continuing if the current prompts themselves fail the gate (a lost literal or negation), if
+median first words is over 1.5 s, or if a craft check fails for a reason in your own change.
+
+PRIVACY
+The set holds his real prompts. It stays under `.hub/tidy-eval/`: never commit, quote or
+print a prompt or a cleaned text from it or from `tidy_runs`. Read the live hub's database
+read only. Every judge call is a real call on the personal subscription: print how many the
+gate made.
+
+SCRATCH HUB
+Rehearse against a scratch hub started from your worktree on its own port and HUB_DIR,
+never the live one. Confirm the personal Claude account there with `confirmPersonalClaude`
+in ops/qa/rehearsals/personal-claude.mjs.
+
+DONE WHEN
+The gate runs in one command and blocks a deliberately bad prompt.
+
+SHIP
+Merge origin/main, run `node ops/qa/checks.mjs`, and update this plan's status, the ADR
+status, ledger rows TU02, TU10 and TU15, and STATE.md (three Done entries, under 2,400
+characters). Open the PR with the .github template (and the craft gallery table if the
+composer changed), run `gh pr merge --squash --auto --delete-branch`, check `mergeable`,
+and wait with a background watch until the state is MERGED. Never force-push, never push
+main, no paid API key, never read a token file. If the usage limit gets close, commit, push
+and write a short handoff instead of being cut off.
+
+DONE
+The PR is MERGED and your leftovers are cleared (scratch hub, scratch files, branch).
+Your last message ends with, in this order:
+1. The PR link, what was measured (the gate's result on the current prompts and on the
+   deliberately bad one, how often the clash chips were wrong, first words, how many real
+   calls the gate takes), the real check results and what is not verified.
+2. "Slice 5 is finished. Status: Finalized." or the open moves split into now, next
+   session and Luka.
+3. No kickoff: this is the last slice.
 ```
