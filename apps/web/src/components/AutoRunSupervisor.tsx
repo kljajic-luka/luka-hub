@@ -31,7 +31,9 @@ import {
   elapsed,
   phaseIndex,
   prNumber,
+  failoverLine,
   reasonLine,
+  restartLine,
   receiptLines,
   repairLine,
   runTopic,
@@ -365,6 +367,11 @@ function LiveRunCard({
           <span className="min-w-0">{repairLine(run)}</span>
         </p>
       )}
+      {failoverLine(run) && (
+        <p className="mt-2 text-meta leading-snug text-fg-3" data-failover>
+          {failoverLine(run)}
+        </p>
+      )}
       <PhaseTrack run={run} />
       {run.claim?.promise && (
         <blockquote className="mt-3 border-l-2 border-accent-tint pl-2.5 text-meta leading-[1.5] text-fg-2">
@@ -430,6 +437,8 @@ function TimelineRow({
   const words = statusWords(run);
   const pr = prNumber(run.prUrl);
   const reason = reasonLine(run);
+  const moved = failoverLine(run);
+  const restart = restartLine(run);
   const time = new Date(run.finishedAt ?? run.startedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   const revertKey = `revert:${run.id}`;
   const discardKey = `discard:${run.id}`;
@@ -454,6 +463,16 @@ function TimelineRow({
           </div>
           <div className="mt-0.5 text-ui font-medium leading-snug text-fg">{runTopic(run)}</div>
           {reason && <p className="mt-0.5 line-clamp-2 text-meta leading-[1.45] text-fg-3">{reason}</p>}
+          {moved && (
+            <p className="mt-0.5 text-meta leading-[1.45] text-fg-3" data-failover>
+              {moved}
+            </p>
+          )}
+          {restart && (
+            <p className={`mt-0.5 text-meta leading-[1.45] ${restart.tone === "warn" ? "font-medium text-attention" : "text-fg-3"}`} data-restart={run.restart?.state}>
+              {restart.text}
+            </p>
+          )}
 
           {open && (
             <div className="mt-2 rounded-lg bg-surface-raised px-3 py-2.5 text-meta leading-[1.5] text-fg-2">

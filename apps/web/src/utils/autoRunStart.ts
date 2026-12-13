@@ -1,5 +1,5 @@
 import type { AutoRunStartReason, AutoRunStartStepId, AutoRunStartView, AutoRunState } from "../types.ts";
-import { CLAUDE_SLOT, laneLabel, pausedUntilText } from "./autoRunSupervisor.ts";
+import { CLAUDE_SLOT, CODEX_SLOT, laneLabel, pausedUntilText } from "./autoRunSupervisor.ts";
 
 /**
  * "Start tells the truth" (agents plan, slice a; ADR 0057): what a Start click shows. The
@@ -116,7 +116,12 @@ export function reasonLine(r: AutoRunStartReason, state: AutoRunState, now: Date
     case "not_signed_in":
       return {
         key,
-        text: r.slot === CLAUDE_SLOT ? "Check or confirm your personal Claude sign-in in Usage." : `${seat} is not signed in.`,
+        text:
+          r.slot === CLAUDE_SLOT
+            ? "Check or confirm your personal Claude sign-in in Usage."
+            : r.slot === CODEX_SLOT
+              ? "Codex is not signed in with your ChatGPT plan. Check it in Usage."
+              : `${seat} is not signed in.`,
         tone: "plain",
         action: { kind: "open_usage" as const, label: "Open Usage" }
       };
@@ -220,6 +225,21 @@ export function queueMore(state: AutoRunState): string | null {
 }
 
 /** A seat's state in a word or two, for its row. */
+/**
+ * The Codex seat's switch, as the seat list says it: what it is now, and what turning it on
+ * does. Null on an older server.
+ */
+export function codexSeatCopy(state: Pick<AutoRunState, "codexSeat">): { on: boolean; available: boolean; status: string; detail: string; action: string } | null {
+  const seat = state.codexSeat;
+  if (!seat) return null;
+  if (!seat.available) {
+    return { on: false, available: false, status: "Off", detail: "Codex is not set up on this hub, so it cannot be a seat.", action: "Turn on" };
+  }
+  return seat.on
+    ? { on: true, available: true, status: "On", detail: "Codex is the last seat, on your ChatGPT plan. A run can start on it, or move to it when another seat hits its limit.", action: "Turn off" }
+    : { on: false, available: true, status: "Off", detail: "When on, Codex joins as the last seat, on your ChatGPT plan. A run can then start on it, or move to it when another seat hits its limit.", action: "Turn on" };
+}
+
 export function seatState(account: { signedIn: boolean; pausedUntil: string | null; liveRunId: string | null; finding: { label: string } | null }): string {
   if (!account.signedIn) return "Not signed in";
   if (account.liveRunId) return account.finding ? `Working on ${account.finding.label}` : "Working";
