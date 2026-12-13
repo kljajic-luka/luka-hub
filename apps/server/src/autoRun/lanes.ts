@@ -24,6 +24,16 @@ export const AUTO_RUN_SLOTS: readonly number[] = [...AGY_ACCOUNT_SLOTS, CLAUDE_S
  */
 export const SEAT_ORDER: readonly number[] = [CLAUDE_SLOT, ...AGY_ACCOUNT_SLOTS, CODEX_SLOT];
 
+/** Automatic runs order: Claude first, then Google accounts (Codex only runs when picked explicitly). */
+export const AUTO_CHAIN: readonly number[] = [CLAUDE_SLOT, ...AGY_ACCOUNT_SLOTS];
+
+/** Candidate slots for a per-job engine pick (never swaps across engines). */
+export function slotsForPick(pick: { agent: "claude" | "antigravity" | "codex" }): number[] {
+  if (pick.agent === "claude") return [CLAUDE_SLOT];
+  if (pick.agent === "codex") return [CODEX_SLOT];
+  return [...AGY_ACCOUNT_SLOTS];
+}
+
 /**
  * The chain a run looks for a seat in. The stored order wins for the seats it names; a seat
  * it leaves out keeps its default place after them, so a new seat never vanishes from an
@@ -66,15 +76,23 @@ export function laneEngine(slot: number): LaneEngine {
 
 /**
  * Who wrote a change and which model reviews it. A run that moved seats has two authors, and
- * the reviewer wrote none of the change: the reviewer is always a Claude model, so Opus
- * reviews as soon as Claude Sonnet wrote any part, and Sonnet reviews otherwise.
+ * the reviewer wrote none of the change: when Claude ran Opus (picked by Luka), Sonnet reviews;
+ * when Claude ran Sonnet, Opus reviews; otherwise Sonnet reviews (ADR 0032, ADR 0065).
  */
-export function reviewPlan(authorSlots: readonly number[]): { author: string; reviewModel: string } {
-  const engines = [...new Map(authorSlots.map((slot) => [laneEngine(slot).author, laneEngine(slot)])).values()];
+export function reviewPlan(authors: readonly (number | { slot: number; model?: string })[]): { author: string; reviewModel: string } {
+  const normalized = authors.map((a) => {
+    const slot = typeof a === "number" ? a : a.slot;
+    const base = laneEngine(slot);
+    const model = typeof a === "number" ? base.model : (a.model ?? base.model);
+    return { engine: base, model };
+  });
+  const engines = [...new Map(normalized.map((x) => [x.engine.author, x.engine])).values()];
   if (engines.length === 0) engines.push(GOOGLE);
+  const claudeOpus = normalized.some((x) => x.engine.agent === "claude" && x.model.toLowerCase().includes("opus"));
+  const claudeAny = normalized.some((x) => x.engine.agent === "claude");
   return {
     author: engines.map((e) => e.author).join(" and "),
-    reviewModel: engines.some((e) => e.agent === "claude") ? CLAUDE.reviewModel : "sonnet"
+    reviewModel: claudeOpus ? "sonnet" : claudeAny ? CLAUDE.reviewModel : "sonnet"
   };
 }
 

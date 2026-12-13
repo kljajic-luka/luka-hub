@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { BudgetBreach, StageCeilings } from "./budget.js";
 import type { AutoRunEnd } from "./endings.js";
+import type { JobPick } from "./findings.js";
 import type { ProofReceipt, ProofStatus } from "./proof.js";
 import type { QuotaReading } from "./quota.js";
 import type { ReviewApproval, ReviewFinding, ReviewerUsage } from "./review.js";
@@ -54,7 +55,7 @@ export interface AutoRunClaim {
  */
 export interface AutoRunRepair {
   at: string;
-  kind: "conflict" | "checks" | "guardrails" | "proof" | "review" | "result";
+  kind: "conflict" | "checks" | "guardrails" | "proof" | "review" | "result" | "ci";
   /** One plain line for the card ("Resolving conflicts with main in App.tsx"). */
   summary: string;
   /** Set when the repair turn ended. */
@@ -296,6 +297,8 @@ export interface AutoRunRecord {
   end?: AutoRunEnd;
   /** What is better now, in one short line (the agent's `line`, or its title shortened). */
   line?: string;
+  /** Explicit per-job agent/model/effort pick when Luka chose one (ADR 0065). */
+  picked?: JobPick;
 }
 
 /** A run moved to another seat in the same worktree, once, at a quota wall. */
@@ -330,7 +333,7 @@ interface LedgerFile {
   pausedUntil: Record<string, string>;
   /** Why each account is paused: Google pushed back, or Luka paused it. */
   pauseReasons?: Record<string, "quota" | "luka">;
-  settings?: { cap?: number; seatOrder?: number[]; codexSeat?: boolean };
+  settings?: { cap?: number; seatOrder?: number[]; codexSeat?: boolean; paused?: boolean };
 }
 
 export function emptyUsage(): AutoRunUsage {
@@ -357,7 +360,7 @@ export function attemptSpent(usage: AutoRunUsage | undefined): TokenCounts {
   return turns.slice(from).reduce((sum, t) => addTokens(sum, t.tokens), { ...NO_TOKENS });
 }
 
-export const DEFAULT_DAILY_CAP = 3;
+export const DEFAULT_DAILY_CAP = 12;
 export const MAX_DAILY_CAP = 15;
 const MAX_KEPT_RUNS = 500;
 const MAX_FILES_TOUCHED = 60;
@@ -470,6 +473,17 @@ export class AutoRunLedger {
   setSeatOrder(order: readonly number[]): void {
     const data = this.read();
     data.settings = { ...data.settings, seatOrder: [...order] };
+    this.write(data);
+  }
+
+  /** Luka's global Pause switch for self-starting dispatch (ADR 0065). */
+  paused(): boolean {
+    return this.read().settings?.paused === true;
+  }
+
+  setPaused(on: boolean): void {
+    const data = this.read();
+    data.settings = { ...data.settings, paused: on };
     this.write(data);
   }
 

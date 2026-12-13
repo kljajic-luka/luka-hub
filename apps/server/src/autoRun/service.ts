@@ -22,13 +22,14 @@ import type { AgentTurn } from "./agentTurn.js";
 import { AUTO_RUN_MODEL_LABEL, SIZE_LIMITS, type SizeLimits } from "./guardrails.js";
 import { isAgyAccountSlot } from "../agyAccounts.js";
 import type { QuotaJob } from "../quotaClock.js";
+import { AutoRunDispatcher, type AutoRunWaitingView, type WakeReason } from "./dispatcher.js";
 import { readRestartPayload, restartView, restartWindow, type RestartPayload, type RestartView, type SeatWindows } from "./failover.js";
 import { AUTO_RUN_SLOTS, CLAUDE_SLOT, CODEX_SLOT, SEAT_ORDER, laneEngine, laneLabel, seatOrderProblem } from "./lanes.js";
 import { STAGE_BUDGETS } from "./budget.js";
 import { MIN_QUOTA_HEADROOM, claudeRoom, quotaRoom, readingFromAgyGroups, readingFromClaudeSnapshot, readingFromCodexSnapshot, type QuotaDeltaStatus, type QuotaReading } from "./quota.js";
 import { DEFAULT_DAILY_CAP, FINAL_STATUSES, isValidCap, localDay, type AutoRunRecord } from "./ledger.js";
 import { END_RULES, endOf, endView, runAgent, type AutoRunEndKind, type AutoRunEndView, type RunAgentView } from "./endings.js";
-import { findingLabel, jobTitle, type Finding, type FindingStatus } from "./findings.js";
+import { findingLabel, jobTitle, type Finding, type FindingStatus, type JobPick } from "./findings.js";
 import {
   VERDICT_LABELS,
   ageDaysSince,
@@ -117,6 +118,12 @@ export interface AutoRunServiceOptions {
    * For a scratch hub that rehearses the supervisor; nothing is pushed and the cap is not used.
    */
   forceDryRun?: boolean;
+  /** Enables self-starting job dispatch once `start()` has run (ADR 0065 slice 2; default true). */
+  autoDispatch?: boolean;
+  /** Backoff pauses in ms for dispatcher-level GitHub retries (Row 16). */
+  githubBackoffMs?: number[];
+  /** Backoff pauses in ms for inline GitHub retries inside publish() (Row 16). */
+  githubRetryDelaysMs?: number[];
 }
 
 export interface AutoRunNow {
@@ -348,6 +355,10 @@ export interface AutoRunState {
   codexSeat: { available: boolean; on: boolean };
   /** Every start on this hub is a dry run (AUTO_RUN_FORCE_DRY_RUN). */
   dryRunOnly?: true;
+  /** Global Pause for self-starting runs (running jobs finish; new jobs wait). */
+  paused: boolean;
+  /** Plain-language reason queued jobs are waiting right now (ADR 0065). */
+  waiting: AutoRunWaitingView | null;
   /** Cohort K14 yield, quota/attention denominators and pending verdicts (ADR 0032 slice 5). */
   outcomes?: AutoRunCohortView;
 }
@@ -370,6 +381,10 @@ export interface AutoRunFindingView {
   shortTitle: string;
   /** How its last run ended; null while it is queued for the first time or running. */
   end: AutoRunEndKind | null;
+  /** Explicit per-job agent/model/effort pick when Luka chose one. */
+  pick: JobPick | null;
+  /** False for unapproved `qa-kit` sweep finds until Luka approves them. */
+  autoStart: boolean;
 }
 
 export interface AutoRunFindingsView {
@@ -383,6 +398,8 @@ export interface AutoRunFindingsView {
   /** The next ones the runs would claim, then what waits for Luka. */
   next: AutoRunFindingView[];
   needsYou: AutoRunFindingView[];
+  /** Findings spotted by the hub's QA sweep waiting for Luka to accept (`Fix`). */
+  qaFound: AutoRunFindingView[];
 }
 
 export function findingView(f: Finding): AutoRunFindingView {
@@ -400,7 +417,9 @@ export function findingView(f: Finding): AutoRunFindingView {
     claimSlot: f.claimSlot,
     updatedAt: f.updatedAt,
     shortTitle: jobTitle(f),
-    end: f.end
+    end: f.end,
+    pick: f.pick,
+    autoStart: f.autoStart
   };
 }
 
@@ -476,6 +495,7 @@ function shotOrder(a: AutoRunShot, b: AutoRunShot): number {
 
 export class AutoRunService {
   readonly runner: AutoRunner;
+  readonly dispatcher: AutoRunDispatcher;
   private readonly now: () => Date;
   private readonly listeners = new Set<(state: AutoRunState) => void>();
   /** autoRunId → the hub run streaming its current agy turn. */
@@ -518,6 +538,7 @@ export class AutoRunService {
       ...(opts.codexLane ? { codex: { ...opts.codexLane, quota: () => readingFromCodexSnapshot(opts.accounts?.codexQuotaSnapshot()) } } : {}),
       ...(opts.ciPollMs ? { ciPollMs: opts.ciPollMs } : {}),
       ...(opts.agentTimeoutMs ? { agentTimeoutMs: opts.agentTimeoutMs } : {}),
+      ...(opts.githubRetryDelaysMs ? { githubRetryDelaysMs: opts.githubRetryDelaysMs } : {}),
       hooks: {
         onCreate: (rec) => this.createThread(rec),
         onSweep: () => this.changed(true),
@@ -543,6 +564,26 @@ export class AutoRunService {
               });
             }
           }
+        }
+      }
+    });
+    this.dispatcher = new AutoRunDispatcher({
+      runner: this.runner,
+      findings: opts.db.findings,
+      cap: () => this.cap().cap,
+      now: opts.now,
+      isDryRun: () => Boolean(this.opts.forceDryRun),
+      log: (line) => opts.log?.(line),
+      githubBackoffMs: opts.githubBackoffMs,
+      onStateChange: () => this.changed(true),
+      prepareDispatch: async () => {
+        try {
+          const identity = await this.opts.resolveGitIdentity();
+          this.runner.setGitIdentity(identity);
+          return true;
+        } catch (err) {
+          this.opts.log?.(`[auto-run] dispatch skipped (git identity): ${err instanceof Error ? err.message : String(err)}`);
+          return false;
         }
       }
     });
@@ -621,11 +662,13 @@ export class AutoRunService {
     }
     if (recovered.length) this.opts.log?.(`[auto-run] recovered ${recovered.length} orphaned run(s) after a restart.`);
     this.changed(true);
+    if (this.opts.autoDispatch !== false) void this.dispatcher.wake("hub_start");
     return recovered;
   }
 
   /** Stops every running run and waits (up to `timeoutMs`) until each is recorded. */
   async shutdown(timeoutMs = 8_000): Promise<void> {
+    this.dispatcher.stop();
     this.ledgerUnsubscribe?.();
     this.ledgerUnsubscribe = undefined;
     if (this.changeTimer) clearTimeout(this.changeTimer);
@@ -687,6 +730,8 @@ export class AutoRunService {
       nextSeat: nextSeat(accounts, this.runner.seatChain()),
       codexSeat: this.runner.codexSeat(),
       ...(this.opts.forceDryRun ? { dryRunOnly: true as const } : {}),
+      paused: ledger.paused(),
+      waiting: this.dispatcher.waiting(),
       outcomes: this.outcomesView(now)
     };
   }
@@ -759,20 +804,44 @@ export class AutoRunService {
   findingsView(): AutoRunFindingsView {
     const store = this.opts.db.findings;
     const c = store.counts();
+    const queuedAll = store.list({ statuses: ["queued"], limit: 100 });
     return {
       queued: c.queued,
       waitingForBrowser: c.waitingForBrowser,
       needsLuka: c["needs-luka"],
       claimed: c.claimed + c.building,
       resolved: c.resolved,
-      next: store.list({ statuses: ["queued"], limit: 8 }).map(findingView),
-      needsYou: store.list({ statuses: ["needs-luka"], limit: 10 }).map(findingView)
+      next: queuedAll.filter((f) => f.autoStart).slice(0, 8).map(findingView),
+      needsYou: store.list({ statuses: ["needs-luka"], limit: 10 }).map(findingView),
+      qaFound: queuedAll.filter((f) => f.source === "qa-kit" && !f.autoStart).slice(0, 12).map(findingView)
     };
   }
 
-  /** Something outside the runner changed the queue (a tap, a decline): send fresh state. */
-  findingsChanged(): void {
+  /** Something outside the runner changed the queue (a tap, a decline): send fresh state and wake dispatcher. */
+  findingsChanged(o: { wake?: WakeReason | false } = {}): void {
     this.changed(true);
+    if (this.started && this.opts.autoDispatch !== false && o.wake !== false) {
+      void this.dispatcher.wake(o.wake ?? "job_added");
+    }
+  }
+
+  /** Approves one QA-kit sweep finding (or all queued QA-kit findings) so it can self-start. */
+  approveQaFindings(id?: number): Finding[] {
+    const now = this.now();
+    const out = id !== undefined ? [this.opts.db.findings.approve(id, now)].filter((f): f is Finding => Boolean(f)) : this.opts.db.findings.approveAllQa(now);
+    if (id !== undefined && out.length === 0) throw new RunnerError(404, "Unknown finding.");
+    this.findingsChanged({ wake: out.length > 0 ? "qa_approved" : false });
+    return out;
+  }
+
+  /** Sets the global Pause switch (running jobs finish; new dispatches wait until resumed). */
+  setPaused(paused: boolean): { paused: boolean } {
+    this.runner.ledger.setPaused(paused);
+    this.changed(true);
+    if (this.started && this.opts.autoDispatch !== false) {
+      void this.dispatcher.wake(paused ? "paused" : "pause_lifted");
+    }
+    return { paused: this.runner.ledger.paused() };
   }
 
   private view(r: AutoRunRecord, today: string, yesterday: string, now: Date): AutoRunView {
@@ -1068,6 +1137,9 @@ export class AutoRunService {
       this.runner.ledger.pause(slot, hours, "luka");
     }
     this.changed(true);
+    if (input.resume && this.started && this.opts.autoDispatch !== false) {
+      void this.dispatcher.wake("pause_lifted");
+    }
     return this.state().accounts.find((a) => a.slot === slot) as AutoRunAccountView;
   }
 
@@ -1081,6 +1153,9 @@ export class AutoRunService {
       stopped = this.runner.stopAll("Stopped by the kill switch");
     } else {
       fs.rmSync(file, { force: true });
+      if (this.started && this.opts.autoDispatch !== false) {
+        void this.dispatcher.wake("pause_lifted");
+      }
     }
     this.changed(true);
     return { killSwitch: this.runner.killSwitchOn, stopped };
@@ -1160,6 +1235,9 @@ export class AutoRunService {
     };
     try {
       if (this.runner.killSwitchOn) throw new RunnerError(409, "The kill switch is on.");
+      if (this.started && this.opts.autoDispatch !== false) {
+        await this.dispatcher.wake("usage_reset");
+      }
       const batch = await this.startRuns({ max: 1, ...(payload.dryRun ? { dryRun: true } : {}), ...(payload.noMerge ? { noMerge: true } : {}) });
       const [run] = batch.runs;
       if (!run) throw new RunnerError(409, batch.reasons.map((r) => r.text).join(" ") || "No seat was free.");
@@ -1312,8 +1390,8 @@ export class AutoRunService {
           reason: `Auto-run ${laneLabel(rec.slot)} (${finding})`,
           scores: {},
           explicitOverride: true,
-          model: engine.model,
-          effort: engine.effort,
+          model: rec.model ?? engine.model,
+          effort: rec.effort ?? engine.effort,
           worktreeBranch
         });
         await ended;
@@ -1431,8 +1509,8 @@ export class AutoRunService {
             ...(error ? { error } : {}),
             worktreePath: run.worktree,
             worktreeBranch: `auto/${run.id}`,
-            model: engine.model,
-            effort: engine.effort,
+            model: run.model ?? engine.model,
+            effort: run.effort ?? engine.effort,
             durationMs: Date.now() - startedAt,
             autoRun: { id: run.id, kind: "turn" }
           }
@@ -1443,7 +1521,7 @@ export class AutoRunService {
           workspaceId: wsId,
           threadId,
           kind: "autorun",
-          model: engine.model,
+          model: run.model ?? engine.model,
           durationMs: Date.now() - startedAt,
           // This turn's own tokens (usage.ts): never agy's cumulative counters.
           ...(result.usage ? { inputTokens: result.usage.input, outputTokens: result.usage.output } : {}),
@@ -1459,8 +1537,8 @@ export class AutoRunService {
             messageId: message.id,
             ...(changedFiles ? { changedFiles } : {}),
             worktreeBranch: `auto/${run.id}`,
-            model: engine.model,
-            effort: engine.effort,
+            model: run.model ?? engine.model,
+            effort: run.effort ?? engine.effort,
             ...(result.conversationId ? { conversationId: result.conversationId } : {})
           });
         }
@@ -1544,6 +1622,10 @@ export class AutoRunService {
       );
     }
     if (!rec.dryRun) this.syncOutcomeRetro(rec.finding?.id, rec.id);
+    if (this.opts.autoDispatch !== false && this.started) {
+      void this.runner.sweepExpiredWorktrees().catch(() => undefined);
+      this.dispatcher.onRunFinished(rec);
+    }
     this.changed(true);
   }
 

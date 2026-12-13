@@ -252,6 +252,7 @@ export function repairSummary(r: RepairRequest): string {
     return files.length ? `Resolving conflicts with main in ${names.join(", ")}${files.length > 2 ? ` and ${files.length - 2} more` : ""}` : "Resolving conflicts with main";
   }
   if (r.kind === "checks") return clipWords(`Fixing a red check: ${r.reasons[0] ?? "the local checks failed"}`, 120);
+  if (r.kind === "ci") return "Fixing a red check on GitHub";
   if (r.kind === "proof") return clipWords(`Fixing the proof: ${r.reasons[0] ?? "the proof did not hold"}`, 120);
   if (r.kind === "review") return clipWords(`Answering the review: ${r.reasons[0]?.replace(/^The pre-merge review blocked it: /, "") ?? "the review blocked it"}`, 120);
   return clipWords(`Fixing the guardrails: ${r.reasons[0] ?? "the diff is outside the limits"}`, 120);
@@ -287,6 +288,14 @@ export function buildRepairPrompt(r: RepairRequest, vars: { resultFile: string; 
       "A required check failed in your worktree.",
       r.details?.trim() ? `The end of its output:\n\n\`\`\`\n${r.details.trim()}\n\`\`\`` : "",
       "Fix the cause (not the test's expectation, unless the expectation is wrong), and commit the fix."
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+  } else if (r.kind === "ci") {
+    task = [
+      "The branch was pushed and GitHub's checks (`verify`) failed on this pull request.",
+      r.details?.trim() ? `Failing checks:\n\n\`\`\`\n${r.details.trim()}\n\`\`\`` : "",
+      "Fix the cause in this worktree and commit the fix. Keep the proof files intact; do not push yourself, the runner will rebase if needed and push."
     ]
       .filter(Boolean)
       .join("\n\n");
