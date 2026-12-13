@@ -1,0 +1,16 @@
+# 0064. File attachments, fail-closed capability probes, and isolation
+
+Accepted by Luka on 2026-12-13.
+
+## Context
+
+Luka Hub treats a thread as one continuous workspace across Claude Code, Codex, and Antigravity on iPhone, Mac, and the web. Adding files, photos, documents, and public links requires preserving the existing text experience while guaranteeing strict capability honesty, local storage bounds, and unapproved-file isolation.
+
+## Decisions
+
+1. **Test-only feature gate**: All attachment UI, native bridges, HTTP routes, storage, cleanup, link fetching, agent delivery, and workspace writes stay gated behind `HUB_ATTACHMENTS_TEST_ONLY=on` (server config `attachmentsEnabled`, default `false`) until all 18 slices and real-device checks complete. `GET /api/me` surfaces `policy.attachments`. Flag-off rollback keeps stored rows and files intact and recoverable.
+2. **Drafts, limits, and retention**: Drafts sync text, ordered attachment tiles, per-file destination (`Agent only` default or `Also add to workspace`), and page selections with revision conflict preservation. Limits are **20 files**, **50 MB per file**, **150 MB total per message**; video is rejected. Abandoned uploads expire after **24 hours**; storage warns at **8 GB** and pauses new uploads at **10 GB** while protecting active drafts, conflicts, queues, scheduled retries, active turns, and sent thread attachments.
+3. **Fail-closed capability verification**: Each engine's attachment/vision capability record binds `(agent, cliVersion, model, executionMode, source, probeSchemaVersion)`. Any version upgrade, model change, mode change, or schema bump marks the record `stale`. Offline fixture runs (`source: "offline_fixture"`) prove transport protocol shape only and never enable native image delivery; live native image delivery requires a fresh matching `"live_probe"` verification. Unsupported or unverified states fall back to verified scoped reads, local extraction/OCR, or an explicit unreadable tile before Send.
+4. **Honest isolation boundary**: Unapproved originals live in a hub-owned private directory (`0700`/`0600`) outside all git worktrees, `--add-dir` paths, and prompt payloads. While this prevents inadvertent delivery and keeps originals out of git, edit-capable/unsandboxed host CLI modes (`bypassPermissions`, `dangerFullAccess`, `--dangerously-skip-permissions`) execute as host OS processes with residual host filesystem access, which must be surfaced honestly in capability reports and docs.
+5. **Review, cost, and extraction**: **What the agent sees** previews the exact prepared payload per tile before Send and recomputes on engine switch. Warnings trigger above **10,000 added tokens**, **10 images**, or **25 MB mobile upload** (checked before mobile upload starts). Local OCR and document extraction run deterministically with bounded resources and zero model calls; screenshot chips (**Fix this**, **Explain this**) insert editable draft text only.
+6. **Workspace writes and public links**: **Also add to workspace** re-resolves the target worktree before dispatch, rejects traversal/symlinks/protected paths, resolves collisions without clobbering, and never auto-stages or commits. Public URL paste tiles use an SSRF-safe public HTTP(S) fetcher (no cookies/sessions, validated redirects, bounded reads, inert rendering).

@@ -38,6 +38,7 @@ import { WALK_CAPTURE_SCHEMA, WalkCaptureStore } from "./walkCaptureStore.js";
 import { BRAIN_DIGEST_SCHEMA, BrainDigestStore } from "./brainDigestStore.js";
 import { BRAIN_HITS_SCHEMA, BrainHitsStore } from "./brainHitsStore.js";
 import { TIDY_RUNS_SCHEMA, TidyRunsStore } from "./tidy/runsStore.js";
+import { ATTACHMENT_CAPABILITIES_SCHEMA, AttachmentCapabilityStore } from "./attachments/capabilityStore.js";
 import type { CacheBreak, PreviousTurnCache, ThreadCacheState } from "./usage/cacheBreak.js";
 import { usageKind, type BackgroundSpendRow, type UsageKind } from "./usage/kinds.js";
 import { describeUnseenUpdate, type UnseenUpdateKind } from "./unseenUpdates.js";
@@ -805,6 +806,7 @@ export class HubDatabase {
   private brainDigestStore: BrainDigestStore | null = null;
   private brainHitsStore: BrainHitsStore | null = null;
   private tidyRunsStore: TidyRunsStore | null = null;
+  private attachmentCapabilityStore: AttachmentCapabilityStore | null = null;
 
   constructor(private readonly dbPath: string) {
     if (dbPath !== ":memory:") {
@@ -902,6 +904,12 @@ export class HubDatabase {
   get tidyRuns(): TidyRunsStore {
     this.tidyRunsStore ??= new TidyRunsStore(this.db);
     return this.tidyRunsStore;
+  }
+
+  /** Per-engine attachment & vision capability probe cache (ADR 0064). */
+  get attachmentCapabilities(): AttachmentCapabilityStore {
+    this.attachmentCapabilityStore ??= new AttachmentCapabilityStore(this.db);
+    return this.attachmentCapabilityStore;
   }
 
   /**
@@ -1239,6 +1247,7 @@ export class HubDatabase {
     this.db.exec(BRAIN_DIGEST_SCHEMA);
     this.db.exec(BRAIN_HITS_SCHEMA);
     this.db.exec(TIDY_RUNS_SCHEMA);
+    this.db.exec(ATTACHMENT_CAPABILITIES_SCHEMA);
     this.db.exec(FINDINGS_SCHEMA);
     this.db.exec(COMPANY_FINDINGS_SCHEMA);
     this.ensureColumn("company_findings", "proposed_at", "TEXT");

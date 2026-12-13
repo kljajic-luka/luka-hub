@@ -147,11 +147,19 @@ export async function fetchMe(): Promise<AuthIdentity> {
 export interface HubPolicy {
   /** Every agent turn runs in Edit with full permissions; the Ask/Edit toggle is hidden. */
   alwaysEdit: boolean;
+  /** Test-only flag enabling the attachments workflow (default false). */
+  attachments: boolean;
 }
 
 export async function fetchMeWithPolicy(): Promise<{ identity: AuthIdentity; policy: HubPolicy }> {
-  const data = await apiJson<{ identity: AuthIdentity; policy?: HubPolicy }>("/api/me");
-  return { identity: data.identity, policy: { alwaysEdit: Boolean(data.policy?.alwaysEdit) } };
+  const data = await apiJson<{ identity: AuthIdentity; policy?: Partial<HubPolicy> }>("/api/me");
+  return {
+    identity: data.identity,
+    policy: {
+      alwaysEdit: Boolean(data.policy?.alwaysEdit),
+      attachments: Boolean(data.policy?.attachments)
+    }
+  };
 }
 
 export async function fetchWorkspaces(discover = true): Promise<{

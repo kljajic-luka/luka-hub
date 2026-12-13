@@ -69,6 +69,10 @@ import {
   coerceTidyFrameChoice,
   composeTidyFrame,
   withTidyFrame,
+  ATTACHMENT_ENGINE_IDS,
+  probeLocalConverters,
+  runOfflineCapabilitySuite,
+  type AttachmentEngineId,
   type TidyFrameChoice,
   type TidyFrameContext,
   type TidyRefChip
@@ -323,6 +327,12 @@ export interface AppServerDeps {
    * the Global Brain is edited in place. Ask requests are upgraded to Edit.
    */
   alwaysEdit?: boolean;
+  /** Test-only gate for the file attachments feature (`HUB_ATTACHMENTS_TEST_ONLY=on`, default false). */
+  attachmentsEnabled?: boolean;
+  /** Optional runtime/test provider for active CLI versions and model ids when evaluating cached capabilities. */
+  resolveAttachmentIdentities?: () =>
+    | Promise<Partial<Record<AttachmentEngineId, { cliVersion?: string; model?: string }>>>
+    | Partial<Record<AttachmentEngineId, { cliVersion?: string; model?: string }>>;
   hubDir?: string;
   /** Tests replace the Craft Lab's git and PR work (ADR 0048 A6). */
   craftLabSave?: typeof saveCraftTokens;
@@ -2231,7 +2241,13 @@ export function createAppServer(deps: AppServerDeps) {
   });
 
   app.get("/api/me", (c) => {
-    return c.json({ identity: c.get("auth"), policy: { alwaysEdit: Boolean(deps.alwaysEdit) } });
+    return c.json({
+      identity: c.get("auth"),
+      policy: {
+        alwaysEdit: Boolean(deps.alwaysEdit),
+        attachments: Boolean(deps.attachmentsEnabled)
+      }
+    });
   });
 
   app.get("/api/agents", async (c) => {
@@ -9011,6 +9027,52 @@ export function createAppServer(deps: AppServerDeps) {
         holdOff: () => (updater?.isUpdating() ? "The hub is updating." : builder?.busy().length ? "A project run is using the simulator." : null)
       })
     : undefined;
+
+  const requireAttachmentsEnabled = () => {
+    if (!deps.attachmentsEnabled) {
+      throw new HttpError(404, "Attachments feature is disabled");
+    }
+  };
+
+  app.get("/api/attachments/capabilities", async (c) => {
+    requireAttachmentsEnabled();
+    const rawMode = c.req.query("mode");
+    const mode: ExecutionMode =
+      rawMode === "edit" || rawMode === "ask" ? rawMode : deps.alwaysEdit ? "edit" : "ask";
+    const resolved = deps.resolveAttachmentIdentities
+      ? await deps.resolveAttachmentIdentities()
+      : undefined;
+    const identities: Partial<Record<AttachmentEngineId, { cliVersion?: string; model?: string }>> = {};
+    for (const agent of ATTACHMENT_ENGINE_IDS) {
+      const selectedModel = deps.accounts?.getSelection(agent)?.model?.trim() || undefined;
+      const fromHook = resolved?.[agent];
+      const model = fromHook?.model?.trim() || selectedModel;
+      const cliVersion = fromHook?.cliVersion?.trim() || undefined;
+      if (model || cliVersion) {
+        identities[agent] = { ...(cliVersion ? { cliVersion } : {}), ...(model ? { model } : {}) };
+      }
+    }
+    const agents = db.attachmentCapabilities.listEffectiveForMode(mode, identities);
+    const localConverters = await probeLocalConverters();
+    return c.json({
+      enabled: true,
+      mode,
+      agents,
+      localConverters
+    });
+  });
+
+  app.post("/api/attachments/capabilities/fixtures", async (c) => {
+    requireAttachmentsEnabled();
+    const body = await readJsonBody<{ executionModes?: ExecutionMode[] }>(c);
+    const validModes = Array.isArray(body.executionModes)
+      ? body.executionModes.filter((m): m is ExecutionMode => m === "ask" || m === "edit")
+      : [];
+    const report = await runOfflineCapabilitySuite(
+      validModes.length > 0 ? { executionModes: validModes } : undefined
+    );
+    return c.json(report);
+  });
 
   app.all("/api/*", (c) => {
     return c.json({ error: `Unknown API route: ${c.req.method} ${c.req.path}` }, 404);
