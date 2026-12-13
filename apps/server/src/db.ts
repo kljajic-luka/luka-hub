@@ -39,6 +39,11 @@ import { BRAIN_DIGEST_SCHEMA, BrainDigestStore } from "./brainDigestStore.js";
 import { BRAIN_HITS_SCHEMA, BrainHitsStore } from "./brainHitsStore.js";
 import { TIDY_RUNS_SCHEMA, TidyRunsStore } from "./tidy/runsStore.js";
 import { ATTACHMENT_CAPABILITIES_SCHEMA, AttachmentCapabilityStore } from "./attachments/capabilityStore.js";
+import {
+  ATTACHMENT_STORAGE_SCHEMA,
+  AttachmentStorage,
+  type AttachmentStorageOptions
+} from "./attachments/storage.js";
 import type { CacheBreak, PreviousTurnCache, ThreadCacheState } from "./usage/cacheBreak.js";
 import { usageKind, type BackgroundSpendRow, type UsageKind } from "./usage/kinds.js";
 import { describeUnseenUpdate, type UnseenUpdateKind } from "./unseenUpdates.js";
@@ -792,6 +797,19 @@ export class HubDatabase {
     return new QuotaClock(this.db, runners);
   }
 
+  /** Private attachment storage backed by this database and serialized write tx (ADR 0064). */
+  openAttachmentStorage(
+    rootDir: string,
+    opts?: Omit<AttachmentStorageOptions, "rootDir" | "db" | "withWriteTx">
+  ): AttachmentStorage {
+    return new AttachmentStorage({
+      rootDir,
+      db: this.db,
+      withWriteTx: (fn) => this.withWriteTx(fn),
+      ...opts
+    });
+  }
+
   private txDepth = 0;
   private handoffStore?: HandoffStore;
   private changeHistoryStore?: ChangeHistoryStore;
@@ -1248,6 +1266,7 @@ export class HubDatabase {
     this.db.exec(BRAIN_HITS_SCHEMA);
     this.db.exec(TIDY_RUNS_SCHEMA);
     this.db.exec(ATTACHMENT_CAPABILITIES_SCHEMA);
+    this.db.exec(ATTACHMENT_STORAGE_SCHEMA);
     this.db.exec(FINDINGS_SCHEMA);
     this.db.exec(COMPANY_FINDINGS_SCHEMA);
     this.ensureColumn("company_findings", "proposed_at", "TEXT");
@@ -1702,10 +1721,21 @@ export class HubDatabase {
    * tied to the old folder, so they are dropped; the transcript stays.
    */
   moveThread(id: string, workspaceId: string): ThreadRecord | null {
-    this.db
-      .prepare(`UPDATE threads SET workspace_id = ?, agent_sessions_json = NULL WHERE id = ?`)
-      .run(workspaceId, id);
-    return this.getThread(id);
+    return this.withWriteTx(() => {
+      this.db
+        .prepare(`UPDATE threads SET workspace_id = ?, agent_sessions_json = NULL WHERE id = ?`)
+        .run(workspaceId, id);
+      this.db
+        .prepare(`UPDATE attachment_blobs SET workspace_id = ? WHERE thread_id = ?`)
+        .run(workspaceId, id);
+      this.db
+        .prepare(`UPDATE attachment_uploads SET workspace_id = ? WHERE thread_id = ?`)
+        .run(workspaceId, id);
+      this.db
+        .prepare(`UPDATE attachment_refs SET workspace_id = ? WHERE thread_id = ?`)
+        .run(workspaceId, id);
+      return this.getThread(id);
+    });
   }
 
   deleteThread(id: string): boolean {

@@ -70,11 +70,15 @@ import {
   composeTidyFrame,
   withTidyFrame,
   ATTACHMENT_ENGINE_IDS,
+  ATTACHMENT_MAX_CHUNK_BYTES,
+  formatAttachmentContentDisposition,
   probeLocalConverters,
   runOfflineCapabilitySuite,
+  safeAttachmentResponseMimeType,
   type AttachmentEngineId,
   type TidyFrameChoice
 } from "@luka-ai-hub/core";
+import { AttachmentStorageError } from "./attachments/storage.js";
 import { Hono, type Context } from "hono";
 import { streamSSE } from "hono/streaming";
 import { checkRequestOrigin, evaluateAuth, type AuthIdentity } from "./auth.js";
@@ -329,6 +333,16 @@ export interface AppServerDeps {
   resolveAttachmentIdentities?: () =>
     | Promise<Partial<Record<AttachmentEngineId, { cliVersion?: string; model?: string }>>>
     | Partial<Record<AttachmentEngineId, { cliVersion?: string; model?: string }>>;
+  /** Storage & quota options for private attachments (PR 2+, mainly for tests with fake clocks or tight quotas). */
+  attachmentsStorage?: {
+    rootDir?: string;
+    maxFileBytes?: number;
+    warnBytes?: number;
+    hardCapBytes?: number;
+    abandonedTtlMs?: number;
+    now?: () => number;
+    cleanupIntervalMs?: number;
+  };
   hubDir?: string;
   /** Tests replace the Craft Lab's git and PR work (ADR 0048 A6). */
   craftLabSave?: typeof saveCraftTokens;
@@ -769,6 +783,29 @@ export function createAppServer(deps: AppServerDeps) {
     void voiceStore.pruneExpired().catch(() => undefined);
   }, 60 * 60_000);
   voicePruneTimer.unref?.();
+  const attachments = deps.attachmentsEnabled
+    ? db.openAttachmentStorage(
+        deps.attachmentsStorage?.rootDir ?? path.join(hubDir, ".hub", "attachments"),
+        {
+          maxFileBytes: deps.attachmentsStorage?.maxFileBytes,
+          warnBytes: deps.attachmentsStorage?.warnBytes,
+          hardCapBytes: deps.attachmentsStorage?.hardCapBytes,
+          abandonedTtlMs: deps.attachmentsStorage?.abandonedTtlMs,
+          now: deps.attachmentsStorage?.now
+        }
+      )
+    : undefined;
+  const attachmentsReady = attachments ? attachments.reconcileOnStartup() : undefined;
+  attachmentsReady?.catch(() => undefined);
+  const attachmentsCleanupTimer = attachments
+    ? setInterval(() => {
+        void (async () => {
+          await attachmentsReady?.catch(() => undefined);
+          await attachments.cleanupExpired();
+        })().catch(() => undefined);
+      }, deps.attachmentsStorage?.cleanupIntervalMs ?? 60 * 60_000)
+    : undefined;
+  attachmentsCleanupTimer?.unref?.();
   db.markOrphanedRunsInterrupted();
   db.walkCaptures.failStaleRuns();
   // Thread and turn history (ADR 0058, slice 3). Private captures live next to the database; a
@@ -2177,7 +2214,13 @@ export function createAppServer(deps: AppServerDeps) {
     onError: (c) => c.json({ error: "Request body too large" }, 413)
   });
   app.use("/api/*", async (c, next) => {
-    if (c.req.path === "/api/transcribe" || (c.req.path === "/api/voice/recordings" && c.req.method === "POST")) {
+    if (
+      c.req.path === "/api/transcribe" ||
+      (c.req.path === "/api/voice/recordings" && c.req.method === "POST") ||
+      (Boolean(deps.attachmentsEnabled) &&
+        c.req.method === "PUT" &&
+        /^\/api\/attachments\/uploads\/[^/]+\/chunks$/.test(c.req.path))
+    ) {
       await next();
       return;
     }
@@ -7530,7 +7573,7 @@ export function createAppServer(deps: AppServerDeps) {
     return c.json({ workspace: { ...updated, roles, rolesSource } });
   });
 
-  app.delete("/api/workspaces/:id", (c) => {
+  app.delete("/api/workspaces/:id", async (c) => {
     const id = c.req.param("id");
     if (id === "global") {
       throw new HttpError(400, "Cannot remove the global workspace");
@@ -7539,6 +7582,7 @@ export function createAppServer(deps: AppServerDeps) {
     if (!removed) {
       throw new HttpError(404, `Unknown workspace: ${id}`);
     }
+    await attachments?.releaseWorkspaceRefs(id);
     return c.json({ ok: true });
   });
 
@@ -7984,6 +8028,7 @@ export function createAppServer(deps: AppServerDeps) {
     if (!deleted) {
       throw new HttpError(404, `Unknown thread: ${id}`);
     }
+    attachments?.releaseThreadRefs(id);
     void commands.stopThread(id);
     void history.forget(id, saved);
     return c.json({ ok: true });
@@ -9037,6 +9082,205 @@ export function createAppServer(deps: AppServerDeps) {
     return c.json(report);
   });
 
+  const requireAttachmentsStore = async () => {
+    requireAttachmentsEnabled();
+    if (!attachments) {
+      throw new HttpError(404, "Attachments feature is disabled");
+    }
+    await attachmentsReady;
+    return attachments;
+  };
+
+  const readOptionalString = (value: unknown, field: string): string | undefined => {
+    if (value === undefined || value === null) return undefined;
+    if (typeof value !== "string") {
+      throw new HttpError(400, `${field} must be a string`);
+    }
+    const trimmed = value.trim();
+    return trimmed || undefined;
+  };
+
+  const resolveRequiredAttachmentScope = (
+    c: Context,
+    bodyScope?: { workspaceId?: unknown; threadId?: unknown }
+  ): { workspaceId: string; threadId?: string } => {
+    const queryWorkspaceId = c.req.query("workspaceId")?.trim() || undefined;
+    const queryThreadId = c.req.query("threadId")?.trim() || undefined;
+    const bodyWorkspaceId = bodyScope ? readOptionalString(bodyScope.workspaceId, "workspaceId") : undefined;
+    const bodyThreadId = bodyScope ? readOptionalString(bodyScope.threadId, "threadId") : undefined;
+
+    if (queryWorkspaceId && bodyWorkspaceId && queryWorkspaceId !== bodyWorkspaceId) {
+      throw new HttpError(400, "Conflicting workspaceId between query and request body");
+    }
+    if (queryThreadId && bodyThreadId && queryThreadId !== bodyThreadId) {
+      throw new HttpError(400, "Conflicting threadId between query and request body");
+    }
+
+    const workspaceId = bodyWorkspaceId ?? queryWorkspaceId;
+    const threadId = bodyThreadId ?? queryThreadId;
+    if (!workspaceId && !threadId) {
+      throw new HttpError(400, "workspaceId or threadId is required");
+    }
+
+    let resolvedWorkspaceId = workspaceId;
+    if (threadId) {
+      const thread = db.getThread(threadId);
+      if (!thread) {
+        throw new HttpError(404, `Unknown thread: ${threadId}`);
+      }
+      if (resolvedWorkspaceId && thread.workspaceId !== resolvedWorkspaceId) {
+        throw new HttpError(403, "Thread does not belong to workspace");
+      }
+      resolvedWorkspaceId = thread.workspaceId;
+    }
+
+    const { workspace } = resolveWorkspaceContext(resolvedWorkspaceId!);
+    return {
+      workspaceId: workspace.id,
+      ...(threadId ? { threadId } : {})
+    };
+  };
+
+  app.get("/api/attachments/storage", async (c) => {
+    const store = await requireAttachmentsStore();
+    return c.json(store.getStorageSummary());
+  });
+
+  app.post("/api/attachments/uploads", async (c) => {
+    const store = await requireAttachmentsStore();
+    const body = await readJsonBody<{
+      workspaceId?: unknown;
+      threadId?: unknown;
+      filename?: unknown;
+      mimeType?: unknown;
+      expectedBytes?: unknown;
+      expectedSha256?: unknown;
+      clientUploadKey?: unknown;
+      chunkSize?: unknown;
+    }>(c);
+    const workspaceId = readOptionalString(body.workspaceId, "workspaceId");
+    if (!workspaceId) {
+      throw new HttpError(400, "workspaceId is required");
+    }
+    const threadId = readOptionalString(body.threadId, "threadId") ?? null;
+    const { workspace } = resolveWorkspaceContext(workspaceId);
+    if (threadId) {
+      const thread = db.getThread(threadId);
+      if (!thread || thread.workspaceId !== workspace.id) {
+        throw new HttpError(403, "Thread does not belong to workspace");
+      }
+    }
+    const filename = readOptionalString(body.filename, "filename") ?? "attachment";
+    const mimeType = readOptionalString(body.mimeType, "mimeType");
+    const expectedSha256 = readOptionalString(body.expectedSha256, "expectedSha256") ?? null;
+    const clientUploadKey = readOptionalString(body.clientUploadKey, "clientUploadKey") ?? null;
+    const chunkSize = typeof body.chunkSize === "number" ? body.chunkSize : undefined;
+    const res = await store.initUpload({
+      workspaceId: workspace.id,
+      threadId,
+      filename,
+      mimeType,
+      expectedBytes: Number(body.expectedBytes),
+      expectedSha256,
+      clientUploadKey,
+      chunkSize
+    });
+    return c.json({ upload: res.upload, quota: res.quota, idempotent: res.idempotent }, res.idempotent ? 200 : 201);
+  });
+
+  app.get("/api/attachments/uploads/:id", async (c) => {
+    const store = await requireAttachmentsStore();
+    const scope = resolveRequiredAttachmentScope(c);
+    const upload = store.getUpload(c.req.param("id"), scope);
+    return c.json({ upload });
+  });
+
+  app.put(
+    "/api/attachments/uploads/:id/chunks",
+    async (_c, next) => {
+      await requireAttachmentsStore();
+      await next();
+    },
+    bodyLimit({
+      maxSize: ATTACHMENT_MAX_CHUNK_BYTES,
+      onError: (c) => c.json({ error: "Chunk exceeds maximum chunk size", code: "chunk_too_large" }, 413)
+    }),
+    async (c) => {
+      const store = await requireAttachmentsStore();
+      const scope = resolveRequiredAttachmentScope(c);
+      const rawOffset = c.req.header("x-upload-offset") ?? c.req.query("offset");
+      if (rawOffset === undefined || rawOffset === "" || !/^\d+$/.test(rawOffset.trim())) {
+        throw new HttpError(400, "Valid non-negative integer offset is required");
+      }
+      const offset = Number(rawOffset.trim());
+      const chunk = Buffer.from(await c.req.arrayBuffer());
+      const upload = await store.appendChunk(c.req.param("id"), offset, chunk, scope);
+      return c.json({ upload });
+    }
+  );
+
+  app.post("/api/attachments/uploads/:id/complete", async (c) => {
+    const store = await requireAttachmentsStore();
+    const body = await readJsonBody<{
+      expectedSha256?: unknown;
+      workspaceId?: unknown;
+      threadId?: unknown;
+    }>(c);
+    const scope = resolveRequiredAttachmentScope(c, {
+      workspaceId: body.workspaceId,
+      threadId: body.threadId
+    });
+    const expectedSha256 = readOptionalString(body.expectedSha256, "expectedSha256") ?? null;
+    const res = await store.completeUpload(c.req.param("id"), {
+      expectedSha256,
+      scope
+    });
+    return c.json({
+      attachment: res.blob,
+      upload: res.upload,
+      quota: res.quota,
+      idempotent: res.idempotent
+    });
+  });
+
+  app.delete("/api/attachments/uploads/:id", async (c) => {
+    const store = await requireAttachmentsStore();
+    const scope = resolveRequiredAttachmentScope(c);
+    const upload = await store.abortUpload(c.req.param("id"), scope);
+    return c.json({ upload });
+  });
+
+  app.get("/api/attachments/:id", async (c) => {
+    const store = await requireAttachmentsStore();
+    const scope = resolveRequiredAttachmentScope(c);
+    const attachment = store.getBlob(c.req.param("id"), scope);
+    const refs = store.listRefs(attachment.id);
+    return c.json({ attachment, refs });
+  });
+
+  app.get("/api/attachments/:id/content", async (c) => {
+    const store = await requireAttachmentsStore();
+    const scope = resolveRequiredAttachmentScope(c);
+    const { blob, content } = await store.readBlobFile(c.req.param("id"), scope);
+    return new Response(new Uint8Array(content), {
+      status: 200,
+      headers: {
+        "content-type": safeAttachmentResponseMimeType(blob.detectedMime || blob.declaredMime),
+        "content-length": String(content.length),
+        "content-disposition": formatAttachmentContentDisposition(blob.filename),
+        "x-content-type-options": "nosniff",
+        "cache-control": "private, no-store"
+      }
+    });
+  });
+
+  app.delete("/api/attachments/:id", async (c) => {
+    const store = await requireAttachmentsStore();
+    const scope = resolveRequiredAttachmentScope(c);
+    await store.deleteBlob(c.req.param("id"), scope);
+    return c.json({ ok: true });
+  });
+
   app.all("/api/*", (c) => {
     return c.json({ error: `Unknown API route: ${c.req.method} ${c.req.path}` }, 404);
   });
@@ -9050,6 +9294,12 @@ export function createAppServer(deps: AppServerDeps) {
   });
 
   app.onError((err, c) => {
+    if (err instanceof AttachmentStorageError) {
+      return c.json(
+        { error: err.message, code: err.code, ...(err.details ?? {}) },
+        err.status as 400 | 401 | 403 | 404 | 409 | 413 | 415 | 500 | 507
+      );
+    }
     if (err instanceof QuestionConflict || err instanceof HttpError || err instanceof CaptureHttpError || err instanceof GitError || err instanceof WriterBusy) {
       return c.json(
         { error: err.message },
@@ -9096,6 +9346,7 @@ export function createAppServer(deps: AppServerDeps) {
   const server = createAdaptorServer({ fetch: app.fetch });
   server.on("close", () => {
     clearInterval(voicePruneTimer);
+    if (attachmentsCleanupTimer) clearInterval(attachmentsCleanupTimer);
     clearInterval(stallTimer);
     clearInterval(brainExpiryTimer);
     clearInterval(sayBackSweepTimer);
