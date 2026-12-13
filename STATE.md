@@ -1,6 +1,6 @@
 # State
 
-Updated: 2026-12-13T17:55:43.013Z
+Updated: 2026-12-13T18:57:50.000Z
 
 ## Done
 - **Antigravity auto-run result repair (2026-12-13, `fix/antigravity-auto-runs-fix`)** Invalid JSON now gets one bounded repair in the same worktree, then the ordinary proof and checks.
@@ -10,7 +10,7 @@ Updated: 2026-12-13T17:55:43.013Z
 Older entries and full text: `docs/archive/state-log.md`
 
 ## In flight
-- None
+- Two UX Deep Research runs at Max (calm default surface; playful delight and motion). Brainstorm when both land: `docs/ideas/2026-12-13-calm-and-fun-research-prompts.md`.
 
 ## Next
 - Luka, iPhone over Tailscale: Changes after 10 s, 60 s and 10 min in the background, VoiceOver, touch comfort.
