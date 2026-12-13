@@ -11,8 +11,13 @@
  * `-p` mode (a `rate_limit_event` with a rejected 5-hour window, then an error result with
  * "You've hit your session limit · resets 3:45pm") and exits with code 1, without waiting.
  * The file is removed first, so the wall happens once.
+ *
+ * `{ "when": "wip", "resetInSec": n }` stops the turn at the first tool result after which
+ * the working folder's branch has a commit of its own (past `origin/main`) and uncommitted
+ * changes: an auto run caught between its red test and its fix (auto-run-failover.mjs).
+ * `{ "when": "tool" }` stops it at its first tool result of any kind.
  */
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import readline from "node:readline";
 
@@ -42,6 +47,14 @@ if (!wall) {
     const h = date.getHours();
     return `${h % 12 || 12}:${String(date.getMinutes()).padStart(2, "0")}${h < 12 ? "am" : "pm"}`;
   };
+  const git = (args) => execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  const midWork = () => {
+    try {
+      return Number(git(["rev-list", "--count", "origin/main..HEAD"])) >= 1 && git(["status", "--porcelain"]) !== "";
+    } catch {
+      return false;
+    }
+  };
   const lines = readline.createInterface({ input: child.stdout });
   lines.on("line", (line) => {
     if (hit) return;
@@ -55,10 +68,10 @@ if (!wall) {
     if (typeof data.session_id === "string") sessionId = data.session_id;
     const blocks = Array.isArray(data.message?.content) ? data.message.content : [];
     for (const block of blocks) {
-      if (block.type === "tool_use" && typeof block.input?.command === "string" && block.input.command.includes(wall.after)) {
+      if (block.type === "tool_use" && typeof wall.after === "string" && typeof block.input?.command === "string" && block.input.command.includes(wall.after)) {
         watched.add(block.id);
       }
-      if (block.type === "tool_result" && watched.has(block.tool_use_id)) hit = true;
+      if (block.type === "tool_result" && (watched.has(block.tool_use_id) || wall.when === "tool" || (wall.when === "wip" && midWork()))) hit = true;
     }
     if (!hit) return;
     fs.rmSync(wallFile, { force: true });

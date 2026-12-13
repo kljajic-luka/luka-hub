@@ -449,7 +449,7 @@ function TimelineRow({
   }, [confirm]);
 
   return (
-    <li className="py-3">
+    <li className="py-3" data-run={run.id}>
       <div className="flex items-start gap-2.5">
         <span className={`dot mt-[7px] ${STATUS_DOT[words.tone]}`} aria-hidden />
         <div className="min-w-0 flex-1">
