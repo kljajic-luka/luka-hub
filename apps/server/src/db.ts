@@ -1265,6 +1265,8 @@ export class HubDatabase {
     this.db.exec(BRAIN_DIGEST_SCHEMA);
     this.db.exec(BRAIN_HITS_SCHEMA);
     this.db.exec(TIDY_RUNS_SCHEMA);
+    this.ensureColumn("tidy_runs", "mode", "TEXT NOT NULL DEFAULT 'clean'");
+    this.ensureColumn("tidy_runs", "choices_json", "TEXT NOT NULL DEFAULT '[]'");
     this.db.exec(ATTACHMENT_CAPABILITIES_SCHEMA);
     this.db.exec(ATTACHMENT_STORAGE_SCHEMA);
     this.db.exec(FINDINGS_SCHEMA);

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import type { TidyCleanResult } from "./stream.js";
+import type { TidyCleanResult, TidyRunMode } from "./stream.js";
 
 /**
  * `tidy_runs` (ADR 0061 decision 8, "log now, learn later"): one row per Tidy up press, kept
@@ -32,7 +32,9 @@ export const TIDY_RUNS_SCHEMA = `
     error TEXT,
     outcome TEXT CHECK(outcome IS NULL OR outcome IN ('sent_as_is', 'edited', 'undone')),
     outcome_json TEXT,
-    outcome_at TEXT
+    outcome_at TEXT,
+    mode TEXT NOT NULL DEFAULT 'clean',
+    choices_json TEXT NOT NULL DEFAULT '[]'
   ) STRICT;
 
   CREATE INDEX IF NOT EXISTS idx_tidy_runs_created ON tidy_runs(created_at);
@@ -64,6 +66,8 @@ export interface TidyRunRow {
   model: string | null;
   kind: string | null;
   ambition: string | null;
+  mode: TidyRunMode;
+  choices: unknown[];
   trailerParsed: boolean;
   refs: unknown[];
   questions: unknown[];
@@ -94,13 +98,15 @@ export class TidyRunsStore {
   /** Writes the row for one finished run and returns its id. */
   record(result: TidyCleanResult, where: { workspaceId?: string | null; threadId?: string | null; at?: string } = {}): string {
     const id = randomUUID();
-    const done = result.status === "done";
+    // A restructure has no kind of its own: it regroups a text whose run already has one.
+    const done = result.status === "done" && result.mode === "clean";
     this.db
       .prepare(
         `INSERT INTO tidy_runs (
            id, created_at, workspace_id, thread_id, status, raw_text, cleaned_text, masked_count, agent, model,
-           kind, ambition, trailer_parsed, refs_json, questions_json, guard_json, attempts_json, first_word_ms, total_ms, error
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+           kind, ambition, trailer_parsed, refs_json, questions_json, guard_json, attempts_json, first_word_ms, total_ms, error,
+           mode, choices_json
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         id,
@@ -122,7 +128,9 @@ export class TidyRunsStore {
         JSON.stringify(result.attempts),
         result.firstWordMs ?? null,
         Math.round(result.totalMs),
-        result.error ?? null
+        result.error ?? null,
+        result.mode,
+        JSON.stringify(result.choices)
       );
     return id;
   }
@@ -153,6 +161,8 @@ export class TidyRunsStore {
       model: (r.model as string | null) ?? null,
       kind: (r.kind as string | null) ?? null,
       ambition: (r.ambition as string | null) ?? null,
+      mode: (r.mode as TidyRunMode | null) ?? "clean",
+      choices: parseJson(r.choices_json, []),
       trailerParsed: Number(r.trailer_parsed) === 1,
       refs: parseJson(r.refs_json, []),
       questions: parseJson(r.questions_json, []),

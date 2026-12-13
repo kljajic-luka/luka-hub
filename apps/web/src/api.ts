@@ -1398,7 +1398,8 @@ export async function warmVoice(): Promise<void> {
  * events as they come; never sends anything to an agent. Aborting the signal cancels the call.
  */
 export async function* streamTidy(
-  req: { text: string; workspaceId?: string; threadId?: string },
+  /** `mode: "restructure"` groups an already tidied text; `source` is the text before Tidy up. */
+  req: { text: string; workspaceId?: string; threadId?: string; mode?: "restructure"; source?: string },
   signal?: AbortSignal
 ): AsyncIterable<TidyStreamEvent> {
   const res = await fetch("/api/prompt/tidy/stream", {
