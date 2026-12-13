@@ -15,6 +15,7 @@ import type {
 import { listWorkspaceLessons } from "./distill.js";
 import { findingLabel } from "./autoRun/findings.js";
 import { buildLessonProvenance, redactCasesForGeneration, type BlindedEvalCase } from "./autoRun/lessonGovernance.js";
+import { NO_CHANGE_REASON } from "./autoRun/ledger.js";
 import { isReversedOutcome, type FindingOutcomeRecord } from "./autoRun/outcomes.js";
 import { extractRunChecks } from "./narrator.js";
 import { formatAgentsRuleLine, formatLessonLine, todayIsoDate, type LessonLine } from "./workspaceMap.js";
@@ -765,7 +766,8 @@ export function detectAutoRunRetroCandidate(opts: {
     };
   }
 
-  const failedOrHeld = outcomes.filter((o) => o.status === "held" || o.status === "failed" || Boolean(o.breachStage));
+  const isNoChangeOutcome = (o: FindingOutcomeRecord) => o.status === "held" && o.holdReason === NO_CHANGE_REASON && !o.breachStage && !o.prUrl;
+  const failedOrHeld = outcomes.filter((o) => !isNoChangeOutcome(o) && (o.status === "held" || o.status === "failed" || Boolean(o.breachStage)));
   if (failedOrHeld.length >= 2) {
     const reasons = [...new Set(failedOrHeld.map((o) => o.breachWhy || o.holdReason || o.status).filter(Boolean))].slice(0, 2);
     return {
@@ -786,10 +788,10 @@ export function detectAutoRunRetroCandidate(opts: {
   }
 
   const journeyHolds = (opts.allOutcomes ?? []).filter(
-    (o) => o.journey === opts.journey && (o.status === "held" || o.status === "failed" || Boolean(o.breachStage))
+    (o) => !isNoChangeOutcome(o) && o.journey === opts.journey && (o.status === "held" || o.status === "failed" || Boolean(o.breachStage))
   );
   const distinctHeldFindings = new Set(journeyHolds.map((o) => o.findingId));
-  if (distinctHeldFindings.size >= 2 && (target.status === "held" || target.status === "failed" || Boolean(target.breachStage))) {
+  if (distinctHeldFindings.size >= 2 && !isNoChangeOutcome(target) && (target.status === "held" || target.status === "failed" || Boolean(target.breachStage))) {
     return {
       key: `journey:${opts.journey}:repeat-hold:${distinctHeldFindings.size}`,
       findingId: opts.findingId,
@@ -823,13 +825,15 @@ export function queueAutoRunOutcomeRetro(opts: {
   const existing = opts.db.listReviewItems({ workspaceId: opts.workspaceId, status: "all" });
   const duplicate = existing.some((item) => {
     if (item.payload?.autoRunKey === opts.candidate.key) return true;
-    // Do not spam another pending hold card while an earlier repeat-hold item for this finding is still pending.
-    return (
-      item.status === "pending" &&
-      opts.candidate.kind === "repeat_hold" &&
-      item.payload?.findingId === opts.candidate.findingId &&
-      item.payload?.retroKind === "repeat_hold"
-    );
+    // Do not spam another pending hold card while an earlier repeat-hold or journey-hold item is still pending.
+    if (item.status !== "pending") return false;
+    if (opts.candidate.kind === "repeat_hold" && item.payload?.findingId === opts.candidate.findingId && item.payload?.retroKind === "repeat_hold") {
+      return true;
+    }
+    if (opts.candidate.kind === "journey_hold" && item.payload?.retroKind === "journey_hold" && item.payload?.scope === opts.candidate.journey) {
+      return true;
+    }
+    return false;
   });
   if (duplicate) return null;
 

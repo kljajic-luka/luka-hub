@@ -140,6 +140,26 @@ describe("the fixer pack", () => {
     expect(pack.info.files.join(" ")).toMatch(/autoRun/i);
     expect(pack.text.length).toBeLessThanOrEqual(TASK_CHAR_BUDGET);
   });
+
+  it("targets auto-run files (not attachments) for F4's complaint and notes protected matches as read-only", () => {
+    const pack = buildFixerPack({
+      root: repoRoot,
+      finding: finding({
+        label: "F4",
+        title: "i have another issue, no auto runs work on antigravity but work great on claude, can you diagnose and fix",
+        route: "/thread",
+        observations: [
+          "2026-12-13 18:45 (luka): Luka: i have another issue, no auto runs work on antigravity but work great on claude, can you diagnose and fix\nRoute: /thread\nWidth: 413px, dark"
+        ],
+        invariantHint: 'After the fix, Luka is no longer blocked: "i have another issue, no auto runs work on antigravity but work great on claude, can you diagnose and fix"'
+      }),
+      maxChars: TASK_CHAR_BUDGET
+    });
+    expect(pack.info.files.some((f) => /attachment/i.test(f))).toBe(false);
+    expect(pack.info.test ?? "").not.toMatch(/attachment/i);
+    expect(pack.info.files.some((f) => f.startsWith("apps/server/src/autoRun/"))).toBe(false);
+    expect(pack.text).toMatch(/Protected areas matching this finding.*apps\/server\/src\/autoRun\//);
+  });
 });
 
 describe("the prompt around the pack", () => {
