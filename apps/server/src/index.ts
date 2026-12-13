@@ -294,6 +294,7 @@ async function main() {
     trustTailscaleHeader: config.trustTailscaleHeader,
     allowedHosts: config.allowedHosts,
     alwaysEdit: config.alwaysEdit,
+    attachmentsEnabled: config.attachmentsEnabled,
     threadNaming: process.env.HUB_THREAD_NAMES !== "off",
     hubDir: config.hubDir,
     dbPath: config.dbPath,
