@@ -11,7 +11,7 @@ import type { Shell } from "../src/autoRun/runner.js";
 import { HubDatabase } from "../src/db.js";
 import { RunManager } from "../src/runs.js";
 import type { PushMessage } from "../src/watch/push.js";
-import { approveJson, fakeShell, goodProof, fakeTurn, manifestPaths, pr, seedFindings, until, untilKilled, writes } from "./helpers/autoRunFakes.js";
+import { approveJson, fakeShell, goodProof, goodResult, fakeTurn, manifestPaths, pr, seedFindings, until, untilKilled, writes } from "./helpers/autoRunFakes.js";
 
 const cleanups: (() => void)[] = [];
 afterEach(() => {
@@ -120,6 +120,25 @@ describe("auto-run service and routes", () => {
     await until(() => pushes.length === 1);
     expect(pushes[0].title).toMatch(/Auto-runs done: 1 merged/);
     expect(pushes[0].clickUrl).toBe("https://hub.example.ts.net/?autoRuns=1");
+  });
+
+  it("explains a completed no-change run in state, its thread, the queue and the batch summary", async () => {
+    const notice = "PR #161 fixed this: each thread keeps its own model.";
+    const m = fakeShell({ numstat: "" });
+    const { service, db, call, pushes } = setup(m.shell, fakeTurn(writes({ ...goodResult, slug: "no-change", title: "No change", notice }, null)).turn);
+    const start = await call("POST", "/api/auto-runs/start", { accounts: [1] });
+    expect(start.status).toBe(202);
+    await until(() => pushes.length === 1);
+
+    const response = await call("GET", "/api/auto-runs");
+    expect(response.status).toBe(200);
+    const run = service.state().runs[0];
+    expect(run).toMatchObject({ status: "held", noChange: true, notice, live: false });
+    expect(response.body).toMatchObject({ runs: [{ id: run.id, noChange: true, notice }] });
+    expect(db.listMessages(run.threadId!).at(-1)?.content).toContain(`**No change.** Nothing was pushed.\n\n${notice}`);
+    expect(db.findings.get(run.finding!.id)).toMatchObject({ status: "needs-luka", outcome: `No change: ${notice}` });
+    expect(pushes[0]).toMatchObject({ title: "Auto-runs done: 1 no change", body: expect.stringContaining(notice) });
+    expect(m.pushed()).toBe(false);
   });
 
   it("records each agent turn's own tokens on the run and in usage_events (ADR 0032, slice 3)", async () => {

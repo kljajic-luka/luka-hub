@@ -356,6 +356,7 @@ export interface AutoRunView {
   startedAt: string;
   finishedAt?: string;
   status: AutoRunStatus;
+  noChange?: true;
   phase?: AutoRunPhase;
   dryRun?: boolean;
   noMerge?: boolean;
