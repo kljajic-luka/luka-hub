@@ -298,6 +298,8 @@ for (const width of [1440, 390]) {
   }
 
   // Esc while the words stream: the exact text and caret come back.
+  // The last Undo puts its caret back a frame later: let that pass before this one is set.
+  await sleep(100);
   assert.equal(await setDraft(LONG), LONG);
   await q(`document.querySelector(${JSON.stringify(COMPOSER)}).setSelectionRange(40, 40)`);
   await realPress();
