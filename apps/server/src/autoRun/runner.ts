@@ -284,7 +284,7 @@ export interface QaSweep {
 
 const CHECK_SCRIPTS = ["typecheck", "lint", "test", "build"] as const;
 export const SWEEP_ROUTES = ["/", "/thread", "/?autoRuns=1"] as const;
-/** Repair turns per run (ADR 0028): conflicts, red checks or guardrail misses. */
+/** Repair turns per run (ADR 0028), including result-file repairs. */
 export const MAX_REPAIRS = 2;
 /** Publish attempts per run when main moves under the PR (rebase, force-push, CI again). */
 export const MAX_PUBLISH_ATTEMPTS = 3;
@@ -330,6 +330,28 @@ function readText(file: string): string | null {
   }
 }
 
+type RunResultFile = { kind: "missing" } | { kind: "invalid"; error: string } | { kind: "valid"; result: AutoRunResult };
+
+function readResultFile(file: string): RunResultFile {
+  let text: string;
+  try {
+    text = fs.readFileSync(file, "utf8");
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return { kind: "missing" };
+    throw err;
+  }
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return { kind: "invalid", error: "The result file contains invalid JSON." };
+  }
+  const parsed = parseRunResult(raw);
+  return parsed.result
+    ? { kind: "valid", result: parsed.result }
+    : { kind: "invalid", error: parsed.error ?? "The result file does not match the required shape." };
+}
+
 function countLines(file: string): number {
   try {
     const fd = fs.openSync(file, "r");
@@ -372,7 +394,7 @@ const CLAUDE_LANE_NOTE = [
 /**
  * What a turn's end says about a usage limit: the seat is out ("quota") or was only slowed
  * down ("transient"). Claude and Codex say it in the turn's own error. agy says it on stderr,
- * so its log is read too, but only while the turn left no result: a finished turn's log can
+ * so its log is read too, but only while the turn left no result file: a finished turn's log can
  * quote a 429 from a test it ran.
  */
 export function turnPushback(slot: number, agent: Pick<AgentTurnResult, "errors" | "limit">, logTail: string | null): "quota" | "transient" | null {
@@ -1169,16 +1191,11 @@ export class AutoRunner {
           }
         }
 
-        let raw: unknown;
-        try {
-          raw = JSON.parse(fs.readFileSync(p.resultFile, "utf8"));
-        } catch {
-          raw = undefined;
-        }
+        const file = readResultFile(p.resultFile);
         // A usage limit ended the turn: the seat pauses, and the run moves on once if it can (slice e).
-        const pushback = turnPushback(slot, agent, raw === undefined ? readLogTail(p.logFile) : null);
+        const pushback = turnPushback(slot, agent, file.kind === "missing" ? readLogTail(p.logFile) : null);
         if (pushback) {
-          const next = await this.atWall(id, p, control, { slot, pushback, turn, agent, hasResult: raw !== undefined });
+          const next = await this.atWall(id, p, control, { slot, pushback, turn, agent, hasResult: file.kind === "valid" });
           if (next !== "carry-on") {
             if ("record" in next) return (result = next.record);
             slot = next.slot;
@@ -1186,7 +1203,7 @@ export class AutoRunner {
             continue;
           }
         }
-        if (raw === undefined) {
+        if (file.kind === "missing") {
           const why = agent.timedOut
             ? "The agent timed out."
             : agent.errors.length
@@ -1194,9 +1211,18 @@ export class AutoRunner {
               : "The agent finished without a result file.";
           return (result = this.finish(id, { status: "failed", reasons: [why] }));
         }
-        const parsed = parseRunResult(raw);
-        if (!parsed.result) return (result = this.finish(id, { status: "held", reasons: [`Bad result file: ${parsed.error}`] }));
-        const res = parsed.result;
+        if (file.kind === "invalid") {
+          const hasPr = Boolean(this.ledger.get(id)?.prUrl);
+          // A budget wrap-up already used its one extra turn to write the file.
+          if (turn.wrapUp || agent.aborted || agent.timedOut || agent.errors.length) {
+            return (result = this.finish(id, { status: hasPr ? "ready" : "held", reasons: [file.error] }));
+          }
+          const next = this.repairOrHold(id, p, { kind: "result", reasons: [file.error] }, hasPr);
+          if ("record" in next) return (result = next.record);
+          turn = next.turn;
+          continue;
+        }
+        const res = file.result;
         if (res.slug === "no-change") {
           return (result = this.finish(id, { status: "held", title: res.title, notice: res.notice, reasons: [NO_CHANGE_REASON] }));
         }
@@ -1451,12 +1477,14 @@ export class AutoRunner {
       const tail = kind === "released" ? `${label} goes back to the queue, ranked lower.` : `${label} waits for Luka.`;
       return { reasons: [`${describeBreach(b)} ${sentence(why)}; ${tail}`, ...(autopsy ? [`Where it went: ${autopsy}`] : [])] };
     };
-    if (readText(p.resultFile) !== null) {
+    const file = readResultFile(p.resultFile);
+    if (file.kind === "valid") {
       this.patch(id, { breach: note("continued", "the agent had already written its result, so the normal gate decides") });
       return "continue";
     }
     if (b.stage === "wrap-up") {
-      return { record: this.finish(id, { status: "held", ...settled("held", "the wrap-up turn did not write the result file either") }) };
+      const why = file.kind === "missing" ? "the wrap-up turn did not write the result file either" : "the wrap-up turn left an invalid result file";
+      return { record: this.finish(id, { status: "held", ...settled("held", why) }) };
     }
     this.setPhase(id, "checking");
     const signal = control.step();
@@ -1848,6 +1876,9 @@ export class AutoRunner {
    */
   private repairOrHold(id: string, p: RunPaths, request: RepairRequest, hasPr: boolean): { record: AutoRunRecord } | { turn: TurnSpec } {
     const rec = this.ledger.get(id) as AutoRunRecord;
+    if (request.kind === "result" && rec.repairs?.some((repair) => repair.kind === "result")) {
+      return { record: this.finish(id, { status: hasPr ? "ready" : "held", reasons: [...request.reasons, "The result file was still invalid after one repair."] }) };
+    }
     const used = rec.repairs?.length ?? 0;
     const spent = attemptSpent(rec.usage);
     if (used >= MAX_REPAIRS || !rec.conversationId || !canRepair(spent)) {

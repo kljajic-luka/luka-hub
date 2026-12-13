@@ -166,6 +166,8 @@ export function readClaim(file: string): AutoRunClaim | null {
   }
 }
 
+const RESULT_JSON_INSTRUCTIONS = "Use a JSON serializer such as Node's JSON.stringify to write the file, so quotes and newlines in Markdown are escaped. Read it back with JSON.parse before finishing.";
+
 /**
  * Luka's follow-up for a stopped or still-working run (ADR 0027 decision 3). It resumes the
  * same agy conversation, so it only has to restate the rules that matter at the end.
@@ -181,7 +183,8 @@ export function buildSteerPrompt(message: string, vars: { resultFile: string; cl
       "` (topic on the first line, acceptance test on the second).",
     "When you are done, run the four checks, commit, and rewrite the result file `" +
       vars.resultFile +
-      "` with the same JSON shape as before."
+      "` with the same JSON shape as before.",
+    RESULT_JSON_INSTRUCTIONS
   ].join("\n");
 }
 
@@ -210,7 +213,9 @@ export function buildWrapUpPrompt(vars: { resultFile: string; stoppedFor: string
     "",
     "It then checked your committed work itself: the red test fails on main and passes with your change, and the four checks and the size limits hold. The only thing left is the result file.",
     "",
-    `Write \`${vars.resultFile}\` now, with the JSON from your instructions (type, slug, title, body, notice), describing exactly what is committed. Do not change code, do not run long commands, do not take screenshots. Then stop.`
+    `Write \`${vars.resultFile}\` now, with the JSON from your instructions (type, slug, title, body, notice), describing exactly what is committed. Do not change code, do not run long commands, do not take screenshots.`,
+    RESULT_JSON_INSTRUCTIONS,
+    "Then stop."
   ].join("\n");
 }
 
@@ -225,6 +230,7 @@ export interface RepairRequest {
 
 /** One plain line for the card while the repair runs. */
 export function repairSummary(r: RepairRequest): string {
+  if (r.kind === "result") return "Repairing the result file";
   if (r.kind === "conflict") {
     const files = (r.details ?? "").split("\n").map((f) => f.trim()).filter(Boolean);
     const names = files.slice(0, 2).map((f) => f.split("/").pop());
@@ -243,6 +249,14 @@ export function repairSummary(r: RepairRequest): string {
 export function buildRepairPrompt(r: RepairRequest, vars: { resultFile: string; boardFile: string; attempt: number; maxAttempts: number }): string {
   const head = `The runner checked your work before publishing and needs one more pass from you (repair ${vars.attempt} of ${vars.maxAttempts}).`;
   const why = r.reasons.map((x) => `- ${x}`).join("\n");
+  if (r.kind === "result") {
+    return [
+      head,
+      why,
+      `Rewrite only \`${vars.resultFile}\` with the expected fields (type, slug, title, body, notice). Keep the original outcome and verification details accurate. Leave the worktree, commits and proof files alone. The runner will run the checks.`,
+      RESULT_JSON_INSTRUCTIONS
+    ].join("\n\n");
+  }
   let task: string;
   if (r.kind === "conflict") {
     task = [
@@ -293,7 +307,8 @@ export function buildRepairPrompt(r: RepairRequest, vars: { resultFile: string; 
       vars.resultFile +
       "` if the change is now different (otherwise leave it). Board: `" +
       vars.boardFile +
-      "`."
+      "`.",
+    RESULT_JSON_INSTRUCTIONS
   ].join("\n");
 }
 

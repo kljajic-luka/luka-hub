@@ -1,11 +1,11 @@
 # State
 
-Updated: 2026-12-13T19:00:00.000Z
+Updated: 2026-12-13T17:55:43.013Z
 
 ## Done
+- **Antigravity auto-run result repair (2026-12-13, `fix/antigravity-auto-runs-fix`)** Invalid JSON now gets one bounded repair in the same worktree, then the ordinary proof and checks.
 - **Handoff patch skips protected files (2026-12-13, `fix/handoff-protected-contents`)** ADR 0058. Never read for another engine; a change holding one gets no auto-run review.
 - **Git status and old diff skip protected files (2026-12-13, `fix/git-protected-contents`)** ADR 0058. Same names as `freeze.py`; unread rows say Protected, totals partial.
-- **Changes: a blocked file marks only itself (2026-12-13, `fix/changes-blocked-file`)** ADR 0058, amended. Protected and too large files keep a labelled row, unread; totals say partial. Ledgers of four tracks match the code.
 
 Older entries and full text: `docs/archive/state-log.md`
 

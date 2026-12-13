@@ -53,7 +53,7 @@ export interface AutoRunClaim {
  */
 export interface AutoRunRepair {
   at: string;
-  kind: "conflict" | "checks" | "guardrails" | "proof" | "review";
+  kind: "conflict" | "checks" | "guardrails" | "proof" | "review" | "result";
   /** One plain line for the card ("Resolving conflicts with main in App.tsx"). */
   summary: string;
   /** Set when the repair turn ended. */
