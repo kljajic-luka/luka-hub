@@ -473,6 +473,8 @@
 :root[data-surface="sheet"] .native-sheet-content {
   position: absolute;
   inset: 0;
+  /* Sheets lie over each other in one document: a sticky header in the lower one stays in it. */
+  isolation: isolate;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -957,7 +959,7 @@
   box-shadow: var(--shadow-elevated);
 }
 [data-line] {
-  scroll-margin-block: 7rem 5rem;
+  scroll-margin-block: 8rem var(--review-clear, 5rem);
 }
 [data-line][data-picked] {
   box-shadow: inset 3px 0 0 var(--color-accent-fg);
@@ -971,20 +973,18 @@
   box-shadow: inset 3px 0 0 var(--color-danger);
 }
 /* Touch: every control in the review is really 44 pt, not only its invisible hit area, because
-   its rows sit close together and two enlarged areas would overlap. */
+   its rows sit close together and two enlarged areas would overlap. iOS draws a half-height
+   sheet at 96% of its size, so 44 pt on the glass takes 46 px here. */
 @media (pointer: coarse) {
-  :is([data-craft="changes-review"], [data-craft="review-screen"]) :is(.btn, .btn-icon, .segmented > button, .hunk-action, .review-comment-text, summary) {
-    min-width: 44px;
-    min-height: 44px;
+  :is([data-craft="changes-review"], [data-craft="review-screen"]) :is(button, summary, label:has(> input[type="checkbox"])) {
+    min-width: 46px;
+    min-height: 46px;
   }
   :is([data-craft="changes-review"], [data-craft="review-screen"]) :is(.segmented > button) {
     justify-content: center;
   }
   [data-craft="changes-review"] summary {
     align-content: center;
-  }
-  :is([data-craft="changes-review"], [data-craft="review-screen"]) label:has(> input[type="checkbox"]) {
-    min-width: 44px;
   }
   :is([data-craft="changes-review"], [data-craft="review-screen"]) input[type="checkbox"] {
     width: 20px;

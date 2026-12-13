@@ -129,7 +129,7 @@ async function main() {
     });
     const log = `${run.stdout}\n${run.stderr}`;
     fs.writeFileSync(path.join(out, "xcodebuild-test.log"), log);
-    const lines = log.split("\n").filter((l) => /Test Case .*(passed|failed)|error:|F[45]-PROOF|XCTAssert|timed out|Executed \d+ tests/.test(l));
+    const lines = log.split("\n").filter((l) => /Test Case .*(passed|failed)|error:|(F[45]|S4)-PROOF|XCTAssert|timed out|Executed \d+ tests/.test(l));
     console.log(lines.join("\n"));
     console.log(run.status === 0 ? "iphone-sim: PASS" : `iphone-sim: FAIL (see ${path.join(out, "xcodebuild-test.log")})`);
     return run.status ?? 1;

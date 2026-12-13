@@ -30,6 +30,18 @@ describe("native sheets (ADR 0048 F5)", () => {
     expect(stack.size()).toBe(0);
   });
 
+  it("comes back at the height the reader had dragged it to", () => {
+    const posted: Record<string, unknown>[] = [];
+    const stack = createSheetStack((m) => posted.push(m));
+    stack.open({ id: "inspector", detent: "medium", onClose: () => undefined });
+    stack.resized("inspector", "large");
+    stack.resized("gone", "medium");
+    expect(posted).toHaveLength(1); // the app moved it itself
+    stack.open({ id: "review-file", detent: "large", onClose: () => undefined });
+    stack.close("review-file");
+    expect(posted.at(-1)).toEqual({ cmd: "sheet", open: true, id: "inspector", detent: "large", retarget: true });
+  });
+
   it("does not move the sheet when one underneath closes", () => {
     const posted: Record<string, unknown>[] = [];
     const stack = createSheetStack((m) => posted.push(m));

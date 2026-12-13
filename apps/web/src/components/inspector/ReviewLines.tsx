@@ -139,7 +139,7 @@ function Blocks({ blocks, split, touch, render }: { blocks: Block[]; split: bool
     // Number columns, sign and padding: 100 px in one column, 52 px in each of two.
     const columns = Math.floor((split ? width / 2 - 52 : width - 100) / char);
     setMetrics((m) => (m && m.width === width && m.columns === columns && m.lineHeight === lineHeight ? m
-      : { width, columns, lineHeight, headerHeight: touch ? 48 : 24 }));
+      : { width, columns, lineHeight, headerHeight: touch ? 50 : 24 }));
   }, [split, touch]);
 
   const look = useCallback(() => {
@@ -325,6 +325,9 @@ function Split({ row, ...p }: LineProps & { row: SplitRow }) {
   );
 }
 
+/** On touch the line goes to the top with its box, so the keyboard does not cover the box's buttons. */
+const lineToTop = (box: HTMLElement | null) => box?.closest("[data-line]")?.scrollIntoView({ block: "start" });
+
 function LineTools({ id, line, file, touch, canComment, saved, editing, draft, act, tab }: LineProps & { id: LineId; line: DiffLine }) {
   if (!canComment) return null;
   const comment = saved.get(id);
@@ -340,7 +343,7 @@ function LineTools({ id, line, file, touch, canComment, saved, editing, draft, a
         <div className="basis-full px-3 pb-2 pt-1 font-sans text-ui" data-craft="review-comment">
           {isEditing ? (
             <div className="rounded-md bg-surface-canvas p-2 hairline">
-              <textarea autoFocus aria-label={`Comment on ${file.path} line ${no}`} defaultValue={draft} onChange={(e) => act.draft(e.target.value)}
+              <textarea ref={touch ? lineToTop : undefined} autoFocus aria-label={`Comment on ${file.path} line ${no}`} defaultValue={draft} onChange={(e) => act.draft(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key !== "Escape") return;
                   e.preventDefault();
@@ -381,7 +384,7 @@ function LineBar({ file, hunks, picked, line, act }: { file: ReviewFile; hunks: 
   if (!line) return null;
   return (
     <div ref={ref} role="toolbar" aria-label="Line" data-craft="line-bar"
-      className="sticky z-[5] flex items-center border-t border-hairline bg-surface-raised pl-3 pr-1 font-sans text-ui" style={{ bottom: "var(--review-bar, 0px)" }}>
+      className="sticky z-[5] flex items-center border-t border-hairline bg-surface-raised pl-3 pr-1 font-sans text-ui" style={{ bottom: "var(--review-bar, 0px)", paddingBottom: "var(--review-under, 0px)" }}>
       <span role="status" className="min-w-0 flex-1 truncate text-meta tabular-nums text-fg-2">
         {line.kind === "del" ? "Old line" : "Line"} {picked.slice(picked.indexOf(":") + 1)}<span className="sr-only">: {line.text.slice(0, 200)}</span>
       </span>

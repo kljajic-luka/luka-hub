@@ -26,7 +26,7 @@ const audit = (root, touch) => `(() => {
       const b = el.getBoundingClientRect();
       if (!b.width || !b.height) continue;
       const name = (el.getAttribute("aria-label") || el.textContent || el.tagName).trim().slice(0, 40);
-      if (${touch} && (b.width < 43.5 || b.height < 43.5)) out.push(name + " is " + Math.round(b.width) + "×" + Math.round(b.height));
+      if (${touch} && (b.width < 45.5 || b.height < 45.5)) out.push(name + " is " + Math.round(b.width) + "×" + Math.round(b.height));
       if (b.left < -0.5 || b.right > view + 0.5) out.push(name + " leaves the screen");
       if (el.scrollWidth > el.clientWidth + 1 && !el.querySelector(".truncate") && !/auto|scroll/.test(getComputedStyle(el).overflowX)) out.push(name + " is cut off");
       if (!(el.getAttribute("aria-label") || el.textContent.trim() || el.querySelector("input"))) out.push("a control has no name");

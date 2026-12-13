@@ -463,7 +463,12 @@ export function ChangesReview({
   const bar = comments.length > 0 || undo !== null;
   useLayoutEffect(() => {
     const pad = parseFloat(getComputedStyle(scrollerOf(rootRef.current) ?? document.body).paddingBottom) || 0;
-    rootRef.current?.style.setProperty("--review-bar", `${barRef.current ? barRef.current.offsetHeight - pad : 0}px`);
+    const own = barRef.current?.offsetHeight ?? 0;
+    const style = rootRef.current?.style;
+    // Alone, the line's tools reach down over the pane's padding, so no text shows under them.
+    style?.setProperty("--review-bar", `${own ? own - pad : -pad}px`);
+    style?.setProperty("--review-under", `${own ? 0 : pad}px`);
+    style?.setProperty("--review-clear", `${(own || pad) + 64}px`);
   }, [bar, undo, width]);
 
   const drift = comments.filter(c => ![...shown, ...sides].some(f => f.fingerprint === c.fingerprint));
