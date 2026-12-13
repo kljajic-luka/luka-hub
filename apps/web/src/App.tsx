@@ -26,7 +26,7 @@ import {
   VolumeX,
   X
 } from "lucide-react";
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type FormEvent, type SetStateAction } from "react";
 import {
   ApiError,
   captureContext,
@@ -38,6 +38,7 @@ import {
   deleteThread,
   distillThread,
   ensureWorktree,
+  fetchAttachmentDraft,
   fetchBrainSyncStatus,
   fetchContext,
   fetchDecisions,
@@ -136,6 +137,26 @@ import { VoiceButton } from "./components/VoiceButton.tsx";
 import { useMobileViewport } from "./hooks/useMobileViewport.ts";
 import { TidyRow } from "./components/composer/TidyRow.tsx";
 import { TidyStreamField } from "./components/composer/TidyStreamField.tsx";
+import { AttachmentTileStrip } from "./components/composer/AttachmentTileStrip.tsx";
+import { getOrCreatePreThreadKey } from "./utils/attachmentDraftSync.ts";
+import {
+  cancelTileUpload,
+  clearStrip,
+  closeTileViewer,
+  createAttachmentStripFixtures,
+  createEmptyStripState,
+  dismissUndo,
+  moveTileByDelta,
+  openTileViewer,
+  removeTile,
+  reorderTile,
+  retryTile,
+  revokePreviewUrls,
+  syncStripWithServerDraft,
+  undoRemoveTile,
+  type AttachmentStripState,
+  type StripTransitionResult
+} from "./utils/attachmentTileStrip.ts";
 import { WorkspaceSidebar } from "./components/WorkspaceSidebar.tsx";
 import { FrictionButton } from "./components/FrictionButton.tsx";
 import { AutoRunPill, AutoRunThreadBar } from "./components/AutoRunControls.tsx";
@@ -329,6 +350,26 @@ const VOICE_TIDY_MIN_WORDS = 25;
 /** The message field's type and padding; Tidy up's stream lies over it with the same ones. */
 const COMPOSER_TEXT = "px-4 pb-1 pt-3.5 text-input leading-[1.5] sm:text-title";
 const THEME_KEY = "luka_hub_theme";
+
+function updateStripMapForKey(
+  key: string,
+  apply: (cur: AttachmentStripState) => StripTransitionResult,
+  stripsRef: { current: Record<string, AttachmentStripState> },
+  setStrips: Dispatch<SetStateAction<Record<string, AttachmentStripState>>>
+): void {
+  const current = stripsRef.current[key] ?? createEmptyStripState();
+  const { state: next, revokedUrls } = apply(current);
+  if (revokedUrls.length > 0) revokePreviewUrls(revokedUrls);
+  if (next === current) return;
+  const nextMap = { ...stripsRef.current };
+  if (next.tiles.length === 0 && !next.undo && !next.viewerItemId) {
+    delete nextMap[key];
+  } else {
+    nextMap[key] = next;
+  }
+  stripsRef.current = nextMap;
+  setStrips(nextMap);
+}
 
 type QueuedPrompt = {
   id: string;
@@ -669,6 +710,7 @@ export function App() {
   const lastPollSigRef = useRef<string>("");
   const selectThreadRef = useRef<(thread: ThreadRecord) => Promise<void>>(async () => undefined);
   const [alwaysEdit, setAlwaysEdit] = useState(false);
+  const [attachmentsEnabled, setAttachmentsEnabled] = useState(false);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const sendingKeysRef = useRef(new Set<string>());
   // iPhone app: a selection tick when a menu item or option is picked (ADR 0023).
@@ -692,6 +734,137 @@ export function App() {
   }, []);
 
   const draftKey = activeThreadId ?? "__hub__";
+  const attachmentStripKey = activeThreadId ?? (activeWorkspaceId ? `${activeWorkspaceId}:__hub__` : "__hub__");
+  const [attachmentStripsByKey, setAttachmentStripsByKey] = useState<Record<string, AttachmentStripState>>({});
+  const attachmentStripsRef = useRef<Record<string, AttachmentStripState>>({});
+  attachmentStripsRef.current = attachmentStripsByKey;
+  const activeStripKeyRef = useRef(attachmentStripKey);
+  activeStripKeyRef.current = attachmentStripKey;
+  const seededAttachmentFixtureKeysRef = useRef(new Set<string>());
+  const hydratedAttachmentDraftKeysRef = useRef(new Set<string>());
+
+  useEffect(() => {
+    return () => {
+      for (const strip of Object.values(attachmentStripsRef.current)) {
+        revokePreviewUrls(clearStrip(strip).revokedUrls);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!attachmentsEnabled) return;
+    const useFixtures =
+      typeof window !== "undefined" &&
+      new URLSearchParams(window.location.search).get("attachmentFixtures") === "1";
+    if (useFixtures) {
+      if (!seededAttachmentFixtureKeysRef.current.has(attachmentStripKey)) {
+        seededAttachmentFixtureKeysRef.current.add(attachmentStripKey);
+        if (!attachmentStripsRef.current[attachmentStripKey]) {
+          updateStripMapForKey(
+            attachmentStripKey,
+            () => ({ state: createAttachmentStripFixtures(), revokedUrls: [] }),
+            attachmentStripsRef,
+            setAttachmentStripsByKey
+          );
+        }
+      }
+      return;
+    }
+    if (!activeWorkspaceId || hydratedAttachmentDraftKeysRef.current.has(attachmentStripKey)) return;
+    let cancelled = false;
+    const target = activeThreadId
+      ? { workspaceId: activeWorkspaceId, threadId: activeThreadId }
+      : { workspaceId: activeWorkspaceId, preThreadKey: getOrCreatePreThreadKey(activeWorkspaceId) };
+    void fetchAttachmentDraft(target)
+      .then((res) => {
+        if (cancelled) return;
+        hydratedAttachmentDraftKeysRef.current.add(attachmentStripKey);
+        if (res.draft.items.length === 0) return;
+        const current = attachmentStripsRef.current[attachmentStripKey];
+        if (current && current.tiles.length > 0) return;
+        updateStripMapForKey(
+          attachmentStripKey,
+          (cur) => syncStripWithServerDraft(cur, res.draft.items),
+          attachmentStripsRef,
+          setAttachmentStripsByKey
+        );
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [attachmentsEnabled, activeWorkspaceId, activeThreadId, attachmentStripKey]);
+
+  const attachmentStripHandlers = useMemo(
+    () => ({
+      onRemove: (clientItemId: string) =>
+        updateStripMapForKey(
+          activeStripKeyRef.current,
+          (cur) => removeTile(cur, clientItemId),
+          attachmentStripsRef,
+          setAttachmentStripsByKey
+        ),
+      onUndo: () =>
+        updateStripMapForKey(
+          activeStripKeyRef.current,
+          (cur) => undoRemoveTile(cur),
+          attachmentStripsRef,
+          setAttachmentStripsByKey
+        ),
+      onDismissUndo: () =>
+        updateStripMapForKey(
+          activeStripKeyRef.current,
+          (cur) => dismissUndo(cur),
+          attachmentStripsRef,
+          setAttachmentStripsByKey
+        ),
+      onReorder: (fromIndex: number, toIndex: number) =>
+        updateStripMapForKey(
+          activeStripKeyRef.current,
+          (cur) => reorderTile(cur, fromIndex, toIndex),
+          attachmentStripsRef,
+          setAttachmentStripsByKey
+        ),
+      onMoveDelta: (clientItemId: string, delta: -1 | 1) =>
+        updateStripMapForKey(
+          activeStripKeyRef.current,
+          (cur) => moveTileByDelta(cur, clientItemId, delta),
+          attachmentStripsRef,
+          setAttachmentStripsByKey
+        ),
+      onCancel: (clientItemId: string) =>
+        updateStripMapForKey(
+          activeStripKeyRef.current,
+          (cur) => cancelTileUpload(cur, clientItemId),
+          attachmentStripsRef,
+          setAttachmentStripsByKey
+        ),
+      onRetry: (clientItemId: string) =>
+        updateStripMapForKey(
+          activeStripKeyRef.current,
+          (cur) => retryTile(cur, clientItemId),
+          attachmentStripsRef,
+          setAttachmentStripsByKey
+        ),
+      onOpenViewer: (clientItemId: string) =>
+        updateStripMapForKey(
+          activeStripKeyRef.current,
+          (cur) => ({ state: openTileViewer(cur, clientItemId), revokedUrls: [] }),
+          attachmentStripsRef,
+          setAttachmentStripsByKey
+        ),
+      onCloseViewer: () =>
+        updateStripMapForKey(
+          activeStripKeyRef.current,
+          (cur) => ({ state: closeTileViewer(cur), revokedUrls: [] }),
+          attachmentStripsRef,
+          setAttachmentStripsByKey
+        )
+    }),
+    []
+  );
+  const stripHere = attachmentsEnabled ? (attachmentStripsByKey[attachmentStripKey] ?? null) : null;
+
   const prompt = draftsByThread[draftKey] ?? "";
   const sending = sendingByThread.has(draftKey);
   const messages = useMemo(
@@ -1169,6 +1342,7 @@ export function App() {
         const { identity: me, policy } = await fetchMeWithPolicy();
         setIdentity(me);
         setAlwaysEdit(policy.alwaysEdit);
+        setAttachmentsEnabled(policy.attachments);
         setAuthBlocked(false);
 
         if (opts?.initialBoot) {
@@ -5746,6 +5920,9 @@ export function App() {
                 {!blockedClaude && renderLivingBuddy()}
 
                 {nativeComposer && tidyHere && <TidyRow {...tidyRowProps} state={tidyHere} placement="dock" />}
+                {nativeComposer && stripHere && (stripHere.tiles.length > 0 || stripHere.undo) && (
+                  <AttachmentTileStrip state={stripHere} placement="dock" {...attachmentStripHandlers} />
+                )}
 
                 {nativeComposer ? (
                   <NativeComposerDock
@@ -5793,6 +5970,9 @@ export function App() {
                   className="composer-card"
                   data-mode={isEditMode ? "edit" : "ask"}
                 >
+                  {stripHere && (stripHere.tiles.length > 0 || stripHere.undo) && (
+                    <AttachmentTileStrip state={stripHere} placement="card" {...attachmentStripHandlers} />
+                  )}
                   <div className="relative">
                   <textarea
                     ref={composerRef}
