@@ -577,6 +577,16 @@ export function formatTileBytes(bytes: number): string {
   return `${mb < 10 ? mb.toFixed(1) : Math.round(mb)} MB`;
 }
 
+/** The kind of file in words he uses. A MIME type only where there is no better name. */
+export function fileTypeLabel(mimeType: string, filename: string): string {
+  const name = filename.toLowerCase();
+  if (mimeType === "application/pdf" || name.endsWith(".pdf")) return "PDF";
+  if (/\.docx?$/.test(name) || mimeType.includes("wordprocessingml")) return "Word document";
+  if (/\.xlsx?$/.test(name) || mimeType.includes("spreadsheetml")) return "Spreadsheet";
+  if (/\.pptx?$/.test(name) || mimeType.includes("presentationml")) return "Slides";
+  return mimeType;
+}
+
 export function tileStatusLabel(tile: AttachmentTileView): string {
   const { item } = tile;
   if (tile.isPlaceholder) return "Adding…";
