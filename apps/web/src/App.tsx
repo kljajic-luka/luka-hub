@@ -3808,7 +3808,7 @@ export function App() {
     const target = attachmentDraftTargetRef.current[key];
     if (!target) return;
     void fetchAttachmentDraft(target).then((res) => {
-      attachmentDraftRevisionRef.current[key] = res.draft.revision;
+      markDraftSynced(key, res.draft);
       // A file added (or a word typed) while the message was on its way belongs to the next draft.
       if (attachmentStripsRef.current[key]?.tiles.length || res.draft.items.length) scheduleAttachmentDraftSync(key);
     }).catch(() => undefined);
@@ -3901,7 +3901,11 @@ export function App() {
       attachmentPromptKeyRef.current[threadId] = threadId;
       attachmentDraftRevisionRef.current[threadId] = back.draft.revision;
       updateStripMapForKey(threadId, (cur) => putTilesFirst(cur, items), attachmentStripsRef, setAttachmentStripsByKey);
-      if (item.text) setPromptForKey(threadId, (current) => (current.trim() ? `${item.text}\n${current}` : item.text));
+      if (item.text) {
+        setPromptForKey(threadId, (current) =>
+          // Gone already (a lost answer, or the other device): its words may be here too.
+          !current.trim() || (!back.item && current.includes(item.text)) ? current || item.text : `${item.text}\n${current}`);
+      }
       scheduleAttachmentDraftSync(threadId);
       focusNativeComposer();
       window.requestAnimationFrame(() => composerRef.current?.focus({ preventScroll: true }));
@@ -5472,6 +5476,8 @@ export function App() {
           joinServerDraftRef.current(key, promptKey, res.draft);
         } else if (res.status === "already_sent" && res.draft) {
           attachmentDraftRevisionRef.current[key] = res.draft.revision;
+          // What is here now is a new draft: save it as one.
+          if (attachmentStripsRef.current[key]?.tiles.length) scheduleAttachmentDraftSyncRef.current(key);
         }
       });
     }, delayMs);
