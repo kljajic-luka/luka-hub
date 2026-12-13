@@ -139,7 +139,11 @@ def identity(anybranch=False):
     def stamp(p):
         s = os.lstat(p)
         require(not stat.S_ISLNK(s.st_mode))
-        return [str(s.st_dev), str(s.st_ino), getattr(s, "st_birthtime", 0)]
+        # Linux can reuse every inode immediately after worktree remove/add.
+        # Only the linked .git pointer stays unchanged across normal edits and commits.
+        # Pass nanoseconds as text so Node can compare them without rounding.
+        fallback = str(s.st_ctime_ns) if stat.S_ISREG(s.st_mode) else 0
+        return [str(s.st_dev), str(s.st_ino), getattr(s, "st_birthtime", fallback)]
     workspace, expected = sys.argv[2:4]
     if expected:
         # A history capture follows the checkout through branch renames. Only an

@@ -25,7 +25,7 @@ interface Identity {
   branch: string;
   common: string;
   directory: string;
-  nodes: [string, string, number][];
+  nodes: [string, string, number | string][];
   head: string;
 }
 export type HistorySide = "thread" | "turn" | "branch";
@@ -148,8 +148,10 @@ async function verifyCheckout(s: Selection, frozen: Identity) {
       git(s.root, ["rev-parse", "--path-format=absolute", "--git-common-dir"]),
       ...paths.map(async (p, i) => {
         const stat = await fs.lstat(p, { bigint: true });
-        const [dev, ino] = frozen.nodes[i];
+        const [dev, ino, stamp] = frozen.nodes[i];
         if (stat.isSymbolicLink() || String(stat.dev) !== dev || String(stat.ino) !== ino) throw changed();
+        // freeze.py uses the linked .git file's change time where birth time is unavailable.
+        if (typeof stamp === "string" && String(stat.ctimeNs) !== stamp) throw changed();
       })
     ]);
     const [top, directory, shared, branch] = identity.split("\n");
