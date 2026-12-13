@@ -29,6 +29,8 @@ export interface RunEventRecord {
 }
 
 export interface RunMeta {
+  /** The id the caller already used for this turn (checkpoints, refs). Missing: a new one. */
+  id?: string;
   threadId?: string | null;
   workspaceId: string;
   agent: string;
@@ -174,7 +176,7 @@ export type RunExecutor = (
 const MAX_EVENTS_PER_RUN = 5000;
 
 class AgentRun {
-  readonly id = randomUUID();
+  readonly id: string;
   readonly startedAt = new Date().toISOString();
   readonly controller = new AbortController();
   readonly events: RunEventRecord[] = [];
@@ -190,7 +192,9 @@ class AgentRun {
     activity: []
   };
 
-  constructor(readonly meta: RunMeta) {}
+  constructor(readonly meta: RunMeta) {
+    this.id = meta.id ?? randomUUID();
+  }
 
   emit(event: string, data: unknown): void {
     this.seq += 1;
@@ -358,8 +362,8 @@ class AgentRun {
     const latestNarration = this.state.narrations?.[this.state.narrations.length - 1];
     const lastAct = this.state.activity[this.state.activity.length - 1];
     return {
-      id: this.id,
       ...this.meta,
+      id: this.id,
       status: this.status,
       startedAt: this.startedAt,
       finishedAt: this.finishedAt,
