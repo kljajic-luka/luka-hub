@@ -33,7 +33,7 @@ A timing run on 2026-12-12 showed that the subscription path is fast enough once
 
 ## Amended in slice 5 (2026-12-13)
 
-- **Decision 6, effort.** The first run of the gate blocked Restructure as shipped: median first words were 2.32 s against the 1.5 s bar, because medium effort thinks first on long notes (up to 12 s). Over 21 runs each, low effort gave 1.02 s and no failed check, medium 1.09 s and one lost condition, and the judge called all 21 pairs a tie. Luka picked low effort on a question card.
+- **Decision 6, effort.** The first run of the gate blocked Restructure as shipped: median first words were 2.32 s against the 1.5 s bar, because medium effort thinks first on long notes (up to 12 s). Over 21 runs each, low effort gave 1.02 s and no failed check, medium 1.09 s and one lost condition, and the judge called all 21 pairs a tie. Luka picked low effort on a question card. The prompt now also says not to think first, which keeps the longest notes near 1 s.
 - **Decision 9, how the gate is enforced.** `npm run eval:tidy -- --accept` writes `ops/tidy-eval/accepted.json` only when the run passes. A test compares that version with the prompts, models and efforts in the code, so CI stops a change that skipped the gate.
 - **Clash chips** (TU10). Code shortlists up to 8 decision lines from accepted records, the same clean call names a line the request would break, and code checks the pick. Only Luka sees the chip: it is never part of the frame. He can dismiss it or send the record along as a reference.
 
@@ -42,7 +42,7 @@ A timing run on 2026-12-12 showed that the subscription path is fast enough once
 - Each tidy is one model call instead of two or three. Changing the kind, the ambition or the target agent re-renders the frame in code with no call.
 - There is no repair call. A guard miss is shown to Luka with a restore action instead of being fixed by a second rewrite.
 - Every tidy draws on the same 5-hour Claude window as agent turns. Calls are recorded as `prompt_tidy` so the usage view shows the share.
-- Until slice 5 nothing measured whether Sonnet keeps every hedge and negation. Since then a prompt, model or effort change costs about 130 real calls and a few minutes before it can merge.
+- Until slice 5 nothing measured whether Sonnet keeps every hedge and negation. Since then a prompt, model or effort change costs about 160 real calls and a few minutes before it can merge.
 - ADR 0047 decisions 1 to 5, 8 and 10 stay. Stance, ambition and per-target shape are now applied by code, not written by a model.
 
 ## Open questions

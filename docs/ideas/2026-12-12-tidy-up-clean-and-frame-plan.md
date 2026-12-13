@@ -369,32 +369,37 @@ Built on `feat/tidy-eval`. One command now decides whether a prompt, model or ef
 | --- | --- | --- |
 | The shipped prompts (slice 4) against slice 3 | Blocked. No literal or negation was really lost, but Restructure's median first words were 2.32 s at medium effort, over the 1.5 s bar | `npm run eval:tidy`, first run, 135 calls |
 | Restructure, low against medium effort | Low: median 1.02 s, 0 of 21 failed a check. Medium: 1.09 s, 2 of 21 failed, one lost an "if it's free", and up to 12 s on the longest notes. The judge called 21 of 21 pairs a tie | 7 notes, 3 runs each |
-| The new prompts against the shipped ones | **Passed.** 0 lost literals, 0 lost negations, 56 ties, first words 0.72 s (clean) and 1.02 s (Restructure) | `npm run eval:tidy -- --accept`, 134 calls |
-| A deliberately bad prompt ("crisp and confident, no hedging") | **Blocked.** 6 lost negations, 2 texts too short, 8 losses to 0 wins | `--candidate`, 168 calls |
+| The new prompts against the shipped ones | **Passed.** 0 lost literals, 0 lost negations, 56 ties, first words 0.76 s (clean) and 0.85 s (Restructure) | `npm run eval:tidy -- --accept`, 157 calls |
+| Two versions the gate stopped on the way | Restructure at 1.51 s on the app's real path, and a "no thinking" line that dropped one "probably" | Same; then 84 runs of the final wording: 0 dropped hedges, first words 0.74 s |
+| A deliberately bad prompt ("crisp and confident, no hedging") | **Blocked.** 5 lost negations, 2 texts too short, 9 losses to 0 wins | `--candidate`, 201 calls |
 | The judge on 16 planted pairs | 16 of 16 right | `npm run eval:tidy -- --judge`, 32 calls |
-| Clash chips, 50 made-up requests | 22 shown, **2 wrong (1 in 11)**, 20 of 24 clashes found, no chip on his own 30 prompts. Both wrong ones are in the half held back while tuning: 1 of 10 there on its first run, 2 of 11 on the later ones. That is close to the 1 in 5 limit, on a small sample | Same gate run |
+| Clash chips, 50 made-up requests | 20 shown, **1 wrong (1 in 20)**, 19 of 24 clashes found, no chip on his own 30 prompts. The wrong one is in the half held back while tuning: 1 of 10 there on its first run, 2 of 11 on two later ones, before the ADR 0038 note below. That half alone comes close to the 1 in 5 limit, on a small sample | Same gate run |
 
 **How it works.**
 
 - **The set** is 53 prompts and 56 texts: his 10 private prompts, 20 more real ones, and 23 made-up ones in `ops/tidy-eval/cases.json`. Seven are Restructure runs. His own stay in `.hub/tidy-eval/`; the gate prints their ids, never their words.
 - **Code checks** (`apps/server/src/tidy/evalGate.ts`): literals, negations, unknown paths, length, preamble, trailer, and what a made-up case expects. Restructure must keep 75 to 105% of the length, measured without its headings. A negation that Restructure seems to lose may be a joined repeat, so Opus gets one yes-or-no question about that sentence.
+- **Restructure runs as in the app:** the text is tidied first, then grouped, and checked against his original words. Each note runs three times: all three texts are checked and the middle time counts, because one timing of 7 notes swings by seconds.
 - **The judge** (Sonnet) compares new with previous in both orders, one question per failure: dropped hedge, added requirement, flattened tone. It has to quote the words, code checks that the quote is really there, and a flip is a tie. Pairs with the same words are not judged.
 - **CI cannot be skipped past.** `--accept` writes `ops/tidy-eval/accepted.json` only when the run passes. `apps/server/test/tidyGate.test.ts` fails when the version there is not the one in the code, and checks the recorded made-up texts again with no call.
 - **Clash chips** need no second call. Code finds up to 8 decision lines that share words with a sentence, from records that are accepted and not replaced. The clean call may name one. Code drops the pick if he did not say it, if he named that record himself, or if the line is not on the list.
 - **A chip is only as right as the records.** One wrong chip quoted ADR 0038 decision 3, which ADR 0061 had replaced without a note in the old record. The note is there now, and code skips a line marked that way.
-- **The chip** reads "Unclear: ADR 0015". A tap shows what he asks and what was decided, with Dismiss and "Add ADR 0015", which sends the record along as a reference. Nothing about the clash is sent otherwise.
+- **The chip** reads "Unclear: ADR 0015". A tap shows what he asks and what was decided, with Dismiss and "Add ADR 0015", which sends the record along as a reference. Nothing about the clash is sent otherwise: a real call also listed the clashing record as a reference, so code drops a reference that rests only on the words of the clashing request.
 - **The week** is one line on Home: tidies, sent as is, undone, median first words, questions answered, left open and dismissed, clashes.
 
 **Differences from the spec above.**
 
 - `tidy_runs` was still empty in the live hub, so the 20 extra real prompts are messages he sent, read once from the same database, read only.
 - Restructure moved from medium to low effort (ADR 0061 decision 6). Luka chose it on a question card.
+- The Restructure prompt gained "without thinking first" (his longest note took 5 to 10 s in 4 of 6 runs without it) and names "probably" and "I guess" among the words that stay.
 - The clean prompt gained two lines: copy pasted code and logs exactly, and write nothing after the trailer. The second fixed a remark the model sometimes added after the JSON.
 - Two made-up cases were corrected during the runs, because the expectation was wrong and not the text: a question about a sound was read as one about the flame, and a shortened sentence still carried its condition.
 
 **Not verified.**
 
 - A real iPhone and an iPad. Simulator only.
+- Why a Restructure call sometimes waits 1.5 to 3 s before the first word. It comes in clusters, from the model call and not the hub (which adds 10 to 20 ms).
+- A note that says the same thing three times with different numbers still makes the model think for over 4 s, with the old prompt and the new one, and the hub then moves on to Haiku.
 - How often the chips are wrong in daily use. The 50 requests are made up, and the records are this project's own. The log counts shown and dismissed.
 - The gate cannot see a meaning change that has no number, negation or hedge, unless the judge catches it.
 
