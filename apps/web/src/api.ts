@@ -8,7 +8,9 @@ import type {
   AttachmentSafetyReport,
   AttachmentSendItemInput,
   AttachmentStorageSummary,
-  AttachmentUploadRecord
+  AttachmentUploadRecord,
+  QueuedFollowUp,
+  QueuedFollowUpOptions
 } from "@luka-ai-hub/core/attachments";
 import type { TidyOutcomeReport, TidyStreamEvent } from "./utils/promptTidy.ts";
 import type { QuotaWallView } from "./utils/quotaWall.ts";
@@ -1082,22 +1084,25 @@ export async function triggerBrainSync(payload: {
   });
 }
 
-async function readErrorText(res: Response): Promise<string> {
-  let errText = res.statusText;
+async function readErrorBody(res: Response): Promise<{ text: string; body?: unknown }> {
+  const raw = await res.text().catch(() => "");
+  if (!raw) return { text: res.statusText };
   try {
-    const text = await res.text();
-    if (text) {
-      try {
-        const parsed = JSON.parse(text) as { error?: string };
-        errText = parsed.error || text;
-      } catch {
-        errText = text;
-      }
-    }
+    const body = JSON.parse(raw) as { error?: string };
+    return { text: body.error || raw, body };
   } catch {
-    // Ignore read errors
+    return { text: raw };
   }
-  return errText;
+}
+
+async function readErrorText(res: Response): Promise<string> {
+  return (await readErrorBody(res)).text;
+}
+
+/** The hub's short name for an error, when it sent one. */
+export function errorCode(err: unknown): string | undefined {
+  const code = err instanceof ApiError ? (err.body as { code?: unknown } | undefined)?.code : undefined;
+  return typeof code === "string" ? code : undefined;
 }
 
 interface SseFrame {
@@ -1332,6 +1337,8 @@ export async function* streamChat(
     /** The draft these came from: the hub clears that revision once it accepts the message. */
     draftRevision?: number;
     preThreadKey?: string;
+    /** A follow-up the hub holds: it sends its own copy. `auto`: the page sends it, not a tap. */
+    followUp?: { id: string; auto: boolean };
   } & HandoffOptions,
   signal?: AbortSignal
 ): AsyncIterable<StreamEvent> {
@@ -1342,8 +1349,8 @@ export async function* streamChat(
     signal
   });
   if (!res.ok || !res.body) {
-    const errText = await readErrorText(res);
-    throw new ApiError(res.status, errText || `Stream failed (${res.status})`);
+    const { text, body } = await readErrorBody(res);
+    throw new ApiError(res.status, text || `Stream failed (${res.status})`, body);
   }
   yield* followRun(res, undefined, signal);
 }
@@ -1372,11 +1379,37 @@ export function streamRun(runId: string, signal?: AbortSignal, afterSeq = 0): As
   return followRun(null, runId, signal, afterSeq);
 }
 
-export async function cancelRun(runId: string): Promise<void> {
+/** `nextFollowUpId`: the follow-up that goes next (Steer). Without it, what waits is paused. */
+export async function cancelRun(runId: string, nextFollowUpId?: string): Promise<void> {
   await apiJson<{ ok: boolean }>(`/api/runs/${encodeURIComponent(runId)}/cancel`, {
     method: "POST",
-    body: "{}"
+    body: JSON.stringify(nextFollowUpId ? { nextFollowUpId } : {})
   });
+}
+
+const followUpsPath = (threadId: string, id?: string) =>
+  `/api/threads/${encodeURIComponent(threadId)}/follow-ups${id ? `/${encodeURIComponent(id)}` : ""}`;
+
+/** Hands a follow-up with files to the hub (ADR 0064). The same id again returns the first one. */
+export async function queueFollowUp(threadId: string, payload: {
+  id: string;
+  text: string;
+  attachments: AttachmentSendItemInput[];
+  options: QueuedFollowUpOptions;
+  deviceId: string;
+  draftRevision?: number;
+}): Promise<{ item: QueuedFollowUp | null; sent: boolean }> {
+  return apiJson(followUpsPath(threadId), { method: "POST", body: JSON.stringify(payload) });
+}
+
+/** Back into the draft. `item: null`: it was gone already; `draft` then says whether it is in the composer. */
+export async function takeBackFollowUp(threadId: string, id: string, deviceId: string):
+  Promise<{ item: QueuedFollowUp | null; draft: AttachmentDraftRecord; sent: boolean }> {
+  return apiJson(`${followUpsPath(threadId, id)}/take-back`, { method: "POST", body: JSON.stringify({ deviceId }) });
+}
+
+export async function removeFollowUp(threadId: string, id: string): Promise<{ removed: boolean; sent: boolean }> {
+  return apiJson(followUpsPath(threadId, id), { method: "DELETE" });
 }
 
 export async function fetchActiveRun(threadId: string): Promise<RunSnapshotWithState | null> {
@@ -1682,6 +1715,8 @@ export async function fetchRunActivity() {
     unseenUpdates: UnseenThreadUpdate[];
     batonThreads?: ThreadBatonState[];
     pendingReviewItems?: PendingReviewSummary[];
+    /** Follow-ups with files that wait, in every thread (ADR 0064). Missing: the feature is off. */
+    followUps?: QueuedFollowUp[];
   }>("/api/runs/active");
 }
 

@@ -11,6 +11,8 @@ export interface AttachmentSendFiles {
   items: AttachmentSendItemInput[];
   /** Shown on his message until the hub's own receipts arrive. */
   receipts: MessageAttachmentReceipt[];
+  /** The receipts come from the tiles: what the agent gets of each file is not known yet. */
+  provisional?: boolean;
 }
 
 export type AttachmentSendPlan =
@@ -65,7 +67,7 @@ export function planAttachmentSend(tiles: readonly AttachmentTileView[]): Attach
       deliveryMode: "metadata_only"
     });
   }
-  return { status: "ready", items, receipts };
+  return { status: "ready", items, receipts, provisional: true };
 }
 
 /** Takes the sent tiles out. One added while the send was on its way stays. */
