@@ -147,6 +147,80 @@ final class ComposerUITests: HubUITestCase {
     wait("the page's composer to send and empty") { !((webField.value as? String) ?? "").contains("Still the web") }
   }
 
+  /// Tidy up streams in the native field (ADR 0061): the keyboard stays, the bar keeps its
+  /// height, Cancel gives back the exact text and caret, and the tidied text lands editable.
+  func test08_tidyUpStreamsInTheField() {
+    launch()
+    openThread("Metronome click sound")
+    field.tap()
+    let raw = "um so the the click should be louder, uh like a lot. never touch the tempo slider or uh the saved songs"
+    field.typeText(raw)
+    XCTAssertEqual(fieldText, raw)
+    settle()
+    let height = field.frame.height
+
+    startTidy()
+    let cancel = app.webViews.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Cancel")).firstMatch
+    XCTAssertTrue(cancel.waitForExistence(timeout: 5), "no status line above the bar")
+    XCTAssertTrue(app.keyboards.firstMatch.exists, "the keyboard must stay up")
+    shot("tidy-pressed")
+    cancel.tap()
+    wait("the exact text to come back") { self.fieldText == raw }
+    field.typeText("!")
+    XCTAssertEqual(fieldText, raw + "!", "the caret must be where it was, with the keyboard still up")
+    field.typeText(XCUIKeyboardKey.delete.rawValue)
+    settle()
+    XCTAssertEqual(field.frame.height, height, accuracy: 0.5, "after Cancel the bar is as tall as before")
+
+    startTidy()
+    // The tidied text gets a paragraph break, so it needs more lines than his own. First the
+    // break stands before his dimmed words, which run past the bottom edge: the bar holds.
+    let undo = app.webViews.buttons["Undo"]
+    wait("the new paragraph") { self.fieldText.contains("Never touch the tempo slider or uh the") }
+    XCTAssertEqual(field.frame.height, height, accuracy: 0.5, "his dimmed words must not push the bar")
+    XCTAssertTrue(fieldText.contains("slider or uh the"), "the bar was measured with his own words still after the new paragraph")
+    shot("tidy-streaming")
+    // Then the cleaned words reach the new lines and the bar grows for them, before the end.
+    wait("the second paragraph", timeout: 20) { self.fieldText.contains("slider or the saved") }
+    let grown = field.frame.height
+    XCTAssertFalse(undo.exists, "the words were still streaming when the bar was measured")
+    XCTAssertGreaterThan(grown, height + 10, "the bar must grow for the cleaned words while they stream")
+    shot("tidy-grown")
+    XCTAssertTrue(undo.waitForExistence(timeout: 15), "the frame row never came")
+    let tidied = fieldText
+    XCTAssertEqual(tidied, "So the click should be louder, like a lot.\n\nNever touch the tempo slider or the saved songs")
+    XCTAssertTrue(app.keyboards.firstMatch.exists, "the keyboard must still be up")
+    settle()
+    XCTAssertEqual(field.frame.height, grown, accuracy: 0.5, "the bar moved when the text landed")
+    shot("tidy-done")
+    field.typeText(" ok")
+    XCTAssertEqual(fieldText, tidied + " ok", "the field must take typing at the end of the tidied text")
+    // The menu on the kind chip: the keyboard may go, the whole menu must be reachable.
+    app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Plan · solid")).firstMatch.tap()
+    let debug = app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Debug")).firstMatch
+    XCTAssertTrue(debug.waitForExistence(timeout: 5), "no kind menu")
+    settle()
+    shot("tidy-kind-menu")
+    debug.tap()
+    let picked = app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Debug · solid")).firstMatch
+    XCTAssertTrue(picked.waitForExistence(timeout: 5), "the chip must show the kind he picked")
+    shot("tidy-kind-picked")
+    XCTAssertEqual(field.frame.height, grown, accuracy: 0.5, "the bar holds its height while the row is open")
+    undo.tap()
+    wait("Undo to bring back the original") { self.fieldText == raw }
+    settle()
+    XCTAssertEqual(field.frame.height, height, accuracy: 0.5, "with the row closed the bar is as tall as his own text again")
+    shot("tidy-undone")
+    clearField()
+  }
+
+  private func startTidy() {
+    plus.tap()
+    let tidy = app.buttons["Tidy up this prompt"]
+    XCTAssertTrue(tidy.waitForExistence(timeout: 5))
+    tidy.tap()
+  }
+
   /// The probe needs a moment after the keyboard animation ends.
   private func settle() {
     RunLoop.current.run(until: Date().addingTimeInterval(0.9))

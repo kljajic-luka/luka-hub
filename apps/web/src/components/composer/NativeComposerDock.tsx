@@ -3,14 +3,19 @@ import { flushSync } from "react-dom";
 import {
   buildComposerMenu,
   createTextOrigin,
+  nativeComposerStreamsTidy,
   onNativeComposerMessage,
   postNativeComposerState,
   postNativeComposerText,
+  postNativeComposerTidy,
+  pumpTidyToNative,
   type ComposerMenuInput,
   type NativeComposerMessage,
   type NativeComposerState,
   type NativeVoicePhase
 } from "../../utils/nativeComposer.ts";
+import { reduceMotion } from "../../utils/a11yFlags.ts";
+import type { TidyStream } from "../../utils/promptTidy.ts";
 import { VoiceButton, type VoiceRemoteApi, type VoiceRemoteState } from "../VoiceButton.tsx";
 
 /**
@@ -29,6 +34,10 @@ export interface NativeComposerDockProps {
   sending: boolean;
   canSend: boolean;
   menu: Omit<ComposerMenuInput, "hasText" | "hasRecordings" | "running" | "canStop">;
+  /** Tidy up's words while they stream (ADR 0061); null otherwise. */
+  tidyStream: TidyStream | null;
+  /** Tidy up's row is open for this draft: the bar holds its height until it closes. */
+  tidyOpen: boolean;
   /** The bar typed: same as the web field's change. */
   onText: (text: string) => void;
   /** Return or the send button. `steer` stops the run and sends now. */
@@ -65,7 +74,7 @@ export function isCovered(el: HTMLElement, doc: Document = document): boolean | 
 }
 
 export function NativeComposerDock(props: NativeComposerDockProps) {
-  const { draftKey, text, placeholder, running, canStop, stopping, sending, canSend, menu, voice } = props;
+  const { draftKey, text, placeholder, running, canStop, stopping, sending, canSend, menu, voice, tidyStream, tidyOpen } = props;
   const spaceRef = useRef<HTMLDivElement | null>(null);
   const handlers = useRef(props);
   handlers.current = props;
@@ -153,6 +162,31 @@ export function NativeComposerDock(props: NativeComposerDockProps) {
   useEffect(() => {
     if (origin.shouldSend(draftKey, text)) postNativeComposerText(draftKey, text);
   }, [origin, draftKey, text]);
+
+  // Tidy up's words go to the native field in batches while they stream. React runs this
+  // cleanup before the text effect above, with the text of the same commit: the field gets its
+  // final words and its caret back in one message, never his old text in between. The start
+  // runs after it, so the field already holds this draft.
+  useEffect(() => {
+    if (!tidyStream || !nativeComposerStreamsTidy()) return;
+    const key = draftKey;
+    postNativeComposerTidy({ phase: "start", key });
+    const stop = reduceMotion() ? () => undefined : pumpTidyToNative(tidyStream, (shown, settled) => postNativeComposerTidy({ phase: "text", key, text: shown, settled }));
+    return () => {
+      stop();
+      const now = handlers.current;
+      const changed = now.draftKey === key && origin.shouldSend(key, now.text);
+      postNativeComposerTidy({ phase: "end", key, text: changed ? now.text : null });
+    };
+  }, [origin, tidyStream, draftKey]);
+
+  // The bar held its height from the press; when the row closes it may size to its text again.
+  // After the effect above, so a cancelled stream ends first.
+  useEffect(() => {
+    if (!tidyOpen || !nativeComposerStreamsTidy()) return;
+    const key = draftKey;
+    return () => postNativeComposerTidy({ phase: "release", key });
+  }, [tidyOpen, draftKey]);
 
   useEffect(() => {
     const off = onNativeComposerMessage((message: NativeComposerMessage) => {

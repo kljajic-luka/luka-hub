@@ -72,7 +72,8 @@ import {
   streamRun,
   submitGrokReply,
   switchThreadCapacity,
-  tidyPrompt,
+  reportTidyOutcome,
+  streamTidy,
   triggerBrainSync,
   updateThread,
   updateThreadBaton,
@@ -133,7 +134,8 @@ import { PromptRail } from "./components/PromptRail.tsx";
 import { CopyFieldButton } from "./components/CopyFieldButton.tsx";
 import { VoiceButton } from "./components/VoiceButton.tsx";
 import { useMobileViewport } from "./hooks/useMobileViewport.ts";
-import { TidyPanel } from "./components/TidyPanel.tsx";
+import { TidyRow } from "./components/composer/TidyRow.tsx";
+import { TidyStreamField } from "./components/composer/TidyStreamField.tsx";
 import { WorkspaceSidebar } from "./components/WorkspaceSidebar.tsx";
 import { FrictionButton } from "./components/FrictionButton.tsx";
 import { AutoRunPill, AutoRunThreadBar } from "./components/AutoRunControls.tsx";
@@ -207,7 +209,6 @@ import type {
   TwoStepChainPreset,
   WorkspaceRolePaths,
   WorkspaceWithMeta,
-  InteractiveQuestion,
   WorkspaceKind
 } from "./types.ts";
 import type { ThreadStatusView, UnseenThreadUpdate } from "./api.ts";
@@ -242,19 +243,30 @@ import { laneLabel, seenIds, steerCopy } from "./utils/autoRunSupervisor.ts";
 import { getResumableThreads } from "./utils/resumableThreads.ts";
 import {
   TIDY_IDLE,
-  cancelTidy,
+  createTidyStream,
   failTidy,
+  finishTidy,
   isTidyShortcut,
-  receiveTidy,
-  rerenderTidy,
+  placeTidyChipAtEnd,
+  restoreTidyChip,
+  seeTidyChip,
+  setTidyFrame,
   startTidy,
-  tidyAnswersFrom,
+  tidyAnnouncement,
+  tidyFrameChoice,
+  tidyFrameText,
+  tidyOutcome,
   tidyShortcutLabel,
   toggleTidy,
   undoTidy,
-  type IntentCard,
-  type TidyChip,
-  type TidyState
+  type TidyDone,
+  type TidyFinished,
+  type TidyFrame,
+  type TidyGuardHit,
+  type TidyState,
+  type TidyStream,
+  type TidyStreaming,
+  type TidyTrailer
 } from "./utils/promptTidy.ts";
 import { applyThreadNameUpdates } from "./utils/threadNames.ts";
 import { clearQuestionDraft, migrateQuestionDraft } from "./utils/questionDrafts.ts";
@@ -295,10 +307,14 @@ import {
   type ActiveThreadRun
 } from "./utils/threadSessions.ts";
 import { SheetGrabber } from "./components/SheetGrabber.tsx";
+import { reduceMotion } from "./utils/a11yFlags.ts";
+import { coerceTidyFrameChoice, type TidyFrameChoice } from "@luka-ai-hub/core/tidyFrame";
 
 const LAST_THREAD_KEY = "luka_last_thread_id";
 /** Voice notes this long get a Tidy-up offer (ADR 0021). */
 const VOICE_TIDY_MIN_WORDS = 25;
+/** The message field's type and padding; Tidy up's stream lies over it with the same ones. */
+const COMPOSER_TEXT = "px-4 pb-1 pt-3.5 text-input leading-[1.5] sm:text-title";
 const THEME_KEY = "luka_hub_theme";
 
 type QueuedPrompt = {
@@ -309,6 +325,8 @@ type QueuedPrompt = {
   agent: string;
   persona?: string;
   threadId: string;
+  /** Tidy up's frame for this message (ADR 0061). */
+  tidyFrame?: TidyFrameChoice;
   paused?: boolean;
   unconfirmed?: boolean;
 } & HandoffOptions;
@@ -1954,143 +1972,147 @@ export function App() {
     if (!prompt.trim()) draftOriginRef.current = emptyDraftOrigin();
   }, [prompt, voiceNote]);
 
-  // ADR 0038: Tidy up any prompt. The composer holds what Luka sees; `tidy` keeps the
-  // other version and the text from before, keyed to the draft it belongs to.
+  // Tidy up v3 (ADR 0061). One press streams the cleaned words over the message field. The
+  // draft itself is not touched until the stream ends, so Esc, a failure or a reload leave his
+  // exact text. The streamed words live in `tidyStream`, outside React state: only the field
+  // (or the native bar) re-renders while they arrive.
   const [tidy, setTidyState] = useState<TidyState>(TIDY_IDLE);
   const tidyRef = useRef<TidyState>(TIDY_IDLE);
+  const [tidyStream, setTidyStream] = useState<TidyStream | null>(null);
   const setTidy = useCallback((next: TidyState) => {
     tidyRef.current = next;
     setTidyState(next);
   }, []);
   const tidyAbortRef = useRef<AbortController | null>(null);
+  // The field as it was at the press: its height is held until the row closes, so nothing moves
+  // when the shorter text lands; the caret goes back where it was with his own text.
+  const [tidyField, setTidyField] = useState({ height: 0, scrollTop: 0, limit: 0 });
+  const tidyCaretRef = useRef<{ start: number; end: number } | null>(null);
+
+  const stopTidyCall = useCallback(() => {
+    tidyAbortRef.current?.abort();
+    tidyAbortRef.current = null;
+    setTidyStream((prev) => {
+      prev?.close();
+      return null;
+    });
+  }, []);
+
+  /** After the text changed: the caret at the end, or back where it was in his own text. */
+  /** The cleaned words need a taller box: it grows, and holds that height too. */
+  const growTidyField = useCallback((height: number) => {
+    setTidyField((f) => (height > f.height + 0.5 ? { ...f, height } : f));
+  }, []);
+  /** Where the streamed words were scrolled to when they landed: the field takes the same place. */
+  const tidyLandScrollRef = useRef<number | null>(null);
+
+  const placeTidyCaret = useCallback((back: boolean) => {
+    requestAnimationFrame(() => {
+      const el = composerRef.current;
+      if (!el || (document.activeElement !== el && document.activeElement !== document.body)) return;
+      el.focus({ preventScroll: true });
+      const at = back && tidyCaretRef.current ? tidyCaretRef.current : { start: el.value.length, end: el.value.length };
+      el.setSelectionRange(Math.min(at.start, el.value.length), Math.min(at.end, el.value.length));
+    });
+  }, []);
 
   const runTidy = useCallback(
-    async (
-      working: Extract<TidyState, { phase: "working" }>,
-      extra: {
-        answers?: { question: string; answer: string }[];
-        skipQuestions?: boolean;
-        card?: IntentCard;
-        chip?: TidyChip;
-      }
-    ) => {
-      tidyAbortRef.current?.abort();
+    async (key: string, text: string) => {
+      stopTidyCall();
+      // A second press on a tidied text: the first one's outcome is that he tidied again.
+      const before = tidyRef.current;
+      if (before.phase === "done" && before.runId) void reportTidyOutcome(before.runId, tidyOutcome(before, text));
       const abort = new AbortController();
       tidyAbortRef.current = abort;
-      setTidy(working);
-      const isCurrent = () => tidyRef.current === working && !abort.signal.aborted;
+      const state: TidyStreaming = startTidy(key, text);
+      const stream = createTidyStream({ original: text, startedAt: state.startedAt });
+      const el = composerRef.current;
+      // The exact height, not the rounded one: a third of a pixel would move every line.
+      setTidyField({ height: el?.getBoundingClientRect().height ?? 0, scrollTop: el?.scrollTop ?? 0, limit: (el && parseFloat(getComputedStyle(el).maxHeight)) || 0 });
+      tidyCaretRef.current = el ? { start: el.selectionStart, end: el.selectionEnd } : null;
+      setTidyStream(stream);
+      setTidy(state);
+      const isCurrent = () => tidyRef.current === state && !abort.signal.aborted;
+      let trailer: TidyTrailer | null = null;
+      let hits: TidyGuardHit[] = [];
+      let done: TidyDone | null = null;
       try {
-        const res = await tidyPrompt(
-          {
-            text: working.original,
-            ...(working.key === "__hub__" ? { workspaceId: activeWorkspaceIdRef.current } : { threadId: working.key }),
-            ...extra
-          },
+        for await (const ev of streamTidy(
+          { text, ...(key === "__hub__" ? { workspaceId: activeWorkspaceIdRef.current } : { threadId: key }) },
           abort.signal
-        );
+        )) {
+          if (!isCurrent()) return;
+          if (ev.event === "runner") stream.reset();
+          else if (ev.event === "delta") stream.append(ev.data.text);
+          else if (ev.event === "trailer") trailer = ev.data;
+          else if (ev.event === "guard") hits = ev.data.hits;
+          else if (ev.event === "done") {
+            done = ev.data;
+            break;
+          }
+        }
         if (!isCurrent()) return;
-        if (res.status === "questions") {
-          setTidy({
-            phase: "questions",
-            key: working.key,
-            original: working.original,
-            questions: res.questions,
-            agentName: res.agentName,
-            token: String(working.startedAt),
-            ...(res.card ? { card: res.card } : {})
-          });
+        if (!done) {
+          setTidy(failTidy(state, "The connection dropped before Tidy up finished. Your text is unchanged."));
           return;
         }
-        const current = draftsByThreadRef.current[working.key] ?? "";
-        const next = receiveTidy(working, current, {
-          text: res.text,
-          agentName: res.agentName,
-          ...(res.modelLabel ? { modelLabel: res.modelLabel } : {}),
-          warnings: res.warnings ?? [],
-          durationMs: Date.now() - working.startedAt,
-          ...(res.card ? { card: res.card } : {}),
-          ...(extra.answers?.length ? { answers: extra.answers } : {})
-        });
+        // The end can arrive in the same moment as the last words. They are painted first and
+        // the text lands on the next frame, so the landing changes nothing. A hidden tab
+        // paints no frame and is not waited for.
+        if (document.visibilityState === "visible") {
+          const painted = stream.flushed().then(() => new Promise((resolve) => requestAnimationFrame(resolve)));
+          await Promise.race([painted, new Promise((resolve) => setTimeout(resolve, 120))]);
+          if (!isCurrent()) return;
+        }
+        const next = finishTidy(state, draftsByThreadRef.current[key] ?? "", { done, trailer, hits });
+        // One commit: the last streamed frame goes and the final text is in the field.
+        if (next.prompt !== undefined) tidyLandScrollRef.current = document.querySelector("[data-tidy-stream]")?.scrollTop ?? null;
         setTidy(next.state);
-        if (next.prompt !== undefined) setPromptForKey(working.key, next.prompt);
+        if (next.prompt !== undefined) {
+          setPromptForKey(key, next.prompt);
+          placeTidyCaret(false);
+        }
+        if (next.state.phase === "done") hapticFor("tidy");
       } catch (err) {
         if (!isCurrent()) return;
-        setTidy(failTidy(working, err instanceof Error ? err.message : "Something went wrong."));
+        setTidy(failTidy(state, `${err instanceof Error ? err.message : "Something went wrong."} Your text is unchanged.`));
       } finally {
+        stream.close();
         if (tidyAbortRef.current === abort) tidyAbortRef.current = null;
+        setTidyStream((prev) => (prev === stream ? null : prev));
       }
     },
-    [setTidy, setPromptForKey]
+    [stopTidyCall, setTidy, setPromptForKey, placeTidyCaret]
   );
 
   const handleStartTidy = useCallback(() => {
     const text = draftsByThreadRef.current[draftKey] ?? "";
     const cur = tidyRef.current;
-    if (cur.phase === "working" && cur.key === draftKey) return;
+    if (cur.phase === "streaming" && cur.key === draftKey) return;
     if (!text.trim()) {
       composerRef.current?.focus();
       showToast("Write or dictate something first, then Tidy up.");
       return;
     }
     hapticFor("tidy");
-    void runTidy(startTidy(draftKey, text), {});
+    void runTidy(draftKey, text);
   }, [draftKey, runTidy, showToast]);
   const handleStartTidyRef = useRef(handleStartTidy);
   handleStartTidyRef.current = handleStartTidy;
 
-  // Answers go with what is in the box now, so words typed while the questions were up count.
-  const tidySourceText = (cur: { key: string; original: string }) => {
-    const now = draftsByThreadRef.current[cur.key] ?? "";
-    return now.trim() ? now : cur.original;
-  };
-
-  const handleTidyAnswer = useCallback(
-    async (questions: InteractiveQuestion[], answers: Record<string, string | string[]>) => {
-      const cur = tidyRef.current;
-      if (cur.phase !== "questions") return;
-      clearQuestionDraft(`tidy-${cur.token}`);
-      await runTidy(
-        { phase: "working", key: cur.key, original: tidySourceText(cur), startedAt: Date.now(), stage: "answers" },
-        { answers: tidyAnswersFrom(questions, answers), ...(cur.card ? { card: cur.card } : {}) }
-      );
-    },
-    [runTidy]
-  );
-
-  const handleSkipTidyQuestions = useCallback(() => {
-    const cur = tidyRef.current;
-    if (cur.phase !== "questions") return;
-    clearQuestionDraft(`tidy-${cur.token}`);
-    void runTidy(
-      { phase: "working", key: cur.key, original: tidySourceText(cur), startedAt: Date.now(), stage: "answers" },
-      { skipQuestions: true, ...(cur.card ? { card: cur.card } : {}) }
-    );
-  }, [runTidy]);
-
-  // ADR 0047: a new mode or ambition on the chip renders again from the same card.
-  const handleTidyChip = useCallback(
-    (chip: TidyChip) => {
-      const cur = tidyRef.current;
-      if (cur.phase !== "done") return;
-      const next = rerenderTidy(cur, draftsByThreadRef.current[cur.key] ?? "", chip);
-      if (!next) return;
-      hapticFor("tidy");
-      void runTidy(next.working, next.request);
-    },
-    [runTidy]
-  );
-
+  // Cancel: the draft was never touched, so his exact text and caret are simply there again.
   const handleCancelTidy = useCallback(() => {
-    tidyAbortRef.current?.abort();
-    tidyAbortRef.current = null;
-    setTidy(cancelTidy(tidyRef.current));
-  }, [setTidy]);
+    if (tidyRef.current.phase !== "streaming") return;
+    stopTidyCall();
+    setTidy(TIDY_IDLE);
+    composerRef.current?.focus({ preventScroll: true });
+  }, [stopTidyCall, setTidy]);
 
   const handleRetryTidy = useCallback(() => {
     const cur = tidyRef.current;
     if (cur.phase === "idle") return;
     const text = draftsByThreadRef.current[cur.key] ?? "";
-    void runTidy(startTidy(cur.key, text.trim() ? text : cur.original), {});
+    void runTidy(cur.key, text.trim() ? text : cur.original);
   }, [runTidy]);
 
   const handleToggleTidy = useCallback(() => {
@@ -2098,27 +2120,48 @@ export function App() {
     if (cur.phase !== "done") return;
     const next = toggleTidy(cur, draftsByThreadRef.current[cur.key] ?? "");
     setTidy(next.state);
-    if (next.prompt !== undefined) setPromptForKey(cur.key, next.prompt);
-  }, [setTidy, setPromptForKey]);
+    if (next.prompt !== undefined) {
+      setPromptForKey(cur.key, next.prompt);
+      placeTidyCaret(cur.showing === "tidied" && next.prompt === cur.original);
+    }
+  }, [setTidy, setPromptForKey, placeTidyCaret]);
 
   const handleUndoTidy = useCallback(() => {
     const cur = tidyRef.current;
+    if (cur.phase !== "done") return;
+    if (cur.runId) void reportTidyOutcome(cur.runId, tidyOutcome(cur, null));
     const next = undoTidy(cur);
     setTidy(next.state);
-    if (cur.phase !== "idle" && next.prompt !== undefined) setPromptForKey(cur.key, next.prompt);
-    composerRef.current?.focus();
-  }, [setTidy, setPromptForKey]);
+    if (next.prompt !== undefined) setPromptForKey(cur.key, next.prompt);
+    composerRef.current?.focus({ preventScroll: true });
+    placeTidyCaret(true);
+  }, [setTidy, setPromptForKey, placeTidyCaret]);
 
-  const handleCloseTidy = useCallback(() => {
-    tidyAbortRef.current?.abort();
-    tidyAbortRef.current = null;
+  const handleTidyFrame = useCallback((frame: Partial<TidyFrame>) => setTidy(setTidyFrame(tidyRef.current, frame)), [setTidy]);
+
+  const applyTidyChip = useCallback(
+    (change: (state: TidyFinished, text: string) => { state: TidyState; prompt?: string; needsPlace?: true }): "done" | "place" => {
+      const cur = tidyRef.current;
+      if (cur.phase !== "done") return "done";
+      const next = change(cur, draftsByThreadRef.current[cur.key] ?? "");
+      setTidy(next.state);
+      if (next.prompt !== undefined) setPromptForKey(cur.key, next.prompt);
+      return next.needsPlace ? "place" : "done";
+    },
+    [setTidy, setPromptForKey]
+  );
+  const handleRestoreTidyChip = useCallback((id: string) => applyTidyChip((state, text) => restoreTidyChip(state, text, id)), [applyTidyChip]);
+  const handlePlaceTidyChip = useCallback((id: string) => void applyTidyChip((state, text) => placeTidyChipAtEnd(state, text, id)), [applyTidyChip]);
+  const handleSeeTidyChip = useCallback((id: string) => void applyTidyChip((state) => ({ state: seeTidyChip(state, id) })), [applyTidyChip]);
+
+  const handleDismissTidy = useCallback(() => {
     setTidy(TIDY_IDLE);
-    composerRef.current?.focus();
+    composerRef.current?.focus({ preventScroll: true });
   }, [setTidy]);
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
-      if (!isTidyShortcut(e) || !composerRef.current) return;
+      if (!isTidyShortcut(e) || e.isComposing || (!composerRef.current && !hasNativeComposer())) return;
       e.preventDefault();
       handleStartTidyRef.current();
     }
@@ -2127,23 +2170,48 @@ export function App() {
   }, []);
 
   const tidyHere = tidy.phase !== "idle" && tidy.key === draftKey ? tidy : null;
-  const tidyAnnouncement = !tidyHere
-    ? ""
-    : tidyHere.phase === "working"
-      ? "Tidy up started."
-      : tidyHere.phase === "questions"
-        ? `Tidy up has ${tidyHere.questions.length === 1 ? "a question" : `${tidyHere.questions.length} questions`} before it writes the prompt.`
-        : tidyHere.phase === "done"
-          ? tidyHere.editedMeanwhile
-            ? "You kept typing, so your text stays. The tidied version doesn't have your newest words. Tidy again to include them."
-            : tidyHere.showing === "tidied"
-              ? `Tidied by ${tidyHere.result.agentName}. The tidied prompt is in the box.${
-                  tidyHere.result.warnings.length > 0 ? ` ${tidyHere.result.warnings.join(" ")}` : ""
-                }`
-              : "Your original text is in the box."
-          : tidyHere.phase === "error"
-            ? `Couldn't tidy: ${tidyHere.message} Your text is unchanged.`
-            : "Tidy up cancelled. Your text is unchanged.";
+  const tidyRunning = tidyHere?.phase === "streaming";
+  const tidyStreamHere = tidyRunning ? tidyStream : null;
+  // The layer over the box goes away: the box shows the same place. Where the words landed,
+  // or after Esc or a failure where his own text was scrolled to at the press.
+  const tidyLayerShown = Boolean(tidyStreamHere);
+  const tidyLayerRef = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (tidyLayerRef.current === draftKey && !tidyLayerShown && composerRef.current) {
+      composerRef.current.scrollTop = tidyLandScrollRef.current ?? tidyField.scrollTop;
+    }
+    if (!tidyLayerShown) tidyLandScrollRef.current = null;
+    tidyLayerRef.current = tidyLayerShown ? draftKey : null;
+  }, [tidyLayerShown, draftKey]);
+
+  // Esc while the words stream cancels; with the tidied text in the box it goes back to his own
+  // (the tidied one stays a tap away). It comes before Esc stops a run; a menu or dialog that is
+  // open takes its own Esc first.
+  const tidyEsc = tidyRunning ? "cancel" : tidyHere?.phase === "done" && tidyHere.showing === "tidied" ? "original" : null;
+  useEffect(() => {
+    if (!tidyEsc) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+      if (document.querySelector('[role="dialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper]')) return;
+      const target = e.target instanceof HTMLElement ? e.target : null;
+      if (tidyEsc === "original" && !target?.closest('[data-craft="composer"], [data-craft="tidy-row"]')) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (tidyEsc === "cancel") handleCancelTidy();
+      else handleToggleTidy();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [tidyEsc, handleCancelTidy, handleToggleTidy]);
+
+  // Read-only while the words stream, without `readOnly`: that would drop a phone's keyboard.
+  useEffect(() => {
+    const el = composerRef.current;
+    if (!tidyRunning || !el) return;
+    const refuse = (e: Event) => e.preventDefault();
+    el.addEventListener("beforeinput", refuse);
+    return () => el.removeEventListener("beforeinput", refuse);
+  }, [tidyRunning]);
 
   // Auto-detect @<role> / @grok-<role> in the prompt input for smooth persona switching
   function handlePromptChange(value: string) {
@@ -2423,6 +2491,8 @@ export function App() {
       questionReply?: { messageId: string; answers: Record<string, string | string[]> };
       explicitTarget?: boolean;
       switchAgent?: boolean;
+      /** Tidy up's frame: the choice goes to the server, which adds the lines (ADR 0061). */
+      tidyFrame?: TidyFrameChoice;
     } & HandoffOptions): Promise<{ text: string; error?: string }> => {
       if (runsByThreadRef.current[opts.threadId]) {
         const msg = "This thread already has an active run in progress.";
@@ -2445,7 +2515,7 @@ export function App() {
         role: "user",
         agent: "luka",
         content: opts.promptText,
-        metadata: null,
+        metadata: opts.tidyFrame ? { tidyFrame: { ...opts.tidyFrame, text: tidyFrameText(opts.tidyFrame) } } : null,
         createdAt: new Date().toISOString()
       };
       const assistantId = `local-a-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -2508,6 +2578,7 @@ export function App() {
               clientSendId,
               explicitTarget: opts.explicitTarget,
               switchAgent: opts.switchAgent,
+              tidyFrame: opts.tidyFrame,
               handoffIntent: opts.handoffIntent,
               handoffOverrideMarkdown: opts.handoffOverrideMarkdown
             },
@@ -2972,6 +3043,7 @@ export function App() {
       workspaceId: string;
       mode: ThreadMode;
       explicitTarget?: boolean;
+      tidyFrame?: TidyFrameChoice;
     }) => {
       await runStreamingTurn(opts);
     },
@@ -3002,6 +3074,7 @@ export function App() {
         persona: item.persona,
         handoffIntent: item.handoffIntent,
         handoffOverrideMarkdown: item.handoffOverrideMarkdown,
+        tidyFrame: item.tidyFrame,
         threadId,
         workspaceId: thread.workspaceId,
         mode: thread.mode,
@@ -3069,14 +3142,21 @@ export function App() {
     e?.preventDefault();
     const trimmed = prompt.trim();
     if (!trimmed || blockedClaude || awaitingHistory || sendingKeysRef.current.has(draftKey) || stoppingRunsRef.current.has(draftKey)) return;
-    if (tidyRef.current.phase !== "idle" && tidyRef.current.key === draftKey) {
-      tidyAbortRef.current?.abort();
-      tidyAbortRef.current = null;
+    // Send never waits for Tidy up: mid-stream it sends his own text and drops the call.
+    const tidyNow = tidyRef.current.phase !== "idle" && tidyRef.current.key === draftKey ? tidyRef.current : null;
+    const tidied = tidyNow?.phase === "done" ? tidyNow : null;
+    const tidyFrame = (tidied?.showing === "tidied" && tidyFrameChoice(tidied.frame)) || undefined;
+    const reportTidied = () => {
+      if (tidied?.runId) void reportTidyOutcome(tidied.runId, tidyOutcome(tidied, trimmed));
+    };
+    if (tidyNow) {
+      stopTidyCall();
       setTidy(TIDY_IDLE);
     }
     hapticFor("send");
     playSound("sent");
     if (activeThread?.autoRunId) {
+      reportTidied();
       await steerFromComposer(trimmed);
       return;
     }
@@ -3095,8 +3175,10 @@ export function App() {
         agent: selectedAgent,
         persona: turnPersonaFor(selectedAgent, selectedPersona),
         threadId: currentThread.id,
+        ...(tidyFrame ? { tidyFrame } : {}),
         ...handoffOptions
       };
+      reportTidied();
       updateQueuedPrompts((prev) => [...prev, queuedItem]);
       setPromptForKey(currentThread.id, "");
       clearHandoffDraft();
@@ -3166,9 +3248,11 @@ export function App() {
         threadId: thread.id,
         workspaceId: thread.workspaceId,
         mode: thread.mode,
+        tidyFrame,
         ...handoffOptions,
         onAccepted: () => {
           accepted = true;
+          reportTidied();
           clearHandoffDraft();
           for (const key of keys) setPromptForKey(key, (current) => current === prompt ? "" : current);
           finishSending();
@@ -3179,6 +3263,11 @@ export function App() {
       setThreadError(thread?.id, err instanceof Error ? err.message : fallback);
     } finally {
       finishSending();
+      // Nothing was sent and his text is still in the box: the row comes back with its frame.
+      if (!accepted && tidied && tidyRef.current.phase === "idle") {
+        const key = keys.find((k) => (draftsByThreadRef.current[k] ?? "").trim() === trimmed);
+        if (key) setTidy({ ...tidied, key });
+      }
     }
   }
 
@@ -4099,6 +4188,8 @@ export function App() {
         promptText: retryPrompt,
         agent: nextAgent,
         ...(personaRetry ? { persona: personaRetry.persona, explicitTarget: true } : {}),
+        // The same request: his words, with the frame Tidy up added to them.
+        tidyFrame: coerceTidyFrameChoice(prevUser?.metadata?.tidyFrame) ?? undefined,
         threadId: targetThread.id,
         workspaceId: targetThread.workspaceId,
         mode: targetThread.mode
@@ -4408,6 +4499,21 @@ export function App() {
   const isEditMode = activeThread?.mode === "edit" && activeWorkspace.kind === "repo";
   // Inside the iPhone app the composer is a native bar (ADR 0048 F4); the page keeps the rules.
   const nativeComposer = hasNativeComposer();
+  const tidyRowProps = {
+    stream: tidyStreamHere,
+    current: prompt,
+    // A steer to an autonomous run goes as plain words, so there is no frame to offer.
+    withFrame: !activeThread?.autoRunId,
+    onCancel: handleCancelTidy,
+    onRetry: handleRetryTidy,
+    onDismiss: handleDismissTidy,
+    onToggle: handleToggleTidy,
+    onUndo: handleUndoTidy,
+    onFrame: handleTidyFrame,
+    onRestore: handleRestoreTidyChip,
+    onPlaceAtEnd: handlePlaceTidyChip,
+    onSeen: handleSeeTidyChip
+  };
   const composerRunning = busy && !activeThread?.autoRunId;
   const touchOnly = useMediaQuery("(hover: none)");
   const composerPlaceholderText = composerPlaceholder({
@@ -5472,22 +5578,11 @@ export function App() {
                   onRemove={(chip) => updateQueuedPrompts((prev) => prev.filter((q) => q.id !== chip.id))}
                 />
 
+                {/* Tidy up's one live region: the press, then the result. Streamed words are not read out. */}
                 <p className="sr-only" aria-live="polite">
-                  {tidyAnnouncement}
+                  {tidyHere ? (tidyRunning ? "Cleaning." : tidyAnnouncement(tidyHere)) : ""}
                 </p>
-                {tidyHere ? (
-                  <TidyPanel
-                    state={tidyHere}
-                    onCancel={handleCancelTidy}
-                    onRetry={handleRetryTidy}
-                    onClose={handleCloseTidy}
-                    onToggle={handleToggleTidy}
-                    onUndo={handleUndoTidy}
-                    onAnswer={handleTidyAnswer}
-                    onSkipQuestions={handleSkipTidyQuestions}
-                    onChip={handleTidyChip}
-                  />
-                ) : (
+                {!tidyHere && (
                   voiceNote && (
                     <div className="mb-2 flex items-center gap-2 rounded-lg border border-hairline bg-surface-raised px-3 py-1.5 text-meta text-fg-2">
                       <Sparkles aria-hidden className="h-3.5 w-3.5 shrink-0 text-fg-3" />
@@ -5577,6 +5672,8 @@ export function App() {
                 {selectedAgent === "claude" && <ClaudeRecovery />}
                 {!blockedClaude && renderLivingBuddy()}
 
+                {nativeComposer && tidyHere && <TidyRow {...tidyRowProps} state={tidyHere} placement="dock" />}
+
                 {nativeComposer ? (
                   <NativeComposerDock
                     draftKey={draftKey}
@@ -5597,9 +5694,11 @@ export function App() {
                       mode: alwaysEdit ? "edit" : (activeThread?.mode ?? "ask"),
                       alwaysEdit,
                       editLocked: activeWorkspace.kind === "brain" || activeWorkspace.kind === "scratch",
-                      tidyWorking: tidyHere?.phase === "working",
+                      tidyWorking: tidyRunning,
                       contextFraction: activeThread && messages.length > 0 && contextFraction >= 0.01 ? contextFraction : null
                     }}
+                    tidyStream={tidyStreamHere}
+                    tidyOpen={Boolean(tidyHere)}
                     onText={handlePromptChange}
                     onSubmit={({ steer }) => void handleSend(undefined, { steer })}
                     onStop={() => stopGeneration(activeThreadId)}
@@ -5621,13 +5720,20 @@ export function App() {
                   className="composer-card"
                   data-mode={isEditMode ? "edit" : "ask"}
                 >
+                  <div className="relative">
                   <textarea
                     ref={composerRef}
                     rows={1}
                     aria-label="Message"
+                    aria-readonly={tidyRunning || undefined}
+                    aria-busy={tidyRunning || undefined}
                     placeholder={composerPlaceholderText}
                     value={prompt}
-                    onChange={(e) => handlePromptChange(e.target.value)}
+                    // The height from the press holds until the row closes, so nothing moves when the text lands.
+                    style={tidyHere && tidyField.height ? { minHeight: tidyField.height } : undefined}
+                    onChange={(e) => {
+                      if (!tidyRunning) handlePromptChange(e.target.value);
+                    }}
                     onPaste={(e) => {
                       draftOriginRef.current = notePaste(draftOriginRef.current, e.clipboardData.getData("text"));
                     }}
@@ -5648,8 +5754,22 @@ export function App() {
                       if (action === "stop") stopGeneration(activeThreadId);
                       else void handleSend(undefined, { steer: action === "steer" });
                     }}
-                    className="block max-h-[200px] min-h-[48px] w-full resize-none overflow-y-auto bg-transparent px-4 pb-1 pt-3.5 text-input leading-[1.5] text-fg [field-sizing:content] placeholder:text-fg-3 focus:outline-none sm:text-title"
+                    className={`block max-h-[200px] min-h-[48px] w-full resize-none overflow-y-auto bg-transparent ${COMPOSER_TEXT} text-fg [field-sizing:content] placeholder:text-fg-3 focus:outline-none${tidyStreamHere ? " tidy-under" : ""}`}
                   />
+                  {tidyRunning && tidyStreamHere && (
+                    <TidyStreamField
+                      key={tidyHere.startedAt}
+                      stream={tidyStreamHere}
+                      original={tidyHere.original}
+                      whole={reduceMotion()}
+                      scrollTop={tidyField.scrollTop}
+                      limit={tidyField.limit}
+                      onNeedHeight={growTidyField}
+                      className={COMPOSER_TEXT}
+                    />
+                  )}
+                  </div>
+                  {tidyHere && <TidyRow {...tidyRowProps} state={tidyHere} />}
 
                   <div data-composer-controls className="flex items-center gap-1 px-2 pb-2">
                     <button
@@ -5714,18 +5834,18 @@ export function App() {
                       />
                       <button
                         type="button"
+                        // The field keeps the focus, and a phone its keyboard.
+                        onMouseDown={(e) => e.preventDefault()}
                         onClick={handleStartTidy}
-                        aria-label={tidyHere?.phase === "working" ? "Tidy up is working" : "Tidy up this prompt"}
+                        data-tidy-button
+                        data-active={tidyRunning}
+                        aria-label={tidyRunning ? "Tidy up is cleaning" : "Tidy up this prompt"}
                         aria-keyshortcuts="Meta+Shift+U Control+Shift+U"
-                        aria-disabled={!prompt.trim() || tidyHere?.phase === "working" || undefined}
+                        aria-disabled={!prompt.trim() || tidyRunning || undefined}
                         title={prompt.trim() ? `Tidy up (${tidyShortcutLabel()})` : `Tidy up: write something first (${tidyShortcutLabel()})`}
-                        className="btn-icon btn-icon-sm !h-8 !w-8 aria-disabled:opacity-45"
+                        className="btn-icon btn-icon-sm !h-8 !w-8 aria-disabled:opacity-45 data-[active=true]:!bg-surface-selected data-[active=true]:!text-fg data-[active=true]:!opacity-100"
                       >
-                        {tidyHere?.phase === "working" ? (
-                          <Loader2 className="h-[17px] w-[17px] animate-spin" />
-                        ) : (
-                          <Sparkles className="h-[17px] w-[17px]" />
-                        )}
+                        <Sparkles className="h-[17px] w-[17px]" />
                       </button>
                       <VoiceButton
                         onTranscript={handleVoiceTranscript}

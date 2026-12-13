@@ -4,6 +4,7 @@ import path from "node:path";
 import {
   GrokBotAdapter,
   RepoHubStore,
+  composeTidyFrame,
   type AgentAdapter,
   type AgentEvent,
   type AgentId,
@@ -144,6 +145,17 @@ describe("persona turns on local engines", () => {
     expect(reply.metadata).toMatchObject({ personaId: "critic", personaHandle: "@critic", personaEngine: "claude" });
     expect(db.getThread(thread.id)!.agentSessions).toEqual({});
     expect(db.threadStates.latest(thread.id)!.state.decisions[0]).toMatchObject({ text: "Cut v1", by: "critic" });
+  });
+
+  it("hands a persona the frame Tidy up added, and keeps it out of the saved words", async () => {
+    const { db, claude, createThread, chat } = await startServer();
+    const thread = await createThread({ activeAgent: "antigravity" });
+    const frame = composeTidyFrame({ kind: "review", ambition: "solid" });
+    await chat(thread.id, { agent: "antigravity", prompt: "@critic is this too big?", tidyFrame: { kind: "review", ambition: "solid" } });
+    expect(claude.requests[0].prompt).toContain(`is this too big?\n\n${frame}`);
+    const asked = db.listMessages(thread.id).find((m) => m.role === "user")!;
+    expect(asked.content).toBe("@critic is this too big?");
+    expect(asked.metadata?.tidyFrame).toEqual({ kind: "review", ambition: "solid", text: frame });
   });
 
   it("keeps @grok- mentions on Grok Bot and honours a thread pinned to Grok Bot", async () => {

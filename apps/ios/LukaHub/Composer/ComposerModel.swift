@@ -10,7 +10,9 @@ import WebKit
 /// |---------------|------------------------------|------------------------------------------------|
 /// | composer      | `state` (`ComposerLogic.State`) | what the bar shows; `visible` shows or hides it |
 /// | composerText  | `key`, `text`, `focus`       | the page changed the text (sent, tidied, a transcript, another thread) |
+/// | composerTidy  | `key`, `phase`, `text`, `settled` | Tidy up streams: `start` dims and locks the field, `text` shows the words so far, `end` gives the field back, `release` (the row closed) lets the bar size to its text again |
 /// | composerFocus | —                            | puts the caret in the field                    |
+/// | composerHold  | —                            | the tap landing now leaves the keyboard up     |
 ///
 /// App → page: `window.__lukaComposer({type, …})` with `text`, `submit`, `stop`, `mic`,
 /// `micPrepare`, `menu` and `focus` (see `apps/web/src/utils/nativeComposer.ts`), and
@@ -22,6 +24,10 @@ final class ComposerModel: ObservableObject {
   @Published private(set) var isFocused = false
   /// Bumped when the field must take `text` as it is (a change that came from the page).
   @Published private(set) var textRevision = 0
+  /// The draft whose words are streaming in the field (ADR 0061). `text` stays Luka's own text
+  /// until the page says `end`, so sending, saving and Cancel never see a half-written one.
+  private(set) var tidyKey: String?
+  var isTidying: Bool { tidyKey != nil }
 
   weak var webView: WKWebView?
   weak var textView: UITextView?
@@ -30,8 +36,9 @@ final class ComposerModel: ObservableObject {
   private var sentHeight: CGFloat = -1
 
   /// Set before the page's own code runs, so the page knows this app has the native bar.
+  /// 2: the bar shows Tidy up's words as they stream (`composerTidy`).
   static let capabilityScript = WKUserScript(
-    source: "window.__lukaNativeComposer = 1;",
+    source: "window.__lukaNativeComposer = 2;",
     injectionTime: .atDocumentStart,
     forMainFrameOnly: true
   )
@@ -56,6 +63,8 @@ final class ComposerModel: ObservableObject {
     case "composer":
       guard let raw = body["state"] as? [String: Any] else { return }
       let next = ComposerLogic.State(raw)
+      // Another thread's draft: a height held for the last one's Tidy up row is void.
+      if next.key != state.key { (textView as? ComposerUITextView)?.releaseTidy() }
       if next != state { state = next }
       if !next.visible { blur() }
       // A page that just loaded has lost the height it was given.
@@ -72,15 +81,55 @@ final class ComposerModel: ObservableObject {
       // The phone kept a draft the page lost: give it back, so Send has the same text.
       if resolved != pageText { post(["type": "text", "key": key, "text": resolved]) }
       if body["focus"] as? Bool == true { focus() }
+    case "composerTidy":
+      guard let key = body["key"] as? String, let phase = body["phase"] as? String else { return }
+      tidy(phase, key: key, text: body["text"] as? String, settled: (body["settled"] as? NSNumber)?.intValue ?? 0)
     case "composerFocus":
       focus()
+    case "composerHold":
+      heldUntil = Date().addingTimeInterval(Self.holdTime)
     default:
       break
     }
   }
 
+  private func tidy(_ phase: String, key: String, text shown: String?, settled: Int) {
+    let field = textView as? ComposerUITextView
+    switch phase {
+    case "start":
+      guard key == state.key else { return }
+      tidyKey = key
+      field?.beginTidy()
+    case "text":
+      guard key == tidyKey, let shown else { return }
+      field?.showTidy(shown, settled: settled)
+    case "end":
+      guard key == tidyKey else { return }
+      endTidy(shown)
+    case "release":
+      if key == tidyKey { endTidy(nil) }
+      field?.releaseTidy()
+    default:
+      break
+    }
+  }
+
+  /// The field takes input again: with the tidied text, or with his own text and caret (nil).
+  private func endTidy(_ final: String?) {
+    guard let key = tidyKey else { return }
+    tidyKey = nil
+    if let final {
+      drafts.set(final, for: key)
+      text = final
+      textRevision += 1
+    }
+    (textView as? ComposerUITextView)?.endTidy(text, landed: final != nil)
+  }
+
   /// A new document: the page will report each draft again, and has no `--composer-h` yet.
   func pageDidStartLoading() {
+    endTidy(nil)
+    (textView as? ComposerUITextView)?.releaseTidy()
     syncedKeys.removeAll()
     sentHeight = -1
     if state.visible { state = ComposerLogic.State() }
@@ -89,7 +138,7 @@ final class ComposerModel: ObservableObject {
   // MARK: the field
 
   func userTyped(_ next: String) {
-    guard next != text else { return }
+    guard !isTidying, next != text else { return }
     text = next
     drafts.set(next, for: state.key)
     post(["type": "text", "key": state.key, "text": next])
@@ -106,12 +155,19 @@ final class ComposerModel: ObservableObject {
     textView?.becomeFirstResponder()
   }
 
+  /// Long enough for a tap to land, too short to get in the way of a swipe that follows it.
+  static let holdTime: TimeInterval = 0.8
+  private var heldUntil = Date.distantPast
+  /// False while a tap that only changes the text is landing: the field keeps the keyboard.
+  var mayEndEditing: Bool { !state.visible || Date() >= heldUntil }
+
   func blur() {
+    heldUntil = .distantPast
     textView?.resignFirstResponder()
   }
 
   func insertNewline() {
-    guard let textView else { return }
+    guard let textView, !isTidying else { return }
     if !textView.isFirstResponder { textView.becomeFirstResponder() }
     textView.insertText("\n")
   }

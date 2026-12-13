@@ -2,6 +2,10 @@
 
 Older lessons moved out of `docs/LESSONS.md` when it went over 40 (ADR 0042 decision 14, ledger B13). Newest moves on top; each block keeps the lessons word for word.
 
+## 2026-12-13 (moved by Tidy up slice 2)
+
+- 2026-12-11: B2's ledger row went `partial` without a "Missing: …" sentence; the targeted test run (`research.test.ts`) passed but CI's `researchLibrary.test.ts` failed → after any ledger edit run the whole `npm test` (or `node ops/qa/checks.mjs`), not a guessed test file.
+
 ## 2026-12-13 (moved by Changes slice 4)
 
 - 2026-12-11: The Craft Lab token writer passed its tests on a toy stylesheet and failed on the real one (`:root,\n[data-theme="dark"] {`), found only by a real Save → code that rewrites a repo file gets one test against the real file, and one real end-to-end run before the slice is called done.

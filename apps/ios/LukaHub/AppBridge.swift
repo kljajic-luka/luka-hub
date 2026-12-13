@@ -15,7 +15,7 @@ import WebKit
 /// | craftSnapshot | `id`, `x`, `y`, `w`, `h` in CSS px                    | PNG of that area back to `window.__lukaCraftSnapshot` (ADR 0048 A7) |
 /// | runActivity | `activity` (thread, step, phase, since) or null       | run Live Activity (ADR 0048 F6) |
 /// | notify | `title`, `body`, `tag` (`thread:<id>` opens that thread)    | local notification (ADR 0048 C4) |
-/// | composer, composerText, composerFocus | see `ComposerModel`             | the native composer (ADR 0048 F4) |
+/// | composer, composerText, composerTidy, composerFocus, composerHold | see `ComposerModel` | the native composer (ADR 0048 F4) |
 /// | contextMenu | `id`, `items`, `rect` (the pressed control's box, CSS px)  | a menu that drops from that control; the choice returns through `window.__lukaContextMenu` (`PageMenu`, ADR 0057) |
 ///
 /// Native → page: `window.__lukaSetNativeA11y(flags)` whenever an accessibility setting
@@ -159,7 +159,7 @@ final class AppBridge: NSObject, WKScriptMessageHandler {
       if let theme = body["theme"] as? String, ["light", "dark", "system"].contains(theme) { onTheme?(theme) }
     case "notify":
       notify(title: body["title"] as? String ?? "Luka Hub", body: body["body"] as? String ?? "", tag: body["tag"] as? String ?? "")
-    case "composer", "composerText", "composerFocus":
+    case "composer", "composerText", "composerTidy", "composerFocus", "composerHold":
       onComposer?(cmd, body)
     case "sheet", "sheetPainted":
       onSheet?(cmd, body)

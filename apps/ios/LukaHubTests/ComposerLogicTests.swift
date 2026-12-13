@@ -88,6 +88,61 @@ final class ComposerLogicTests: XCTestCase {
     XCTAssertEqual(ComposerLogic.elapsed(760), "12:40")
   }
 
+  // MARK: Tidy up
+
+  func testSmallestEditRebuildsTheTextAndTouchesOnlyWhatChanged() {
+    let pairs = [
+      ("um so the the tidy", "The um so the the tidy"), ("The tidy um thing", "The tidy thing"), ("", "a"), ("a", ""),
+      ("same", "same"), ("aaa", "aa"), ("go 👍🏽 now", "go 👍 now"), ("😀", "😁"), ("čas je", "Čas je"), ("one\ntwo", "one\n\ntwo")
+    ]
+    for (old, new) in pairs {
+      let edit = ComposerLogic.smallestEdit(from: old, to: new)
+      XCTAssertEqual((old as NSString).replacingCharacters(in: edit.range, with: edit.text), new, "\(old) -> \(new)")
+    }
+    let edit = ComposerLogic.smallestEdit(from: "The tidy um thing feels slow", to: "The tidy thing feels slow")
+    XCTAssertLessThanOrEqual(edit.range.length, 3)
+    XCTAssertEqual(edit.text, "")
+  }
+
+  @MainActor
+  func testTheStreamNeverBecomesTheDraft() {
+    let suite = "composer-tidy-\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let model = ComposerModel(drafts: ComposerDrafts(defaults: defaults))
+    let view = ComposerUITextView(frame: CGRect(x: 0, y: 0, width: 300, height: 60))
+    model.textView = view
+    model.handle("composer", ["state": ["visible": true, "key": "t1", "canSend": true]])
+    let raw = "um so the tidy feels slow"
+    view.text = raw
+    model.userTyped(raw)
+    view.selectedRange = NSRange(location: 5, length: 0)
+
+    // Cancel: his exact text and caret, with the draft untouched all along.
+    model.handle("composerTidy", ["phase": "start", "key": "t1"])
+    model.handle("composerTidy", ["phase": "text", "key": "t1", "text": "The tidy feels slow", "settled": 8])
+    XCTAssertEqual(view.text, "The tidy feels slow")
+    XCTAssertEqual(model.text, raw)
+    model.userTyped("The tidy feels slow")
+    XCTAssertEqual(model.text, raw, "the stream must not be saved as typing")
+    XCTAssertEqual(ComposerDrafts(defaults: defaults).text(for: "t1"), raw)
+    model.handle("composerTidy", ["phase": "end", "key": "t1", "text": NSNull()])
+    XCTAssertEqual(view.text, raw)
+    XCTAssertEqual(view.selectedRange, NSRange(location: 5, length: 0))
+    XCTAssertFalse(model.isTidying)
+
+    // Done: the tidied text is the draft, with the caret at its end.
+    model.handle("composerTidy", ["phase": "start", "key": "t1"])
+    model.handle("composerTidy", ["phase": "end", "key": "t1", "text": "The tidy feels slow."])
+    XCTAssertEqual(view.text, "The tidy feels slow.")
+    XCTAssertEqual(model.text, "The tidy feels slow.")
+    XCTAssertEqual(view.selectedRange, NSRange(location: 20, length: 0))
+
+    // Another draft's stream is ignored.
+    model.handle("composerTidy", ["phase": "start", "key": "t2"])
+    XCTAssertFalse(model.isTidying)
+  }
+
   // MARK: drafts
 
   func testDraftsSurviveAndThePhonesCopyWinsOnce() {

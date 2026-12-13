@@ -4,11 +4,15 @@ import {
   buildComposerMenu,
   createTextOrigin,
   hasNativeComposer,
+  nativeComposerStreamsTidy,
   onNativeComposerMessage,
   postNativeComposerState,
   postNativeComposerText,
+  postNativeComposerTidy,
+  pumpTidyToNative,
   type ComposerMenuInput
 } from "../src/utils/nativeComposer.ts";
+import { createTidyStream } from "../src/utils/promptTidy.ts";
 import type { AccountSnapshot } from "../src/types.ts";
 
 function fakeWindow(opts: { flag?: boolean; bridge?: boolean }) {
@@ -149,5 +153,49 @@ describe("composer placeholder", () => {
 
   it("drops keyboard hints on the phone", () => {
     expect(composerPlaceholder({ ...p, busy: true, touch: true })).toBe("Queue a follow-up…");
+  });
+});
+
+describe("Tidy up in the native field (ADR 0061)", () => {
+  it("streams only to an app that says it can, so an older one gets the text whole", () => {
+    const { win, posted } = fakeWindow({ flag: true, bridge: true });
+    expect(nativeComposerStreamsTidy(win)).toBe(false);
+    (win as unknown as { __lukaNativeComposer: number }).__lukaNativeComposer = 2;
+    expect(nativeComposerStreamsTidy(win)).toBe(true);
+    postNativeComposerTidy({ phase: "end", key: "t1", text: null }, win);
+    expect(posted).toEqual([{ cmd: "composerTidy", phase: "end", key: "t1", text: null }]);
+  });
+
+  it("sends the first words at once and then about 12 batches a second, never a stale one", () => {
+    vi.useFakeTimers();
+    try {
+      const original = "um so the tidy thing feels slow and it should stream";
+      const stream = createTidyStream({ original, schedule: (flush) => { const id = setTimeout(flush, 0); return () => clearTimeout(id); } });
+      const sent: { text: string; settled: number }[] = [];
+      const stop = pumpTidyToNative(stream, (text, settled) => sent.push({ text, settled }));
+      expect(sent).toEqual([]);
+      stream.append("The ");
+      vi.advanceTimersByTime(0);
+      expect(sent).toEqual([{ text: "The tidy thing feels slow and it should stream", settled: 4 }]);
+      const words = ["tidy ", "thing ", "feels ", "slow ", "and ", "it ", "should ", "stream"];
+      for (let i = 0; i < 100; i++) {
+        if (i < words.length) stream.append(words[i]);
+        vi.advanceTimersByTime(10);
+      }
+      // The words came over 80 ms: one batch for them, and nothing while nothing changes.
+      expect(sent.length).toBeLessThanOrEqual(3);
+      expect(sent.at(-1)).toEqual({ text: "The tidy thing feels slow and it should stream", settled: 46 });
+      stop();
+      stream.append("!");
+      vi.advanceTimersByTime(500);
+      expect(sent.at(-1)!.settled).toBe(46);
+
+      // Back in the thread: what streamed so far arrives at once.
+      const again: string[] = [];
+      pumpTidyToNative(stream, (text) => again.push(text))();
+      expect(again).toEqual(["The tidy thing feels slow and it should stream!"]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

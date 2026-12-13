@@ -1,9 +1,9 @@
-import type { IntentCard, TidyChip } from "./utils/promptTidy.ts";
+import type { TidyFrameChoice } from "@luka-ai-hub/core/tidyFrame";
+import type { TidyOutcomeReport, TidyStreamEvent } from "./utils/promptTidy.ts";
 import type { QuotaWallView } from "./utils/quotaWall.ts";
 import type {
   AccountAgentId,
   ProjectColor,
-  InteractiveQuestion,
   AccountSnapshot,
   AddAgyAccountResult,
   SwitchCapacityResult,
@@ -1306,6 +1306,8 @@ export async function* streamChat(
     explicitTarget?: boolean;
     /** Send and continue on another engine (ADR 0057): the thread moves to `agent` with this turn. */
     switchAgent?: boolean;
+    /** Tidy up's frame (ADR 0061): the choice only; the server builds the lines and adds them. */
+    tidyFrame?: TidyFrameChoice;
   } & HandoffOptions,
   signal?: AbortSignal
 ): AsyncIterable<StreamEvent> {
@@ -1383,43 +1385,36 @@ export async function warmVoice(): Promise<void> {
   }
 }
 
-/** ADR 0021: a fast model rewrites a long voice transcript into a clean prompt. */
-export type PromptTidyResponse =
-  | {
-      status: "questions";
-      questions: InteractiveQuestion[];
-      agent: string;
-      agentName: string;
-      modelLabel?: string;
-      durationMs: number;
-      card?: IntentCard;
-    }
-  | {
-      status: "done";
-      text: string;
-      agent: string;
-      agentName: string;
-      modelLabel?: string;
-      warnings: string[];
-      durationMs: number;
-      card?: IntentCard;
-    };
-
-/** Tidy up any prompt (ADR 0038). Never sends anything to an agent. */
-export async function tidyPrompt(
-  req: {
-    text: string;
-    workspaceId?: string;
-    threadId?: string;
-    answers?: { question: string; answer: string }[];
-    skipQuestions?: boolean;
-    /** ADR 0047: render again from this card (no new extraction), with this chip. */
-    card?: IntentCard;
-    chip?: TidyChip;
-  },
+/**
+ * Tidy up v3 (ADR 0061): one streamed call that only cleans the words. Yields the server's
+ * events as they come; never sends anything to an agent. Aborting the signal cancels the call.
+ */
+export async function* streamTidy(
+  req: { text: string; workspaceId?: string; threadId?: string },
   signal?: AbortSignal
-): Promise<PromptTidyResponse> {
-  return apiJson("/api/prompt/tidy", { method: "POST", body: JSON.stringify(req), ...(signal ? { signal } : {}) });
+): AsyncIterable<TidyStreamEvent> {
+  const res = await fetch("/api/prompt/tidy/stream", {
+    method: "POST",
+    headers: buildHeaders(),
+    body: JSON.stringify(req),
+    ...(signal ? { signal } : {})
+  });
+  if (!res.ok || !res.body) {
+    const errText = await readErrorText(res);
+    throw new ApiError(res.status, errText || `Tidy up failed (${res.status})`);
+  }
+  for await (const frame of readSseFrames(res, signal)) {
+    yield { event: frame.type as string, data: frame.data } as unknown as TidyStreamEvent;
+  }
+}
+
+/** What Luka did with a tidy (sent as is, edited, undone), for the run log. Best effort. */
+export async function reportTidyOutcome(runId: string, report: TidyOutcomeReport): Promise<void> {
+  try {
+    await apiJson(`/api/prompt/tidy/runs/${encodeURIComponent(runId)}/outcome`, { method: "POST", body: JSON.stringify(report) });
+  } catch {
+    // The first report wins (409 after); the log is never worth an error in the composer.
+  }
 }
 
 /** `missedSeconds`: speech the engine heard but couldn't turn into words, even on a second pass. */

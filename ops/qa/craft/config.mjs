@@ -25,5 +25,6 @@ export const CHECKS = {
   "stream-perf": { mode: "enforce", title: "While a fixture streams: no main-thread task over 50 ms, finished turns never re-render" },
   "thread-open": { mode: "enforce", title: "A 500-turn thread shows its newest turn within 500 ms of the click" },
   "composer": { mode: "enforce", title: "Composer: every control keeps its x-position idle, running and dictating; ⏎ queues an editable chip; Esc stops the agent within 300 ms" },
+  "tidy-stream": { mode: "enforce", title: "Tidy up: the button is pressed and the box dimmed within 100 ms, the first words show within 100 ms of arriving, the box keeps its size and place while the words stream and when they land, no frame over 50 ms; at 1440 and 390 px" },
   "stream-shift": { mode: "enforce", title: "While scrolled up during a stream: the first visible line moves 0 px; a 1 px wheel up stops following and shows Jump to latest within 100 ms" }
 };

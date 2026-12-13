@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import {
-  RepoHubStore, classifyUsageSignal, type AgentAdapter, type AgentEvent, type AgentRequest, type AgentResponse
+  RepoHubStore, classifyUsageSignal, composeTidyFrame, type AgentAdapter, type AgentEvent, type AgentRequest, type AgentResponse
 } from "@luka-ai-hub/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AccountsService } from "../src/accounts.js";
@@ -203,7 +203,7 @@ describe("the out-of-usage card on a thread", () => {
     }
   }
 
-  async function setup(opts: { reading?: boolean } = {}) {
+  async function setup(opts: { reading?: boolean; firstTurn?: Record<string, unknown> } = {}) {
     // Only the wall clock is faked, so the job's time can pass while real requests still work.
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(T0);
@@ -247,7 +247,7 @@ describe("the out-of-usage card on a thread", () => {
         windows: [{ window: "5h", usedFraction: 1, resetsAt: new Date(reset).toISOString(), status: "rejected" }]
       });
     };
-    expect((await turn("claude", "Do the three steps.")).status).toBe(200);
+    expect((await turn("claude", "Do the three steps.", opts.firstTurn)).status).toBe(200);
     const failed = db.listMessages(thread.id).at(-1)!;
     const wall = `/api/threads/${thread.id}/quota-wall/${failed.id}`;
     const settle = async (check: () => boolean | Promise<boolean>) => {
@@ -277,6 +277,13 @@ describe("the out-of-usage card on a thread", () => {
     expect(view.prompts.codex.endsWith("The request:\nDo the three steps.")).toBe(true);
     expect(view.prompts.claude).toContain("The limit has reset.");
     expect((await call("GET", `/api/threads/${thread.id}/quota-wall/nope`)).status).toBe(404);
+  });
+
+  it("offers the request with the frame Tidy up added, as it was sent", async () => {
+    const { wall, call } = await setup({ firstTurn: { tidyFrame: { kind: "review", ambition: "solid" } } });
+    const view = (await call("GET", wall)).json;
+    const frame = composeTidyFrame({ kind: "review", ambition: "solid" });
+    expect(view.prompts.codex.endsWith(`The request:\nDo the three steps.\n\n${frame}`)).toBe(true);
   });
 
   it("sends a waiting request once, one minute after the reset, into the engine's own session", async () => {

@@ -35,3 +35,4 @@ export * from "./brain/digest.js";
 export * from "./brain/sourceTrust.js";
 export * from "./brain/replay.js";
 export * from "./brain/health.js";
+export * from "./tidyFrame.js";
