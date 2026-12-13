@@ -7,7 +7,8 @@ import { promisify } from "node:util";
 import { ATTACHMENT_INLINE_TEXT_MAX_BYTES, formatPreparedAttachmentBody, type AttachmentSendPreview } from "@luka-ai-hub/core";
 import { describe, expect, it } from "vitest";
 import { docxParagraph, makeDocx, makePdf, makeZip } from "../../../ops/qa/documentFixtures.mjs";
-import { DOCUMENT_LIMITS, DocumentReader, documentPlan, isolatedNode, runDocumentWorker, type DocumentText } from "../src/attachments/documents.js";
+import { DOCUMENT_LIMITS, DocumentReader, documentPlan, runDocumentWorker, type DocumentText } from "../src/attachments/documents.js";
+import { isolatedNode } from "../src/attachments/isolated.js";
 import { maskSecretsInText } from "../src/attachments/safety.js";
 import { layOutDocument } from "../src/attachments/send.js";
 import { receiptsOf, startServer } from "./helpers/attachmentHub.js";
@@ -75,7 +76,9 @@ describe("reading documents in the child process (PR 11)", () => {
       pageCount: null,
       pages: [{ page: 1, text: "# Plan & scope\n- first\tstep\na1 | b1\nkept 1 < 2 A\n\nFootnotes:\na note" }],
       pictures: 1,
-      comments: true
+      comments: true,
+      headers: false,
+      footers: false
     });
   });
 
@@ -224,6 +227,24 @@ describe("documents in a message", () => {
     expect(chat.status).toBe(200);
     expect(s[agent].requests.at(-1)!.prompt).toContain("echo one");
     expect(receiptsOf(s.userMessages().at(-1)!)[0]).toMatchObject({ deliveryMode: "inline_text", selection: { pageRange: "5" }, document: { pageCount: 5, sentPages: "5" } });
+  });
+
+  it("names the headers and footers of a Word file that were left out, when they hold anything", async () => {
+    const s = await startServer();
+    const part = (name: string, inner: string): [string, string] => [`word/${name}.xml`, `<w:hdr>${inner}</w:hdr>`];
+    const noteOf = async (name: string, parts: Array<[string, string]>) => {
+      const file = await s.upload(name, makeDocx(docxParagraph("Body text"), parts), DOCX);
+      const preview = await previewOf(s, [{ attachmentId: file.id }]);
+      expect(preview.prompt).not.toContain("Draft for review");
+      return preview.blocks[0]!.note;
+    };
+    const words = docxParagraph("Draft for review");
+    expect(await noteOf("both.docx", [part("header1", words), part("footer2", "<w:p><w:r><w:drawing/></w:r></w:p>"), ["word/comments.xml", "<w:comments/>"]])).toBe(
+      "Not included: comments, headers and footers."
+    );
+    expect(await noteOf("footer.docx", [part("footer1", words)])).toBe("Not included: footers.");
+    // Word writes empty ones too.
+    expect(await noteOf("empty.docx", [part("header1", "<w:p/>"), part("footer1", "<w:p/>")])).toBeUndefined();
   });
 
   it("keeps the picked pages in a queued follow-up", async () => {

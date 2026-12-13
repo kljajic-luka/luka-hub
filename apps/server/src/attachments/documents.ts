@@ -1,11 +1,10 @@
-import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { AttachmentBlobSummary, AttachmentFileKind } from "@luka-ai-hub/core";
+import { DerivedCache, derivativeKey } from "./derived.js";
+import { createSlots, isolatedNode, runIsolated } from "./isolated.js";
 import { maskSecretsInText } from "./safety.js";
 import type { AttachmentScope, AttachmentStorage } from "./storage.js";
 
@@ -16,7 +15,7 @@ import type { AttachmentScope, AttachmentStorage } from "./storage.js";
  */
 
 /** Part of every cache key and file name: raise it when the text of the same file can change. */
-export const DOCUMENT_CONVERTER_VERSION = "d1";
+export const DOCUMENT_CONVERTER_VERSION = "d2";
 
 export interface DocumentLimits {
   /** Wall clock for one document. */
@@ -105,28 +104,6 @@ export function documentFailureReason(failure: DocumentFailure, format: Document
   }
 }
 
-const SANDBOX_EXEC = "/usr/bin/sandbox-exec";
-/** macOS: whatever runs in the child, it cannot connect, write a file or start a program. */
-const SANDBOX_PROFILE = "(version 1)(allow default)(deny network*)(deny file-write*)(deny process-fork)";
-
-/**
- * The command that runs a script which may read itself and `readable`, and nothing else. Node
- * refuses other files, writing and child processes everywhere. macOS also refuses connections;
- * on other systems the script only finds no ready-made way to open one.
- */
-export function isolatedNode(script: string, opts: { readable: string[]; heapMb: number; args?: string[] }): [string, string[]] {
-  const node = [
-    "--permission",
-    ...[script, ...opts.readable].map((file) => `--allow-fs-read=${file}`),
-    `--max-old-space-size=${opts.heapMb}`,
-    script,
-    ...(opts.args ?? [])
-  ];
-  return process.platform === "darwin"
-    ? [SANDBOX_EXEC, ["-p", SANDBOX_PROFILE, process.execPath, ...node]]
-    : [process.execPath, node];
-}
-
 /** The built file in a running hub; the source, which Node runs as it is, in the tests. */
 function workerPath(): string {
   const built = fileURLToPath(new URL("./documentWorker.js", import.meta.url));
@@ -137,19 +114,8 @@ function pdfLibraryDir(): string {
   return path.dirname(createRequire(import.meta.url).resolve("pdfjs-dist/package.json"));
 }
 
-/** The memory the child uses now, in bytes. The heap limit alone does not cover buffers. */
-function childMemory(pid: number): Promise<number> {
-  return new Promise((resolve) => {
-    const ps = spawn("/bin/ps", ["-o", "rss=", "-p", String(pid)], { stdio: ["ignore", "pipe", "ignore"], env: {} });
-    let out = "";
-    ps.stdout.on("data", (chunk: Buffer) => (out += chunk.toString("latin1")));
-    ps.on("error", () => resolve(0));
-    ps.on("close", () => resolve((Number.parseInt(out, 10) || 0) * 1024));
-  });
-}
-
 type WorkerAnswer =
-  | { ok: true; pageCount: number | null; pages: Array<{ page: number; text: string }>; pictures?: number; comments?: boolean }
+  | { ok: true; pageCount: number | null; pages: Array<{ page: number; text: string }>; pictures?: number; comments?: boolean; headers?: boolean; footers?: boolean }
   | { ok: false; failure: DocumentFailure; pageCount: number | null };
 
 export async function runDocumentWorker(opts: {
@@ -162,107 +128,71 @@ export async function runDocumentWorker(opts: {
   const limits = opts.limits ?? DOCUMENT_LIMITS;
   const worker = fs.realpathSync(workerPath());
   const libDir = `${fs.realpathSync(pdfLibraryDir())}${path.sep}`;
-  const input = await fs.promises.open(opts.file, "r");
-  try {
-    return await new Promise((resolve) => {
-      const [command, args] = isolatedNode(worker, {
-        readable: [libDir],
-        heapMb: limits.heapMb,
-        args: [
-          JSON.stringify({
-            format: opts.format,
-            pages: opts.pages,
-            pdfLibUrl: pathToFileURL(libDir).href,
-            maxPages: limits.maxPages,
-            maxTextBytes: limits.maxTextBytes,
-            maxEntryBytes: limits.maxEntryBytes
-          })
-        ]
-      });
-      // No environment: the hub's own holds keys the child has no use for.
-      const child = spawn(command, args, { stdio: [input.fd, "pipe", "ignore"], env: {}, cwd: os.tmpdir() });
-
-      let settled = false;
-      let pageCount: number | null = null;
-      let received = 0;
-      let buffered: Buffer[] = [];
-      const finish = (answer: WorkerAnswer) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(deadline);
-        clearInterval(memory);
-        child.kill("SIGKILL");
-        resolve(answer);
-      };
-      const fail = (failure: DocumentFailure) => finish({ ok: false, failure, pageCount });
-      const deadline = setTimeout(() => fail("too_heavy"), limits.timeoutMs);
-      const memory = setInterval(() => {
-        if (child.pid) void childMemory(child.pid).then((rss) => rss > limits.maxRssBytes && fail("too_heavy"));
-      }, 250);
-      const read = (line: string) => {
-        const answer = JSON.parse(line) as { ok?: boolean; reason?: DocumentFailure; pageCount?: number | null };
-        if (typeof answer.pageCount === "number") pageCount = answer.pageCount;
-        if (answer.ok === true) finish(answer as WorkerAnswer);
-        else if (answer.ok === false) fail(answer.reason ?? "malformed");
-      };
-      child.stdout!.on("data", (chunk: Buffer) => {
-        // Escaped text can be longer than the text itself, never six times as long.
-        received += chunk.length;
-        if (received > limits.maxTextBytes * 6 + 1024 * 1024) return fail("too_large");
-        buffered.push(chunk);
-        if (!chunk.includes(10)) return;
-        const lines = Buffer.concat(buffered).toString("utf8").split("\n");
-        buffered = [Buffer.from(lines.pop()!)];
-        try {
-          for (const line of lines) if (line) read(line);
-        } catch {
-          fail("malformed");
-        }
-      });
-      child.on("error", () => fail("unavailable"));
-      // It ended without an answer: after the page count the document broke it, before that it
-      // either ran out of memory or never started.
-      child.on("close", (code, signal) => fail(pageCount !== null || signal !== null ? "too_heavy" : code === 0 ? "malformed" : "unavailable"));
-    });
-  } finally {
-    await input.close().catch(() => undefined);
+  let pageCount: number | null = null;
+  const result = await runIsolated<WorkerAnswer>({
+    file: opts.file,
+    command: isolatedNode(worker, {
+      readable: [libDir],
+      heapMb: limits.heapMb,
+      args: [
+        JSON.stringify({
+          format: opts.format,
+          pages: opts.pages,
+          pdfLibUrl: pathToFileURL(libDir).href,
+          maxPages: limits.maxPages,
+          maxTextBytes: limits.maxTextBytes,
+          maxEntryBytes: limits.maxEntryBytes
+        })
+      ]
+    }),
+    // Escaped text can be longer than the text itself, never six times as long.
+    limits: { timeoutMs: limits.timeoutMs, maxRssBytes: limits.maxRssBytes, maxOutputBytes: limits.maxTextBytes * 6 + 1024 * 1024 },
+    onLine: (line) => {
+      const answer = line as { ok?: boolean; reason?: DocumentFailure; pageCount?: number | null };
+      if (typeof answer.pageCount === "number") pageCount = answer.pageCount;
+      if (answer.ok === true) return answer as WorkerAnswer;
+      return answer.ok === false ? { ok: false, failure: answer.reason ?? "malformed", pageCount } : undefined;
+    }
+  });
+  if ("answer" in result) return result.answer;
+  const { stopped } = result;
+  const fail = (failure: DocumentFailure): WorkerAnswer => ({ ok: false, failure, pageCount });
+  switch (stopped.why) {
+    case "too_heavy":
+    case "too_large":
+      return fail(stopped.why);
+    case "garbled":
+      return fail("malformed");
+    case "ended":
+      // After the page count the document broke it. Before that it either ran out of memory or never started.
+      return fail(pageCount !== null || stopped.signal !== null ? "too_heavy" : stopped.code === 0 ? "malformed" : "unavailable");
+    default:
+      return fail("unavailable");
   }
 }
 
-/** Runs at most this many readers at once, so a batch of PDFs does not take over the Mac. */
-const MAX_READERS = 2;
-let running = 0;
-const waiting: Array<() => void> = [];
-async function withReaderSlot<T>(work: () => Promise<T>): Promise<T> {
-  if (running >= MAX_READERS) await new Promise<void>((resolve) => waiting.push(resolve));
-  else running += 1;
-  try {
-    return await work();
-  } finally {
-    const next = waiting.shift();
-    if (next) next();
-    else running -= 1;
-  }
-}
+/** Documents read at the same time. */
+const withReaderSlot = createSlots(2);
 
-/** A limit can be hit because the Mac was busy, so such an answer is only kept this long. */
-const RETRY_AFTER_MS = 5 * 60_000;
+/** Failures that a busy Mac can cause. */
 const PASSING_FAILURES: ReadonlySet<DocumentFailure> = new Set(["too_heavy", "unavailable"]);
 
 export class DocumentReader {
   private readonly limits: DocumentLimits;
-  private readonly now: () => number;
   private readonly run: typeof runDocumentWorker;
-  private readonly recent = new Map<string, { until: number; doc: DocumentText }>();
-  private readonly inFlight = new Map<string, Promise<DocumentText>>();
+  private readonly texts: DerivedCache<DocumentText>;
 
   constructor(
     private readonly storage: AttachmentStorage,
     opts: { limits?: Partial<DocumentLimits>; now?: () => number; run?: typeof runDocumentWorker } = {}
   ) {
     this.limits = { ...DOCUMENT_LIMITS, ...opts.limits };
-    this.now = opts.now ?? Date.now;
     this.run = opts.run ?? runDocumentWorker;
+    this.texts = new DerivedCache(storage, {
+      version: DOCUMENT_CONVERTER_VERSION,
+      now: opts.now ?? Date.now,
+      passes: (doc) => doc.failure !== undefined && PASSING_FAILURES.has(doc.failure)
+    });
   }
 
   /**
@@ -283,53 +213,19 @@ export class DocumentReader {
     return missing.length === 0 ? whole : this.load(blob, format, pages, scope);
   }
 
-  private async load(
+  private load(
     blob: AttachmentBlobSummary,
     format: DocumentFormat,
     pages: readonly number[] | null,
     scope?: AttachmentScope
   ): Promise<DocumentText> {
-    const key = createHash("sha256")
-      .update(JSON.stringify([blob.sha256, DOCUMENT_CONVERTER_VERSION, format, pages]))
-      .digest("hex")
-      .slice(0, 32);
-    const id = `${blob.id}:${key}`;
-    const recent = this.recent.get(id);
-    if (recent && recent.until > this.now()) return recent.doc;
-    const ongoing = this.inFlight.get(id);
-    if (ongoing) return ongoing;
-    const work = this.loadOrRead(blob, format, pages, key, id, scope).finally(() => this.inFlight.delete(id));
-    this.inFlight.set(id, work);
-    return work;
-  }
-
-  private async loadOrRead(
-    blob: AttachmentBlobSummary,
-    format: DocumentFormat,
-    pages: readonly number[] | null,
-    key: string,
-    id: string,
-    scope?: AttachmentScope
-  ): Promise<DocumentText> {
-    const kept = await this.storage.readDerivative(blob.id, DOCUMENT_CONVERTER_VERSION, key, scope);
-    if (kept) {
-      try {
-        return JSON.parse(kept.toString("utf8")) as DocumentText;
-      } catch {
-        // A damaged copy is read again and replaced.
-      }
-    }
-    const answer = await withReaderSlot(async () =>
-      this.run({ format, pages, limits: this.limits, file: await this.storage.deliverableBlobPath(blob.id, scope) })
-    );
-    const doc = answer.ok ? masked(format, answer) : { format, failure: answer.failure, pageCount: answer.pageCount, pages: [] };
-    if (doc.failure && PASSING_FAILURES.has(doc.failure)) {
-      if (this.recent.size > 100) this.recent.clear();
-      this.recent.set(id, { until: this.now() + RETRY_AFTER_MS, doc });
-    } else {
-      await this.storage.writeDerivative(blob.id, DOCUMENT_CONVERTER_VERSION, key, Buffer.from(JSON.stringify(doc)), scope);
-    }
-    return doc;
+    const key = derivativeKey(blob.sha256, DOCUMENT_CONVERTER_VERSION, format, pages);
+    return this.texts.get(blob, key, scope, async () => {
+      const answer = await withReaderSlot(async () =>
+        this.run({ format, pages, limits: this.limits, file: await this.storage.deliverableBlobPath(blob.id, scope) })
+      );
+      return answer.ok ? masked(format, answer) : { format, failure: answer.failure, pageCount: answer.pageCount, pages: [] };
+    });
   }
 }
 
@@ -343,7 +239,9 @@ function masked(format: DocumentFormat, answer: Extract<WorkerAnswer, { ok: true
   });
   const leftOut = [
     ...(answer.pictures ? [answer.pictures === 1 ? "1 picture" : `${answer.pictures} pictures`] : []),
-    ...(answer.comments ? ["comments"] : [])
+    ...(answer.comments ? ["comments"] : []),
+    ...(answer.headers ? ["headers"] : []),
+    ...(answer.footers ? ["footers"] : [])
   ];
   return {
     format,

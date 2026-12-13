@@ -268,11 +268,20 @@ async function readDocx(bytes: Buffer) {
   }
   const text = [body.text, ...notes].filter(Boolean).join("\n\n");
   if (!new TextBudget().take(text)) throw new Refused("too_large");
+  /** Word writes empty header and footer parts too. Only one with words or a picture is worth a mention. */
+  const holds = (part: RegExp) =>
+    [...entries].some(([name, entry]) => {
+      if (!part.test(name)) return false;
+      const found = wordText(readEntry(bytes, entry));
+      return Boolean(found.text) || found.pictures > 0;
+    });
   return {
     pageCount: null,
     pages: [{ page: 1, text: isReadable(text) ? text : "" }],
     pictures: body.pictures,
-    comments: entries.has("word/comments.xml")
+    comments: entries.has("word/comments.xml"),
+    headers: holds(/^word\/header\d*\.xml$/),
+    footers: holds(/^word\/footer\d*\.xml$/)
   };
 }
 
