@@ -122,7 +122,13 @@ import { POLL_RUNS_EVENT } from "./utils/runActivity.ts";
 import { composerKeyAction } from "./utils/composerKeys.ts";
 import { composerPlaceholder } from "./utils/composerPlaceholder.ts";
 import { ClaudeRecovery, useClaudeConnection } from "./components/ClaudeConnection.tsx";
-import { focusNativeComposer, hasNativeComposer } from "./utils/nativeComposer.ts";
+import {
+  focusNativeComposer,
+  hasNativeComposer,
+  postNativeAttachmentPicker,
+  type NativeAttachedFilePayload,
+  type NativeAttachmentSource
+} from "./utils/nativeComposer.ts";
 import { useNativeSheet, usePrewarmNativeSheet } from "./hooks/useNativeSheet.ts";
 import { hasNativeSheet } from "./utils/nativeSheet.ts";
 import { isIphoneApp, readLeftAt, reopenLimitMs, reopensOnHome, writeLeftAt } from "./utils/reopenRule.ts";
@@ -137,9 +143,25 @@ import { VoiceButton } from "./components/VoiceButton.tsx";
 import { useMobileViewport } from "./hooks/useMobileViewport.ts";
 import { TidyRow } from "./components/composer/TidyRow.tsx";
 import { TidyStreamField } from "./components/composer/TidyStreamField.tsx";
-import { AttachmentTileStrip } from "./components/composer/AttachmentTileStrip.tsx";
-import { getOrCreatePreThreadKey } from "./utils/attachmentDraftSync.ts";
 import {
+  AttachmentPlusMenu,
+  MissingBytesNotice
+} from "./components/composer/AttachmentPlusMenu.tsx";
+import { AttachmentTileStrip } from "./components/composer/AttachmentTileStrip.tsx";
+import {
+  flushTarget as flushAttachmentDraftTarget,
+  getOrCreatePreThreadKey,
+  queueDraftSave as queueAttachmentDraftSave
+} from "./utils/attachmentDraftSync.ts";
+import {
+  classifyClipboardPaste,
+  decodeBase64ToFile,
+  insertTextAtSelection,
+  unavailableSourceMessage,
+  type AttachmentIntakeSource
+} from "./utils/attachmentIntake.ts";
+import {
+  addPlaceholderTiles,
   cancelTileUpload,
   clearStrip,
   closeTileViewer,
@@ -157,6 +179,10 @@ import {
   type AttachmentStripState,
   type StripTransitionResult
 } from "./utils/attachmentTileStrip.ts";
+import {
+  createAttachmentUploadManager,
+  type AttachmentUploadManager
+} from "./utils/attachmentUploader.ts";
 import { WorkspaceSidebar } from "./components/WorkspaceSidebar.tsx";
 import { FrictionButton } from "./components/FrictionButton.tsx";
 import { AutoRunPill, AutoRunThreadBar } from "./components/AutoRunControls.tsx";
@@ -341,6 +367,7 @@ import {
 import { SheetGrabber } from "./components/SheetGrabber.tsx";
 import { reduceMotion } from "./utils/a11yFlags.ts";
 import { coerceTidyFrameChoice, type TidyFrameChoice } from "@luka-ai-hub/core/tidyFrame";
+import type { AttachmentDraftItem } from "@luka-ai-hub/core/attachments";
 
 const LAST_THREAD_KEY = "luka_last_thread_id";
 /** Voice notes this long get a Tidy-up offer (ADR 0021). */
@@ -740,9 +767,42 @@ export function App() {
   activeStripKeyRef.current = attachmentStripKey;
   const seededAttachmentFixtureKeysRef = useRef(new Set<string>());
   const hydratedAttachmentDraftKeysRef = useRef(new Set<string>());
+  const photosInputRef = useRef<HTMLInputElement | null>(null);
+  const cameraInputRef = useRef<HTMLInputElement | null>(null);
+  const filesInputRef = useRef<HTMLInputElement | null>(null);
+  const reselectInputRef = useRef<HTMLInputElement | null>(null);
+  const reselectItemIdRef = useRef<string | null>(null);
+  const [missingBytesKey, setMissingBytesKey] = useState<string | null>(null);
+  const pendingCaretRef = useRef<{ key: string; caret: number } | null>(null);
+  const attachmentUploadManagerRef = useRef<AttachmentUploadManager | null>(null);
+  const attachmentDraftRevisionRef = useRef<Record<string, number>>({});
+  const attachmentDraftTargetRef = useRef<
+    Record<string, { workspaceId: string; threadId?: string | null; preThreadKey?: string | null }>
+  >({});
+  const attachmentPromptKeyRef = useRef<Record<string, string>>({});
+  const scheduleAttachmentDraftSyncRef = useRef<(key: string) => void>(() => undefined);
+  const requestReselectRef = useRef<(clientItemId: string) => void>(() => undefined);
+  const activeUploadScopeRef = useRef<{ workspaceId: string; threadId?: string | null }>({
+    workspaceId: activeWorkspaceId,
+    threadId: activeThreadId ?? null
+  });
+  activeUploadScopeRef.current = {
+    workspaceId: activeWorkspaceId,
+    threadId: activeThreadId ?? null
+  };
+  attachmentPromptKeyRef.current[attachmentStripKey] = draftKey;
 
   useEffect(() => {
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") {
+        attachmentUploadManagerRef.current?.pauseAllInFlight();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
     return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      attachmentUploadManagerRef.current?.dispose();
+      attachmentUploadManagerRef.current = null;
       for (const strip of Object.values(attachmentStripsRef.current)) {
         revokePreviewUrls(clearStrip(strip).revokedUrls);
       }
@@ -773,10 +833,13 @@ export function App() {
     const target = activeThreadId
       ? { workspaceId: activeWorkspaceId, threadId: activeThreadId }
       : { workspaceId: activeWorkspaceId, preThreadKey: getOrCreatePreThreadKey(activeWorkspaceId) };
+    attachmentDraftTargetRef.current[attachmentStripKey] = target;
+    attachmentPromptKeyRef.current[attachmentStripKey] = draftKey;
     void fetchAttachmentDraft(target)
       .then((res) => {
         if (cancelled) return;
         hydratedAttachmentDraftKeysRef.current.add(attachmentStripKey);
+        attachmentDraftRevisionRef.current[attachmentStripKey] = res.draft.revision;
         if (res.draft.items.length === 0) return;
         const current = attachmentStripsRef.current[attachmentStripKey];
         if (current && current.tiles.length > 0) return;
@@ -791,24 +854,31 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [attachmentsEnabled, activeWorkspaceId, activeThreadId, attachmentStripKey]);
+  }, [attachmentsEnabled, activeWorkspaceId, activeThreadId, attachmentStripKey, draftKey]);
 
   const attachmentStripHandlers = useMemo(
     () => ({
-      onRemove: (clientItemId: string) =>
+      onRemove: (clientItemId: string) => {
+        const key = activeStripKeyRef.current;
+        attachmentUploadManagerRef.current?.remove(clientItemId);
         updateStripMapForKey(
-          activeStripKeyRef.current,
+          key,
           (cur) => removeTile(cur, clientItemId),
           attachmentStripsRef,
           setAttachmentStripsByKey
-        ),
-      onUndo: () =>
+        );
+        scheduleAttachmentDraftSyncRef.current(key);
+      },
+      onUndo: () => {
+        const key = activeStripKeyRef.current;
         updateStripMapForKey(
-          activeStripKeyRef.current,
+          key,
           (cur) => undoRemoveTile(cur),
           attachmentStripsRef,
           setAttachmentStripsByKey
-        ),
+        );
+        scheduleAttachmentDraftSyncRef.current(key);
+      },
       onDismissUndo: () =>
         updateStripMapForKey(
           activeStripKeyRef.current,
@@ -816,34 +886,88 @@ export function App() {
           attachmentStripsRef,
           setAttachmentStripsByKey
         ),
-      onReorder: (fromIndex: number, toIndex: number) =>
+      onReorder: (fromIndex: number, toIndex: number) => {
+        const key = activeStripKeyRef.current;
         updateStripMapForKey(
-          activeStripKeyRef.current,
+          key,
           (cur) => reorderTile(cur, fromIndex, toIndex),
           attachmentStripsRef,
           setAttachmentStripsByKey
-        ),
-      onMoveDelta: (clientItemId: string, delta: -1 | 1) =>
+        );
+        scheduleAttachmentDraftSyncRef.current(key);
+      },
+      onMoveDelta: (clientItemId: string, delta: -1 | 1) => {
+        const key = activeStripKeyRef.current;
         updateStripMapForKey(
-          activeStripKeyRef.current,
+          key,
           (cur) => moveTileByDelta(cur, clientItemId, delta),
           attachmentStripsRef,
           setAttachmentStripsByKey
-        ),
-      onCancel: (clientItemId: string) =>
+        );
+        scheduleAttachmentDraftSyncRef.current(key);
+      },
+      onCancel: (clientItemId: string) => {
+        const key = activeStripKeyRef.current;
+        attachmentUploadManagerRef.current?.cancel(clientItemId);
         updateStripMapForKey(
-          activeStripKeyRef.current,
+          key,
           (cur) => cancelTileUpload(cur, clientItemId),
           attachmentStripsRef,
           setAttachmentStripsByKey
-        ),
-      onRetry: (clientItemId: string) =>
+        );
+        scheduleAttachmentDraftSyncRef.current(key);
+      },
+      onRetry: (clientItemId: string) => {
+        const key = activeStripKeyRef.current;
+        const tile = attachmentStripsRef.current[key]?.tiles.find(
+          (t) => t.item.clientItemId === clientItemId
+        );
+        if (tile?.item.state === "needs_reselect") {
+          requestReselectRef.current(clientItemId);
+          return;
+        }
+        const outcome = attachmentUploadManagerRef.current?.retry(
+          clientItemId,
+          activeUploadScopeRef.current
+        );
+        if (outcome?.mode === "needs_reselect") {
+          updateStripMapForKey(
+            key,
+            (cur) =>
+              cur.tiles.some((t) => t.item.clientItemId === clientItemId)
+                ? {
+                    state: {
+                      ...cur,
+                      tiles: cur.tiles.map((t) =>
+                        t.item.clientItemId === clientItemId
+                          ? {
+                              ...t,
+                              errorMessage: "Reselect file to continue",
+                              item: {
+                                ...t.item,
+                                state: "needs_reselect",
+                                statusNote: "Reselect file to continue"
+                              }
+                            }
+                          : t
+                      )
+                    },
+                    revokedUrls: []
+                  }
+                : { state: cur, revokedUrls: [] },
+            attachmentStripsRef,
+            setAttachmentStripsByKey
+          );
+          requestReselectRef.current(clientItemId);
+          return;
+        }
         updateStripMapForKey(
-          activeStripKeyRef.current,
+          key,
           (cur) => retryTile(cur, clientItemId),
           attachmentStripsRef,
           setAttachmentStripsByKey
-        ),
+        );
+      },
       onOpenViewer: (clientItemId: string) =>
         updateStripMapForKey(
           activeStripKeyRef.current,
@@ -864,6 +988,18 @@ export function App() {
   const stripHere = attachmentsEnabled ? (attachmentStripsByKey[attachmentStripKey] ?? null) : null;
 
   const prompt = draftsByThread[draftKey] ?? "";
+  useLayoutEffect(() => {
+    const pending = pendingCaretRef.current;
+    if (!pending || pending.key !== draftKey) return;
+    pendingCaretRef.current = null;
+    const el = composerRef.current;
+    if (!el) return;
+    try {
+      el.setSelectionRange(pending.caret, pending.caret);
+    } catch {
+      // Ignore selection errors when textarea is unmounted or covered
+    }
+  }, [prompt, draftKey]);
   const sending = sendingByThread.has(draftKey);
   const messages = useMemo(
     () => (activeThreadId ? (messagesByThread[activeThreadId] ?? []) : []),
@@ -4776,8 +4912,232 @@ export function App() {
     workspaceName: activeWorkspace.name,
     touch: nativeComposer || touchOnly || narrow
   });
+
+  const attachmentSyncTimersRef = useRef<Record<string, number>>({});
+  useEffect(() => {
+    return () => {
+      for (const timer of Object.values(attachmentSyncTimersRef.current)) {
+        window.clearTimeout(timer);
+      }
+      attachmentSyncTimersRef.current = {};
+    };
+  }, []);
+
+  const scheduleAttachmentDraftSync = useCallback((key: string) => {
+    if (!attachmentsEnabled) return;
+    if (
+      typeof window !== "undefined" &&
+      new URLSearchParams(window.location.search).get("attachmentFixtures") === "1"
+    ) {
+      return;
+    }
+    const prevTimer = attachmentSyncTimersRef.current[key];
+    if (prevTimer !== undefined) window.clearTimeout(prevTimer);
+    attachmentSyncTimersRef.current[key] = window.setTimeout(() => {
+      delete attachmentSyncTimersRef.current[key];
+      const wsId = activeWorkspaceIdRef.current;
+      const tid = activeThreadIdRef.current;
+      const fallbackTarget =
+        key === activeStripKeyRef.current && wsId
+          ? tid
+            ? { workspaceId: wsId, threadId: tid }
+            : { workspaceId: wsId, preThreadKey: getOrCreatePreThreadKey(wsId) }
+          : null;
+      const target = attachmentDraftTargetRef.current[key] ?? fallbackTarget;
+      if (!target) return;
+      attachmentDraftTargetRef.current[key] = target;
+      const strip = attachmentStripsRef.current[key];
+      const promptKey = attachmentPromptKeyRef.current[key] ?? (target.threadId ?? "__hub__");
+      const text = draftsByThreadRef.current[promptKey] ?? "";
+      const baseRevision = attachmentDraftRevisionRef.current[key] ?? 0;
+      const items = (strip?.tiles ?? []).map(
+        (t): Partial<AttachmentDraftItem> & Record<string, unknown> => ({ ...t.item })
+      );
+      queueAttachmentDraftSave(target, { baseRevision, text, items });
+      void flushAttachmentDraftTarget(target).then((res) => {
+        if (res.status === "synced") {
+          attachmentDraftRevisionRef.current[key] = res.draft.revision;
+        } else if ((res.status === "conflict" || res.status === "already_sent") && res.draft) {
+          attachmentDraftRevisionRef.current[key] = res.draft.revision;
+        }
+      });
+    }, 250);
+  }, [attachmentsEnabled]);
+  scheduleAttachmentDraftSyncRef.current = scheduleAttachmentDraftSync;
+
+  const getAttachmentUploadManager = useCallback((): AttachmentUploadManager => {
+    if (!attachmentUploadManagerRef.current) {
+      attachmentUploadManagerRef.current = createAttachmentUploadManager({
+        host: {
+          getItems: (key) => (attachmentStripsRef.current[key]?.tiles ?? []).map((t) => t.item),
+          updateStrip: (key, apply) =>
+            updateStripMapForKey(key, apply, attachmentStripsRef, setAttachmentStripsByKey),
+          onDraftChanged: (key) => scheduleAttachmentDraftSyncRef.current(key),
+          onNotice: (message, tone) => showToast(message, tone)
+        }
+      });
+    }
+    return attachmentUploadManagerRef.current;
+  }, [showToast]);
+
+  requestReselectRef.current = (clientItemId: string) => {
+    reselectItemIdRef.current = clientItemId;
+    reselectInputRef.current?.click();
+  };
+
+  const openAttachmentPicker = (source: "photos" | "camera" | "files") => {
+    reselectItemIdRef.current = null;
+    if (nativeComposer && postNativeAttachmentPicker(source, draftKey)) {
+      return;
+    }
+    if (source === "photos") photosInputRef.current?.click();
+    else if (source === "camera") cameraInputRef.current?.click();
+    else filesInputRef.current?.click();
+  };
+
+  const enqueuePickedFiles = (files: readonly File[], source: AttachmentIntakeSource) => {
+    if (!attachmentsEnabled || !activeWorkspaceId || files.length === 0) return;
+    const key = attachmentStripKey;
+    const target = activeThreadId
+      ? { workspaceId: activeWorkspaceId, threadId: activeThreadId }
+      : { workspaceId: activeWorkspaceId, preThreadKey: getOrCreatePreThreadKey(activeWorkspaceId) };
+    attachmentDraftTargetRef.current[key] = target;
+    attachmentPromptKeyRef.current[key] = draftKey;
+    getAttachmentUploadManager().enqueueFiles({
+      targetKey: key,
+      scope: { workspaceId: activeWorkspaceId, threadId: activeThreadId ?? null },
+      files,
+      source
+    });
+  };
+
+  const handleReselectFile = (clientItemId: string, file: File) => {
+    if (!attachmentsEnabled || !activeWorkspaceId) return;
+    const key = attachmentStripKey;
+    const target = activeThreadId
+      ? { workspaceId: activeWorkspaceId, threadId: activeThreadId }
+      : { workspaceId: activeWorkspaceId, preThreadKey: getOrCreatePreThreadKey(activeWorkspaceId) };
+    attachmentDraftTargetRef.current[key] = target;
+    attachmentPromptKeyRef.current[key] = draftKey;
+    getAttachmentUploadManager().reselectFile({
+      clientItemId,
+      targetKey: key,
+      scope: { workspaceId: activeWorkspaceId, threadId: activeThreadId ?? null },
+      file
+    });
+  };
+
+  const handleNativeAttachFiles = (payload: {
+    key: string;
+    source: NativeAttachmentSource;
+    files: NativeAttachedFilePayload[];
+    accompanyingText?: string | null;
+  }) => {
+    if (!attachmentsEnabled || payload.key !== draftKey) return;
+    const decodedFiles: File[] = [];
+    const preUploaded: Array<{
+      filename: string;
+      mimeType: string;
+      sizeBytes: number;
+      attachmentId: string;
+      uploadId: string | null;
+    }> = [];
+
+    for (const item of payload.files) {
+      if (item.dataBase64) {
+        const file = decodeBase64ToFile({
+          filename: item.filename,
+          mimeType: item.mimeType,
+          dataBase64: item.dataBase64
+        });
+        if (file) decodedFiles.push(file);
+      } else if (item.attachmentId) {
+        preUploaded.push({
+          filename: item.filename || "attachment",
+          mimeType: item.mimeType || "application/octet-stream",
+          sizeBytes: item.sizeBytes ?? 0,
+          attachmentId: item.attachmentId,
+          uploadId: item.uploadId ?? null
+        });
+      }
+    }
+
+    if (payload.accompanyingText && payload.accompanyingText.trim()) {
+      const incoming = payload.accompanyingText;
+      draftOriginRef.current = notePaste(draftOriginRef.current, incoming);
+      setPromptForKey(draftKey, (cur) => (cur ? `${cur}\n${incoming}` : incoming));
+    }
+
+    if (decodedFiles.length > 0) {
+      setMissingBytesKey((cur) => (cur === attachmentStripKey ? null : cur));
+      enqueuePickedFiles(decodedFiles, payload.source);
+    }
+
+    if (preUploaded.length > 0 && activeWorkspaceId) {
+      const key = attachmentStripKey;
+      const target = activeThreadId
+        ? { workspaceId: activeWorkspaceId, threadId: activeThreadId }
+        : { workspaceId: activeWorkspaceId, preThreadKey: getOrCreatePreThreadKey(activeWorkspaceId) };
+      attachmentDraftTargetRef.current[key] = target;
+      attachmentPromptKeyRef.current[key] = draftKey;
+      const tiles = preUploaded.map((p, idx) => ({
+        item: {
+          clientItemId: `nat_${Date.now().toString(36)}_${idx}`,
+          attachmentId: p.attachmentId,
+          uploadId: p.uploadId,
+          filename: p.filename,
+          mimeType: p.mimeType,
+          sizeBytes: p.sizeBytes,
+          acknowledgedBytes: p.sizeBytes,
+          state: "ready" as const,
+          destination: "agent_only" as const,
+          workspaceRelPath: null,
+          selection: null
+        },
+        preparingStage: "ready" as const,
+        isPlaceholder: false,
+        hasEntered: false
+      }));
+      updateStripMapForKey(
+        key,
+        (cur) => addPlaceholderTiles(cur, tiles),
+        attachmentStripsRef,
+        setAttachmentStripsByKey
+      );
+      scheduleAttachmentDraftSync(key);
+    }
+  };
+
+  const handleNativeAttachUnavailable = (payload: {
+    key: string;
+    source: NativeAttachmentSource;
+    reason: "cancelled" | "denied" | "missing_bytes" | "unavailable";
+    detail?: string;
+  }) => {
+    if (!attachmentsEnabled || payload.key !== draftKey) return;
+    if (payload.reason === "cancelled") return;
+    if (payload.reason === "missing_bytes") {
+      setMissingBytesKey(attachmentStripKey);
+      return;
+    }
+    const msg = unavailableSourceMessage(payload.source, payload.reason, payload.detail);
+    if (msg) showToast(msg, "error");
+  };
+
   const handleNativeComposerMenu = (id: string) => {
     const [kind, value] = [id.slice(0, id.indexOf(":")), id.slice(id.indexOf(":") + 1)];
+    if (id === "attach:photos") {
+      openAttachmentPicker("photos");
+      return;
+    }
+    if (id === "attach:camera") {
+      openAttachmentPicker("camera");
+      return;
+    }
+    if (id === "attach:files") {
+      openAttachmentPicker("files");
+      return;
+    }
     if (id === "tidy") handleStartTidy();
     else if (id === "copy") void navigator.clipboard?.writeText(prompt).then(() => showToast("Message copied"), () => undefined);
     else if (id === "compact") void handleCompactSession();
@@ -5914,6 +6274,13 @@ export function App() {
                 {!blockedClaude && renderLivingBuddy()}
 
                 {nativeComposer && tidyHere && <TidyRow {...tidyRowProps} state={tidyHere} placement="dock" />}
+                {nativeComposer && missingBytesKey === attachmentStripKey && (
+                  <MissingBytesNotice
+                    placement="dock"
+                    onChoose={() => openAttachmentPicker("files")}
+                    onDismiss={() => setMissingBytesKey(null)}
+                  />
+                )}
                 {nativeComposer && stripHere && (stripHere.tiles.length > 0 || stripHere.undo) && (
                   <AttachmentTileStrip state={stripHere} placement="dock" {...attachmentStripHandlers} />
                 )}
@@ -5939,7 +6306,8 @@ export function App() {
                       alwaysEdit,
                       editLocked: activeWorkspace.kind === "brain" || activeWorkspace.kind === "scratch",
                       tidyWorking: tidyRunning,
-                      contextFraction: activeThread && messages.length > 0 && contextFraction >= 0.01 ? contextFraction : null
+                      contextFraction: activeThread && messages.length > 0 && contextFraction >= 0.01 ? contextFraction : null,
+                      attachmentsEnabled
                     }}
                     tidyStream={tidyStreamHere}
                     tidyOpen={Boolean(tidyHere)}
@@ -5948,6 +6316,8 @@ export function App() {
                     onStop={() => stopGeneration(activeThreadId)}
                     onMenu={handleNativeComposerMenu}
                     onTyping={markComposerTyping}
+                    onNativeAttachFiles={handleNativeAttachFiles}
+                    onNativeAttachUnavailable={handleNativeAttachUnavailable}
                     voice={{
                       onTranscript: handleVoiceTranscript,
                       onError: showToast,
@@ -5967,6 +6337,13 @@ export function App() {
                   {stripHere && (stripHere.tiles.length > 0 || stripHere.undo) && (
                     <AttachmentTileStrip state={stripHere} placement="card" {...attachmentStripHandlers} />
                   )}
+                  {missingBytesKey === attachmentStripKey && (
+                    <MissingBytesNotice
+                      placement="card"
+                      onChoose={() => openAttachmentPicker("files")}
+                      onDismiss={() => setMissingBytesKey(null)}
+                    />
+                  )}
                   <div className="relative">
                   <textarea
                     ref={composerRef}
@@ -5982,7 +6359,39 @@ export function App() {
                       if (!tidyRunning) handlePromptChange(e.target.value);
                     }}
                     onPaste={(e) => {
-                      draftOriginRef.current = notePaste(draftOriginRef.current, e.clipboardData.getData("text"));
+                      if (!attachmentsEnabled) {
+                        draftOriginRef.current = notePaste(draftOriginRef.current, e.clipboardData.getData("text"));
+                        return;
+                      }
+                      const classified = classifyClipboardPaste(e.clipboardData);
+                      if (classified.kind === "text_only") {
+                        draftOriginRef.current = notePaste(draftOriginRef.current, e.clipboardData.getData("text"));
+                        return;
+                      }
+                      if (classified.kind === "files") {
+                        e.preventDefault();
+                        if (classified.accompanyingText) {
+                          const targetEl = e.currentTarget;
+                          const inserted = insertTextAtSelection(
+                            prompt,
+                            classified.accompanyingText,
+                            targetEl.selectionStart,
+                            targetEl.selectionEnd
+                          );
+                          draftOriginRef.current = notePaste(draftOriginRef.current, classified.accompanyingText);
+                          pendingCaretRef.current = { key: draftKey, caret: inserted.caret };
+                          handlePromptChange(inserted.text);
+                        }
+                        if (classified.unreadableCount > 0) {
+                          setMissingBytesKey(attachmentStripKey);
+                        } else {
+                          setMissingBytesKey((cur) => (cur === attachmentStripKey ? null : cur));
+                        }
+                        enqueuePickedFiles(classified.files, "paste");
+                        return;
+                      }
+                      draftOriginRef.current = notePaste(draftOriginRef.current, classified.preservedText);
+                      setMissingBytesKey(attachmentStripKey);
                     }}
                     onKeyDown={(e) => {
                       const action = composerKeyAction(
@@ -6019,15 +6428,25 @@ export function App() {
                   {tidyHere && <TidyRow {...tidyRowProps} state={tidyHere} />}
 
                   <div data-composer-controls className="flex items-center gap-1 px-2 pb-2">
-                    <button
-                      type="button"
-                      onClick={() => setCommandOpen(true)}
-                      aria-label="Actions and review chains"
-                      title="Actions and review chains (⌘K)"
-                      className="btn-icon btn-icon-sm !h-8 !w-8 shrink-0"
-                    >
-                      <Plus className="h-[18px] w-[18px]" />
-                    </button>
+                    {attachmentsEnabled ? (
+                      <AttachmentPlusMenu
+                        touch={Boolean(touchOnly || narrow)}
+                        onPickPhotos={() => openAttachmentPicker("photos")}
+                        onPickCamera={() => openAttachmentPicker("camera")}
+                        onPickFiles={() => openAttachmentPicker("files")}
+                        onOpenCommands={() => setCommandOpen(true)}
+                      />
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setCommandOpen(true)}
+                        aria-label="Actions and review chains"
+                        title="Actions and review chains (⌘K)"
+                        className="btn-icon btn-icon-sm !h-8 !w-8 shrink-0"
+                      >
+                        <Plus className="h-[18px] w-[18px]" />
+                      </button>
+                    )}
 
                     <AgentStatusBar
                       selectedAgent={selectedAgent}
@@ -6438,6 +6857,68 @@ export function App() {
           />
         )}
       </Suspense>
+      {attachmentsEnabled && (
+        <div className="hidden" aria-hidden>
+          <input
+            ref={photosInputRef}
+            type="file"
+            accept="image/*"
+            multiple
+            data-attachment-input="photos"
+            onChange={(e) => {
+              const picked = Array.from(e.currentTarget.files ?? []);
+              e.currentTarget.value = "";
+              if (picked.length > 0) {
+                setMissingBytesKey((cur) => (cur === attachmentStripKey ? null : cur));
+                enqueuePickedFiles(picked, "photos");
+              }
+            }}
+          />
+          <input
+            ref={cameraInputRef}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            data-attachment-input="camera"
+            onChange={(e) => {
+              const picked = Array.from(e.currentTarget.files ?? []);
+              e.currentTarget.value = "";
+              if (picked.length > 0) {
+                setMissingBytesKey((cur) => (cur === attachmentStripKey ? null : cur));
+                enqueuePickedFiles(picked, "camera");
+              }
+            }}
+          />
+          <input
+            ref={filesInputRef}
+            type="file"
+            multiple
+            data-attachment-input="files"
+            onChange={(e) => {
+              const picked = Array.from(e.currentTarget.files ?? []);
+              e.currentTarget.value = "";
+              if (picked.length > 0) {
+                setMissingBytesKey((cur) => (cur === attachmentStripKey ? null : cur));
+                enqueuePickedFiles(picked, "files");
+              }
+            }}
+          />
+          <input
+            ref={reselectInputRef}
+            type="file"
+            data-attachment-input="reselect"
+            onChange={(e) => {
+              const picked = e.currentTarget.files?.[0] ?? null;
+              e.currentTarget.value = "";
+              const targetItemId = reselectItemIdRef.current;
+              reselectItemIdRef.current = null;
+              if (picked && targetItemId) {
+                handleReselectFile(targetItemId, picked);
+              }
+            }}
+          />
+        </div>
+      )}
     </div>
   );
 }
