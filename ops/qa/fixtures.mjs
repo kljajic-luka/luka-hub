@@ -28,6 +28,8 @@ function write(file, text) {
 export function seedProjectRepo(dir) {
   fs.mkdirSync(dir, { recursive: true });
   git(dir, ["init", "-q", "-b", "main"]);
+  // A decision the simulator's Tidy up can clash with (ADR 0061, slice 5).
+  write(path.join(dir, "docs/adr/0002-practice-log.md"), "# 0002. The practice log stays on the device\n\n- Status: Accepted\n\n## Decision\n\nThe practice log is never copied to the cloud: it stays on the device.\n");
   write(path.join(dir, "README.md"), "# Rhythm\n\nA practice companion for drummers: streaks, a metronome and lesson notes.\n");
   write(path.join(dir, "src", "streaks.ts"), "export function streak(days: boolean[]): number {\n  let n = 0;\n  for (const d of days) n = d ? n + 1 : 0;\n  return n;\n}\n");
   write(

@@ -92,7 +92,8 @@ if (prompt.includes("You reorganize a long message")) {
  * Tidy up's clean call (ADR 0061): a rough clean-up of the message in code, streamed a word at
  * a time. Each sentence gets its own paragraph, as the model often does, so the tidied text
  * can need more lines than the raw one. It is a call beside the turns, so it never advances
- * the replay. A message about a "streak" also gets two questions, and a long one is streamed
+ * the replay. A message about a "streak" also gets two questions, one that wants the practice
+ * log in the cloud clashes with the sample project's ADR 0002, and a long one is streamed
  * without the pauses.
  */
 if (prompt.includes("<<<TIDY_TRAILER>>>")) {
@@ -104,6 +105,8 @@ if (prompt.includes("<<<TIDY_TRAILER>>>")) {
         { question: "Which sound?", options: ["Click", "Silent"], default: 1 }
       ]
     : [];
+  const decided = /^(D\d+) \| ADR 0002 \|/m.exec(prompt)?.[1];
+  const clashes = decided && /practice log to the cloud/i.test(raw) ? [{ said: "copy the practice log to the cloud", decision: decided }] : [];
   const words = raw.replace(/\b(um|uh|you know),?\s+/gi, "").replace(/\b(\w+)(\s+\1\b)+/gi, "$1").match(/\S+\s*/g) ?? [];
   const text = words
     .join("")
@@ -119,7 +122,7 @@ if (prompt.includes("<<<TIDY_TRAILER>>>")) {
     step(word);
     await sleep(long ? 15 : i > 0 && i < out.length - 1 && out[i - 1].endsWith("\n\n") ? 4000 : 150);
   }
-  const trailer = `\n<<<TIDY_TRAILER>>>\n${JSON.stringify({ kind: "plan", ambition: "solid", refs: [], questions })}`;
+  const trailer = `\n<<<TIDY_TRAILER>>>\n${JSON.stringify({ kind: "plan", ambition: "solid", refs: [], questions, clashes })}`;
   step(trailer);
   tidyEnd(text + trailer);
   process.exit(0);
