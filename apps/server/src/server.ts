@@ -2,8 +2,11 @@ import { Reviews, type Selection } from "./uncommitted.js";
 import { ChangeHistory, type TurnReview } from "./changeHistory.js";
 import { EditingTurns, type EditingTurn } from "./editingTurns.js";
 import { WriterBusy, WriterQueue, type Writer } from "./writers.js";
+import { CheckoutWatches, type WatchOptions } from "./checkoutWatch.js";
+import { LiveChanges } from "./liveChanges.js";
+import { streamChanges } from "./changesStream.js";
 import { CraftLabError, saveCraftTokens, validateCraftSave } from "./craftLab.js";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import fsSync from "node:fs";
 import { MemoryConflictError, MemoryJournal, memoryJournalView, safeMemoryPath, type MemoryRoot, type MemoryWriteSource } from "./memoryJournal.js";
@@ -292,6 +295,8 @@ export interface AppServerDeps {
   adapters: AgentAdapter[];
   /** Storage for saved thread and turn history (ADR 0058, slice 3); default 512 MiB. */
   historyBudgetBytes?: number;
+  /** Timings of the Changes watcher (tests). */
+  changesWatch?: WatchOptions;
   /** The Claude repo preflight's allowlist (ADR 0051 decision 4). */
   repoGuard?: RepoGuardStore;
   /** Settings for commands Luka runs from a thread (ADR 0054). */
@@ -762,9 +767,13 @@ export function createAppServer(deps: AppServerDeps) {
   const reviews = new Reviews(60_000, 256 * 1024 ** 2,
     persistentChanges ? path.join(hubDir, ".hub", "changes") : os.tmpdir(),
     deps.historyBudgetBytes ?? 512 * 1024 ** 2, ChangeHistory.pins(db.changeHistory));
-  const history = new ChangeHistory({ store: db.changeHistory, reviews });
+  // Live review (ADR 0058, slice 4): one watch per visible folder, shared by every tab and device.
+  const watches = new CheckoutWatches(deps.changesWatch);
+  const historyListeners = new Set<(threadId: string) => void>();
+  const history = new ChangeHistory({ store: db.changeHistory, reviews, onChange: (id) => { for (const fn of [...historyListeners]) fn(id); } });
+  const live = new LiveChanges({ history, reviews, watches });
   const writers = new WriterQueue();
-  const editing = new EditingTurns({ db, history, writers });
+  const editing = new EditingTurns({ db, history, writers, onWriter: (cwd) => void watches.touch(cwd) });
   void history.recover().catch((err: unknown) => console.warn(`[luka-ai-hub] change history recovery failed: ${String(err)}`));
   const historySweepTimer = setInterval(() => void history.sweep().catch(() => undefined), 60 * 60_000);
   historySweepTimer.unref?.();
@@ -772,7 +781,7 @@ export function createAppServer(deps: AppServerDeps) {
   const threadWriter = async <T>(threadId: string | null | undefined, label: string, fn: () => Promise<T>): Promise<T> => {
     const dir = threadId ? db.getThread(threadId)?.worktreePath : null;
     if (!dir || !(await fs.stat(dir).then((st) => st.isDirectory(), () => false))) return fn();
-    return writers.now(dir, { label, threadId }, fn);
+    return writers.now(dir, { label, threadId }, fn).finally(() => watches.touch(dir));
   };
   /** Explain a wait for the folder in the run's own words. */
   const waitNarration = (emitRaw: (event: string, data: string) => void) => (holder: Writer) =>
@@ -8205,20 +8214,52 @@ export function createAppServer(deps: AppServerDeps) {
     c.header("Cache-Control", "no-store");
     const { s, thread, unavailable } = await changesSelection(c.req.query());
     const targetBranch = s.branch ? await getHeadBranch(s.root).catch(() => undefined) : undefined;
-    const publication = await history.publish(s, {
+    const { publication, mark } = await live.publish(s, {
       ...(c.req.query("branch") === "1" && targetBranch ? { branch: targetBranch } : {}),
       legacy: Boolean(s.threadId && thread && !history.state(thread.id) && editing.editedBefore(thread.id)),
       unavailable
-    });
+    }, c.req.query("fresh") === "1");
     const writer = unavailable ? null : await writers.holder(s.cwd).catch(() => null);
     const head = publication.uncommitted?.head;
     const aheadCommits = head && targetBranch ? await countAheadCommits(s.root, targetBranch, head).catch(() => 0) : 0;
-    return c.json({
+    const body = JSON.stringify({
       ...publication,
       folder: s.threadId && s.branch ? "thread" : "main",
       ...(targetBranch ? { targetBranch, aheadCommits } : {}),
       writer: writer ? { label: writer.label } : null
     });
+    // The mark travels beside the content, so an event that changed nothing costs a few bytes.
+    const etag = `"${createHash("sha1").update(body).digest("base64url")}"`;
+    c.header("ETag", etag);
+    c.header("X-Changes-Mark", mark ?? "");
+    if (c.req.header("if-none-match") === etag) return c.body(null, 304);
+    return c.body(body, 200, { "content-type": "application/json; charset=UTF-8" });
+  });
+
+  // Says when to look again. It never carries content, so a missed event cannot show a wrong number.
+  app.get("/api/git/changes/stream", (c) => {
+    const q = c.req.query();
+    return streamChanges(c, {
+      watches,
+      heartbeatMs: Math.min(heartbeatMs, 10_000),
+      folder: async () => {
+        const { s, unavailable } = await changesSelection(q);
+        return unavailable ? null : s.cwd;
+      },
+      onThread: (fn) => {
+        const listener = (id: string) => { if (id === q.threadId) fn(); };
+        historyListeners.add(listener);
+        return () => historyListeners.delete(listener);
+      }
+    });
+  });
+
+  // A page names the captures it shows, so they stay readable for as long as it shows them.
+  app.post("/api/git/changes/hold", async (c) => {
+    const body = await readJsonBody<{ client?: string; ids?: unknown; parked?: boolean }>(c);
+    const held = Array.isArray(body.ids) ? body.ids.filter((id): id is string => typeof id === "string").slice(0, 16) : [];
+    if (!body.client || typeof body.client !== "string" || body.client.length > 64) throw new HttpError(400, "client is required");
+    return c.json({ missing: reviews.hold(body.client, held, body.parked === true) });
   });
 
   // Track from now: an explicit fresh start of This thread, from the files as they are.
@@ -8232,6 +8273,7 @@ export function createAppServer(deps: AppServerDeps) {
       await history.track(null, thread.id);
     } else {
       await writers.now(s.cwd, { label: "Starting fresh", threadId: thread.id }, () => history.track(s, thread.id));
+      await watches.touch(s.cwd);
     }
     return c.json({ ok: true });
   });
@@ -8245,7 +8287,7 @@ export function createAppServer(deps: AppServerDeps) {
 
   /** Git actions a person clicks: refused with the reason while an agent edits the folder. */
   const gitAction = <T>(dir: string, threadId: string | null | undefined, fn: () => Promise<T>) =>
-    writers.now(dir, { label: "Your Git action", threadId }, fn);
+    writers.now(dir, { label: "Your Git action", threadId }, fn).finally(() => watches.touch(dir));
 
   function checkWrite(s: Selection) {
     const current = s.threadId && db.getThread(s.threadId);
@@ -8984,6 +9026,7 @@ export function createAppServer(deps: AppServerDeps) {
     clearInterval(sayBackSweepTimer);
     clearInterval(brainLintTimer);
     clearInterval(historySweepTimer);
+    watches.close();
   });
 
   return {

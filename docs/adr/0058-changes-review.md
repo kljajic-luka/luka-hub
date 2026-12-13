@@ -31,3 +31,16 @@ Built and enabled after the proofs in [slice 3](../research/2026-12-12-ux-change
 - **Trusted movement** is a HEAD the thread already had, or an unbroken reflog of commits, amends and reverts since the last trusted capture. Everything else holds and offers Preview and Start fresh.
 - **At most four captures per thread**: start, latest trusted, last turn, turn in flight. 512 MiB in `.hub/changes`, 64 MiB reserved before a boundary. When it is full a boundary is refused with the reason and the run goes ahead. Protected captures are never evicted.
 - **Unavailable is a state, not a fallback.** Threads from before this slice, uncapturable starts and expired copies offer Track from now. A past turn without saved lines says so and never opens current files in its place.
+
+## Live review and phone (slice 4)
+
+Built after the measurements in [slice 4](../research/2026-12-12-ux-changes-view/slice-4.md). These too are engineering choices inside the decisions above.
+
+- **One watch per visible checkout**, shared by every tab and device. It covers the folder and the worktree's own HEAD, refs and index, and skips object churn and ignored output. It only says that something may have moved. Numbers always come from a capture, so a late or extra event costs one capture and is never a wrong count.
+- **A watch must prove itself.** On macOS, Node restarts its shared event stream when a watch is added or closed, and events in that gap are lost. A private canary file proves delivery before a watch counts, one audit capture a minute catches the rest, and a checkout that cannot be watched is polled every five seconds. Nobody looking means no watch and no capture.
+- **The stream says when, a plain request says what.** `GET /api/git/changes` is the only source of content. The page asks it again on foreground, restore, reconnect and after 25 seconds without a sign of life from the stream. Triggers within a second count as one. The last complete list stays on screen until the answer arrives, so catching up never shows a zero.
+- **Reading pins one publication.** An open row, a scrolled list, selected text, a comment or a finger on the screen holds the badge, list, counts and lines together. “Updates available” applies the newest complete publication once its lines are loaded and returns to the same row, or to the nearest one that survives.
+- **Pages hold captures, time does not.** A page renews what it shows and lets go on close. In the background it asks once for 15 minutes. When the pool is full, background pages give way first.
+- **Same renderer, fewer lines.** A file over 240 lines draws only the blocks near the screen. The renderer then met its targets, so there was no library comparison and no migration.
+- **Phone.** Files open in place, and from there over the whole screen with Previous and Next in list order. Controls in the review are 46 CSS pixels because iOS draws a half-height sheet at 96% of its size, which makes 44 pt on the glass. A tapped line gets a toolbar instead of a hover button.
+- **The badge still follows the selected comparison.** A thread without an editing turn has an empty This thread, so it has no badge, also when its folder holds uncommitted files. Their count is on the Uncommitted tab.

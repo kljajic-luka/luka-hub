@@ -1,6 +1,7 @@
 import { InspectorPanel } from "./components/InspectorPanel.tsx";
 import { ChangesReview } from "./components/inspector/ChangesReview.tsx";
 import { useChanges } from "./hooks/useChanges.ts";
+import { totalsLabel } from "./utils/reviewRows.ts";
 import { activeScope, liveScope, scopeWithFile, selectScope, turnSaved, type ChangesScope } from "./utils/changesReview.ts";
 import { createPortal } from "react-dom";
 import * as Dialog from "@radix-ui/react-dialog";
@@ -96,7 +97,7 @@ import { ColdThreadHint, useSendHints } from "./components/SendHints.tsx";
 import type { CaptureDraft } from "./components/CaptureModal.tsx";
 import { HandoffSeamBar } from "./components/HandoffSeamBar.tsx";
 import { sendTargets } from "./utils/sendTargets.ts";
-import { isUsageLimitStop, wallTarget } from "./utils/quotaWall.ts";
+import { isUsageLimitStop, wallTargetFor } from "./utils/quotaWall.ts";
 import { BatonStrip } from "./components/BatonStrip.tsx";
 import { ThreadStatePanel } from "./components/ThreadStatePanel.tsx";
 import { ChainStrip } from "./components/ChainStrip.tsx";
@@ -481,6 +482,7 @@ export function App() {
   const mainChanges = useChanges(activeWorkspaceId, null, null, changesEnabled && mainFolder);
   const shownChanges = mainFolder ? mainChanges : threadChanges;
   const reloadChanges = shownChanges.reload;
+  const lookAtChanges = shownChanges.look;
   const reloadThreadChanges = threadChanges.reload;
   const changesRef = useRef(threadChanges.changes);
   changesRef.current = threadChanges.changes;
@@ -1021,7 +1023,7 @@ export function App() {
         lastLoadedWsRef.current?.wsId === wsId &&
         Date.now() - lastLoadedWsRef.current.at < 15_000;
       if (wsKindHint !== "brain" && wsId === activeWorkspaceIdRef.current && (threadId ?? null) === activeThreadIdRef.current) {
-        void reloadChanges();
+        lookAtChanges();
       }
       if (recentSameWs) return;
 
@@ -1057,7 +1059,7 @@ export function App() {
       setOutputs(outList);
       if (syncSt) setBrainSyncStatus(syncSt);
     },
-    [reloadChanges]
+    [lookAtChanges]
   );
 
   const attachToRunRef = useRef<(threadId: string, run: RunSnapshotWithState) => Promise<void>>(
@@ -2211,8 +2213,8 @@ export function App() {
     const last = lastGitRefreshRef.current[threadId] ?? 0;
     if (now - last < 2500) return;
     lastGitRefreshRef.current[threadId] = now;
-    void reloadChanges();
-  }, [reloadChanges]);
+    lookAtChanges();
+  }, [lookAtChanges]);
 
   const applyThreadLiveUpdates = useCallback(
     (
@@ -3886,10 +3888,13 @@ export function App() {
         if (filePath) chooseMainFolder(false);
       }
       setReviewFocus({ path: filePath, at: Date.now(), thread: activeThreadIdRef.current });
-      void reloadChanges();
+      // A file was asked for by name, so it is shown as it is now. Opening the list itself keeps
+      // exactly what the badge shows, also in a review that is already being read.
+      if (filePath) void reloadChanges();
+      else lookAtChanges();
       openInspector("changes");
     },
-    [openInspector, reloadChanges, chooseScope, chooseMainFolder]
+    [openInspector, reloadChanges, lookAtChanges, chooseScope, chooseMainFolder]
   );
   const openTurnChanges = useCallback(
     (filePath: string | null, runId?: string | null) => {
@@ -3906,6 +3911,12 @@ export function App() {
   useEffect(() => {
     if (reviewFocus.turn && reviewFocus.thread === activeThreadId && turnSaved(reviewFocus.turn, threadChanges.changes)) chooseScope("last");
   }, [reviewFocus, activeThreadId, threadChanges.changes, chooseScope]);
+
+  // Commit, merge and discard work on the newest files, never on ones held for reading behind them.
+  const { pending: changesPending, accept: acceptChanges } = threadChanges;
+  useEffect(() => {
+    if (diffDrawerOpen && changesPending) void acceptChanges();
+  }, [diffDrawerOpen, changesPending, acceptChanges]);
 
   const toggleInspectorCommand = useCallback((via: CommandSource = "keyboard") => {
     if (inspectorLayoutMode === "sheet") setMobileInspectorOpen((v) => !v);
@@ -3984,15 +3995,8 @@ export function App() {
       }),
     [accountsState.accounts, activeThread, messages, selectedAgent]
   );
-  const agentAvailable = useCallback(
-    (id: AccountAgentId) => telemetry?.agents.find((a) => a.id === id)?.available ?? false,
-    [telemetry?.agents]
-  );
-  /** The engine with the most room besides `from` (agents plan, slice d). */
-  const quotaTargetFor = useCallback(
-    (from: string) => wallTarget({ from, accounts: accountsState.accounts, isAvailable: agentAvailable }),
-    [accountsState.accounts, agentAvailable]
-  );
+  /** The engine with the most room besides the one given (agents plan, slice d). */
+  const quotaTargetFor = useMemo(() => wallTargetFor(accountsState.accounts, telemetry?.agents), [accountsState.accounts, telemetry?.agents]);
   const capacityStrip = useMemo(
     () => (capacityAlert ? capacityBanner(capacityAlert, capacityOptions, quotaTargetFor(capacityAlert.agent)) : null),
     [capacityAlert, capacityOptions, quotaTargetFor]
@@ -4897,17 +4901,20 @@ export function App() {
   const changesReview =
     activeWorkspace.kind === "repo" ? (
       <ChangesReview
-        key={JSON.stringify([activeWorkspaceId, activeThreadId, reviewFocus.at])}
+        key={JSON.stringify([activeWorkspaceId, activeThreadId])}
         workspaceId={activeWorkspaceId}
         threadId={activeThreadId}
         changes={shownChanges.changes}
         error={shownChanges.error}
+        controls={shownChanges}
         main={mainFolder}
         onMainChange={chooseMainFolder}
         scope={changesScope}
         onScopeChange={chooseScope}
         turn={reviewFocus.thread === activeThreadId && reviewFocus.turn !== undefined ? (reviewFocus.checked ? "gone" : "checking") : undefined}
         focusFile={reviewFocus.thread === activeThreadId ? reviewFocus.path : null}
+        focusAt={reviewFocus.at}
+        fullScreen={inspectorLayoutMode === "sheet"}
         reload={reloadChanges}
         writable={Boolean(activeThread) && !activeThread?.autoRunId && !busy && !gitError}
         onOpenCommit={() => openDiffDrawer(null)}
@@ -5142,6 +5149,7 @@ export function App() {
                   data-checkout={shownChanges.changes?.uncommitted?.checkout}
                   data-revision={shownChanges.changes?.revision}
                   data-state={selectedChanges.status}
+                  aria-label={`Review changes. ${mainFolder ? "Main folder" : selectedChanges.label}: ${changesView ? totalsLabel(changesView) : selectedChanges.note ?? "Unavailable"}${stagedCount > 0 ? `, ${stagedCount} staged` : ""}${changesHeadline ? `. ${changesHeadline}` : ""}`}
                   title={changesView
                     ? `Review ${selectedChanges.label}: ${changedCount} changed file${changedCount === 1 ? "" : "s"} (+${changesView.totalAdditions} −${changesView.totalDeletions})`
                     : `${selectedChanges.label}: ${selectedChanges.note ?? "Unavailable"}`}

@@ -4,11 +4,13 @@ import {
   actionReducer,
   budgetUse,
   CLAUDE_SLOT,
+  CODEX_SLOT,
   cohortDisplay,
   compactTokens,
   createAttentionTimer,
   diffBudget,
   elapsed,
+  failoverLine,
   frictionReply,
   laneLabel,
   phaseIndex,
@@ -18,6 +20,7 @@ import {
   quotaSpentLine,
   receiptLines,
   repairLine,
+  restartLine,
   runTopic,
   seenIds,
   shotCaption,
@@ -332,6 +335,33 @@ describe("the quota under an account card", () => {
     });
     expect([1, 2, 3, CLAUDE_SLOT].map(laneLabel)).toEqual(["A1", "A2", "A3", "Claude"]);
     expect(pillSummary(state([run({ id: "c", slot: CLAUDE_SLOT, status: "ready", needsYou: true })]))).toMatchObject({ label: "Claude needs you", short: "Claude" });
+  });
+
+  it("names the Codex seat and its window (ADR 0057, slice e)", () => {
+    const codex: AutoRunAccountView = { ...account({ at: "x", headroomPercent: 80, limiting: "week", resetsAt: null, belowMinimum: false, neededPercent: 0 }), slot: CODEX_SLOT, label: "Codex", email: null };
+    expect(laneLabel(CODEX_SLOT)).toBe("Codex");
+    expect(quotaLine(codex, at)).toEqual({ text: "80% of the weekly Codex window left.", tone: "ok" });
+  });
+});
+
+describe("a run that moved seats, and the restart after a reset (ADR 0057, slice e)", () => {
+  const moved = (wip: "committed" | "uncommitted" | "none") => run({ slot: 1, failover: { at: new Date(2026, 11, 13, 14, 2).toISOString(), from: CLAUDE_SLOT, to: 1, reason: "Claude's limit was reached.", wip } });
+  const time = new Date(2026, 11, 13, 14, 2).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+
+  it("says the move in one line, with the reason and where the work went", () => {
+    expect(failoverLine(moved("committed"))).toBe(`Moved from Claude to A1 at ${time}. Claude's limit was reached. Its work so far is one commit on the run's branch, not pushed.`);
+    expect(failoverLine(moved("uncommitted"))).toBe(`Moved from Claude to A1 at ${time}. Claude's limit was reached. Its work so far stayed in the worktree, uncommitted.`);
+    expect(failoverLine(moved("none"))).toBe(`Moved from Claude to A1 at ${time}. Claude's limit was reached.`);
+    expect(failoverLine(run())).toBeNull();
+  });
+
+  it("shows a waiting restart plainly, and a missed, unknown or failed one as a warning", () => {
+    const line = (state: NonNullable<AutoRunView["restart"]>["state"]) => restartLine(run({ restart: { state, text: `${state} text` } }));
+    expect(line("waiting")).toEqual({ text: "waiting text", tone: "plain" });
+    expect(line("done")).toEqual({ text: "done text", tone: "plain" });
+    for (const state of ["missed", "unknown", "failed"] as const) expect(line(state)).toEqual({ text: `${state} text`, tone: "warn" });
+    expect(line("none")).toEqual({ text: "none text", tone: "plain" });
+    expect(restartLine(run())).toBeNull();
   });
 });
 

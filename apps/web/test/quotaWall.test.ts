@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AccountSnapshot } from "../src/types.ts";
 import { capacityBanner, type CapacityOption, type CapacityTrigger } from "../src/utils/capacity.ts";
-import { isQuotaWall, wallCard, wallTarget, type QuotaWallView, type WallTarget } from "../src/utils/quotaWall.ts";
+import { isQuotaWall, wallCard, wallTarget, wallTargetFor, type QuotaWallView, type WallTarget } from "../src/utils/quotaWall.ts";
 import { classifyRunError } from "../src/utils/runErrors.ts";
 
 // Local time, so the clock in a sentence reads the same wherever the test runs.
@@ -190,5 +190,14 @@ describe("the strip above the composer", () => {
     expect(strip.options.map((o) => [o.id, o.recommended])).toEqual([["pool", true], ["acct", false]]);
     expect(capacityBanner(trigger("rate_limited"), [option("cross_agent", "agent")], null).show).toBe(false);
     expect(capacityBanner(trigger("rate_limited"), [], null).show).toBe(false);
+  });
+});
+
+describe("wallTargetFor", () => {
+  it("offers only engines the hub calls available, and none before it has answered", () => {
+    const accounts = [account("claude", 0.9), account("codex", 0.2), account("antigravity", 0.1)];
+    const agents = [{ id: "codex", available: true }, { id: "antigravity", available: false }];
+    expect(wallTargetFor(accounts, agents)("claude")?.agent).toBe("codex");
+    expect(wallTargetFor(accounts, undefined)("claude")).toBeNull();
   });
 });

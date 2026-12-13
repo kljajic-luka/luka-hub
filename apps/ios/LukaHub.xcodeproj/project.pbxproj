@@ -7,7 +7,6 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		019702883FA4CC29A4652B3C /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 2F691265179E84ED03F031D3 /* AppIcon.icon */; };
 		02257A272C1F8721BEC4C0D0 /* PageMenuLogicTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 60F3B1EC575690C185EBCC67 /* PageMenuLogicTests.swift */; };
 		0F6120E364A20117BBE9BD21 /* LukaHubWidget.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 95C30664777D1730C91EE8FC /* LukaHubWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		1AA9E74E8E1A2D643801C331 /* ComposerBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E336D6D8C8D5277698199D9 /* ComposerBar.swift */; };
@@ -17,6 +16,7 @@
 		315E88325BBD30CD609A9011 /* ComposerLogic.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D7E33F3578EEE7A014BCDA6 /* ComposerLogic.swift */; };
 		31DC63B3F2986A3F65EC8639 /* ComposerLogicTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C888A43F5FDC3742C4F05225 /* ComposerLogicTests.swift */; };
 		35B0E7EE87490100B81BD9B0 /* Chime.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E1B963EADD2B6CB3AF67CF4 /* Chime.swift */; };
+		3A8B1A918C8FB7410414AA69 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 2EEA22172E2EECBFB63EFF58 /* AppIcon.icon */; };
 		3E0B6DD6094A08AADD1C7203 /* RunActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A63016A11EE8AEA01386307 /* RunActivity.swift */; };
 		41519C1E0DCE5F7B910A0F4F /* VoiceBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2954F1D4E3DEA9C99D2ADEE9 /* VoiceBridge.swift */; };
 		46B0152F79CD1E8A906EF6A7 /* RecordingActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BFB0ED803DBFB351895649B /* RecordingActivity.swift */; };
@@ -38,6 +38,7 @@
 		C362A540675A25072217F3A4 /* LukaHubApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 521CD3D8B03E1F12E7D202F5 /* LukaHubApp.swift */; };
 		DE69ABA5FE2E2455E7A38940 /* VoiceRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5F81880A811C8C3D53C96A2 /* VoiceRecorder.swift */; };
 		ECB049F2A8445F6E0B44F297 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 03E64955BEBBD3452C83021E /* Assets.xcassets */; };
+		EF779A65A6063E9378D3C9A3 /* ChangesUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 43501C6A949DC447569C23ED /* ChangesUITests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -86,9 +87,10 @@
 		2954F1D4E3DEA9C99D2ADEE9 /* VoiceBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceBridge.swift; sourceTree = "<group>"; };
 		2970565EBD6648BF683674B0 /* SheetModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SheetModel.swift; sourceTree = "<group>"; };
 		2D7E33F3578EEE7A014BCDA6 /* ComposerLogic.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComposerLogic.swift; sourceTree = "<group>"; };
-		2F691265179E84ED03F031D3 /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = AppIcon.icon; sourceTree = "<group>"; };
+		2EEA22172E2EECBFB63EFF58 /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = AppIcon.icon; sourceTree = "<group>"; };
 		30D99A36D0687C548E7C21E8 /* ComposerTextView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComposerTextView.swift; sourceTree = "<group>"; };
 		3B1058EB3F67864EFD7D536C /* PageMenuUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PageMenuUITests.swift; sourceTree = "<group>"; };
+		43501C6A949DC447569C23ED /* ChangesUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChangesUITests.swift; sourceTree = "<group>"; };
 		4C41FAD8F580AF32FBBAF8D1 /* LukaHubTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = LukaHubTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		4E336D6D8C8D5277698199D9 /* ComposerBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComposerBar.swift; sourceTree = "<group>"; };
 		51C4AE64D4F88E1B90E50B46 /* PageMenu.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PageMenu.swift; sourceTree = "<group>"; };
@@ -116,6 +118,14 @@
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
+		037D6FB84FE4002FC2622CCF /* design */ = {
+			isa = PBXGroup;
+			children = (
+				5BBFD0D5B9B2D7F17E53F43C /* icon */,
+			);
+			path = design;
+			sourceTree = "<group>";
+		};
 		0C20E48A55D9780DEA45A4F8 /* Shared */ = {
 			isa = PBXGroup;
 			children = (
@@ -134,18 +144,18 @@
 			path = LukaHubTests;
 			sourceTree = "<group>";
 		};
-		3F2160CC1418728F01922E65 /* slice-b */ = {
+		5BBFD0D5B9B2D7F17E53F43C /* icon */ = {
 			isa = PBXGroup;
 			children = (
-				F6C47FA2C977A8F085E8E3C6 /* design */,
+				2EEA22172E2EECBFB63EFF58 /* AppIcon.icon */,
 			);
-			name = "slice-b";
-			path = ../..;
+			path = icon;
 			sourceTree = "<group>";
 		};
 		832FD2DE1D4294B4C243D348 /* LukaHubUITests */ = {
 			isa = PBXGroup;
 			children = (
+				43501C6A949DC447569C23ED /* ChangesUITests.swift */,
 				A349CECC586A3765F9329DBF /* ComposerUITests.swift */,
 				C39E55AC8EE7049FC317ECB2 /* HomeUITests.swift */,
 				AF1D1EAE80A7D7AE5827DAFC /* HubUITestCase.swift */,
@@ -166,15 +176,24 @@
 			name = Products;
 			sourceTree = "<group>";
 		};
+		9E3D07F2535F4F6418FC57CC /* jolly-liskov-8d1fcb */ = {
+			isa = PBXGroup;
+			children = (
+				037D6FB84FE4002FC2622CCF /* design */,
+			);
+			name = "jolly-liskov-8d1fcb";
+			path = ../..;
+			sourceTree = "<group>";
+		};
 		9FF85C54A8F9C7860E55BD7E = {
 			isa = PBXGroup;
 			children = (
+				9E3D07F2535F4F6418FC57CC /* jolly-liskov-8d1fcb */,
 				CB0E9954234A50461760201E /* LukaHub */,
 				22F90013BEE8DDA3202798BE /* LukaHubTests */,
 				832FD2DE1D4294B4C243D348 /* LukaHubUITests */,
 				BA69ACDBFB680FFECA96BDC0 /* LukaHubWidget */,
 				0C20E48A55D9780DEA45A4F8 /* Shared */,
-				3F2160CC1418728F01922E65 /* slice-b */,
 				9203CC71CE83962677C33DBD /* Products */,
 			);
 			sourceTree = "<group>";
@@ -210,14 +229,6 @@
 			path = LukaHub;
 			sourceTree = "<group>";
 		};
-		D2913FA178809D1EBD6FE93B /* icon */ = {
-			isa = PBXGroup;
-			children = (
-				2F691265179E84ED03F031D3 /* AppIcon.icon */,
-			);
-			path = icon;
-			sourceTree = "<group>";
-		};
 		D555E5700ECD09A583B4AE35 /* Sheets */ = {
 			isa = PBXGroup;
 			children = (
@@ -235,14 +246,6 @@
 				30D99A36D0687C548E7C21E8 /* ComposerTextView.swift */,
 			);
 			path = Composer;
-			sourceTree = "<group>";
-		};
-		F6C47FA2C977A8F085E8E3C6 /* design */ = {
-			isa = PBXGroup;
-			children = (
-				D2913FA178809D1EBD6FE93B /* icon */,
-			);
-			path = design;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -376,7 +379,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				019702883FA4CC29A4652B3C /* AppIcon.icon in Resources */,
+				3A8B1A918C8FB7410414AA69 /* AppIcon.icon in Resources */,
 				ECB049F2A8445F6E0B44F297 /* Assets.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -412,6 +415,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				EF779A65A6063E9378D3C9A3 /* ChangesUITests.swift in Sources */,
 				B2B9AF2F5FE76C73F2CCD6F4 /* ComposerUITests.swift in Sources */,
 				92C679E4DB1C4D9EA1A84093 /* HomeUITests.swift in Sources */,
 				BDA5B35FBE25A6FD095FDC1A /* HubUITestCase.swift in Sources */,

@@ -63,6 +63,10 @@ export function createSheetStack(post: (message: Record<string, unknown>) => voi
       entries = entries.filter((e) => e.id !== id);
       if (entries.length !== before) sync(wasTop);
     },
+    /** The reader dragged a sheet to another height: coming back to it keeps that height. */
+    resized(id: string, detent: SheetDetent): void {
+      entries = entries.map((e) => (e.id === id ? { ...e, detent } : e));
+    },
     /** The sheet was swiped away: everything in it closes. */
     dismissed(): void {
       const closing = [...entries].reverse();
@@ -135,6 +139,7 @@ function openHost(): SheetHost | null {
   doc.body.replaceChildren(root);
   page().__lukaSheet = (message) => {
     if (message.type === "dismissed") stack.dismissed();
+    else if (message.id && message.detent) stack.resized(message.id, message.detent);
   };
   return { root, win: child };
 }

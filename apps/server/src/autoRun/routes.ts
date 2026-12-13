@@ -125,6 +125,17 @@ export function registerAutoRunRoutes<E extends Env>(app: Hono<E>, service: Auto
     }
   });
 
+  /** The seat chain: Luka's order and the Codex switch (ADR 0057, slice e). */
+  app.put("/api/auto-runs/seats", async (c) => {
+    if (!service) return c.json(off, 404);
+    const b = await body(c);
+    try {
+      return c.json({ ...service.setSeats({ order: b.order, codex: b.codex }), state: service.state() });
+    } catch (err) {
+      return fail(c, err);
+    }
+  });
+
   app.put("/api/auto-runs/accounts/:slot/pause", async (c) => {
     if (!service) return c.json(off, 404);
     const b = await body(c);
