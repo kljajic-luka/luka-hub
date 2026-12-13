@@ -67,6 +67,12 @@ export function readingFromClaudeSnapshot(snapshot: ClaudeRateLimitSnapshot | nu
   return buildQuotaReading("Claude", windows, snapshot.observedAt);
 }
 
+/** Codex's plan windows in the same shape (ADR 0057, slice e). */
+export function readingFromCodexSnapshot(snapshot: { observedAt: string; windows: readonly QuotaWindowReading[] } | null | undefined): QuotaReading | null {
+  if (!snapshot || !Array.isArray(snapshot.windows) || snapshot.windows.length === 0) return null;
+  return buildQuotaReading("Codex", snapshot.windows.map((w) => ({ window: w.window, usedFraction: w.usedFraction, resetsAt: w.resetsAt })), snapshot.observedAt);
+}
+
 const WINDOW_WORDS = { "5h": "5-hour", week: "weekly" } as const;
 
 /** Whether the account has room to start a run, and the plain reason when it does not. */

@@ -5,7 +5,7 @@ import { Hono } from "hono";
 import { afterEach, describe, expect, it } from "vitest";
 import type { AgentTurn } from "../src/autoRun/agentTurn.js";
 import { frictionFinding, type FindingInput, type FindingStore } from "../src/autoRun/findings.js";
-import { CLAUDE_SLOT, SEAT_ORDER } from "../src/autoRun/lanes.js";
+import { CLAUDE_SLOT, CODEX_SLOT, SEAT_ORDER, seatOrder } from "../src/autoRun/lanes.js";
 import { registerAutoRunRoutes, registerFindingRoutes } from "../src/autoRun/routes.js";
 import type { AccountsService } from "../src/accounts.js";
 import { AutoRunner, START_STEPS, type ClaudeLane, type QaSweep, type Shell, type ShellOptions, type StartStepReport } from "../src/autoRun/runner.js";
@@ -234,14 +234,14 @@ describe("start reasons (agents plan, slice a)", () => {
     const reading = { at: new Date().toISOString(), group: "Claude", windows: [{ window: "5h" as const, usedFraction: 0.1, resetsAt: null }], headroom: 0.9, limiting: "5h" as const };
     const claude = claudeLane(fakeTurn(writes()).turn, { quota: () => reading });
     const runner = runnerFixture(m.shell, fakeTurn(writes()).turn, { claude, now: () => new Date("2026-12-09T10:00:00Z") });
-    const batch = await runner.startBatch([...SEAT_ORDER], 3, { max: 1 });
+    const batch = await runner.startBatch(runner.seatChain(), 3, { max: 1 });
     expect(batch.runs.map((r) => r.slot)).toEqual([CLAUDE_SLOT]);
     expect(batch.reasons).toEqual([]);
     expect(usageCalls).toEqual([]);
     await batch.done;
     // With Claude paused the same click moves on: A1 is low, so A3 takes it.
     runner.ledger.pause(CLAUDE_SLOT, 1, "luka");
-    const next = await runner.startBatch([...SEAT_ORDER], 3, { max: 1 });
+    const next = await runner.startBatch(runner.seatChain(), 3, { max: 1 });
     expect(next.runs.map((r) => r.slot)).toEqual([3]);
     expect(next.reasons.map((r) => `${r.slot}:${r.code}`)).toEqual([`${CLAUDE_SLOT}:paused_by_luka`, "1:low_quota"]);
     await next.done;
@@ -516,7 +516,9 @@ describe("next seat and the sweep's own trigger (agents plan, slice a)", () => {
   const low = { at: "", headroomPercent: 12, limiting: "5h" as const, resetsAt: null, belowMinimum: true, neededPercent: 40 };
 
   it("picks the first seat in the order Claude Sonnet, A1, A3 that can take a run", () => {
-    expect(SEAT_ORDER).toEqual([CLAUDE_SLOT, 1, 3]);
+    // Codex is in the chain only while its switch is on (slice e).
+    expect(SEAT_ORDER).toEqual([CLAUDE_SLOT, 1, 3, CODEX_SLOT]);
+    expect(seatOrder(undefined, { codex: false })).toEqual([CLAUDE_SLOT, 1, 3]);
     expect(nextSeat([seat(1), seat(3), seat(CLAUDE_SLOT)])).toEqual({ slot: CLAUDE_SLOT });
     expect(nextSeat([seat(1), seat(3), seat(CLAUDE_SLOT, { quota: low })])).toEqual({ slot: 1 });
     expect(nextSeat([seat(1, { pausedUntil: "2026-12-12T19:18:00.000Z" }), seat(3), seat(CLAUDE_SLOT, { liveRunId: "claude-1" })])).toEqual({ slot: 3 });

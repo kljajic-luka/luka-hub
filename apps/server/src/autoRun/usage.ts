@@ -1,4 +1,4 @@
-import type { AgentEvent } from "@luka-ai-hub/core";
+import type { AgentEvent, ModelRequestUsage } from "@luka-ai-hub/core";
 
 /**
  * What one agy turn cost (ADR 0032, slice 3). agy's stream-json carries token counts in two
@@ -95,6 +95,8 @@ export class UsageMeter {
   private readonly byTool = new Map<string, number>();
   private readonly targets = new Map<string, number>();
   private last = "";
+  /** Codex: the model requests already counted. */
+  private readonly requestIds = new Set<string>();
   /** Claude: the highest counts seen for each model call, by message id. */
   private readonly claudeCalls = new Map<string, TokenCounts>();
   private claudeCall = "";
@@ -128,6 +130,18 @@ export class UsageMeter {
         this.targets.set(key, (this.targets.get(key) ?? 0) + 1);
       }
     }
+  }
+
+  /**
+   * One model request of a Codex turn, as its adapter reports it: the prompt (cache reads
+   * included) and the output. `input` is what was not read from the cache, as for Claude.
+   */
+  observeRequest(request: ModelRequestUsage): void {
+    if (this.requestIds.has(request.id)) return;
+    this.requestIds.add(request.id);
+    const read = Math.max(0, request.cacheReadTokens ?? 0);
+    this.tokens = addTokens(this.tokens, { input: Math.max(0, request.promptTokens - read), output: Math.max(0, request.outputTokens), thinking: 0, cacheRead: read });
+    this.stepsWithUsage += 1;
   }
 
   /**
