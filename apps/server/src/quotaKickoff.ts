@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { parseCodexRateLimits } from "@luka-ai-hub/core";
 import type { CodexAccountRead } from "./accounts.js";
+import { QuotaHistory, UsageReadError } from "./quotaDiagnostics.js";
 import { ResetTimer } from "./quotaClock.js";
 
 const minute = 60_000;
@@ -65,12 +66,14 @@ const next = (row?: Pending) => Math.min(row?.reset ?? Infinity, row?.weekly ?? 
 
 /** One selected account and pool per provider. Retain claims when a login is disabled. */
 export class QuotaKickoff {
+  private readonly log: QuotaHistory;
   private readonly timer = new ResetTimer();
   private stopped = false;
   private readonly provider: string;
 
   constructor(private db: DatabaseSync, private source: KickoffSource) {
     this.provider = source.provider;
+    this.log = new QuotaHistory(db);
     db.exec(`CREATE TABLE IF NOT EXISTS quota_kickoff (
       scope TEXT PRIMARY KEY, enabled INTEGER NOT NULL, reset INTEGER,
       through INTEGER NOT NULL DEFAULT 0, result TEXT
@@ -96,6 +99,11 @@ export class QuotaKickoff {
     return this.pending()?.scope;
   }
 
+  history() {
+    const scope = this.selectedScope();
+    return scope ? this.log.recent(scope) : [];
+  }
+
   status() {
     const row = this.pending();
     const due = Math.min(next(row) + minute, row?.retryAt ?? Infinity);
@@ -105,7 +113,9 @@ export class QuotaKickoff {
       enabled: !!row, automatic: row?.enabled === 2,
       lastReset: row?.through ? new Date(row.through).toISOString() : null,
       checkAt: Number.isFinite(due) ? new Date(due).toISOString() : null,
-      result: row?.result ?? null
+      // Older builds left the failed read in place when a normal turn opened the window.
+      result: row?.result === "No verified account reading" && !row.sentAt && row.reset && row.reset > Date.now()
+        ? "Window active · earlier check failed" : row?.result ?? null
     };
   }
 
@@ -151,10 +161,17 @@ export class QuotaKickoff {
     const week = valid(weekly, 7 * 24 * 60 * minute) ? weekly! : row.weekly;
     if (five === row.reset && week === row.weekly) return;
     const started = row.reset && row.reset <= now && five !== row.reset && (!row.weekly || row.weekly > row.reset);
-    this.db.prepare(`UPDATE quota_kickoff SET reset=?, weekly=?, through=?, result=?,
+    // A normal turn can open the window while a failed check waits to retry.
+    // Retire its error, but keep the evidence in history.
+    const recovered = row.reset === null && five !== null && row.retryAt !== null && row.sentAt === null;
+    const result = started || recovered ? "Window already started" : row.result;
+    const changed = this.db.prepare(`UPDATE quota_kickoff SET reset=?, weekly=?, through=?, result=?,
       retryAt=CASE WHEN ? IS NULL THEN retryAt END
       WHERE scope=? AND enabled>0 AND through=?`).run(five, week, started ? row.reset : row.through,
-      started ? "Window already started" : row.result, five, row.scope, row.through);
+      result, five, row.scope, row.through);
+    if (changed.changes && (started || (recovered && row.result !== "Checking"))) {
+      this.log.add(row.scope, started ? row.reset! : row.through, "Window already started · no prompt");
+    }
     this.arm();
   }
 
@@ -197,14 +214,16 @@ export class QuotaKickoff {
     if (!claim.changes) return;
     this.arm();
     const verifying = retry && (row.sentAt !== null || row.activity >= reset);
+    const attempt = retry ? (row.attempts ?? 0) + 1 : 0;
+    this.log.add(scope, reset, verifying ? "Checking only · no resend" : retry ? `Retry ${attempt}` : "Checking usage");
     const finish = (message: string, recover = false) => {
       if (this.stopped) return;
-      const attempt = retry ? (row.attempts ?? 0) + 1 : 0;
       const delay = [1, 3, 10, 30][attempt] ?? 60;
       const due = recover && row.enabled === 2 ? Date.now() + delay * minute : null;
-      this.db.prepare(`UPDATE quota_kickoff SET result=?, retryAt=CASE WHEN reset IS NULL THEN ? END
+      const changed = this.db.prepare(`UPDATE quota_kickoff SET result=?, retryAt=CASE WHEN reset IS NULL THEN ? END
         WHERE scope=? AND enabled=? AND through=? AND (retryAt=? OR retryAt IS NULL)`)
         .run(message, due, scope, row.enabled, reset, lease);
+      if (changed.changes) this.log.add(scope, reset, message);
       this.arm();
     };
     const deadline = Math.max(Date.now() + minute, reset + 2 * minute);
@@ -218,10 +237,14 @@ export class QuotaKickoff {
     const defer = (reason: string) => finish(reason, ["User activity", "Automation running", "Turn running", "Reset check timed out", "Automation paused", "Not signed in"].includes(reason));
     const reason = blocked();
     if (reason) return defer(reason);
-    const data = await this.source.read(reset).catch(() => null);
+    let failure = "No verified account reading";
+    const data = await this.source.read(reset).catch(error => {
+      if (error instanceof UsageReadError) failure = error.message;
+      return null;
+    });
     const skip = blocked();
     if (skip) return defer(skip);
-    if (!data) return finish("No verified account reading", true);
+    if (!data) return finish(this.pending()?.reset ? "Window already started" : failure, true);
     if (data.scope !== scope) return this.select(null);
     if (!(data.observed >= reset + (initial ? 0 : minute) && data.observed <= Date.now() && Date.now() - data.observed < minute)) return finish("Stale reading", true);
     this.observe(data);
@@ -238,9 +261,17 @@ export class QuotaKickoff {
     if (!this.db.prepare(`UPDATE quota_kickoff SET sentAt=?, result='Unconfirmed'
       WHERE scope=? AND through=? AND enabled=2 AND retryAt=? AND sentAt IS NULL AND reset IS NULL`)
       .run(sentAt, scope, reset, lease).changes) return;
+    this.log.add(scope, reset, "Starting window · no resend");
     try {
       const tokens = await this.source.send("Reply only OK", scope, () => !blocked() && !this.pending()?.reset);
       if (this.stopped || this.pending()?.scope !== scope) return;
+      // Claude can report the new deadline in the turn itself. A zero percent
+      // reading with a fixed future deadline is sufficient, a reply alone is not.
+      const confirmed = tokens ? `Confirmed · ${tokens} tokens` : "Confirmed";
+      const latest = this.pending();
+      if (this.provider === "claude" && latest?.sentAt === sentAt && latest.reset && latest.reset > Date.now()) {
+        return finish(confirmed);
+      }
       // Percentage can round to zero on a tiny turn. Wait past the moving-reset
       // tolerance for a single confirmation read. Never repeat the model turn.
       if (this.source.provider === "codex" || this.source.provider === "antigravity") {
@@ -250,9 +281,10 @@ export class QuotaKickoff {
       const after = await this.source.read(reset);
       if (this.stopped || this.pending()?.scope !== scope || after?.scope !== scope || after.state !== "active" ||
           after.observed < sentAt || after.observed > Date.now() || !after.reset || after.reset <= Date.now() || after.reset > Date.now() + fiveHours) return finish("Unconfirmed", true);
-      finish(tokens ? `Confirmed · ${tokens} tokens` : "Confirmed");
+      finish(confirmed);
       this.observe(after);
-    } catch {
+    } catch (error) {
+      if (error instanceof UsageReadError) this.log.add(scope, reset, error.message);
       finish("Unconfirmed", true);
     }
   }

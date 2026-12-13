@@ -3,6 +3,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync, existsSync } from "node:
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { CodexAdapter, CodexAppServer } from "@luka-ai-hub/core";
+import { UsageReadError } from "../src/quotaDiagnostics.js";
 import { AccountsService } from "../src/accounts.js";
 import { HubDatabase } from "../src/db.js";
 import { claudeWindow, codexTurn, personalEnv, scopeFor } from "../src/kickoffTurns.js";
@@ -185,4 +186,48 @@ it("keeps the saved age on failure and never enables from stale, partial or unve
   await expect(service.setResetCheck(true, "claude", true)).rejects.toThrow(/credits/);
   expect((await service.snapshot("claude")).resetCheck?.enabled).toBe(false);
   expect(print).not.toHaveBeenCalled();
+});
+
+it("recovers from a Claude usage outage, starts once and takes confirmation from the Haiku event", async () => {
+  const { service, usage, print } = liveAccounts();
+  await service.setResetCheck(true, "claude", true);
+  usage.mockRejectedValueOnce(new UsageReadError("unavailable"));
+  await vi.advanceTimersByTimeAsync(120000);
+  const failed = (await service.snapshot("claude")).resetCheck;
+  expect(failed).toMatchObject({ result: "Claude could not load usage", recovering: true });
+  expect(print).not.toHaveBeenCalled();
+
+  usage.mockImplementationOnce(async () => {
+    const idle = { ...claude(), observedAt: new Date().toISOString() };
+    idle.windows[0].usedFraction = 0;
+    return { ...idle, windows: [{ ...idle.windows[0], resetsAt: null }, idle.windows[1]] };
+  });
+  const next = reset + 5 * 3600000;
+  print.mockResolvedValueOnce(JSON.stringify({ type: "rate_limit_event", rate_limit_info: {
+    isUsingOverage: false, unifiedWindows: { five_hour: { utilization: 0, resetsAt: next / 1000 } }
+  } }));
+  await vi.advanceTimersByTimeAsync(60000);
+  const status = (await service.snapshot("claude")).resetCheck;
+  expect(status).toMatchObject({ recovering: false, result: "Confirmed", checkAt: new Date(next + 60000).toISOString() });
+  expect(status?.history.map(h => h.event)).toEqual([
+    "Confirmed", "Starting window · no resend", "Retry 1", "Claude could not load usage", "Checking usage"
+  ]);
+  expect(usage).toHaveBeenCalledTimes(3);
+  expect(print).toHaveBeenCalledTimes(1);
+});
+
+it("shows an intervening ordinary Claude turn as active without hiding why the automatic check failed", async () => {
+  const { service, usage, print } = liveAccounts();
+  await service.setResetCheck(true, "claude", true);
+  usage.mockRejectedValue(new UsageReadError("loading"));
+  await vi.advanceTimersByTimeAsync(6 * 60000);
+  expect(usage).toHaveBeenCalledTimes(4);
+  const active = { ...claude(), observedAt: new Date().toISOString() };
+  active.windows[0] = { window: "5h", usedFraction: 0, resetsAt: new Date(reset + 18000000).toISOString() };
+  service.recordClaudeRateLimit(active);
+  await vi.advanceTimersByTimeAsync(3600000);
+  expect(print).not.toHaveBeenCalled();
+  const check = (await service.snapshot("claude")).resetCheck;
+  expect(check).toMatchObject({ recovering: false, result: "Window already started" });
+  expect(check?.history.filter(h => h.event === "Claude usage timed out")).toHaveLength(3);
 });

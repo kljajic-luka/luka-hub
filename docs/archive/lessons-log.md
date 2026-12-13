@@ -2,6 +2,10 @@
 
 Older lessons moved out of `docs/LESSONS.md` when it went over 40 (ADR 0042 decision 14, ledger B13). Newest moves on top; each block keeps the lessons word for word.
 
+## 2026-12-13 (moved by quota recovery)
+
+- 2026-12-11: A long check started with a bare `&` inside a foreground Bash call ran orphaned and sent no notification → start long checks with the tool's background option.
+
 ## 2026-12-13 (moved by the blocked-file fix)
 
 - 2026-12-11: The C4 gallery flagged the shimmer text as 1:1 contrast because the shots checker read `background-clip: text` as transparent, and it silently skips any text whose colour computes to `oklch(…)` → when a QA check reports something surprising, read how it measures before changing the UI, and fix the checker in the same PR.
