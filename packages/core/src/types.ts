@@ -135,6 +135,11 @@ export interface AgentRequest {
    * sign-in, the env scrub and the no-tools flags; it never runs `--bare`. Other adapters ignore it.
    */
   systemPrompt?: string;
+  /**
+   * The prompt carries file contents (ADR 0064): Claude and Antigravity get it over stdin, so it
+   * never shows in the process list and no argument size limit cuts it. Codex always does.
+   */
+  promptOverStdin?: boolean;
   /** Server-side tool evidence for non-streaming sends. */
   onToolEvent?: (event: AgentEvent) => void;
 }

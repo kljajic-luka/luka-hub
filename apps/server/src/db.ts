@@ -21,6 +21,7 @@ import {
   type PersonaEngine,
   type PromptPrefix,
   type TurnRequestUsage,
+  type MessageAttachmentReceipt,
   type UsageSignal
 } from "@luka-ai-hub/core";
 import {
@@ -42,6 +43,7 @@ import { ATTACHMENT_CAPABILITIES_SCHEMA, AttachmentCapabilityStore } from "./att
 import {
   ATTACHMENT_STORAGE_SCHEMA,
   AttachmentStorage,
+  AttachmentStorageError,
   type AttachmentStorageOptions
 } from "./attachments/storage.js";
 import {
@@ -257,6 +259,35 @@ export class QuestionConflict extends Error {
   constructor() {
     super("The pending questions changed. Check the latest reply before sending.");
   }
+}
+
+/**
+ * One row per accepted send that named itself (ADR 0064). A client that lost the answer
+ * sends the same id again and gets the first turn back instead of a second one.
+ */
+const CHAT_SEND_IDEMPOTENCY_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS chat_send_idempotency (
+    thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+    client_send_id TEXT NOT NULL,
+    user_message_id TEXT NOT NULL,
+    run_id TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (thread_id, client_send_id)
+  ) STRICT;
+`;
+
+export interface ChatSendRecord {
+  threadId: string;
+  clientSendId: string;
+  userMessageId: string;
+  runId: string;
+  createdAt: string;
+}
+
+const CLIENT_SEND_ID_MAX = 100;
+
+export function isClientSendId(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0 && value.length <= CLIENT_SEND_ID_MAX;
 }
 
 // Only the last conversational message can own an actionable batch. System notices are transparent.
@@ -1290,6 +1321,7 @@ export class HubDatabase {
     this.db.exec(ATTACHMENT_CAPABILITIES_SCHEMA);
     this.db.exec(ATTACHMENT_STORAGE_SCHEMA);
     this.db.exec(ATTACHMENT_DRAFTS_SCHEMA);
+    this.db.exec(CHAT_SEND_IDEMPOTENCY_SCHEMA);
     this.db.exec(FINDINGS_SCHEMA);
     this.db.exec(COMPANY_FINDINGS_SCHEMA);
     this.ensureColumn("company_findings", "proposed_at", "TEXT");
@@ -1773,6 +1805,8 @@ export class HubDatabase {
   deleteThread(id: string): boolean {
     return this.withWriteTx(() => {
       deleteThreadDraftRecords(this.db, (fn) => this.withWriteTx(fn), id);
+      this.db.prepare(`DELETE FROM attachment_refs WHERE thread_id = ?`).run(id);
+      this.db.prepare(`DELETE FROM chat_send_idempotency WHERE thread_id = ?`).run(id);
       const res = this.db.prepare(`DELETE FROM threads WHERE id = ?`).run(id);
       return Number(res.changes) > 0;
     });
@@ -1830,12 +1864,119 @@ export class HubDatabase {
   addChatMessage(input: Omit<AddMessageInput, "role">, observed: string | null = null, clientSendId?: string): MessageRecord {
     return this.withWriteTx(() => {
       this.assertPending(input.threadId, observed);
-      const metadata = observed && typeof clientSendId === "string" && clientSendId.length <= 100
-        ? { ...input.metadata, clientSendId } : input.metadata;
+      const metadata = isClientSendId(clientSendId) ? { ...input.metadata, clientSendId } : input.metadata;
       const saved = this.addMessage({ ...input, metadata, role: "user" });
       if (observed) this.updateMessageMetadata(observed, { questionSupersededBy: saved.id });
       return saved;
     });
+  }
+
+  getChatSendIdempotency(threadId: string, clientSendId: unknown): ChatSendRecord | null {
+    if (!isClientSendId(clientSendId)) return null;
+    const row = this.db
+      .prepare(`SELECT * FROM chat_send_idempotency WHERE thread_id = ? AND client_send_id = ?`)
+      .get(threadId, clientSendId) as Record<string, string> | undefined;
+    return row
+      ? {
+          threadId: row.thread_id!,
+          clientSendId: row.client_send_id!,
+          userMessageId: row.user_message_id!,
+          runId: row.run_id!,
+          createdAt: row.created_at!
+        }
+      : null;
+  }
+
+  /** True when a message outside this thread already carries the file. */
+  hasAttachmentMessageRefInOtherThread(attachmentId: string, threadId: string): boolean {
+    return this.db
+      .prepare(
+        `SELECT 1 FROM attachment_refs
+         WHERE attachment_id = ? AND ref_kind = 'message' AND (thread_id IS NULL OR thread_id != ?) LIMIT 1`
+      )
+      .get(attachmentId, threadId) !== undefined;
+  }
+
+  /**
+   * Accepts one turn with its files, all or nothing: the message, its receipts, the file
+   * references and the send id. A send id that was already accepted returns the first turn.
+   */
+  commitUserTurnWithAttachments(opts: {
+    message: Omit<AddMessageInput, "role">;
+    workspaceId: string;
+    runId: string;
+    clientSendId?: string;
+    observedQuestionId?: string | null;
+    receipts: readonly MessageAttachmentReceipt[];
+    /** Files uploaded before the thread existed. */
+    unassignedBlobIds: readonly string[];
+  }): { message: MessageRecord; duplicate: ChatSendRecord | null } {
+    const { threadId } = opts.message;
+    return this.withWriteTx(() => {
+      const earlier = this.getChatSendIdempotency(threadId, opts.clientSendId);
+      const earlierMessage = earlier ? this.getMessage(earlier.userMessageId) : null;
+      if (earlier && earlierMessage) return { message: earlierMessage, duplicate: earlier };
+
+      const now = new Date().toISOString();
+      for (const id of opts.unassignedBlobIds) {
+        if (this.hasAttachmentMessageRefInOtherThread(id, threadId)) {
+          throw new AttachmentStorageError(403, "forbidden_thread", "Attachment belongs to another thread");
+        }
+        this.db
+          .prepare(
+            `UPDATE attachment_blobs SET thread_id = ?, updated_at = ? WHERE id = ? AND workspace_id = ? AND thread_id IS NULL`
+          )
+          .run(threadId, now, id, opts.workspaceId);
+      }
+      // Re-checked under the write lock: a file may have moved or been deleted since it was read.
+      for (const receipt of opts.receipts) {
+        const owned = this.db
+          .prepare(
+            `SELECT 1 FROM attachment_blobs
+             WHERE id = ? AND workspace_id = ? AND thread_id = ? AND status IN ('ready', 'redacted')`
+          )
+          .get(receipt.attachmentId, opts.workspaceId, threadId);
+        if (!owned) {
+          throw new AttachmentStorageError(409, "attachment_changed", "A file changed while the message was being sent. Try again");
+        }
+      }
+      const message = this.addChatMessage(
+        {
+          ...opts.message,
+          metadata: { ...opts.message.metadata, ...(opts.receipts.length ? { attachments: opts.receipts } : {}) }
+        },
+        opts.observedQuestionId,
+        opts.clientSendId
+      );
+      if (isClientSendId(opts.clientSendId)) {
+        this.db
+          .prepare(
+            `INSERT OR REPLACE INTO chat_send_idempotency (thread_id, client_send_id, user_message_id, run_id, created_at)
+             VALUES (?, ?, ?, ?, ?)`
+          )
+          .run(threadId, opts.clientSendId, message.id, opts.runId, now);
+      }
+      const addRef = this.db.prepare(
+        `INSERT INTO attachment_refs (id, attachment_id, ref_kind, ref_id, workspace_id, thread_id, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
+      );
+      for (const receipt of opts.receipts) {
+        for (const [kind, refId] of [["message", message.id], ["active_turn", opts.runId]] as const) {
+          addRef.run(`ref_${randomUUID().replace(/-/g, "")}`, receipt.attachmentId, kind, refId, opts.workspaceId, threadId, now);
+        }
+      }
+      return { message, duplicate: null };
+    });
+  }
+
+  /** The turn ended: its message keeps the files from here on. */
+  releaseActiveTurnAttachmentRefs(runId: string): void {
+    this.db.prepare(`DELETE FROM attachment_refs WHERE ref_kind = 'active_turn' AND ref_id = ?`).run(runId);
+  }
+
+  /** At start no run is alive, so a reference left by a crash is dropped. */
+  releaseAllActiveTurnAttachmentRefs(): void {
+    this.db.prepare(`DELETE FROM attachment_refs WHERE ref_kind = 'active_turn'`).run();
   }
 
   saveQuestionAnswers(messageId: string, threadId: string, answers: Record<string, string | string[]>) {

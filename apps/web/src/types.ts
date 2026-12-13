@@ -1,3 +1,5 @@
+import type { MessageAttachmentReceipt } from "@luka-ai-hub/core/attachments";
+
 export interface AuthIdentity {
   authenticated: boolean;
   authMethod: "tailscale" | "token" | "open";
@@ -891,6 +893,8 @@ export interface MessageMetadata {
   questionAnsweredAt?: string;
   questionSupersededBy?: string;
   clientSendId?: string;
+  /** On Luka's message: the files it carried, in order (ADR 0064). */
+  attachments?: MessageAttachmentReceipt[];
   /** The repo preflight card (ADR 0051 decision 4): a repo's hooks and MCP servers the hub has not seen. */
   repoGuard?: RepoGuardCardData;
   repoGuardDecisions?: Record<string, "allow" | "block">;

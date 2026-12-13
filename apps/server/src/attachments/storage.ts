@@ -982,6 +982,26 @@ export class AttachmentStorage {
     return { blob, content, absPath };
   }
 
+  /** The first bytes of a deliverable file, without loading the rest. */
+  async readDeliverableBlobHead(attachmentId: string, maxBytes: number, scope?: AttachmentScope): Promise<Buffer> {
+    const blob = this.getDeliverableBlob(attachmentId, scope);
+    const absPath = this.resolveRel(`blobs/${blob.id}.bin`);
+    const st = await this.assertRegularFile(absPath);
+    const head = Buffer.alloc(Math.min(maxBytes, st.size));
+    const file = await fs.open(absPath, "r");
+    try {
+      let filled = 0;
+      while (filled < head.length) {
+        const { bytesRead } = await file.read(head, filled, head.length - filled, filled);
+        if (bytesRead === 0) break;
+        filled += bytesRead;
+      }
+      return head.subarray(0, filled);
+    } finally {
+      await file.close();
+    }
+  }
+
   async openDeliverableBlobStream(
     attachmentId: string,
     scope?: AttachmentScope

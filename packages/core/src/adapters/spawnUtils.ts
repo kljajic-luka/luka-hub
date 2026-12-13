@@ -349,6 +349,8 @@ export async function* streamChildProcessNdjson(opts: {
   signal?: AbortSignal;
   spawnFn: SpawnLike;
   parseLine: (line: string) => AgentEvent[];
+  /** Written to the child and closed right after. Missing: the child gets no stdin at all. */
+  stdin?: string;
 }): AsyncIterable<AgentEvent> {
   if (opts.signal?.aborted) {
     yield {
@@ -364,8 +366,13 @@ export async function* streamChildProcessNdjson(opts: {
     cwd: opts.cwd,
     env: opts.env,
     detached: process.platform !== "win32",
-    stdio: ["ignore", "pipe", "pipe"]
+    stdio: [opts.stdin === undefined ? "ignore" : "pipe", "pipe", "pipe"]
   });
+  if (opts.stdin !== undefined && child.stdin) {
+    // A child that refuses to start closes the pipe first; its own error is the one to show.
+    child.stdin.on("error", () => undefined);
+    child.stdin.end(opts.stdin);
+  }
 
   const queue: AgentEvent[] = [{ type: "start", agent: opts.agentId }];
   let wake: (() => void) | null = null;

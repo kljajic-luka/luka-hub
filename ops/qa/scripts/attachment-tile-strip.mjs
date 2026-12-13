@@ -7,10 +7,12 @@
  * When the attachments feature flag is off on the booted hub, verifies that no attachment strip
  * markup is mounted and returns cleanly.
  */
+import { openSampleThread, setDraft } from "../openThread.mjs";
+
 const COMPOSER = 'textarea[aria-label="Message"]';
 
 export default async function ({ page, width, assert, control }) {
-  await page.waitFor(COMPOSER, 10_000);
+  await openSampleThread(page, width);
 
   const policy = await page.evaluate(`fetch("/api/me").then((r) => r.json()).then((d) => d.policy)`);
   if (!policy?.attachments) {
@@ -47,14 +49,8 @@ export default async function ({ page, width, assert, control }) {
   });
 
   await control(`${width}px: keyboard reorder and remove/undo keep composer draft text intact`, async () => {
-    await page.evaluate(`(() => {
-      const t = document.querySelector(${JSON.stringify(COMPOSER)});
-      t.focus();
-      t.value = "Draft prose stays steady";
-      t.dispatchEvent(new Event("input", { bubbles: true }));
-      t.setSelectionRange(6, 11);
-      return true;
-    })()`);
+    await setDraft(page, "Draft prose stays steady");
+    await page.evaluate(`(document.querySelector(${JSON.stringify(COMPOSER)}).setSelectionRange(6, 11), true)`);
 
     // Keyboard reorder first tile right (Alt+ArrowRight)
     await page.evaluate(`(() => {

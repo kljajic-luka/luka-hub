@@ -6,6 +6,7 @@ import type {
   AttachmentDraftItem,
   AttachmentDraftRecord,
   AttachmentSafetyReport,
+  AttachmentSendItemInput,
   AttachmentStorageSummary,
   AttachmentUploadRecord
 } from "@luka-ai-hub/core/attachments";
@@ -1326,6 +1327,11 @@ export async function* streamChat(
     switchAgent?: boolean;
     /** Tidy up's frame (ADR 0061): the choice only; the server builds the lines and adds them. */
     tidyFrame?: TidyFrameChoice;
+    /** Files by id, in order (ADR 0064). Their contents never go through this request. */
+    attachments?: AttachmentSendItemInput[];
+    /** The draft these came from: the hub clears that revision once it accepts the message. */
+    draftRevision?: number;
+    preThreadKey?: string;
   } & HandoffOptions,
   signal?: AbortSignal
 ): AsyncIterable<StreamEvent> {
@@ -2552,6 +2558,22 @@ export async function completeAttachmentUpload(input: {
       })
     }
   );
+}
+
+/** The original of a sent file. The sign-in goes in a header, never in the address. */
+export async function fetchAttachmentContentBlob(
+  attachmentId: string,
+  scope: { workspaceId: string; threadId?: string | null },
+  signal?: AbortSignal
+): Promise<Blob> {
+  const token = getSavedToken();
+  const res = await fetch(`/api/attachments/${encodeURIComponent(attachmentId)}/content?${buildUploadScopeQuery(scope)}`, {
+    cache: "no-store",
+    headers: token ? { authorization: `Bearer ${token}` } : undefined,
+    signal
+  });
+  if (!res.ok) throw new ApiError(res.status, (await readErrorText(res)) || `Could not open this file (${res.status})`);
+  return res.blob();
 }
 
 export async function abortAttachmentUpload(

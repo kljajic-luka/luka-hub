@@ -18,17 +18,20 @@ export interface ComposerKey {
 export interface ComposerState {
   running: boolean;
   hasText: boolean;
+  /** Files alone can be sent too (ADR 0064). */
+  hasAttachments?: boolean;
 }
 
 export function composerKeyAction(e: ComposerKey, s: ComposerState): ComposerAction {
   if (e.isComposing) return null;
+  const hasDraft = s.hasText || Boolean(s.hasAttachments);
   const command = Boolean(e.metaKey || e.ctrlKey);
   if (e.key === "Enter" && !e.shiftKey && !e.altKey) {
-    if (!s.hasText) return null;
+    if (!hasDraft) return null;
     if (!s.running) return "send";
     return command ? "steer" : "queue";
   }
   if (e.key === "Escape" && !command && !e.shiftKey && !e.altKey) return s.running ? "stop" : null;
-  if (e.key === "ArrowUp" && !command && !e.shiftKey && !e.altKey && !s.hasText) return "restore-last";
+  if (e.key === "ArrowUp" && !command && !e.shiftKey && !e.altKey && !hasDraft) return "restore-last";
   return null;
 }

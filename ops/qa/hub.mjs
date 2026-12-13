@@ -122,6 +122,8 @@ export async function bootHub(scratch, o) {
     WHISPER_SERVER_BIN: inert,
     HUB_RETRO: "off",
     HUB_MORNING_BRIEF: "false",
+    // The test-only file attachments gate (ADR 0064), passed on for the attachment scripts.
+    ...(process.env.HUB_ATTACHMENTS_TEST_ONLY ? { HUB_ATTACHMENTS_TEST_ONLY: process.env.HUB_ATTACHMENTS_TEST_ONLY } : {}),
     PERSONAL_GIT_NAME: "QA Kit",
     PERSONAL_GIT_EMAIL: "qa@example.invalid"
   };

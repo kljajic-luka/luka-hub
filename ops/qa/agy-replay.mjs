@@ -29,6 +29,7 @@ if (args.includes("--help") || args.includes("-h")) {
       "  --mode <mode>               plan | accept-edits",
       "  --dangerously-skip-permissions",
       "  --output-format <fmt>       text | json | stream-json",
+      "  --input-format <fmt>        text | stream-json",
       "  --conversation <id>         resume conversation",
       "  --add-dir <dir>             extra workspace dir"
     ].join("\n")
@@ -122,6 +123,20 @@ if (prompt.includes("<<<TIDY_TRAILER>>>")) {
   const trailer = `\n<<<TIDY_TRAILER>>>\n${JSON.stringify({ kind: "plan", ambition: "solid", refs: [], questions })}`;
   step(trailer);
   tidyEnd(text + trailer);
+  process.exit(0);
+}
+
+/**
+ * A turn with files (ADR 0064) arrives on stdin. The answer names what this process really got,
+ * so a script can check the whole way from the tile to the agent. It never advances the replay.
+ */
+if (args.includes("--input-format")) {
+  const sent = JSON.parse(fs.readFileSync(0, "utf8")).message.content[0].text;
+  const files = [...sent.matchAll(/<attachment [^>]*name="([^"]*)"[^>]*delivery="([^"]*)"/g)].map((m) => `${m[1]} (${m[2]})`);
+  tidyStart();
+  step("Reading. ");
+  await sleep(1500);
+  tidyEnd(`Reading. I got ${files.length} file${files.length === 1 ? "" : "s"}: ${files.join(", ")}.`);
   process.exit(0);
 }
 

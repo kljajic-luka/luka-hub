@@ -8,10 +8,12 @@
  * menu choices, Finder-style duplicate-filename suppression, mixed paste caret preservation,
  * ordinary text paste pass-through, and the missing-bytes fallback banner.
  */
+import { clearTiles, openSampleThread, setDraft } from "../openThread.mjs";
+
 const COMPOSER = 'textarea[aria-label="Message"]';
 
 export default async function ({ page, width, assert, control }) {
-  await page.waitFor(COMPOSER, 10_000);
+  await openSampleThread(page, width);
 
   const policy = await page.evaluate(`fetch("/api/me").then((r) => r.json()).then((d) => d.policy)`);
   if (!policy?.attachments) {
@@ -24,6 +26,7 @@ export default async function ({ page, width, assert, control }) {
 
   await page.waitFor('[data-attachment-plus-trigger]', 10_000);
 
+  await clearTiles(page);
   await control(`${width}px: + menu exposes Photos, Camera, Files/Finder and Actions`, async () => {
     await page.click('[data-attachment-plus-trigger]');
     await page.waitFor('[data-attachment-plus-menu]', 5_000);
@@ -39,19 +42,18 @@ export default async function ({ page, width, assert, control }) {
   });
 
   await control(`${width}px: file paste suppresses duplicate filename and ordinary code paste stays plain text`, async () => {
+    await setDraft(page, "Compare ");
     // Ordinary code/filename paste stays plain text (zero tiles added, zero missing-bytes notice)
     await page.evaluate(`(() => {
       const t = document.querySelector(${JSON.stringify(COMPOSER)});
       t.focus();
-      t.value = "Compare ";
       t.setSelectionRange(8, 8);
       const dt = new DataTransfer();
       dt.setData("text/plain", "notes.txt");
       const ev = new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true });
       t.dispatchEvent(ev);
       if (!ev.defaultPrevented) {
-        t.setRangeText("notes.txt", t.selectionStart, t.selectionEnd, "end");
-        t.dispatchEvent(new Event("input", { bubbles: true }));
+        document.execCommand("insertText", false, "notes.txt");
       }
       return true;
     })()`);

@@ -74,6 +74,8 @@ export interface AgyCliSupport {
   mode: boolean;
   outputFormat: boolean;
   streamJson: boolean;
+  /** Prompts over stdin (agy 1.5.x `--input-format stream-json`). */
+  inputFormat: boolean;
   conversation: boolean;
   skipPermissions: boolean;
   addDir: boolean;
@@ -93,6 +95,7 @@ export function parseAgyHelp(helpText: string): AgyCliSupport {
     mode: helpHasFlag(helpText, "--mode"),
     outputFormat: helpHasFlag(helpText, "--output-format"),
     streamJson: /stream-json/.test(helpText),
+    inputFormat: helpHasFlag(helpText, "--input-format"),
     conversation: helpHasFlag(helpText, "--conversation"),
     skipPermissions: helpHasFlag(helpText, "--dangerously-skip-permissions"),
     addDir: helpHasFlag(helpText, "--add-dir"),
@@ -370,13 +373,21 @@ export function interpretAgyResult(result: Record<string, unknown>, activeStepsS
   return { text, conversationId };
 }
 
+/** One user turn for `--input-format stream-json`. agy names the kind `event`, and takes text blocks only. */
+export function agyStdinMessage(prompt: string): string {
+  return `${JSON.stringify({
+    event: "user",
+    message: { role: "user", content: [{ type: "text", text: prompt }] }
+  })}\n`;
+}
+
 /** What decides agy's cached prefix, from the arguments of this run. The prompt is always last. */
 export function agyPromptPrefix(args: readonly string[], cwd?: string, home?: string): PromptPrefix {
   const prefix: PromptPrefix = {};
   const rest: string[] = [];
   for (let i = 0; i < args.length && args[i] !== "-p"; i++) {
     const flag = args[i];
-    if (flag === "--model" || flag === "--conversation" || flag === "--output-format") i++;
+    if (flag === "--model" || flag === "--conversation" || flag === "--input-format" || flag === "--output-format") i++;
     else if (flag === "--mode") prefix.mode = args[++i];
     else if (flag === "--effort") prefix.effort = args[++i];
     else rest.push(flag);
@@ -781,7 +792,8 @@ export class AntigravityAdapter implements AgentAdapter {
     if (support?.addDir ?? true) {
       for (const dir of req.addDirs ?? []) args.push("--add-dir", dir);
     }
-    args.push("-p", prompt);
+    if (req.promptOverStdin) args.push("--input-format", "stream-json", "-p", "");
+    else args.push("-p", prompt);
     return args;
   }
 
@@ -807,7 +819,12 @@ export class AntigravityAdapter implements AgentAdapter {
   }
 
   private async refusal(req: AgentRequest): Promise<string | undefined> {
-    return (await this.supportError()) ?? editModeIdentityError(req.executionMode, req.gitIdentity);
+    const refused = (await this.supportError()) ?? editModeIdentityError(req.executionMode, req.gitIdentity);
+    if (refused || !req.promptOverStdin) return refused;
+    const support = await this.getCliSupport();
+    return support.inputFormat && support.streamJson
+      ? undefined
+      : "This Antigravity CLI cannot take files over stdin. Update agy, or send the file to another agent.";
   }
 
   /** The same turn in a fresh conversation, carrying the handoff brief instead of the resume. */
@@ -848,6 +865,7 @@ export class AntigravityAdapter implements AgentAdapter {
         env,
         signal: r.signal,
         spawnFn: this.spawnFn,
+        ...(r.promptOverStdin ? { stdin: agyStdinMessage(formatPromptWithContext(r.prompt, r.context)) } : {}),
         parseLine: (line) => withEventPatch(parseAntigravityNdjsonLine(line, this.id, activeSteps), this.id, readRequest(line))
       });
     };
@@ -871,7 +889,7 @@ export class AntigravityAdapter implements AgentAdapter {
       return collectStreamEvents(this.id, refusedStream(this.id, account.error));
     }
     const support = await this.getCliSupport();
-    if (req.onToolEvent && support.streamJson) {
+    if ((req.onToolEvent || req.promptOverStdin) && support.streamJson) {
       return collectStreamEvents(this.id, this.stream(req), req.onToolEvent);
     }
     const env = this.buildEnv(req, account.home);

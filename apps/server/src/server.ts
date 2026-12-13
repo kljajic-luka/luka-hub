@@ -72,6 +72,7 @@ import {
   withTidyFrame,
   ATTACHMENT_ENGINE_IDS,
   ATTACHMENT_MAX_CHUNK_BYTES,
+  buildUserPromptWithAttachments,
   formatAttachmentContentDisposition,
   isValidPreThreadKey,
   probeLocalConverters,
@@ -79,6 +80,8 @@ import {
   safeAttachmentResponseMimeType,
   type AttachmentDraftConflictResolutionAction,
   type AttachmentEngineId,
+  type AttachmentSendItemInput,
+  type MessageAttachmentReceipt,
   type TidyFrameChoice,
   type TidyFrameContext,
   type TidyFrameQuestion,
@@ -87,6 +90,7 @@ import {
 } from "@luka-ai-hub/core";
 import { AttachmentStorageError } from "./attachments/storage.js";
 import { redactAttachmentBuffer, scanAttachmentFile } from "./attachments/safety.js";
+import { prepareSentAttachments, validateAttachmentSendInputs, type PreparedSentAttachments } from "./attachments/send.js";
 import { Hono, type Context } from "hono";
 import { streamSSE } from "hono/streaming";
 import { checkRequestOrigin, evaluateAuth, type AuthIdentity } from "./auth.js";
@@ -150,6 +154,7 @@ import {
   isProjectColor,
   MAX_BOT_TURNS_PER_USER_MESSAGE,
   PROJECT_COLORS,
+  type ChatSendRecord,
   type MessageRecord,
   type ReviewItemStatus,
   type RunOutputKind,
@@ -895,6 +900,7 @@ export function createAppServer(deps: AppServerDeps) {
       })
     : undefined;
   db.markOrphanedRunsInterrupted();
+  if (attachments) db.releaseAllActiveTurnAttachmentRefs();
   db.walkCaptures.failStaleRuns();
   // Thread and turn history (ADR 0058, slice 3). Private captures live next to the database; a
   // hub without one (tests, a one-off) keeps them in the temp folder for this process only.
@@ -2381,6 +2387,166 @@ export function createAppServer(deps: AppServerDeps) {
     }
   }
 
+  /** The files of a send. With the feature off the field is refused, so nothing is dropped in silence. */
+  function readSendAttachments(raw: unknown): AttachmentSendItemInput[] {
+    if (raw === undefined || raw === null) return [];
+    if (!deps.attachmentsEnabled) throw new HttpError(404, "Attachments feature is disabled");
+    return validateAttachmentSendInputs(raw);
+  }
+
+  /** Words are required, unless files were sent: those can go on their own. */
+  function readSendPrompt(raw: unknown, fileCount: number): string {
+    if (typeof raw === "string" && raw.trim()) return raw;
+    if (fileCount === 0) throw new HttpError(400, "prompt is required");
+    return "";
+  }
+
+  async function prepareTurnFiles(
+    thread: ThreadRecord | null,
+    workspace: WorkspaceRecord,
+    items: AttachmentSendItemInput[]
+  ): Promise<PreparedSentAttachments | undefined> {
+    if (items.length === 0 || !attachments) return undefined;
+    if (!thread) throw new HttpError(400, "Files can only be sent in a thread");
+    if (thread.workspaceId !== workspace.id) throw new HttpError(403, "Thread does not belong to workspace");
+    await attachmentsReady;
+    return prepareSentAttachments({
+      storage: attachments,
+      items,
+      workspaceId: workspace.id,
+      threadId: thread.id,
+      sentInOtherThread: (id, threadId) => db.hasAttachmentMessageRefInOtherThread(id, threadId)
+    });
+  }
+
+  /** Grok runs outside this Mac, and files stay with the three local engines (ADR 0064). */
+  function refuseFilesForAgent(agentId: string, files: PreparedSentAttachments | undefined) {
+    if (files && !isAccountAgent(agentId)) {
+      throw new HttpError(400, "This agent cannot receive files. Pick Claude, Codex or Antigravity.");
+    }
+  }
+
+  function releaseTurnFiles(runId: string, files: PreparedSentAttachments | undefined) {
+    if (files) db.releaseActiveTurnAttachmentRefs(runId);
+  }
+
+  /** Saves Luka's turn: with files or a send id in one transaction, otherwise exactly as before. */
+  function saveUserTurn(opts: {
+    message: Parameters<HubDatabase["addChatMessage"]>[0];
+    workspaceId: string;
+    runId: string;
+    files: PreparedSentAttachments | undefined;
+    turn: { clientSendId?: string; observedQuestionId?: string | null; draftRevision?: unknown; preThreadKey?: unknown };
+  }): { message: MessageRecord; duplicate: ChatSendRecord | null } {
+    const { files, turn } = opts;
+    if (!deps.attachmentsEnabled || (!files && !turn.clientSendId)) {
+      return { message: db.addChatMessage(opts.message, turn.observedQuestionId, turn.clientSendId), duplicate: null };
+    }
+    const saved = db.commitUserTurnWithAttachments({
+      message: opts.message,
+      workspaceId: opts.workspaceId,
+      runId: opts.runId,
+      clientSendId: turn.clientSendId,
+      observedQuestionId: turn.observedQuestionId,
+      receipts: files?.receipts ?? [],
+      unassignedBlobIds: files?.unassignedBlobIds ?? []
+    });
+    if (files && !saved.duplicate) clearSentDraft(opts.workspaceId, opts.message.threadId, turn);
+    return saved;
+  }
+
+  /** Clears the draft that was sent. A newer edit has another revision and stays. */
+  function clearSentDraft(workspaceId: string, threadId: string, turn: { draftRevision?: unknown; preThreadKey?: unknown }) {
+    const { draftRevision, preThreadKey } = turn;
+    if (!attachmentDrafts || typeof draftRevision !== "number" || !Number.isSafeInteger(draftRevision) || draftRevision < 0) return;
+    const target = isValidPreThreadKey(preThreadKey)
+      ? { workspaceId, threadId: null, preThreadKey }
+      : { workspaceId, threadId, preThreadKey: null };
+    try {
+      attachmentDrafts.clearDraft({ target, reason: "sent", expectedRevision: draftRevision });
+    } catch (err) {
+      if (!(err instanceof AttachmentStorageError)) {
+        console.warn("[attachments] sent draft not cleared:", err instanceof Error ? err.message : err);
+      }
+    }
+  }
+
+  /** The turn this send id already started. The same id with other words or files is a client bug. */
+  function findEarlierSend(
+    thread: ThreadRecord | null,
+    clientSendId: string | undefined,
+    promptText: string,
+    items: readonly AttachmentSendItemInput[]
+  ): ChatSendRecord | null {
+    const earlier = thread && deps.attachmentsEnabled ? db.getChatSendIdempotency(thread.id, clientSendId) : null;
+    const message = earlier ? db.getMessage(earlier.userMessageId) : null;
+    if (!earlier || !message) return null;
+    const sentIds = ((message.metadata?.attachments ?? []) as MessageAttachmentReceipt[]).map((a) => a.attachmentId);
+    if (message.content !== promptText || sentIds.join() !== items.map((i) => i.attachmentId).join()) {
+      throw new HttpError(409, "This send id was already used for another message");
+    }
+    return earlier;
+  }
+
+  function earlierSendOutcome(send: ChatSendRecord) {
+    const messages = db.listMessages(send.threadId);
+    const after = messages.slice(messages.findIndex((m) => m.id === send.userMessageId) + 1);
+    const next = after.find((m) => m.role !== "system");
+    const reply = next?.role === "assistant" ? next : undefined;
+    const meta = reply?.metadata;
+    const status = runs.get(send.runId)?.status ??
+      (!reply ? (runs.isThreadBusy(send.threadId) ? "running" : "unknown") : meta?.cancelled ? "cancelled" : meta?.error ? "error" : "done");
+    return { reply, status };
+  }
+
+  function earlierSendResponse(send: ChatSendRecord) {
+    const { reply, status } = earlierSendOutcome(send);
+    return {
+      deduplicated: true,
+      status,
+      runId: send.runId,
+      userMessageId: send.userMessageId,
+      response: reply
+        ? {
+            agent: reply.agent,
+            text: reply.content,
+            messageId: reply.id,
+            ...(typeof reply.metadata?.error === "string" ? { error: reply.metadata.error } : {})
+          }
+        : null
+    };
+  }
+
+  /** Attaches a repeated send to its first run, or plays the saved reply when that run is gone. */
+  async function pipeEarlierSendToSSE(c: Context, send: ChatSendRecord) {
+    // The first request may have saved the turn and still be starting its run.
+    for (let i = 0; i < 100 && !runs.get(send.runId) && runs.isThreadBusy(send.threadId); i++) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    if (runs.get(send.runId)) return pipeRunToSSE(c, send.runId, 0);
+    return streamSSE(c, async (stream) => {
+      const { reply, status } = earlierSendOutcome(send);
+      const { runId, userMessageId } = send;
+      await stream.writeSSE({ event: "run", data: JSON.stringify({ runId, status, lastSeq: 0, userMessageId, deduplicated: true }) });
+      if (reply) {
+        const error = reply.metadata?.error;
+        await stream.writeSSE(
+          typeof error === "string"
+            ? { event: "error", data: JSON.stringify({ type: "error", agent: reply.agent, error }) }
+            : {
+                event: "done",
+                data: JSON.stringify({
+                  type: "done", agent: reply.agent, text: reply.content, messageId: reply.id,
+                  ...(reply.metadata?.questions ? { questions: reply.metadata.questions } : {}),
+                  ...(reply.metadata?.outputs ? { outputs: reply.metadata.outputs } : {})
+                })
+              }
+        );
+      }
+      await stream.writeSSE({ event: "end", data: JSON.stringify({ runId, status }) });
+    });
+  }
+
   app.post("/api/chat", async (c) => {
     const body = await readJsonBody<{
       agent?: string;
@@ -2397,10 +2563,12 @@ export function createAppServer(deps: AppServerDeps) {
       provenance?: string;
       clientSendId?: string;
       observedQuestionId?: string | null;
+      attachments?: unknown;
+      draftRevision?: unknown;
+      preThreadKey?: unknown;
     }>(c);
-    if (!body.prompt?.trim()) {
-      throw new HttpError(400, "prompt is required");
-    }
+    const attachmentInputs = readSendAttachments(body.attachments);
+    const promptText = readSendPrompt(body.prompt, attachmentInputs.length);
     const chatProvenance = isTurnProvenance(body.provenance) ? body.provenance : null;
 
     const handoffIntent = readHandoffIntent(body.handoffIntent);
@@ -2411,24 +2579,28 @@ export function createAppServer(deps: AppServerDeps) {
       throw new HttpError(404, `Unknown thread: ${body.threadId}`);
     }
     refuseAutoRunThread(thread?.id, "a new turn");
+    const earlierSend = findEarlierSend(thread, body.clientSendId, promptText, attachmentInputs);
+    if (earlierSend) return c.json(earlierSendResponse(earlierSend));
     if (thread && !runs.tryReserveThread(thread.id)) {
       throw new HttpError(
         409,
         "This thread already has an active run in progress. Wait for it to finish or stop it first."
       );
     }
+    const chatRunId = randomUUID();
     let postChatBaton: (() => void) | undefined;
     let editingTurn: EditingTurn | null = null;
     try {
       const resolvedWorkspaceId = body.workspaceId ?? thread?.workspaceId;
       const { workspace, store } = resolveWorkspaceContext(resolvedWorkspaceId);
 
+      const files = await prepareTurnFiles(thread, workspace, attachmentInputs);
       const [availableAgents, personas] = await Promise.all([
         orchestrator.getAvailableAgentIds(),
         store.listPersonas()
       ]);
       const personaTarget = resolvePersonaTarget({
-        prompt: body.prompt,
+        prompt: promptText,
         agent: body.agent || thread?.activeAgent,
         persona: body.persona,
         personas,
@@ -2448,8 +2620,10 @@ export function createAppServer(deps: AppServerDeps) {
           engine: personaTarget.engine,
           clientSendId: body.clientSendId,
           observedQuestionId: body.observedQuestionId,
-          prompt: body.prompt
+          prompt: promptText,
+          files, runId: chatRunId, draft: body
         });
+        if (turn.duplicate) return c.json(earlierSendResponse(turn.duplicate));
         const result = await turn.done;
         const route = turn.route;
         return c.json(
@@ -2474,7 +2648,7 @@ export function createAppServer(deps: AppServerDeps) {
       const requested = agentInput || "auto";
 
       const route = resolveChatRoute({
-        prompt: body.prompt,
+        prompt: promptText,
         requested,
         explicitPersona,
         availableAgents,
@@ -2490,6 +2664,7 @@ export function createAppServer(deps: AppServerDeps) {
         throw new HttpError(404, `Unknown agent: ${route.agentId}`);
       }
 
+      refuseFilesForAgent(adapter.id, files);
       const personaMeta =
         adapter.id === "grok"
           ? resolvePersonaMeta(route.personaId ?? explicitPersona ?? "grok-pm", personas)
@@ -2500,7 +2675,7 @@ export function createAppServer(deps: AppServerDeps) {
         thread,
         requestedMode: body.mode,
         adapterIsStub: adapter.stub,
-        prompt: body.prompt,
+        prompt: promptText,
         forceReadOnly: handoffIntent === "critique"
       });
 
@@ -2509,10 +2684,9 @@ export function createAppServer(deps: AppServerDeps) {
       const isGrokTurn = adapter.id === "grok";
       const batonEngaged = Boolean(
         target.activeThread &&
-          (isGrokTurn || shouldInjectBatonHint(target.activeThread.id, priorMessages, body.prompt))
+          (isGrokTurn || shouldInjectBatonHint(target.activeThread.id, priorMessages, promptText))
       );
 
-      const chatRunId = randomUUID();
       const handoff = await prepareChatHandoff({
         thread: target.activeThread, adapter, cwd: target.cwd, messages: priorMessages,
         repoRoot: workspace.kind === "repo" ? workspace.path : undefined,
@@ -2531,14 +2705,15 @@ export function createAppServer(deps: AppServerDeps) {
           ? buildPriorThreadContext(priorMessages)
           : undefined;
       dropResetWaits(target.activeThread?.id);
-      const userMessage = target.activeThread
-        ? db.addChatMessage({
-            threadId: target.activeThread.id,
-            content: body.prompt,
-            provenance: chatProvenance
-          }, body.observedQuestionId, body.clientSendId)
+      const saved = target.activeThread
+        ? saveUserTurn({
+            message: { threadId: target.activeThread.id, content: promptText, provenance: chatProvenance },
+            workspaceId: workspace.id, runId: chatRunId, files, turn: body
+          })
         : null;
-      if (target.activeThread) {
+      if (saved?.duplicate) return c.json(earlierSendResponse(saved.duplicate));
+      const userMessage = saved?.message ?? null;
+      if (target.activeThread && promptText) {
         void threadNamer.schedule(target.activeThread.id);
       }
 
@@ -2624,7 +2799,8 @@ export function createAppServer(deps: AppServerDeps) {
       const startedAt = Date.now();
       const rawResponse = await adapter.send({
         ...savedSelection,
-        prompt: body.prompt,
+        prompt: buildUserPromptWithAttachments(promptText, files?.envelope),
+        ...(files ? { promptOverStdin: true } : {}),
         context,
         ...grokThread,
         ...(grokBatonContext ? { baton: grokBatonContext } : {}),
@@ -2663,11 +2839,11 @@ export function createAppServer(deps: AppServerDeps) {
           personaId: personaMeta?.id ?? "grok-pm",
           personaHandle: personaMeta?.handle ?? "@grok-pm",
           personaRole: personaMeta?.role ?? "Product Manager",
-          prompt: body.prompt,
+          prompt: promptText,
           packedPrompt:
             rawResponse.packedPrompt ??
             formatGrokPackedPrompt({
-              prompt: body.prompt,
+              prompt: promptText,
               context,
               ...grokThread,
               persona: personaMeta,
@@ -2719,7 +2895,7 @@ export function createAppServer(deps: AppServerDeps) {
         agentId: adapter.id,
         adapterIsStub: adapter.stub,
         personaMeta,
-        promptText: body.prompt,
+        promptText,
         rawText: rawResponse.text,
         errorMsg: rawResponse.error,
         runId: chatRunId,
@@ -2822,6 +2998,7 @@ export function createAppServer(deps: AppServerDeps) {
       return c.json({ route, response, ...(handoff?.payload ? { handoff: handoff.payload } : {}) }, response.error ? 502 : 200);
     } finally {
       await editingTurn?.end("error");
+      if (attachmentInputs.length > 0) db.releaseActiveTurnAttachmentRefs(chatRunId);
       if (thread) runs.releaseReservation(thread.id);
       if (postChatBaton) setImmediate(postChatBaton);
     }
@@ -2882,10 +3059,14 @@ export function createAppServer(deps: AppServerDeps) {
        * from the fixed lines, follows his words to the agent and is kept on the message.
        */
       tidyFrame?: unknown;
+      /** Files of this turn, by id and in order (ADR 0064). Never their contents. */
+      attachments?: unknown;
+      /** The draft revision these files and words came from: only that one is cleared. */
+      draftRevision?: unknown;
+      preThreadKey?: unknown;
     }>(c);
-    if (!body.prompt?.trim()) {
-      throw new HttpError(400, "prompt is required");
-    }
+    const attachmentInputs = readSendAttachments(body.attachments);
+    const promptText = readSendPrompt(body.prompt, attachmentInputs.length);
     if (body.switchAgent && !isAccountAgent(body.agent ?? "")) {
       throw new HttpError(400, "switchAgent needs agent to be claude, antigravity or codex");
     }
@@ -2902,6 +3083,11 @@ export function createAppServer(deps: AppServerDeps) {
     if (body.questionReply !== undefined && (!thread || !body.questionReply?.messageId)) {
       throw new HttpError(400, "A question reply requires a thread and question message");
     }
+    if (body.questionReply !== undefined && attachmentInputs.length > 0) {
+      throw new HttpError(400, "An answer to a question card cannot carry files. Send them as a message");
+    }
+    const earlierSend = findEarlierSend(thread, body.clientSendId, promptText, attachmentInputs);
+    if (earlierSend) return pipeEarlierSendToSSE(c, earlierSend);
     if (thread && !runs.tryReserveThread(thread.id)) {
       throw new HttpError(
         409,
@@ -2909,12 +3095,14 @@ export function createAppServer(deps: AppServerDeps) {
       );
     }
 
+    const streamRunId = randomUUID();
     let run: RunSnapshot | undefined;
     try {
       const reply = thread && body.questionReply ? validateQuestionReply(thread.id, body.questionReply) : undefined;
       const resolvedWorkspaceId = body.workspaceId ?? thread?.workspaceId;
       const { workspace, store } = resolveWorkspaceContext(resolvedWorkspaceId);
 
+      const files = await prepareTurnFiles(thread, workspace, attachmentInputs);
       const [availableAgents, personas] = await Promise.all([
         orchestrator.getAvailableAgentIds(),
         store.listPersonas()
@@ -2923,7 +3111,7 @@ export function createAppServer(deps: AppServerDeps) {
         reply || handoffIntent || handoffOverride !== undefined || body.explicitTarget || body.switchAgent
       );
       const personaTarget = resolvePersonaTarget({
-        prompt: body.prompt,
+        prompt: promptText,
         agent: body.agent || thread?.activeAgent,
         persona: body.persona,
         personas,
@@ -2943,10 +3131,13 @@ export function createAppServer(deps: AppServerDeps) {
           engine: personaTarget.engine,
           clientSendId: body.clientSendId,
           observedQuestionId: body.observedQuestionId,
-          prompt: body.prompt,
+          prompt: promptText,
           reply,
-          tidyFrame: reply ? null : coerceTidyFrameChoice(body.tidyFrame)
+          tidyFrame: reply ? null : coerceTidyFrameChoice(body.tidyFrame),
+          files, runId: streamRunId, draft: body
         });
+        if (turn.duplicate) return pipeEarlierSendToSSE(c, turn.duplicate);
+        run = turn.run;
         return pipeRunToSSE(c, turn.run.id, 0);
       }
 
@@ -2957,7 +3148,7 @@ export function createAppServer(deps: AppServerDeps) {
       const requested = agentInput || "auto";
 
       const route = resolveChatRoute({
-        prompt: body.prompt,
+        prompt: promptText,
         requested,
         explicitPersona,
         availableAgents,
@@ -2971,6 +3162,7 @@ export function createAppServer(deps: AppServerDeps) {
         throw new HttpError(404, `Unknown agent: ${route.agentId}`);
       }
 
+      refuseFilesForAgent(adapter.id, files);
       const personaMeta =
         adapter.id === "grok"
           ? resolvePersonaMeta(route.personaId ?? explicitPersona ?? "grok-pm", personas)
@@ -2981,7 +3173,7 @@ export function createAppServer(deps: AppServerDeps) {
         thread,
         requestedMode: body.mode,
         adapterIsStub: adapter.stub,
-        prompt: body.prompt,
+        prompt: promptText,
         forceReadOnly: handoffIntent === "critique"
       });
 
@@ -2994,7 +3186,7 @@ export function createAppServer(deps: AppServerDeps) {
       const isGrokTurn = adapter.id === "grok";
       const batonEngaged = Boolean(
         target.activeThread &&
-          (isGrokTurn || shouldInjectBatonHint(target.activeThread.id, priorMessages, body.prompt))
+          (isGrokTurn || shouldInjectBatonHint(target.activeThread.id, priorMessages, promptText))
       );
 
       // Send and continue on another engine: the thread moves with the turn, in the same request.
@@ -3002,12 +3194,13 @@ export function createAppServer(deps: AppServerDeps) {
         target.activeThread = db.updateThread(target.activeThread.id, { activeAgent: adapter.id }) ?? target.activeThread;
       }
 
-      const promptText = body.prompt;
       // The frame goes to the agent after his words; the thread keeps his words alone.
       const tidyFrameChoice = reply ? null : coerceTidyFrameChoice(body.tidyFrame);
       const tidyContext = await tidyFrameContext(workspace, adapter.id, tidyFrameChoice);
-      const agentPrompt = withTidyFrame(promptText, tidyFrameChoice, tidyContext);
-      const streamRunId = randomUUID();
+      // His words, then the frame, then the files: what came before stays a stable cache prefix.
+      const agentPrompt = buildUserPromptWithAttachments(
+        withTidyFrame(promptText, tidyFrameChoice, tidyContext), files?.envelope
+      );
       const handoff = await prepareChatHandoff({
         thread: target.activeThread, adapter, cwd: target.cwd, messages: priorMessages,
         repoRoot: workspace.kind === "repo" ? workspace.path : undefined,
@@ -3026,26 +3219,27 @@ export function createAppServer(deps: AppServerDeps) {
           ? buildPriorThreadContext(priorMessages)
           : undefined;
       dropResetWaits(target.activeThread?.id);
-      const userMessage = target.activeThread
-        ? reply
-          ? db.addQuestionReply(reply.messageId, target.activeThread.id, reply.answers, promptText, body.clientSendId)
-          : db.addChatMessage(
-              {
+      const saved = !target.activeThread
+        ? null
+        : reply
+          ? { message: db.addQuestionReply(reply.messageId, target.activeThread.id, reply.answers, promptText, body.clientSendId), duplicate: null }
+          : saveUserTurn({
+              message: {
                 threadId: target.activeThread.id,
                 content: promptText,
                 provenance,
                 ...tidyFrameMetadata(tidyFrameChoice, tidyContext)
               },
-              body.observedQuestionId,
-              body.clientSendId
-            )
-        : null;
+              workspaceId: workspace.id, runId: streamRunId, files, turn: body
+            });
+      if (saved?.duplicate) return pipeEarlierSendToSSE(c, saved.duplicate);
+      const userMessage = saved?.message ?? null;
       // ADR 0042: a thread whose first turn is dictated is a walk (the Brainstorm command flips it).
       if (target.activeThread && userMessage && shouldStartAsBrainstorm(target.activeThread, priorMessages, provenance)) {
         target.activeThread = db.setThreadKind(target.activeThread.id, "brainstorm") ?? target.activeThread;
       }
       // ADR 0038: name the thread in the background; the turn below never waits for it.
-      if (target.activeThread) void threadNamer.schedule(target.activeThread.id);
+      if (target.activeThread && promptText) void threadNamer.schedule(target.activeThread.id);
       if (target.activeThread && reply) {
         await syncResolvedQuestionsToState({
           workspace,
@@ -3142,6 +3336,7 @@ export function createAppServer(deps: AppServerDeps) {
 
       run = runs.start(
         {
+          id: streamRunId,
           threadId: target.activeThread?.id ?? null,
           workspaceId: workspace.id,
           agent: adapter.id,
@@ -3246,6 +3441,7 @@ export function createAppServer(deps: AppServerDeps) {
           for await (const ev of adapter.stream({
             ...savedSelection,
             prompt: agentPrompt,
+            ...(files ? { promptOverStdin: true } : {}),
             context,
             ...grokThread,
             ...(grokBatonContext ? { baton: grokBatonContext } : {}),
@@ -3697,9 +3893,11 @@ export function createAppServer(deps: AppServerDeps) {
         }
         // The next Codex turn's child starts while Luka reads this reply (ADR 0057, slice b2).
         if (target.activeThread && !adapter.stub) void startCodexAhead(target.activeThread.id);
-      })
+      }).finally(() => releaseTurnFiles(streamRunId, files))
       );
     } finally {
+      // The run releases its own files; one that never started has nobody else to do it.
+      if (!run && attachmentInputs.length > 0) db.releaseActiveTurnAttachmentRefs(streamRunId);
       if (thread) runs.releaseReservation(thread.id);
     }
 
@@ -4489,14 +4687,16 @@ export function createAppServer(deps: AppServerDeps) {
     baton: ThreadBatonRecord | null;
     reason: string;
     viaBaton: boolean;
+    runId?: string;
+    files?: PreparedSentAttachments;
   }) {
-    const { workspace, store, thread, card, engine } = opts;
+    const { workspace, store, thread, card, engine, files } = opts;
     const adapter = adapterMap.get(engine);
     if (!adapter) {
       throw new HttpError(404, `Unknown agent: ${engine}`);
     }
     const personaMeta = rolePersonaMeta(card, engine);
-    const runId = randomUUID();
+    const runId = opts.runId ?? randomUUID();
     const pick = personaModelPick(engine);
     const saved = selectionForTurn(thread, engine);
     const model = pick.model ?? saved?.model;
@@ -4548,6 +4748,7 @@ export function createAppServer(deps: AppServerDeps) {
 
     const run = runs.start(
       {
+        id: runId,
         threadId: thread?.id ?? null,
         workspaceId: workspace.id,
         agent: engine,
@@ -4569,7 +4770,8 @@ export function createAppServer(deps: AppServerDeps) {
           const requestMeter = new TurnRequestMeter();
           try {
             for await (const ev of adapter.stream({
-              prompt: opts.prompt,
+              prompt: buildUserPromptWithAttachments(opts.prompt, files?.envelope),
+              ...(files ? { promptOverStdin: true } : {}),
               context,
               cwd: opts.cwd,
               executionMode: "ask",
@@ -4691,6 +4893,7 @@ export function createAppServer(deps: AppServerDeps) {
             });
           }
         } finally {
+          releaseTurnFiles(runId, files);
           settle(result);
         }
       }
@@ -4712,8 +4915,12 @@ export function createAppServer(deps: AppServerDeps) {
     reply?: ReturnType<typeof validateQuestionReply>;
     /** Tidy up's frame (ADR 0061): follows his words to the persona, never saved as his words. */
     tidyFrame?: TidyFrameChoice | null;
+    files?: PreparedSentAttachments;
+    runId: string;
+    /** The request's draft fields, to clear the draft that was sent. */
+    draft: { draftRevision?: unknown; preThreadKey?: unknown };
   }) {
-    const { workspace, store, thread, card, reply } = opts;
+    const { workspace, store, thread, card, reply, files, runId } = opts;
     const target = await resolveExecutionTarget({
       workspace,
       thread,
@@ -4728,16 +4935,18 @@ export function createAppServer(deps: AppServerDeps) {
     }
     const tidyContext = await tidyFrameContext(workspace, opts.engine, opts.tidyFrame ?? null);
     dropResetWaits(thread?.id);
-    const userMessage = thread
-      ? reply
-        ? db.addQuestionReply(reply.messageId, thread.id, reply.answers, opts.prompt, opts.clientSendId)
-        : db.addChatMessage(
-            { threadId: thread.id, content: opts.prompt, ...tidyFrameMetadata(opts.tidyFrame, tidyContext) },
-            opts.observedQuestionId,
-            opts.clientSendId
-          )
-      : null;
-    if (thread) void threadNamer.schedule(thread.id);
+    const saved = !thread
+      ? null
+      : reply
+        ? { message: db.addQuestionReply(reply.messageId, thread.id, reply.answers, opts.prompt, opts.clientSendId), duplicate: null }
+        : saveUserTurn({
+            message: { threadId: thread.id, content: opts.prompt, ...tidyFrameMetadata(opts.tidyFrame, tidyContext) },
+            workspaceId: workspace.id, runId, files,
+            turn: { ...opts.draft, clientSendId: opts.clientSendId, observedQuestionId: opts.observedQuestionId }
+          });
+    if (saved?.duplicate) return { duplicate: saved.duplicate };
+    const userMessage = saved?.message ?? null;
+    if (thread && opts.prompt) void threadNamer.schedule(thread.id);
     if (thread && reply) {
       await syncResolvedQuestionsToState({
         workspace,
@@ -4757,7 +4966,7 @@ export function createAppServer(deps: AppServerDeps) {
           currentHolder: card.id
         })
       : null;
-    return startPersonaRun({
+    const started = await startPersonaRun({
       ...opts,
       prompt: withTidyFrame(opts.prompt, opts.tidyFrame, tidyContext),
       cwd: target.cwd,
@@ -4766,6 +4975,7 @@ export function createAppServer(deps: AppServerDeps) {
       reason: `${card.handle} on ${opts.engine}`,
       viaBaton: false
     });
+    return { ...started, duplicate: null };
   }
 
   /** Tells Luka the autonomous turn budget ran out. */

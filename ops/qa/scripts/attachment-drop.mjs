@@ -8,10 +8,12 @@
  * hijacking selection, renders ONE destination highlight over thread/composer, cancels
  * cleanly on Escape, and drops mixed batches in exact order without duplicate tiles.
  */
+import { clearTiles, openSampleThread, setDraft } from "../openThread.mjs";
+
 const COMPOSER = 'textarea[aria-label="Message"]';
 
 export default async function ({ page, width, assert, control }) {
-  await page.waitFor(COMPOSER, 10_000);
+  await openSampleThread(page, width);
 
   const policy = await page.evaluate(`fetch("/api/me").then((r) => r.json()).then((d) => d.policy)`);
   if (!policy?.attachments) {
@@ -22,28 +24,7 @@ export default async function ({ page, width, assert, control }) {
     return;
   }
 
-  // Navigate from Hub home into the Rhythm thread if needed so thread main + composer are mounted.
-  const desktop = width >= 900;
-  const inThread = await page.evaluate(`Boolean(document.querySelector('main[aria-label="Conversation"]'))`);
-  if (!inThread) {
-    if (!desktop) await page.click('button[aria-label="Open projects and threads"]');
-    const scope = desktop ? "aside" : '[role="dialog"]';
-    await page.waitFor(`${scope} [data-craft="sidebar-row"]`, 10_000);
-    await page.evaluate(`(() => {
-      document.querySelector(${JSON.stringify(`${scope} button[aria-label="Open Rhythm"]`)})?.click();
-      return true;
-    })()`);
-    await page.sleep(250);
-    await page.evaluate(`(() => {
-      const btn = [...document.querySelectorAll(${JSON.stringify(`${scope} [data-craft="sidebar-row"] button`)})]
-        .find((b) => b.textContent.includes("Practice streaks on the home screen"));
-      btn?.click();
-      return true;
-    })()`);
-    await page.waitFor('main[aria-label="Conversation"]', 10_000);
-    await page.waitFor(COMPOSER, 10_000);
-  }
-
+  await clearTiles(page);
   await control(`${width}px: text drags do not activate file drop highlight`, async () => {
     const overlayShown = await page.evaluate(`(() => {
       const target = document.querySelector('main[aria-label="Conversation"]');
@@ -59,12 +40,8 @@ export default async function ({ page, width, assert, control }) {
   });
 
   await control(`${width}px: Esc cancels drag highlight and blocks drop attachment`, async () => {
+    await setDraft(page, "Draft stays during drop");
     await page.evaluate(`(() => {
-      const t = document.querySelector(${JSON.stringify(COMPOSER)});
-      t.focus();
-      t.value = "Draft stays during drop";
-      t.dispatchEvent(new Event("input", { bubbles: true }));
-
       const main = document.querySelector('main[aria-label="Conversation"]');
       const dt = new DataTransfer();
       dt.items.add(new File([new Uint8Array([1, 2, 3])], "cancel-drop.txt", { type: "text/plain" }));

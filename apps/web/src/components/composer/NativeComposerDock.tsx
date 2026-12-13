@@ -35,6 +35,8 @@ export interface NativeComposerDockProps {
   stopping: boolean;
   sending: boolean;
   canSend: boolean;
+  /** Files alone can be sent (ADR 0064). */
+  hasAttachments: boolean;
   menu: Omit<ComposerMenuInput, "hasText" | "hasRecordings" | "running" | "canStop">;
   /** Tidy up's words while they stream (ADR 0061); null otherwise. */
   tidyStream: TidyStream | null;
@@ -88,7 +90,7 @@ export function isCovered(el: HTMLElement, doc: Document = document): boolean | 
 }
 
 export function NativeComposerDock(props: NativeComposerDockProps) {
-  const { draftKey, text, placeholder, running, canStop, stopping, sending, canSend, menu, voice, tidyStream, tidyOpen } = props;
+  const { draftKey, text, placeholder, running, canStop, stopping, sending, canSend, hasAttachments, menu, voice, tidyStream, tidyOpen } = props;
   const spaceRef = useRef<HTMLDivElement | null>(null);
   const handlers = useRef(props);
   handlers.current = props;
@@ -155,11 +157,12 @@ export function NativeComposerDock(props: NativeComposerDockProps) {
       stopping,
       sending,
       canSend,
+      hasAttachments,
       voice: voicePhase,
       voiceElapsed: Math.floor(voiceState.elapsed),
       menu: buildComposerMenu({ ...menu, running, canStop, hasText, hasRecordings: voiceState.hasSaved })
     }),
-    [covered, draftKey, placeholder, running, canStop, stopping, sending, canSend, voicePhase, voiceState.elapsed, voiceState.hasSaved, menu, hasText]
+    [covered, draftKey, placeholder, running, canStop, stopping, sending, canSend, hasAttachments, voicePhase, voiceState.elapsed, voiceState.hasSaved, menu, hasText]
   );
 
   // Send only what changed: the menu is rebuilt on every render of the app.
@@ -280,6 +283,7 @@ const EMPTY_STATE: NativeComposerState = {
   stopping: false,
   sending: false,
   canSend: false,
+  hasAttachments: false,
   voice: "off",
   voiceElapsed: 0,
   menu: []

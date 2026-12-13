@@ -51,6 +51,11 @@ final class ComposerLogicTests: XCTestCase {
     XCTAssertEqual(ComposerLogic.primary(text: "", state: state()), .idle)
     XCTAssertEqual(ComposerLogic.primary(text: "hi", state: state()), .send)
     XCTAssertEqual(ComposerLogic.primary(text: "hi", state: state { $0.canSend = false }), .idle)
+    // Files in the strip can go without words.
+    XCTAssertEqual(ComposerLogic.primary(text: "", state: state { $0.hasAttachments = true }), .send)
+    XCTAssertEqual(ComposerLogic.primary(text: "", state: state { $0.hasAttachments = true; $0.running = true }), .queue)
+    XCTAssertEqual(
+      ComposerLogic.onReturn(text: "", composing: false, dictating: false, shift: false, state: state { $0.hasAttachments = true }), .submit)
     XCTAssertEqual(ComposerLogic.primary(text: "hi", state: state { $0.sending = true }), .sending)
     XCTAssertEqual(ComposerLogic.primary(text: "", state: state { $0.running = true; $0.canStop = true }), .stop)
     XCTAssertEqual(ComposerLogic.primary(text: " ", state: state { $0.running = true; $0.stopping = true }), .stopping)

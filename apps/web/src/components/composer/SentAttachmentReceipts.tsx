@@ -1,0 +1,174 @@
+import * as Dialog from "@radix-ui/react-dialog";
+import type { MessageAttachmentReceipt } from "@luka-ai-hub/core/attachments";
+import { Download, File, FileCode2, FileText, Image as ImageIcon, Loader2, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { fetchAttachmentContentBlob } from "../../api.ts";
+import { formatTileBytes } from "../../utils/attachmentTileStrip.ts";
+import { RECEIPT_TEXT_PREVIEW_BYTES, receiptDeliveryLabel, receiptPreviewKind } from "../../utils/attachmentSend.ts";
+import { SheetGrabber } from "../SheetGrabber.tsx";
+
+interface Scope {
+  workspaceId: string;
+  threadId: string;
+}
+
+function ReceiptIcon({ kind }: { kind: MessageAttachmentReceipt["kind"] }) {
+  const Icon = kind === "image" ? ImageIcon : kind === "code" ? FileCode2 : kind === "text" || kind === "pdf" || kind === "ooxml" ? FileText : File;
+  return <Icon aria-hidden className="h-4 w-4 shrink-0 text-fg-3" />;
+}
+
+/** The files of a sent message. Each opens the original the hub kept, not a local copy. */
+export function SentAttachmentReceipts({ receipts, scope, sending }: {
+  receipts: MessageAttachmentReceipt[];
+  scope: Scope | null;
+  /** The hub has not confirmed the message yet: what the agent read is not known. */
+  sending: boolean;
+}) {
+  const [openId, setOpenId] = useState<string | null>(null);
+  const openedFrom = useRef<HTMLButtonElement | null>(null);
+  const open = receipts.find((r) => r.attachmentId === openId) ?? null;
+  return (
+    <>
+      <ul data-sent-attachments aria-label="Files in this message" className="sent-att-list">
+        {receipts.map((receipt) => (
+          <li key={receipt.attachmentId} className="min-w-0">
+            <button
+              type="button"
+              data-sent-attachment={receipt.attachmentId}
+              disabled={!scope}
+              onClick={(e) => {
+                openedFrom.current = e.currentTarget;
+                setOpenId(receipt.attachmentId);
+              }}
+              aria-label={`Open ${receipt.filename}, ${formatTileBytes(receipt.sizeBytes)}${sending ? "" : `, ${receiptDeliveryLabel(receipt)}`}`}
+              className="sent-att-chip press"
+            >
+              <ReceiptIcon kind={receipt.kind} />
+              <span className="min-w-0 text-left">
+                <span className="block truncate text-meta font-medium text-fg">{receipt.filename}</span>
+                <span className="block truncate text-caption text-fg-3">
+                  {formatTileBytes(receipt.sizeBytes)}
+                  {sending ? "" : ` · ${receiptDeliveryLabel(receipt)}`}
+                </span>
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      <Dialog.Root open={Boolean(open)} onOpenChange={(next) => !next && setOpenId(null)}>
+        <Dialog.Portal>
+          <Dialog.Overlay className="anim-overlay fixed inset-0 z-50 bg-[var(--scrim)]" />
+          <Dialog.Content
+            data-sent-attachment-viewer
+            aria-describedby={undefined}
+            onCloseAutoFocus={(e) => {
+              e.preventDefault();
+              openedFrom.current?.focus({ preventScroll: true });
+            }}
+            className="anim-dialog fixed inset-x-0 bottom-0 z-50 flex max-h-[88dvh] flex-col rounded-t-2xl bg-surface-overlay px-5 pb-5 pt-2 shadow-[var(--shadow-elevated)] sm:inset-x-auto sm:bottom-auto sm:left-[calc(50%-20rem)] sm:top-[9vh] sm:w-[40rem] sm:rounded-xl sm:pt-5"
+          >
+            <SheetGrabber className="sm:hidden" />
+            {open && scope && <ReceiptViewer key={open.attachmentId} receipt={open} scope={scope} />}
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
+    </>
+  );
+}
+
+type Content =
+  | { phase: "loading" }
+  | { phase: "error"; message: string }
+  | { phase: "idle" }
+  | { phase: "ready"; url: string; text: string | null; cut: boolean };
+
+function ReceiptViewer({ receipt, scope }: { receipt: MessageAttachmentReceipt; scope: Scope }) {
+  const preview = receiptPreviewKind(receipt);
+  const [wanted, setWanted] = useState(preview !== "none");
+  const [content, setContent] = useState<Content>({ phase: wanted ? "loading" : "idle" });
+  const [imageFailed, setImageFailed] = useState(false);
+  const { attachmentId } = receipt;
+  const { workspaceId, threadId } = scope;
+
+  useEffect(() => {
+    if (!wanted) return;
+    const ac = new AbortController();
+    let url: string | null = null;
+    setContent({ phase: "loading" });
+    void (async () => {
+      const blob = await fetchAttachmentContentBlob(attachmentId, { workspaceId, threadId }, ac.signal);
+      const text = preview === "text" ? await blob.slice(0, RECEIPT_TEXT_PREVIEW_BYTES).text() : null;
+      if (ac.signal.aborted) return;
+      url = URL.createObjectURL(blob);
+      setContent({ phase: "ready", url, text, cut: blob.size > RECEIPT_TEXT_PREVIEW_BYTES });
+    })().catch((err: unknown) => {
+      if (!ac.signal.aborted) setContent({ phase: "error", message: err instanceof Error ? err.message : "Could not open this file" });
+    });
+    return () => {
+      ac.abort();
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [wanted, attachmentId, workspaceId, threadId, preview]);
+
+  const note = (message: string) => <p className="px-4 text-center text-ui text-fg-2">{message}</p>;
+  return (
+    <>
+      <div className="flex items-center justify-between gap-2 pb-2 pt-2 sm:pt-0">
+        <div className="flex min-w-0 items-center gap-2">
+          <ReceiptIcon kind={receipt.kind} />
+          <Dialog.Title className="truncate text-title font-semibold tracking-[-0.01em] text-fg">{receipt.filename}</Dialog.Title>
+        </div>
+        <Dialog.Close asChild>
+          <button type="button" aria-label="Close file" className="btn-icon btn-icon-sm hit-44">
+            <X className="h-4 w-4" />
+          </button>
+        </Dialog.Close>
+      </div>
+      <p className="text-meta text-fg-3">
+        {receipt.mimeType} · {formatTileBytes(receipt.sizeBytes)} · {receiptDeliveryLabel(receipt)}
+      </p>
+      <div className="sent-att-body">
+        {content.phase === "loading" && (
+          <span role="status" className="inline-flex items-center gap-2 text-ui text-fg-3">
+            <Loader2 aria-hidden className="h-4 w-4 motion-safe:animate-spin" />
+            Opening…
+          </span>
+        )}
+        {content.phase === "error" && <div role="alert">{note(content.message)}</div>}
+        {content.phase === "idle" && note("No preview for this file. You can download the original.")}
+        {content.phase === "ready" &&
+          (content.text !== null ? (
+            <pre tabIndex={0} aria-label={`Contents of ${receipt.filename}`} className="sent-att-text">
+              {content.text}
+              {content.cut ? "\n… The preview ends here. Download the file to see the rest." : ""}
+            </pre>
+          ) : preview === "image" && !imageFailed ? (
+            <img
+              src={content.url}
+              alt={receipt.filename}
+              decoding="async"
+              onError={() => setImageFailed(true)}
+              className="max-h-[50dvh] w-auto rounded-lg object-contain"
+            />
+          ) : (
+            note(preview === "image" ? "This browser cannot show this image. You can download the original." : "The file is ready to save.")
+          ))}
+      </div>
+      <div className="mt-4 flex justify-end">
+        {content.phase === "ready" ? (
+          <a href={content.url} download={receipt.filename} className="btn btn-primary btn-sm hit-44">
+            <Download aria-hidden className="h-3.5 w-3.5" />
+            Download original
+          </a>
+        ) : (
+          content.phase === "idle" && (
+            <button type="button" onClick={() => setWanted(true)} className="btn btn-primary btn-sm hit-44">
+              <Download aria-hidden className="h-3.5 w-3.5" />
+              Get the file
+            </button>
+          )
+        )}
+      </div>
+    </>
+  );
+}

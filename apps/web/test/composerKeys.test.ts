@@ -26,4 +26,11 @@ describe("composer keys (ADR 0048 C6)", () => {
     expect(composerKeyAction({ key: "ArrowUp" }, { running: false, hasText: false })).toBe("restore-last");
     expect(composerKeyAction({ key: "ArrowUp" }, idle)).toBeNull();
   });
+
+  it("files alone can be sent, and keep ↑ from replacing the draft", () => {
+    const files = { hasText: false, hasAttachments: true };
+    expect(composerKeyAction({ key: "Enter" }, { running: false, ...files })).toBe("send");
+    expect(composerKeyAction({ key: "Enter" }, { running: true, ...files })).toBe("queue");
+    expect(composerKeyAction({ key: "ArrowUp" }, { running: false, ...files })).toBeNull();
+  });
 });
