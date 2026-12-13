@@ -1,7 +1,7 @@
 # 0061. Tidy up v3: the model cleans the words, code builds the frame
 
 - Date: 2026-12-12
-- Status: Accepted. Nothing built yet
+- Status: Accepted. Slice 1 (server) built on 2026-12-13; slices 2 to 5 open
 - Deciders: Luka (nine interactive answers), Claude Code
 - Amends: ADR 0047 decisions 6, 7 and 9, and replaces its slices 2 and 3. Builds on ADR 0038 and ADR 0021.
 - Plan, measurements and slice 1 kickoff: [docs/ideas/2026-12-12-tidy-up-clean-and-frame-plan.md](../ideas/2026-12-12-tidy-up-clean-and-frame-plan.md)
@@ -41,5 +41,5 @@ A timing run on 2026-12-12 showed that the subscription path is fast enough once
 
 ## Open questions
 
-- Does the first tidy after a long pause stay under 2.5 s to first words, or is a pre-warm on composer focus worth its quota?
+- Does the first tidy after a long pause stay under 2.5 s to first words, or is a pre-warm on composer focus worth its quota? One sample so far (slice 1, after 7 idle hours, through the server): 1.42 s.
 - Does streaming into the native iOS text field stay free of flicker, or does iOS get the land-whole fallback?

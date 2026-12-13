@@ -129,6 +129,12 @@ export interface AgentRequest {
    * and the context bundle leaves it out.
    */
   systemPromptFile?: string;
+  /**
+   * Claude only, and only with `sideQuestion`: text that replaces Claude Code's default system
+   * prompt for this call (`--system-prompt`, ADR 0061 decision 2). The call keeps the personal
+   * sign-in, the env scrub and the no-tools flags; it never runs `--bare`. Other adapters ignore it.
+   */
+  systemPrompt?: string;
   /** Server-side tool evidence for non-streaming sends. */
   onToolEvent?: (event: AgentEvent) => void;
 }

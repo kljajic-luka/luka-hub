@@ -1,6 +1,6 @@
 # Tidy up v3: the model cleans your words, code builds the frame
 
-**Approved by Luka on 12 December 2026. Recorded as [ADR 0061](../adr/0061-tidy-up-clean-words-code-frame.md). No code is written yet.**
+**Approved by Luka on 12 December 2026. Recorded as [ADR 0061](../adr/0061-tidy-up-clean-words-code-frame.md). Slice 1 (server) was built on 13 December 2026: see [Slice 1 result](#slice-1-result-2026-12-13). Slices 2 to 5 are open; the slice 2 kickoff is at the end.**
 
 - Date: 2026-12-12
 - Author: Claude Code (Fable 5.2) with Luka, nine interactive decisions
@@ -20,7 +20,7 @@
 Read at `d54b1d9`: `apps/server/src/promptTidy.ts`, `voiceTidy.ts`, the `/api/prompt/tidy` route, `apps/web/src/utils/promptTidy.ts`, `TidyPanel.tsx`, `ops/eval-tidy.mjs`.
 
 - **Today's speed (measured, your usage log, 10 to 11 Dec).** Card pass (Haiku): median 5.7 s over 10 runs. Rewrite pass (Sonnet): median 10.0 s, slow end 16 to 18 s, over 19 runs. Nothing streams.
-- **New path speed (measured, 12 Dec, this Mac, 3 runs each, one 900-character sample).** Through the unmodified `claude` CLI on the personal login, with `--system-prompt` replacing Claude Code's default prompt: Sonnet at low effort gave first words in 0.8 to 1.1 s and finished in 2.8 to 3.0 s. Haiku gave 1.1 to 1.2 s and 2.6 to 2.8 s. Today's flags gave 2.7 to 6.2 s and 4.2 to 7.4 s. Not yet measured: the same call through the hub server, a cold cache after a long pause, and long input.
+- **New path speed (measured, 12 Dec, this Mac, 3 runs each, one 900-character sample).** Through the unmodified `claude` CLI on the personal login, with `--system-prompt` replacing Claude Code's default prompt: Sonnet at low effort gave first words in 0.8 to 1.1 s and finished in 2.8 to 3.0 s. Haiku gave 1.1 to 1.2 s and 2.6 to 2.8 s. Today's flags gave 2.7 to 6.2 s and 4.2 to 7.4 s. Measured through the hub server in slice 1 (see Slice 1 result). Still thin: a cold cache after a long pause (one sample).
 - **Corpus (measured).** 176 Markdown files, 3.2 MB, about 800k tokens. 8 have frontmatter. 45 of 59 ADRs have a `- Status:` line. Caching the whole corpus is out.
 - **Quality (not measured).** The private set has 10 prompts and no ratings. Nothing yet proves that Sonnet keeps every hedge and every "never". The code guard is the only protection until slice 5.
 - **Where the report did not fit.** It was written without ADR 0047 or the code. Its "never add a done check" rule contradicts ADR 0047 decision 1. Its paid API key clashes with killed idea ki-2026-006 and ADR 0051 decision 4b. Its iOS PWA microphone section does not apply, because the hub has a native iOS app and a local whisper server. Its reversible review already exists and is kept.
@@ -151,7 +151,7 @@ One slice per session and pull request. Each ends with typecheck, lint, test and
 
 | Slice | Scope | Done when | Stop here if |
 | --- | --- | --- | --- |
-| 1. Server | Adapter option for a replacement system prompt. Streaming endpoint. Clean prompt and trailer parser. Guard with negations. `tidy_runs`. Unit tests. The old endpoint stays. | A script streams a tidy through the hub and prints first-word and total times for the 10-prompt set. | Median first words through the server is over 1.5 s, or the guard fires falsely on more than 2 of the 10 prompts. |
+| 1. Server (built 2026-12-13) | Adapter option for a replacement system prompt. Streaming endpoint. Clean prompt and trailer parser. Guard with negations. `tidy_runs`. Unit tests. The old endpoint stays. | A script streams a tidy through the hub and prints first-word and total times for the 10-prompt set. | Median first words through the server is over 1.5 s, or the guard fires falsely on more than 2 of the 10 prompts. |
 | 2. Composer | Stream in place on web and iOS. Frame row with the kind chip and guard chips. Restore. Toggle and Undo on the new state. Show changes. Voice notes use the same button; `/api/voice/tidy` removed. | Craft checks pass at 1440 and 390 px, and a real iPhone run shows no flicker. | The native field flickers and the land-whole fallback also feels wrong. |
 | 3. Grounding | `tidy_index`. Exact and shortlist references. Reference and "Which one?" chips. References block. Frame rendered per agent. Whisper word list. | "The reading edge ADR" resolves to the right file on the Hub and Rhythm workspaces. | More than 1 in 5 picked references is wrong on the set's reference cases. |
 | 4. Questions and Restructure | Question chips with defaults, Decided and Open lines. Restructure action and third toggle state. | Both work from the phone with one thumb. | You dismiss question chips unanswered on most tidies in the first week (from the log). |
@@ -170,6 +170,54 @@ Chosen by Luka on 2026-12-12. Strong models go where the risk is; lighter ones f
 | 5. Eval and gate | Opus 5.5 | high | The harness is mechanical; the attack cases, judge rubric and clash chips take judgment. |
 
 If a Sonnet slice hits its stop gate, rerun that slice on Opus 5.5 before changing the plan.
+
+## Slice 1 result (2026-12-13)
+
+Built on `feat/tidy-stream-server`, server only. The composer still uses the old `/api/prompt/tidy`, which is untouched.
+
+**Measured through the server.** A scratch hub started from the branch on its own port and folder, on the personal Claude login, Sonnet at low effort. `node ops/tidy-timing.mjs` streamed the 10 private prompts (10 to 8,944 characters) twice, at a load average of about 2.8. What the other agent sessions on the Mac were doing at that moment was not checked.
+
+| Run | First words, median | Fastest to slowest | Total, median | Longest prompt (8,944 characters) | Guard fired |
+| --- | --- | --- | --- | --- | --- |
+| 1 (first call after 7 idle hours) | 0.85 s | 0.73 to 1.42 s | 1.43 s | 14.7 s | 0 of 10 |
+| 2 | 0.77 s | 0.70 to 1.10 s | 1.53 s | 14.3 s | 0 of 10 |
+
+Both stop gates hold: the median is under 1.5 s, and the guard fired on none of the 10 prompts. All 20 trailers parsed. A word-level comparison of each cleaned text with its original showed only fillers and repeats removed; six of the ten prompts came back unchanged.
+
+**What was built.**
+
+- `AgentRequest.systemPrompt`: the Claude adapter passes `--system-prompt` for a side question only. A normal turn cannot use it. The sign-in guard, the env scrub, `--tools ""`, `--strict-mcp-config` and `--no-session-persistence` stay, and `--bare` is never passed (tests check each).
+- `POST /api/prompt/tidy/stream` (SSE). Events, in order:
+
+  | Event | Data | Meaning |
+  | --- | --- | --- |
+  | `runner` | `agent`, `agentName`, `modelLabel`, `attempt` | An attempt starts. Text streamed by an earlier attempt is void: clear it. |
+  | `delta` | `text` | Cleaned words. The sentinel and half a secret placeholder are never sent. |
+  | `trailer` | `kind`, `ambition`, `refs`, `questions`, `parsed` | After the text. `parsed: false` means the safe defaults (`unknown`, `solid`). |
+  | `guard` | `hits` | `literal` and `negation` hits carry `token`, `sentence` (his original, to restore) and `replaces` (the cleaned sentence it became, or null). `shortened` carries `ratio`. `unknown_path` carries `token`. |
+  | `done` | `status`, `text`, `runId`, `agent`, `agentName`, `modelLabel`, `firstWordMs`, `totalMs`, `error` | `text` is the final word: the cleaned text for `done`, his own text for `failed_open` and `cancelled`. |
+
+- `POST /api/prompt/tidy/runs/:id/outcome` takes `sent_as_is`, `edited` or `undone` with the sent text and a small detail object. Nothing calls it yet; the composer will in slice 2.
+- `tidy_runs`: one row per press, texts stored with secrets masked. Usage is recorded as `prompt_tidy` per attempt.
+- Runner order: Claude Sonnet low, Claude Haiku low, Antigravity's fast model, then fail open. No first word by 4 s moves on once, and only when another runner can take over. One call is capped at 30 s.
+
+**Found while building.**
+
+- **Thinking was the whole delay.** With the first draft of the prompt, Sonnet at low effort thought before answering on most calls, and first words took 3 to 5 s. `MAX_THINKING_TOKENS=0`, `CLAUDE_CODE_DISABLE_THINKING=1` and `alwaysThinkingEnabled: false` did not stop it on Claude Code 2.1.340. Two fixed lines did: one at the end of the system prompt and one after `<raw_message>` in the user turn, both telling the model to start at once. After that, 0 of 23 direct calls thought first, and none of the 20 calls through the server took longer than 1.42 s to first words. So the user turn does not end with `<raw_message>`: one fixed closing line follows it.
+- **The call runs in a neutral folder** (`luka-hub-tidy` in the temp folder), not in the project. The project's `CLAUDE.md` then stays out of a call that only cleans words: about 3,500 cached input tokens instead of 7,800, and no project rule can leak into the cleaned text. First words were the same either way.
+- **The length floor skips short texts.** It applies from 120 characters, because a short prompt that only loses its fillers falls under 60% without losing anything.
+- **Negations count by family.** "do not" becoming "don't" is not a loss. A spoken "no, wait" or "ne, ne" is a correction, not a negation, and is not counted. Serbian also covers negated verbs such as "nije" and "nemam".
+- **The model's paragraph breaks are allowed.** It may split one long dictated block into paragraphs, in the same order. Everything else that rephrases is forbidden by the prompt ("a sentence may lose words but must not gain or swap any").
+- **The kind varies.** The same long prompt came back as `plan` on some runs and `brainstorm` on others. The chip is editable, and slice 5 measures it.
+- **A missing trailer happens.** 1 of about 60 calls ended with no trailer. The fallback worked: text only, kind `unknown`.
+
+**Not verified.**
+
+- Antigravity as the third runner: unit tests with a fake adapter only, no live call (the scratch hub had no Google account).
+- Haiku through the server. Called directly it gave first words in 0.7 to 1.0 s, but on one sample it asked a question about a doubt Luka had voiced, which the prompt forbids.
+- The first-word move at 4 s and the 30 s cap with the real CLI: unit tests only.
+- A cold cache after a long pause: one sample (1.42 s after 7 idle hours).
+- Whether the clean keeps every hedge on a larger set. That is slice 5.
 
 ## Ledger and ADR changes
 
@@ -193,9 +241,9 @@ If a Sonnet slice hits its stop gate, rerun that slice on Opus 5.5 before changi
 
 ADR 0061 records decisions 1 to 9 above. ADR 0047 carries a note: decisions 6, 7 and 9 amended, slices 2 and 3 replaced by this plan.
 
-## Slice 1 kickoff
+## Slice 1 kickoff (done)
 
-Paste this into a new Claude Code session in the hub, with the model set to Fable 5.2 and effort high.
+Built on 2026-12-13; the result is in "Slice 1 result" above. Kept for the record.
 
 ```text
 Build slice 1 of Tidy up v3 (ADR 0061) in luka-ai-hub. Run it on Fable 5.2 at high effort.
@@ -235,4 +283,68 @@ Stop and report instead of continuing if median first words through the server i
 
 Work on a feat/<slug> branch; run typecheck, lint, test and build; open a PR with the
 .github template.
+```
+
+## Slice 2 kickoff
+
+Paste this into a new Claude Code session in the hub, with the model set to Fable 5.2 and effort high.
+
+```text
+Build slice 2 of Tidy up v3 (ADR 0061) in luka-ai-hub: the composer. Run it on Fable 5.2 at
+high effort. First run `git fetch origin` and start the branch from origin/main.
+
+Read AGENTS.md, docs/LESSONS.md,
+docs/adr/0061-tidy-up-clean-words-code-frame.md and
+docs/ideas/2026-12-12-tidy-up-clean-and-frame-plan.md first ("UI behavior" is the spec,
+"Slice 1 result" has the stream protocol). Then apps/server/src/tidy/stream.ts and guard.ts,
+the /api/prompt/tidy/stream and /api/prompt/tidy/runs/:id/outcome routes in
+apps/server/src/server.ts, apps/web/src/utils/promptTidy.ts,
+apps/web/src/components/TidyPanel.tsx, the composer, and the native iOS composer bridge
+(postNativeComposerText).
+
+Scope for this PR (web and iOS):
+- Stream in place. On press the button shows a pressed state within 100 ms, the box dims
+  and becomes read-only, and one status line says "Cleaning" (a spinner only if nothing
+  arrives for 3 s). `runner` clears what was streamed, `delta` appends, and `done.text`
+  replaces the box content as the final word. Esc or Cancel aborts the request and brings
+  back the exact text. `failed_open` leaves the text, shows one plain line and offers Retry.
+- Frame row under the box: the kind chip ("Plan · solid") from `trailer`, then guard chips.
+  Changing the kind or the ambition re-renders the frame in code from STANCE_LINES and
+  AMBITION_LINES, with no model call. A "What gets sent" disclosure shows the exact frame
+  text. In the thread the sent message shows Luka's words, with the frame behind a "Frame"
+  disclosure. `parsed: false` or kind `unknown` shows a chip that asks for the kind.
+- Guard chips with one-tap Restore: a `literal` or `negation` hit puts `sentence` back in
+  place of `replaces` (when `replaces` is null, show both and let him choose where). Also
+  "Shortened a lot" and the unknown path. Attention colour plus an icon and plain text.
+- Original and Tidied toggle that keeps edits to both, Undo, the "you kept typing"
+  protection, never auto-send and Send never blocked, all on the new state.
+- "Show changes": a read-only view with the removed words struck through.
+- Report the outcome to /api/prompt/tidy/runs/:id/outcome (sent_as_is, edited or undone,
+  the sent text, chips shown and dropped, restores).
+- Voice notes land raw in the box and use the same button. Remove /api/voice/tidy and its
+  prompt. Once the composer no longer calls the old /api/prompt/tidy, remove that route and
+  the code only it uses (the intent card call, the repair call, the blocking questions);
+  keep what the guard and the frame use (STANCE_LINES, AMBITION_LINES, mustKeepTokens,
+  extractPaths, checkTidyResult). Update ops/eval-tidy.mjs or say in the PR why it stays.
+- iOS: text reaches the native field through postNativeComposerText, batched to about 12
+  updates a second. If the field flickers or the caret jumps, iOS shows the status line and
+  the text lands whole.
+- Accessibility: one live region, streamed words are not announced, one announcement at the
+  end ("Tidied. 2 things to check."). Chips are buttons with 44 pt targets.
+
+Not in this slice: the index and references (`refs` stays empty), question chips (ignore
+`questions`), Restructure, clash chips, the eval, any change to the clean prompt.
+
+A scratch hub refuses Claude turns until the personal account is confirmed (ADR 0060).
+Use `confirmPersonalClaude` in ops/qa/rehearsals/personal-claude.mjs, which Luka allowed
+for scratch hubs on this machine. Never run a rehearsal against the live hub.
+
+Done when the craft checks pass at 1440 and 390 px and the iPhone simulator shows no
+flicker. A real iPhone run is Luka's check: ask him with a card and say plainly if it was
+not done. Stop and ask instead of continuing if the native field flickers and the
+land-whole fallback also feels wrong.
+
+Work on a feat/<slug> branch; merge origin/main, run `node ops/qa/checks.mjs`, update this
+plan's status, ledger rows TU07, TU08 and TU11, and STATE.md; open a PR with the
+.github template and add the slice 3 kickoff at the end of this plan.
 ```
