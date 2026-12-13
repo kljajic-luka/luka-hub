@@ -36,3 +36,7 @@ export * from "./brain/sourceTrust.js";
 export * from "./brain/replay.js";
 export * from "./brain/health.js";
 export * from "./tidyFrame.js";
+export * from "./attachments.js";
+export * from "./attachments/fixtures.js";
+export * from "./attachments/fakeTransports.js";
+export * from "./attachments/capabilities.js";

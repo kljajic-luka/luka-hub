@@ -1,0 +1,307 @@
+import type { ExecutionMode } from "./types.js";
+
+/**
+ * Shared attachment limits, capability contracts, and fail-closed delivery resolution.
+ * Kept pure (no `node:*` imports) so both server and web UI import `@luka-ai-hub/core/attachments`.
+ */
+
+export const ATTACHMENT_MAX_FILES_PER_MESSAGE = 20;
+export const ATTACHMENT_MAX_FILE_BYTES = 50 * 1024 * 1024;
+export const ATTACHMENT_MAX_MESSAGE_BYTES = 150 * 1024 * 1024;
+
+export const ATTACHMENT_STORAGE_WARN_BYTES = 8 * 1024 * 1024 * 1024;
+export const ATTACHMENT_STORAGE_HARD_BYTES = 10 * 1024 * 1024 * 1024;
+export const ATTACHMENT_ABANDONED_TTL_MS = 24 * 60 * 60 * 1000;
+
+export const ATTACHMENT_WARN_ADDED_TOKENS = 10_000;
+export const ATTACHMENT_WARN_IMAGE_COUNT = 10;
+export const ATTACHMENT_WARN_MOBILE_BYTES = 25 * 1024 * 1024;
+
+export const CAPABILITY_PROBE_SCHEMA_VERSION = 1;
+
+export const ATTACHMENT_ENGINE_IDS = ["claude", "codex", "antigravity"] as const;
+export type AttachmentEngineId = (typeof ATTACHMENT_ENGINE_IDS)[number];
+
+export function isAttachmentEngineId(value: unknown): value is AttachmentEngineId {
+  return typeof value === "string" && (ATTACHMENT_ENGINE_IDS as readonly string[]).includes(value);
+}
+
+export type AttachmentTransportMethod =
+  | "claude_stdin_stream_json_image"
+  | "claude_scoped_read"
+  | "codex_local_image"
+  | "codex_scoped_read"
+  | "agy_scoped_image_read"
+  | "text_extract_fallback"
+  | "unreadable_tile";
+
+export type CapabilityStatus =
+  | "verified"
+  | "unsupported"
+  | "failed"
+  | "unverified"
+  | "stale";
+
+export type CapabilityProbeSource = "live_probe" | "offline_fixture" | "none";
+
+export type CapabilityProbeCaseId =
+  | "shape_pair_vision"
+  | "shape_pair_resume"
+  | "pdf_hidden_page2"
+  | "denied_file_isolation"
+  | "phone_screenshot_ocr"
+  | "heic_conversion";
+
+export interface CapabilityProbeCaseResult {
+  id: CapabilityProbeCaseId;
+  label: string;
+  status: CapabilityStatus;
+  detail: string;
+  transportUsed?: AttachmentTransportMethod;
+  durationMs?: number;
+  evidence?: Record<string, unknown>;
+}
+
+export interface AgentAttachmentCapabilityRecord {
+  agent: AttachmentEngineId;
+  cliVersion: string;
+  model: string;
+  executionMode: ExecutionMode;
+  source: CapabilityProbeSource;
+  probeSchemaVersion: number;
+  probedAt: string;
+  visionDelivery: CapabilityStatus;
+  visionTransport: AttachmentTransportMethod | null;
+  scopedFileRead: CapabilityStatus;
+  resumeWithAttachment: CapabilityStatus;
+  deniedIsolation: CapabilityStatus;
+  residualHostAccess: string;
+  cases: CapabilityProbeCaseResult[];
+  staleReason?: string;
+}
+
+export interface LocalConverterCapabilities {
+  heic: {
+    available: boolean;
+    tool: string | null;
+    containerDetected: boolean;
+  };
+  pdf: {
+    available: boolean;
+    textTool: string | null;
+    renderTool: string | null;
+  };
+  ocr: {
+    available: boolean;
+    tool: string | null;
+  };
+}
+
+export interface AttachmentCapabilityReport {
+  generatedAt: string;
+  source: CapabilityProbeSource;
+  schemaVersion: number;
+  agents: AgentAttachmentCapabilityRecord[];
+  localConverters: LocalConverterCapabilities;
+  deviceCases: CapabilityProbeCaseResult[];
+  isolationVerified: boolean;
+}
+
+export interface CapabilityTargetIdentity {
+  agent: AttachmentEngineId;
+  cliVersion: string;
+  model: string;
+  executionMode: ExecutionMode;
+}
+
+export interface ImageDeliveryStrategy {
+  canSendNativeImage: boolean;
+  transport: AttachmentTransportMethod;
+  requiresFallbackLabel: boolean;
+  status: CapabilityStatus;
+  reason: string;
+}
+
+/**
+ * Documents the residual OS-level filesystem access of an engine child process even when
+ * unapproved originals stay outside worktrees, `--add-dir`, and prompt payloads.
+ */
+export function defaultResidualHostAccessNote(
+  agent: AttachmentEngineId,
+  executionMode: ExecutionMode
+): string {
+  if (executionMode === "edit") {
+    if (agent === "claude") {
+      return "Edit mode runs Claude with bypassPermissions as a host OS process; unapproved originals stay outside worktrees and --add-dir, but OS user permissions remain a residual host boundary.";
+    }
+    if (agent === "codex") {
+      return "Edit mode runs Codex with dangerFullAccess sandbox policy; unapproved originals stay outside worktrees and turn/start inputs, but host OS permissions remain a residual boundary.";
+    }
+    return "Edit mode runs Antigravity with --dangerously-skip-permissions; unapproved originals stay outside worktrees and --add-dir, but host OS permissions remain a residual boundary.";
+  }
+  if (agent === "claude") {
+    return "Ask mode runs Claude in plan permission mode and keeps unapproved originals outside cwd and --add-dir, though host process reads remain bounded by OS permissions.";
+  }
+  if (agent === "codex") {
+    return "Ask mode runs Codex in readOnly sandbox with networkAccess disabled and omits unapproved originals from turn inputs, though host user read permissions still bound OS-level isolation.";
+  }
+  return "Ask mode runs Antigravity in read-only plan mode and excludes unapproved originals from --add-dir, though host user read permissions remain a residual boundary.";
+}
+
+export function defaultUnverifiedCapability(
+  agent: AttachmentEngineId,
+  opts: {
+    cliVersion?: string;
+    model?: string;
+    executionMode?: ExecutionMode;
+    probedAt?: string;
+  } = {}
+): AgentAttachmentCapabilityRecord {
+  const executionMode = opts.executionMode ?? "ask";
+  return {
+    agent,
+    cliVersion: opts.cliVersion ?? "unknown",
+    model: opts.model ?? "unknown",
+    executionMode,
+    source: "none",
+    probeSchemaVersion: CAPABILITY_PROBE_SCHEMA_VERSION,
+    probedAt: opts.probedAt ?? new Date(0).toISOString(),
+    visionDelivery: "unverified",
+    visionTransport: null,
+    scopedFileRead: "unverified",
+    resumeWithAttachment: "unverified",
+    deniedIsolation: "unverified",
+    residualHostAccess: defaultResidualHostAccessNote(agent, executionMode),
+    cases: []
+  };
+}
+
+export function capabilityStaleReason(
+  record: Pick<
+    AgentAttachmentCapabilityRecord,
+    "agent" | "cliVersion" | "model" | "executionMode" | "probeSchemaVersion"
+  >,
+  current: CapabilityTargetIdentity
+): string | undefined {
+  if (record.agent !== current.agent) {
+    return `Capability record belongs to ${String(record.agent)}, expected ${current.agent}.`;
+  }
+  const recVer = typeof record.cliVersion === "string" ? record.cliVersion.trim() : "";
+  const curVer = typeof current.cliVersion === "string" ? current.cliVersion.trim() : "";
+  if (!recVer || !curVer || recVer === "unknown" || curVer === "unknown") {
+    return "CLI version is unknown; re-probe required.";
+  }
+  if (recVer !== curVer) {
+    return `CLI upgraded or changed (${recVer} -> ${curVer}).`;
+  }
+  const recModel = typeof record.model === "string" ? record.model.trim() : "";
+  const curModel = typeof current.model === "string" ? current.model.trim() : "";
+  if (!recModel || !curModel || recModel === "unknown" || curModel === "unknown") {
+    return "Model identity is unknown; re-probe required.";
+  }
+  if (recModel !== curModel) {
+    return `Model changed (${recModel} -> ${curModel}).`;
+  }
+  if (record.executionMode !== current.executionMode) {
+    return `Execution mode changed (${String(record.executionMode)} -> ${current.executionMode}).`;
+  }
+  if (record.probeSchemaVersion !== CAPABILITY_PROBE_SCHEMA_VERSION) {
+    return `Probe schema updated (v${String(record.probeSchemaVersion)} -> v${CAPABILITY_PROBE_SCHEMA_VERSION}).`;
+  }
+  return undefined;
+}
+
+export function isCapabilityRecordFresh(
+  record: AgentAttachmentCapabilityRecord | null | undefined,
+  current: CapabilityTargetIdentity
+): boolean {
+  if (!record) return false;
+  return capabilityStaleReason(record, current) === undefined;
+}
+
+function degradeToStale(status: CapabilityStatus): CapabilityStatus {
+  return status === "verified" ? "stale" : status;
+}
+
+export function evaluateCapabilityRecord(
+  record: AgentAttachmentCapabilityRecord | null | undefined,
+  current: CapabilityTargetIdentity
+): AgentAttachmentCapabilityRecord {
+  if (!record) {
+    return defaultUnverifiedCapability(current.agent, current);
+  }
+  const staleReason = capabilityStaleReason(record, current);
+  if (!staleReason) return record;
+  return {
+    ...record,
+    visionDelivery: degradeToStale(record.visionDelivery),
+    scopedFileRead: degradeToStale(record.scopedFileRead),
+    resumeWithAttachment: degradeToStale(record.resumeWithAttachment),
+    deniedIsolation: degradeToStale(record.deniedIsolation),
+    staleReason
+  };
+}
+
+/**
+ * Fail-closed check before sending native images to an agent.
+ * Only a fresh `live_probe` record with `visionDelivery === "verified"` unlocks native vision.
+ * Offline fixture records prove protocol shape only and NEVER enable live image delivery.
+ */
+export function resolveImageDeliveryStrategy(
+  record: AgentAttachmentCapabilityRecord | null | undefined,
+  current: CapabilityTargetIdentity,
+  hasTextOrOcrFallback = true
+): ImageDeliveryStrategy {
+  const effective = evaluateCapabilityRecord(record, current);
+  const fallbackTransport: AttachmentTransportMethod = hasTextOrOcrFallback
+    ? "text_extract_fallback"
+    : "unreadable_tile";
+
+  if (!record || effective.source === "none") {
+    return {
+      canSendNativeImage: false,
+      transport: fallbackTransport,
+      requiresFallbackLabel: true,
+      status: "unverified",
+      reason: `No capability probe recorded for ${current.agent}; using explicit fallback.`
+    };
+  }
+
+  if (effective.staleReason) {
+    return {
+      canSendNativeImage: false,
+      transport: fallbackTransport,
+      requiresFallbackLabel: true,
+      status: "stale",
+      reason: `Capability cache stale (${effective.staleReason}); using explicit fallback.`
+    };
+  }
+
+  if (effective.source !== "live_probe") {
+    return {
+      canSendNativeImage: false,
+      transport: fallbackTransport,
+      requiresFallbackLabel: true,
+      status: "unverified",
+      reason: "Offline fixture checks prove protocol shape only; a verified live probe is required before sending images."
+    };
+  }
+
+  if (effective.visionDelivery === "verified" && effective.visionTransport) {
+    return {
+      canSendNativeImage: true,
+      transport: effective.visionTransport,
+      requiresFallbackLabel: false,
+      status: "verified",
+      reason: `Verified live image delivery via ${effective.visionTransport}.`
+    };
+  }
+
+  return {
+    canSendNativeImage: false,
+    transport: fallbackTransport,
+    requiresFallbackLabel: true,
+    status: effective.visionDelivery,
+    reason: `Image vision is ${effective.visionDelivery} for ${current.agent}; using explicit fallback.`
+  };
+}
