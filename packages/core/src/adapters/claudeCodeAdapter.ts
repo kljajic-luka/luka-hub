@@ -980,7 +980,10 @@ export class ClaudeCodeAdapter implements AgentAdapter {
     // A persona is not a planner: it answers in `dontAsk`, where anything not
     // pre-approved is denied, with only its own read-only tools loaded.
     const persona = req.personaTools;
-    const permissionMode = persona ? "dontAsk" : execMode === "edit" ? this.editPermissionMode : "plan";
+    // A side question is not one either, and it loads no tools at all. In `plan` the CLI
+    // (seen on 2.1.340) also answers `--model haiku` with Sonnet, so the cheap calls were not cheap.
+    const permissionMode =
+      persona || req.sideQuestion ? "dontAsk" : execMode === "edit" ? this.editPermissionMode : "plan";
     const args = [
       "-p",
       prompt,

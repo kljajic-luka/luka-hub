@@ -198,6 +198,18 @@ describe("/btw side questions", () => {
     expect(adapter.buildArgs({ prompt: "Normal turn" })).not.toContain("--tools");
   });
 
+  it("keeps Claude side questions out of plan mode, where the CLI answers Haiku with Sonnet", () => {
+    const adapter = new ClaudeCodeAdapter({ claudeConfigDir: "/x" });
+    const modeOf = (req: Parameters<typeof adapter.buildArgs>[0]) => {
+      const args = adapter.buildArgs(req);
+      return args[args.indexOf("--permission-mode") + 1];
+    };
+    expect(modeOf({ prompt: "x", sideQuestion: true, executionMode: "ask", model: "haiku", effort: "low" })).toBe("dontAsk");
+    // Never the edit mode's bypass, whatever the request says.
+    expect(modeOf({ prompt: "x", sideQuestion: true, executionMode: "edit" })).toBe("dontAsk");
+    expect(modeOf({ prompt: "x", executionMode: "ask", model: "haiku" })).toBe("plan");
+  });
+
   it("never returns agy's raw JSON as the answer when agy exits with an error", async () => {
     const failure = {
       conversation_id: "",
