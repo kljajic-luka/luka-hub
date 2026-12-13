@@ -5562,12 +5562,6 @@ export function App() {
     if (!isAccountAgent(selectedAgent)) return undefined;
     return accountsState.accounts?.find((a) => a.agent === selectedAgent)?.selection.model;
   }, [accountsState.accounts, selectedAgent]);
-  const autoRunModelLabel = useMemo(() => {
-    const agy = accountsState.accounts?.find((a) => a.agent === "antigravity");
-    const sel = agy?.selection.model;
-    const label = agy?.models.find((m) => m.id === sel)?.label;
-    return label ? `${label}${agy?.selection.effort ? ` (${agy.selection.effort})` : ""}` : null;
-  }, [accountsState.accounts]);
 
   canAutoReloadRef.current = !anyRunBusy && !voiceBusy && Object.keys(draftsByThread).length === 0;
 
@@ -7632,7 +7626,6 @@ export function App() {
             onOpenChange={setAutoRunSheetOpen}
             state={autoRunState}
             onState={setAutoRunState}
-            modelLabel={autoRunModelLabel}
             onOpenThread={(threadId) => void openAutoRunThread(threadId)}
             {...(showAccountControls
               ? {
