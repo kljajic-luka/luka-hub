@@ -53,7 +53,7 @@ import { parseStatusLineFile } from "./watch/quota.js";
  * - Antigravity: `agy usage --json`, read-only, no model turn, once per Google account
  *   (ADR 0013: two accounts, each in its own `.hub/agy-accounts/<n>/` folder).
  * - Claude: the `rate_limit_event` Claude Code emits on every run, saved as the
- *   last reading with its time. Automatic starts use the CLI usage screen.
+ *   last reading with its time. Refresh and automatic starts use the personal CLI /usage screen.
  */
 
 export type AccountAgentId = "claude" | "antigravity" | "codex";
@@ -95,6 +95,7 @@ export interface AccountQuota {
   error?: string;
   /** What "Check now" costs, when it is not free. */
   refreshCost?: string;
+  readOnlyRefresh?: boolean;
 }
 
 export interface AccountSnapshot {
@@ -273,7 +274,8 @@ export class AccountsService {
   private readonly usageTtlMs: number;
   private readonly catalogTtlMs: number;
   private selections: SelectionFile;
-  private claudeReading: ClaudeRateLimitSnapshot | null;
+  private claudeReading: (ClaudeRateLimitSnapshot & { fromUsage?: boolean }) | null;
+  private claudeReadError?: string;
   private agyUsage = new Map<AgyKey, Cached<AgyUsage>>();
   private agyModels = new Map<AgyKey, Cached<{ models: AgyModelOption[]; error?: string }>>();
   private agyDefault = new Map<AgyKey, Cached<{ id: string; label: string } | null>>();
@@ -370,6 +372,7 @@ export class AccountsService {
 
   /** Called by the Claude adapter for every `rate_limit_event`. */
   recordClaudeRateLimit(snapshot: ClaudeRateLimitSnapshot): void {
+    this.claudeReadError = undefined;
     this.claudeReading = snapshot;
     this.recordDeadlines("claude", snapshot.windows);
     this.recordWindows("claude", "subscription", snapshot.windows, snapshot.observedAt);
@@ -751,7 +754,42 @@ export class AccountsService {
     });
   }
 
-  private async claudeSnapshot(): Promise<AccountSnapshot> {
+  /** Share concurrent PTY reads only. A saved reading never authorizes a new turn. */
+  private readClaudeUsage() {
+    return this.once("claude-usage", async () => {
+      const env = this.opts.claudeEnv?.();
+      const scope = await this.claudeIdentity().catch(() => null);
+      if (!scope || !env || env.ANTHROPIC_API_KEY || claudeConfigIsolationError(env.CLAUDE_CONFIG_DIR)) {
+        throw new SelectionError("Could not verify the personal Claude subscription. Check sign-in.");
+      }
+      const snapshot = await this.opts.claudeUsage!(this.opts.claudeBin ?? "claude", env).catch(() => null);
+      const observed = Date.parse(snapshot?.observedAt ?? "");
+      const now = this.now();
+      const reading = snapshot && providerWindow(scope, snapshot.windows, observed);
+      if (!snapshot || !reading || observed > now || now - observed >= 60_000 ||
+          !reading.weekly || reading.weekly <= now || reading.state === "unknown" ||
+          (reading.reset !== null && !(reading.reset > now)) ||
+          !snapshot.windows.every(w => w.usedFraction >= 0 && w.usedFraction <= 1)) {
+        throw new SelectionError("Could not read both windows from Claude /usage. Try refreshing again.");
+      }
+      if (await this.claudeIdentity().catch(() => null) !== scope) {
+        throw new SelectionError("Claude account changed during the check. Verify your personal sign-in.");
+      }
+      if (Date.parse(this.effectiveClaudeReading()?.observedAt ?? "") > observed) {
+        throw new SelectionError("Newer Claude activity detected. Refresh usage again.");
+      }
+      const saved = { ...snapshot, fromUsage: true };
+      this.recordClaudeRateLimit(saved);
+      return { ...reading, includedOnly: snapshot.usingOverage === false };
+    });
+  }
+
+  private async claudeSnapshot(refresh = false): Promise<AccountSnapshot> {
+    if (refresh && this.opts.claudeUsage) {
+      await this.readClaudeUsage().catch(err => {
+        this.claudeReadError = err instanceof SelectionError ? err.message : "Claude /usage unavailable.";
+      });
+    }
     const defaultLabel = await this.loadClaudeDefault().catch(() => null);
     const defaultId = defaultLabel ? resolveClaudeModelId(defaultLabel) : null;
     const models = CLAUDE_MODELS.map((m) => ({ ...m, efforts: [...m.efforts] }));
@@ -764,17 +802,21 @@ export class AccountsService {
     const effort = fitEffort(saved.effort ?? model?.defaultEffort ?? "medium", model?.efforts ?? [...EFFORT_LEVELS]);
     const reading = this.effectiveClaudeReading();
     if (reading) this.recordDeadlines("claude", reading.windows);
+    const fromUsage = reading && reading === this.claudeReading && this.claudeReading?.fromUsage;
+    const live = fromUsage && this.now() - Date.parse(reading.observedAt) < 60_000 && !this.claudeReadError;
     return {
       agent: "claude",
       resetCheck: this.resetStatus("claude", !!this.opts.claudeUsage || (!!reading && reading.usingOverage === false)),
       displayName: "Claude Code",
       quota: {
-        source: reading ? "last_run" : "none",
+        source: live ? "live" : reading ? "last_run" : "none",
+        readOnlyRefresh: !!this.opts.claudeUsage && !!this.opts.claudeEnv,
+        error: this.claudeReadError,
         observedAt: reading?.observedAt ?? null,
         groups: reading ? [{ name: "Claude subscription", windows: reading.windows }] : [],
         activeGroup: reading ? "Claude subscription" : null,
-        note: reading
-          ? "From Claude Code's own rate-limit report on the last run."
+        note: fromUsage ? "Claude Code /usage · all models" : reading
+          ? "From Claude Code's last rate-limit report."
           : "No reading yet. It updates after the next Claude turn, or use Check now.",
       },
       models,
@@ -816,13 +858,13 @@ export class AccountsService {
     }
     if (agent === "codex") return this.opts.codexRead ? codexWindow(await this.opts.codexRead(true)) : null;
     if (agent === "claude") {
+      if (this.opts.claudeUsage) {
+        const reading = await this.readClaudeUsage();
+        if (!reading.includedOnly) throw new SelectionError("Claude /usage did not confirm usage credits are off.");
+        return reading;
+      }
       const scope = await this.claudeIdentity();
-      if (!scope) return null;
-      if (!this.opts.claudeUsage) return claudeWindow(scope, this.effectiveClaudeReading(), due);
-      const snapshot = await this.opts.claudeUsage(this.opts.claudeBin ?? "claude", this.opts.claudeEnv!()).catch(() => null);
-      if (!snapshot || snapshot.usingOverage !== false || Date.now() - Date.parse(snapshot.observedAt) > 60000) return null;
-      this.recordClaudeRateLimit(snapshot);
-      return providerWindow(scope, snapshot.windows, Date.parse(snapshot.observedAt));
+      return scope ? claudeWindow(scope, this.effectiveClaudeReading(), due) : null;
     }
     const slot = this.activeAgySlot();
     if (!slot) return null;
@@ -1091,7 +1133,7 @@ export class AccountsService {
 
   async snapshot(agent: AccountAgentId, opts: { refresh?: boolean } = {}): Promise<AccountSnapshot> {
     if (agent === "codex") return this.codexSnapshot(Boolean(opts.refresh));
-    return agent === "claude" ? this.claudeSnapshot() : this.antigravitySnapshot(Boolean(opts.refresh));
+    return agent === "claude" ? this.claudeSnapshot(Boolean(opts.refresh)) : this.antigravitySnapshot(Boolean(opts.refresh));
   }
 
   /**
@@ -1122,10 +1164,10 @@ export class AccountsService {
     return Promise.all(agents.map((a) => this.snapshot(a)));
   }
 
-  /** Claude refresh re-reads local telemetry. No quota refresh may run a prompt. */
+  /** No quota refresh may run a prompt. */
   async refresh(agent: AccountAgentId): Promise<AccountSnapshot> {
     if (agent === "claude") {
-      return this.claudeSnapshot();
+      return this.claudeSnapshot(true);
     }
     if (agent === "codex") return this.codexSnapshot(true);
     return this.antigravitySnapshot(true);
