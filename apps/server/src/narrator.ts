@@ -389,9 +389,11 @@ export function buildFallbackRunSummary(opts: {
     const names = summarizeFileListPlain(opts.changedFiles);
     const totalAdd = opts.changedFiles.reduce((sum, f) => sum + f.additions, 0);
     const totalDel = opts.changedFiles.reduce((sum, f) => sum + f.deletions, 0);
-    parts.push(
-      `I updated ${names} (${totalAdd} lines added, ${totalDel} removed).`
-    );
+    // A protected or too large file was not read, so a total says that it leaves it out.
+    const skipped = opts.changedFiles.filter((f) => f.label).length;
+    const counts = skipped === opts.changedFiles.length ? "lines not counted"
+      : `${totalAdd} lines added, ${totalDel} removed${skipped ? `, not counting ${skipped} unread ${skipped === 1 ? "file" : "files"}` : ""}`;
+    parts.push(`I updated ${names} (${counts}).`);
   } else {
     parts.push(`No file changes were recorded.`);
   }
@@ -447,7 +449,8 @@ export function buildDeterministicRunSummary(opts: {
   const files = opts.changedFiles.map((f) => ({
     path: f.path,
     additions: f.additions,
-    deletions: f.deletions
+    deletions: f.deletions,
+    ...(f.label ? { label: f.label } : {})
   }));
   const fallback = buildFallbackRunSummary({
     changedFiles: opts.changedFiles,
@@ -480,7 +483,8 @@ export async function summarizeCompletedRun(opts: {
   const files = opts.changedFiles.map((f) => ({
     path: f.path,
     additions: f.additions,
-    deletions: f.deletions
+    deletions: f.deletions,
+    ...(f.label ? { label: f.label } : {})
   }));
   const fallback = buildFallbackRunSummary({
     changedFiles: opts.changedFiles,
@@ -510,7 +514,7 @@ export async function summarizeCompletedRun(opts: {
       ? await opts.accounts.modelCatalog("antigravity").catch(() => undefined)
       : undefined;
     const flash = resolveFlashNarratorModel(catalog);
-    const fileLines = files.slice(0, 8).map((f) => `- ${f.path} (+${f.additions}/-${f.deletions})`).join("\n");
+    const fileLines = files.slice(0, 8).map((f) => `- ${f.path} (${f.label ? "lines not counted" : `+${f.additions}/-${f.deletions}`})`).join("\n");
     const checkLines = checks.map((c) => `- ${c.label}: ${c.status}`).join("\n");
     const prompt = [
       "Summarize what was just done in 2 or 3 short plain sentences for the user.",

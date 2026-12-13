@@ -5,6 +5,10 @@ the index for Uncommitted, a private start boundary for This thread and Last
 turn, a merge base for Branch. Every comparison shares the same captured files,
 so one capture never mixes two moments. A baseline that fails stays its own error.
 
+A protected or too large file blocks only itself. It stays out of every tree and
+gets a row from metadata alone: `version` gives it a state, `verdict` compares two.
+The contents of a protected file are never opened here, on either side.
+
 Use directory-relative opens (not available in node:fs) and a sparse in-memory
 index of the union of dirty paths. Unchanged paths cancel in all three trees.
 Write loose objects ourselves so admission precedes *every* temporary write.
@@ -36,10 +40,15 @@ EXTENDED = 64*MIB
 PROTECTED = re.compile(r"(^|/)(\.env[^/]*|\.git|\.hub|private|\.ssh|\.aws|\.npmrc|\.netrc|id_rsa|id_ed25519|credentials[^/]*|secrets?[^/]*|[^/]*\.(pem|key|p12|pfx))(/|$)", re.I)
 used = 0
 allocated = 0
+refused = set()           # Blobs that did not fit one comparison of this capture fit none.
 
 
 class Unavailable(Exception):
     pass
+
+
+class Oversize(Unavailable):
+    """Contents that do not fit. Nothing was written for them."""
 
 
 def require(ok, message=UNSAFE):
@@ -65,7 +74,7 @@ def git(*args, cwd=ROOT, data=None, limit=4*MIB, codes=(0,)):
         out = p.stdout.read(limit + 1)
         if len(out) > limit:
             p.kill()
-            raise Unavailable(LIMIT)
+            raise Oversize(LIMIT)
         require(p.wait() in codes)
         return out
 
@@ -94,15 +103,32 @@ def anchored(name, directory=False):
         os.close(fd)
 
 
+def facts(s):
+    """What metadata says about one regular file, without opening it."""
+    require(stat.S_ISREG(s.st_mode))
+    return (s.st_dev, s.st_ino, s.st_mode, s.st_size, s.st_mtime_ns, s.st_ctime_ns)
+
+
 def regular(name, maximum):
+    """The bytes of one file, or None in their place when they do not fit."""
     with anchored(name) as fd:
         s = os.fstat(fd)
-        require(stat.S_ISREG(s.st_mode))
-        require(s.st_size <= maximum, LIMIT)
+        meta = facts(s)
+        if s.st_size > maximum:
+            return None, meta
         with os.fdopen(fd, "rb", closefd=False) as stream:
             raw = stream.read(s.st_size+1)
         require(len(raw) == s.st_size)
-        return raw, (s.st_dev, s.st_ino, s.st_ctime_ns, s.st_mode)
+        return raw, meta
+
+
+def unread(name):
+    """Metadata of a protected file. Only its folder is opened."""
+    parent, _, leaf = name.rpartition("/")
+    if not parent:
+        return facts(os.stat(leaf, follow_symlinks=False))
+    with anchored(parent, directory=True) as fd:
+        return facts(os.stat(leaf, dir_fd=fd, follow_symlinks=False))
 
 
 def identity(anybranch=False):
@@ -173,42 +199,92 @@ def version(hint=None, anybranch=False):
             info["index"] = hashlib.sha256(stream.read(16*MIB+1)).hexdigest()
         flags, paths_hash, stats = listing.result()
 
-    def manifest(candidates):
-        excluded = {s[3:] for s in candidates}
+    def manifest(candidates, blocked):
+        # A blocked file's bytes are not read again, so its metadata has to agree as well.
+        excluded = {s[3:] for s in candidates}.difference(blocked)
         return digest(info, paths_hash, {k: v for k, v in stats.items() if k not in excluded})
 
-    if hint and hint["manifest"] == manifest(hint["status"]):
-        status = hint["status"]
-    else:
-        status = records(git("status", "--porcelain=v1", "--no-renames", "-z", "-uall",
-                             "--ignore-submodules=none"))
-    hint = dict(manifest=manifest(status), status=status)
-    require(len(status) <= 2048, LIMIT)
-    # Include the reverted path even if the reverse patch made it clean.
-    names = sorted({s[3:] for s in status} | set(sys.argv[5:]))
-    if names:
+    reused = bool(hint) and hint["manifest"] == manifest(hint["status"], hint["blocked"])
+    while True:
+        status = hint["status"] if reused else records(git(
+            "status", "--porcelain=v1", "--no-renames", "-z", "-uall", "--ignore-submodules=none"))
+        require(len(status) <= 2048, LIMIT)
+        # Include the reverted path even if the reverse patch made it clean.
+        names = sorted({s[3:] for s in status} | set(sys.argv[5:]))
+        check(names)
+        disk, stamps, blocked = {}, {}, {}
+        remaining = 32*MIB
         for name in names:
-            require(not PROTECTED.search(name))
-        paths = ("\0".join(names)+"\0").encode()
-        require(len(paths) <= 60000, LIMIT)
-        require(not git("check-ignore", "--no-index", "-z", "--stdin", data=paths, codes=(0, 1)))
-        attrs = records(git("check-attr", "-z", "--stdin", "filter", "working-tree-encoding", "ident", data=paths))
-        require(all(v in ("unspecified", "unset") for v in attrs[2::3]))
-    disk, stamps = {}, {}
-    remaining = 32*MIB
-    for name in names:
-        try:
-            data, meta = regular(name, min(10*MIB, remaining))
-        except FileNotFoundError:
-            continue
-        remaining -= len(data)
-        mode = "100755" if meta[-1] & 0o100 else "100644"
-        disk[name] = (mode, data)
-        stamps[name] = (meta, hashlib.sha256(data).hexdigest())
+            data = None
+            try:
+                if PROTECTED.search(name):
+                    blocked[name] = None
+                    meta = blocked[name] = unread(name)
+                else:
+                    data, meta = regular(name, min(10*MIB, remaining))
+            except FileNotFoundError:
+                continue
+            if data is None:
+                blocked[name] = stamps[name] = meta
+                continue
+            remaining -= len(data)
+            disk[name] = (meta, data)
+            stamps[name] = (meta, hashlib.sha256(data).hexdigest())
+        # Only Git can say what became of a file nobody reads here, so ask it again.
+        if not reused or set(blocked) <= set(hint["blocked"]):
+            break
+        reused = False
+    hint = dict(manifest=manifest(status, blocked), status=status, blocked=sorted(blocked))
     info["stamp"] = digest(info, status, stamps)
     if sys.argv[5:]:
-        info["postImage"] = stamps.get(sys.argv[5], [None, None])[1]
-    return info, names, disk, flags, status, hint
+        info["postImage"] = (stamps.get(sys.argv[5]) or [None, None])[1]
+    return info, names, disk, flags, status, hint, blocked, stats
+
+
+def check(names):
+    if not names:
+        return
+    paths = ("\0".join(names)+"\0").encode()
+    require(len(paths) <= 60000, LIMIT)
+    attrs = records(git("check-attr", "-z", "--stdin", "filter", "working-tree-encoding", "ident", data=paths))
+    require(all(v in ("unspecified", "unset") for v in attrs[2::3]))
+    # A protected path is never read, so it does not matter whether Git would also ignore it.
+    paths = "".join(n+"\0" for n in names if not PROTECTED.search(n)).encode()
+    require(not paths or not git("check-ignore", "--no-index", "-z", "--stdin", data=paths, codes=(0, 1)))
+
+
+def executable(meta):
+    return "100755" if meta[2] & 0o100 else "100644"
+
+
+# One path on one side is nothing, what Git recorded (mode, blob id), or an unread file:
+# (mode, "?metadata!mode:blob"). The last part is the index entry Git says it differs from.
+def unknown(meta, index=None):
+    return (executable(meta), "?%s!%s" % (".".join(map(str, meta)), ":".join(index or ())))
+
+
+def seen(state):
+    """The metadata of an unread file, or None when Git knows the content."""
+    return state[1][1:].split("!")[0].split(".") if state and state[1].startswith("?") else None
+
+
+def verdict(old, new, meta=None):
+    """Status and whether it is only a possibility. None when metadata proves nothing changed.
+
+    `meta` is the file's metadata now. Git can have recorded a file since it was last seen
+    without anyone touching it, so equal metadata still means equal content.
+    """
+    if old is None or new is None:
+        return None if old == new else ("D" if new is None else "A", False)
+    a, b = seen(old), seen(new)
+    if not a and not b:
+        return None if old == new else ("M", False)
+    if a == (b or (meta and list(map(str, meta)))):
+        return None
+    differs = old[0] != new[0] or (a and b and a[3] != b[3]) or any(
+        x and x_state[1].split("!")[1] == ":".join(y_state)
+        for x, x_state, y_state in ((a, old, new), (b, new, old)))
+    return "M", not differs
 
 
 def admit(size):
@@ -227,9 +303,13 @@ def write(name, data):
     name.write_bytes(data)
 
 
-def obj(kind, raw):
+def named(kind, raw):
     data = ("%s %d\0" % (kind, len(raw))).encode() + raw
-    oid = hashlib.sha1(data).hexdigest()
+    return hashlib.sha1(data).hexdigest(), data
+
+
+def obj(kind, raw):
+    oid, data = named(kind, raw)
     write(STORE/"objects"/oid[:2]/oid[2:], zlib.compress(data, 1))
     return oid
 
@@ -254,12 +334,12 @@ def tree(entries):
     return build(dirs)
 
 
-def freeze(info, names, disk, flags):
+def freeze(info, names, disk, flags, status, blocked):
     (STORE/"objects").mkdir()
     (STORE/"refs").mkdir()
     write(STORE/"HEAD", b"ref: refs/heads/review\n")
     wanted = set(names)
-    base, index, sizes = {}, {}, {}
+    base, index = {}, {}
     committed = records(git("ls-tree", "-rz", info["head"]))
     for dst, lines in [(base, committed), (index, flags)]:
         for line in lines:
@@ -270,14 +350,63 @@ def freeze(info, names, disk, flags):
             mode, oid = fields[0 if dst is base else 1], fields[2]
             require(mode in ("100644", "100755") and re.fullmatch("[a-f0-9]{40}", oid))
             dst[name] = (mode, oid)
-            sizes[oid] = 0
-    sizes.update(fetch(list(sizes), 32*MIB - sum(len(data) for _, data in disk.values())))
+    labels = {n: "Protected" if PROTECTED.search(n) else "Too large" for n in blocked}
+    work = unopened(blocked, index, status)
+    saved = dict(work)
+
+    def blobs(name):
+        return dict.fromkeys(side[name][1] for side in (base, index) if name in side)
+
+    ids = dict.fromkeys(oid for n in names if n not in labels for oid in blobs(n))
+    try:
+        sizes = fetch(list(ids), 32*MIB - sum(len(data) for _, data in disk.values()))
+    except Oversize:
+        # Rare, so only now pay for the sizes. In path order, every file that fits stays.
+        known, room, ids = measure(list(ids)), 32*MIB, {}
+        for name in [n for n in names if n not in labels]:
+            extra = [oid for oid in blobs(name) if oid not in ids]
+            cost = sum(known[oid] for oid in extra) + (len(disk[name][1]) if name in disk else 0)
+            if cost <= room and all(known[oid] <= 10*MIB for oid in blobs(name)):
+                room -= cost
+                ids.update(dict.fromkeys(extra))
+                continue
+            labels[name] = "Too large"
+            if name in disk:
+                meta, data = disk.pop(name)
+                work[name] = executable(meta), named("blob", data)[0]
+                # Bytes only this capture has seen are not stored, so a later one cannot rely on them.
+                saved[name] = (work[name] if work[name] in (base.get(name), index.get(name))
+                               else unknown(meta, index.get(name)))
+        sizes = fetch(list(ids), 32*MIB)
     target = {}
-    for name, (mode, data) in disk.items():
+    for name, (meta, data) in disk.items():
         oid = obj("blob", data)
         sizes[oid] = len(data)
-        target[name] = (mode, oid)
-    return tree(base), tree(index), tree(target), sizes, listing(committed), target
+        target[name] = (executable(meta), oid)
+    trees = [tree({k: v for k, v in side.items() if k not in labels}) for side in (base, index)]
+    trees.append(tree(target))
+    committed = listing(committed)
+    current = {**{k: v for k, v in committed.items() if k not in wanted}, **target, **saved}
+    return trees, (base, index, {**target, **work}), labels, sizes, committed, current
+
+
+def unopened(blocked, index, status):
+    """What Git's own status proves about each file that stays unread."""
+    codes = {}
+    for entry in status:
+        codes.setdefault(entry[3:], []).append(entry[:2])
+    out = {}
+    for name, meta in blocked.items():
+        if meta is None:
+            continue
+        found = codes.get(name, [])
+        if "??" in found:
+            out[name] = unknown(meta)
+        elif name in index and all(code[1] == " " for code in found):
+            out[name] = index[name]
+        else:
+            out[name] = unknown(meta, index.get(name))
+    return out
 
 
 def listing(lines):
@@ -290,8 +419,8 @@ def listing(lines):
 
 
 def fetch(ids, remaining):
-    """Copy blobs out of the user's object database, verifying each object id."""
-    sizes = {}
+    """Copy blobs out of the user's object database, verifying each object id. All of them or none."""
+    found = []
     # A batch per 128 keeps stdin below pipe capacity, even for many additions.
     for start in range(0, len(ids), 128):
         batch = ids[start:start+128]
@@ -302,31 +431,47 @@ def fetch(ids, remaining):
             oid, kind, size = out[pos:end].decode().split()
             size = int(size)
             require(oid == expected and kind == "blob")
-            require(size <= min(10*MIB, remaining), LIMIT)
+            if size > min(10*MIB, remaining):
+                raise Oversize(LIMIT)
             remaining -= size
-            require(obj("blob", out[end+1:end+1+size]) == oid)
-            sizes[oid] = size
+            found.append((oid, out[end+1:end+1+size]))
             pos = end+size+2
+    for oid, raw in found:
+        require(obj("blob", raw) == oid)
+    return {oid: len(raw) for oid, raw in found}
+
+
+def measure(ids):
+    """Sizes of committed blobs. Their contents are not asked for."""
+    sizes = {}
+    if ids:
+        for line in git("cat-file", "--batch-check", data=("\n".join(ids)+"\n").encode()).decode().splitlines():
+            fields = line.split()
+            require(len(fields) == 3 and fields[1] == "blob", "Earlier file content is no longer available.")
+            sizes[fields[0]] = int(fields[2])
     return sizes
 
 
 def held(oid, sources):
-    """The same blob in an earlier private capture, linked rather than copied."""
+    """The same blob in an earlier private capture: where it is, its size and what a link costs."""
     for folder in [STORE, *sources]:
         path = Path(folder)/"objects"/oid[:2]/oid[2:]
         try:
             with path.open("rb") as stream:
                 head = zlib.decompressobj().decompress(stream.read(128), 64)
             size = int(re.match(rb"blob (\d+)\0", head).group(1))
+            return path, size, 0 if folder == STORE else path.stat().st_size
         except (OSError, zlib.error, AttributeError):
             continue
-        if folder != STORE:
-            dest = STORE/"objects"/oid[:2]/oid[2:]
-            admit(path.stat().st_size)
-            dest.parent.mkdir(exist_ok=True)
-            os.link(path, dest)
-        return size
     return None
+
+
+def link(oid, path, cost):
+    dest = STORE/"objects"/oid[:2]/oid[2:]
+    if path != dest:
+        admit(cost)
+        dest.parent.mkdir(exist_ok=True)
+        os.link(path, dest)
 
 
 def manifest(data):
@@ -380,38 +525,66 @@ def moved(saved, info):
 
 
 def prepare(old, new, sources, sizes):
-    """Copy both sides of one comparison. Paths Git would hide stay without content."""
+    """Copy both sides of one comparison. Files without content here stay out of the trees."""
     names = sorted(n for n in old.keys() | new.keys() if old.get(n) != new.get(n))
     paths = ("\0".join(names)+"\0").encode()
     require(len(names) <= 2048 and len(paths) <= 256*1024, LIMIT)
-    hidden = {n for n in names if PROTECTED.search(n)}
+    labels = {n: "Too large" for n in names if seen(old.get(n)) or seen(new.get(n))}
     if names:
-        hidden |= set(records(git("check-ignore", "--no-index", "-z", "--stdin", data=paths, codes=(0, 1))))
-    sides = [{n: m[n] for n in names if n in m and n not in hidden} for m in (old, new)]
-    missing = []
-    for mode, oid in [v for side in sides for v in side.values()]:
-        require(mode in ("100644", "100755", "120000") and re.fullmatch("[a-f0-9]{40}", oid))
-        if oid in sizes or oid in missing:
+        ignored = set(records(git("check-ignore", "--no-index", "-z", "--stdin", data=paths, codes=(0, 1))))
+        labels.update({n: "Protected" for n in names if n in ignored or PROTECTED.search(n)})
+    found = {}
+    for name in [n for n in names if n not in labels]:
+        for mode, oid in [side[name] for side in (old, new) if name in side]:
+            require(mode in ("100644", "100755", "120000") and re.fullmatch("[a-f0-9]{40}", oid))
+            if oid not in sizes and oid not in found:
+                found[oid] = held(oid, sources)
+    missing = measure([oid for oid, place in found.items() if not place])
+    found.update({oid: (None, size, size) for oid, size in missing.items()})
+    # Admission before any copy, in path order: a file that does not fit only closes its own row.
+    take, copied, extra = {}, 0, 0
+    for name in [n for n in names if n not in labels]:
+        need = {side[name][1]: found[side[name][1]] for side in (old, new)
+                if name in side and side[name][1] in found and side[name][1] not in take}
+        raw = sum(size for path, size, _ in need.values() if not path)
+        cost = sum(cost for _, _, cost in need.values())
+        if (refused & need.keys() or any(size > 10*MIB for _, size, _ in need.values())
+                or copied + raw > 32*MIB or used + extra + cost > CEILING - MIB):
+            refused.update(need)
+            labels[name] = "Too large"
             continue
-        size = held(oid, sources)
-        if size is None:
-            missing.append(oid)
-        else:
+        take.update(need)
+        copied += raw
+        extra += cost
+    for oid, (path, size, cost) in take.items():
+        if path:
+            link(oid, path, cost)
             sizes[oid] = size
-    if missing:
-        # Admission before any copy: nothing is written for a comparison that will not fit.
-        total = 0
-        for line in git("cat-file", "--batch-check", data=("\n".join(missing)+"\n").encode()).decode().splitlines():
-            fields = line.split()
-            require(len(fields) == 3 and fields[1] == "blob", "Earlier file content is no longer available.")
-            require(int(fields[2]) <= 10*MIB, LIMIT)
-            total += int(fields[2])
-        require(total <= 32*MIB and used + total <= CEILING, LIMIT)
-        sizes.update(fetch(missing, 32*MIB))
-    concealed = [dict(path=n, oldPath=None, status="A" if n not in old else "D" if n not in new else "M",
-                      oldMode=old.get(n, ("000000",))[0], mode=new.get(n, ("000000",))[0], left="", right="",
-                      size=0, additions=0, deletions=0, label="Protected", untracked=False) for n in sorted(hidden)]
-    return tree(sides[0]), tree(sides[1]), concealed
+    sizes.update(fetch([oid for oid, (path, _, _) in take.items() if not path], 32*MIB))
+    left, right = [tree({n: side[n] for n in names if n in side and n not in labels}) for side in (old, new)]
+    return left, right, labels
+
+
+def closed(side, old, new, labels, status=(), stats=None):
+    """Rows for files without lines: path, kind and label. Counts stay unknown, never a real zero."""
+    result = []
+    new_files = {s[3:] for s in status if s.startswith("?? ")}
+    for name, label in labels.items():
+        a, b = old.get(name), new.get(name)
+        found = verdict(a, b, (stats or {}).get(name))
+        if not found:
+            continue
+        kind, uncertain = found
+        result.append(dict(path=name, oldPath=None, status=kind, oldMode=(a or ["000000"])[0], mode=(b or ["000000"])[0],
+                           left="", right="", side=side, size=0, additions=0, deletions=0, label=label,
+                           untracked=name in new_files, staged=side == "staged", unstaged=side != "staged",
+                           bodyKey=digest(POLICY, side, label, name, kind, uncertain, seen(a), seen(b)),
+                           **(dict(uncertain=True) if uncertain else {})))
+    return result
+
+
+def ordered(files):
+    return sorted(files, key=lambda r: r["path"])
 
 
 def branch(target, info, current):
@@ -454,7 +627,7 @@ def rows(side, a, b, sizes, status):
                    staged=side == "staged", unstaged=side != "staged")
         item = next(parts, None)
     require(item is None and result)
-    return sorted(result, key=lambda r: r["path"])
+    return result
 
 
 def capture():
@@ -470,13 +643,10 @@ def capture():
     # The hint lives only in the server's previous lease. No client fields.
     job = json.loads(sys.stdin.buffer.read(2*MIB))
     hint, loose = job.get("hint"), bool(job.get("history"))
-    info, names, disk, flags, status, hint = version(hint, loose)
+    info, names, disk, flags, status, hint, blocked, stats = version(hint, loose)
     # After copying all live inputs the two sides are immutable. Revalidate
     # while Git reduces them, without overlapping any read of live blobs.
-    a, b, c, sizes, committed, target = freeze(info, names, disk, flags)
-    wanted = set(names)
-    current = {k: v for k, v in committed.items() if k not in wanted}
-    current.update(target)
+    (a, b, c), (base, index, work_side), labels, sizes, committed, current = freeze(info, names, disk, flags, status, blocked)
     extra, scopes = {}, {}
     if loose:
         CEILING = EXTENDED
@@ -501,29 +671,28 @@ def capture():
                 scope["replaced"] = saved["checkout"] != info["checkout"]
                 old, new = baseline(saved), current
             sources = [x["dir"] for x in (saved, job.get("latest")) if isinstance(x, dict)]
-            left, right, concealed = prepare(old, new, sources, sizes)
-            scope.update(trees=[left, right], concealed=concealed)
+            left, right, hidden = prepare(old, new, sources, sizes)
+            # Only This thread and Last turn end in the files as they are now.
+            scope.update(trees=[left, right], closed=closed(side, old, new, hidden, stats=None if side == "branch" else stats))
         except Unavailable as error:
             scope["error"] = str(error)
     with ThreadPoolExecutor(1) as pool:
         validation = pool.submit(version, hint, loose)
-        net = rows("net", a, c, sizes, status)
-        staged = rows("staged", a, b, sizes, status)
-        work = rows("work", b, c, sizes, status) if staged else []
+        net = ordered(rows("net", a, c, sizes, status) + closed("net", base, work_side, labels, status))
+        staged = ordered(rows("staged", a, b, sizes, status) + closed("staged", base, index, labels))
+        work = ordered(rows("work", b, c, sizes, status) + closed("work", index, work_side, labels, status)) if staged else []
         for side, scope in scopes.items():
             if "error" in scope:
                 continue
-            concealed = scope.pop("concealed")
+            hidden = scope.pop("closed")
             try:
-                files = rows(side, *scope["trees"], sizes, status)
+                files = ordered(rows(side, *scope["trees"], sizes, status) + hidden)
             except Unavailable as error:
                 scope["error"] = str(error)
                 continue
-            for row in concealed:
-                files.append(dict(row, side=side, bodyKey=digest(POLICY, side, "protected", row["path"])))
             for row in files:
                 row.update(staged=False, unstaged=False)
-            scope.update(files=sorted(files, key=lambda r: r["path"]),
+            scope.update(files=files,
                          totalAdditions=sum(r["additions"] for r in files),
                          totalDeletions=sum(r["deletions"] for r in files))
         after = validation.result()
@@ -532,7 +701,7 @@ def capture():
     for row in net:
         paths = {row["path"], row["oldPath"]}
         row.update(staged=bool(paths & staged_paths), unstaged=not staged or bool(paths & work_paths))
-    require(after[0] == info and after[-1] == hint, "Checkout changed during capture. Retry.")
+    require(after[0] == info and after[5] == hint, "Checkout changed during capture. Retry.")
     return dict(**info, **extra, scopes=scopes, hint=hint, policy=POLICY, trees=[a, b, c], files=net, staged=staged, work=work,
                 bytes=used, allocated=allocated, totalAdditions=sum(r["additions"] for r in net),
                 totalDeletions=sum(r["deletions"] for r in net))

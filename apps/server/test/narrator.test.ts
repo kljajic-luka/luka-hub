@@ -276,4 +276,11 @@ describe("server Gemini Flash narrator", () => {
       })
     ).toContain("All checks passed");
   });
+
+  it("says which lines a summary could not count", () => {
+    const file = (path: string, label?: string) => ({ path, status: "M" as const, staged: false, unstaged: true, untracked: false, additions: label ? 0 : 3, deletions: 0, label });
+    const summary = (...changedFiles: ReturnType<typeof file>[]) => buildFallbackRunSummary({ changedFiles, checks: [], stepCount: 1, userRequest: "Edit" });
+    expect(summary(file("a"), file(".env.example", "Protected"))).toContain("(3 lines added, 0 removed, not counting 1 unread file)");
+    expect(summary(file(".env.example", "Protected"))).toContain("(lines not counted)");
+  });
 });

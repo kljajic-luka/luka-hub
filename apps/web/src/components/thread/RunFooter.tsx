@@ -1,5 +1,6 @@
 import { ChevronRight, Sparkles } from "lucide-react";
 import { finishedLine, formatClock, type FinishKind } from "../../utils/finishedStamp.ts";
+import { LineTotals } from "../LineTotals.tsx";
 import { runFooterParts, type FooterFile } from "../../utils/turnAnatomy.ts";
 
 interface RunFooterProps {
@@ -37,8 +38,7 @@ export function RunFooter({
           <>
             {" · "}
             {parts.files}{" "}
-            <span className="text-diff-add-fg">+{parts.add}</span>{" "}
-            <span className="text-diff-del-fg">−{parts.del}</span>
+            <LineTotals additions={parts.add} deletions={parts.del} partial={parts.partial} />
           </>
         )}
         {parts.checks && (

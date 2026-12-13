@@ -756,6 +756,10 @@ export interface FileChangeSummary {
   untracked: boolean;
   additions: number;
   deletions: number;
+  /** "Protected" or "Too large" when the file was not read: its counts are unknown, not zero. */
+  label?: string | null;
+  /** Nothing proves that the unread file changed. It may have. */
+  uncertain?: boolean;
 }
 
 export interface UsageSignal {
@@ -807,7 +811,7 @@ export interface RunSummaryCheck {
 export interface RunSummaryData {
   summary: string;
   source: "flash" | "rules";
-  files: Array<{ path: string; additions: number; deletions: number }>;
+  files: Array<{ path: string; additions: number; deletions: number; label?: string | null }>;
   checks: RunSummaryCheck[];
   stepCount: number;
 }

@@ -1,11 +1,11 @@
 # State
 
-Updated: 2026-12-13T15:00:00.000Z
+Updated: 2026-12-13T18:00:00.000Z
 
 ## Done
+- **Changes: a blocked file marks only itself (2026-12-13, `fix/changes-blocked-file`)** ADR 0058, amended. Protected and too large files keep a labelled row, unread; totals say partial. Ledgers of four tracks match the code.
 - **Tidy up v3 slice 5 (2026-12-13, `feat/tidy-eval`)** ADR 0061, finished. `npm run eval:tidy -- --accept` gates every prompt, model or effort change (CI checks it); clash chips wrong 1 of 20; Restructure at low effort.
 - **Tidy up v3 slice 4 (2026-12-13, `feat/tidy-questions`)** ADR 0061. Question chips and Restructure, web and iOS; Decided and Open reach the agent. First words 0.87 s; Restructure lands in 2.1 s.
-- **Tidy up v3 slice 3 (2026-12-13, `feat/tidy-grounding`)** ADR 0061, grounding. Named and vaguely named files become reference chips; 27 of 27 cases, median first words 0.79 s. No whisper word list.
 
 Older entries and full text: `docs/archive/state-log.md`
 

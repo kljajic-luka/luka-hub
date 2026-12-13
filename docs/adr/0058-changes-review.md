@@ -30,6 +30,7 @@ Built and enabled after the proofs in [slice 3](../research/2026-12-12-ux-change
 - **A folder is its device and inode**, so any path to it shares one first-come queue. Runs wait and say for whom. Clicks on Git actions are refused at once with the reason. User commands wait but do not hold the slot.
 - **Trusted movement** is a HEAD the thread already had, or an unbroken reflog of commits, amends and reverts since the last trusted capture. Everything else holds and offers Preview and Start fresh.
 - **At most four captures per thread**: start, latest trusted, last turn, turn in flight. 512 MiB in `.hub/changes`, 64 MiB reserved before a boundary. When it is full a boundary is refused with the reason and the run goes ahead. Protected captures are never evicted.
+- **A file that may not be read closes only its own row** (amended 2026-12-13, see the end).
 - **Unavailable is a state, not a fallback.** Threads from before this slice, uncapturable starts and expired copies offer Track from now. A past turn without saved lines says so and never opens current files in its place.
 
 ## Live review and phone (slice 4)
@@ -44,3 +45,15 @@ Built after the measurements in [slice 4](../research/2026-12-12-ux-changes-view
 - **Same renderer, fewer lines.** A file over 240 lines draws only the blocks near the screen. The renderer then met its targets, so there was no library comparison and no migration.
 - **Phone.** Files open in place, and from there over the whole screen with Previous and Next in list order. Controls in the review are 46 CSS pixels because iOS draws a half-height sheet at 96% of its size, which makes 44 pt on the glass. A tapped line gets a toolbar instead of a hover button.
 - **The badge still follows the selected comparison.** A thread without an editing turn has an empty This thread, so it has no badge, also when its folder holds uncommitted files. Their count is on the Uncommitted tab.
+
+## Amended 2026-12-13: a blocked file marks only itself
+
+Until now one changed `.env.example`, or one file over 10 MiB, made the whole comparison unavailable, and a turn that started that way had no boundary. Luka chose on a question card: mark only that file, every other file shows normally. This replaces the block-everything rule for these two cases, in This thread, Last turn, Uncommitted and Branch.
+
+- **The row.** Path, kind of change and a plain label, "Protected" or "Too large". No line counts, no lines, no Git actions. An open row says why.
+- **Protected files stay unread.** The hub never opens, hashes, stores, logs or sends their contents, on disk, in the index or in a commit. A row comes from `git status` and file metadata alone. The list of protected names did not change and goes by path: a file renamed away from a protected name is an ordinary new file, and the two are never paired as a rename.
+- **No claim without proof.** Git names the index entry a file differs from, equal metadata proves that nothing changed, and another size proves that something did. Between those the row says "May have changed" (a "?" for the kind).
+- **Too large** means over 10 MiB on either side, or no room in the 32 MiB that one comparison may copy. The room is given out in path order, so the same files give the same marks. Copies that an earlier capture holds need no room, so a marked file in a commit can show its lines in the next capture.
+- **Totals say "partial"** in the badge, the Session card, the commit drawer, the run footer and for screen readers. When nothing was counted they say "not counted" instead of +0 −0.
+- **The commit drawer names these files**, because Commit takes every change and the list no longer stops it.
+- **Still refused as a whole:** more than 2,048 paths, symlinks, conflicts, filters, a changed file that Git ignores, and unsupported Git configuration.

@@ -26,7 +26,7 @@ import {
   type ChangesScope,
   type ViewedMarks
 } from "../../utils/changesReview.ts";
-import { nearestKey, rowLabel, totalsLabel } from "../../utils/reviewRows.ts";
+import { isUnread, nearestKey, rowLabel, totalsLabel } from "../../utils/reviewRows.ts";
 import { scrollerOf } from "../../utils/scroller.ts";
 import { ReviewFileScreen } from "./ReviewFileScreen.tsx";
 import { FileBody, closedReason, type FileBodyProps, type HunkMode, type LineId, type ReviewActions, type ReviewFile } from "./ReviewLines.tsx";
@@ -51,7 +51,7 @@ function useReviewFiles(rows: readonly ReviewRow[], place: string): ReviewFile[]
       const had = old.get(rowKey(row));
       const r = had?.row;
       return r && r.bodyKey === row.bodyKey && r.status === row.status && r.additions === row.additions && r.deletions === row.deletions &&
-        r.label === row.label && r.oldPath === row.oldPath && r.size === row.size ? had! : reviewFile(row, place);
+        r.label === row.label && r.uncertain === row.uncertain && r.oldPath === row.oldPath && r.size === row.size ? had! : reviewFile(row, place);
     });
     last.current = { place, files: new Map(files.map((f) => [f.key, f])) };
     return files;
@@ -415,7 +415,7 @@ export function ChangesReview({
     return by;
   }, [comments]);
   const hunkMode = (f: ReviewFile): HunkMode => {
-    if (!live || main || !writable || f.isBinary || !threadId) return "none";
+    if (!live || main || !writable || f.isBinary || isUnread(f.row) || !threadId) return "none";
     if (f.row.side === "net" && (summary?.staged.length || f.oldPath)) return "none";
     // New working files are committed or discarded as a whole in the drawer.
     if (f.isNew && !f.staged) return "none";
@@ -710,7 +710,7 @@ const FileBlock = memo(function FileBlock({ file, viewed, expanded, touch, compa
           className="flex min-h-[44px] min-w-0 flex-1 items-center gap-1.5 text-left"
         >
           {expanded ? <ChevronDown aria-hidden className="h-3.5 w-3.5 shrink-0 text-fg-3" /> : <ChevronRight aria-hidden className="h-3.5 w-3.5 shrink-0 text-fg-3" />}
-          <span className="font-mono text-caption text-fg-3">{file.row.status}</span>
+          <span className="font-mono text-caption text-fg-3" title={file.row.uncertain ? "May have changed" : undefined}>{file.row.uncertain ? "?" : file.row.status}</span>
           <span className="flex min-w-0 flex-1 font-mono text-meta text-fg" title={file.oldPath ? `${file.oldPath} → ${file.path}` : file.path}>
             <span className="min-w-0 truncate text-fg-3">{file.oldPath && file.oldPath + " → "}{file.path.slice(0, slash)}</span>
             <span className="max-w-full shrink-0 truncate">{file.path.slice(slash)}</span>

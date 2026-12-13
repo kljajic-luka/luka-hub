@@ -2,6 +2,10 @@
 
 Done entries that left the active `STATE.md`, newest first (ADR 0042 decision 7). The hub moves entries here when it writes the state; agents editing `STATE.md` by hand move the oldest Done entry here too.
 
+## 2026-12-13 (moved by the blocked-file fix)
+
+- **Tidy up v3 slice 3 (2026-12-13, `feat/tidy-grounding`)** ADR 0061, grounding. Named and vaguely named files become reference chips; 27 of 27 cases, median first words 0.79 s. No whisper word list.
+
 ## 2026-12-13 (moved by Tidy up slice 5)
 
 - **Keep-warm smoke tests (2026-12-13, `feat/keep-warm-smoke`)** Agents plan slice f, ADR 0057. Pings work on Claude and Codex. Keep-warm stays off; the gate waits for 14 days of numbers.

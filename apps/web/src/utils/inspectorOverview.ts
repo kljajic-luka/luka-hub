@@ -4,6 +4,7 @@
  */
 import type { AgentTelemetry, ChangesPublication, PersonalToolsSnapshot } from "../types.ts";
 import type { ScopeSelection } from "./changesReview.ts";
+import { isPartial, totalsText } from "./reviewRows.ts";
 
 export interface ChangesSummary {
   additions: number;
@@ -15,6 +16,8 @@ export interface ChangesSummary {
   aheadCommits: number;
   /** "+120 −34", or null when nothing is changed. */
   counts: string | null;
+  /** Some files were not read, so the counts leave them out. */
+  partial: boolean;
   /** "This thread · 6 files · 2 in last turn", "Uncommitted · No changes · 3 commits to merge". */
   line: string;
 }
@@ -42,7 +45,8 @@ export function changesSummary(selected: ScopeSelection | null, changes: Changes
   if (staged) parts.push(`${staged} staged`);
   if (inLastTurn) parts.push(`${inLastTurn} in last turn`);
   if (aheadCommits) parts.push(`${plural(aheadCommits, "commit")} to merge`);
-  return { additions, deletions, files, inLastTurn, aheadCommits, counts: files ? `+${additions} −${deletions}` : null, line: parts.join(" · ") };
+  return { additions, deletions, files, inLastTurn, aheadCommits, partial: isPartial(selected?.view?.files ?? []),
+    counts: files ? totalsText(selected!.view!.files, additions, deletions) : null, line: parts.join(" · ") };
 }
 
 export function formatTokenCount(n: number): string {

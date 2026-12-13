@@ -2,6 +2,10 @@
 
 Older lessons moved out of `docs/LESSONS.md` when it went over 40 (ADR 0042 decision 14, ledger B13). Newest moves on top; each block keeps the lessons word for word.
 
+## 2026-12-13 (moved by the blocked-file fix)
+
+- 2026-12-11: The C4 gallery flagged the shimmer text as 1:1 contrast because the shots checker read `background-clip: text` as transparent, and it silently skips any text whose colour computes to `oklch(…)` → when a QA check reports something surprising, read how it measures before changing the UI, and fix the checker in the same PR.
+
 ## 2026-12-13 (moved by Tidy up slice 5)
 
 - 2026-12-11: The first self-update with a changed lockfile failed with `tsc: command not found`: the hub runs with `NODE_ENV=production`, so the updater's `npm ci` left out devDependencies, and the tests faked npm → anything the hub runs as a child (npm, builds) must be tried once under the hub's real environment (`NODE_ENV=production`), not only with a fake shell.
