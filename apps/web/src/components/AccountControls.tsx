@@ -11,6 +11,7 @@ import {
   setActiveAgyAccount
 } from "../api.ts";
 import type { CapacityOption } from "../utils/capacity.ts";
+import type { ModelChangeHint } from "../utils/sendHints.ts";
 import { activeAgyAccount, pct, quotaRefreshOnPick } from "../utils/capacity.ts";
 import { BackgroundSpend } from "./BackgroundSpend.tsx";
 import { CapacityOptionIcon } from "./CapacitySwitcherBanner.tsx";
@@ -948,10 +949,20 @@ export function compactSelectionLabel(state: AccountsState, selectedAgent: strin
   return `${name} · ${effort ? EFFORT_SHORT[effort] : "Auto"}`;
 }
 
-export function ModelPicker({ state, selectedAgent }: { state: AccountsState; selectedAgent: string }) {
+export function ModelPicker({
+  state,
+  selectedAgent,
+  hint
+}: {
+  state: AccountsState;
+  selectedAgent: string;
+  /** Set inside a warm thread over the threshold: another model rereads it, a thinking level does not. */
+  hint?: ModelChangeHint | null;
+}) {
   const snap = state.accounts?.find((a) => a.agent === selectedAgent);
   if (!snap) return null;
   const current = snap.selection.model;
+  const efforts = snap.models.find((m) => m.id === current)?.efforts ?? [];
   const groups = new Map<string, AccountModelOption[]>();
   for (const m of snap.models) {
     const key = m.quotaGroup ?? "";
@@ -980,6 +991,26 @@ export function ModelPicker({ state, selectedAgent }: { state: AccountsState; se
           collisionPadding={12}
           className="menu anim-pop max-h-[min(70vh,32rem)] w-[min(20rem,calc(100vw-24px))] overflow-y-auto p-1.5"
         >
+          {hint && efforts.length > 0 && (
+            <div data-model-hint>
+              <div className="menu-label">Thinking · keeps the cache</div>
+              {EFFORT_ORDER.filter((level) => efforts.includes(level)).map((level) => (
+                <Popover.Close asChild key={level}>
+                  <button
+                    type="button"
+                    className="menu-item"
+                    data-active={level === snap.selection.effort ? "true" : undefined}
+                    onClick={() => void state.select(snap.agent, { effort: level })}
+                  >
+                    <EffortBars level={level} />
+                    <span className="min-w-0 flex-1 font-medium">{EFFORT_LABEL[level]}</span>
+                    {level === snap.selection.effort && <Check className="h-4 w-4 shrink-0 !text-fg" />}
+                  </button>
+                </Popover.Close>
+              ))}
+              <div className="menu-sep" />
+            </div>
+          )}
           <div className="menu-label">{snap.displayName} model</div>
           {snap.modelsError && snap.models.length === 0 && (
             <p className="px-2.5 py-2 text-meta text-attention">{snap.modelsError}</p>
@@ -1004,6 +1035,9 @@ export function ModelPicker({ state, selectedAgent }: { state: AccountsState; se
                         <span className="flex items-center gap-2">
                           <span className="font-medium">{m.label}</span>
                           {isDefault && <span className="text-caption text-fg-3">default</span>}
+                          {hint && !active && (
+                            <span data-model-reread className="ml-auto shrink-0 text-caption text-fg-3">{hint.reread}</span>
+                          )}
                         </span>
                         <span className="block text-caption leading-snug text-fg-3">
                           {m.detail ??

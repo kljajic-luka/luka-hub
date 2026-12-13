@@ -15,18 +15,21 @@ export function CapacityOptionIcon({ kind, className = "h-3 w-3" }: { kind: Capa
 
 export function CapacitySwitcherBanner({
   trigger,
-  options,
+  options: actions,
+  note,
   busyId,
   onPick,
   onDismiss
 }: {
   trigger: CapacityTrigger;
+  /** The moves on offer, already filtered by `capacityBanner`. */
   options: CapacityOption[];
+  /** What follows the headline: the invitation, or who has room when nothing here does. */
+  note: string;
   busyId: string | null;
   onPick: (option: CapacityOption) => void;
   onDismiss: () => void;
 }) {
-  const actions = options.filter((o) => !o.disabled);
   const poolName = trigger.groupName ? shortPoolName(trigger.groupName) : null;
   const pool = trigger.accountLabel ? [trigger.accountLabel, poolName].filter(Boolean).join(" · ") : poolName;
   const headline =
@@ -43,9 +46,7 @@ export function CapacitySwitcherBanner({
         <span className={`dot ${trigger.reason === "rate_limited" ? "bg-danger" : "bg-attention"}`} />
         <span className="truncate">
           {headline}
-          <span className="text-fg-3">
-            {actions.length > 0 ? ". Keep working in this thread:" : ". No other pool or account has room right now."}
-          </span>
+          <span className="text-fg-3">. {note}</span>
         </span>
       </span>
       <div className="ml-auto flex flex-wrap items-center gap-1">

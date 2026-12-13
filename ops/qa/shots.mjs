@@ -40,6 +40,7 @@ const HELP = `Usage: node ops/qa/shots.mjs [options]
   --record DIR         let the script's record(name, { seconds, fps, selector }) write an
                        animated PNG per width and theme to DIR (a no-op without --record)
   --auto-runs          seed the auto-run supervisor with sample runs
+  --guards             seed a turn that ran out of usage, a cold thread and a warm one (slice d)
   --agy-replay FILE    replay an agy stream-json JSONL fixture instead of /usr/bin/false
   --receipt-shots DIR  use these PNGs as a merged run's visual receipt (with --auto-runs)
   --serve              keep the throwaway hub running and print its URL (Ctrl-C ends it)
@@ -75,6 +76,7 @@ function parseArgs(argv) {
     else if (a === "--script") o.script = path.resolve(next());
     else if (a === "--record") o.record = path.resolve(next());
     else if (a === "--auto-runs") o.autoRuns = true;
+    else if (a === "--guards") o.guards = true;
     else if (a === "--agy-replay") o.agyReplay = path.resolve(next());
     else if (a === "--receipt-shots") o.receiptShots = path.resolve(next());
     else if (a === "--serve") o.serve = true;

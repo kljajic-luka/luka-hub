@@ -1,7 +1,7 @@
 import { AutoRunLedger } from "./autoRun/ledger.js";
 import { CLAUDE_SLOT } from "./autoRun/lanes.js";
 import { checkGoogleHome, claudeArgs, claudeResult, claudeWindow, googleArgs, isolated, personalEnv, printOnce, providerWindow, scopeFor } from "./kickoffTurns.js";
-import { hashAccount, type QuotaClock, type QuotaJobKind, type QuotaJobRunner } from "./quotaClock.js";
+import { hashAccount, type QuotaClock, type QuotaJobKind, type QuotaJobRunner, type QuotaWindowRow } from "./quotaClock.js";
 import { codexWindow, type QuotaKickoff, type WindowCheck } from "./quotaKickoff.js";
 import type { HubDatabase } from "./db.js";
 import { execFile } from "node:child_process";
@@ -869,6 +869,19 @@ export class AccountsService {
     if (agent === "codex") return this.codexAccount;
     const slot = agyKey === "host" ? null : (Number(agyKey) as AgyAccountSlot);
     return hashAccount((slot && this.agyAccountEmail(slot)) || `google:${agyKey}`);
+  }
+
+  /**
+   * What the clock holds for the account a turn on this engine runs on now, across its pools.
+   * Null without a clock or while the hub does not know the account.
+   */
+  wallRows(agent: AccountAgentId): { key: { provider: string; account: string }; rows: QuotaWindowRow[] } | null {
+    const account = this.clockAccount(agent);
+    if (!this.clock || !account) return null;
+    return {
+      key: { provider: agent, account },
+      rows: this.clock.windows().filter((row) => row.provider === agent && row.account === account)
+    };
   }
 
   private recordWindows(agent: AccountAgentId, pool: string, windows: QuotaWindow[], observedAt: string, agyKey?: AgyKey): void {

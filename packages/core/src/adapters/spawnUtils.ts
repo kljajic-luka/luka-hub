@@ -465,7 +465,9 @@ export async function* streamChildProcessNdjson(opts: {
       push(...opts.parseLine(stdoutBuf));
       stdoutBuf = "";
     }
-    if (code !== 0 && code !== null) {
+    // The engine's own error (a usage limit, a refused resume) says more than the exit code
+    // that follows it, so the exit adds an error only when none was reported.
+    if (code !== 0 && code !== null && !emittedError) {
       const errText = stderrBuf.trim() || `${opts.command} exited with code ${code}`;
       push({
         type: "error",

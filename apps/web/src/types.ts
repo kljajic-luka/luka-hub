@@ -905,6 +905,14 @@ export interface MessageMetadata {
   researchEvent?: string;
   researchStatus?: ResearchRunStatus;
   researchDecisionFor?: string;
+  /** What a turn that stopped on a usage limit had already done (agents plan, slice d). */
+  interruptedWork?: { files: string[]; moreFiles: number; commands: Array<{ command: string; exitCode: number | null }>; earlierCommands: number };
+  /** On the failed reply: the reset-clock job that waits to send its request again. */
+  resetWait?: { jobId: string };
+  /** On a user message: the hub sent it itself after the limit reset, because Luka clicked Wait for reset. */
+  sentAfterReset?: { of: string; agent: string };
+  /** On a reply: it answers the request the hub sent after the reset. */
+  resetWaitOf?: string;
 }
 
 export type ResearchRunStatus = "sent" | "researching" | "ready" | "failed";

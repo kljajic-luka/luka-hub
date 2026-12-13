@@ -2,6 +2,10 @@
 
 Older lessons moved out of `docs/LESSONS.md` when it went over 40 (ADR 0042 decision 14, ledger B13). Newest moves on top; each block keeps the lessons word for word.
 
+## 2026-12-12 (moved by guards)
+
+- 2026-12-11: Gave Luka a `.env` line with `<the Gemini automation's webhook URL>` as its value, and he pasted it as is, so the first Deep Research run failed → never put a `<placeholder>` in a copy-paste block: fill in the real value yourself, or give the exact click path to copy it from and a separate line saying what to replace.
+
 ## 2026-12-12 (moved by the question rule)
 
 - 2026-12-11: Told Luka "I'm blocked" on pushing/merging from an Antigravity turn instead of fixing the root cause (isolated `HOME` prevented `gh` from reading macOS Keychain) → Never stop at "I'm blocked" when Luka asks for an action: diagnose and fix the hub mechanism so future turns work seamlessly, and only ask Luka for the exact minimal step that genuinely requires his host permissions.

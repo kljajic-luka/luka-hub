@@ -220,6 +220,12 @@ export class QuotaClock {
       : null;
   }
 
+  /** The jobs of one kind that still wait, soonest first. */
+  waiting(kind: QuotaJobKind): QuotaJob[] {
+    return (this.db.prepare("SELECT id FROM quota_jobs WHERE state='waiting' AND kind=? ORDER BY due_at, created_at").all(kind) as Array<{ id: string }>)
+      .flatMap(({ id }) => this.job(id) ?? []);
+  }
+
   /** The server's heartbeat calls this, so a Mac that slept past a due time settles it on wake. */
   reconcileWake(): void {
     if (this.timer.overdue()) this.arm();

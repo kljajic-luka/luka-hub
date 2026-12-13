@@ -2,6 +2,10 @@
 
 Done entries that left the active `STATE.md`, newest first (ADR 0042 decision 7). The hub moves entries here when it writes the state; agents editing `STATE.md` by hand move the oldest Done entry here too.
 
+## 2026-12-13 (moved by guards)
+
+- **Measure and clock (2026-12-12, `feat/measure-and-clock`)** Agents plan slice c, ADR 0057. Warm or cold with the cause, the hub's own calls today in Usage, a one-shot reset clock and one gate for hub turns.
+
 ## 2026-12-12 · Archived Done
 
 - **Claude reconnect (2026-12-12)** ADR 0060. Personal login check, inline browser handoff and optional one-time code. Drafts stay local. No replay.

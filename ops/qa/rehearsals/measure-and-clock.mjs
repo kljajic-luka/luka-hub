@@ -36,6 +36,7 @@ import { DatabaseSync } from "node:sqlite";
 import { connect, findChrome, launchChrome } from "../cdp.mjs";
 import { seedDatabase, seedProjectRepo } from "../fixtures.mjs";
 import { ROOT, ensureBuild } from "../hub.mjs";
+import { confirmPersonalClaude } from "./personal-claude.mjs";
 
 const argv = process.argv.slice(2);
 const option = (name, fallback) => (argv.includes(name) ? argv[argv.indexOf(name) + 1] : fallback);
@@ -185,6 +186,7 @@ const turn = async (threadId, agent) => {
 
 await startHub();
 log("scratch hub up on", base, "data in", HUB);
+if (engines.includes("claude")) log("personal Claude account on the scratch hub:", await confirmPersonalClaude(base, CLAUDE_CONFIG_DIR));
 
 const chromeBin = findChrome();
 assert.ok(chromeBin, "Chrome is installed");

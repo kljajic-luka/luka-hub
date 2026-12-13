@@ -2,7 +2,7 @@
 
 - Date: 2026-12-12
 - Author: Claude Code, with Luka (9 interactive answers)
-- Status: **Approved by Luka on 2026-12-12 (9 answers, then the plan itself; ADR 0057). Slices a, b, b2 and c are built (b2, Codex starts ahead, was added by Luka's answer on 2026-12-12); slice d is next.** The slice protocol and the slice a build spec were added the same day, so each slice can run on its own.
+- Status: **Approved by Luka on 2026-12-12 (9 answers, then the plan itself; ADR 0057). Slices a, b, b2, c and d are built (b2, Codex starts ahead, was added by Luka's answer on 2026-12-12); slice e is next.** The slice protocol and the slice a build spec were added the same day, so each slice can run on its own.
 - Report: [docs/research/2026-12-12-agents-usage-auto-runs](../research/2026-12-12-agents-usage-auto-runs/ledger.md) (rows AU01 to AU22)
 - Builds on: ADR 0036 (handoff), ADR 0012 (capacity switcher), ADR 0008 (usage bars), ADR 0031 to 0035 and 0053 (auto runs)
 - Shares parts with: [the window kickoff idea](2026-12-12-subscription-window-kickoff.md) (PR #192)
@@ -119,6 +119,15 @@ Added on 2026-12-12 from slice b's numbers and Luka's answer (ledger AU04).
 - Seen in slice b: the low-quota banner says "No other pool or account has room right now" while Codex has room, because it only looks at the same engine's pools. This card replaces that sentence.
 - **Wait for reset:** stores the request as a job on the reset clock and sends it one minute after the window reopens, with a push.
 - The limit pattern gains "session limit". Slice d verifies what Claude Code 2.1.340 prints at the limit in `-p` mode and whether it waits (see Facts that expire).
+- **As built (slice d, 2026-12-12):**
+  - *Verified first.* At the limit Claude Code 2.1.340 in `-p` mode prints "You've hit your session limit · resets 3:45pm" (also weekly and per-model variants), exits with an error and does not wait; `autoContinueAtUsageLimit` only waits in the interactive app. The pattern now reads those words and "resets 3pm" (`packages/core/src/adapters/usageParser.ts`).
+  - *A bug the rehearsal found.* A CLI that printed its own error and then exited with a code was stored as "claude exited with code 1", so a limit never reached the card. The engine's own error now wins (`spawnUtils.ts`).
+  - *The request that is sent again* is composed by the hub (`apps/server/src/usage/quotaWall.ts`): what happened, "do not repeat a finished step", the files the stopped turn left changed and the commands it ran (kept on the failed reply as `interruptedWork`), then the request whole. It is the visible user message, so a fresh engine, a resumed session and Luka all read the same text. It goes through the seam (`switchAgent`), with the brief as before.
+  - *The card* (`QuotaWallCard.tsx`, states in `apps/web/src/utils/quotaWall.ts`) sits in the failed turn's own frame, beside ADR 0060's reconnect row. At most two actions and Details. The target is the engine with the most room on its tighter window; a tap on Codex counts as a pick by hand. Antigravity's pool and account moves stay in the strip above the composer, which now names the engine that has room and leaves the other engines to the card after a turn that stopped on a limit.
+  - *Wait for reset* is offered only when the clock holds a reset the provider reported. The click stores the request as it will be sent; the runner sends it on the same engine one minute after the reset, through `guardHubTurn`, once. Any new turn in the thread cancels it. Every end has its own sentence: sent, thread busy or moved on, missed (hub or Mac off), unknown (hub stopped mid-send). None is replayed. The push uses the existing "quota" event. Checked against ADR 0056 and 0059: it sends Luka's own stored request, never a prompt the hub made up.
+  - *After the reset* the card offers "Try again on X" first. A limit failure also keeps the session id the engine reported, so the same engine resumes what it had read.
+  - *Rehearsed* with `ops/qa/rehearsals/guards.mjs`: a forced limit inside one real Claude turn, after a command that counts its own runs. The stop gate was not met in any run. The rehearsal also showed that an open thread did not show the hub's own send until a reload; the card now tells the page the moment it learns of the send, so the reply streams in.
+  - A request that meets a second limit is unwrapped first, so the hub's lines are never nested inside themselves.
 
 ### 5. Measuring, meter and clock (adapters, `db.ts`, `accounts.ts`, new `quotaClock.ts`)
 
@@ -134,6 +143,7 @@ Added on 2026-12-12 from slice b's numbers and Luka's answer (ledger AU04).
 
 - **Cold thread:** before sending to a cold thread whose reread would exceed 100k tokens, the composer offers "Fresh with brief" or "Send anyway". Correction to the question card: the hub's compaction is deterministic and equals a fresh start with the brief, so there are two choices, not three.
 - **Model change:** inside a warm thread over 50k tokens, the picker shows the reread size next to other models and lists Effort first, because an effort change keeps the cache.
+- **As built (slice d, 2026-12-12):** both are hints from what the page already holds (`apps/web/src/utils/sendHints.ts`), and neither blocks Send. The cold row says what a send rereads and offers "Fresh with brief" (the existing deterministic compaction); "Send anyway" is the Send button itself, so the row adds one choice, not two. It shows over 100,000 tokens, only when the cache window is known and has run out, and hides while the context nudge offers the same action. The model picker lists Thinking first and marks every other model "rereads 62k" over 50,000 tokens while the cache is warm; the phone's compact picker reorders the same way. Antigravity and unmeasured threads get neither hint, because the hub does not know their cache.
 
 ### 7. Auto-run front (`autoRun/routes.ts`, `service.ts`, `AutoRunSupervisor.tsx`, `AutoRunControls.tsx`)
 
@@ -147,7 +157,7 @@ Added on 2026-12-12 from slice b's numbers and Luka's answer (ledger AU04).
 ### 8. Engine chain and failover (`autoRun/lanes.ts`, `runner.ts`, `quota.ts`)
 
 - Lanes become seats in one ordered list stored with the ledger settings. A Codex seat exists only while its switch is on.
-- Dispatch: the first free seat in order that passes its quota gate. The reserves for Luka's own threads stay (Claude 40% of the 5-hour window and 20% weekly; Google 20%).
+- Dispatch: the first free seat in order that passes its quota gate. The reserves for Luka's own threads stay (Claude 40% of the 5-hour window and 20% weekly; Google 20%). *Overtaken on 2026-12-12:* ADR 0059 dropped percentage reserves, so a seat's gate is "not used up" (see section 5, as built); slice e follows the ADR.
 - At a quota wall: commit work in progress on the run's branch (not pushed), pause that seat until its reset, and continue on the next seat with room in the same worktree. The new engine gets the run's prompt, the board, the diff summary and the last check or proof output. At most one failover per run.
 - The budget envelope and the frozen red test carry across the failover. The reviewer is a model that wrote none of the change; if none is available the pull request waits as `ready`, as today.
 - With no seat free the run waits on the reset clock and restarts one minute after the earliest reset, inside the daily cap and only while the kill switch is off.
@@ -197,7 +207,7 @@ Each slice ticks its own line in its pull request.
 - [x] b. Switch like one agent
 - [x] b2. Codex starts ahead
 - [x] c. Measure and clock
-- [ ] d. Guards
+- [x] d. Guards
 - [ ] e. Engine chain and failover
 - [ ] f. Keep-warm, if justified
 
@@ -322,7 +332,7 @@ The architecture sections above are the spec. Each session starts with the check
 
 - A larger brief can carry noise from the last reply. The cap, the head-and-tail rule and the eval guard it.
 - A resumed engine can act on stale memory. The re-read list and the Git ancestry gate stay.
-- Re-running an interrupted request can repeat a step. The brief lists what already changed, and slice d rehearses it.
+- Re-running an interrupted request can repeat a step. The request that is sent again lists the files the stopped turn changed and the commands it ran, and slice d rehearsed it on real engines without a repeat. It is still an instruction to a model, not a lock: a command with a side effect outside the repo can run twice if an engine ignores it.
 - A second engine can misread half-done auto-run work. The frozen red test and the fail-closed review still decide the merge.
 - The cache numbers cover Claude only, for 12 days, and include desktop sessions. Codex's shorter window may change decision 5; slice c is what tells.
 - `runner.ts` is large. Slices a and e change it in small steps behind tests.
@@ -334,7 +344,8 @@ The architecture sections above are the spec. Each session starts with the check
 | The ChatGPT trial ends; the Codex seat and the Send-to-Codex path depend on a plan. Slice b checked on 2026-12-12: signed in with ChatGPT, plan type `team`, personal workspace | 2026-12-12 | 2026-12-25 |
 | Google's Antigravity terms and the reported suspensions of 3 to 10 December for ACP use (no statement from Google) | 2026-12-12 | 2026-12-14 |
 | Antigravity's implicit cache gets a 5-minute minimum lifetime and a write fee | 2026-12-12 | 2027-01-12 |
-| The report's Claude Code setting names (`promptCacheTtl`, `idleCompaction`, `autoContinueAtUsageLimit`) and status-line cache fields are unverified here; `--fork-session`, `--no-session-persistence`, `agy acp` and `codex app-server daemon` exist in the installed versions (2.1.340, 1.5.30, 0.175.0) | 2026-12-12 | before slice d and slice f |
+| Claude Code setting names, checked by slice d against the docs and the 2.1.340 binary: `autoContinueAtUsageLimit` (waits only in the interactive app, never in `-p`), `promptCacheTtl` ("5m" or "1h", env `CLAUDE_CODE_PROMPT_CACHE_TTL`) and `idleCompaction` exist. The status line gives `rate_limits.five_hour` and `seven_day`; its cache fields are still unverified. `--fork-session`, `--no-session-persistence`, `agy acp` and `codex app-server daemon` exist in the installed versions (2.1.340, 1.5.30, 0.175.0) | 2026-12-12 | before slice f |
+| What Claude Code prints at the limit in `-p` mode ("You've hit your session limit · resets 3:45pm", then a non-zero exit, no wait). Read from the docs and the 2.1.340 binary; Luka's own logs hold no real limit failure yet, so the first real one should be compared with `HARD_LIMIT` in `usageParser.ts` | 2026-12-12 | at the first real Claude limit, or 2027-03-12 |
 | The ledger's own expiring facts (auto-continue at the limit, effort keeps the cache, headless permission mode) | 2026-12-12 | 2027-03-12 |
 
 ## Not in this plan
@@ -458,4 +469,23 @@ Rules: hints never block Send and appear only above their thresholds (100k token
 Done when: a quota wall offers Continue and Wait for reset and both work; the cold and model-change hints appear only above their thresholds.
 
 End with "Slice d is finished. Status: Finalized." and the kickoff for slice e.
+```
+
+### Slice e
+
+Written by the slice d session on 2026-12-12.
+
+```text
+Model and effort for this session: Fable 5.2, xhigh. Set both before sending this.
+
+Run slice e of docs/ideas/2026-12-12-agents-usage-auto-runs-plan.md ("Engine chain and failover").
+
+Follow "How every slice runs" in that plan from start to finish. Work on your own. Ask me only what that section says to ask, as a card with the recommended option first.
+
+Scope: section 8 (seats in one stored ordered list, dispatch to the first free seat that passes its gate, failover at a quota wall in the same worktree, restart after the earliest reset, the Codex seat behind a switch that is off) and the slice e row under "Slices b to f". Before building: read the proof, review and fencing code and list what failover may not touch, and rehearse on a scratch hub with --no-merge.
+Carried over from the last slices: Section 8 still names percentage reserves; ADR 0059 dropped them, so a seat's gate is "not used up" (section 5, as built). The seat order is SEAT_ORDER in apps/server/src/autoRun/lanes.ts, the gates are claudeRoom and quotaRoom in autoRun/quota.ts, and nextSeat in autoRun/service.ts picks the seat. The reset clock is apps/server/src/quotaClock.ts: accounts.quotaClock.schedule("restart_auto_run", { provider, account, pool, window }, payload) waits for a reported reset and runs one minute after it, or refuses with a code and a sentence. Slice d wired the first runner: runners are the third argument of accounts.startResetChecks in apps/server/src/index.ts ({ resume_request: resumeAfterReset }); add restart_auto_run beside it. A runner that throws ends the job as failed with that sentence; missed (hub or Mac off) and unknown (hub stopped mid-run) are never replayed, so the run card needs a line for each. accounts.wallRows(agent) returns the clock key and rows for the account a turn runs on; wallReading in apps/server/src/usage/quotaWall.ts picks the window that stopped a turn and says whether the reset is confirmed; quotaClock.waiting(kind) lists waiting jobs and cancel(id) drops one. Hub-started turns go through accounts.guardHubTurn(agent, kind). A limit is recognised by HARD_LIMIT in packages/core/src/adapters/usageParser.ts ("You've hit your session limit · resets 3:45pm" and the weekly and per-model variants; Claude Code in -p mode exits with an error and does not wait). Slice d found that a CLI's own error was replaced by "exited with code 1" in streamChildProcessNdjson (spawnUtils.ts) and fixed it there; check that the auto-run runner reads a limit the same way before trusting its failover trigger. interruptedWork and resumePrompt in apps/server/src/usage/quotaWall.ts list the files a stopped turn changed and the commands it ran and tell the next engine not to repeat them; the failover brief should carry the same evidence next to the run's prompt, the board, the diff summary and the last proof output. In slice d's rehearsals neither Codex nor Claude repeated a finished command with that text, but it is an instruction, not a lock. ops/qa/rehearsals/claude-wall.mjs forces a limit inside one real Claude turn (use it as CLAUDE_BIN; CLAUDE_WALL_FILE holds { after, resetInSec }) and prints a rate_limit_event so the clock gets a reported reset. A fresh scratch hub refuses Claude turns until ADR 0060's personal check is confirmed; ops/qa/rehearsals/personal-claude.mjs does that on a scratch hub only, after a code check of the account (Luka approved this on 2026-12-12; never on the live hub). ops/qa/rehearsals/auto-run-start.mjs shows how to boot a scratch hub for auto runs. The push for a reset-time send is notifyResetWait in apps/server/src/notifications.ts (event "quota"). Real runs need the real HOME, USER and LOGNAME, CLAUDE_CONFIG_DIR=~/.claude-personal and HUB_BRAIN_REFRESH=off; assert on outcomes, not on an engine's exact words, and never read a rehearsal's exit code through a pipe; run the full one once, at the end, after merging origin/main. Facts that expire: the Antigravity terms row was due 2026-12-14, the ChatGPT plan row is due 2026-12-25, and the Claude limit wording should be compared with the first real limit failure in the logs.
+Rules: the proof, the review and the fencing are not changed; ask me if failover needs any change there. At most one failover per run. Work in progress is committed on the run's branch and not pushed. The reviewer is a model that wrote none of the change; with none free the pull request waits as ready. The Codex seat exists only while its switch is on, and the switch is off by default. Codex runs only on the personal ChatGPT sign-in; never read ~/.codex/auth.json or any token. A missed or unknown restart is never replayed. A restart after a reset happens only inside the daily cap and while the kill switch is off. The kill switch stays mine: do not turn auto runs on, do not start a real batch, rehearse with --no-merge on a scratch hub. No paid API key.
+Done when: a rehearsed quota wall moves a run to the next seat in the same worktree and the gate still holds; an all-out queue restarts after the reset.
+
+End with "Slice e is finished. Status: Finalized." and the kickoff for slice f.
 ```

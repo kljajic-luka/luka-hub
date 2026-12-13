@@ -1632,6 +1632,29 @@ describe("GrokBotAdapter & GrokModelAdapter", () => {
   });
 });
 
+describe("an engine's own error and its exit code", () => {
+  const run = async (stdout: string[], exitCode: number, stderr = "") => {
+    const events: AgentEvent[] = [];
+    for await (const ev of streamChildProcessNdjson({
+      agentId: "claude", command: "claude", args: [], spawnFn: createFakeSpawn(stdout, exitCode, stderr).spawnFn,
+      parseLine: (line) => parseClaudeNdjsonLine(line, "claude")
+    })) events.push(ev);
+    return events.filter((ev) => ev.type === "error");
+  };
+
+  it("keeps the limit message when the CLI exits non-zero after it", async () => {
+    const limit = JSON.stringify({ type: "result", is_error: true, result: "You've hit your session limit · resets 3:45pm", session_id: "s1" });
+    const errors = await run([`${limit}\n`], 1);
+    expect(errors.map((ev) => ev.error)).toEqual(["You've hit your session limit · resets 3:45pm"]);
+    expect(errors[0].usage?.code).toBe("quota_exceeded");
+  });
+
+  it("still reports a bare non-zero exit", async () => {
+    expect((await run([], 1)).map((ev) => ev.error)).toEqual(["claude exited with code 1"]);
+    expect((await run([], 2, "boom")).map((ev) => ev.error)).toEqual(["boom"]);
+  });
+});
+
 describe("handoff tool evidence", () => {
   it("adds the dynamic-section flag only when the installed CLI advertises it", async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "hub-claude-help-"));

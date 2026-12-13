@@ -40,6 +40,15 @@ export function chooseHandoffSyncMode(input: {
   return { syncMode: "resume_delta", decisionReason: `${input.toAgent}_warm_delta` };
 }
 
-export function suggestHandoffIntent(turn?: { error?: unknown; cancelled?: unknown } | null): HandoffIntentMode {
+export function suggestHandoffIntent(
+  turn?: { error?: unknown; cancelled?: unknown; usage?: { code?: unknown } | null } | null
+): HandoffIntentMode {
+  // A turn that ran out of usage was not stuck: the next engine carries on, it does not debug.
+  if (isUsageLimitCode(turn?.usage?.code)) return "continue";
   return turn?.error || turn?.cancelled ? "unstick" : "continue";
+}
+
+/** The usage signal of a turn that a subscription limit stopped. */
+export function isUsageLimitCode(code: unknown): boolean {
+  return code === "quota_exceeded" || code === "rate_limited";
 }
