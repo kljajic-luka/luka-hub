@@ -1,0 +1,793 @@
+import * as Dialog from "@radix-ui/react-dialog";
+import {
+  AlertTriangle,
+  ArrowLeft,
+  ArrowRight,
+  CheckCircle2,
+  File,
+  FileArchive,
+  FileCode2,
+  FileText,
+  FolderPlus,
+  Image as ImageIcon,
+  RotateCcw,
+  ShieldAlert,
+  Undo2,
+  X
+} from "lucide-react";
+import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import {
+  formatTileBytes,
+  tileAriaLabel,
+  tilePreparationLabel,
+  tileProgressFraction,
+  tileStatusLabel,
+  type AttachmentStripState,
+  type AttachmentTileView
+} from "../../utils/attachmentTileStrip.ts";
+import { holdNativeKeyboard } from "../../utils/nativeComposer.ts";
+import { SheetGrabber } from "../SheetGrabber.tsx";
+
+export interface AttachmentTileStripProps {
+  state: AttachmentStripState;
+  placement?: "card" | "dock";
+  onRemove: (clientItemId: string) => void;
+  onUndo: () => void;
+  onDismissUndo: () => void;
+  onReorder: (fromIndex: number, toIndex: number) => void;
+  onMoveDelta: (clientItemId: string, delta: -1 | 1) => void;
+  onCancel: (clientItemId: string) => void;
+  onRetry: (clientItemId: string) => void;
+  onOpenViewer: (clientItemId: string) => void;
+  onCloseViewer: () => void;
+}
+
+const KEEPS_TYPING = { "data-keeps-typing": true } as const;
+const RING_RADIUS = 14;
+const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
+
+interface DragSession {
+  clientItemId: string;
+  fromIndex: number;
+  pointerId: number;
+  pointerType: string;
+  startX: number;
+  startY: number;
+  mode: "pending_touch" | "dragging" | "swiping" | "ignored";
+  timerId: number | null;
+}
+
+function TileKindIcon({ mimeType, filename }: { mimeType: string; filename: string }) {
+  const lowerMime = mimeType.toLowerCase();
+  const lowerName = filename.toLowerCase();
+  if (lowerMime.startsWith("image/")) {
+    return <ImageIcon aria-hidden className="h-4 w-4 text-fg-3" />;
+  }
+  if (lowerMime === "application/pdf" || lowerName.endsWith(".pdf") || lowerMime.startsWith("text/plain")) {
+    return <FileText aria-hidden className="h-4 w-4 text-fg-3" />;
+  }
+  if (
+    lowerMime.includes("zip") ||
+    lowerMime.includes("tar") ||
+    lowerMime.includes("gzip") ||
+    /\.(zip|tar|gz|tgz|7z|rar)$/i.test(lowerName)
+  ) {
+    return <FileArchive aria-hidden className="h-4 w-4 text-fg-3" />;
+  }
+  if (
+    /\.(ts|tsx|js|jsx|mjs|cjs|py|rb|go|rs|swift|java|c|cc|cpp|h|sh|json|yaml|yml|toml|md|css|html)$/i.test(
+      lowerName
+    )
+  ) {
+    return <FileCode2 aria-hidden className="h-4 w-4 text-fg-3" />;
+  }
+  return <File aria-hidden className="h-4 w-4 text-fg-3" />;
+}
+
+function TileStatusIcon({ state }: { state: AttachmentTileView["item"]["state"] }) {
+  if (state === "quarantined") {
+    return <AlertTriangle aria-hidden className="h-3 w-3 shrink-0 text-attention" />;
+  }
+  if (state === "blocked" || state === "error" || state === "needs_reselect") {
+    return <ShieldAlert aria-hidden className="h-3 w-3 shrink-0 text-danger-fg" />;
+  }
+  if (state === "redacted") {
+    return <CheckCircle2 aria-hidden className="h-3 w-3 shrink-0 text-success-fg" />;
+  }
+  return null;
+}
+
+function statusToneClass(state: AttachmentTileView["item"]["state"]): string {
+  switch (state) {
+    case "quarantined":
+      return "text-attention";
+    case "blocked":
+    case "error":
+    case "needs_reselect":
+      return "text-danger-fg";
+    case "uploading":
+      return "text-accent-fg";
+    case "redacted":
+      return "text-success-fg";
+    default:
+      return "text-fg-3";
+  }
+}
+
+export function AttachmentTileStrip({
+  state,
+  placement = "card",
+  onRemove,
+  onUndo,
+  onDismissUndo,
+  onReorder,
+  onMoveDelta,
+  onCancel,
+  onRetry,
+  onOpenViewer,
+  onCloseViewer
+}: AttachmentTileStripProps) {
+  const { tiles, undo, viewerItemId, announcement } = state;
+  const stripRef = useRef<HTMLDivElement | null>(null);
+  const triggerRefs = useRef(new Map<string, HTMLButtonElement>());
+  const dragRef = useRef<DragSession | null>(null);
+  const suppressNextClickIdRef = useRef<string | null>(null);
+  const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [dropIndex, setDropIndex] = useState<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (dragRef.current?.timerId !== null && dragRef.current?.timerId !== undefined) {
+        window.clearTimeout(dragRef.current.timerId);
+      }
+      dragRef.current = null;
+    };
+  }, []);
+
+  if (tiles.length === 0 && !undo) {
+    return null;
+  }
+
+  const viewerIndex = viewerItemId
+    ? tiles.findIndex((t) => t.item.clientItemId === viewerItemId)
+    : -1;
+  const viewerTile = viewerIndex >= 0 ? (tiles[viewerIndex] ?? null) : null;
+
+  const keepFocus = (e: { preventDefault: () => void }) => {
+    if (placement === "card") e.preventDefault();
+  };
+
+  const clearDrag = () => {
+    if (dragRef.current?.timerId !== null && dragRef.current?.timerId !== undefined) {
+      window.clearTimeout(dragRef.current.timerId);
+    }
+    dragRef.current = null;
+    setDraggingId(null);
+    setDropIndex(null);
+  };
+
+  const computeDropIndex = (clientX: number, fallback: number): number => {
+    const strip = stripRef.current;
+    if (!strip) return fallback;
+    const nodes = Array.from(strip.querySelectorAll<HTMLElement>("[data-attachment-tile]"));
+    if (nodes.length === 0) return fallback;
+    let bestIndex = fallback;
+    let bestDist = Infinity;
+    nodes.forEach((node, idx) => {
+      const rect = node.getBoundingClientRect();
+      const midX = rect.left + rect.width / 2;
+      const dist = Math.abs(clientX - midX);
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestIndex = idx;
+      }
+    });
+    return bestIndex;
+  };
+
+  const handleTilePointerDown = (
+    e: PointerEvent<HTMLDivElement>,
+    clientItemId: string,
+    index: number
+  ) => {
+    if (tiles.length <= 1 && e.pointerType !== "touch") return;
+    const target = e.target as Element | null;
+    if (target?.closest("[data-tile-control]")) return;
+    clearDrag();
+
+    if (e.pointerType === "touch") {
+      const tileEl = e.currentTarget;
+      const pointerId = e.pointerId;
+      const timerId =
+        tiles.length > 1
+          ? window.setTimeout(() => {
+              const cur = dragRef.current;
+              if (cur && cur.pointerId === pointerId && cur.mode === "pending_touch") {
+                cur.mode = "dragging";
+                setDraggingId(clientItemId);
+                setDropIndex(index);
+                try {
+                  tileEl.setPointerCapture(pointerId);
+                } catch {
+                  // Ignore pointer capture failures in synthetic environments.
+                }
+              }
+            }, 250)
+          : null;
+      dragRef.current = {
+        clientItemId,
+        fromIndex: index,
+        pointerId,
+        pointerType: e.pointerType,
+        startX: e.clientX,
+        startY: e.clientY,
+        mode: "pending_touch",
+        timerId
+      };
+      return;
+    }
+
+    if (e.button !== 0) return;
+    dragRef.current = {
+      clientItemId,
+      fromIndex: index,
+      pointerId: e.pointerId,
+      pointerType: e.pointerType,
+      startX: e.clientX,
+      startY: e.clientY,
+      mode: "pending_touch",
+      timerId: null
+    };
+  };
+
+  const handleTilePointerMove = (e: PointerEvent<HTMLDivElement>) => {
+    const cur = dragRef.current;
+    if (!cur || cur.pointerId !== e.pointerId || cur.mode === "ignored") return;
+    const dx = e.clientX - cur.startX;
+    const dy = e.clientY - cur.startY;
+
+    if (cur.mode === "pending_touch") {
+      if (cur.pointerType === "touch") {
+        // Touch upward swipe removes the tile cleanly; horizontal or downward scroll yields immediately.
+        if (dy < -12 && Math.abs(dy) > Math.abs(dx) * 1.25) {
+          if (cur.timerId !== null) window.clearTimeout(cur.timerId);
+          cur.timerId = null;
+          cur.mode = "swiping";
+          return;
+        }
+        if (Math.abs(dx) > 10 || dy > 10) {
+          if (cur.timerId !== null) window.clearTimeout(cur.timerId);
+          cur.timerId = null;
+          cur.mode = "ignored";
+        }
+        return;
+      }
+
+      if (Math.abs(dx) > 8 && Math.abs(dx) >= Math.abs(dy) && tiles.length > 1) {
+        cur.mode = "dragging";
+        setDraggingId(cur.clientItemId);
+        setDropIndex(computeDropIndex(e.clientX, cur.fromIndex));
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {
+          // Ignore pointer capture failures in synthetic environments.
+        }
+      } else if (Math.abs(dy) > 14) {
+        cur.mode = "ignored";
+      }
+      return;
+    }
+
+    if (cur.mode === "dragging") {
+      setDropIndex(computeDropIndex(e.clientX, cur.fromIndex));
+    }
+  };
+
+  const handleTilePointerUp = (e: PointerEvent<HTMLDivElement>) => {
+    const cur = dragRef.current;
+    if (!cur || cur.pointerId !== e.pointerId) return;
+    const dy = e.clientY - cur.startY;
+    const dx = e.clientX - cur.startX;
+
+    if (cur.mode === "swiping" && dy < -48 && Math.abs(dx) < 32) {
+      suppressNextClickIdRef.current = cur.clientItemId;
+      clearDrag();
+      onRemove(cur.clientItemId);
+      return;
+    }
+
+    if (cur.mode === "dragging") {
+      const targetIndex = computeDropIndex(e.clientX, cur.fromIndex);
+      suppressNextClickIdRef.current = cur.clientItemId;
+      const fromIndex = cur.fromIndex;
+      clearDrag();
+      if (targetIndex !== fromIndex) {
+        onReorder(fromIndex, targetIndex);
+      }
+      return;
+    }
+
+    clearDrag();
+  };
+
+  const handleTileKeyDown = (
+    e: KeyboardEvent<HTMLButtonElement>,
+    clientItemId: string,
+    index: number
+  ) => {
+    if ((e.altKey || e.shiftKey) && e.key === "ArrowLeft") {
+      e.preventDefault();
+      if (index > 0) onMoveDelta(clientItemId, -1);
+      return;
+    }
+    if ((e.altKey || e.shiftKey) && e.key === "ArrowRight") {
+      e.preventDefault();
+      if (index < tiles.length - 1) onMoveDelta(clientItemId, 1);
+      return;
+    }
+    if (!e.altKey && !e.shiftKey && !e.metaKey && !e.ctrlKey) {
+      if (e.key === "ArrowLeft" && index > 0) {
+        e.preventDefault();
+        const prev = tiles[index - 1];
+        if (prev) triggerRefs.current.get(prev.item.clientItemId)?.focus();
+        return;
+      }
+      if (e.key === "ArrowRight" && index < tiles.length - 1) {
+        e.preventDefault();
+        const next = tiles[index + 1];
+        if (next) triggerRefs.current.get(next.item.clientItemId)?.focus();
+        return;
+      }
+      if (e.key === "Delete" || e.key === "Backspace") {
+        e.preventDefault();
+        onRemove(clientItemId);
+      }
+    }
+  };
+
+  return (
+    <div
+      data-attachment-strip
+      data-placement={placement}
+      role="region"
+      aria-label="Attached files"
+      className="att-strip-wrap"
+      onTouchStart={
+        placement === "dock"
+          ? (e) => {
+              if ((e.target as Element | null)?.closest("[data-keeps-typing]")) {
+                holdNativeKeyboard();
+              }
+            }
+          : undefined
+      }
+    >
+      <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {announcement}
+      </span>
+
+      {tiles.length > 0 && (
+        <div ref={stripRef} className="att-strip thin-scroll" role="list">
+          {tiles.map((tile, index) => {
+            const { item } = tile;
+            const fraction = tileProgressFraction(item);
+            const showRing = item.state === "uploading" || item.state === "paused";
+            const prepLabel = tilePreparationLabel(tile);
+            const statusText = tileStatusLabel(tile);
+            const isDragging = draggingId === item.clientItemId;
+            const isDropTarget = dropIndex === index && draggingId !== null && !isDragging;
+            const showRetry =
+              item.state === "error" || item.state === "paused" || item.state === "needs_reselect";
+            const showCancel = item.state === "uploading";
+
+            return (
+              <div
+                key={item.clientItemId}
+                role="listitem"
+                data-attachment-tile={item.clientItemId}
+                data-tile-index={index}
+                data-tile-state={item.state}
+                data-tile-entered={tile.hasEntered ? "true" : "false"}
+                data-dragging={isDragging ? "true" : undefined}
+                data-drop-target={isDropTarget ? "true" : undefined}
+                className={`att-tile${tile.hasEntered ? "" : " att-tile-enter"}`}
+                onPointerDown={(e) => handleTilePointerDown(e, item.clientItemId, index)}
+                onPointerMove={handleTilePointerMove}
+                onPointerUp={handleTilePointerUp}
+                onPointerCancel={clearDrag}
+              >
+                <button
+                  ref={(node) => {
+                    if (node) triggerRefs.current.set(item.clientItemId, node);
+                    else triggerRefs.current.delete(item.clientItemId);
+                  }}
+                  type="button"
+                  data-tile-trigger
+                  {...KEEPS_TYPING}
+                  aria-label={tileAriaLabel(tile, index, tiles.length)}
+                  onMouseDown={keepFocus}
+                  onKeyDown={(e) => handleTileKeyDown(e, item.clientItemId, index)}
+                  onClick={() => {
+                    if (suppressNextClickIdRef.current === item.clientItemId) {
+                      suppressNextClickIdRef.current = null;
+                      return;
+                    }
+                    onOpenViewer(item.clientItemId);
+                  }}
+                  className="att-tile-trigger"
+                >
+                  <span className="att-thumb">
+                    {tile.previewUrl ? (
+                      <img
+                        src={tile.previewUrl}
+                        alt=""
+                        decoding="async"
+                        loading="lazy"
+                        draggable={false}
+                        className="h-full w-full rounded-md object-cover"
+                      />
+                    ) : (
+                      <TileKindIcon mimeType={item.mimeType} filename={item.filename} />
+                    )}
+                    {showRing && (
+                      <span
+                        data-progress-ring
+                        aria-hidden
+                        className="att-ring-badge"
+                      >
+                        <svg viewBox="0 0 36 36" className="h-7 w-7 -rotate-90">
+                          <circle
+                            cx="18"
+                            cy="18"
+                            r={RING_RADIUS}
+                            fill="none"
+                            strokeWidth="3"
+                            className="att-ring-track"
+                          />
+                          <circle
+                            cx="18"
+                            cy="18"
+                            r={RING_RADIUS}
+                            fill="none"
+                            strokeWidth="3"
+                            strokeLinecap="round"
+                            strokeDasharray={RING_CIRCUMFERENCE}
+                            strokeDashoffset={RING_CIRCUMFERENCE * (1 - fraction)}
+                            className="att-ring-fill"
+                          />
+                        </svg>
+                      </span>
+                    )}
+                  </span>
+
+                  <span className="min-w-0 flex-1 text-left">
+                    <span className="block truncate text-meta font-medium text-fg">
+                      {item.filename}
+                    </span>
+                    <span
+                      data-tile-status
+                      className={`mt-0.5 flex items-center gap-1 truncate text-caption ${statusToneClass(item.state)}`}
+                    >
+                      <TileStatusIcon state={item.state} />
+                      <span className="truncate">{statusText}</span>
+                    </span>
+                    {prepLabel && (
+                      <span
+                        data-tile-prep
+                        className="block truncate text-caption text-fg-2"
+                      >
+                        {prepLabel}
+                      </span>
+                    )}
+                    {item.destination === "workspace_copy" && (
+                      <span
+                        data-tile-dest
+                        className="mt-0.5 flex items-center gap-1 truncate text-caption text-accent-fg"
+                      >
+                        <FolderPlus aria-hidden className="h-3 w-3 shrink-0" />
+                        <span className="truncate">
+                          {item.workspaceRelPath ? item.workspaceRelPath : "Also add to workspace"}
+                        </span>
+                      </span>
+                    )}
+                  </span>
+                </button>
+
+                <div className="att-tile-controls" data-tile-control>
+                  {showCancel && (
+                    <button
+                      type="button"
+                      {...KEEPS_TYPING}
+                      aria-label={`Cancel upload for ${item.filename}`}
+                      title="Cancel upload"
+                      onMouseDown={keepFocus}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onCancel(item.clientItemId);
+                      }}
+                      className="btn btn-ghost btn-sm hit-44 !h-7 !px-1.5 !text-caption"
+                    >
+                      Cancel
+                    </button>
+                  )}
+                  {showRetry && (
+                    <button
+                      type="button"
+                      {...KEEPS_TYPING}
+                      aria-label={`Retry ${item.filename}`}
+                      title="Retry"
+                      onMouseDown={keepFocus}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onRetry(item.clientItemId);
+                      }}
+                      className="btn-icon btn-icon-sm hit-44 !h-7 !w-7 text-accent-fg"
+                    >
+                      <RotateCcw aria-hidden className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                  {tiles.length > 1 && (
+                    <div className="att-reorder-actions">
+                      <button
+                        type="button"
+                        {...KEEPS_TYPING}
+                        disabled={index === 0}
+                        aria-label={`Move ${item.filename} earlier`}
+                        title="Move earlier (Alt+Left)"
+                        onMouseDown={keepFocus}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onMoveDelta(item.clientItemId, -1);
+                        }}
+                        className="btn-icon btn-icon-sm hit-44 !h-6 !w-6"
+                      >
+                        <ArrowLeft aria-hidden className="h-3 w-3" />
+                      </button>
+                      <button
+                        type="button"
+                        {...KEEPS_TYPING}
+                        disabled={index === tiles.length - 1}
+                        aria-label={`Move ${item.filename} later`}
+                        title="Move later (Alt+Right)"
+                        onMouseDown={keepFocus}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onMoveDelta(item.clientItemId, 1);
+                        }}
+                        className="btn-icon btn-icon-sm hit-44 !h-6 !w-6"
+                      >
+                        <ArrowRight aria-hidden className="h-3 w-3" />
+                      </button>
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    {...KEEPS_TYPING}
+                    aria-label={`Remove ${item.filename}`}
+                    title={`Remove ${item.filename}`}
+                    onMouseDown={keepFocus}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onRemove(item.clientItemId);
+                    }}
+                    className="btn-icon btn-icon-sm hit-44 !h-7 !w-7"
+                  >
+                    <X aria-hidden className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {undo && (
+        <div
+          data-attachment-undo
+          role="status"
+          className="att-undo-bar"
+        >
+          <span className="min-w-0 flex-1 truncate text-meta text-fg-2">
+            Removed <span className="font-medium text-fg">{undo.tile.item.filename}</span>
+          </span>
+          <button
+            type="button"
+            data-attachment-undo-btn
+            {...KEEPS_TYPING}
+            onMouseDown={keepFocus}
+            onClick={onUndo}
+            className="btn btn-ghost btn-sm hit-44 !h-7 shrink-0 !px-2 text-accent-fg"
+          >
+            <Undo2 aria-hidden className="h-3.5 w-3.5" />
+            Undo
+          </button>
+          <button
+            type="button"
+            {...KEEPS_TYPING}
+            aria-label="Dismiss undo"
+            onMouseDown={keepFocus}
+            onClick={onDismissUndo}
+            className="btn-icon btn-icon-sm hit-44 !h-7 !w-7 shrink-0"
+          >
+            <X aria-hidden className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
+      <Dialog.Root
+        open={Boolean(viewerTile)}
+        onOpenChange={(open) => {
+          if (!open) onCloseViewer();
+        }}
+      >
+        <Dialog.Portal>
+          <Dialog.Overlay className="anim-overlay fixed inset-0 z-50 bg-[var(--scrim)]" />
+          <Dialog.Content
+            data-attachment-viewer
+            aria-describedby={undefined}
+            className="anim-dialog fixed inset-x-0 bottom-0 z-50 flex max-h-[88dvh] flex-col rounded-t-2xl bg-surface-overlay px-5 pb-5 pt-2 shadow-[var(--shadow-elevated)] sm:inset-x-auto sm:bottom-auto sm:left-[calc(50%-18rem)] sm:top-[9vh] sm:w-[36rem] sm:rounded-xl sm:pt-5"
+          >
+            <SheetGrabber className="sm:hidden" />
+            {viewerTile && (
+              <>
+                <div className="flex items-center justify-between gap-2 pb-2 pt-2 sm:pt-0">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <TileKindIcon
+                      mimeType={viewerTile.item.mimeType}
+                      filename={viewerTile.item.filename}
+                    />
+                    <Dialog.Title className="truncate text-title font-semibold tracking-[-0.01em] text-fg">
+                      {viewerTile.item.filename}
+                    </Dialog.Title>
+                  </div>
+                  <Dialog.Close asChild>
+                    <button
+                      type="button"
+                      aria-label="Close attachment preview"
+                      className="btn-icon btn-icon-sm hit-44"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </Dialog.Close>
+                </div>
+
+                <p className="text-meta text-fg-3">
+                  {viewerTile.item.mimeType} · {formatTileBytes(viewerTile.item.sizeBytes)} ·{" "}
+                  {tileStatusLabel(viewerTile)}
+                  {tilePreparationLabel(viewerTile) ? ` · ${tilePreparationLabel(viewerTile)}` : ""}
+                </p>
+
+                <div className="mt-3 flex max-h-[45dvh] min-h-[160px] items-center justify-center overflow-hidden rounded-xl border border-hairline bg-surface-raised p-3">
+                  {viewerTile.previewUrl ? (
+                    <img
+                      src={viewerTile.previewUrl}
+                      alt={viewerTile.item.filename}
+                      decoding="async"
+                      className="max-h-[40dvh] w-auto rounded-lg object-contain"
+                    />
+                  ) : (
+                    <div className="flex flex-col items-center gap-2 text-center text-fg-2">
+                      <TileKindIcon
+                        mimeType={viewerTile.item.mimeType}
+                        filename={viewerTile.item.filename}
+                      />
+                      <span className="text-ui font-medium text-fg">
+                        {viewerTile.item.filename}
+                      </span>
+                      <span className="text-meta text-fg-3">
+                        {viewerTile.item.statusNote ||
+                          viewerTile.errorMessage ||
+                          "Full local preview is available once prepared."}
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                <dl className="mt-3 grid grid-cols-1 gap-2 rounded-lg bg-surface-raised p-3 text-meta sm:grid-cols-2">
+                  <div>
+                    <dt className="text-caption text-fg-3">Destination</dt>
+                    <dd className="mt-0.5 text-fg">
+                      {viewerTile.item.destination === "workspace_copy"
+                        ? `Also add to workspace${
+                            viewerTile.item.workspaceRelPath
+                              ? ` (${viewerTile.item.workspaceRelPath})`
+                              : ""
+                          }`
+                        : "Agent only (private hub staging)"}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-caption text-fg-3">Acknowledged upload</dt>
+                    <dd className="mt-0.5 text-fg">
+                      {formatTileBytes(viewerTile.item.acknowledgedBytes)} of{" "}
+                      {formatTileBytes(viewerTile.item.sizeBytes)} (
+                      {Math.round(tileProgressFraction(viewerTile.item) * 100)}%)
+                    </dd>
+                  </div>
+                  {viewerTile.item.selection && (
+                    <div className="sm:col-span-2">
+                      <dt className="text-caption text-fg-3">Selection</dt>
+                      <dd className="mt-0.5 text-fg">
+                        {[
+                          viewerTile.item.selection.pageRange
+                            ? `Pages ${viewerTile.item.selection.pageRange}`
+                            : viewerTile.item.selection.pages?.length
+                              ? `Pages ${viewerTile.item.selection.pages.join(", ")}`
+                              : null,
+                          viewerTile.item.selection.resizePreset
+                            ? `Resize: ${viewerTile.item.selection.resizePreset}`
+                            : null,
+                          viewerTile.item.selection.mode
+                            ? `Mode: ${viewerTile.item.selection.mode}`
+                            : null
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </dd>
+                    </div>
+                  )}
+                </dl>
+
+                <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    {tiles.length > 1 && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={viewerIndex <= 0}
+                          onClick={() => onMoveDelta(viewerTile.item.clientItemId, -1)}
+                          className="btn btn-ghost btn-sm hit-44"
+                        >
+                          <ArrowLeft aria-hidden className="h-3.5 w-3.5" />
+                          Move earlier
+                        </button>
+                        <button
+                          type="button"
+                          disabled={viewerIndex >= tiles.length - 1}
+                          onClick={() => onMoveDelta(viewerTile.item.clientItemId, 1)}
+                          className="btn btn-ghost btn-sm hit-44"
+                        >
+                          Move later
+                          <ArrowRight aria-hidden className="h-3.5 w-3.5" />
+                        </button>
+                      </>
+                    )}
+                    {viewerTile.item.state === "uploading" && (
+                      <button
+                        type="button"
+                        onClick={() => onCancel(viewerTile.item.clientItemId)}
+                        className="btn btn-ghost btn-sm hit-44"
+                      >
+                        Cancel upload
+                      </button>
+                    )}
+                    {(viewerTile.item.state === "error" ||
+                      viewerTile.item.state === "paused" ||
+                      viewerTile.item.state === "needs_reselect") && (
+                      <button
+                        type="button"
+                        onClick={() => onRetry(viewerTile.item.clientItemId)}
+                        className="btn btn-ghost btn-sm hit-44 text-accent-fg"
+                      >
+                        <RotateCcw aria-hidden className="h-3.5 w-3.5" />
+                        Retry
+                      </button>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => onRemove(viewerTile.item.clientItemId)}
+                    className="btn btn-danger btn-sm hit-44"
+                  >
+                    Remove attachment
+                  </button>
+                </div>
+              </>
+            )}
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
+    </div>
+  );
+}
