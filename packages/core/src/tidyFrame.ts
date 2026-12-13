@@ -1,7 +1,8 @@
 /**
  * The frame of Tidy up v3 (ADR 0061 decision 1): the model only cleans Luka's words, and code
  * adds what a good prompt also carries: the stance for the kind of request, the scope for its
- * ambition, as fixed lines in his voice, and the files he pointed at. The composer shows the
+ * ambition, as fixed lines in his voice, the files he pointed at, what he decided on a
+ * question and what he left open. The composer shows the
  * exact text under "What gets sent" and the server builds the same text from the same choice
  * at send time, so a client can pick a frame but never write one. It is shaped for the agent
  * that gets it (ADR 0047 decision 3): tagged sections for Claude Code, a terser inline form
@@ -65,6 +66,19 @@ export interface TidyFrameChoice {
   ambition: TidyAmbition;
   /** Paths from the workspace's index. The server looks each one up and writes the line itself. */
   refs?: string[];
+  /** The tidy run the ids below belong to. The server reads the words from its own log of it. */
+  run?: string;
+  /** Question id to the index of the option he picked. */
+  answers?: Record<string, number>;
+  /** Ids of questions and "Which one?" he left alone: they are sent as open. */
+  open?: string[];
+}
+
+/** A question a tidy asked, as the frame writes it: an answer is an index into `options`. */
+export interface TidyFrameQuestion {
+  id: string;
+  question: string;
+  options: string[];
 }
 
 /** A file or record Tidy up can point at, as a chip and as a line of the frame. */
@@ -95,6 +109,12 @@ export interface TidyRefs {
 }
 
 export const TIDY_FRAME_REFS_MAX = 8;
+/** Three questions and two "Which one?" are the most one tidy can hold. */
+export const TIDY_FRAME_ITEMS_MAX = 5;
+const RUN_ID = /^[A-Za-z0-9-]{1,64}$/;
+const ITEM_ID = /^[qr]\d{1,2}$/;
+const QUESTION_MAX = 200;
+const OPTION_MAX = 200;
 const REF_PATH_MAX = 300;
 const REF_TITLE_MAX = 120;
 
@@ -103,6 +123,8 @@ export interface TidyFrameContext {
   agent?: string;
   /** The references as looked up: a path in the choice with no entry here is not written. */
   refs?: readonly TidyRefChip[];
+  /** The run's questions as looked up: an id in the choice with no entry here is not written. */
+  questions?: readonly TidyFrameQuestion[];
 }
 
 const MODE_LABELS: Record<TidyKind, string> = {
@@ -145,6 +167,32 @@ function chosenRefs(choice: TidyFrameChoice, refs: readonly TidyRefChip[] = []):
   return (choice.refs ?? []).flatMap((path) => refs.find((r) => r.path === path) ?? []);
 }
 
+/** "Which one?" left untapped, as an open question: what he called it and the files it could be. */
+export function tidyChoiceQuestion(choice: TidyRefChoice): TidyFrameQuestion {
+  return { id: choice.id, question: `Which one did I mean by “${choice.said}”?`, options: choice.options.map(refLine) };
+}
+
+/** A question and its options are model text: one line each, short, and nothing that reads as a tag. */
+function flat(text: string, max: number): string {
+  const line = text.replace(/[<>]/g, "").replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g, "").replace(/\s+/g, " ").trim();
+  return line.length > max ? `${line.slice(0, max - 1).trimEnd()}…` : line;
+}
+
+/** What he picked, and what he left open, in the order the questions were asked. */
+function chosenItems(choice: TidyFrameChoice, questions: readonly TidyFrameQuestion[] = []): { decided: string[]; open: string[] } {
+  const decided: string[] = [];
+  const open: string[] = [];
+  for (const q of questions) {
+    const question = flat(q.question, QUESTION_MAX);
+    const picked = choice.answers?.[q.id];
+    const answer = picked === undefined ? undefined : q.options[picked];
+    if (answer !== undefined) decided.push(`${question} ${flat(answer, OPTION_MAX)}`);
+    // Its default is never assumed: the agent gets the options and asks him.
+    else if (choice.open?.includes(q.id)) open.push(`${question} (${q.options.map((o) => flat(o, OPTION_MAX)).join(" or ")})`);
+  }
+  return { decided, open };
+}
+
 /** The exact text that follows Luka's words, or "" when there is no frame. */
 export function composeTidyFrame(choice: TidyFrameChoice, context: TidyFrameContext = {}): string {
   const lines = tidyFrameLines(choice);
@@ -153,6 +201,10 @@ export function composeTidyFrame(choice: TidyFrameChoice, context: TidyFrameCont
   const parts: string[] = [];
   if (lines.length) parts.push(tagged ? `<approach>\n${lines.join("\n")}\n</approach>` : lines.join("\n"));
   if (refs.length) parts.push(tagged ? `<references>\n${refs.map((r) => `- ${r}`).join("\n")}\n</references>` : `References: ${refs.join("; ")}`);
+  const { decided, open } = chosenItems(choice, context.questions);
+  const list = (items: string[]) => items.map((i) => `- ${i}`).join("\n");
+  if (decided.length) parts.push(tagged ? `<decided>\n${list(decided)}\n</decided>` : `Decided: ${decided.join("; ")}`);
+  if (open.length) parts.push(tagged ? `<open>\nAsk me before acting on these:\n${list(open)}\n</open>` : `Open, ask me before acting on these: ${open.join("; ")}`);
   return parts.join("\n\n");
 }
 
@@ -165,12 +217,30 @@ export function withTidyFrame(prompt: string, choice: TidyFrameChoice | null | u
 /** Reads a frame choice from untrusted JSON. Null unless both values are known ones. */
 export function coerceTidyFrameChoice(value: unknown): TidyFrameChoice | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const { kind, ambition, refs } = value as { kind?: unknown; ambition?: unknown; refs?: unknown };
+  const { kind, ambition, refs, run, answers, open } = value as Record<string, unknown>;
   if (typeof kind !== "string" || typeof ambition !== "string") return null;
   if (kind !== "unknown" && !(TIDY_MODES as readonly string[]).includes(kind)) return null;
   if (!(TIDY_AMBITIONS as readonly string[]).includes(ambition)) return null;
   const paths = Array.isArray(refs)
     ? [...new Set(refs.filter((r): r is string => typeof r === "string" && r.length > 0 && r.length <= REF_PATH_MAX && !/[\n\r]/.test(r)))].slice(0, TIDY_FRAME_REFS_MAX)
     : [];
-  return { kind: kind as TidyKind, ambition: ambition as TidyAmbition, ...(paths.length ? { refs: paths } : {}) };
+  return {
+    kind: kind as TidyKind,
+    ambition: ambition as TidyAmbition,
+    ...(paths.length ? { refs: paths } : {}),
+    ...coerceItems(run, answers, open)
+  };
+}
+
+function coerceItems(run: unknown, answers: unknown, open: unknown): Pick<TidyFrameChoice, "run" | "answers" | "open"> {
+  if (typeof run !== "string" || !RUN_ID.test(run)) return {};
+  const picked: [string, number][] =
+    answers && typeof answers === "object" && !Array.isArray(answers)
+      ? Object.entries(answers as Record<string, unknown>)
+          .filter((e): e is [string, number] => ITEM_ID.test(e[0]) && Number.isInteger(e[1]) && (e[1] as number) >= 0 && (e[1] as number) < 3)
+          .slice(0, TIDY_FRAME_ITEMS_MAX)
+      : [];
+  const ids = Array.isArray(open) ? [...new Set(open.filter((id): id is string => typeof id === "string" && ITEM_ID.test(id)))].slice(0, TIDY_FRAME_ITEMS_MAX) : [];
+  if (!picked.length && !ids.length) return {};
+  return { run, ...(picked.length ? { answers: Object.fromEntries(picked) } : {}), ...(ids.length ? { open: ids } : {}) };
 }
