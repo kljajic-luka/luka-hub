@@ -2,6 +2,7 @@
  * Changes review state (ADR 0048 D3, ADR 0058): scopes, the "Viewed" marks and the split-view rule.
  */
 import type { ChangesPublication, ComparisonView, ThreadScope } from "../types.ts";
+import { totalsLabel } from "./reviewRows.ts";
 
 export type ChangesScope = "thread" | "uncommitted" | "last" | "branch";
 
@@ -37,8 +38,8 @@ export interface ScopeSelection {
 
 const THREAD_NOTES: Partial<Record<ThreadScope["state"], string>> = {
   none: "No editing turn yet. This fills in when a turn first edits files here.",
-  moved: "Base changed. Showing the last trusted version.",
-  replaced: "Folder replaced. Showing the last trusted version."
+  moved: "Base changed.",
+  replaced: "Folder replaced."
 };
 
 export function selectScope(scope: ChangesScope, changes: ChangesPublication | null, error?: string): ScopeSelection {
@@ -59,7 +60,10 @@ export function selectScope(scope: ChangesScope, changes: ChangesPublication | n
     if (t.state === "none" || t.state === "armed") return { ...base, view: null, status: "empty", note };
     if (t.state === "stale") return { ...base, view: t.view, status: "stale", note };
     if (t.state === "moved" || t.state === "replaced") {
-      return { ...base, view: t.view, status: "held", note: `${THREAD_NOTES[t.state]} ${t.reason ?? ""}`.trim(), preview: t.preview, track: "Start fresh" };
+      const trusted = t.view?.files.length ? t.view : null;
+      const details = [THREAD_NOTES[t.state], trusted && "Showing the last trusted version.", t.reason,
+        t.preview && `Preview including incoming changes (${totalsLabel(t.preview)}).`];
+      return { ...base, view: trusted, status: "held", note: details.filter(Boolean).join(" "), preview: t.preview, track: "Start fresh" };
     }
     return { ...base, view: null, status: "unavailable", note, track: "Track from now" };
   }

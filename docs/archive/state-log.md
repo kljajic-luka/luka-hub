@@ -2,6 +2,10 @@
 
 Done entries that left the active `STATE.md`, newest first (ADR 0042 decision 7). The hub moves entries here when it writes the state; agents editing `STATE.md` by hand move the oldest Done entry here too.
 
+## 2026-12-13 (moved by the thread inspector fix)
+
+- **Git status and old diff skip protected files (2026-12-13, `fix/git-protected-contents`)** ADR 0058. Same names as `freeze.py`; unread rows say Protected, totals partial.
+
 ## 2026-12-13 (moved by the auto-run result repair)
 
 - **Changes: a blocked file marks only itself (2026-12-13, `fix/changes-blocked-file`)** ADR 0058, amended. Protected and too large files keep a labelled row, unread; totals say partial. Ledgers of four tracks match the code.

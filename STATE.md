@@ -1,11 +1,11 @@
 # State
 
-Updated: 2026-12-13T17:55:43.013Z
+Updated: 2026-12-13T18:13:24.170Z
 
 ## Done
+- **Thread inspector and live counts (2026-12-13, `fix/thread-inspector-live`)** Close from every panel. A verified initial fast-forward of main keeps local changes live (ADR 0058).
 - **Antigravity auto-run result repair (2026-12-13, `fix/antigravity-auto-runs-fix`)** Invalid JSON now gets one bounded repair in the same worktree, then the ordinary proof and checks.
 - **Handoff patch skips protected files (2026-12-13, `fix/handoff-protected-contents`)** ADR 0058. Never read for another engine; a change holding one gets no auto-run review.
-- **Git status and old diff skip protected files (2026-12-13, `fix/git-protected-contents`)** ADR 0058. Same names as `freeze.py`; unread rows say Protected, totals partial.
 
 Older entries and full text: `docs/archive/state-log.md`
 

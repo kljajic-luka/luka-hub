@@ -571,12 +571,41 @@ async function history(browser, root) {
     git("reset", "-q", "--hard", git("commit-tree", "HEAD^{tree}", "-p", base, "-m", "upstream"));
     await reload();
     await until(`${list}.dataset.state === "held" && ${list}.textContent.includes("Base changed")`);
+    assert.ok(await page.evaluate(`!document.querySelector("[data-review-badge]").innerText.includes("+0") && !${list}.innerText.includes("No changes")`));
     const press = text => page.evaluate(`[...${list}.querySelectorAll("button")].find(b => b.textContent === ${JSON.stringify(text)}).click()`);
     await press("Preview");
     await until("window.stats.previews > 0");
     await press("Back to last trusted");
     await press("Start fresh");
     await until(`${list}.dataset.state === "ready"`);
+
+    // Fast-forward before the first edit. The open review must follow saves and
+    // the commit without a reload or counting the incoming lines as ours.
+    const incoming = git("commit-tree", base + "^{tree}", "-p", "HEAD", "-m", "sync");
+    git("update-ref", "refs/remotes/origin/main", incoming);
+    git("merge", "--ff-only", "origin/main");
+    fs.writeFileSync(path.join(cwd, "local.txt"), "one\n");
+    await agrees("This thread", { files: 1, add: 1, del: 0 }, 1);
+    fs.appendFileSync(path.join(cwd, "local.txt"), "two\n");
+    await agrees("This thread", { files: 1, add: 2, del: 0 }, 1);
+    git("add", "local.txt");
+    git("commit", "-qm", "local");
+    await agrees("This thread", { files: 1, add: 2, del: 0 }, 0);
+
+    // Hit the panel's own button where the pointer actually lands. In overlay
+    // mode the toolbar toggle is entirely behind Changes.
+    for (const width of [1440, 1050]) {
+      await page.setViewport({ width, height: 900, mobile: false, scale: 1 });
+      await until(`${list}?.dataset.scope === "thread"`);
+      const [x, y] = await page.evaluate(`(() => {
+        const r = document.querySelector('[aria-label="Close inspector"]').getBoundingClientRect();
+        return [r.x + r.width / 2, r.y + r.height / 2];
+      })()`);
+      await page.mouseDown(x, y);
+      await page.mouseUp(x, y);
+      await until(`!document.querySelector('[data-craft="inspector"]') && document.querySelector('[data-review-thread]').dataset.reviewThread === "${id("A")}"`);
+      if (width === 1440) await page.click(badge);
+    }
 
     await page.sleep(120);
     const stats = await page.evaluate("window.stats");
@@ -605,5 +634,5 @@ try {
   await browser?.shutdown();
   browser?.close();
   chrome?.kill("SIGKILL");
-  fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 5 });
+  await fs.promises.rm(scratch, { recursive: true, force: true, maxRetries: 5 });
 }

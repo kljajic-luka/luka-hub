@@ -388,10 +388,10 @@ Amber (`attention`) marks a card that needs an answer, the colour Needs you uses
 - **Proof:** the craft gate's `stream-shift` check scrolls up 400 px during a fixture stream that keeps adding rows above the reader's line and fails on any move over half a pixel, including when the run is stopped. It also checks that a 1 px wheel stops following and that the pill comes within 100 ms. `thread-open` times a 500-turn thread from click to its newest turn painted (budget 500 ms).
 
 ### Inspector shell (ADR 0048 D1, report 5.4)
-- **Frame:** a right-edge panel, 340 px by default, 260–480 px with a 6 px drag handle on its leading edge (arrow keys nudge 8 px, double-click resets to 340). It pushes the thread when the window is at least 1100 px wide and overlays it (with the elevated shadow) from 1024 to 1099 px. Below 1024 px it stays a sheet (iPhone bottom sheet, iPad right sheet).
+- **Frame:** a right-edge panel, 340 px by default, 260–480 px with a 6 px drag handle on its leading edge (arrow keys nudge 8 px, double-click resets to 340). It pushes the thread when the window is at least 1100 px wide and overlays it (with the elevated shadow) from 1024 to 1099 px. Below 1024 px it stays a sheet (iPhone bottom sheet, iPad right sheet). Session and every detail view have a Close inspector button in the header that keeps the thread in place.
 - **Per project:** `{open, width, view}` is saved per project in `localStorage` under `luka_hub_inspector:<projectId>` (`utils/inspectorPrefs.ts`); the WKWebView keeps it across launches. It starts closed.
 - **Keys:** ⌥⌘I shows or hides it, instantly. ⌥⌘1–4 open Changes, Files, Context and Health. On the Mac the View menu has the same commands.
-- **Motion:** only a pointer click on the toolbar button animates the width, on the `slide` spring (0.3 s, bounce 0, `motion/useSpringSize.ts`); a second click mid-flight turns it around. Keys, drags and Reduce Motion are instant.
+- **Motion:** only a pointer click on the toolbar toggle or the inspector’s close button animates the width, on the `slide` spring (0.3 s, bounce 0, `motion/useSpringSize.ts`); a second click mid-flight turns it around. Keys, drags and Reduce Motion are instant.
 - **Proof:** the craft gate's `inspector` check (enforced): ⌥⌘I opens at 340 px with no running animation, the handle's arrow keys widen it, a reload keeps open and width for the project, ⌥⌘I closes with no animation, and a toolbar click runs the spring.
 
 ### Session overview (ADR 0048 D2, report 5.4)
