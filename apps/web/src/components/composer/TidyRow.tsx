@@ -418,13 +418,14 @@ function QuestionOptions({
   onDrop
 }: {
   question: TidyQuestion;
+  /** Zero under "+N", which offers "Use defaults" once for all of them. */
   openQuestions: number;
   onAnswer: (answer: number | null) => void;
   onDefaults: () => void;
   onDrop: () => void;
 }) {
   return (
-    <div role="group" aria-label={question.question}>
+    <div role="group" aria-label={question.question} data-tidy-options={question.id}>
       <p className="menu-label !whitespace-normal">{question.question}</p>
       {question.options.map((option, i) => (
         <button key={option} type="button" {...KEEPS_TYPING} data-tidy-answer={i} aria-pressed={question.answer === i} className="menu-item !min-h-11" onClick={() => onAnswer(i)}>
@@ -434,11 +435,7 @@ function QuestionOptions({
         </button>
       ))}
       <div className="menu-sep" />
-      {openQuestions > 1 && (
-        <button type="button" {...KEEPS_TYPING} data-tidy-defaults className="menu-item !min-h-11" onClick={onDefaults}>
-          <span className="min-w-0 flex-1 text-ui text-fg">Use defaults for all {openQuestions}</span>
-        </button>
-      )}
+      {openQuestions > 1 && <UseDefaults count={openQuestions} onDefaults={onDefaults} />}
       {question.answer !== null && (
         <button type="button" {...KEEPS_TYPING} data-tidy-reopen className="menu-item !min-h-11" onClick={() => onAnswer(null)}>
           <span className="min-w-0 flex-1 text-ui text-fg">Leave it for the agent to ask</span>
@@ -448,6 +445,14 @@ function QuestionOptions({
         <span className="min-w-0 flex-1 text-ui text-fg">Don't send this question</span>
       </button>
     </div>
+  );
+}
+
+function UseDefaults({ count, onDefaults }: { count: number; onDefaults: () => void }) {
+  return (
+    <button type="button" {...KEEPS_TYPING} data-tidy-defaults className="menu-item !min-h-11" onClick={onDefaults}>
+      <span className="min-w-0 flex-1 text-ui text-fg">Use defaults for all {count}</span>
+    </button>
   );
 }
 
@@ -478,9 +483,10 @@ function QuestionChip({ question, index, shrinks, openQuestions, onAnswer, onDef
           aria-label={answered ? `${question.question} Your answer: ${option}` : `${question.question} Not answered. Assumed: ${option}`}
         >
           {answered ? <Check aria-hidden className="h-3.5 w-3.5 shrink-0" /> : <CircleHelp aria-hidden className="h-3.5 w-3.5 shrink-0" />}
+          {/* The question gives way first: the answer it assumes stays readable. */}
           <span className={`min-w-0 truncate ${answered ? "text-fg-3" : ""}`}>{question.question}</span>
-          <span className={`min-w-[3rem] max-w-[9rem] truncate ${answered ? "font-semibold text-fg" : "text-fg-3"}`}>{option}</span>
-          <ChevronDown aria-hidden className="h-3 w-3 shrink-0 opacity-60" />
+          <span className={`max-w-[45%] shrink-0 truncate ${answered ? "font-semibold text-fg" : "text-fg-3"}`}>{option}</span>
+          <ChevronDown aria-hidden className="hidden h-3 w-3 shrink-0 opacity-60 sm:block" />
         </button>
       </Popover.Trigger>
       <Popover.Portal>
@@ -724,7 +730,7 @@ function FoldedChips({ chips, index, ...actions }: { chips: TidyRowChip[]; index
                 <QuestionOptions
                   key={entry.id}
                   question={entry.question}
-                  openQuestions={actions.openQuestions}
+                  openQuestions={0}
                   onAnswer={(answer) => actions.onAnswer(entry.question.id, answer)}
                   onDefaults={actions.onDefaults}
                   onDrop={() => actions.onDropQuestion(entry.question.id)}
@@ -784,6 +790,15 @@ function FoldedChips({ chips, index, ...actions }: { chips: TidyRowChip[]; index
               </button>
             );
           })}
+          {actions.openQuestions > 1 && chips.some((c) => c.type === "question") && (
+            <UseDefaults
+              count={actions.openQuestions}
+              onDefaults={() => {
+                setOpen(false);
+                actions.onDefaults();
+              }}
+            />
+          )}
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>
