@@ -3,11 +3,21 @@ import {
   ATTACHMENT_INLINE_TOTAL_MAX_BYTES,
   ATTACHMENT_MAX_FILES_PER_MESSAGE,
   ATTACHMENT_MAX_MESSAGE_BYTES,
+  buildUserPromptWithAttachments,
+  estimateAttachmentTokens,
+  evaluateHeavySend,
+  formatPreparedAttachmentAppendix,
+  formatPreparedAttachmentBlock,
   isValidAttachmentId,
   isVideoMimeOrFilename,
+  metadataOnlyReasonForBlock,
+  normalizeAttachmentSelection,
   type AttachmentBlobSummary,
   type AttachmentFileKind,
+  type AttachmentHeavySendCheck,
+  type AttachmentPreviewBlock,
   type AttachmentSendItemInput,
+  type AttachmentSendPreview,
   type MessageAttachmentReceipt,
   type PreparedAttachmentBlock,
   type PreparedAttachmentEnvelope
@@ -57,7 +67,19 @@ export function validateAttachmentSendInputs(raw: unknown): AttachmentSendItemIn
     ) {
       throw badInput("invalid_client_item_id", "Invalid clientItemId");
     }
-    return { attachmentId, ...(typeof clientItemId === "string" ? { clientItemId } : {}) };
+    let selection: AttachmentSendItemInput["selection"] = undefined;
+    if (item.selection !== undefined && item.selection !== null) {
+      try {
+        selection = normalizeAttachmentSelection(item.selection, true);
+      } catch (err) {
+        throw badInput("invalid_selection", err instanceof Error ? err.message : "Invalid selection");
+      }
+    }
+    return {
+      attachmentId,
+      ...(typeof clientItemId === "string" ? { clientItemId } : {}),
+      ...(selection ? { selection } : {})
+    };
   });
 }
 
@@ -101,7 +123,7 @@ export async function prepareSentAttachments(opts: {
   storage: AttachmentStorage;
   items: readonly AttachmentSendItemInput[];
   workspaceId: string;
-  threadId: string;
+  threadId: string | null;
   /** True when a message in another thread already carries the file. */
   sentInOtherThread: (attachmentId: string, threadId: string) => boolean;
   maxMessageBytes?: number;
@@ -114,10 +136,10 @@ export async function prepareSentAttachments(opts: {
   const blobs = items.map((item) => {
     const blob = storage.getDeliverableBlob(item.attachmentId, scope);
     if (blob.threadId !== threadId) {
-      if (blob.threadId !== null || opts.sentInOtherThread(blob.id, threadId)) {
+      if (blob.threadId !== null || opts.sentInOtherThread(blob.id, threadId ?? "")) {
         throw new AttachmentStorageError(403, "forbidden_thread", "Attachment belongs to another thread");
       }
-      unassignedBlobIds.push(blob.id);
+      if (threadId !== null) unassignedBlobIds.push(blob.id);
     }
     return blob;
   });
@@ -184,4 +206,148 @@ export async function prepareSentAttachments(opts: {
     ...(block.truncated ? { truncated: true } : {})
   }));
   return { receipts, envelope: { blocks, totalBytes, inlineBytes }, unassignedBlobIds };
+}
+
+export const GROK_FILES_UNSUPPORTED_REASON =
+  "Grok cannot receive files. Pick Claude, Codex or Antigravity, or remove the files.";
+
+/**
+ * Builds the read-only "What the agent sees" preview from the exact same preparation
+ * and prompt-building functions used during Send.
+ */
+export async function buildAttachmentSendPreview(opts: {
+  storage: AttachmentStorage;
+  items: readonly AttachmentSendItemInput[];
+  workspaceId: string;
+  threadId: string | null;
+  sentInOtherThread: (attachmentId: string, threadId: string) => boolean;
+  engine: string;
+  supported: boolean;
+  userText?: string;
+}): Promise<AttachmentSendPreview> {
+  const { items, engine, supported, userText = "" } = opts;
+  if (items.length === 0) {
+    const emptyEnvelope: PreparedAttachmentEnvelope = { blocks: [], totalBytes: 0, inlineBytes: 0 };
+    return {
+      engine,
+      supported,
+      ...(supported ? {} : { unsupportedReason: GROK_FILES_UNSUPPORTED_REASON }),
+      blocks: [],
+      appendix: "",
+      prompt: userText,
+      totalBytes: 0,
+      inlineBytes: 0,
+      inlineLimitBytes: ATTACHMENT_INLINE_TOTAL_MAX_BYTES,
+      perFileInlineLimitBytes: ATTACHMENT_INLINE_TEXT_MAX_BYTES,
+      estimatedAddedTokens: 0,
+      estimateUncertain: false,
+      imageCount: 0,
+      heavy: evaluateHeavySend({ engine, items, envelope: emptyEnvelope, supported })
+    };
+  }
+
+  const prepared = await prepareSentAttachments({
+    storage: opts.storage,
+    items,
+    workspaceId: opts.workspaceId,
+    threadId: opts.threadId,
+    sentInOtherThread: opts.sentInOtherThread
+  });
+  const { envelope } = prepared;
+  const heavy = evaluateHeavySend({ engine, items, envelope, supported });
+
+  if (!supported) {
+    const blocks: AttachmentPreviewBlock[] = envelope.blocks.map((block, index) => ({
+      ...block,
+      deliveryMode: "metadata_only",
+      text: undefined,
+      truncated: undefined,
+      includedBytes: undefined,
+      formattedBlock: "",
+      estimatedTokens: 0,
+      metadataOnlyReason: GROK_FILES_UNSUPPORTED_REASON,
+      selection: items[index]?.selection ?? null
+    }));
+    return {
+      engine,
+      supported: false,
+      unsupportedReason: GROK_FILES_UNSUPPORTED_REASON,
+      blocks,
+      appendix: "",
+      prompt: userText,
+      totalBytes: envelope.totalBytes,
+      inlineBytes: 0,
+      inlineLimitBytes: ATTACHMENT_INLINE_TOTAL_MAX_BYTES,
+      perFileInlineLimitBytes: ATTACHMENT_INLINE_TEXT_MAX_BYTES,
+      estimatedAddedTokens: 0,
+      estimateUncertain: false,
+      imageCount: heavy.imageCount,
+      heavy
+    };
+  }
+
+  const appendix = formatPreparedAttachmentAppendix(envelope);
+  const prompt = buildUserPromptWithAttachments(userText, envelope);
+  const blocks: AttachmentPreviewBlock[] = envelope.blocks.map((block, index) => {
+    const formattedBlock = formatPreparedAttachmentBlock(block);
+    const reason = metadataOnlyReasonForBlock(block);
+    return {
+      ...block,
+      formattedBlock,
+      estimatedTokens: estimateAttachmentTokens(formattedBlock),
+      ...(reason ? { metadataOnlyReason: reason } : {}),
+      selection: items[index]?.selection ?? null
+    };
+  });
+
+  return {
+    engine,
+    supported: true,
+    blocks,
+    appendix,
+    prompt,
+    totalBytes: envelope.totalBytes,
+    inlineBytes: envelope.inlineBytes,
+    inlineLimitBytes: ATTACHMENT_INLINE_TOTAL_MAX_BYTES,
+    perFileInlineLimitBytes: ATTACHMENT_INLINE_TEXT_MAX_BYTES,
+    estimatedAddedTokens: heavy.estimatedAddedTokens,
+    estimateUncertain: true,
+    imageCount: heavy.imageCount,
+    heavy
+  };
+}
+
+/**
+ * Server-side enforcement for heavy sends (>10k added tokens or >10 images).
+ * Throws 409 `heavy_send_confirmation_required` unless the request carries the exact
+ * approval key for this engine, ordered files, and selections.
+ */
+export function assertHeavySendApproved(opts: {
+  engine: string;
+  items: readonly AttachmentSendItemInput[];
+  envelope: PreparedAttachmentEnvelope;
+  approvalKey?: string | null;
+}): AttachmentHeavySendCheck {
+  const heavy = evaluateHeavySend({
+    engine: opts.engine,
+    items: opts.items,
+    envelope: opts.envelope,
+    supported: true
+  });
+  if (heavy.required && opts.approvalKey !== heavy.approvalKey) {
+    const parts: string[] = [];
+    if (heavy.reasons.includes("tokens")) {
+      parts.push(`about ${heavy.estimatedAddedTokens.toLocaleString("en-US")} added tokens (est.)`);
+    }
+    if (heavy.reasons.includes("images")) {
+      parts.push(`${heavy.imageCount} images`);
+    }
+    throw new AttachmentStorageError(
+      409,
+      "heavy_send_confirmation_required",
+      `This send adds ${parts.join(" and ")}. Confirm before sending.`,
+      { heavy, engine: opts.engine }
+    );
+  }
+  return heavy;
 }

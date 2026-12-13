@@ -5,6 +5,8 @@ import {
   ATTACHMENT_QUEUE_MAX_ITEMS,
   type AttachmentDraftItem,
   type AttachmentDraftRecord,
+  type AttachmentDraftSelection,
+  type AttachmentSendItemInput,
   type MessageAttachmentReceipt,
   type QueuedFollowUp,
   type QueuedFollowUpOptions
@@ -59,6 +61,8 @@ export interface QueueAddInput {
   deviceId: string | null;
   /** The draft it came from: queueing takes that revision, exactly like sending does. */
   draft: { target: AttachmentDraftTargetInput; revision: number } | null;
+  /** Optional per-file selections when queued without an active draft revision. */
+  selections?: readonly (AttachmentDraftSelection | null | undefined)[];
 }
 
 function mapRow(row: QueueRow): QueuedFollowUp {
@@ -105,6 +109,19 @@ export class AttachmentQueueStore {
     return row ? mapRow(row) : null;
   }
 
+  getWithSelections(id: string, threadId: string): { item: QueuedFollowUp; sendItems: AttachmentSendItemInput[] } | null {
+    const row = this.row(id, threadId);
+    if (!row) return null;
+    const item = mapRow(row);
+    const kept = JSON.parse(row.items_json) as KeptItem[];
+    const sendItems = item.files.map((file, index): AttachmentSendItemInput => ({
+      attachmentId: file.attachmentId,
+      ...(file.clientItemId ? { clientItemId: file.clientItemId } : {}),
+      ...(kept[index]?.selection ? { selection: kept[index]!.selection } : {})
+    }));
+    return { item, sendItems };
+  }
+
   /** Stores the frozen follow-up. The same id again (a lost answer) returns the first one. */
   add(input: QueueAddInput): QueuedFollowUp {
     const { id, threadId, workspaceId } = input;
@@ -120,14 +137,14 @@ export class AttachmentQueueStore {
       const now = new Date(this.now()).toISOString();
       const attachmentIds = input.files.map((file) => file.attachmentId);
       bindFilesToThread(this.db, { workspaceId, threadId, attachmentIds, unassignedBlobIds: input.unassignedBlobIds, now });
-      const items = input.files.map((file): KeptItem => {
+      const items = input.files.map((file, index): KeptItem => {
         const kept = drafted.find((item) => item.attachmentId === file.attachmentId);
         return {
           clientItemId: file.clientItemId || kept?.clientItemId || `itm_${file.attachmentId}`,
           attachmentId: file.attachmentId,
           destination: kept?.destination ?? "agent_only",
           workspaceRelPath: kept?.workspaceRelPath ?? null,
-          selection: kept?.selection ?? null
+          selection: kept?.selection ?? input.selections?.[index] ?? null
         };
       });
       this.db
