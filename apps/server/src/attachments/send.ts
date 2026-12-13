@@ -139,7 +139,10 @@ export function layOutDocument(doc: DocumentText, picked: readonly number[] | nu
   const chosen = wanted ?? (pageCount === null ? [1] : Array.from({ length: pageCount }, (_, i) => i + 1));
   if (!chosen.some((page) => read.get(page))) {
     const which = wanted && wanted.length < pageCount! ? `Page${wanted.length === 1 ? "" : "s"} ${formatPageRange(wanted)} ${wanted.length === 1 ? "has" : "have"}` : "It has";
-    return nameOnly(`${which} no readable text: probably a scan or pictures only.`);
+    return {
+      ...nameOnly(`${which} no readable text: probably a scan or pictures only.`),
+      ...(pageCount !== null ? { document: { pageCount, emptyPages: formatPageRange(chosen.filter((page) => read.has(page))) } } : {})
+    };
   }
   if (room <= 0) return nameOnly(LIMIT_USED_NOTE);
 
