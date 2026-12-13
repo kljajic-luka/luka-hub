@@ -2,6 +2,10 @@
 
 Done entries that left the active `STATE.md`, newest first (ADR 0042 decision 7). The hub moves entries here when it writes the state; agents editing `STATE.md` by hand move the oldest Done entry here too.
 
+## 2026-12-13 (moved by calm 01)
+
+- **Quota recovery (2026-12-13, `fix/claude-window-recovery`)** ADR 0063. Claude retries failed usage reads and can confirm from the turn. Usage keeps a short local check history.
+
 ## 2026-12-13 (moved by calm and fun)
 
 - **Thread inspector and live counts (2026-12-13, `fix/thread-inspector-live`)** Close from every panel. A verified initial fast-forward of main keeps local changes live (ADR 0058).

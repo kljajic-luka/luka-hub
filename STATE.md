@@ -1,11 +1,11 @@
 # State
 
-Updated: 2026-12-13T21:33:03.749Z
+Updated: 2026-12-13T22:15:17.741Z
 
 ## Done
+- **Calm 01 (2026-12-13, `feat/calm-measurement`)** Off by default. ⌘K keeps selected text. Craft measures three fixtures and tests rollback.
 - **Calm and fun (2026-12-13)** ADR 0066. Two mock boards, 18 choices and 21 build kickoffs. No app code.
 - **Answers record (2026-12-13, `feat/answers-record`)** An answered card becomes question-over-answer pairs; the answer turn draws no bubble.
-- **Quota recovery (2026-12-13, `fix/claude-window-recovery`)** ADR 0063. Claude retries failed usage reads and can confirm from the turn. Usage keeps a short local check history.
 
 Older entries and full text: `docs/archive/state-log.md`
 
@@ -13,7 +13,7 @@ Older entries and full text: `docs/archive/state-log.md`
 - None
 
 ## Next
-- Calm and fun, Opus 5.5 high. Run slice 01 of `docs/ideas/2026-12-13-calm-and-fun-execution-plan.md`.
+- Calm and fun, Opus 5.5 high. Run slice 02 of `docs/ideas/2026-12-13-calm-and-fun-execution-plan.md`. Check Calm UI with VoiceOver on a real iPhone.
 - Auto-runs rebuild (ADR 0065), Opus 5.5 high: kickoff at the end of `docs/ideas/2026-12-13-auto-runs-glance-plan.md`.
 - Luka, iPhone over Tailscale: Changes after 10 s, 60 s, 10 min in the background; VoiceOver; touch.
 - Luka: on the next genuine Claude sign-in, approve in Anthropic and confirm the personal account. Check phone return. Never force a logout.

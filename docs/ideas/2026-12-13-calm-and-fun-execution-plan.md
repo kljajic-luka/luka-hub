@@ -1,6 +1,6 @@
 # Calm and fun execution plan
 
-Codex with Luka, 2026-12-13. Design accepted in [ADR 0066](../adr/0066-calm-and-fun.md). No build slice has shipped. Start at 01.
+Codex with Luka, 2026-12-13. Design accepted in [ADR 0066](../adr/0066-calm-and-fun.md). Slice 01 implemented. Next is 02.
 
 ## References
 
@@ -33,6 +33,21 @@ Calibrate the fixed, idle and active samples separately. Active adds a dirty dif
 ## Copy one kickoff per session
 
 ### 01. Measurement and rollback
+
+Implemented 2026-12-13. Calm UI starts off. Toggle it from Inspector → Health → Preferences, ⌘K → Toggle Calm UI, Mac View or iPhone Settings. No layout switch yet. Luka approved restoring selected reply text on that command after the first run exposed selection loss on palette focus. The rollback check covers both directions, the draft and its selected text, queue, advancing reply, selected transcript text and persistence.
+
+Run `npm run craft -- --only calm-rollback,calm-audit --calm-out <dir>` for screenshots, recordings and per-control JSON. The QA kit uses its own Chrome DevTools client and local axe-core. Budget enforcement waits for 20. The historical element-only opacity check reproduces 47/40/24/17. Mac Thread included Copy and Edit in a transparent sent-message toolbar. Ancestor opacity gives 45/40/24/17. Pinning the sample's read timestamps prevents a millisecond race adding Review update on Home.
+
+| Web surface | Fixed | Idle | Active | Exposed AX idle / active, dark |
+|---|---:|---:|---:|---:|
+| Mac Thread | 31 | 39 | 53 | 188 / 312 |
+| Mac Home | 20 | 34 | 37 | 211 / 257 |
+| Phone Thread | 21 | 21 | 29 | 75 / 162 |
+| Phone Home | 11 | 17 | 18 | 109 / 124 |
+
+Fixed excludes controls repeated per repo and thread, retaining Global Brain and Scratch. Idle opens both repos and shows one read reply. Active adds a waiting decision, 95% five-hour usage and a real one-file thread diff. Never use historical counts as the idle denominator.
+
+`node ops/qa/calm-mac.mjs` combines both WebKit views with the two hit-tested AppKit buttons. Counts matched the desktop table. Run `node ops/qa/iphone-sim.mjs --calm idle --appearance dark --device <QA-simulator>` for each of legacy, idle and active. At 390×844 the native thread totals were 21, 18 and 26 including four SwiftUI controls. Home was 17, 17 and 15. The shorter viewport between safe areas puts the last three Home actions below the fold when the question appears. Simulator evidence leaves real iPhone VoiceOver unverified.
 
 ```text
 Run slice 01 of docs/ideas/2026-12-13-calm-and-fun-execution-plan.md only. Opus 5.5, high effort.
