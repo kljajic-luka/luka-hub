@@ -6202,7 +6202,7 @@ export function App() {
     return titles;
   }, [messages]);
 
-  const renderInspector = (onClose?: () => void) => (
+  const renderInspector = (onClose: (pointer: boolean) => void) => (
     <Suspense fallback={null}>
       <InspectorPanel
         view={inspector.view}
@@ -6215,7 +6215,7 @@ export function App() {
           const draft = (draftsByThreadRef.current[activeThreadIdRef.current ?? "__hub__"] ?? "").trimEnd();
           const text = feedbackPrompt(out);
           handleEditResend(draft ? `${draft}\n\n${text}` : text);
-          if (inspectorLayoutMode === "sheet") onClose?.();
+          if (inspectorLayoutMode === "sheet") closeMobileInspector();
         }}
         onStopRun={(runId) => void cancelRun(runId).catch(() => showToast("Could not stop the run"))}
         contextData={contextData}
@@ -7235,7 +7235,7 @@ export function App() {
           onResize={inspector.resize}
           onResizeEnd={inspector.resizeEnd}
         >
-          {renderInspector()}
+          {renderInspector(pointer => inspector.setOpen(false, pointer ? "pointer" : "keyboard"))}
         </InspectorShell>
       )}
 
@@ -7273,7 +7273,7 @@ export function App() {
           >
             {!inspectorSheetRoot && <SheetGrabber className="shrink-0 md:hidden" />}
             <Dialog.Title className="sr-only">Inspector</Dialog.Title>
-            <div className="min-h-0 flex-1">{renderInspector(() => setMobileInspectorOpen(false))}</div>
+            <div className="min-h-0 flex-1">{renderInspector(closeMobileInspector)}</div>
           </Dialog.Content>
         </Dialog.Portal>
       </Dialog.Root>
