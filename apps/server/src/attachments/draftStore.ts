@@ -332,6 +332,16 @@ function normalizeSelection(raw: unknown, strict: boolean): AttachmentDraftSelec
   return Object.keys(out).length > 0 ? out : null;
 }
 
+/** What he can change about a file. Names, sizes and states follow from the stored file. */
+function sameItems(a: readonly AttachmentDraftItem[], b: readonly AttachmentDraftItem[]): boolean {
+  const key = (item: AttachmentDraftItem) =>
+    JSON.stringify([
+      item.clientItemId, item.attachmentId, item.uploadId, item.state, item.acknowledgedBytes, item.filename,
+      item.destination, item.workspaceRelPath, item.selection, item.statusNote ?? null
+    ]);
+  return a.length === b.length && a.every((item, index) => key(item) === key(b[index]!));
+}
+
 function toStorageScope(target: AttachmentDraftTarget): AttachmentScope {
   return target.threadId
     ? { workspaceId: target.workspaceId, threadId: target.threadId }
@@ -1344,6 +1354,18 @@ export class AttachmentDraftStore {
 
       const validatedItems = this.validateIncomingItems(input.items, target);
 
+      // The same words and files again (a lost answer, or another device that shows this draft)
+      // is neither a new revision nor a conflict.
+      if (currentRow && currentRow.text === text && sameItems(this.hydrateDraftRow(currentRow, target).items, validatedItems)) {
+        return {
+          ok: true,
+          value: {
+            draft: this.hydrateDraftRow(currentRow, target),
+            conflicts: this.listOpenConflictsForDraft(currentRow.id, target)
+          }
+        };
+      }
+
       if (input.baseRevision !== currentRevision) {
         if (currentRow) {
           const currentDraft = this.hydrateDraftRow(currentRow, target);
@@ -2172,6 +2194,39 @@ export class AttachmentDraftStore {
       );
     }
     return txOutcome.value;
+  }
+
+  /** True when this revision already became a message or a queued follow-up. */
+  isRevisionTaken(targetInput: AttachmentDraftTargetInput, revision: number): boolean {
+    const row = this.getDraftRow(this.normalizeTarget(targetInput));
+    return Boolean(row) && row!.cleared_at_revision !== null && revision < Number(row!.cleared_at_revision);
+  }
+
+  /**
+   * Takes one revision of a draft for one message or one queued follow-up. It runs inside the
+   * transaction that stores that message, so two devices with the same revision cannot both
+   * get it. The draft is emptied, unless it was edited since: then the newer edit stays and
+   * only the old revision is spent. Returns the draft's files.
+   */
+  claimDraftRevision(targetInput: AttachmentDraftTargetInput, revision: number): AttachmentDraftItem[] {
+    const target = this.normalizeTarget(targetInput);
+    return this.withWriteTx(() => {
+      if (this.isRevisionTaken(target, revision)) {
+        throw new AttachmentStorageError(409, "draft_already_sent", "This draft was already sent from another device");
+      }
+      const row = this.getDraftRow(target);
+      const items = row ? this.parseRawStoredItems(row.items_json) : [];
+      const current = row ? Number(row.revision) : 0;
+      if (revision > current) {
+        throw new AttachmentStorageError(409, "draft_changed", "This draft changed on another device. Check it, then send again");
+      }
+      if (revision === current) {
+        this.clearDraft({ target, reason: "sent", expectedRevision: revision });
+      } else {
+        this.db.prepare(`UPDATE attachment_drafts SET cleared_at_revision = ? WHERE id = ?`).run(revision + 1, row!.id);
+      }
+      return items;
+    });
   }
 
   markDraftSent(

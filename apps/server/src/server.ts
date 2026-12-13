@@ -81,6 +81,7 @@ import {
   type AttachmentDraftConflictResolutionAction,
   type AttachmentEngineId,
   type AttachmentSendItemInput,
+  type QueuedFollowUp,
   type MessageAttachmentReceipt,
   type TidyFrameChoice,
   type TidyFrameContext,
@@ -151,6 +152,7 @@ import { listNeedsYou, menuAnswerTurn } from "./needsYou.js";
 import {
   HubDatabase,
   QuestionConflict,
+  isClientSendId,
   isProjectColor,
   MAX_BOT_TURNS_PER_USER_MESSAGE,
   PROJECT_COLORS,
@@ -252,9 +254,9 @@ import type { HandoffSeamPayload } from "./handoff/types.js";
 import { isUsageLimitCode, warmWindowSec } from "./handoff/router.js";
 import { classifyCacheBreak, threadCacheState } from "./usage/cacheBreak.js";
 import {
-  engineName, interruptedWork, readInterruptedWork, readResumePayload, resetWaitView, resumePrompt, resumeRefusal, wallReading
+  engineName, FILES_ONLY_REQUEST, interruptedWork, readInterruptedWork, readResumePayload, resetWaitView, resumePrompt, resumeRefusal, wallReading
 } from "./usage/quotaWall.js";
-import type { QuotaJob } from "./quotaClock.js";
+import type { QuotaClock, QuotaJob } from "./quotaClock.js";
 import { startOfLocalDay } from "./usage/kinds.js";
 import { RunManager, upsertRunActivity, type RunSnapshot } from "./runs.js";
 import {
@@ -888,6 +890,7 @@ export function createAppServer(deps: AppServerDeps) {
     ? setInterval(() => {
         void (async () => {
           await attachmentsReady?.catch(() => undefined);
+          db.releaseSettledResetFiles();
           await attachments.cleanupExpired();
         })().catch(() => undefined);
       }, deps.attachmentsStorage?.cleanupIntervalMs ?? 60 * 60_000)
@@ -900,7 +903,11 @@ export function createAppServer(deps: AppServerDeps) {
       })
     : undefined;
   db.markOrphanedRunsInterrupted();
-  if (attachments) db.releaseAllActiveTurnAttachmentRefs();
+  const followUps = attachmentDrafts ? db.openAttachmentQueue(attachmentDrafts, { now: deps.attachmentsStorage?.now }) : undefined;
+  if (attachments) {
+    db.releaseAllActiveTurnAttachmentRefs();
+    db.releaseSettledResetFiles(true);
+  }
   db.walkCaptures.failStaleRuns();
   // Thread and turn history (ADR 0058, slice 3). Private captures live next to the database; a
   // hub without one (tests, a one-off) keeps them in the temp folder for this process only.
@@ -2430,45 +2437,85 @@ export function createAppServer(deps: AppServerDeps) {
     if (files) db.releaseActiveTurnAttachmentRefs(runId);
   }
 
+  /** What a turn came from: the composer's draft, or a follow-up that waited in the queue. */
+  interface TurnOrigin {
+    draftRevision?: unknown;
+    preThreadKey?: unknown;
+    queueItemId?: string;
+  }
+
   /** Saves Luka's turn: with files or a send id in one transaction, otherwise exactly as before. */
   function saveUserTurn(opts: {
     message: Parameters<HubDatabase["addChatMessage"]>[0];
     workspaceId: string;
     runId: string;
     files: PreparedSentAttachments | undefined;
-    turn: { clientSendId?: string; observedQuestionId?: string | null; draftRevision?: unknown; preThreadKey?: unknown };
+    turn: { clientSendId?: string; observedQuestionId?: string | null } & TurnOrigin;
   }): { message: MessageRecord; duplicate: ChatSendRecord | null } {
     const { files, turn } = opts;
     if (!deps.attachmentsEnabled || (!files && !turn.clientSendId)) {
       return { message: db.addChatMessage(opts.message, turn.observedQuestionId, turn.clientSendId), duplicate: null };
     }
-    const saved = db.commitUserTurnWithAttachments({
+    const { threadId } = opts.message;
+    const draft = files && !turn.queueItemId ? readDraftClaim(opts.workspaceId, threadId, turn) : null;
+    return db.commitUserTurnWithAttachments({
       message: opts.message,
       workspaceId: opts.workspaceId,
       runId: opts.runId,
       clientSendId: turn.clientSendId,
       observedQuestionId: turn.observedQuestionId,
       receipts: files?.receipts ?? [],
-      unassignedBlobIds: files?.unassignedBlobIds ?? []
+      unassignedBlobIds: files?.unassignedBlobIds ?? [],
+      claim: () => {
+        if (turn.queueItemId && !followUps?.consume(turn.queueItemId, threadId)) throw followUpGone();
+        if (draft) attachmentDrafts?.claimDraftRevision(draft.target, draft.revision);
+      }
     });
-    if (files && !saved.duplicate) clearSentDraft(opts.workspaceId, opts.message.threadId, turn);
-    return saved;
   }
 
-  /** Clears the draft that was sent. A newer edit has another revision and stays. */
-  function clearSentDraft(workspaceId: string, threadId: string, turn: { draftRevision?: unknown; preThreadKey?: unknown }) {
-    const { draftRevision, preThreadKey } = turn;
-    if (!attachmentDrafts || typeof draftRevision !== "number" || !Number.isSafeInteger(draftRevision) || draftRevision < 0) return;
-    const target = isValidPreThreadKey(preThreadKey)
-      ? { workspaceId, threadId: null, preThreadKey }
-      : { workspaceId, threadId, preThreadKey: null };
-    try {
-      attachmentDrafts.clearDraft({ target, reason: "sent", expectedRevision: draftRevision });
-    } catch (err) {
-      if (!(err instanceof AttachmentStorageError)) {
-        console.warn("[attachments] sent draft not cleared:", err instanceof Error ? err.message : err);
-      }
+  /** The draft revision a send names. Only one message or queued follow-up can take it. */
+  function readDraftClaim(workspaceId: string, threadId: string, origin: TurnOrigin) {
+    const { draftRevision, preThreadKey } = origin;
+    if (typeof draftRevision !== "number" || !Number.isSafeInteger(draftRevision) || draftRevision < 0) return null;
+    return {
+      revision: draftRevision,
+      target: isValidPreThreadKey(preThreadKey)
+        ? { workspaceId, threadId: null, preThreadKey }
+        : { workspaceId, threadId, preThreadKey: null }
+    };
+  }
+
+  function refuseTakenDraft(thread: ThreadRecord | null, origin: TurnOrigin) {
+    const draft = thread && readDraftClaim(thread.workspaceId, thread.id, origin);
+    if (draft && attachmentDrafts?.isRevisionTaken(draft.target, draft.revision)) {
+      throw new AttachmentStorageError(409, "draft_already_sent", "This draft was already sent from another device");
     }
+  }
+
+  const followUpGone = () =>
+    new AttachmentStorageError(409, "follow_up_gone", "This follow-up was already sent or taken back on another device");
+
+  /**
+   * The reservation of a thread that another request holds for a moment. When that request is
+   * the same message from another device, its outcome is the answer here too. It is known once
+   * its run starts, so this waits for that and never for the run itself.
+   */
+  async function outcomeOfOtherSend<T>(threadId: string, read: () => T | null): Promise<T | null> {
+    for (let i = 0; i < 200; i += 1) {
+      const outcome = read();
+      if (outcome || runs.activeForThread(threadId) || !runs.isThreadBusy(threadId)) return outcome ?? read();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    return null;
+  }
+
+  /** Why a follow-up cannot go out by itself now. He can still send it by hand. */
+  function followUpHold(item: QueuedFollowUp): string | null {
+    if (item.paused) return "paused";
+    if (!followUps?.isNext(item.id, item.threadId)) return "not_next";
+    if (db.listThreadsAwaitingReply().includes(item.threadId)) return "question";
+    const last = db.listMessages(item.threadId).findLast((message) => message.role === "assistant");
+    return last?.metadata?.error ? "error" : null;
   }
 
   /** The turn this send id already started. The same id with other words or files is a client bug. */
@@ -2581,6 +2628,7 @@ export function createAppServer(deps: AppServerDeps) {
     refuseAutoRunThread(thread?.id, "a new turn");
     const earlierSend = findEarlierSend(thread, body.clientSendId, promptText, attachmentInputs);
     if (earlierSend) return c.json(earlierSendResponse(earlierSend));
+    if (attachmentInputs.length > 0) refuseTakenDraft(thread, body);
     if (thread && !runs.tryReserveThread(thread.id)) {
       throw new HttpError(
         409,
@@ -2621,7 +2669,7 @@ export function createAppServer(deps: AppServerDeps) {
           clientSendId: body.clientSendId,
           observedQuestionId: body.observedQuestionId,
           prompt: promptText,
-          files, runId: chatRunId, draft: body
+          files, runId: chatRunId, origin: { ...body, queueItemId: undefined }
         });
         if (turn.duplicate) return c.json(earlierSendResponse(turn.duplicate));
         const result = await turn.done;
@@ -2704,14 +2752,14 @@ export function createAppServer(deps: AppServerDeps) {
         ((adapter.id === "grok" && !grokDropPoller) || (!adapter.stub && !savedConversationId))
           ? buildPriorThreadContext(priorMessages)
           : undefined;
-      dropResetWaits(target.activeThread?.id);
       const saved = target.activeThread
         ? saveUserTurn({
             message: { threadId: target.activeThread.id, content: promptText, provenance: chatProvenance },
-            workspaceId: workspace.id, runId: chatRunId, files, turn: body
+            workspaceId: workspace.id, runId: chatRunId, files, turn: { ...body, queueItemId: undefined }
           })
         : null;
       if (saved?.duplicate) return c.json(earlierSendResponse(saved.duplicate));
+      dropResetWaits(target.activeThread?.id);
       const userMessage = saved?.message ?? null;
       if (target.activeThread && promptText) {
         void threadNamer.schedule(target.activeThread.id);
@@ -3061,10 +3109,38 @@ export function createAppServer(deps: AppServerDeps) {
       tidyFrame?: unknown;
       /** Files of this turn, by id and in order (ADR 0064). Never their contents. */
       attachments?: unknown;
-      /** The draft revision these files and words came from: only that one is cleared. */
+      /** The draft revision these files and words came from: it is taken once, by one message. */
       draftRevision?: unknown;
       preThreadKey?: unknown;
+      /**
+       * Sends a follow-up the hub holds. Its words, files, engine and mode come from the queue,
+       * never from this request. `auto`: the page sends it by itself, so it waits its turn.
+       */
+      followUp?: { id?: unknown; auto?: unknown };
     }>(c);
+    let queueItemId: string | undefined;
+    if (body.followUp !== undefined) {
+      if (!followUps) throw new HttpError(404, "Attachments feature is disabled");
+      const { id, auto } = body.followUp ?? {};
+      const home = body.threadId ? db.getThread(body.threadId) : null;
+      if (!home || typeof id !== "string") throw new HttpError(400, "A follow-up needs its id and its thread");
+      const sent = db.getChatSendIdempotency(home.id, id);
+      if (sent) return pipeEarlierSendToSSE(c, sent);
+      const item = followUps.get(id, home.id);
+      if (!item) throw followUpGone();
+      const hold = auto === true ? followUpHold(item) : null;
+      if (hold) throw new AttachmentStorageError(409, "follow_up_waits", "This follow-up waits for you", { reason: hold });
+      queueItemId = item.id;
+      const { options } = item;
+      Object.assign(body, {
+        prompt: item.text, attachments: item.files.map(({ attachmentId, clientItemId }) => ({ attachmentId, clientItemId })),
+        agent: options.agent, persona: options.persona, mode: options.mode, provenance: options.provenance,
+        tidyFrame: options.tidyFrame, handoffIntent: options.handoffIntent, handoffOverrideMarkdown: options.handoffOverrideMarkdown,
+        clientSendId: item.id, observedQuestionId: null, workspaceId: home.workspaceId,
+        draftRevision: undefined, preThreadKey: undefined, questionReply: undefined, switchAgent: undefined, explicitTarget: undefined
+      });
+    }
+    const origin: TurnOrigin = { draftRevision: body.draftRevision, preThreadKey: body.preThreadKey, queueItemId };
     const attachmentInputs = readSendAttachments(body.attachments);
     const promptText = readSendPrompt(body.prompt, attachmentInputs.length);
     if (body.switchAgent && !isAccountAgent(body.agent ?? "")) {
@@ -3088,11 +3164,23 @@ export function createAppServer(deps: AppServerDeps) {
     }
     const earlierSend = findEarlierSend(thread, body.clientSendId, promptText, attachmentInputs);
     if (earlierSend) return pipeEarlierSendToSSE(c, earlierSend);
+    if (attachmentInputs.length > 0) refuseTakenDraft(thread, origin);
     if (thread && !runs.tryReserveThread(thread.id)) {
-      throw new HttpError(
-        409,
-        "This thread already has an active run in progress. Wait for it to finish or stop it first."
-      );
+      // Another device may be starting this very message: then its turn is the answer here too.
+      const same = attachmentInputs.length > 0
+        ? await outcomeOfOtherSend(thread.id, () => {
+            const started = db.getChatSendIdempotency(thread.id, body.clientSendId);
+            if (!started) refuseTakenDraft(thread, origin);
+            return started;
+          })
+        : null;
+      if (same) return pipeEarlierSendToSSE(c, same);
+      if (!runs.tryReserveThread(thread.id)) {
+        throw new HttpError(
+          409,
+          "This thread already has an active run in progress. Wait for it to finish or stop it first."
+        );
+      }
     }
 
     const streamRunId = randomUUID();
@@ -3134,7 +3222,7 @@ export function createAppServer(deps: AppServerDeps) {
           prompt: promptText,
           reply,
           tidyFrame: reply ? null : coerceTidyFrameChoice(body.tidyFrame),
-          files, runId: streamRunId, draft: body
+          files, runId: streamRunId, origin
         });
         if (turn.duplicate) return pipeEarlierSendToSSE(c, turn.duplicate);
         run = turn.run;
@@ -3218,7 +3306,6 @@ export function createAppServer(deps: AppServerDeps) {
         ((adapter.id === "grok" && !grokDropPoller) || (!adapter.stub && !savedConversationId))
           ? buildPriorThreadContext(priorMessages)
           : undefined;
-      dropResetWaits(target.activeThread?.id);
       const saved = !target.activeThread
         ? null
         : reply
@@ -3230,9 +3317,11 @@ export function createAppServer(deps: AppServerDeps) {
                 provenance,
                 ...tidyFrameMetadata(tidyFrameChoice, tidyContext)
               },
-              workspaceId: workspace.id, runId: streamRunId, files, turn: body
+              workspaceId: workspace.id, runId: streamRunId, files,
+              turn: { ...origin, clientSendId: body.clientSendId, observedQuestionId: body.observedQuestionId }
             });
       if (saved?.duplicate) return pipeEarlierSendToSSE(c, saved.duplicate);
+      dropResetWaits(target.activeThread?.id);
       const userMessage = saved?.message ?? null;
       // ADR 0042: a thread whose first turn is dictated is a walk (the Brainstorm command flips it).
       if (target.activeThread && userMessage && shouldStartAsBrainstorm(target.activeThread, priorMessages, provenance)) {
@@ -4039,6 +4128,7 @@ export function createAppServer(deps: AppServerDeps) {
       }),
       unseenUpdates: db.listUnseenUpdates().filter((u) => !isAutoRun(u.threadId)),
       batonThreads: db.listActiveThreadBatons().filter((b) => !isAutoRun(b.threadId)),
+      ...(followUps ? { followUps: followUps.list() } : {}),
       pendingReviewItems: db
         .listReviewItems({ status: "pending" })
         .filter((item) => !isAutoRun(item.threadId))
@@ -4071,9 +4161,81 @@ export function createAppServer(deps: AppServerDeps) {
     return c.json({ run });
   });
 
-  app.post("/api/runs/:id/cancel", (c) => {
-    const cancelled = runs.cancel(c.req.param("id"));
-    return c.json({ ok: cancelled });
+  app.post("/api/runs/:id/cancel", async (c) => {
+    const id = c.req.param("id");
+    const run = runs.get(id);
+    if (followUps && run?.threadId && run.status === "running") {
+      // Before the run ends, or another device would send what he just paused.
+      const body = (await c.req.json().catch(() => null)) as { nextFollowUpId?: unknown } | null;
+      followUps.pauseThread(run.threadId, typeof body?.nextFollowUpId === "string" ? body.nextFollowUpId : undefined);
+    }
+    return c.json({ ok: runs.cancel(id) });
+  });
+
+  // ---- Follow-ups with files that wait for the running turn (ADR 0064) ----
+
+  const requireFollowUps = async (threadId: string) => {
+    await requireAttachmentsStore();
+    const thread = db.getThread(threadId);
+    if (!followUps || !thread) throw new HttpError(404, `Unknown thread: ${threadId}`);
+    return { queue: followUps, thread };
+  };
+  const readDeviceId = (value: unknown) => (typeof value === "string" && value.trim() ? value.trim().slice(0, 128) : null);
+
+  app.post("/api/threads/:id/follow-ups", async (c) => {
+    const { queue, thread } = await requireFollowUps(c.req.param("id"));
+    refuseAutoRunThread(thread.id, "a follow-up with files");
+    const body = await readJsonBody<{
+      id?: unknown; text?: unknown; attachments?: unknown; options?: Record<string, unknown>; deviceId?: unknown;
+      draftRevision?: unknown; preThreadKey?: unknown;
+    }>(c);
+    if (!isClientSendId(body.id)) throw new HttpError(400, "A follow-up needs an id");
+    const id = body.id;
+    const items = readSendAttachments(body.attachments);
+    if (items.length === 0) throw new HttpError(400, "A follow-up without files does not need the hub");
+    const text = readSendPrompt(body.text, items.length);
+    const raw = body.options ?? {};
+    const word = (value: unknown) => (typeof value === "string" && value ? value : undefined);
+    const agent = word(raw.agent);
+    if (!agent) throw new HttpError(400, "A follow-up needs its agent");
+    const options = {
+      agent,
+      persona: word(raw.persona),
+      mode: word(raw.mode),
+      provenance: isTurnProvenance(raw.provenance) ? raw.provenance : undefined,
+      tidyFrame: coerceTidyFrameChoice(raw.tidyFrame) ?? undefined,
+      tidyFrameShown: word(raw.tidyFrameShown),
+      handoffIntent: readHandoffIntent(raw.handoffIntent),
+      handoffOverrideMarkdown: readHandoffOverride(raw.handoffOverrideMarkdown)
+    };
+    const { workspace } = resolveWorkspaceContext(thread.workspaceId);
+    const files = (await prepareTurnFiles(thread, workspace, items))!;
+    // The first answer got lost and it went out since: nothing to queue again.
+    if (db.getChatSendIdempotency(thread.id, id)) return c.json({ item: null, sent: true });
+    const item = queue.add({
+      id, text, options, threadId: thread.id, workspaceId: workspace.id, files: files.receipts,
+      unassignedBlobIds: files.unassignedBlobIds, deviceId: readDeviceId(body.deviceId),
+      draft: readDraftClaim(workspace.id, thread.id, body)
+    });
+    return c.json({ item, sent: false }, 201);
+  });
+
+  app.post("/api/threads/:id/follow-ups/:itemId/take-back", async (c) => {
+    const { queue, thread } = await requireFollowUps(c.req.param("id"));
+    const body = await readJsonBody<{ deviceId?: unknown }>(c);
+    const itemId = c.req.param("itemId");
+    const back = queue.takeBack(itemId, thread.id, readDeviceId(body.deviceId));
+    if (back) return c.json({ ...back, sent: false });
+    const sent = Boolean(db.getChatSendIdempotency(thread.id, itemId));
+    const { draft } = attachmentDrafts!.getDraft({ workspaceId: thread.workspaceId, threadId: thread.id });
+    return c.json({ item: null, draft, sent });
+  });
+
+  app.delete("/api/threads/:id/follow-ups/:itemId", async (c) => {
+    const { queue, thread } = await requireFollowUps(c.req.param("id"));
+    const itemId = c.req.param("itemId");
+    const removed = queue.consume(itemId, thread.id);
+    return c.json({ removed, sent: Boolean(db.getChatSendIdempotency(thread.id, itemId)) });
   });
 
   app.get("/api/threads/:id/run", (c) => {
@@ -4917,8 +5079,7 @@ export function createAppServer(deps: AppServerDeps) {
     tidyFrame?: TidyFrameChoice | null;
     files?: PreparedSentAttachments;
     runId: string;
-    /** The request's draft fields, to clear the draft that was sent. */
-    draft: { draftRevision?: unknown; preThreadKey?: unknown };
+    origin: TurnOrigin;
   }) {
     const { workspace, store, thread, card, reply, files, runId } = opts;
     const target = await resolveExecutionTarget({
@@ -4934,7 +5095,6 @@ export function createAppServer(deps: AppServerDeps) {
       if (answered) answered.metadata = { ...answered.metadata, questionAnswers: reply.answers };
     }
     const tidyContext = await tidyFrameContext(workspace, opts.engine, opts.tidyFrame ?? null);
-    dropResetWaits(thread?.id);
     const saved = !thread
       ? null
       : reply
@@ -4942,9 +5102,10 @@ export function createAppServer(deps: AppServerDeps) {
         : saveUserTurn({
             message: { threadId: thread.id, content: opts.prompt, ...tidyFrameMetadata(opts.tidyFrame, tidyContext) },
             workspaceId: workspace.id, runId, files,
-            turn: { ...opts.draft, clientSendId: opts.clientSendId, observedQuestionId: opts.observedQuestionId }
+            turn: { ...opts.origin, clientSendId: opts.clientSendId, observedQuestionId: opts.observedQuestionId }
           });
     if (saved?.duplicate) return { duplicate: saved.duplicate };
+    dropResetWaits(thread?.id);
     const userMessage = saved?.message ?? null;
     if (thread && opts.prompt) void threadNamer.schedule(thread.id);
     if (thread && reply) {
@@ -5248,6 +5409,10 @@ export function createAppServer(deps: AppServerDeps) {
     bypassBatonBudget?: boolean;
     skipBatonChaining?: boolean;
     extraMessageMetadata?: Record<string, unknown>;
+    /** Files that go with the prompt (a request that waited for a reset, ADR 0064). */
+    files?: PreparedSentAttachments;
+    /** Runs right before the turn starts; throwing stops it. */
+    onStarting?: (runId: string) => void;
     onFinalized?: (res: {
       messageId: string | null;
       cleanedText: string;
@@ -5389,8 +5554,10 @@ export function createAppServer(deps: AppServerDeps) {
         runId: streamRunId
       });
 
+      opts.onStarting?.(streamRunId);
       runs.start(
         {
+          id: streamRunId,
           threadId: opts.thread.id,
           workspaceId: workspace.id,
           agent: adapter.id,
@@ -5455,7 +5622,8 @@ export function createAppServer(deps: AppServerDeps) {
           try {
             for await (const ev of adapter.stream({
               ...savedSelection,
-              prompt: handoffPrompt,
+              prompt: buildUserPromptWithAttachments(handoffPrompt, opts.files?.envelope),
+              ...(opts.files ? { promptOverStdin: true } : {}),
               context,
               conversationId: savedConversationId,
               ...(resumeFallbackContext !== undefined ? { resumeFallbackContext } : {}),
@@ -5684,7 +5852,7 @@ export function createAppServer(deps: AppServerDeps) {
               console.warn("[baton] coding dispatch failed:", err instanceof Error ? err.message : err);
             });
           }, 0);
-        })
+        }).finally(() => releaseTurnFiles(streamRunId, opts.files))
       );
       return true;
     } finally {
@@ -7970,7 +8138,10 @@ export function createAppServer(deps: AppServerDeps) {
     const words = asked?.content.trim() ?? "";
     // Sent again as it was sent: his words, then the frame the server wrote under them then.
     const frame = asked?.metadata?.tidyFrame as { text?: unknown } | undefined;
-    const request = !words ? "" : typeof frame?.text === "string" && frame.text ? `${words}\n\n${frame.text}` : words;
+    const files = attachments ? ((asked?.metadata?.attachments ?? []) as MessageAttachmentReceipt[]) : [];
+    const request = !words
+      ? (files.length ? FILES_ONLY_REQUEST : "")
+      : typeof frame?.text === "string" && frame.text ? `${words}\n\n${frame.text}` : words;
     const found = deps.accounts?.wallRows(agent) ?? null;
     const now = Date.now();
     const reading = wallReading({
@@ -7988,7 +8159,7 @@ export function createAppServer(deps: AppServerDeps) {
         : !clock || !found || !row?.resetsAt || row.confidence !== "reported" ? "The provider has not confirmed when this limit resets, so the hub cannot wait for it."
           : row.resetsAt <= now ? "This limit has already reset." : null;
     return {
-      thread, failed, agent, request, reading, wait, waitNote, clock,
+      thread, failed, agent, request, files, reading, wait, waitNote, clock,
       work: readInterruptedWork(failed.metadata.interruptedWork),
       key: found && reading.pool ? { ...found.key, pool: reading.pool, window: reading.window } : null
     };
@@ -8016,8 +8187,15 @@ export function createAppServer(deps: AppServerDeps) {
     const clock = deps.accounts?.quotaClock;
     if (!threadId || !clock) return;
     for (const job of clock.waiting("resume_request")) {
-      if (readResumePayload(job.payload)?.threadId === threadId) clock.cancel(job.id);
+      if (readResumePayload(job.payload)?.threadId === threadId) dropResetWait(clock, job.id);
     }
+  }
+
+  /** The job and the files it holds go together. */
+  function dropResetWait(clock: QuotaClock, jobId: string) {
+    db.withWriteTx(() => {
+      if (clock.cancel(jobId)) db.releaseFilesForReset(jobId);
+    });
   }
 
   app.get("/api/threads/:id/quota-wall/:messageId", (c) => {
@@ -8032,18 +8210,28 @@ export function createAppServer(deps: AppServerDeps) {
     if (wall.waitNote || !wall.clock || !wall.key) {
       return c.json({ error: wall.waitNote ?? "The hub cannot wait for this limit.", code: "cannot_wait" }, 409);
     }
-    const scheduled = wall.clock.schedule("resume_request", wall.key, {
-      threadId: wall.thread.id, messageId: wall.failed.id, agent: wall.agent,
-      prompt: resumePrompt({ request: wall.request, from: wall.agent, to: wall.agent, work: wall.work })
+    const { clock, key } = wall;
+    const attachmentIds = wall.files.map((file) => file.attachmentId);
+    const scheduled = db.withWriteTx(() => {
+      const added = clock.schedule("resume_request", key, {
+        threadId: wall.thread.id, messageId: wall.failed.id, agent: wall.agent,
+        prompt: resumePrompt({ request: wall.request, from: wall.agent, to: wall.agent, work: wall.work }),
+        ...(attachmentIds.length ? { attachmentIds } : {})
+      });
+      if (!added.ok) return added;
+      db.updateMessageMetadata(wall.failed.id, { resetWait: { jobId: added.job.id } });
+      if (attachmentIds.length) {
+        db.holdFilesForReset(added.job.id, { workspaceId: wall.thread.workspaceId, threadId: wall.thread.id, attachmentIds });
+      }
+      return added;
     });
     if (!scheduled.ok) return c.json({ error: scheduled.text, code: scheduled.code }, 409);
-    db.updateMessageMetadata(wall.failed.id, { resetWait: { jobId: scheduled.job.id } });
     return c.json(quotaWallView({ ...wall, wait: scheduled.job }));
   });
 
   app.delete("/api/threads/:id/quota-wall/:messageId/wait", (c) => {
     const wall = quotaWallOf(c.req.param("id"), c.req.param("messageId"));
-    if (wall.wait?.state === "waiting") wall.clock?.cancel(wall.wait.id);
+    if (wall.wait?.state === "waiting" && wall.clock) dropResetWait(wall.clock, wall.wait.id);
     return c.json(quotaWallView(quotaWallOf(wall.thread.id, wall.failed.id)));
   });
 
@@ -8052,6 +8240,15 @@ export function createAppServer(deps: AppServerDeps) {
    * A refusal throws, so the job ends as failed with the sentence the card then shows.
    */
   async function resumeAfterReset(job: QuotaJob): Promise<string> {
+    try {
+      return await sendAfterReset(job);
+    } finally {
+      // Sent, refused or failed: the message (or nothing) keeps the files from here on.
+      db.releaseFilesForReset(job.id);
+    }
+  }
+
+  async function sendAfterReset(job: QuotaJob): Promise<string> {
     const payload = readResumePayload(job.payload);
     if (!payload || !isAccountAgent(payload.agent)) throw new Error("The stored request could not be read, so this was not sent.");
     const agent = payload.agent;
@@ -8074,20 +8271,35 @@ export function createAppServer(deps: AppServerDeps) {
       tell(text);
       throw new Error(text);
     }
+    const items = (payload.attachmentIds ?? []).map((attachmentId) => ({ attachmentId }));
+    let files: PreparedSentAttachments | undefined;
+    try {
+      const home = resolveWorkspaceContext(thread.workspaceId).workspace;
+      if (items.length && !attachments) throw new Error("Attachments feature is disabled");
+      files = await prepareTurnFiles(thread, home, items);
+    } catch {
+      const text = "The hub could not open the files of this request, so this was not sent.";
+      tell(text);
+      throw new Error(text);
+    }
+    // The request as it was sent, in the thread, marked as the hub's own send.
+    const message = {
+      threadId: thread.id, content: payload.prompt, metadata: { sentAfterReset: { of: payload.messageId, agent } }
+    };
     const started = await dispatchBatonToCodingAgent({
       thread, agentId: agent, fromSpeaker: "hub", replyText: "", note: "Sent after the usage limit reset",
       promptOverride: payload.prompt, bypassBatonBudget: true, skipBatonChaining: true,
-      extraMessageMetadata: { resetWaitOf: payload.messageId }
+      extraMessageMetadata: { resetWaitOf: payload.messageId },
+      ...(files ? { files, onStarting: (runId: string) => {
+        saveUserTurn({ message, workspaceId: thread.workspaceId, runId, files, turn: { clientSendId: `reset-${job.id}` } });
+      } } : {})
     });
     if (!started) {
       const text = "The hub could not start the turn at the reset, so this was not sent.";
       tell(text);
       throw new Error(text);
     }
-    // The request as it was sent, in the thread, marked as the hub's own send.
-    db.addMessage({
-      threadId: thread.id, role: "user", content: payload.prompt, metadata: { sentAfterReset: { of: payload.messageId, agent } }
-    });
+    if (!files) db.addMessage({ ...message, role: "user" });
     tell(null);
     const at = new Date();
     return `Sent to ${engineName(agent)} at ${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}.`;

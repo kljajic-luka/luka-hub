@@ -677,6 +677,39 @@ export interface MessageAttachmentReceipt {
   truncated?: boolean;
 }
 
+/** Most follow-ups with files that can wait in one thread. */
+export const ATTACHMENT_QUEUE_MAX_ITEMS = 20;
+
+/**
+ * A follow-up with files that waits for the running turn. The hub keeps it as it was queued,
+ * so a reload, a backgrounded iPhone or another device finds the same words, files and order.
+ */
+export interface QueuedFollowUp {
+  /** Also the send id of the turn it becomes, so two devices cannot send it twice. */
+  id: string;
+  threadId: string;
+  workspaceId: string;
+  text: string;
+  files: MessageAttachmentReceipt[];
+  /** Engine, mode and the other choices of the moment he queued it. */
+  options: QueuedFollowUpOptions;
+  paused: boolean;
+  deviceId: string | null;
+  createdAt: string;
+}
+
+export interface QueuedFollowUpOptions {
+  agent: string;
+  persona?: string;
+  mode?: string;
+  provenance?: string;
+  /** Tidy up's frame (ADR 0061): the choice, and the lines as the composer showed them. */
+  tidyFrame?: unknown;
+  tidyFrameShown?: string;
+  handoffIntent?: string;
+  handoffOverrideMarkdown?: string;
+}
+
 /** One file as the agent gets it. */
 export interface PreparedAttachmentBlock {
   position: number;
