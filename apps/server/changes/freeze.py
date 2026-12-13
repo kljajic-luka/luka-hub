@@ -139,7 +139,11 @@ def identity(anybranch=False):
     def stamp(p):
         s = os.lstat(p)
         require(not stat.S_ISLNK(s.st_mode))
-        return [str(s.st_dev), str(s.st_ino), getattr(s, "st_birthtime", 0)]
+        # Linux can reuse every inode immediately after worktree remove/add.
+        # Only the linked .git pointer stays unchanged across normal edits and commits.
+        # Pass nanoseconds as text so Node can compare them without rounding.
+        fallback = str(s.st_ctime_ns) if stat.S_ISREG(s.st_mode) else 0
+        return [str(s.st_dev), str(s.st_ino), getattr(s, "st_birthtime", fallback)]
     workspace, expected = sys.argv[2:4]
     if expected:
         # A history capture follows the checkout through branch renames. Only an
@@ -494,34 +498,58 @@ def baseline(saved):
     return out
 
 
-def moved(saved, info):
-    """Did HEAD leave the line of commits this checkout itself made since the start?
+def comparison_start(saved, info, original, committed):
+    """Return the trusted starting files and any incoming base, or hold the original.
 
-    Plain commits, amendments and reverts extend trust. Everything else that moves
-    HEAD to an unseen commit (merge, pull, rebase, reset, checkout, a truncated or
-    missing reflog) may bring in someone else's work, so it counts as movement.
+    A leading fast-forward of main imports work, without creating a local commit.
+    Only subtract it from a clean start and an unbroken run of local edits. Never
+    advance the stored start: the log must still prove this on every capture.
     """
     known, head = set(saved["known"]), info["head"]
     if head in known:
-        return False
+        return original, {}
+    held = original, {"moved": True}
     try:
         with (Path(info["directory"])/"logs/HEAD").open("rb") as stream:
             size = os.fstat(stream.fileno()).st_size
             if size < saved["log"] or size - saved["log"] > 4*MIB:
-                return True
+                return held
             stream.seek(saved["log"])
             lines = stream.read().splitlines()
     except OSError:
-        return True
-    last = None
+        return held
+    last = incoming = None
+    start = saved["head"]
+    tip = start
     for line in lines:
         m = re.match(rb"([0-9a-f]{40}) ([0-9a-f]{40}) [^\t]*(?:\t(.*))?$", line)
         if not m:
-            return True
+            return held
         old, last = m.group(1).decode(), m.group(2).decode()
-        if old in known and (old == last or re.match(rb"(commit( \((amend|initial)\))?|revert): ", m.group(3) or b"")):
-            known.add(last)
-    return last != head or head not in known
+        action = m.group(3) or b""
+        if old == last or action.startswith(b"Branch: renamed "):
+            continue
+        if re.match(rb"(commit( \((amend|initial)\))?|revert): ", action):
+            if old in known:
+                known.add(last)
+            tip = last if old == tip else None
+        elif (old == tip == (incoming or start) and
+              re.fullmatch(rb"(merge (origin/)?main|pull( --ff-only)? origin main): Fast-forward", action)):
+            tip = incoming = last
+        else:
+            tip = None
+    if last == head and head in known:
+        return original, {}
+    if not incoming or tip != head or last != head or saved["checkout"] != info["checkout"]:
+        return held
+    try:
+        git("merge-base", "--is-ancestor", start, incoming)
+        if original != listing(records(git("ls-tree", "-rz", start))):
+            return held
+        base = committed if incoming == head else listing(records(git("ls-tree", "-rz", incoming)))
+        return base, {"base": incoming}
+    except Unavailable:
+        return held
 
 
 def prepare(old, new, sources, sizes):
@@ -667,9 +695,10 @@ def capture():
                 meta, old, new = branch(saved, info, committed)
                 scope.update(meta)
             else:
-                scope["moved"] = moved(saved, info)
+                old, movement = comparison_start(saved, info, baseline(saved), committed)
+                scope.update(movement)
                 scope["replaced"] = saved["checkout"] != info["checkout"]
-                old, new = baseline(saved), current
+                new = current
             sources = [x["dir"] for x in (saved, job.get("latest")) if isinstance(x, dict)]
             left, right, hidden = prepare(old, new, sources, sizes)
             # Only This thread and Last turn end in the files as they are now.

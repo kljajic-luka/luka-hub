@@ -2,7 +2,10 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { liveClaudeUsage } from "../src/claudeKickoff.js";
+import { readerFailure } from "../src/quotaDiagnostics.js";
+import { buildClaudeChildEnv } from "@luka-ai-hub/core";
+import { personalEnv } from "../src/kickoffTurns.js";
+import { liveClaudeUsage, usageEnv } from "../src/claudeKickoff.js";
 
 let dir: string;
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "claude-usage-retry-")); });
@@ -47,3 +50,23 @@ it("tries the terminal reader once more when the first attempt dies", async () =
   expect(existsSync(marker), "the first attempt really died").toBe(true);
   expect(outcome instanceof Error, "a single dead attempt does not fail the refresh").toBe(false);
 }, 40_000);
+
+it("only passes known usage reader codes to the log and UI", () => {
+  expect(readerFailure("loading\n").code).toBe("loading");
+  for (const raw of ["unexpected user@example.invalid", "format\nprivate", "constructor", "__proto__"]) {
+    expect(readerFailure(raw).code).toBe("unavailable");
+  }
+});
+
+it("allows cold usage reads with individual privacy controls only in the screen reader", () => {
+  const turns = buildClaudeChildEnv({ PATH: process.env.PATH, ANTHROPIC_API_KEY: "fake" }, { claudeConfigDir: dir });
+  const reader = usageEnv(turns);
+  expect(reader).not.toHaveProperty("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC");
+  expect(reader).not.toHaveProperty("ANTHROPIC_API_KEY");
+  expect(reader).toMatchObject({
+    CLAUDE_CONFIG_DIR: dir, DISABLE_TELEMETRY: "1", DISABLE_ERROR_REPORTING: "1", DISABLE_FEEDBACK_COMMAND: "1",
+    DISABLE_AUTOUPDATER: "1", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1", CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1",
+    CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL: "1", CLAUDE_CODE_DISABLE_FEATURE_FLAGS: "1"
+  });
+  expect(personalEnv(turns).CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC).toBe("1");
+});
