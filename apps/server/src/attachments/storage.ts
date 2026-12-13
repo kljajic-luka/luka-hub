@@ -844,6 +844,7 @@ export class AttachmentStorage {
 
       const finalizedAt = new Date(this.now()).toISOString();
       const done = this.withWriteTx(() => {
+        const latestUpload = this.getUploadRaw(upload.id) ?? upload;
         this.db
           .prepare(
             `INSERT INTO attachment_blobs (
@@ -853,19 +854,19 @@ export class AttachmentStorage {
              ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, NULL, ?, ?, ?)`
           )
           .run(
-            upload.attachmentId,
-            upload.workspaceId,
-            upload.threadId,
-            upload.filename,
-            upload.declaredMime,
+            latestUpload.attachmentId,
+            latestUpload.workspaceId,
+            latestUpload.threadId,
+            latestUpload.filename,
+            latestUpload.declaredMime,
             hookResult.detectedMime ?? null,
-            upload.expectedBytes,
+            latestUpload.expectedBytes,
             actualSha256,
             hookResult.status,
             hookResult.safetyStatus,
             hookResult.safetyJson ?? null,
             blobRel,
-            upload.createdAt,
+            latestUpload.createdAt,
             finalizedAt,
             finalizedAt
           );
@@ -875,11 +876,11 @@ export class AttachmentStorage {
              SET state = 'completed', reserved_bytes = 0, expected_sha256 = ?, updated_at = ?
              WHERE id = ?`
           )
-          .run(actualSha256, finalizedAt, upload.id);
+          .run(actualSha256, finalizedAt, latestUpload.id);
 
         return {
-          blob: this.getBlobRaw(upload.attachmentId)!,
-          upload: this.getUploadRaw(upload.id)!,
+          blob: this.getBlobRaw(latestUpload.attachmentId)!,
+          upload: this.getUploadRaw(latestUpload.id)!,
           quota: this.getStorageSummary()
         };
       });
