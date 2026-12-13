@@ -42,7 +42,7 @@ export function buildAttachmentCostHint(
   if (preview.heavy.required) {
     const parts: string[] = [];
     if (preview.heavy.reasons.includes("tokens")) parts.push(tokenStr);
-    if (preview.heavy.reasons.includes("images")) parts.push(`${preview.heavy.imageCount} images`);
+    if (preview.heavy.reasons.includes("images")) parts.push(`${preview.heavy.imageCount} pictures`);
     if (cutCount > 0) parts.push(`${cutCount} cut`);
     if (nameOnlyCount > 0) parts.push(`${nameOnlyCount} name only`);
     return {

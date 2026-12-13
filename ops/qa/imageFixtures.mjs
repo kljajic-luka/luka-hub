@@ -4,6 +4,7 @@
  * with every orientation and a made-up position, and on a Mac real pictures with text, drawn and
  * encoded by the system. Nothing here comes from a real photo.
  */
+import process from "node:process";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";

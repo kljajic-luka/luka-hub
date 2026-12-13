@@ -2,6 +2,7 @@ import * as Dialog from "@radix-ui/react-dialog";
 import {
   formatPreparedAttachmentBody,
   selectedPages,
+  type AttachmentImageSize,
   type AttachmentPreviewBlock,
   type AttachmentSendPreview
 } from "@luka-ai-hub/core/attachments";
@@ -26,6 +27,7 @@ import {
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { fetchAttachmentContentBlob } from "../../api.ts";
 import { canPickPages, documentNotes, isPreviewBlockStale } from "../../utils/attachmentPages.ts";
+import { isPictureFile, pictureNotes, pictureTruth } from "../../utils/attachmentPictures.ts";
 import { findPreviewBlock } from "../../utils/attachmentReview.ts";
 import {
   RECEIPT_TEXT_PREVIEW_BYTES,
@@ -44,7 +46,9 @@ import {
 } from "../../utils/attachmentTileStrip.ts";
 import { formatTokensShort } from "../../utils/cacheState.ts";
 import { holdNativeKeyboard } from "../../utils/nativeComposer.ts";
+import type { ScreenshotChip } from "../../utils/screenshotChips.ts";
 import { SheetGrabber } from "../SheetGrabber.tsx";
+import { OriginalPicture, PictureThumb, PreparedPicture } from "./AttachmentPicture.tsx";
 import { DocumentPagePicker } from "./DocumentPagePicker.tsx";
 
 export interface AttachmentTileStripProps {
@@ -65,6 +69,10 @@ export interface AttachmentTileStripProps {
   onCloseViewer: () => void;
   /** The pages of a document he wants to send. Null: all of them. */
   onSelectPages: (clientItemId: string, pages: number[] | null) => void;
+  onSelectSize: (clientItemId: string, size: AttachmentImageSize) => void;
+  /** Shortcuts for a screenshot of an error. A tap only writes words into the box. */
+  chips?: readonly ScreenshotChip[];
+  onChip?: (chip: ScreenshotChip) => void;
 }
 
 const KEEPS_TYPING = { "data-keeps-typing": true } as const;
@@ -155,7 +163,10 @@ export function AttachmentTileStrip({
   onRetry,
   onOpenViewer,
   onCloseViewer,
-  onSelectPages
+  onSelectPages,
+  onSelectSize,
+  chips = [],
+  onChip
 }: AttachmentTileStripProps) {
   const { tiles, undo, viewerItemId, announcement } = state;
   const stripRef = useRef<HTMLDivElement | null>(null);
@@ -179,11 +190,8 @@ export function AttachmentTileStrip({
     ? tiles.findIndex((t) => t.item.clientItemId === viewerItemId)
     : -1;
   const viewerTile = viewerIndex >= 0 ? (tiles[viewerIndex] ?? null) : null;
-  const viewerHasAgentView = Boolean(
-    viewerTile?.item.attachmentId &&
-      (viewerTile.item.state === "ready" || viewerTile.item.state === "redacted") &&
-      (preview !== null || previewLoading)
-  );
+  const viewerIsReadable = viewerTile?.item.state === "ready" || viewerTile?.item.state === "redacted";
+  const viewerHasAgentView = Boolean(viewerTile?.item.attachmentId && viewerIsReadable && (preview !== null || previewLoading));
   const viewerBlock: AttachmentPreviewBlock | null = viewerTile
     ? findPreviewBlock(preview, viewerTile.item.attachmentId)
     : null;
@@ -470,18 +478,15 @@ export function AttachmentTileStrip({
                   className="att-tile-trigger"
                 >
                   <span className="att-thumb">
-                    {tile.previewUrl ? (
-                      <img
-                        src={tile.previewUrl}
-                        alt=""
-                        decoding="async"
-                        loading="lazy"
-                        draggable={false}
-                        className="h-full w-full rounded-md object-cover"
-                      />
-                    ) : (
+                    <PictureThumb
+                      localUrl={tile.previewUrl}
+                      attachmentId={
+                        isPictureFile(item.mimeType) && (item.state === "ready" || item.state === "redacted") ? item.attachmentId : null
+                      }
+                      scope={scope}
+                    >
                       <TileKindIcon mimeType={item.mimeType} filename={item.filename} />
-                    )}
+                    </PictureThumb>
                     {showRing && (
                       <span
                         data-progress-ring
@@ -634,6 +639,25 @@ export function AttachmentTileStrip({
         </div>
       )}
 
+      {chips.length > 0 && onChip && (
+        <div data-screenshot-chips role="group" aria-label="Words for this screenshot" className="att-chips">
+          {chips.map((chip) => (
+            <button
+              key={chip.id}
+              type="button"
+              data-screenshot-chip={chip.id}
+              {...KEEPS_TYPING}
+              title={`Writes: ${chip.words}`}
+              onMouseDown={keepFocus}
+              onClick={() => onChip(chip)}
+              className="att-chip press hit-44"
+            >
+              {chip.label}
+            </button>
+          ))}
+        </div>
+      )}
+
       {undo && (
         <div
           data-attachment-undo
@@ -771,6 +795,8 @@ export function AttachmentTileStrip({
                           <span data-agent-sees-tokens role="status">
                             {viewerStale
                               ? "Updating…"
+                              : viewerBlock.image?.reading
+                                ? "Not counted yet"
                               : viewerBlock.estimatedTokens > 0
                                 ? `~${formatTokensShort(viewerBlock.estimatedTokens)} tokens (est.)`
                                 : "Name, type and size only"}
@@ -782,9 +808,19 @@ export function AttachmentTileStrip({
                             <AlertTriangle aria-hidden className="h-4 w-4 shrink-0" />
                             <span>{preview.unsupportedReason}</span>
                           </div>
+                        ) : viewerBlock.image?.reading ? (
+                          <div data-agent-sees-reading role="status" className="att-agent-sees-note text-fg-2">
+                            <Loader2 aria-hidden className="h-4 w-4 shrink-0 motion-safe:animate-spin" />
+                            <span>{pictureTruth(viewerBlock, engineLabel)}</span>
+                          </div>
                         ) : viewerBlock.deliveryMode === "inline_text" ? (
                           <>
-                            {documentNotes(viewerBlock).map((note) => (
+                            {viewerBlock.image && (
+                              <div data-agent-sees-truth className="att-agent-sees-note text-fg">
+                                <span>{pictureTruth(viewerBlock, engineLabel)}</span>
+                              </div>
+                            )}
+                            {[...documentNotes(viewerBlock), ...pictureNotes(viewerBlock)].map((note) => (
                               <div
                                 key={note.text}
                                 data-agent-sees-note={note.tone}
@@ -794,7 +830,7 @@ export function AttachmentTileStrip({
                                 <span>{note.text}</span>
                               </div>
                             ))}
-                            {viewerBlock.truncated && !viewerBlock.document && (
+                            {viewerBlock.truncated && !viewerBlock.document && !viewerBlock.image && (
                               <div data-agent-sees-truncated className="att-agent-sees-note text-attention">
                                 <AlertTriangle aria-hidden className="h-4 w-4 shrink-0" />
                                 <span>
@@ -836,18 +872,24 @@ export function AttachmentTileStrip({
                 ) : (
                   <div
                     data-original-panel
-                    className="mt-3 flex max-h-[45dvh] min-h-[160px] items-center justify-center overflow-hidden rounded-xl border border-hairline bg-surface-raised p-3"
+                    className={`att-original mt-3 ${isPictureFile(viewerTile.item.mimeType) ? "" : "max-h-[45dvh] p-3"}`}
                   >
-                    {viewerTile.previewUrl ? (
+                    {viewerTile.previewUrl && isPictureFile(viewerTile.item.mimeType) ? (
+                      <OriginalPicture
+                        key={viewerTile.item.clientItemId}
+                        url={viewerTile.previewUrl}
+                        attachmentId={viewerIsReadable ? viewerTile.item.attachmentId : null}
+                        filename={viewerTile.item.filename}
+                        scope={scope}
+                      />
+                    ) : viewerTile.previewUrl ? (
                       <img
                         src={viewerTile.previewUrl}
                         alt={viewerTile.item.filename}
                         decoding="async"
                         className="max-h-[40dvh] w-auto rounded-lg object-contain"
                       />
-                    ) : viewerTile.item.attachmentId &&
-                      scope &&
-                      (viewerTile.item.state === "ready" || viewerTile.item.state === "redacted") ? (
+                    ) : viewerTile.item.attachmentId && scope && viewerIsReadable ? (
                       <DraftOriginalPreview
                         key={viewerTile.item.attachmentId}
                         attachmentId={viewerTile.item.attachmentId}
@@ -873,6 +915,16 @@ export function AttachmentTileStrip({
                       </div>
                     )}
                   </div>
+                )}
+
+                {viewerHasAgentView && viewerTab === "agent" && preview?.supported && (viewerBlock?.image?.reading || viewerBlock?.image?.width) && (
+                  <PreparedPicture
+                    key={viewerBlock.attachmentId}
+                    block={viewerBlock}
+                    selection={viewerTile.item.selection}
+                    scope={scope}
+                    onSize={(size) => onSelectSize(viewerTile.item.clientItemId, size)}
+                  />
                 )}
 
                 <dl className="mt-3 grid grid-cols-1 gap-2 rounded-lg bg-surface-raised p-3 text-meta sm:grid-cols-2">
@@ -909,7 +961,7 @@ export function AttachmentTileStrip({
                               ? `Pages ${viewerTile.item.selection.pages.join(", ")}`
                               : null,
                           viewerTile.item.selection.resizePreset
-                            ? `Resize: ${viewerTile.item.selection.resizePreset}`
+                            ? `Picture size: ${viewerTile.item.selection.resizePreset}`
                             : null,
                           viewerTile.item.selection.mode
                             ? `Mode: ${viewerTile.item.selection.mode}`
@@ -1006,7 +1058,7 @@ function DraftOriginalPreview({
   scope: { workspaceId: string; threadId?: string | null };
 }) {
   const lower = mimeType.toLowerCase();
-  const kind = lower.startsWith("image/") && lower !== "image/svg+xml"
+  const kind = isPictureFile(mimeType)
     ? "image"
     : lower.startsWith("text/") || /^application\/(json|xml|yaml|toml)$/.test(lower)
       ? "text"
@@ -1015,6 +1067,7 @@ function DraftOriginalPreview({
   const [wanted, setWanted] = useState(preview !== "none");
   const [content, setContent] = useState<OriginalContent>({ phase: wanted ? "loading" : "idle" });
   const [imageFailed, setImageFailed] = useState(false);
+  const isPicture = kind === "image";
 
   useEffect(() => {
     if (!wanted) return;
@@ -1038,6 +1091,35 @@ function DraftOriginalPreview({
     };
   }, [wanted, attachmentId, scope.workspaceId, scope.threadId, preview]);
 
+  if (isPicture && (content.phase === "idle" || (content.phase === "ready" && preview === "image"))) {
+    return (
+      <div className="att-picture-stack">
+        <OriginalPicture
+          url={content.phase === "ready" ? content.url : null}
+          why={preview === "none" ? `The original is ${formatTileBytes(sizeBytes)}.` : undefined}
+          attachmentId={attachmentId}
+          filename={filename}
+          scope={scope}
+          onCannotShow={() => setImageFailed(true)}
+        />
+        {(content.phase === "idle" || imageFailed) && (
+          <div className="flex justify-center pb-3">
+            {content.phase === "ready" ? (
+              <a href={content.url} download={filename} className="btn btn-sm hit-44">
+                <Download aria-hidden className="h-3.5 w-3.5" />
+                Download original
+              </a>
+            ) : (
+              <button type="button" onClick={() => setWanted(true)} className="btn btn-sm hit-44">
+                <Download aria-hidden className="h-3.5 w-3.5" />
+                Get original
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  }
   if (content.phase === "loading") {
     return (
       <span role="status" className="inline-flex items-center gap-2 text-ui text-fg-3">
@@ -1066,17 +1148,6 @@ function DraftOriginalPreview({
         {content.text}
         {content.cut ? "\n… The preview ends here. Download the file to see the rest." : ""}
       </pre>
-    );
-  }
-  if (preview === "image" && !imageFailed) {
-    return (
-      <img
-        src={content.url}
-        alt={filename}
-        decoding="async"
-        onError={() => setImageFailed(true)}
-        className="max-h-[40dvh] w-auto rounded-lg object-contain"
-      />
     );
   }
   return (

@@ -6,6 +6,7 @@ import { fetchAttachmentContentBlob } from "../../api.ts";
 import { fileTypeLabel, formatTileBytes } from "../../utils/attachmentTileStrip.ts";
 import { RECEIPT_TEXT_PREVIEW_BYTES, receiptDeliveryLabel, receiptOmission, receiptPreviewKind } from "../../utils/attachmentSend.ts";
 import { SheetGrabber } from "../SheetGrabber.tsx";
+import { OriginalPicture, PictureThumb } from "./AttachmentPicture.tsx";
 
 interface Scope {
   workspaceId: string;
@@ -43,7 +44,15 @@ export function SentAttachmentReceipts({ receipts, scope, sending }: {
               aria-label={`Open ${receipt.filename}, ${formatTileBytes(receipt.sizeBytes)}${sending ? "" : `, ${receiptDeliveryLabel(receipt)}`}`}
               className="sent-att-chip press"
             >
-              <ReceiptIcon kind={receipt.kind} />
+              {receipt.kind === "image" ? (
+                <span className="att-thumb sent-att-thumb">
+                  <PictureThumb attachmentId={receipt.attachmentId} scope={scope}>
+                    <ReceiptIcon kind={receipt.kind} />
+                  </PictureThumb>
+                </span>
+              ) : (
+                <ReceiptIcon kind={receipt.kind} />
+              )}
               <span className="min-w-0 text-left">
                 <span className="block truncate text-meta font-medium text-fg">{receipt.filename}</span>
                 <span className="block truncate text-caption text-fg-3">
@@ -87,7 +96,6 @@ function ReceiptViewer({ receipt, scope }: { receipt: MessageAttachmentReceipt; 
   const omission = receiptOmission(receipt);
   const [wanted, setWanted] = useState(preview !== "none");
   const [content, setContent] = useState<Content>({ phase: wanted ? "loading" : "idle" });
-  const [imageFailed, setImageFailed] = useState(false);
   const { attachmentId } = receipt;
   const { workspaceId, threadId } = scope;
 
@@ -141,23 +149,26 @@ function ReceiptViewer({ receipt, scope }: { receipt: MessageAttachmentReceipt; 
           </span>
         )}
         {content.phase === "error" && <div role="alert">{note(content.message)}</div>}
-        {content.phase === "idle" && note("No preview for this file. You can download the original.")}
+        {receipt.kind === "image" && (content.phase === "idle" || (content.phase === "ready" && preview === "none")) && (
+          <OriginalPicture
+            url={null}
+            why={`The original is ${formatTileBytes(receipt.sizeBytes)}.`}
+            attachmentId={attachmentId}
+            filename={receipt.filename}
+            scope={scope}
+          />
+        )}
+        {receipt.kind !== "image" && content.phase === "idle" && note("No preview for this file. You can download the original.")}
         {content.phase === "ready" &&
           (content.text !== null ? (
             <pre tabIndex={0} aria-label={`Contents of ${receipt.filename}`} className="sent-att-text">
               {content.text}
               {content.cut ? "\n… The preview ends here. Download the file to see the rest." : ""}
             </pre>
-          ) : preview === "image" && !imageFailed ? (
-            <img
-              src={content.url}
-              alt={receipt.filename}
-              decoding="async"
-              onError={() => setImageFailed(true)}
-              className="max-h-[50dvh] w-auto rounded-lg object-contain"
-            />
+          ) : preview === "image" ? (
+            <OriginalPicture url={content.url} attachmentId={attachmentId} filename={receipt.filename} scope={scope} />
           ) : (
-            note(preview === "image" ? "This browser cannot show this image. You can download the original." : "The file is ready to save.")
+            receipt.kind !== "image" && note("The file is ready to save.")
           ))}
       </div>
       <div className="mt-4 flex justify-end">
