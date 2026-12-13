@@ -1,6 +1,6 @@
 # State
 
-Updated: 2026-12-13T18:38:20.699Z
+Updated: 2026-12-13T18:57:50.000Z
 
 ## Done
 - **Quota recovery (2026-12-13, `fix/claude-window-recovery`)** ADR 0063. Claude retries failed usage reads and can confirm from the turn. Usage keeps a short local check history.
@@ -10,7 +10,7 @@ Updated: 2026-12-13T18:38:20.699Z
 Older entries and full text: `docs/archive/state-log.md`
 
 ## In flight
-- None
+- Two UX Deep Research runs at Max (calm default surface; playful delight and motion). Brainstorm when both land: `docs/ideas/2026-12-13-calm-and-fun-research-prompts.md`.
 
 ## Next
 - Luka, iPhone over Tailscale: Changes after 10 s, 60 s and 10 min in the background, VoiceOver, touch comfort.
