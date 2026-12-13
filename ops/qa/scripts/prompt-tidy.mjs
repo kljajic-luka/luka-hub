@@ -621,6 +621,7 @@ export default async function ({ page, base, assert, control, width, theme }) {
     if (end === "questions-menu") return;
     await answer("q1", '[data-tidy-answer="1"]');
     assert.equal(await rowHeight(), height, "the row changed height after an answer");
+    assert.match(await q(`document.querySelector('[data-tidy-chips] [data-tidy-question="q1"][data-answered]')?.innerText ?? ""`), /About 40%/, "his answer left the line");
     const text = await sentText();
     assert.match(text, /<decided>\s*- How much louder on phone\? About 40%/);
     assert.ok(!/<open>[\s\S]*How much louder/.test(text), "an answered question is still open");

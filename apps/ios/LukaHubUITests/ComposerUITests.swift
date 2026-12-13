@@ -263,8 +263,13 @@ final class ComposerUITests: HubUITestCase {
     let height = field.frame.height
     shot("tidy-questions")
     question.tap()
-    let settings = app.webViews.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Settings")).firstMatch
-    XCTAssertTrue(settings.waitForExistence(timeout: 5), "no options")
+    // A toggle button: WebKit does not list it under `buttons`.
+    let settings = app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Settings")).firstMatch
+    if !settings.waitForExistence(timeout: 5) {
+      shot("failure-question-menu")
+      print(app.debugDescription)
+      XCTFail("no options")
+    }
     settle()
     XCTAssertTrue(settings.isHittable)
     XCTAssertGreaterThanOrEqual(settings.frame.height, 43.5, "an option must be a thumb tall")
@@ -301,7 +306,8 @@ final class ComposerUITests: HubUITestCase {
     XCTAssertTrue(cancel.waitForExistence(timeout: 5), "no status line while restructuring")
     XCTAssertTrue(app.keyboards.firstMatch.exists, "the keyboard must stay up through Restructure")
     shot("tidy-restructuring")
-    let grouped = app.webViews.buttons["Grouped"]
+    let version = { (name: String) in self.app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label == %@", name)).firstMatch }
+    let grouped = version("Grouped")
     XCTAssertTrue(grouped.waitForExistence(timeout: 30), "no third version")
     XCTAssertTrue(app.keyboards.firstMatch.exists, "the keyboard must still be up")
     settle()
@@ -309,11 +315,11 @@ final class ComposerUITests: HubUITestCase {
     XCTAssertEqual(field.frame.height, full, accuracy: 0.5, "the bar moved for a third version")
     let groupedText = fieldText
     shot("tidy-grouped")
-    app.webViews.buttons["Tidied"].tap()
+    version("Tidied").tap()
     wait("the tidied version") { self.fieldText == cleaned }
     grouped.tap()
     wait("the grouped version") { self.fieldText == groupedText }
-    app.webViews.buttons["Original"].tap()
+    version("Original").tap()
     wait("his own words") { self.fieldText == long }
     undo.tap()
     wait("Undo to keep the original") { self.fieldText == long }

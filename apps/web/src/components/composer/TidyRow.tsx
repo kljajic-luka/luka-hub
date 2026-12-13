@@ -225,8 +225,11 @@ const CHIP_GAP = 4;
 /** Room for "+N". */
 const MORE_WIDTH = 36;
 
-/** What stays on the line first: what waits for a tap, then Restructure, then what is already in. */
-const fitRank = (c: TidyRowChip) => (tidyChipWantsTap(c) ? 0 : c.type === "restructure" ? 1 : 2);
+/**
+ * What stays on the line first: what he acts on, then Restructure, then the references. An
+ * answered question ranks as before, so the answer he just picked does not leave the line.
+ */
+const fitRank = (c: TidyRowChip) => (c.type === "ref" ? 2 : c.type === "restructure" ? 1 : 0);
 
 /**
  * Which chips fit on the line in full. The rest fold into "+N": a chip cut in half says
@@ -428,7 +431,7 @@ function QuestionOptions({
     <div role="group" aria-label={question.question} data-tidy-options={question.id}>
       <p className="menu-label !whitespace-normal">{question.question}</p>
       {question.options.map((option, i) => (
-        <button key={option} type="button" {...KEEPS_TYPING} data-tidy-answer={i} aria-pressed={question.answer === i} className="menu-item !min-h-11" onClick={() => onAnswer(i)}>
+        <button key={option} type="button" {...KEEPS_TYPING} data-tidy-answer={i} aria-pressed={question.answer === i} className="menu-item" onClick={() => onAnswer(i)}>
           <span className="min-w-0 flex-1 text-ui text-fg">{option}</span>
           {i === question.defaultIndex && <span className="shrink-0 text-caption text-fg-3">Default</span>}
           <Check aria-hidden className={`h-3.5 w-3.5 shrink-0 text-fg-2 ${question.answer === i ? "" : "invisible"}`} />
@@ -437,11 +440,11 @@ function QuestionOptions({
       <div className="menu-sep" />
       {openQuestions > 1 && <UseDefaults count={openQuestions} onDefaults={onDefaults} />}
       {question.answer !== null && (
-        <button type="button" {...KEEPS_TYPING} data-tidy-reopen className="menu-item !min-h-11" onClick={() => onAnswer(null)}>
+        <button type="button" {...KEEPS_TYPING} data-tidy-reopen className="menu-item" onClick={() => onAnswer(null)}>
           <span className="min-w-0 flex-1 text-ui text-fg">Leave it for the agent to ask</span>
         </button>
       )}
-      <button type="button" {...KEEPS_TYPING} data-tidy-unask className="menu-item !min-h-11" onClick={onDrop}>
+      <button type="button" {...KEEPS_TYPING} data-tidy-unask className="menu-item" onClick={onDrop}>
         <span className="min-w-0 flex-1 text-ui text-fg">Don't send this question</span>
       </button>
     </div>
@@ -450,7 +453,7 @@ function QuestionOptions({
 
 function UseDefaults({ count, onDefaults }: { count: number; onDefaults: () => void }) {
   return (
-    <button type="button" {...KEEPS_TYPING} data-tidy-defaults className="menu-item !min-h-11" onClick={onDefaults}>
+    <button type="button" {...KEEPS_TYPING} data-tidy-defaults className="menu-item" onClick={onDefaults}>
       <span className="min-w-0 flex-1 text-ui text-fg">Use defaults for all {count}</span>
     </button>
   );
@@ -544,14 +547,14 @@ function ChoiceOptions({ choice, onPick, onNone }: { choice: TidyRefChoice; onPi
     <>
       <p className="menu-label">Which one did you mean by “{choice.said.length > 40 ? `${choice.said.slice(0, 39)}…` : choice.said}”?</p>
       {choice.options.map((option) => (
-        <button key={option.path} type="button" {...KEEPS_TYPING} data-tidy-option={option.path} className="menu-item !min-h-11" onClick={() => onPick(option.path)}>
+        <button key={option.path} type="button" {...KEEPS_TYPING} data-tidy-option={option.path} className="menu-item" onClick={() => onPick(option.path)}>
           <span className="min-w-0 flex-1">
             <span className="block truncate text-ui text-fg">{refName(option)}</span>
             <span className="block truncate text-caption text-fg-3">{option.path}</span>
           </span>
         </button>
       ))}
-      <button type="button" {...KEEPS_TYPING} className="menu-item !min-h-11" onClick={onNone}>
+      <button type="button" {...KEEPS_TYPING} className="menu-item" onClick={onNone}>
         <span className="min-w-0 flex-1 text-ui text-fg">Neither</span>
       </button>
     </>
@@ -744,7 +747,7 @@ function FoldedChips({ chips, index, ...actions }: { chips: TidyRowChip[]; index
                   type="button"
                   {...KEEPS_TYPING}
                   data-tidy-restructure
-                  className="menu-item !min-h-11"
+                  className="menu-item"
                   onClick={() => {
                     setOpen(false);
                     actions.onRestructure();
