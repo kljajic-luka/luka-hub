@@ -54,7 +54,11 @@ export function planAttachmentSend(tiles: readonly AttachmentTileView[]): Attach
         message: paused ? `${item.filename} is paused. Resume or remove it to send.` : `${item.filename} is still uploading. Send again when it is done.`
       };
     }
-    items.push({ attachmentId: item.attachmentId, clientItemId: item.clientItemId });
+    items.push({
+      attachmentId: item.attachmentId,
+      clientItemId: item.clientItemId,
+      ...(item.selection ? { selection: item.selection } : {})
+    });
     receipts.push({
       attachmentId: item.attachmentId,
       clientItemId: item.clientItemId,

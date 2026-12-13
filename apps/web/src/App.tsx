@@ -59,6 +59,7 @@ import {
   packGrokPrompt,
   fetchGrokSafePack,
   pollGrokDrop,
+  previewAttachmentSend,
   queueFollowUp,
   registerWorkspace,
   removeFollowUp,
@@ -98,7 +99,7 @@ import {
   useAccounts
 } from "./components/AccountControls.tsx";
 import { CapacitySwitcherBanner } from "./components/CapacitySwitcherBanner.tsx";
-import { ColdThreadHint, useSendHints } from "./components/SendHints.tsx";
+import { SendHintBar, useSendHints } from "./components/SendHints.tsx";
 import type { CaptureDraft } from "./components/CaptureModal.tsx";
 import { HandoffSeamBar } from "./components/HandoffSeamBar.tsx";
 import { sendTargets } from "./utils/sendTargets.ts";
@@ -154,6 +155,17 @@ import {
   MissingBytesNotice
 } from "./components/composer/AttachmentPlusMenu.tsx";
 import { AttachmentTileStrip } from "./components/composer/AttachmentTileStrip.tsx";
+import {
+  HeavySendDialog,
+  MobileUploadConfirmDialog,
+  type HeavySendPromptState,
+  type MobileUploadPromptState
+} from "./components/composer/AttachmentReviewDialogs.tsx";
+import {
+  buildAttachmentCostHint,
+  extractHeavySendError,
+  isHeavySendApprovalValid
+} from "./utils/attachmentReview.ts";
 import {
   countDraggedFilesHint,
   createDropEventDeduper,
@@ -411,7 +423,13 @@ import {
 import { SheetGrabber } from "./components/SheetGrabber.tsx";
 import { reduceMotion } from "./utils/a11yFlags.ts";
 import { coerceTidyFrameChoice, type TidyFrameChoice } from "@luka-ai-hub/core/tidyFrame";
-import type { AttachmentDraftItem, AttachmentDraftRecord, MessageAttachmentReceipt, QueuedFollowUp } from "@luka-ai-hub/core/attachments";
+import type {
+  AttachmentDraftItem,
+  AttachmentDraftRecord,
+  AttachmentSendPreview,
+  MessageAttachmentReceipt,
+  QueuedFollowUp
+} from "@luka-ai-hub/core/attachments";
 
 const LAST_THREAD_KEY = "luka_last_thread_id";
 /** Voice notes this long get a Tidy-up offer (ADR 0021). */
@@ -835,6 +853,12 @@ export function App() {
   const [missingBytesKey, setMissingBytesKey] = useState<string | null>(null);
   const pendingCaretRef = useRef<{ key: string; caret: number } | null>(null);
   const attachmentUploadManagerRef = useRef<AttachmentUploadManager | null>(null);
+  const isMobileUploadRef = useRef(false);
+  const approvedHeavyKeyRef = useRef<string | null>(null);
+  const [attachmentPreview, setAttachmentPreview] = useState<AttachmentSendPreview | null>(null);
+  const [attachmentPreviewLoading, setAttachmentPreviewLoading] = useState(false);
+  const [heavySendPrompt, setHeavySendPrompt] = useState<HeavySendPromptState | null>(null);
+  const [mobileUploadPrompt, setMobileUploadPrompt] = useState<MobileUploadPromptState | null>(null);
   const attachmentDraftRevisionRef = useRef<Record<string, number>>({});
   /** The words and files the hub and this page last agreed on, per draft. */
   const attachmentDraftSyncedRef = useRef<Record<string, { text: string; ids: string }>>({});
@@ -2933,9 +2957,11 @@ export function App() {
       tidyFrameShown?: string;
       /** The files of this turn and the draft they came from (ADR 0064). */
       files?: AttachmentSendFiles & { clientSendId?: string; draftRevision?: number; preThreadKey?: string };
+      /** Approval key matching a heavy-send warning (>10k tokens or >10 images). */
+      heavySendApproval?: string;
       /** A follow-up the hub holds: it sends its own copy of the words and files. */
       followUp?: { id: string; auto: boolean };
-    } & HandoffOptions): Promise<{ text: string; error?: string; status?: number; code?: string }> => {
+    } & HandoffOptions): Promise<{ text: string; error?: string; status?: number; code?: string; body?: unknown }> => {
       if (runsByThreadRef.current[opts.threadId]) {
         const msg = "This thread already has an active run in progress.";
         showToast(msg);
@@ -3005,7 +3031,7 @@ export function App() {
       let hasPendingQuestions = false;
       let accepted = false;
       let cancelled = false;
-      let refusal: { status: number; code?: string } | undefined;
+      let refusal: { status: number; code?: string; body?: unknown } | undefined;
 
       try {
         await waitForSelection(opts.threadId, opts.agent);
@@ -3028,6 +3054,7 @@ export function App() {
               attachments: opts.files?.items,
               draftRevision: opts.files?.draftRevision,
               preThreadKey: opts.files?.preThreadKey,
+              heavySendApproval: opts.heavySendApproval,
               followUp: opts.followUp,
               handoffIntent: opts.handoffIntent,
               handoffOverrideMarkdown: opts.handoffOverrideMarkdown
@@ -3051,7 +3078,7 @@ export function App() {
       } catch (err) {
         if ((err as Error).name !== "AbortError") {
           streamErr = err instanceof Error ? err.message : "Streaming failed";
-          if (err instanceof ApiError) refusal = { status: err.status, code: errorCode(err) };
+          if (err instanceof ApiError) refusal = { status: err.status, code: errorCode(err), body: err.body };
         }
       }
 
@@ -3113,8 +3140,13 @@ export function App() {
         });
       };
 
-      // Another device was first, or the hub holds the follow-up back: the caller says so calmly.
-      const calm = !accepted && refusal && (isTakenElsewhere(refusal.code) || (opts.followUp && refusal.status === 409));
+      // Another device was first, the hub holds the follow-up back, or a heavy send needs confirmation: say so calmly.
+      const calm =
+        !accepted &&
+        refusal &&
+        (isTakenElsewhere(refusal.code) ||
+          refusal.code === "heavy_send_confirmation_required" ||
+          (opts.followUp && refusal.status === 409));
       if (!calm && streamErr && (opts.agent === "claude" || streamErr.includes("personal Claude sign-in"))) checkLogin?.("status");
       if (calm || streamErr?.includes("Check your personal Claude sign-in in Usage.")) {
         setThreadError(opts.threadId, null);
@@ -3500,8 +3532,9 @@ export function App() {
       tidyFrame?: TidyFrameChoice;
       tidyFrameShown?: string;
       files?: AttachmentSendFiles & { clientSendId?: string };
+      heavySendApproval?: string;
     }) => {
-      await runStreamingTurn(opts);
+      return await runStreamingTurn(opts);
     },
     [runStreamingTurn]
   );
@@ -3824,7 +3857,12 @@ export function App() {
    * Queues a follow-up with files. The chip is there and the composer is free at once; the
    * hub takes the files in the same step as it lets go of the draft, so they are never loose.
    */
-  async function queueWithFiles(item: QueuedPrompt & { files: AttachmentSendFiles; mode: ThreadMode }, promptText: string, steer: boolean) {
+  async function queueWithFiles(
+    item: QueuedPrompt & { files: AttachmentSendFiles; mode: ThreadMode },
+    promptText: string,
+    steer: boolean,
+    heavySendApproval?: string
+  ) {
     const key = attachmentStripKey;
     const { id, threadId, files, text } = item;
     const saving = flushDraftForSend(key, promptText);
@@ -3857,7 +3895,8 @@ export function App() {
       options: {
         agent: item.agent, persona: item.persona, mode: item.mode, provenance: item.provenance,
         tidyFrame: item.tidyFrame, tidyFrameShown: item.tidyFrameShown,
-        handoffIntent: item.handoffIntent, handoffOverrideMarkdown: item.handoffOverrideMarkdown
+        handoffIntent: item.handoffIntent, handoffOverrideMarkdown: item.handoffOverrideMarkdown,
+        ...(heavySendApproval ? { heavySendApproval } : {})
       }
     };
     try {
@@ -3878,6 +3917,31 @@ export function App() {
       goneFollowUpsRef.current.add(id);
       void removeFollowUp(threadId, id).catch(() => undefined);
       scheduleAttachmentDraftSync(key);
+      const heavyErr = err instanceof ApiError ? extractHeavySendError(err.body) : null;
+      if (heavyErr) {
+        const firstTileId = attachmentStripsRef.current[key]?.tiles[0]?.item.clientItemId;
+        setHeavySendPrompt({
+          heavy: heavyErr.heavy,
+          engine: heavyErr.engine,
+          engineLabel: getAgentVisual(heavyErr.engine).shortName,
+          actionLabel: "Queue anyway",
+          ...(firstTileId
+            ? {
+                onReviewFiles: () => {
+                  setHeavySendPrompt(null);
+                  attachmentStripHandlers.onOpenViewer(firstTileId);
+                }
+              }
+            : {}),
+          onConfirm: () => {
+            approvedHeavyKeyRef.current = heavyErr.heavy.approvalKey;
+            setHeavySendPrompt(null);
+            void handleSend(undefined, { steer, heavySendApproval: heavyErr.heavy.approvalKey });
+          },
+          onCancel: () => setHeavySendPrompt(null)
+        });
+        return;
+      }
       showToast(err instanceof ApiError ? err.message : "The hub did not answer. Your message is back in the composer.", "error");
     }
   }
@@ -3934,11 +3998,12 @@ export function App() {
     }
   }
 
-  async function handleSend(e?: FormEvent, opts: { steer?: boolean } = {}) {
+  async function handleSend(e?: FormEvent, opts: { steer?: boolean; heavySendApproval?: string } = {}) {
     e?.preventDefault();
     const trimmed = prompt.trim();
+    const stripTiles = attachmentStripsRef.current[attachmentStripKey]?.tiles ?? [];
     const filePlan: AttachmentSendPlan = attachmentsEnabled
-      ? planAttachmentSend(attachmentStripsRef.current[attachmentStripKey]?.tiles ?? [])
+      ? planAttachmentSend(stripTiles)
       : { status: "none" };
     if ((!trimmed && filePlan.status === "none") || blockedClaude || awaitingHistory || sendingKeysRef.current.has(draftKey) || stoppingRunsRef.current.has(draftKey)) return;
     if (filePlan.status === "waiting" || filePlan.status === "blocked") {
@@ -3950,6 +4015,56 @@ export function App() {
     if (files && activeThread?.autoRunId) {
       showToast("An Auto Run cannot take files. Remove them to send your note.", "error");
       return;
+    }
+    const isQueueing = Boolean(activeThread && runsByThreadRef.current[activeThread.id]);
+    let heavySendApproval = opts.heavySendApproval ?? undefined;
+    if (files) {
+      const currentPreview =
+        attachmentPreview &&
+        attachmentPreview.blocks.length === files.items.length &&
+        attachmentPreview.blocks.every((b, idx) => b.attachmentId === files.items[idx]?.attachmentId)
+          ? attachmentPreview
+          : null;
+      if (currentPreview && !currentPreview.supported) {
+        showToast(
+          currentPreview.unsupportedReason ??
+            "Grok cannot receive files. Pick Claude, Codex or Antigravity, or remove the files.",
+          "error"
+        );
+        return;
+      }
+      if (!currentPreview && selectedAgent === "grok") {
+        showToast("Grok cannot receive files. Pick Claude, Codex or Antigravity, or remove the files.", "error");
+        return;
+      }
+      if (currentPreview?.heavy.required && !heavySendApproval) {
+        if (isHeavySendApprovalValid(approvedHeavyKeyRef.current, currentPreview)) {
+          heavySendApproval = approvedHeavyKeyRef.current ?? undefined;
+        } else {
+          const firstTileId = stripTiles[0]?.item.clientItemId;
+          setHeavySendPrompt({
+            heavy: currentPreview.heavy,
+            engine: currentPreview.engine,
+            engineLabel: getAgentVisual(currentPreview.engine).shortName,
+            actionLabel: isQueueing ? "Queue anyway" : "Send anyway",
+            ...(firstTileId
+              ? {
+                  onReviewFiles: () => {
+                    setHeavySendPrompt(null);
+                    attachmentStripHandlers.onOpenViewer(firstTileId);
+                  }
+                }
+              : {}),
+            onConfirm: () => {
+              approvedHeavyKeyRef.current = currentPreview.heavy.approvalKey;
+              setHeavySendPrompt(null);
+              void handleSend(undefined, { steer: opts.steer, heavySendApproval: currentPreview.heavy.approvalKey });
+            },
+            onCancel: () => setHeavySendPrompt(null)
+          });
+          return;
+        }
+      }
     }
     // Send never waits for Tidy up: mid-stream it sends his own text and drops the call.
     const tidyNow = tidyRef.current.phase !== "idle" && tidyRef.current.key === draftKey ? tidyRef.current : null;
@@ -4004,7 +4119,7 @@ export function App() {
       reportTidied();
       if (files) {
         clearHandoffDraft();
-        await queueWithFiles({ ...queuedItem, files, mode: currentThread.mode }, prompt, Boolean(opts.steer));
+        await queueWithFiles({ ...queuedItem, files, mode: currentThread.mode }, prompt, Boolean(opts.steer), heavySendApproval);
         return;
       }
       updateQueuedPrompts((prev) => [...prev, queuedItem]);
@@ -4113,7 +4228,7 @@ export function App() {
       const result = await runStreamingTurn({
         promptText: trimmed,
         ...(files && draft
-          ? { files: { items: files.items, receipts: files.receipts, provisional: true, clientSendId, draftRevision: draft.revision, preThreadKey: draft.preThreadKey } }
+          ? { files: { items: files.items, receipts: files.receipts, provisional: true, clientSendId, draftRevision: draft.revision, preThreadKey: draft.preThreadKey }, heavySendApproval }
           : {}),
         placeAtTop: true,
         observedQuestionId: pendingBatch(messages)?.id,
@@ -4133,12 +4248,40 @@ export function App() {
           for (const key of keys) setPromptForKey(key, (current) => current === prompt ? "" : current);
           if (files) {
             unconfirmedSendRef.current = null;
+            approvedHeavyKeyRef.current = null;
             finishSentDraft(stripKey, files);
           }
           finishSending();
         }
       });
       if (!accepted && files && result.status !== undefined) unconfirmedSendRef.current = null;
+      if (!accepted && result.code === "heavy_send_confirmation_required") {
+        const heavyErr = extractHeavySendError(result.body);
+        if (heavyErr) {
+          const firstTileId = attachmentStripsRef.current[stripKey]?.tiles[0]?.item.clientItemId;
+          setHeavySendPrompt({
+            heavy: heavyErr.heavy,
+            engine: heavyErr.engine,
+            engineLabel: getAgentVisual(heavyErr.engine).shortName,
+            actionLabel: "Send anyway",
+            ...(firstTileId
+              ? {
+                  onReviewFiles: () => {
+                    setHeavySendPrompt(null);
+                    attachmentStripHandlers.onOpenViewer(firstTileId);
+                  }
+                }
+              : {}),
+            onConfirm: () => {
+              approvedHeavyKeyRef.current = heavyErr.heavy.approvalKey;
+              setHeavySendPrompt(null);
+              void handleSend(undefined, { steer: opts.steer, heavySendApproval: heavyErr.heavy.approvalKey });
+            },
+            onCancel: () => setHeavySendPrompt(null)
+          });
+          return;
+        }
+      }
       if (!accepted && isTakenElsewhere(result.code)) await settleTaken(null);
     } catch (err) {
       const fallback = accepted ? "Failed to refresh the thread" : "Failed to start message";
@@ -4979,7 +5122,7 @@ export function App() {
       const resumeText = interruptedPrompt?.trim()
         ? `Continue from the interrupted turn. Original request: ${interruptedPrompt.trim().slice(0, 350)}`
         : "Continue where you left off from the interrupted turn.";
-      await executePromptInThread({
+      const turnOpts = {
         promptText: resumeText,
         files: stopped ? requestFiles(targetThread.id, stopped.id, selectedAgent) : undefined,
         agent: selectedAgent,
@@ -4987,7 +5130,24 @@ export function App() {
         threadId: targetThread.id,
         workspaceId: targetThread.workspaceId,
         mode: targetThread.mode
-      });
+      };
+      const res = await executePromptInThread(turnOpts);
+      if (res.code === "heavy_send_confirmation_required") {
+        const heavyErr = extractHeavySendError(res.body);
+        if (heavyErr) {
+          setHeavySendPrompt({
+            heavy: heavyErr.heavy,
+            engine: heavyErr.engine,
+            engineLabel: getAgentVisual(heavyErr.engine).shortName,
+            actionLabel: "Continue anyway",
+            onConfirm: () => {
+              setHeavySendPrompt(null);
+              void executePromptInThread({ ...turnOpts, heavySendApproval: heavyErr.heavy.approvalKey });
+            },
+            onCancel: () => setHeavySendPrompt(null)
+          });
+        }
+      }
     },
     [activeThread, executePromptInThread, requestFiles, selectedAgent, selectedPersona]
   );
@@ -5066,7 +5226,7 @@ export function App() {
         setSelectedAgentForThread(targetThread.id, action.targetAgent);
       }
       const files = requestFiles(targetThread.id, errMsg.id, nextAgent);
-      await executePromptInThread({
+      const turnOpts = {
         // Files he sent without words go again without words.
         promptText: files && !prevUser?.content?.trim() ? "" : retryPrompt,
         files,
@@ -5078,7 +5238,24 @@ export function App() {
         threadId: targetThread.id,
         workspaceId: targetThread.workspaceId,
         mode: targetThread.mode
-      });
+      };
+      const res = await executePromptInThread(turnOpts);
+      if (res.code === "heavy_send_confirmation_required") {
+        const heavyErr = extractHeavySendError(res.body);
+        if (heavyErr) {
+          setHeavySendPrompt({
+            heavy: heavyErr.heavy,
+            engine: heavyErr.engine,
+            engineLabel: getAgentVisual(heavyErr.engine).shortName,
+            actionLabel: action.id === "ask_other_agent" ? "Continue anyway" : "Retry anyway",
+            onConfirm: () => {
+              setHeavySendPrompt(null);
+              void executePromptInThread({ ...turnOpts, heavySendApproval: heavyErr.heavy.approvalKey });
+            },
+            onCancel: () => setHeavySendPrompt(null)
+          });
+        }
+      }
     },
     [
       activeThread,
@@ -5100,19 +5277,39 @@ export function App() {
     (errMsg: ThreadMessage, agent: AccountAgentId, promptText: string) => {
       const targetThread = threadsRef.current.find((t) => t.id === errMsg.threadId);
       if (!targetThread || runsByThreadRef.current[targetThread.id]) return;
-      void runStreamingTurn({
-        promptText,
-        files: requestFiles(targetThread.id, errMsg.id, agent),
-        agent,
-        threadId: targetThread.id,
-        workspaceId: targetThread.workspaceId,
-        mode: targetThread.mode,
-        switchAgent: true,
-        onAccepted: () => {
-          setSelectedAgentForThread(targetThread.id, agent);
-          setThreads((prev) => prev.map((t) => (t.id === targetThread.id ? { ...t, activeAgent: agent } : t)));
+      const runQuota = async (heavySendApproval?: string) => {
+        const res = await runStreamingTurn({
+          promptText,
+          files: requestFiles(targetThread.id, errMsg.id, agent),
+          heavySendApproval,
+          agent,
+          threadId: targetThread.id,
+          workspaceId: targetThread.workspaceId,
+          mode: targetThread.mode,
+          switchAgent: true,
+          onAccepted: () => {
+            setSelectedAgentForThread(targetThread.id, agent);
+            setThreads((prev) => prev.map((t) => (t.id === targetThread.id ? { ...t, activeAgent: agent } : t)));
+          }
+        });
+        if (res.code === "heavy_send_confirmation_required" && !heavySendApproval) {
+          const heavyErr = extractHeavySendError(res.body);
+          if (heavyErr) {
+            setHeavySendPrompt({
+              heavy: heavyErr.heavy,
+              engine: heavyErr.engine,
+              engineLabel: getAgentVisual(heavyErr.engine).shortName,
+              actionLabel: "Continue anyway",
+              onConfirm: () => {
+                setHeavySendPrompt(null);
+                void runQuota(heavyErr.heavy.approvalKey);
+              },
+              onCancel: () => setHeavySendPrompt(null)
+            });
+          }
         }
-      });
+      };
+      void runQuota();
     },
     [requestFiles, runStreamingTurn, setSelectedAgentForThread]
   );
@@ -5411,6 +5608,78 @@ export function App() {
   };
   const composerRunning = busy && !activeThread?.autoRunId;
   const touchOnly = useMediaQuery("(hover: none)");
+  isMobileUploadRef.current = Boolean(nativeComposer || touchOnly || narrow);
+
+  const readyPreviewItems = useMemo(() => {
+    if (!attachmentsEnabled || !stripHere) return [];
+    return stripHere.tiles
+      .filter((t) => (t.item.state === "ready" || t.item.state === "redacted") && Boolean(t.item.attachmentId))
+      .map((t) => ({
+        attachmentId: t.item.attachmentId!,
+        clientItemId: t.item.clientItemId,
+        ...(t.item.selection ? { selection: t.item.selection } : {})
+      }));
+  }, [attachmentsEnabled, stripHere]);
+  const readyPreviewSig = useMemo(() => JSON.stringify(readyPreviewItems), [readyPreviewItems]);
+
+  useEffect(() => {
+    approvedHeavyKeyRef.current = null;
+  }, [attachmentStripKey, readyPreviewSig, selectedAgent, selectedPersona]);
+
+  useEffect(() => {
+    const useFixtures =
+      typeof window !== "undefined" &&
+      new URLSearchParams(window.location.search).get("attachmentFixtures") === "1";
+    if (!attachmentsEnabled || useFixtures || !activeWorkspaceId || readyPreviewItems.length === 0) {
+      setAttachmentPreview(null);
+      setAttachmentPreviewLoading(false);
+      return;
+    }
+    if (activeThreadId && openThreadWorkspaceId !== activeWorkspaceId) return;
+    const ac = new AbortController();
+    setAttachmentPreviewLoading(true);
+    void previewAttachmentSend(
+      {
+        workspaceId: activeWorkspaceId,
+        threadId: activeThreadId ?? null,
+        agent: selectedAgent,
+        persona: turnPersonaFor(selectedAgent, selectedPersona),
+        prompt: draftsByThreadRef.current[draftKey] ?? "",
+        attachments: readyPreviewItems
+      },
+      ac.signal
+    )
+      .then((res) => {
+        if (!ac.signal.aborted) {
+          setAttachmentPreview(res);
+          setAttachmentPreviewLoading(false);
+        }
+      })
+      .catch(() => {
+        if (!ac.signal.aborted) {
+          setAttachmentPreview(null);
+          setAttachmentPreviewLoading(false);
+        }
+      });
+    return () => ac.abort();
+  }, [
+    attachmentsEnabled,
+    activeWorkspaceId,
+    activeThreadId,
+    openThreadWorkspaceId,
+    selectedAgent,
+    selectedPersona,
+    draftKey,
+    readyPreviewItems,
+    readyPreviewSig
+  ]);
+
+  const attachmentCostHint = useMemo(
+    () => (attachmentsEnabled && readyPreviewItems.length > 0
+      ? buildAttachmentCostHint(attachmentPreview, { engineLabel: agentDisplayName })
+      : null),
+    [attachmentsEnabled, readyPreviewItems.length, attachmentPreview, agentDisplayName]
+  );
   const composerPlaceholderText = composerPlaceholder({
     autoRun: !activeThread?.autoRunId
       ? null
@@ -5505,7 +5774,23 @@ export function App() {
           updateStrip: (key, apply) =>
             updateStripMapForKey(key, apply, attachmentStripsRef, setAttachmentStripsByKey),
           onDraftChanged: (key) => scheduleAttachmentDraftSyncRef.current(key),
-          onNotice: (message, tone) => showToast(message, tone)
+          onNotice: (message, tone) => showToast(message, tone),
+          isMobileUpload: () => isMobileUploadRef.current,
+          requestMobileUploadConfirm: (pending) => {
+            setMobileUploadPrompt({
+              totalBytes: pending.totalBytes,
+              fileCount: pending.fileCount,
+              firstFilename: pending.firstFilename,
+              onConfirm: () => {
+                setMobileUploadPrompt(null);
+                pending.confirm();
+              },
+              onCancel: () => {
+                setMobileUploadPrompt(null);
+                pending.cancel();
+              }
+            });
+          }
         }
       });
     }
@@ -6901,12 +7186,19 @@ export function App() {
                   </div>
                 )}
 
-                {showColdHint && sendHints.cold && (
-                  <ColdThreadHint
-                    hint={sendHints.cold}
+                {((showColdHint && sendHints.cold) || attachmentCostHint) && (
+                  <SendHintBar
+                    cold={showColdHint ? sendHints.cold : null}
                     working={compacting}
                     onFresh={() => void handleCompactSession()}
-                    onDismiss={() => setDismissedColdKey(sendHints.cold?.key ?? null)}
+                    onDismissCold={() => setDismissedColdKey(sendHints.cold?.key ?? null)}
+                    attachmentHint={attachmentCostHint}
+                    onReviewAttachments={
+                      stripHere?.tiles[0]
+                        ? () => attachmentStripHandlers.onOpenViewer(stripHere.tiles[0]!.item.clientItemId)
+                        : undefined
+                    }
+                    onSwitchEngine={selectedAgent === "grok" ? () => void handleSelectAgent("claude") : undefined}
                   />
                 )}
 
@@ -6942,7 +7234,15 @@ export function App() {
                   />
                 )}
                 {nativeComposer && stripHere && (stripHere.tiles.length > 0 || stripHere.undo) && (
-                  <AttachmentTileStrip state={stripHere} placement="dock" {...attachmentStripHandlers} />
+                  <AttachmentTileStrip
+                    state={stripHere}
+                    placement="dock"
+                    preview={attachmentPreview}
+                    previewLoading={attachmentPreviewLoading}
+                    scope={activeWorkspaceId ? { workspaceId: activeWorkspaceId, threadId: activeThreadId } : null}
+                    engineLabel={agentDisplayName}
+                    {...attachmentStripHandlers}
+                  />
                 )}
 
                 {nativeComposer ? (
@@ -6996,7 +7296,15 @@ export function App() {
                   data-mode={isEditMode ? "edit" : "ask"}
                 >
                   {stripHere && (stripHere.tiles.length > 0 || stripHere.undo) && (
-                    <AttachmentTileStrip state={stripHere} placement="card" {...attachmentStripHandlers} />
+                    <AttachmentTileStrip
+                      state={stripHere}
+                      placement="card"
+                      preview={attachmentPreview}
+                      previewLoading={attachmentPreviewLoading}
+                      scope={activeWorkspaceId ? { workspaceId: activeWorkspaceId, threadId: activeThreadId } : null}
+                      engineLabel={agentDisplayName}
+                      {...attachmentStripHandlers}
+                    />
                   )}
                   {missingBytesKey === attachmentStripKey && (
                     <MissingBytesNotice
@@ -7518,6 +7826,12 @@ export function App() {
           />
         )}
       </Suspense>
+      {attachmentsEnabled && (
+        <>
+          <HeavySendDialog prompt={heavySendPrompt} />
+          <MobileUploadConfirmDialog prompt={mobileUploadPrompt} />
+        </>
+      )}
       {attachmentsEnabled && (
         <div className="hidden" aria-hidden>
           <input
