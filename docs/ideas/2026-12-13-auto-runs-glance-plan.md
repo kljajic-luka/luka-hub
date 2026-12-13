@@ -1,0 +1,146 @@
+# Auto-runs as a glance: plan, spec and kickoff
+
+- Date: 2026-12-13
+- Author: Claude Code (Opus 5.5), from a brainstorm with Luka
+- Status: agreed, not built. Decisions: [ADR 0065](../adr/0065-auto-runs-glance.md)
+- Replaces: `2026-12-13-auto-run-seat-order-control.md` (seats are no longer a control)
+
+**Acceptance test.** Today, when I add something to fix, I have to press Start, read five screens and guess whether "No change" means done, wrong or stuck. After this change, I can type one line, put the phone away, and later see in one look what was fixed and what needs me.
+
+## Pictures (the target)
+
+| File | Shows |
+|---|---|
+| [b.png](2026-12-13-auto-runs-glance/b.png) | The card on the Mac and the iPhone |
+| [states.png](2026-12-13-auto-runs-glance/states.png) | Two jobs, a day unfolded, nothing running, waiting, paused, the agent pick |
+| [job.png](2026-12-13-auto-runs-glance/job.png) | The page of a finished job |
+| [jobs.png](2026-12-13-auto-runs-glance/jobs.png) | The same page when it runs, needs Luka, or was already fixed |
+| [mockup.html](2026-12-13-auto-runs-glance/mockup.html) | The source, with exact sizes: open with `?v=b`, `states`, `job` or `jobs` |
+
+The colours in the mockup are the hub's dark tokens. Build with the real tokens from `apps/web/src/styles.css`, in light and dark. The texts are samples. `?v=a` and `?v=c` are looks Luka turned down.
+
+## The card
+
+- **Where:** a popover under the pill on the Mac (372 px wide), a bottom sheet as tall as its content on the iPhone. The thread behind stays usable on the Mac, with no scrim.
+- **Order, top to bottom:** the running job (large), other running jobs (one line each), Needs you, "N fixed today", "N fixed yesterday", the input. A part with nothing in it is not drawn.
+- **Large job:** agent icon and real model name, elapsed time, short title, one line on what it does now, three steps (Build, Check, Merge). The seven internal phases map onto these three. The first job stays on top until it ends, so nothing jumps.
+- **Needs you:** amber dot, short title, one line why, one button. At most two rows, then "N more need you".
+- **A day** unfolds in place, one day at a time, one line per job: what is better now, agent icon, time. It never shows a button.
+- **Input:** "What should be fixed?", grows with the text, Return adds. The job appears at the top at once, before the server answers, and says so with a retry if the server refuses.
+- **Pill:** "1 building", "Needs you" in amber, "3 fixed today", "Paused" or just the icon. One state, in that order of weight: needs you, building, paused, fixed.
+- **Never on the card:** finding numbers, A1 or A3, emails, tokens, budgets, diff sizes, file counts, commit ids, PR numbers, seats, the cap.
+- **Limits a test can check:** at rest with one running job and one that needs Luka, at most 60 words, at most 8 things to press, no scrolling at 390 x 844 and at 1440 x 900.
+
+## The job page
+
+It is the run's existing thread with a result block on top. The order is: one sentence, who and how long, before and after, one action, Details. The normal input is at the bottom and steers the job.
+
+- **Before and after** come from the QA kit's shots on `main` and on the change, at the same route, width and theme, cropped to what changed. When nothing visible changed there are no pictures, only one line on what was tested.
+- **Details** holds the conversation, PR link, diff, checks, usage and the proof. Nothing is lost, it is one press away.
+- **Undo** opens the revert PR as today (ADR 0027 decision 6), after one confirm in the same button.
+
+## Every way a job can end
+
+This table is the spec for the server and the list for the tests. "Tries" counts automatic runs for one job, at most 3.
+
+| # | What happened | What the hub does by itself | What Luka sees |
+|---|---|---|---|
+| 1 | Merged | Cleans the folder | Fixed line, result page |
+| 2 | Already fixed, proven | Closes the job, cleans | Fixed line, "Already fixed in #248", button Still happens |
+| 3 | "Already fixed" or "can't reproduce", not proven | A different agent tries, told what the first one claimed | Nothing but the new agent's icon |
+| 4 | Two agents could not reproduce it | Stops trying | Needs you: "Two agents couldn't make it happen", button Add detail |
+| 5 | The fix is in a protected path | Keeps the diagnosis | Needs you, button Fix: a normal thread with the diagnosis and Luka's own words in the input, not sent |
+| 6 | It needs a product decision | Keeps the question | Needs you, button Answer; the answer goes to the same conversation |
+| 7 | PR open but the gate says no (no proof possible, review blocks, too large) | Leaves the PR open | Needs you, the reason in plain words, button Look; the page offers Merge and Close |
+| 8 | Result file missing or broken | One repair turn (#248), then a different agent | Nothing until tries run out |
+| 9 | Crash, timeout or budget ceiling | Another try on a different agent, with the work so far | Nothing until tries run out |
+| 10 | Out of usage | Moves once to the next agent (ADR 0057), else waits for the first reset | "Starts at 8:59 PM" |
+| 11 | A picked agent is out or signed out | Waits for that agent, never swaps it | "Waits for Claude until 8:59 PM", or Needs you with Sign in |
+| 12 | Nobody is signed in | Nothing starts | Needs you, button Sign in |
+| 13 | The hub restarted in the middle | Continues the same job by itself, not counted as a try | Nothing |
+| 14 | `main` moved, or a conflict | Rebase or repair turn, as today | Nothing |
+| 15 | CI red | Up to 2 repairs, then row 7 | Nothing until then |
+| 16 | GitHub or the network is down | Retries with growing pauses, keeps the finished work | "Waiting for GitHub" |
+| 17 | Luka pressed Stop | Stops, keeps the work 7 days, **never starts again by itself** | "Stopped" in the day's list, button Try again on the page |
+| 18 | Luka pressed Undo | Revert PR through the gate | "Undone"; the job is not queued again |
+| 19 | 3 tries used | Stops trying | Needs you, one sentence on what was tried, button Try again |
+| 20 | 12 runs today | Waits for tomorrow | "Starts tomorrow" |
+| 21 | The same thing was added twice | Joins the job that exists | "Already working on it" |
+
+Rules behind the table:
+
+- The server decides the end and writes it as one value with one sentence. The web app draws it and never works it out from `reasons[]`.
+- "Already fixed" is proven when the agent names the fixing commit, the runner sees its test fail on that commit's parent and pass on today's `main`, and the reviewer agrees that the test covers everything in Luka's words. Use the existing proof runner in `proof.ts` with other base and head commits.
+- Every ending has a test before its UI exists.
+
+## What was found in the code (checked on `aba94c4`, 2026-12-13)
+
+| Finding | Where |
+|---|---|
+| The wrong model label | `apps/web/src/App.tsx` `autoRunModelLabel` reads Antigravity's chat pick; the run's own `model` and `effort` are already in the ledger |
+| One fixed model per lane | `apps/server/src/autoRun/lanes.ts` (`GOOGLE`, `CLAUDE`, `CODEX`), `guardrails.ts` `AUTO_RUN_MODEL` |
+| "No change" hides the truth | `runner.ts` at `res.slug === "no-change"`; `findings.ts` `findingOutcomeFor` |
+| The agent is told to write "Needs Luka:" inside a no-change result | `ops/prompts/autonomous-improvement.md`, "When it needs Luka" and section 5 |
+| Notes over 600 characters refused; only 800 reach the prompt | `findings.ts` (two checks), `FrictionButton.tsx`, `prompt.ts` `formatFinding` |
+| The fixer pack can miss completely: F4, about auto-runs, got `attachmentDraftSync.test.ts` and `api.ts` | `pack.ts`; F1 to F5 and the files of PRs 227, 229, 246 and 248 make a real test set |
+| A stopped run gives its finding back to the queue. With self-start that is an endless loop | `findings.ts` `findingOutcomeFor`, the last line |
+| A run that ends `held` sends no "needs you" push | `service.ts` `finished` |
+| The QA sweep adds findings to the same queue Luka's jobs use | `service.ts` `sweepIfDue`, `findings.ts` |
+| The reviewer is chosen per lane, so a picked Opus could review itself | `lanes.ts` `reviewPlan` |
+| Raw dictation is used as the title | `findings.ts`; `threadNaming.ts` already makes short titles for threads |
+| The app update already waits for live runs; a crash or a manual restart does not | `selfUpdate.ts` `busy`, `runner.ts` `recoverOrphans` |
+
+## Slices
+
+One PR per slice, in this order. Each leaves the app working, so it can stop after any of them.
+
+**1. Honest endings.** The ending table in the server: one `end` value and one sentence per run, short titles (at most 40 characters) and a result line, the real agent and model in every view, full notes (4,000 characters, all of it in the prompt), the prompt and the result file with separate results for already fixed, protected, needs a decision and can't reproduce. Old ledger rows still read. The sheet keeps working and shows the new sentences; the wrong header label is gone. A table-driven test with a fake agent plays every row that slice 1 can reach.
+*Stop here if:* a row cannot be told apart from another by what the runner knows. Say which one and ask.
+
+**2. It runs by itself.** Adding a job starts it. A small dispatcher wakes on: job added, run ended, usage reset, Pause lifted, hub start. One job is never started twice, also when two wake-ups come together. The pick per job, the second opinion, tries, Pause, continue after a restart, cleanup, and the hub's own finds kept apart from Luka's jobs. A better pack, measured on F1 to F5.
+*Stop here if:* 50 fake jobs with random endings and 5 hub restarts in between leave a lost job, a double start, or a folder nobody owns.
+
+**3. The card.** The popover and the iPhone sheet from the pictures, the pill, the input with the pick, the flag and "Queue as Auto Run" opening that input. The old sheet, seats, cap, Start panel and kill switch leave the app. `?autoRuns=1` links open the card.
+
+**4. The job page.** The result block, before and after, Undo, the one action per ending, Details.
+
+**5. Remove and prove.** Ratings and yield leave the app and the Morning Brief (the tables stay). Docs: `docs/auto-run.md` rewritten short, `docs/ui-spec.md`, ADR status, ledger row R12, the seat-order idea closed. Then the real runs.
+
+## How it is tested
+
+1. **Endings on every check:** the fake agent plays all 21 rows in `npm test`. Build its events from each agent's real stream shape (`docs/LESSONS.md`, 2026-12-13).
+2. **Scratch hub rehearsal:** extend `ops/qa/rehearsals/auto-run-start.mjs` or add one beside it. Real clicks: add, pick, pause, resume, stop, undo, fix in a thread, hub killed in the middle. Open every screenshot and look at it.
+3. **Craft gate:** Mac 1440 and iPhone 390, light and dark, Reduce Motion, VoiceOver names, 44 pt targets, the word and button limits above.
+4. **Real runs, once:** on the live hub after slice 4, three small real problems, one picked for Claude, one for Gemini, one for Codex, from adding to merged, then one Undo. Luka agreed to this usage. Do it before 2026-12-25, when the ChatGPT trial ends.
+5. **Done when:** all three real jobs end in a true line on the card without anyone touching them, and a week later no job is stuck, lost or wrongly called fixed.
+
+## Kickoff (copy from here)
+
+Model: **Opus 5.5**, thinking **high**.
+
+```text
+Rebuild Auto-runs in Luka Hub (repo kljajic-luka/luka-hub) from a 5-screen control panel into one small card that Luka understands in one look, and make every run end in a true, plain sentence. The design and every product decision are agreed. Your job is to build it and prove that it works.
+
+Read first, in this order:
+1. docs/ideas/2026-12-13-auto-runs-glance-plan.md (the spec: card, job page, the 21 endings, where the bugs are, slices, tests)
+2. docs/adr/0065-auto-runs-glance.md (what Luka decided, and the defaults)
+3. The pictures in docs/ideas/2026-12-13-auto-runs-glance/. Open each one and look at it: b.png, states.png, job.png, jobs.png. They are the target. mockup.html has the exact sizes.
+4. AGENTS.md, docs/LESSONS.md, the design system part of docs/ui-spec.md, then docs/auto-run.md for how the runner works today.
+
+Why this matters: Luka adds a problem from his phone and walks away. Today he comes back to 83 buttons, the wrong model name, and "No change" for three different truths. Of 19 runs in three days, 3 shipped. He has to be able to trust the card without opening anything.
+
+How to work:
+- Fetch origin/main and work in a fresh worktree. The main checkout runs the live hub: never build, pull or switch branches there. The plan was checked on aba94c4, so check its code notes against today's main first.
+- Build the five slices in order, one PR each, with a <type>/<slug> branch and auto-merge on. Watch each PR until it is MERGED before you start the next slice. Each slice has a "Stop here if" line: take it seriously.
+- Slice 1 starts with the table-driven test for the endings. Write the rows first, see them fail, then build.
+- Delete what the plan removes. Do not hide it, restyle it or leave it behind a flag.
+- Keep the merge gate, the protected paths and the size limits of ADR 0032 exactly as strong as they are. You may edit apps/server/src/autoRun/ because this is a normal session; runs still may not.
+- Never start, stop or steer runs on the live hub before the real-run step, and never change its queue or its ledger by hand. Use scratch hubs.
+- If the spec and the code disagree, or an ending is missing from the table, take the option that asks least of Luka and never lies to him, and note it in the PR. Ask Luka only for a new product decision, with the question tool and the recommended option first.
+
+The bar for the look: calm, native, instant. Only amber for "needs you" has colour, working is a grey spinner, done is neutral. No text that the pictures don't have. Before each UI PR, put your screenshot next to the picture at the same size and fix what differs, in light and dark, on Mac and iPhone.
+
+Check every slice with: node ops/qa/checks.mjs, the rehearsal on a scratch hub, and your own eyes on the screenshots. After slice 4 is live, do the three real runs (Claude, Gemini, Codex) and one Undo from the plan. Luka agreed to that usage. If one ends badly, fix the cause and repeat it.
+
+At the end tell Luka in a few plain sentences what is different for him, what you tested with real runs, and what you could not verify. Update STATE.md and the plan's status. If you run out of room between slices, stop after a merged PR and leave a kickoff for the next slice in the plan.
+```

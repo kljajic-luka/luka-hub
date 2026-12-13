@@ -2,7 +2,7 @@
 
 - Date: 2026-12-13
 - Author: Claude Code (Fable 5.2), from slice e of the agents plan (ADR 0057)
-- Status: idea, not built. Each item is a new control or a changed behaviour, so it is Luka's call.
+- Status: closed on 2026-12-13 by [ADR 0065](../adr/0065-auto-runs-glance.md): seats stop being a control, a waiting job is stopped from its page, and every job waits by itself when usage is out. The two reading nits go with the old sheet.
 
 Slice e stores the seat order and shows it as numbers in the seat list. Three things were left out on purpose:
 
