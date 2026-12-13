@@ -437,8 +437,16 @@ function parseClaudeStreamEvent(
  * text or thinking, while preserving tool calls, context usage, and a
  * paragraph break between multi-step text outputs.
  */
+/** One user turn for `--input-format stream-json`: a single NDJSON line. */
+export function claudeStdinMessage(prompt: string): string {
+  return `${JSON.stringify({
+    type: "user",
+    message: { role: "user", content: [{ type: "text", text: prompt }] }
+  })}\n`;
+}
+
 /** Flags that do not change the prompt's prefix. The model is recorded on its own; effort keeps the cache. */
-const CLAUDE_TURN_FLAGS = new Set(["--resume", "--output-format", "--model", "--effort"]);
+const CLAUDE_TURN_FLAGS = new Set(["--resume", "--input-format", "--output-format", "--model", "--effort"]);
 
 /**
  * What decides Claude's cached prefix, from the arguments of this run: each part on its own,
@@ -449,7 +457,7 @@ export function claudePromptPrefix(args: readonly string[], cwd?: string): Promp
   const rest: string[] = [];
   for (let i = 0; i < args.length; i++) {
     const flag = args[i];
-    if (flag === "--verbose" || flag === "--include-partial-messages") continue;
+    if (flag === "--print" || flag === "--verbose" || flag === "--include-partial-messages") continue;
     const values: string[] = [];
     // The prompt itself may start with a dash, so `-p` always takes the next argument.
     if (flag === "-p") {
@@ -985,8 +993,8 @@ export class ClaudeCodeAdapter implements AgentAdapter {
     const permissionMode =
       persona || req.sideQuestion ? "dontAsk" : execMode === "edit" ? this.editPermissionMode : "plan";
     const args = [
-      "-p",
-      prompt,
+      // With files the prompt goes over stdin (`claudeStdinMessage`), never in the arguments.
+      ...(req.promptOverStdin ? ["--print", "--input-format", "stream-json"] : ["-p", prompt]),
       "--output-format",
       "stream-json",
       "--verbose",
@@ -1087,6 +1095,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
         env,
         signal: r.signal,
         spawnFn: this.spawnFn,
+        ...(r.promptOverStdin ? { stdin: claudeStdinMessage(formatPromptWithContext(r.prompt, r.context)) } : {}),
         parseLine: (line) => {
           const events = parseClaudeNdjsonLine(line, this.id);
           if (this.onRateLimit) {
