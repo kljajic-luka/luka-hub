@@ -56,7 +56,7 @@ export interface SidebarRow {
   live?: boolean;
   progress?: { done: number; total: number };
   agent?: string;
-  diff?: { additions: number; deletions: number };
+  diff?: { additions: number; deletions: number; partial?: boolean };
   /** The agent may read but not change files (Ask mode). */
   readOnly: boolean;
 }
@@ -133,7 +133,7 @@ export function classifySidebarRow(thread: ThreadRecord, s: SidebarSignals): Sid
   const wt = s.worktrees?.get(id);
   const diff =
     wt && wt.changedCount > 0 && (wt.totalAdditions > 0 || wt.totalDeletions > 0)
-      ? { additions: wt.totalAdditions, deletions: wt.totalDeletions }
+      ? { additions: wt.totalAdditions, deletions: wt.totalDeletions, ...(wt.partial ? { partial: true } : {}) }
       : undefined;
   const reviews = s.reviews?.get(id);
   const extras = [worktreeLine(wt, thread.updatedAt, now), reviews?.length ? formatPendingReviewHeadline(reviews) : undefined].filter(

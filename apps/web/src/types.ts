@@ -245,6 +245,8 @@ export interface ThreadWorktreeSummary {
   totalAdditions: number;
   totalDeletions: number;
   aheadCommits: number;
+  /** A file was not read, so the totals leave it out. */
+  partial?: boolean;
 }
 
 /** Project dot colours (tokens `--color-project-*`); never amber, which means "Needs you". */

@@ -35,7 +35,7 @@ export function formatWorktreeHeadline(wt: ThreadWorktreeSummary): string {
     const files = `${wt.changedCount} ${wt.changedCount === 1 ? "file" : "files"} changed`;
     const diff =
       wt.totalAdditions > 0 || wt.totalDeletions > 0
-        ? ` (+${wt.totalAdditions} −${wt.totalDeletions})`
+        ? ` (+${wt.totalAdditions} −${wt.totalDeletions}${wt.partial ? ", partial" : ""})`
         : "";
     return `${files}${diff} on ${wt.branch}`;
   }

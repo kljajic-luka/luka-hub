@@ -9,6 +9,7 @@ import {
   isPlaceholderBranch,
   validateBranchName
 } from "./branchName.js";
+import { isProtectedPath, PROTECTED_LABEL } from "./protectedPaths.js";
 
 export { deriveBranchName, isPlaceholderBranch, validateBranchName };
 
@@ -62,6 +63,8 @@ export interface ThreadWorktreeSummary {
   totalAdditions: number;
   totalDeletions: number;
   aheadCommits: number;
+  /** A file was not read, so the totals leave it out. */
+  partial?: boolean;
 }
 
 export interface BrainSyncStatus {
@@ -487,15 +490,20 @@ export async function ensureThreadWorktree(opts: {
   });
 }
 
+/** `--numstat -z`: "add\tdel\tpath", or "add\tdel\t" then the old and the new name of a rename. */
 function parseNumstat(output: string): Map<string, { additions: number; deletions: number }> {
   const map = new Map<string, { additions: number; deletions: number }>();
-  for (const line of output.split(/\r?\n/)) {
-    if (!line.trim()) continue;
-    const parts = line.split("\t");
+  const fields = output.split("\0");
+  for (let i = 0; i < fields.length; i += 1) {
+    const parts = fields[i]!.split("\t");
     if (parts.length < 3) continue;
-    const add = Number.parseInt(parts[0], 10);
-    const del = Number.parseInt(parts[1], 10);
-    const filePath = parts.slice(2).join("\t");
+    const add = Number.parseInt(parts[0]!, 10);
+    const del = Number.parseInt(parts[1]!, 10);
+    let filePath = parts.slice(2).join("\t");
+    if (!filePath) {
+      filePath = fields[i + 2] ?? "";
+      i += 2;
+    }
     const prev = map.get(filePath) ?? { additions: 0, deletions: 0 };
     map.set(filePath, {
       additions: prev.additions + (Number.isFinite(add) ? add : 0),
@@ -504,6 +512,40 @@ function parseNumstat(output: string): Map<string, { additions: number; deletion
   }
   return map;
 }
+
+/** One changed file as Git names it: both names for a rename or copy, the new one last. */
+interface NamedChange {
+  code: string;
+  paths: string[];
+  /** A protected name on either side keeps the whole change unread. */
+  hidden: boolean;
+}
+
+async function changedNames(cwd: string, revs: string[], allowFailure = false): Promise<NamedChange[]> {
+  const res = await runGit(["diff", ...revs, "--name-status", "-z", "--find-renames"], { cwd, allowFailure });
+  const fields = res.stdout.split("\0");
+  const out: NamedChange[] = [];
+  for (let i = 0; i + 1 < fields.length; ) {
+    const code = fields[i++]!;
+    const paths = fields.slice(i, (i += /^[RC]/.test(code) ? 2 : 1));
+    out.push({ code, paths, hidden: paths.some(isProtectedPath) });
+  }
+  return out;
+}
+
+/** `git diff` over these names only. Git is never asked about a file left out. */
+async function diffOnly(cwd: string, args: string[], groups: string[][], allowFailure = false): Promise<string> {
+  let out = "";
+  // Bounded command lines. A rename's two names stay in one call.
+  for (let i = 0; i < groups.length; i += 400) {
+    const specs = [...new Set(groups.slice(i, i + 400).flat())].map((p) => `:(top,literal)${p}`);
+    out += (await runGit(["diff", ...args, "--", ...specs], { cwd, allowFailure })).stdout;
+  }
+  return out;
+}
+
+/** The older diff view's row for a protected file: its name and nothing else. */
+const protectedBlock = (p: string) => `diff --git a/${p} b/${p}\n${PROTECTED_LABEL}\n`;
 
 function normalizePorcelainStatus(code: string): FileChangeSummary["status"] {
   if (code.includes("?")) return "?";
@@ -514,6 +556,8 @@ function normalizePorcelainStatus(code: string): FileChangeSummary["status"] {
   if (code.includes("C")) return "C";
   return "M";
 }
+
+const isWithin = (p: string, scope: string) => p === scope || p.startsWith(`${scope}/`);
 
 function countUntrackedLines(buf: Buffer): number {
   if (buf.length === 0) return 0;
@@ -544,7 +588,7 @@ export async function getGitStatus(
     }
   }
 
-  const statusRes = await runGit(["-c", "core.quotepath=false", "status", "--porcelain=v1", "-b"], {
+  const statusRes = await runGit(["-c", "core.quotepath=false", "status", "--porcelain=v1", "-b", "-z"], {
     cwd: realDir,
     allowFailure: true
   });
@@ -566,7 +610,7 @@ export async function getGitStatus(
     return empty;
   }
 
-  const lines = statusRes.stdout.split(/\r?\n/);
+  const lines = statusRes.stdout.split("\0");
   const noCommitsYet = lines.some((l) => l.startsWith("## No commits yet on "));
   if (noCommitsYet) {
     const headCheck = await runGit(["rev-parse", "--verify", "HEAD"], {
@@ -592,20 +636,14 @@ export async function getGitStatus(
     }
   }
 
-  const [unstagedNumRes, stagedNumRes] = await Promise.all([
-    runGit(["-c", "core.quotepath=false", "diff", "--numstat"], { cwd: realDir }),
-    runGit(["-c", "core.quotepath=false", "diff", "--cached", "--numstat"], { cwd: realDir })
-  ]);
-
-  const unstagedStats = parseNumstat(unstagedNumRes.stdout);
-  const stagedStats = parseNumstat(stagedNumRes.stdout);
-
   let branch = "HEAD";
   let ahead = 0;
   let behind = 0;
-  const files: FileChangeSummary[] = [];
+  const entries: { indexCode: string; workCode: string; relPath: string; hidden: boolean }[] = [];
+  const unread: string[] = [];
 
-  for (const line of lines) {
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]!;
     if (!line) continue;
     if (line.startsWith("## ")) {
       const header = line.slice(3).trim();
@@ -620,23 +658,35 @@ export async function getGitStatus(
 
     const indexCode = line[0] ?? " ";
     const workCode = line[1] ?? " ";
-    let relPath = line.slice(3);
-    if (relPath.includes(" -> ")) {
-      relPath = relPath.split(" -> ").pop() ?? relPath;
-    }
-    if (relPath.startsWith('"') && relPath.endsWith('"')) {
-      relPath = relPath.slice(1, -1);
-    }
+    const relPath = line.slice(3);
+    // With -z a rename or copy is followed by the name it came from.
+    const names = /[RC]/.test(line.slice(0, 2)) ? [relPath, lines[++i] ?? ""] : [relPath];
+    const hidden = names.some(isProtectedPath);
+    if (hidden && indexCode !== "?") unread.push(...names);
+    entries.push({ indexCode, workCode, relPath, hidden });
+  }
 
+  // Git counts lines by reading files, so protected names are left out of the question.
+  const excluded = unread.map((p) => `:(top,exclude,literal)${p}`);
+  const [unstagedNumRes, stagedNumRes] = await Promise.all([
+    runGit(["-c", "core.quotepath=false", "diff", "--numstat", "-z", "--", ...excluded], { cwd: realDir }),
+    runGit(["-c", "core.quotepath=false", "diff", "--cached", "--numstat", "-z", "--", ...excluded], { cwd: realDir })
+  ]);
+
+  const unstagedStats = parseNumstat(unstagedNumRes.stdout);
+  const stagedStats = parseNumstat(stagedNumRes.stdout);
+  const files: FileChangeSummary[] = [];
+
+  for (const { indexCode, workCode, relPath, hidden } of entries) {
     const untracked = indexCode === "?" && workCode === "?";
     const staged = !untracked && indexCode !== " ";
     const unstaged = !untracked && workCode !== " ";
     const st = unstagedStats.get(relPath);
     const sc = stagedStats.get(relPath);
-    let additions = (st?.additions ?? 0) + (sc?.additions ?? 0);
-    const deletions = (st?.deletions ?? 0) + (sc?.deletions ?? 0);
+    let additions = hidden ? 0 : (st?.additions ?? 0) + (sc?.additions ?? 0);
+    const deletions = hidden ? 0 : (st?.deletions ?? 0) + (sc?.deletions ?? 0);
 
-    if (untracked && additions === 0) {
+    if (untracked && !hidden && additions === 0) {
       try {
         const absFile = path.resolve(realDir, relPath);
         const stat = await fs.lstat(absFile);
@@ -655,7 +705,9 @@ export async function getGitStatus(
       unstaged,
       untracked,
       additions,
-      deletions
+      deletions,
+      // Zero here means "not counted", which the label says.
+      ...(hidden ? { label: PROTECTED_LABEL } : {})
     });
   }
 
@@ -779,7 +831,8 @@ export async function getWorktreeActivity(opts: {
     changedCount: status.changedCount,
     totalAdditions: status.totalAdditions,
     totalDeletions: status.totalDeletions,
-    aheadCommits
+    aheadCommits,
+    ...(status.files.some((f) => f.label) ? { partial: true } : {})
   };
 }
 
@@ -797,37 +850,33 @@ export async function getBranchDiff(opts: {
   const safePath = opts.filePath ? validateRepoRelativePath(realRepo, opts.filePath) : undefined;
   const range = `${opts.targetBranch}...${opts.sourceBranch}`;
 
-  const [nameStatusRes, numstatRes, diffRes] = await Promise.all([
-    runGit(["diff", "--name-status", range], { cwd: realRepo, allowFailure: true }),
-    runGit(["diff", "--numstat", range], { cwd: realRepo, allowFailure: true }),
-    runGit(safePath ? ["diff", range, "--", safePath] : ["diff", range], {
-      cwd: realRepo,
-      allowFailure: true
-    })
+  const changes = await changedNames(realRepo, [range], true);
+  const shown = changes.filter((c) => !c.hidden);
+  // A named file narrows the text, never the list of files.
+  const wanted = (c: NamedChange) => (safePath ? c.paths.filter((p) => isWithin(p, safePath)) : c.paths);
+  const [numstat, body] = await Promise.all([
+    diffOnly(realRepo, ["--numstat", "-z", range], shown.map((c) => c.paths), true),
+    diffOnly(realRepo, [range], shown.map(wanted).filter((paths) => paths.length), true)
   ]);
 
-  const stats = parseNumstat(numstatRes.stdout);
-  const files: FileChangeSummary[] = [];
-  for (const line of nameStatusRes.stdout.split(/\r?\n/)) {
-    if (!line.trim()) continue;
-    const parts = line.split("\t");
-    if (parts.length < 2) continue;
-    const rawCode = parts[0] ?? "M";
-    const filePath = parts[parts.length - 1] ?? "";
-    if (!filePath) continue;
-    const st = stats.get(filePath);
-    files.push({
+  const stats = parseNumstat(numstat);
+  const files: FileChangeSummary[] = changes.map((c) => {
+    const filePath = c.paths.at(-1)!;
+    const st = c.hidden ? undefined : stats.get(filePath);
+    return {
       path: filePath,
-      status: normalizePorcelainStatus(rawCode),
+      status: normalizePorcelainStatus(c.code),
       staged: true,
       unstaged: false,
       untracked: false,
       additions: st?.additions ?? 0,
-      deletions: st?.deletions ?? 0
-    });
-  }
+      deletions: st?.deletions ?? 0,
+      ...(c.hidden ? { label: PROTECTED_LABEL } : {})
+    };
+  });
 
-  const { diff, truncated } = truncateDiff(diffRes.stdout);
+  const blocks = changes.filter((c) => c.hidden && wanted(c).length).map((c) => protectedBlock(c.paths.at(-1)!));
+  const { diff, truncated } = truncateDiff(blocks.join("") + body);
   return {
     diff,
     files,
@@ -843,36 +892,47 @@ export async function getGitDiff(
   const status = await getGitStatus(realDir);
   const safePath = opts.filePath ? validateRepoRelativePath(realDir, opts.filePath) : undefined;
 
-  const diffArgs = ["diff"];
-  if (opts.staged) diffArgs.push("--cached");
-  if (safePath) {
-    diffArgs.push("--", safePath);
+  const revs = opts.staged ? ["--cached"] : [];
+  const changes = await changedNames(realDir, revs);
+  const shown: string[][] = [];
+  // Protected names go first, so a long diff can never cut them off.
+  const blocks = new Set<string>();
+  for (const change of changes) {
+    const paths = safePath ? change.paths.filter((p) => isWithin(p, safePath)) : change.paths;
+    if (!paths.length) continue;
+    if (change.hidden) blocks.add(protectedBlock(change.paths.at(-1)!));
+    else shown.push(paths);
   }
-  const diffRes = await runGit(diffArgs, { cwd: realDir });
-  let diffText = diffRes.stdout;
 
-  if (!opts.staged) {
-    const untrackedFiles = status.files.filter(
-      (f) => f.untracked && (!safePath || f.path === safePath)
-    );
-    for (const file of untrackedFiles) {
-      if (Buffer.byteLength(diffText, "utf8") >= MAX_DIFF_BYTES) break;
-      const absFile = path.resolve(realDir, file.path);
-      try {
-        const content = await fs.readFile(absFile, "utf8");
-        const contentLines = content.split(/\r?\n/);
-        const formatted = [
-          `diff --git a/${file.path} b/${file.path}`,
-          "new file mode 100644",
-          "--- /dev/null",
-          `+++ b/${file.path}`,
-          `@@ -0,0 +1,${contentLines.length} @@`,
-          ...contentLines.map((l) => `+${l}`)
-        ].join("\n");
-        diffText = diffText ? `${diffText}\n${formatted}` : formatted;
-      } catch {
-        // Ignore unreadable/binary untracked file
-      }
+  const untrackedFiles = opts.staged ? [] : status.files.filter(
+    (f) => f.untracked && (!safePath || f.path === safePath)
+  );
+  for (const file of untrackedFiles) {
+    if (isProtectedPath(file.path)) blocks.add(protectedBlock(file.path));
+  }
+
+  let diffText = [...blocks].join("") + (await diffOnly(realDir, revs, shown));
+
+  for (const file of untrackedFiles) {
+    if (Buffer.byteLength(diffText, "utf8") >= MAX_DIFF_BYTES) break;
+    if (isProtectedPath(file.path)) continue;
+    const absFile = path.resolve(realDir, file.path);
+    try {
+      // A link is never followed: it could point at a protected file.
+      if (!(await fs.lstat(absFile)).isFile()) continue;
+      const content = await fs.readFile(absFile, "utf8");
+      const contentLines = content.split(/\r?\n/);
+      const formatted = [
+        `diff --git a/${file.path} b/${file.path}`,
+        "new file mode 100644",
+        "--- /dev/null",
+        `+++ b/${file.path}`,
+        `@@ -0,0 +1,${contentLines.length} @@`,
+        ...contentLines.map((l) => `+${l}`)
+      ].join("\n");
+      diffText = diffText ? `${diffText}\n${formatted}` : formatted;
+    } catch {
+      // Ignore unreadable/binary untracked file
     }
   }
 
