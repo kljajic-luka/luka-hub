@@ -2,6 +2,10 @@
 
 Done entries that left the active `STATE.md`, newest first (ADR 0042 decision 7). The hub moves entries here when it writes the state; agents editing `STATE.md` by hand move the oldest Done entry here too.
 
+## 2026-12-13 (moved by Tidy up slice 4)
+
+- **Tidy up v3 slice 2 (2026-12-13, `feat/tidy-composer`)** Composer on web and iOS: words stream into the box, frame chips, Restore, Changes, Undo.
+
 ## 2026-12-13 (moved by Tidy up slice 3)
 
 - **Auto-run receipts (2026-12-13)** Completed no-change runs show the agent’s reason, including existing runs.

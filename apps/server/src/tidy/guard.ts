@@ -27,6 +27,9 @@ export type TidyGuardHit =
 
 const ABBREVIATIONS = /(?:\b(?:e\.g|i\.e|etc|vs|approx|np[rR]?|tj|itd|sl)\.|(?:^|\s)\d{1,2}\.)$/;
 
+/** A short line ending in a colon. */
+const HEADING = /^(?:#+\s*)?(?:\S+\s+){0,3}\S+:$/;
+
 /** Sentences and lines of a text, in order, without the whitespace between them. */
 export function splitSentences(text: string): string[] {
   const out: string[] = [];
@@ -137,11 +140,18 @@ export function guardTidy(opts: {
   repoFiles?: readonly string[];
   repoRoot?: string;
   mask?: Pick<MaskedText, "values" | "tag">;
+  /**
+   * The reply may say a repeated point once (Restructure). A negation is then lost only when
+   * a sentence of his has no sentence left that still says it, not when there are fewer words.
+   */
+  merged?: boolean;
 }): TidyGuardHit[] {
   const { original, cleaned } = opts;
   const hits: TidyGuardHit[] = [];
   const originalSentences = splitSentences(original);
-  const cleanedSentences = splitSentences(cleaned);
+  // A heading Restructure added ("Streak:") shares its one word with many of his sentences and
+  // would pass for any of them: it is never taken as what a sentence became.
+  const cleanedSentences = splitSentences(cleaned).filter((s) => !opts.merged || !HEADING.test(s));
   const cleanedLower = cleaned.toLowerCase();
   const restoreFor = (find: (sentence: string) => boolean): TidyRestore => {
     const sentence = originalSentences.find(find) ?? "";
@@ -174,15 +184,15 @@ export function guardTidy(opts: {
   const before = findNegations(original);
   const after = findNegations(cleaned);
   for (const [family, words] of before) {
-    const missing = words.length - (after.get(family)?.length ?? 0);
-    if (missing <= 0) continue;
-    // The sentence that lost it: the first one whose closest cleaned sentence has fewer.
+    // The sentences that lost it: those whose closest cleaned sentence has fewer.
     const holders = originalSentences.filter((s) => familyCount(s, family) > 0);
-    const lost =
-      holders.find((s) => {
-        const twin = closestSentence(s, cleanedSentences);
-        return !twin || familyCount(twin, family) < familyCount(s, family);
-      }) ?? holders[0] ?? "";
+    const short = holders.filter((s) => {
+      const twin = closestSentence(s, cleanedSentences);
+      return !twin || familyCount(twin, family) < familyCount(s, family);
+    });
+    const missing = opts.merged ? short.length : words.length - (after.get(family)?.length ?? 0);
+    if (missing <= 0) continue;
+    const lost = short[0] ?? holders[0] ?? "";
     const token = findNegations(lost).get(family)?.[0] ?? words[0];
     hits.push({ kind: "negation", token, missing, sentence: lost, replaces: lost ? closestSentence(lost, cleanedSentences) : null });
   }

@@ -44,6 +44,9 @@ const STOPWORDS = new Set(
 const words = (text: string): string[] => text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
 const content = (list: readonly string[]) => list.filter((w) => w.length > 1 && !STOPWORDS.has(w));
 
+/** The words of a text that say what it is about: no function words, no spoken fillers. */
+export const tellingWords = (text: string): string[] => content(words(text));
+
 /** What a word like "ADR" or "ledger" says about which files he can mean. */
 const KINDS: { trigger: RegExp; keep: (d: TidyDoc) => boolean; adds?: string }[] = [
   { trigger: /^(adrs?|decisions?)$/, keep: (d) => d.adr !== null },

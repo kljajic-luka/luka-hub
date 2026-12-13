@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /* global console, fetch, process, setTimeout */
 /**
- * Rehearsal of the Tidy up composer (ADR 0061, slice 2) on a scratch hub.
+ * Rehearsal of the Tidy up composer (ADR 0061, slices 2 to 4) on a scratch hub.
  *
  *   node ops/qa/rehearsals/tidy-composer.mjs [--runs 3] [--out DIR] [--keep]
  *
@@ -21,6 +21,10 @@
  *   2. Undo brings back the exact text, and the run log says `undone`.
  *   3. Esc while the words stream brings back the exact text and caret, and the log says the
  *      run was cancelled.
+ *   4. A short, vague note: how many questions the real call asked, and that answering one puts
+ *      it under Decided in what gets sent.
+ *   5. A long note: Restructure for real (Sonnet at medium effort), `--runs` times per width:
+ *      the time to the first grouped word and to the landing, and what the guard found.
  *
  * The checks are about outcomes (a text landed, the row is there, the log has the row), not
  * about the model's exact words.
@@ -51,6 +55,11 @@ const ROW = '[data-craft="tidy-row"]';
 /** A made-up dictated note: fillers, a repeat, a number, a path and a "never". */
 const SAMPLE =
   "um so the the practice streak on the home screen, it should uh count a day when I played at least 10 minutes, not just when I opened the app, you know. and like the number should sit in src/home/StreakBadge.tsx next to the flame. also never reset the streak when the phone is offline, I mean just keep the last value. I think maybe we want a small test for the the midnight edge too, not sure. um and check it against the streak day decision, and uh update README.md after.";
+/** Short and open on purpose: where it shows and which sound are not said. */
+const VAGUE = "um add a counter for how many days in a row I practiced and uh a little sound when it goes up, you know";
+/** A made-up note that jumps between four things and says one of them twice. */
+const NOTE =
+  "um so first the practice streak, it should count a day when I played at least 10 minutes, not just opened the app. then the metronome, the click is way too quiet on the phone, like make it 20 percent louder but keep the woodblock sound. oh and for the streak, never reset it when the phone is offline, just keep the last value. the home screen also needs the next lesson at the top, above the streak card, because I keep scrolling for it. also for the metronome don't touch the tempo slider, people like it. and uh before the release I want the README.md updated and a small test for the midnight edge of the streak. on the home screen remove the old tips banner, nobody reads it. and again, the click has to be louder on the phone, that is the main complaint. for the release, ship it to TestFlight on Friday only if the tests pass, and if they don't, tell me first and ship nothing. last thing, the home screen should open in under 1 second, it takes like 3 now.";
 const LONG = `${SAMPLE} ${SAMPLE.replace("10 minutes", "15 minutes")} ${SAMPLE.replace("10 minutes", "20 minutes")}`;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -143,7 +152,7 @@ process.on("exit", () => {
   chrome?.kill("SIGKILL");
   hub.kill("SIGKILL");
   if (keep) return;
-  fs.rmSync(SCR, { recursive: true, force: true });
+  fs.rmSync(SCR, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   // The Claude CLI keeps a session folder per working folder: drop the ones of this scratch hub.
   const projects = path.join(CLAUDE_CONFIG_DIR, "projects");
   for (const name of fs.existsSync(projects) ? fs.readdirSync(projects) : []) {
@@ -167,7 +176,7 @@ log("personal Claude account on the scratch hub:", await confirmPersonalClaude(b
 const tidyRows = () => {
   const db = new DatabaseSync(dbPath, { readOnly: true });
   try {
-    return db.prepare("SELECT id, status, agent, model, kind, first_word_ms, total_ms, outcome, length(raw_text) AS raw, length(cleaned_text) AS cleaned, guard_json FROM tidy_runs ORDER BY created_at").all();
+    return db.prepare("SELECT id, mode, status, agent, model, kind, first_word_ms, total_ms, outcome, length(raw_text) AS raw, length(cleaned_text) AS cleaned, guard_json, questions_json, cleaned_text FROM tidy_runs ORDER BY created_at").all();
   } finally {
     db.close();
   }
@@ -218,6 +227,7 @@ const { wsUrl } = await launchChrome(chromeBin, path.join(SCR, "chrome"), { onSp
 browser = await connect(wsUrl);
 
 const measured = [];
+const restructured = [];
 for (const width of [1440, 390]) {
   const mobile = width < 1024;
   const page = await browser.page();
@@ -299,6 +309,76 @@ for (const width of [1440, 390]) {
   assert.deepEqual(await q(`(() => { const t = document.querySelector(${JSON.stringify(COMPOSER)}); return [t.selectionStart, t.selectionEnd]; })()`), [40, 40], "and the caret");
   await until("the log to say cancelled", () => tidyRows().at(-1).status === "cancelled", 10_000);
   log("ok  ", `${width} px: Esc mid-stream gave back the exact text and caret; the log says cancelled`);
+
+  const click = (selector) => q(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); el?.click(); return Boolean(el); })()`);
+  const tidied = async () => {
+    await realPress();
+    await until("the frame row", () => q(`Boolean(document.querySelector('${ROW}[data-phase="done"]'))`), 45_000, 50);
+    await sleep(700);
+  };
+  const undo = async () => {
+    await page.evaluate(`(() => { [...document.querySelectorAll('${ROW} button')].find((b) => b.textContent.trim() === "Undo").click(); return true; })()`);
+    await until("Undo to close the row", () => q(`!document.querySelector('${ROW}')`), 5_000);
+  };
+  const noCut = () => q(`(() => { const edge = document.querySelector("[data-tidy-chips]").getBoundingClientRect().right; return [...document.querySelectorAll("[data-tidy-chips] button")].filter((b) => b.getBoundingClientRect().right > edge + 1).length; })()`);
+
+  assert.equal(await setDraft(VAGUE), VAGUE);
+  await tidied();
+  const asked = JSON.parse(tidyRows().at(-1).questions_json);
+  assert.ok(asked.length <= 3, "at most three questions");
+  assert.equal(await noCut(), 0, "a chip is cut off");
+  log("ok  ", `${width} px: the vague note got ${asked.length} question(s): ${JSON.stringify(asked.map((x) => `${x.question} [${x.options.join(" | ")}]`))}`);
+  if (asked.length) {
+    await page.screenshot(path.join(OUT, `questions-${width}.png`));
+    const own = await click(`[data-tidy-chips] [data-tidy-question="q1"]`);
+    if (!own) await click("[data-tidy-more]");
+    await until("the options", () => q(`Boolean(document.querySelector('[data-tidy-options="q1"]'))`), 5_000);
+    await click('[data-tidy-options="q1"] [data-tidy-answer="1"]');
+    await sleep(200);
+    await click("[data-tidy-kind]");
+    await until("the kind menu", () => q(`Boolean(document.querySelector("[data-tidy-frame-text]"))`), 5_000);
+    const sent = await q(`document.querySelector("[data-tidy-frame-text]").innerText`);
+    await page.press("Escape");
+    await until("the menu to close", () => q(`!document.querySelector("[data-tidy-frame-menu]")`), 5_000);
+    assert.ok(sent.includes("<decided>") && sent.includes(asked[0].options[1]), `the answer is not in what gets sent: ${sent}`);
+  }
+  await undo();
+
+  for (let n = 1; n <= runs; n += 1) {
+    assert.equal(await setDraft(NOTE), NOTE);
+    await tidied();
+    const cleaned = await value();
+    const rowBefore = await q(`document.querySelector('${ROW}').offsetHeight`);
+    assert.equal(await noCut(), 0, "a chip is cut off");
+    const own = await click("[data-tidy-chips] [data-tidy-restructure]");
+    if (!own) {
+      await click("[data-tidy-more]");
+      await until("Restructure under +N", () => q(`Boolean(document.querySelector("[data-tidy-restructure]"))`), 5_000);
+      await click("[data-tidy-restructure]");
+    }
+    const startedAt = Date.now();
+    await until("the first grouped word", () => q(`Boolean(document.querySelector("[data-tidy-stream] .tidy-fresh"))`), 45_000, 30);
+    const firstWordsMs = Date.now() - startedAt;
+    await until("the grouped version", () => q(`Boolean(document.querySelector('${ROW}[data-phase="done"]'))`), 90_000, 50);
+    const landedMs = Date.now() - startedAt;
+    await sleep(600);
+    const row = tidyRows().at(-1);
+    assert.equal(row.mode, "restructure", "the second call is logged as a restructure");
+    assert.equal(row.status, "done", "the restructure call failed open");
+    const grouped = await value();
+    assert.notEqual(grouped, cleaned, "the grouped text is in the box");
+    assert.equal(await q(`document.querySelector('${ROW}').offsetHeight`), rowBefore, "the row changed height");
+    assert.equal(await q(`document.querySelectorAll('[aria-label="Which version is in the box"] button').length`), 3, "the switch has a third state");
+    if (n === 1) {
+      await page.screenshot(path.join(OUT, `grouped-${width}.png`));
+      fs.writeFileSync(path.join(OUT, `grouped-${width}.txt`), `${cleaned}\n\n=== grouped ===\n\n${grouped}\n`);
+    }
+    await undo();
+    assert.equal(await value(), NOTE, "Undo brings back the exact text");
+    const one = { width, run: n, words: NOTE.split(/\s+/).length, firstWordsMs, landedMs, serverFirstWordMs: row.first_word_ms, serverTotalMs: row.total_ms, model: row.model, guard: JSON.parse(row.guard_json).map((h) => (h.token ? `${h.kind}:${h.token}` : h.kind)), ratio: Math.round((grouped.length / cleaned.length) * 100) / 100 };
+    restructured.push(one);
+    log("ok  ", JSON.stringify(one));
+  }
   await setDraft("");
   await page.close();
 }
@@ -312,11 +392,17 @@ const summary = {
   landedMs: { median: median(done.map((m) => m.landedMs)), max: Math.max(...done.map((m) => m.landedMs)) },
   frames: { total: done.reduce((n, m) => n + m.frames, 0), p95Worst: Math.max(...done.map((m) => m.p95 ?? 0)), slowest: Math.max(...done.map((m) => m.worst ?? 0)), over50: done.reduce((n, m) => n + m.over50, 0) },
   movedAtLanding: false,
+  restructure: {
+    firstWordsMs: { median: median(restructured.map((m) => m.firstWordsMs)), max: Math.max(...restructured.map((m) => m.firstWordsMs)) },
+    landedMs: { median: median(restructured.map((m) => m.landedMs)), max: Math.max(...restructured.map((m) => m.landedMs)) },
+    runs: restructured
+  },
   runs: done
 };
 fs.writeFileSync(path.join(OUT, "tidy-composer.json"), `${JSON.stringify(summary, null, 1)}\n`);
 log(`pressed: median ${summary.pressedMs.median} ms (max ${summary.pressedMs.max}); first words: median ${summary.firstWordsMs.median} ms (${summary.firstWordsMs.min} to ${summary.firstWordsMs.max}); landed: median ${summary.landedMs.median} ms`);
 log(`frames while streaming: ${summary.frames.total}, slowest ${summary.frames.slowest} ms, ${summary.frames.over50} over 50 ms; nothing moved at the landing`);
+log(`restructure: first words median ${summary.restructure.firstWordsMs.median} ms (max ${summary.restructure.firstWordsMs.max}); landed median ${summary.restructure.landedMs.median} ms (max ${summary.restructure.landedMs.max})`);
 log(`wrote ${path.join(OUT, "tidy-composer.json")}`);
 await browser.shutdown?.();
 browser.close?.();

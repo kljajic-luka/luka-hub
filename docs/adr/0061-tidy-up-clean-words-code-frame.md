@@ -1,7 +1,7 @@
 # 0061. Tidy up v3: the model cleans the words, code builds the frame
 
 - Date: 2026-12-12
-- Status: Accepted. Slices 1 (server), 2 (composer, web and iOS) and 3 (grounding) built on 2026-12-13; slices 4 and 5 open. Decision 7's word list for whisper was measured and not turned on: no size helped (plan, "Slice 3 result")
+- Status: Accepted. Slices 1 (server), 2 (composer, web and iOS), 3 (grounding) and 4 (question chips and Restructure) built on 2026-12-13; slice 5 open. Decision 7's word list for whisper was measured and not turned on: no size helped (plan, "Slice 3 result")
 - Deciders: Luka (nine interactive answers), Claude Code
 - Amends: ADR 0047 decisions 6, 7 and 9, and replaces its slices 2 and 3. Builds on ADR 0038 and ADR 0021.
 - Plan, measurements and slice 1 kickoff: [docs/ideas/2026-12-12-tidy-up-clean-and-frame-plan.md](../ideas/2026-12-12-tidy-up-clean-and-frame-plan.md)

@@ -8,17 +8,19 @@ import type { TidyRunnerReply } from "../src/promptTidy.js";
 import { createAppServer } from "../src/server.js";
 import {
   buildTidyCleanUserTurn,
+  buildTidyRestructureUserTurn,
   parseTidyTrailer,
   splitTidyReply,
   TIDY_CLEAN_SYSTEM_PROMPT,
   TIDY_CLOSING_LINE,
+  TIDY_RESTRUCTURE_SYSTEM_PROMPT,
   TIDY_SENTINEL,
   TIDY_THREAD_BUDGET,
   tidyProtectedLiterals,
   tidyThreadExcerpt
 } from "../src/tidy/cleanPrompt.js";
 import { closestSentence, findNegations, guardTidy, splitSentences, type TidyGuardHit } from "../src/tidy/guard.js";
-import { hideSecrets, maskSecrets, missingPlaceholders, partialPlaceholderTail, unmaskSecrets } from "../src/tidy/mask.js";
+import { createMasker, hideSecrets, maskSecrets, missingPlaceholders, partialPlaceholderTail, unmaskSecrets } from "../src/tidy/mask.js";
 import {
   adapterTidyRunner,
   createTidyStreamFilter,
@@ -28,6 +30,7 @@ import {
   type TidyCleanRunner,
   type TidyStreamEvent
 } from "../src/tidy/stream.js";
+import { keptTidyQuestions, tidyVoicedDoubt } from "../src/tidy/questions.js";
 
 const TRAILER = `${TIDY_SENTINEL}\n{"kind":"execute","ambition":"solid","refs":[],"questions":[]}`;
 const GH = `ghp_${"a1B2".repeat(9)}`;
@@ -95,6 +98,34 @@ describe("secret masking", () => {
   it("hides secrets one way in text the model only reads", () => {
     expect(hideSecrets(`earlier I pasted ${GH}`)).toBe("earlier I pasted [secret hidden]");
     expect(hideSecrets("nothing here")).toBe("nothing here");
+  });
+});
+
+describe("one masker for two texts", () => {
+  it("gives a value the same placeholder in each", () => {
+    const masker = createMasker([`key ${GH} and HUB_TOKEN=correct-horse-battery`, `HUB_TOKEN=correct-horse-battery then ${GH}`]);
+    const first = masker(`key ${GH} and HUB_TOKEN=correct-horse-battery`);
+    const second = masker(`HUB_TOKEN=correct-horse-battery then ${GH}`);
+    expect(first.masked).toBe("key __HUB_SECRET_1__ and HUB_TOKEN=__HUB_SECRET_2__");
+    expect(second.masked).toBe("HUB_TOKEN=__HUB_SECRET_2__ then __HUB_SECRET_1__");
+    expect(second.values).toBe(first.values);
+  });
+});
+
+describe("questions that may become chips", () => {
+  const q = (question: string, options = ["Yes", "No"]) => ({ id: "q9", question, options, defaultIndex: 0 });
+
+  it("drops one that settles a doubt he voiced, and keeps the rest", () => {
+    const message = "make the streak survive a missed day. maybe the flame and the number should be smaller, not sure. add a sound.";
+    expect(tidyVoicedDoubt(q("Make the flame and number smaller?"), message)).toBe(true);
+    expect(tidyVoicedDoubt(q("Which sound?"), message)).toBe(false);
+    expect(tidyVoicedDoubt(q("Where should the streak show?"), message)).toBe(false);
+    expect(tidyVoicedDoubt(q("Koliko dugo čuvati nacrt?"), "Sačuvaj nacrt. Ne znam koliko dugo da čuvam nacrt.")).toBe(true);
+    expect(keptTidyQuestions([q("Make the flame and number smaller?"), q("Which sound?")], message, "HUB_SECRET")).toEqual([{ ...q("Which sound?"), id: "q1" }]);
+  });
+
+  it("drops one about a hidden value", () => {
+    expect(keptTidyQuestions([q("Keep __HUB_SECRET_1__ here?"), q("Where?", ["__HUB_SECRET_1__", "Nowhere"])], "set it up", "HUB_SECRET")).toEqual([]);
   });
 });
 
@@ -251,6 +282,17 @@ describe("the guard", () => {
     expect(kinds(hits).sort()).toEqual(["literal:__HUB_SECRET_1__", "unknown_path:apps/server/src/secrets.ts"]);
     expect(JSON.stringify(hits)).not.toContain(GH);
     expect(guardTidy({ original: "look at server.ts", cleaned: "Look at apps/server/src/server.ts.", repoFiles: ["apps/server/src/server.ts"] })).toEqual([]);
+  });
+
+  it("lets Restructure say a repeated point once, and still catches a lost one", () => {
+    const original = "Streak never resets on a missed day. The flame stays. The streak never resets on a missed day. Don't add a popup.";
+    const merged = "Streak:\nThe streak never resets on a missed day.\nThe flame stays.\n\nPopups:\nDon't add a popup.";
+    expect(guardTidy({ original, cleaned: merged, merged: true })).toEqual([]);
+    // Without the allowance, one "never" fewer is a finding.
+    expect(kinds(guardTidy({ original, cleaned: merged }))).toEqual(["negation:never"]);
+    const lost = "Streak:\nThe streak never resets on a missed day.\nThe flame stays.\n\nPopups:\nAdd a popup.";
+    const [hit] = guardTidy({ original, cleaned: lost, merged: true });
+    expect(hit).toMatchObject({ kind: "negation", token: "Don't", missing: 1, sentence: "Don't add a popup.", replaces: "Add a popup." });
   });
 
   it("splits sentences without breaking on list numbers or abbreviations", () => {
@@ -457,6 +499,30 @@ describe("runTidyClean", () => {
     expect(next.calls).toHaveLength(0);
   });
 
+  it("restructures with its own prompt: no trailer, and the guard reads his own words", async () => {
+    const source = `um so never log the key ${GH}. cap it at 2,400. and, uh, never log the key.`;
+    const tidied = `Never log the key ${GH}. Cap it. Never log the key.`;
+    const r = scripted("claude", "Claude Sonnet", { chunks: ["Logging:\nNever log the key __HUB_SEC", "RET_1__.\n\nLimits:\nCap it."] });
+    const { order, shown, done, result, events } = await clean([r], { mode: "restructure", text: tidied, source });
+    expect(order).toEqual(["runner", "delta", "guard", "done"]);
+    expect(r.calls[0].system).toBe(TIDY_RESTRUCTURE_SYSTEM_PROMPT);
+    expect(r.calls[0].user).toBe(buildTidyRestructureUserTurn("Never log the key __HUB_SECRET_1__. Cap it. Never log the key."));
+    expect(shown()).toBe(`Logging:\nNever log the key ${GH}.\n\nLimits:\nCap it.`);
+    expect(done.status).toBe("done");
+    // The merged "never" is not a finding; the number Tidy up had already lost is.
+    expect(kinds((events.find((e) => e.event === "guard")!.data as { hits: TidyGuardHit[] }).hits)).toEqual(["literal:2,400"]);
+    expect(result).toMatchObject({ mode: "restructure", choices: [] });
+    expect(JSON.stringify([result.rawMasked, result.cleanedMasked, result.hitsMasked])).not.toContain(GH);
+    const failed = await clean([], { mode: "restructure", text: tidied, source });
+    expect(failed.done).toMatchObject({ status: "failed_open", text: tidied });
+  });
+
+  it("does not show a question about something he left open", async () => {
+    const reply = `Make the flame smaller, maybe, not sure. Add a sound.\n${TIDY_SENTINEL}\n{"kind":"execute","ambition":"solid","refs":[],"questions":[{"question":"Make the flame smaller?","options":["Yes","No"],"default":0},{"question":"Which sound?","options":["Click","Beep"],"default":0}]}`;
+    const { events } = await clean([scripted("claude", "Claude Sonnet", { chunks: [reply] })], { text: "make the flame smaller, maybe, not sure. add a sound." });
+    expect((events.find((e) => e.event === "trailer")!.data as { questions: unknown[] }).questions).toEqual([{ id: "q1", question: "Which sound?", options: ["Click", "Beep"], defaultIndex: 0 }]);
+  });
+
   it("puts the log row's id on done", async () => {
     const r = scripted("claude", "Claude Sonnet", { chunks: [`Fix it.\n${TRAILER}`] });
     const seen: TidyCleanResult[] = [];
@@ -501,11 +567,41 @@ describe("tidy_runs", () => {
       expect(db.tidyRuns.setOutcome("missing", { outcome: "undone" })).toBe(false);
       expect(db.tidyRuns.get(id)).toMatchObject({ outcome: "edited", sentText: "Set the key and never log it.", outcomeDetail: { restored: ["never"] }, outcomeAt: "2026-12-13T10:01:00.000Z" });
 
+      expect(row).toMatchObject({ mode: "clean", choices: [] });
+
+      let groupedId = "";
+      await clean([scripted("claude", "Claude Sonnet", { chunks: ["Key:\nSet it and never log it."] })], { mode: "restructure", text, onResult: (result) => (groupedId = db.tidyRuns.record(result)) });
+      expect(db.tidyRuns.get(groupedId)).toMatchObject({ mode: "restructure", status: "done", kind: null, ambition: null, trailerParsed: false });
+
       const failed = await clean([], { text, onResult: (result) => db.tidyRuns.record(result) });
       expect(db.tidyRuns.get(failed.done.runId!)).toMatchObject({ status: "failed_open", cleanedText: null, kind: null, agent: null, firstWordMs: null });
-      expect(db.tidyRuns.count()).toBe(2);
+      expect(db.tidyRuns.count()).toBe(3);
     } finally {
       db.close();
+    }
+  });
+});
+
+describe("tidy_runs from before the grouped version", () => {
+  it("gains the two new columns when the hub opens it", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "luka-tidy-db-"));
+    const file = path.join(dir, "hub.db");
+    try {
+      const first = new HubDatabase(file);
+      first.close();
+      const { DatabaseSync } = await import("node:sqlite");
+      const raw = new DatabaseSync(file);
+      raw.exec("ALTER TABLE tidy_runs DROP COLUMN mode; ALTER TABLE tidy_runs DROP COLUMN choices_json;");
+      raw.close();
+      const db = new HubDatabase(file);
+      try {
+        const { result } = await clean([scripted("claude", "Claude Sonnet", { chunks: [`Fix it.\n${TRAILER}`] })]);
+        expect(db.tidyRuns.get(db.tidyRuns.record(result))).toMatchObject({ mode: "clean", choices: [] });
+      } finally {
+        db.close();
+      }
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
     }
   });
 });
@@ -672,5 +768,41 @@ describe("POST /api/prompt/tidy/stream", () => {
     expect((await post(url, { outcome: "edited", sentText: `Fix it with ${GH}.`, detail: { guardChips: 0 } })).status).toBe(200);
     expect((await post(url, { outcome: "undone" })).status).toBe(409);
     expect(db.tidyRuns.get(String(done!.runId))).toMatchObject({ outcome: "edited", sentText: "Fix it with __HUB_SECRET_1__.", outcomeDetail: { guardChips: 0 } });
+  });
+});
+
+describe("Restructure and questions through the hub", () => {
+  it("runs Restructure on Sonnet at medium effort with no thread and no references", async () => {
+    const claude = new StreamingAdapter("claude", "Claude Code", [{ chunks: ["Voice:\nDon't touch voice."] }]);
+    const { db, post, tidy } = await hub([claude]);
+    const thread = db.createThread({ workspaceId: "global", title: "Tidy", activeAgent: "claude" });
+    db.addMessage({ threadId: thread.id, role: "user", content: "earlier ask about voice notes" });
+    expect((await post("/api/prompt/tidy/stream", { text: "x", mode: "rewrite" })).status).toBe(400);
+    const { events, done } = await tidy({ text: "Don't touch voice.", mode: "restructure", source: "um don't touch voice", threadId: thread.id });
+    expect(events.map((e) => e.event)).toEqual(["runner", "delta", "guard", "done"]);
+    expect(events[0].data).toMatchObject({ modelLabel: "Sonnet · medium" });
+    expect(done).toMatchObject({ status: "done", text: "Voice:\nDon't touch voice." });
+    expect(claude.requests[0]).toMatchObject({ model: "sonnet", effort: "medium", systemPrompt: TIDY_RESTRUCTURE_SYSTEM_PROMPT });
+    expect(claude.requests[0].prompt).not.toContain("earlier ask");
+  });
+
+  it("writes Decided and Open from its own log of the run, and only for that workspace", async () => {
+    const questions = [
+      { question: "Where should it show?", options: ["Home screen", "Settings"], default: 0 },
+      { question: "Which sound?", options: ["Click", "Beep"], default: 1 }
+    ];
+    const claude = new StreamingAdapter("claude", "Claude Code", [{ chunks: [`Show the streak and add a sound.\n${TIDY_SENTINEL}\n{"kind":"execute","ambition":"solid","refs":[],"questions":${JSON.stringify(questions)}}`] }, { chunks: ["ok"] }, { chunks: ["ok"] }]);
+    const { db, post, tidy } = await hub([claude]);
+    const { done } = await tidy({ text: "um show the streak and add a sound" });
+    const run = done!.runId as string;
+    const send = async (tidyFrame: unknown) => {
+      const thread = db.createThread({ workspaceId: "global", title: "T", activeAgent: "claude" });
+      await (await post("/api/chat/stream", { threadId: thread.id, prompt: "Show the streak.", agent: "claude", explicitTarget: true, tidyFrame })).text();
+      return claude.requests.filter((r) => r.prompt.startsWith("Show the streak.")).at(-1)!.prompt;
+    };
+    const prompt = await send({ kind: "unknown", ambition: "solid", run, answers: { q1: 1 }, open: ["q2"] });
+    expect(prompt).toBe("Show the streak.\n\n<decided>\n- Where should it show? Settings\n</decided>\n\n<open>\nAsk me before acting on these:\n- Which sound? (Click or Beep)\n</open>");
+    // A run that is not there writes nothing: the client cannot write the lines itself.
+    expect(await send({ kind: "unknown", ambition: "solid", run: "made-up", answers: { q1: 1 }, open: ["q2"] })).toBe("Show the streak.");
   });
 });

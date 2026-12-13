@@ -63,35 +63,65 @@ if (!args.includes("stream-json")) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+const step = (text_delta) =>
+  console.log(JSON.stringify({ event: "step_update", step_update: { conversation_id: "conv-tidy", step_index: 1, state: "ACTIVE", step_type: "agent_response", text_delta } }));
+const tidyStart = () => console.log(JSON.stringify({ event: "init", conversation_id: "conv-tidy", init: { model: "gemini-4-hydrogen", permission_mode: "plan" } }));
+const tidyEnd = (response) =>
+  console.log(JSON.stringify({ event: "result", result: { conversation_id: "conv-tidy", status: "SUCCESS", response, duration_seconds: 2, num_turns: 1, usage: { input_tokens: 900, output_tokens: 60, total_tokens: 960 } } }));
+const rawMessage = (text) => text.slice(text.lastIndexOf("<raw_message>") + "<raw_message>".length, text.lastIndexOf("</raw_message>")).trim();
+const prompt = args[args.findIndex((a) => a === "-p" || a === "--prompt") + 1] ?? "";
+
+/**
+ * Restructure (ADR 0061 decision 6): every sentence under a heading of its own, streamed a word
+ * at a time. It has no trailer, and like the clean call it never advances the replay.
+ */
+if (prompt.includes("You reorganize a long message")) {
+  const sentences = rawMessage(prompt).split(/(?<=[.!?])\s+/).filter(Boolean);
+  const text = sentences.map((sentence, i) => `Point ${i + 1}:\n${sentence}`).join("\n\n");
+  tidyStart();
+  await sleep(2500);
+  for (const word of text.match(/\S+\s*/g) ?? []) {
+    step(word);
+    await sleep(15);
+  }
+  tidyEnd(text);
+  process.exit(0);
+}
+
 /**
  * Tidy up's clean call (ADR 0061): a rough clean-up of the message in code, streamed a word at
  * a time. Each sentence gets its own paragraph, as the model often does, so the tidied text
  * can need more lines than the raw one. It is a call beside the turns, so it never advances
- * the replay.
+ * the replay. A message about a "streak" also gets two questions, and a long one is streamed
+ * without the pauses.
  */
-const prompt = args[args.findIndex((a) => a === "-p" || a === "--prompt") + 1] ?? "";
 if (prompt.includes("<<<TIDY_TRAILER>>>")) {
-  const raw = prompt.slice(prompt.lastIndexOf("<raw_message>") + "<raw_message>".length, prompt.lastIndexOf("</raw_message>")).trim();
+  const raw = rawMessage(prompt);
+  const long = raw.split(/\s+/).length > 100;
+  const questions = /\bstreak\b/i.test(raw)
+    ? [
+        { question: "Where should it show?", options: ["Home screen", "Settings"], default: 0 },
+        { question: "Which sound?", options: ["Click", "Silent"], default: 1 }
+      ]
+    : [];
   const words = raw.replace(/\b(um|uh|you know),?\s+/gi, "").replace(/\b(\w+)(\s+\1\b)+/gi, "$1").match(/\S+\s*/g) ?? [];
   const text = words
     .join("")
     .replace(/^\p{L}/u, (c) => c.toUpperCase())
     .replace(/([.!?])\s+(\p{L})/gu, (_, end, first) => `${end}\n\n${first.toUpperCase()}`);
-  const step = (text_delta) =>
-    console.log(JSON.stringify({ event: "step_update", step_update: { conversation_id: "conv-tidy", step_index: 1, state: "ACTIVE", step_type: "agent_response", text_delta } }));
-  console.log(JSON.stringify({ event: "init", conversation_id: "conv-tidy", init: { model: "gemini-4-hydrogen", permission_mode: "plan" } }));
+  tidyStart();
   // Slow enough for XCTest, whose look at the screen can take two seconds: a wait before the
   // first word, after the first word of each new paragraph and before the last word.
   await sleep(2500);
   const out = text.match(/\S+\s*/g) ?? [];
   for (const [i, word] of out.entries()) {
-    if (i === out.length - 1 && out.length > 1) await sleep(4000);
+    if (!long && i === out.length - 1 && out.length > 1) await sleep(4000);
     step(word);
-    await sleep(i > 0 && i < out.length - 1 && out[i - 1].endsWith("\n\n") ? 4000 : 150);
+    await sleep(long ? 15 : i > 0 && i < out.length - 1 && out[i - 1].endsWith("\n\n") ? 4000 : 150);
   }
-  const trailer = '\n<<<TIDY_TRAILER>>>\n{"kind":"plan","ambition":"solid","refs":[],"questions":[]}';
+  const trailer = `\n<<<TIDY_TRAILER>>>\n${JSON.stringify({ kind: "plan", ambition: "solid", refs: [], questions })}`;
   step(trailer);
-  console.log(JSON.stringify({ event: "result", result: { conversation_id: "conv-tidy", status: "SUCCESS", response: text + trailer, duration_seconds: 2, num_turns: 1, usage: { input_tokens: 900, output_tokens: 60, total_tokens: 960 } } }));
+  tidyEnd(text + trailer);
   process.exit(0);
 }
 

@@ -397,6 +397,32 @@ describe("references through the hub", () => {
     expect(events.at(-1)).toMatchObject({ event: "done", data: { status: "done" } });
   });
 
+  it("writes an untapped Which one? as open, checked against the index again", async () => {
+    const h = await hub();
+    const chip = (file: string) => ({ path: file, label: file, title: file });
+    const run = h.db.tidyRuns.record(
+      {
+        status: "done",
+        mode: "clean",
+        choices: [{ id: "r1", said: "the cap record", options: [chip("docs/adr/0031-reading-edge.md"), chip("gone.md")] }],
+        text: "Speed it up.",
+        rawMasked: "speed it up",
+        cleanedMasked: "Speed it up.",
+        maskedCount: 0,
+        trailer: { kind: "unknown", ambition: "solid", refs: [], questions: [], parsed: false },
+        hitsMasked: [],
+        totalMs: 1,
+        attempts: []
+      },
+      { workspaceId: h.workspaceId }
+    );
+    const threadId = await h.newThread();
+    await (await h.post("/api/chat/stream", { threadId, prompt: "Speed it up.", agent: "claude", explicitTarget: true, tidyFrame: { kind: "unknown", ambition: "solid", run, open: ["r1"] } })).text();
+    expect(h.claude.requests.find((r) => r.prompt.startsWith("Speed it up."))?.prompt).toBe(
+      "Speed it up.\n\n<open>\nAsk me before acting on these:\n- Which one did I mean by “the cap record”? (docs/adr/0031-reading-edge.md (ADR 0031: The reading edge))\n</open>"
+    );
+  });
+
   it("writes the references under his words, shaped for the agent, and saves them with the message", async () => {
     const h = await hub();
     const choice = { kind: "unknown", ambition: "solid", refs: ["docs/adr/0031-reading-edge.md", "docs/adr/0056-spend-cap.md", "nope.md"] };

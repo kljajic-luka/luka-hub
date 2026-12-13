@@ -2,6 +2,10 @@
 
 Older lessons moved out of `docs/LESSONS.md` when it went over 40 (ADR 0042 decision 14, ledger B13). Newest moves on top; each block keeps the lessons word for word.
 
+## 2026-12-13 (moved by Tidy up slice 4)
+
+- 2026-12-11: `npm run craft:gallery` with a `--script` recording file timed out on the `/thread` shot and made no recording → run the gallery once without `--script` first; treat the recording as a separate, optional run and say in the PR when there is none.
+
 ## 2026-12-13 (moved by the keep-warm smoke tests)
 
 - 2026-12-11: A policy module drafted in the scratchpad with tests that were never run had three wrong expectations when first run → run a draft's tests before describing it as ready, and never list an unrun test as prepared work.

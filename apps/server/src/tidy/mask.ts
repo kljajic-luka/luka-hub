@@ -55,8 +55,22 @@ function placeholder(tag: string, n: number): string {
  * own framing, such as its sentinel line). The same value always gets the same placeholder.
  */
 export function maskSecrets(text: string, protect: readonly string[] = []): MaskedText {
+  return createMasker([text], protect)(text);
+}
+
+/**
+ * One table of placeholders for several texts, so the same value gets the same placeholder in
+ * each: Restructure sends one text to the model and checks its reply against another.
+ */
+export function createMasker(texts: readonly string[], protect: readonly string[] = []): (text: string) => MaskedText {
   let tag = TAG;
-  while (text.includes(tag)) tag += "X";
+  while (texts.some((t) => t.includes(tag))) tag += "X";
+  const values = new Map<string, string>();
+  const byValue = new Map<string, string>();
+  return (text) => maskWith(text, tag, values, byValue, protect);
+}
+
+function maskWith(text: string, tag: string, values: Map<string, string>, byValue: Map<string, string>, protect: readonly string[]): MaskedText {
   const spans: { start: number; end: number }[] = [];
   const claim = (start: number, end: number) => {
     if (end <= start) return;
@@ -79,8 +93,6 @@ export function maskSecrets(text: string, protect: readonly string[] = []): Mask
     }
   }
   spans.sort((a, b) => a.start - b.start);
-  const values = new Map<string, string>();
-  const byValue = new Map<string, string>();
   let masked = "";
   let cursor = 0;
   for (const span of spans) {

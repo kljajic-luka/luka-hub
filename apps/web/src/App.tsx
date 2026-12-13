@@ -244,9 +244,14 @@ import { getResumableThreads } from "./utils/resumableThreads.ts";
 import {
   TIDY_IDLE,
   addTidyRefs,
+  answerTidyDefaults,
+  answerTidyQuestion,
+  cancelTidy,
   createTidyStream,
+  dropTidyQuestion,
   dropTidyRef,
   failTidy,
+  finishRestructure,
   finishTidy,
   isTidyShortcut,
   pickTidyRef,
@@ -254,8 +259,10 @@ import {
   restoreTidyChip,
   seeTidyChip,
   setTidyFrame,
+  startRestructure,
   startTidy,
   tidyAnnouncement,
+  tidyFillOffset,
   tidyFrameChoice,
   tidyFrameText,
   tidyOutcome,
@@ -269,7 +276,8 @@ import {
   type TidyState,
   type TidyStream,
   type TidyStreaming,
-  type TidyTrailer
+  type TidyTrailer,
+  type TidyVersion
 } from "./utils/promptTidy.ts";
 import { applyThreadNameUpdates } from "./utils/threadNames.ts";
 import { clearQuestionDraft, migrateQuestionDraft } from "./utils/questionDrafts.ts";
@@ -2020,16 +2028,20 @@ export function App() {
     });
   }, []);
 
+  // One press of Tidy up, or one tap on Restructure over the tidy it left (`grouping`).
   const runTidy = useCallback(
-    async (key: string, text: string) => {
+    async (key: string, text: string, grouping = false) => {
       stopTidyCall();
-      // A second press on a tidied text: the first one's outcome is that he tidied again.
       const before = tidyRef.current;
-      if (before.phase === "done" && before.runId) void reportTidyOutcome(before.runId, tidyOutcome(before, text));
+      const started = grouping ? startRestructure(before, text) : startTidy(key, text);
+      if (started.phase !== "streaming") return;
+      // A second press on a tidied text: the first one's outcome is that he tidied again.
+      if (!grouping && before.phase === "done" && before.runId) void reportTidyOutcome(before.runId, tidyOutcome(before, text));
       const abort = new AbortController();
       tidyAbortRef.current = abort;
-      const state: TidyStreaming = startTidy(key, text);
-      const stream = createTidyStream({ original: text, startedAt: state.startedAt });
+      const state: TidyStreaming = started;
+      // Restructure moves sentences, so its words are not matched against the old ones.
+      const stream = createTidyStream({ original: text, startedAt: state.startedAt, ...(grouping ? { offsetOf: tidyFillOffset } : {}) });
       const el = composerRef.current;
       // The exact height, not the rounded one: a third of a pixel would move every line.
       setTidyField({ height: el?.getBoundingClientRect().height ?? 0, scrollTop: el?.scrollTop ?? 0, limit: (el && parseFloat(getComputedStyle(el).maxHeight)) || 0 });
@@ -2043,7 +2055,12 @@ export function App() {
       let done: TidyDone | null = null;
       try {
         for await (const ev of streamTidy(
-          { text, ...(key === "__hub__" ? { workspaceId: activeWorkspaceIdRef.current } : { threadId: key }) },
+          {
+            text,
+            ...(key === "__hub__" ? { workspaceId: activeWorkspaceIdRef.current } : { threadId: key }),
+            // The guard compares the groups with his own words from before Tidy up.
+            ...(state.base ? { mode: "restructure" as const, source: state.base.original } : {})
+          },
           abort.signal
         )) {
           if (!isCurrent()) return;
@@ -2070,7 +2087,8 @@ export function App() {
           await Promise.race([painted, new Promise((resolve) => setTimeout(resolve, 120))]);
           if (!isCurrent()) return;
         }
-        const next = finishTidy(tidyRef.current, draftsByThreadRef.current[key] ?? "", { done, trailer, hits });
+        const current = draftsByThreadRef.current[key] ?? "";
+        const next = grouping ? finishRestructure(tidyRef.current, current, { done, hits }) : finishTidy(tidyRef.current, current, { done, trailer, hits });
         // One commit: the last streamed frame goes and the final text is in the field.
         if (next.prompt !== undefined) tidyLandScrollRef.current = document.querySelector("[data-tidy-stream]")?.scrollTop ?? null;
         setTidy(next.state);
@@ -2110,7 +2128,7 @@ export function App() {
   const handleCancelTidy = useCallback(() => {
     if (tidyRef.current.phase !== "streaming") return;
     stopTidyCall();
-    setTidy(TIDY_IDLE);
+    setTidy(cancelTidy(tidyRef.current));
     composerRef.current?.focus({ preventScroll: true });
   }, [stopTidyCall, setTidy]);
 
@@ -2121,14 +2139,22 @@ export function App() {
     void runTidy(cur.key, text.trim() ? text : cur.original);
   }, [runTidy]);
 
-  const handleToggleTidy = useCallback(() => {
+  const handleRestructureTidy = useCallback(() => {
     const cur = tidyRef.current;
     if (cur.phase !== "done") return;
-    const next = toggleTidy(cur, draftsByThreadRef.current[cur.key] ?? "");
+    hapticFor("tidy");
+    void runTidy(cur.key, draftsByThreadRef.current[cur.key] ?? "", true);
+  }, [runTidy]);
+
+  const handleToggleTidy = useCallback((to?: TidyVersion) => {
+    const cur = tidyRef.current;
+    if (cur.phase !== "done") return;
+    const next = toggleTidy(cur, draftsByThreadRef.current[cur.key] ?? "", to);
     setTidy(next.state);
     if (next.prompt !== undefined) {
       setPromptForKey(cur.key, next.prompt);
-      placeTidyCaret(cur.showing === "tidied" && next.prompt === cur.original);
+      // Back in his own words untouched, the caret goes where it was at the press.
+      placeTidyCaret(next.prompt === cur.original);
     }
   }, [setTidy, setPromptForKey, placeTidyCaret]);
 
@@ -2144,6 +2170,9 @@ export function App() {
   }, [setTidy, setPromptForKey, placeTidyCaret]);
 
   const handleTidyFrame = useCallback((frame: Partial<TidyFrame>) => setTidy(setTidyFrame(tidyRef.current, frame)), [setTidy]);
+  const handleAnswerTidy = useCallback((id: string, answer: number | null) => setTidy(answerTidyQuestion(tidyRef.current, id, answer)), [setTidy]);
+  const handleTidyDefaults = useCallback(() => setTidy(answerTidyDefaults(tidyRef.current)), [setTidy]);
+  const handleDropTidyQuestion = useCallback((id: string) => setTidy(dropTidyQuestion(tidyRef.current, id)), [setTidy]);
   const handleDropTidyRef = useCallback((id: string) => setTidy(dropTidyRef(tidyRef.current, id)), [setTidy]);
   const handlePickTidyRef = useCallback(
     (from: { choice: string } | { superseded: string }, path: string) => setTidy(pickTidyRef(tidyRef.current, from, path)),
@@ -2198,7 +2227,7 @@ export function App() {
   // Esc while the words stream cancels; with the tidied text in the box it goes back to his own
   // (the tidied one stays a tap away). It comes before Esc stops a run; a menu or dialog that is
   // open takes its own Esc first.
-  const tidyEsc = tidyRunning ? "cancel" : tidyHere?.phase === "done" && tidyHere.showing === "tidied" ? "original" : null;
+  const tidyEsc = tidyRunning ? "cancel" : tidyHere?.phase === "done" && tidyHere.showing !== "original" ? "original" : null;
   useEffect(() => {
     if (!tidyEsc) return;
     const onKey = (e: KeyboardEvent) => {
@@ -2209,7 +2238,7 @@ export function App() {
       e.preventDefault();
       e.stopPropagation();
       if (tidyEsc === "cancel") handleCancelTidy();
-      else handleToggleTidy();
+      else handleToggleTidy("original");
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
@@ -3159,20 +3188,22 @@ export function App() {
     if (!trimmed || blockedClaude || awaitingHistory || sendingKeysRef.current.has(draftKey) || stoppingRunsRef.current.has(draftKey)) return;
     // Send never waits for Tidy up: mid-stream it sends his own text and drops the call.
     const tidyNow = tidyRef.current.phase !== "idle" && tidyRef.current.key === draftKey ? tidyRef.current : null;
-    const tidied = tidyNow?.phase === "done" ? tidyNow : null;
+    // Mid-Restructure the box still holds the tidied text, so it goes with that tidy's frame.
+    const tidied = tidyNow?.phase === "done" ? tidyNow : tidyNow?.phase === "streaming" ? (tidyNow.base ?? null) : null;
     // What goes with his words is what the row shows: the frame on a tidied text, or, before the
     // words landed (or after a failure), the files he named outright.
     const named = tidyNow?.phase === "streaming" || tidyNow?.phase === "failed" ? tidyNow.refs : undefined;
     const sentFrame: TidyFrame | null = tidied
-      ? tidied.showing === "tidied"
+      ? tidied.showing !== "original"
         ? tidied.frame
         : null
       : named?.refs.length
         ? { kind: "unknown", ambition: "solid" }
         : null;
     const sentRefs = tidied?.refs ?? named;
-    const tidyFrame = (sentFrame && tidyFrameChoice(sentFrame, sentRefs)) || undefined;
-    const tidyFrameShown = tidyFrame && sentFrame ? tidyFrameText(sentFrame, sentRefs, selectedAgent) : undefined;
+    const asked = tidied ? { runId: tidied.runId, questions: tidied.questions } : undefined;
+    const tidyFrame = (sentFrame && tidyFrameChoice(sentFrame, sentRefs, asked)) || undefined;
+    const tidyFrameShown = tidyFrame && sentFrame ? tidyFrameText(sentFrame, sentRefs, selectedAgent, asked) : undefined;
     const reportTidied = () => {
       if (tidied?.runId) void reportTidyOutcome(tidied.runId, tidyOutcome(tidied, trimmed));
     };
@@ -4540,6 +4571,10 @@ export function App() {
     onRetry: handleRetryTidy,
     onDismiss: handleDismissTidy,
     onToggle: handleToggleTidy,
+    onRestructure: handleRestructureTidy,
+    onAnswer: handleAnswerTidy,
+    onDefaults: handleTidyDefaults,
+    onDropQuestion: handleDropTidyQuestion,
     onUndo: handleUndoTidy,
     onFrame: handleTidyFrame,
     onRestore: handleRestoreTidyChip,
@@ -5612,7 +5647,7 @@ export function App() {
 
                 {/* Tidy up's one live region: the press, then the result. Streamed words are not read out. */}
                 <p className="sr-only" aria-live="polite">
-                  {tidyHere ? (tidyRunning ? "Cleaning." : tidyAnnouncement(tidyHere)) : ""}
+                  {tidyHere ? (tidyHere.phase === "streaming" ? (tidyHere.base ? "Restructuring." : "Cleaning.") : tidyAnnouncement(tidyHere)) : ""}
                 </p>
                 {!tidyHere && (
                   voiceNote && (
@@ -5871,7 +5906,7 @@ export function App() {
                         onClick={handleStartTidy}
                         data-tidy-button
                         data-active={tidyRunning}
-                        aria-label={tidyRunning ? "Tidy up is cleaning" : "Tidy up this prompt"}
+                        aria-label={tidyRunning ? (tidyHere?.phase === "streaming" && tidyHere.base ? "Tidy up is restructuring" : "Tidy up is cleaning") : "Tidy up this prompt"}
                         aria-keyshortcuts="Meta+Shift+U Control+Shift+U"
                         aria-disabled={!prompt.trim() || tidyRunning || undefined}
                         title={prompt.trim() ? `Tidy up (${tidyShortcutLabel()})` : `Tidy up: write something first (${tidyShortcutLabel()})`}

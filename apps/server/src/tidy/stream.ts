@@ -4,13 +4,15 @@
  * placeholder), then parses the trailer and runs the guard. It fails open: when no runner
  * answers, Luka's text comes back untouched. Nothing here sends anything to an agent.
  */
-import { collectStreamEvents, type AgentAdapter, type AgentEvent, type EffortLevel, type TidyRefs } from "@luka-ai-hub/core";
+import { collectStreamEvents, type AgentAdapter, type AgentEvent, type EffortLevel, type TidyRefChoice, type TidyRefs } from "@luka-ai-hub/core";
 import type { TidyAmbition, TidyRunnerReply } from "../promptTidy.js";
 import {
   buildTidyCleanUserTurn,
+  buildTidyRestructureUserTurn,
   fallbackTidyTrailer,
   parseTidyTrailer,
   TIDY_CLEAN_SYSTEM_PROMPT,
+  TIDY_RESTRUCTURE_SYSTEM_PROMPT,
   TIDY_SENTINEL,
   tidyProtectedLiterals,
   type TidyChipQuestion,
@@ -21,13 +23,17 @@ import {
   type TidyTrailer
 } from "./cleanPrompt.js";
 import { hasTidyRefs, type TidyGrounding } from "./grounding.js";
+import { keptTidyQuestions } from "./questions.js";
 import { guardTidy, type TidyGuardHit } from "./guard.js";
-import { maskSecrets, partialPlaceholderTail, unmaskSecrets, type MaskedText } from "./mask.js";
+import { createMasker, partialPlaceholderTail, unmaskSecrets, type MaskedText } from "./mask.js";
 
 /** No first word by this long moves on to the next runner, once per tidy. */
 export const TIDY_FIRST_WORD_TIMEOUT_MS = 4_000;
 /** One clean call never runs longer than this. */
 export const TIDY_CALL_TIMEOUT_MS = 30_000;
+/** Restructure thinks at medium effort and rewrites a long text, so it is given longer. */
+export const TIDY_RESTRUCTURE_FIRST_WORD_TIMEOUT_MS = 20_000;
+export const TIDY_RESTRUCTURE_CALL_TIMEOUT_MS = 90_000;
 
 export interface TidyCleanCall {
   system: string;
@@ -150,7 +156,13 @@ export interface TidyCleanResult {
   totalMs: number;
   attempts: TidyAttempt[];
   error?: string;
+  /** "restructure": the grouped version of a text already tidied. No trailer, no references. */
+  mode: TidyRunMode;
+  /** The "Which one?" chips of this run, kept so an untapped one can be written as open. */
+  choices: TidyRefChoice[];
 }
+
+export type TidyRunMode = "clean" | "restructure";
 
 /**
  * Turns the model's raw stream into what the box may show: text before the sentinel, with
@@ -224,12 +236,12 @@ function unmaskHit(hit: TidyGuardHit, mask: Pick<MaskedText, "values" | "tag">):
 }
 
 /** A short line for the UI; the raw error stays in the log. */
-function failureLine(attempts: readonly TidyAttempt[]): string {
+function failureLine(attempts: readonly TidyAttempt[], name = "Tidy up"): string {
   const last = attempts[attempts.length - 1];
   if (!last) return "No agent is available to tidy right now. Your text is unchanged.";
-  if (last.outcome === "timed_out") return "Tidy up took too long and was stopped. Your text is unchanged.";
-  if (last.outcome === "no_first_word") return "Tidy up got no answer in time. Your text is unchanged.";
-  return "Tidy up could not clean this right now. Your text is unchanged.";
+  if (last.outcome === "timed_out") return `${name} took too long and was stopped. Your text is unchanged.`;
+  if (last.outcome === "no_first_word") return `${name} got no answer in time. Your text is unchanged.`;
+  return `${name} could not ${name === "Restructure" ? "group" : "clean"} this right now. Your text is unchanged.`;
 }
 
 export async function runTidyClean(opts: {
@@ -238,6 +250,12 @@ export async function runTidyClean(opts: {
   shortlist?: readonly TidyShortlistEntry[];
   /** The workspace's index for this message: its exact hits, shortlist and checks. */
   grounding?: TidyGrounding;
+  /**
+   * "restructure" groups the points of an already tidied `text`. The guard then compares the
+   * reply with `source`, his own words from before Tidy up, so nothing lost on the way hides.
+   */
+  mode?: TidyRunMode;
+  source?: string;
   /** In order: the first that answers wins. */
   runners: readonly TidyCleanRunner[];
   signal: AbortSignal;
@@ -257,12 +275,18 @@ export async function runTidyClean(opts: {
 }): Promise<TidyCleanResult> {
   const now = opts.now ?? Date.now;
   const startedAt = opts.startedAt ?? now();
-  const firstWordTimeoutMs = opts.firstWordTimeoutMs ?? TIDY_FIRST_WORD_TIMEOUT_MS;
-  const callTimeoutMs = opts.callTimeoutMs ?? TIDY_CALL_TIMEOUT_MS;
+  const mode = opts.mode ?? "clean";
+  const restructure = mode === "restructure";
+  const firstWordTimeoutMs = opts.firstWordTimeoutMs ?? (restructure ? TIDY_RESTRUCTURE_FIRST_WORD_TIMEOUT_MS : TIDY_FIRST_WORD_TIMEOUT_MS);
+  const callTimeoutMs = opts.callTimeoutMs ?? (restructure ? TIDY_RESTRUCTURE_CALL_TIMEOUT_MS : TIDY_CALL_TIMEOUT_MS);
   const original = opts.text.trim();
-  const mask = maskSecrets(original, tidyProtectedLiterals());
+  const source = opts.source?.trim() || original;
+  const masker = createMasker([source, original], tidyProtectedLiterals());
+  // The source first: it is the fuller text, so it fills the table the guard reads.
+  const guarded = masker(source);
+  const mask = masker(original);
   const shortlist = opts.grounding?.shortlist ?? opts.shortlist;
-  const user = buildTidyCleanUserTurn({ maskedText: mask.masked, thread: opts.thread, shortlist });
+  const user = restructure ? buildTidyRestructureUserTurn(mask.masked) : buildTidyCleanUserTurn({ maskedText: mask.masked, thread: opts.thread, shortlist });
   const shortlistPaths = (shortlist ?? []).map((e) => e.path);
   // A number or a file name he typed needs no model: it is a chip at once.
   if (opts.grounding && hasTidyRefs(opts.grounding.exact)) opts.emit({ event: "refs", data: opts.grounding.exact });
@@ -280,6 +304,8 @@ export async function runTidyClean(opts: {
       hitsMasked: [],
       totalMs: now() - startedAt,
       attempts,
+      mode,
+      choices: [],
       ...partial
     };
     const runId = opts.onResult?.(result);
@@ -340,7 +366,7 @@ export async function runTidyClean(opts: {
     let reply: TidyRunnerReply;
     try {
       reply = await runner.run({
-        system: TIDY_CLEAN_SYSTEM_PROMPT,
+        system: restructure ? TIDY_RESTRUCTURE_SYSTEM_PROMPT : TIDY_CLEAN_SYSTEM_PROMPT,
         user,
         signal: abort.signal,
         onText: (delta) => {
@@ -386,20 +412,24 @@ export async function runTidyClean(opts: {
       continue;
     }
 
-    const trailer = parseTidyTrailer(ended.trailerRaw, shortlistPaths);
+    const parsed = restructure ? fallbackTidyTrailer() : parseTidyTrailer(ended.trailerRaw, shortlistPaths);
+    const trailer = { ...parsed, questions: keptTidyQuestions(parsed.questions, mask.masked, mask.tag) };
     const repoFiles = await Promise.resolve(opts.repoFiles ?? []).catch(() => [] as readonly string[]);
     const hitsMasked = guardTidy({
-      original: mask.masked,
+      original: guarded.masked,
       cleaned: ended.cleanedMasked,
+      ...(restructure ? { merged: true } : {}),
       repoFiles,
       ...(opts.repoRoot ? { repoRoot: opts.repoRoot } : {}),
       mask
     });
     const hits = hitsMasked.map((h) => unmaskHit(h, mask));
-    opts.emit({ event: "trailer", data: { kind: trailer.kind, ambition: trailer.ambition, refs: trailer.refs, questions: trailer.questions, parsed: trailer.parsed } });
+    if (!restructure) opts.emit({ event: "trailer", data: { kind: trailer.kind, ambition: trailer.ambition, refs: trailer.refs, questions: trailer.questions, parsed: trailer.parsed } });
     opts.emit({ event: "guard", data: { hits } });
-    if (opts.grounding) opts.emit({ event: "refs", data: opts.grounding.resolve(trailer.refs) });
+    const refs = opts.grounding?.resolve(trailer.refs);
+    if (refs) opts.emit({ event: "refs", data: refs });
     return finish({
+      choices: refs?.choices ?? [],
       status: "done",
       cleanedMasked: ended.cleanedMasked,
       text: unmaskSecrets(ended.cleanedMasked, mask),
@@ -415,5 +445,5 @@ export async function runTidyClean(opts: {
   }
 
   if (opts.signal.aborted) return finish({ status: "cancelled" });
-  return finish({ status: "failed_open", error: failureLine(attempts) });
+  return finish({ status: "failed_open", error: failureLine(attempts, restructure ? "Restructure" : "Tidy up") });
 }

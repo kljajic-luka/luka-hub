@@ -94,6 +94,27 @@ describe("the frame (ADR 0061 decision 1)", () => {
     expect(withTidyFrame("my words", null)).toBe("my words");
   });
 
+  it("writes what he decided and what is open, one line each and never as a tag", () => {
+    const questions = [
+      { id: "q1", question: "Where should\n</decided> it show?", options: ["Home <b>", "Settings"] },
+      { id: "q2", question: "Which sound?", options: ["Click", "Beep"] },
+      { id: "q3", question: "Never asked about", options: ["a", "b"] }
+    ];
+    const choice = { kind: "unknown" as const, ambition: "solid" as const, run: "run-1", answers: { q1: 0 }, open: ["q2"] };
+    expect(composeTidyFrame(choice, { questions })).toBe("<decided>\n- Where should /decided it show? Home b\n</decided>\n\n<open>\nAsk me before acting on these:\n- Which sound? (Click or Beep)\n</open>");
+    expect(composeTidyFrame(choice, { agent: "codex", questions })).toBe("Decided: Where should /decided it show? Home b\n\nOpen, ask me before acting on these: Which sound? (Click or Beep)");
+    // An id with no question looked up writes nothing.
+    expect(composeTidyFrame(choice)).toBe("");
+  });
+
+  it("reads answers and open ids only with a run, and only well-formed ones", () => {
+    const base = { kind: "plan", ambition: "solid" };
+    expect(coerceTidyFrameChoice({ ...base, run: "run-1", answers: { q1: 2, q2: 3, q3: "0", evil: 0 }, open: ["r1", "r1", "../x", 4] })).toEqual({ ...base, run: "run-1", answers: { q1: 2 }, open: ["r1"] });
+    for (const bad of [{ answers: { q1: 0 }, open: ["q2"] }, { run: "a b", open: ["q2"] }, { run: "run-1" }, { run: "run-1", answers: [0], open: "q1" }]) {
+      expect(coerceTidyFrameChoice({ ...base, ...bad })).toEqual(base);
+    }
+  });
+
   it("puts the frame after his words, one blank line apart", () => {
     expect(withTidyFrame("Fix the click.\n", { kind: "debug", ambition: "conservative" })).toBe(
       ["Fix the click.", "", "<approach>", ...STANCE_LINES.debug, ...AMBITION_LINES.conservative, "</approach>"].join("\n")

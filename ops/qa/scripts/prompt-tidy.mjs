@@ -1,5 +1,5 @@
 /**
- * Tidy up v3 in the composer (ADR 0061, slice 2).
+ * Tidy up v3 in the composer (ADR 0061, slices 2 to 4).
  *
  *   node ops/qa/shots.mjs --script ops/qa/scripts/prompt-tidy.mjs --route /
  *
@@ -9,7 +9,9 @@
  * be measured. TIDY_QA_END=error|streaming|done|frame|changes|original|sent picks the state
  * left for the screenshot and the audit; the default is "done". "refs" leaves the reference
  * chips, "refs-which" the "Which one?" menu, "refs-streaming" a named file while the words
- * stream (slice 3). TIDY_QA_REPORT=FILE appends the
+ * stream (slice 3). "questions" leaves the question chips, "questions-menu" one of them open,
+ * "restructure" a long note with the Restructure chip, "restructuring" the grouped words half
+ * way in and "grouped" the three-way switch (slice 4). TIDY_QA_REPORT=FILE appends the
  * measurements (time to pressed state, first words, frames) as one JSON line.
  */
 /* global process */
@@ -43,9 +45,19 @@ const REFS = {
   }
 };
 
+/** The model's optional questions (slice 4), and the long note grouped under headings. */
+const question = (id, text, options, defaultIndex = 0) => ({ id, question: text, options, defaultIndex });
+const QUESTIONS = [
+  question("q1", "How much louder on phone?", ["About 20%", "About 40%"]),
+  question("q2", "Which speakers to check?", ["Headphones", "Phone speaker", "Both"], 2),
+  question("q3", "Change the slider too?", ["Leave it", "Match it"])
+];
+const sentences = (text) => text.split(/(?<=\.) /);
+const GROUPED = ["Click:", sentences(TIDIED)[0], "", "Do not touch:", sentences(TIDIED)[1], "", "Check:", sentences(TIDIED)[2]].join("\n");
+
 const MOCK = `(() => {
   if (window.__tidyMock) return true;
-  window.__tidyMock = { hang: false, outcomes: [], chats: [], firstWordAt: 0 };
+  window.__tidyMock = { hang: false, outcomes: [], chats: [], requests: [], firstWordAt: 0 };
   const orig = window.fetch;
   window.fetch = (url, init) => {
     const at = String(url);
@@ -57,17 +69,21 @@ const MOCK = `(() => {
     if (!at.endsWith("/api/prompt/tidy/stream")) return orig(url, init);
     const enc = new TextEncoder();
     const signal = init.signal;
+    const asked = JSON.parse(init.body);
+    window.__tidyMock.requests.push(asked);
+    const grouping = asked.mode === "restructure";
     // \`text\` swaps the answer for one control; the guard then has nothing to say.
     const custom = window.__tidyMock.text;
-    const tidied = custom ?? ${JSON.stringify(TIDIED)};
+    const tidied = grouping ? (window.__tidyMock.grouped ?? ${JSON.stringify(GROUPED)}) : (custom ?? ${JSON.stringify(TIDIED)});
     const words = tidied.match(/\\S+\\s*/g);
     const body = new ReadableStream({
       start(ctl) {
         let over = false;
         const send = (event, data) => { if (!over) ctl.enqueue(enc.encode("event: " + event + "\\ndata: " + JSON.stringify(data) + "\\n\\n")); };
         signal.addEventListener("abort", () => { if (!over) { over = true; ctl.error(new DOMException("aborted", "AbortError")); } }, { once: true });
-        send("runner", { agent: "claude", agentName: "Claude Sonnet", modelLabel: "Sonnet · low", attempt: 1 });
-        const refs = window.__tidyMock.refs;
+        const modelLabel = grouping ? "Sonnet · medium" : "Sonnet · low";
+        send("runner", { agent: "claude", agentName: "Claude Sonnet", modelLabel, attempt: 1 });
+        const refs = grouping ? undefined : window.__tidyMock.refs;
         if (refs) send("refs", refs.early);
         if (window.__tidyMock.hang) return;
         let i = 0;
@@ -82,10 +98,11 @@ const MOCK = `(() => {
           }
           // Every word is in, the end is held back: the last frame before the text lands.
           if (window.__tidyMock.holdEnd) return void setTimeout(next, 30);
-          send("trailer", { kind: "plan", ambition: "solid", refs: [], questions: [], parsed: true });
-          send("guard", { hits: custom ? [] : [${JSON.stringify(NEVER)}, { kind: "unknown_path", token: "src/audio/songs.ts" }] });
+          if (!grouping) send("trailer", { kind: "plan", ambition: "solid", refs: [], questions: window.__tidyMock.questions ?? [], parsed: true });
+          send("guard", { hits: custom || grouping ? [] : [${JSON.stringify(NEVER)}, { kind: "unknown_path", token: "src/audio/songs.ts" }] });
           if (refs) send("refs", refs.final);
-          send("done", { status: "done", text: tidied, runId: "qa-run", agent: "claude", agentName: "Claude Sonnet", modelLabel: "Sonnet · low", firstWordMs: 300, totalMs: 1500 });
+          const failed = grouping && window.__tidyMock.groupFail;
+          send("done", { status: failed ? "failed_open" : "done", text: failed ? asked.text : tidied, runId: grouping ? "qa-run-2" : "qa-run", agent: "claude", agentName: "Claude Sonnet", modelLabel, firstWordMs: 300, totalMs: 1500 });
           over = true;
           ctl.close();
         };
@@ -174,7 +191,7 @@ const WATCH = `(() => {
 const READ = `(() => { const w = window.__tidyWatch; w.on = false; const f = [...w.frames].sort((a, b) => a - b); return { pressed: w.pressed, dimmed: w.dimmed, words: w.words, frames: f.length, p50: f[f.length >> 1], p95: f[Math.floor(f.length * 0.95)], worst: f.at(-1), heights: [...w.heights], tops: [...w.fieldTops] }; })()`;
 
 /** The scripted stream and the frame watcher, for the craft gate's `tidy-stream` check. */
-export const TIDY_QA = { composer: COMPOSER, row: ROW, original: ORIGINAL, tidied: TIDIED, refs: REFS, mock: MOCK, watch: WATCH, read: READ };
+export const TIDY_QA = { composer: COMPOSER, row: ROW, original: ORIGINAL, tidied: TIDIED, refs: REFS, questions: QUESTIONS, mock: MOCK, watch: WATCH, read: READ };
 
 export default async function ({ page, base, assert, control, width, theme }) {
   const end = process.env.TIDY_QA_END ?? "done";
@@ -555,6 +572,169 @@ export default async function ({ page, base, assert, control, width, theme }) {
   });
   await q("(() => { window.__tidyMock.refs = undefined; window.__tidyMock.text = undefined; return true; })()");
 
+  /* ---------- Question chips (slice 4) ---------- */
+  const chips = () => q(`(() => { const line = document.querySelector("[data-tidy-chips]"); const edge = line.getBoundingClientRect().right; const buttons = [...line.querySelectorAll("button")]; return { cut: buttons.filter((b) => b.getBoundingClientRect().right > edge + 1).length, waiting: line.querySelectorAll('.tidy-chip[data-tidy-question]:not([data-answered]), .tidy-chip[data-tone="attention"]:not([data-tidy-kind]):not([data-tidy-more])').length, small: buttons.filter((b) => matchMedia("(pointer: coarse)").matches && parseFloat(getComputedStyle(b, "::after").height) < 44).length, icons: buttons.filter((b) => !b.querySelector("svg") && !b.hasAttribute("data-tidy-more")).length, more: Boolean(line.querySelector("[data-tidy-more]")), amberMore: Boolean(line.querySelector('[data-tidy-more][data-tone="attention"]')) }; })()`);
+  /** Its own menu when the chip is on the line, its part of "+N" when it folded. */
+  const openQuestion = async (id) => {
+    await closeMenus();
+    const chip = `[data-tidy-chips] [data-tidy-question="${id}"]`;
+    await page.click((await has(chip)) ? chip : "[data-tidy-more]");
+    await until(`document.querySelector('[data-tidy-options="${id}"]')`, `the options of ${id}`);
+    await page.sleep(150);
+  };
+  /** Taps a button for that question in the open menu and waits for the menu to go. */
+  const answer = async (id, selector) => {
+    const own = `[data-tidy-options="${id}"] ${selector}`;
+    await page.click((await has(own)) ? own : `[data-radix-popper-content-wrapper] ${selector}`);
+    await page.sleep(150);
+    await closeMenus();
+  };
+  await setComposer(ORIGINAL);
+  await q(`(() => { window.__tidyMock.questions = ${JSON.stringify(QUESTIONS)}; window.__tidyMock.text = ${JSON.stringify(TIDIED)}; return true; })()`);
+
+  await control("question chips arrive in the row's own line: three at most, nothing moves, Send stays open", async () => {
+    await q(WATCH);
+    await page.sleep(50);
+    await realPress();
+    await untilDone();
+    await page.sleep(600);
+    const w = await q(READ);
+    const cut = await q(`[...document.querySelectorAll('[data-tidy-chips] [data-tidy-question] span:nth-of-type(2)')].filter((s) => s.scrollWidth > s.clientWidth).map((s) => s.textContent)`);
+    assert.deepEqual(cut, [], "a short default is cut off in its chip");
+    assert.equal(w.heights.length, 1, `the box changed height: ${w.heights.join(", ")}`);
+    assert.equal(w.tops.length, 1, `the box moved: ${w.tops.join(", ")}`);
+    const line = await chips();
+    assert.deepEqual([line.cut, line.small, line.icons, line.amberMore], [0, 0, 0, false], `a chip is cut off, has a small hit area or no icon, or a question turned "+N" amber (${JSON.stringify(line)})`);
+    assert.ok(line.waiting >= 1 && line.waiting <= 3, `${line.waiting} chips want a tap`);
+    // The first question shows what is asked and what the model assumed.
+    assert.match(await q(`document.querySelector('[data-tidy-question="q1"]').innerText`), /How much louder[\s\S]*About/);
+    assert.ok(await q(`[...document.querySelectorAll('[aria-live="polite"]')].some((n) => n.textContent.trim() === "Tidied. 3 things to check.")`));
+    assert.equal(await q(`document.querySelector('button[aria-label="Send message"]').disabled`), false, "a question blocked Send");
+    const open = await sentText();
+    assert.ok(!open.includes("<decided>"), open);
+    assert.match(open, /<open>\s*Ask me before acting on these:[\s\S]*How much louder on phone\? \(About 20% or About 40%\)/);
+  });
+  if (end === "questions") return;
+
+  await control("a tap picks another option, and it goes under Decided", async () => {
+    const height = await rowHeight();
+    await openQuestion("q1");
+    assert.match(await q(`document.querySelector('[data-tidy-options="q1"] [data-tidy-answer="0"]').innerText`), /About 20%[\s\S]*Default/);
+    if (end === "questions-menu") return;
+    await answer("q1", '[data-tidy-answer="1"]');
+    assert.equal(await rowHeight(), height, "the row changed height after an answer");
+    assert.match(await q(`document.querySelector('[data-tidy-chips] [data-tidy-question="q1"][data-answered]')?.innerText ?? ""`), /About 40%/, "his answer left the line");
+    const text = await sentText();
+    assert.match(text, /<decided>\s*- How much louder on phone\? About 40%/);
+    assert.ok(!/<open>[\s\S]*How much louder/.test(text), "an answered question is still open");
+  });
+  if (end === "questions-menu") return;
+
+  await control("Use defaults takes the rest, and an answer can be taken back or the question left out", async () => {
+    await openQuestion("q2");
+    await answer("q2", "[data-tidy-defaults]");
+    let text = await sentText();
+    assert.match(text, /Which speakers to check\? Both/);
+    assert.match(text, /Change the slider too\? Leave it/);
+    assert.ok(!text.includes("<open>"), text);
+    await openQuestion("q2");
+    await answer("q2", "[data-tidy-reopen]");
+    text = await sentText();
+    assert.match(text, /<open>[\s\S]*Which speakers to check\?/);
+    await openQuestion("q3");
+    await answer("q3", "[data-tidy-unask]");
+    text = await sentText();
+    assert.ok(!text.includes("Change the slider"), text);
+    assert.equal(await value(), TIDIED, "a question never changes his words");
+    await page.clickText("Undo");
+    assert.equal(await value(), ORIGINAL);
+    const detail = (await q("window.__tidyMock.outcomes")).at(-1).detail;
+    assert.deepEqual(detail.questions, { shown: 3, answered: 1, dropped: 1, open: 1 });
+  });
+  await q("(() => { window.__tidyMock.questions = undefined; window.__tidyMock.text = undefined; return true; })()");
+
+  /* ---------- Restructure (slice 4) ---------- */
+  const which = '[aria-label="Which version is in the box"]';
+  const version = async (name) => {
+    await page.click(`${which} button:nth-child(${["Original", "Tidied", "Grouped"].indexOf(name) + 1})`);
+    await page.sleep(80);
+  };
+  const restructure = async () => page.click(await reach("[data-tidy-restructure]"));
+  await setComposer(SHORT);
+  await control("Restructure is not offered on a short note", async () => {
+    await q(`(() => { window.__tidyMock.text = ${JSON.stringify(SHORT_TIDIED)}; return true; })()`);
+    await press();
+    await untilDone();
+    await page.sleep(400);
+    assert.equal(await has("[data-tidy-restructure]"), false);
+    await page.clickText("Undo");
+  });
+
+  await setComposer(LONG);
+  await q(`(() => { window.__tidyMock.text = ${JSON.stringify(LONG_TIDIED)}; return true; })()`);
+  await control("a long note offers Restructure; Esc while it streams keeps the tidied text", async () => {
+    await press();
+    await untilDone();
+    await page.sleep(500);
+    assert.equal(await has("[data-tidy-restructure]"), true, "no Restructure chip on a long note");
+    const line = await chips();
+    assert.deepEqual([line.cut, line.small, line.icons], [0, 0, 0], JSON.stringify(line));
+    if (end === "restructure") return;
+    const height = await rowHeight();
+    await q("window.__tidyMock.stopAt = 12");
+    await restructure();
+    await until(`document.querySelector('${ROW}[data-phase="streaming"]')`, "the second stream");
+    assert.match(await rowText(), /^Restructuring/);
+    assert.equal(await rowHeight(), height, "the row changed height while restructuring");
+    assert.equal(await value(), LONG_TIDIED, "the draft is untouched while the groups stream");
+    const asked = (await q("window.__tidyMock.requests")).at(-1);
+    assert.deepEqual([asked.mode, asked.text, asked.source], ["restructure", LONG_TIDIED, LONG]);
+    if (end === "restructuring") return;
+    await page.press("Escape");
+    await untilDone();
+    assert.equal(await value(), LONG_TIDIED);
+    await q("window.__tidyMock.stopAt = 0");
+  });
+  if (end === "restructure" || end === "restructuring") return;
+
+  await control("a Restructure that fails says so, keeps the text and offers it again", async () => {
+    await q("window.__tidyMock.groupFail = true");
+    await restructure();
+    await until(`/Restructure failed|Retry restructure/.test(document.body.innerText) || document.querySelector('[data-tidy-more][data-tone="attention"]')`, "the failure");
+    assert.equal(await value(), LONG_TIDIED);
+    await q("window.__tidyMock.groupFail = false");
+  });
+
+  await control("Restructure lands as a third version; all three keep their edits", async () => {
+    const height = await rowHeight();
+    await restructure();
+    await until(`document.querySelector('${ROW}[data-phase="done"] ${which} button:nth-child(3)')`, "the Grouped switch");
+    await page.sleep(500);
+    assert.equal(await value(), GROUPED);
+    assert.equal(await rowHeight(), height, "the row changed height with a third version");
+    const fits = await q(`(() => { const row = document.querySelector('${ROW} .tidy-actions'); const edge = row.getBoundingClientRect().right; return { cut: [...row.querySelectorAll("button")].filter((b) => b.getBoundingClientRect().right > edge + 1 || b.scrollWidth > b.clientWidth + 1).length, over: row.scrollWidth > row.clientWidth + 1 }; })()`);
+    assert.deepEqual(fits, { cut: 0, over: false }, "the three-way switch does not fit the line");
+    assert.ok(await q(`[...document.querySelectorAll('[aria-live="polite"]')].some((n) => n.textContent.trim() === "Restructured.")`));
+    if (end === "grouped") return;
+    await page.type(COMPOSER, " Thanks.");
+    await version("Original");
+    assert.equal(await value(), LONG);
+    await version("Tidied");
+    assert.equal(await value(), LONG_TIDIED);
+    await version("Grouped");
+    assert.equal(await value(), `${GROUPED} Thanks.`);
+    await page.press("Escape");
+    assert.equal(await value(), LONG, "Esc goes back to his own words");
+    await version("Grouped");
+    await page.clickText("Undo");
+    assert.equal(await value(), LONG);
+    const detail = (await q("window.__tidyMock.outcomes")).at(-1).detail;
+    assert.deepEqual(detail.restructured, { runId: "qa-run-2", sent: true });
+  });
+  if (end === "grouped") return;
+  await q("(() => { window.__tidyMock.text = undefined; return true; })()");
+  await setComposer(ORIGINAL);
+
   await press();
   await untilDone();
   await page.sleep(500);
@@ -571,6 +751,22 @@ export default async function ({ page, base, assert, control, width, theme }) {
     assert.equal((await q("window.__tidyMock.outcomes")).at(-1).outcome, "sent_as_is");
   });
 
+  await control("Send carries his answers and the open ids, never the lines", async () => {
+    await page.sleep(1500);
+    await setComposer(ORIGINAL);
+    await q(`(() => { window.__tidyMock.questions = ${JSON.stringify(QUESTIONS)}; window.__tidyMock.text = ${JSON.stringify(TIDIED)}; return true; })()`);
+    await press();
+    await untilDone();
+    await page.sleep(400);
+    await openQuestion("q1");
+    await answer("q1", '[data-tidy-answer="1"]');
+    await page.click('button[aria-label="Send message"]');
+    await until(`document.querySelectorAll("[data-sent-frame]").length >= 2`, "the second sent message");
+    const chat = (await q("window.__tidyMock.chats")).at(-1);
+    assert.deepEqual(chat.tidyFrame, { kind: "plan", ambition: "solid", run: "qa-run", answers: { q1: 1 }, open: ["q2", "q3"] });
+    await q("(() => { window.__tidyMock.questions = undefined; window.__tidyMock.text = undefined; return true; })()");
+  });
+
   await control("Send carries the references, and the hub keeps only files it knows", async () => {
     await page.sleep(1500);
     await setComposer(ORIGINAL);
@@ -579,7 +775,7 @@ export default async function ({ page, base, assert, control, width, theme }) {
     await untilDone();
     await page.sleep(400);
     await page.click('button[aria-label="Send message"]');
-    await until(`document.querySelectorAll("[data-sent-frame]").length >= 2`, "the second sent message");
+    await until(`document.querySelectorAll("[data-sent-frame]").length >= 3`, "the third sent message");
     const chat = (await q("window.__tidyMock.chats")).at(-1);
     assert.deepEqual(chat.tidyFrame.refs, ["docs/adr/0007-click-sound.md", "src/audio/songs.ts"]);
     // These files are not in the QA project, so the hub itself writes none of them in.

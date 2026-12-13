@@ -68,6 +68,7 @@ import {
   sourceTrustNote,
   coerceTidyFrameChoice,
   composeTidyFrame,
+  tidyChoiceQuestion,
   withTidyFrame,
   ATTACHMENT_ENGINE_IDS,
   ATTACHMENT_MAX_CHUNK_BYTES,
@@ -78,6 +79,8 @@ import {
   type AttachmentEngineId,
   type TidyFrameChoice,
   type TidyFrameContext,
+  type TidyFrameQuestion,
+  type TidyRefChoice,
   type TidyRefChip
 } from "@luka-ai-hub/core";
 import { AttachmentStorageError } from "./attachments/storage.js";
@@ -227,6 +230,7 @@ import {
 } from "./btw.js";
 import { MAX_PROMPT_TIDY_CHARS } from "./promptTidy.js";
 import { adapterTidyRunner, runTidyClean, type TidyCleanRunner, type TidyStreamEvent } from "./tidy/stream.js";
+import type { TidyChipQuestion } from "./tidy/cleanPrompt.js";
 import { groundTidy, resolveTidyRefPaths } from "./tidy/grounding.js";
 import { TidyIndexes, type TidyIndex } from "./tidy/tidyIndex.js";
 import { maskSecrets } from "./tidy/mask.js";
@@ -804,6 +808,26 @@ export function createAppServer(deps: AppServerDeps) {
     if (!choice?.refs?.length) return [];
     const index = await tidyIndexFor(workspace);
     return index ? resolveTidyRefPaths(index, choice.refs) : [];
+  }
+  /** The questions a send's frame names, read from the log of the tidy that asked them. */
+  async function tidyFrameQuestions(workspace: { id: string; kind: string; path: string }, choice: TidyFrameChoice | null): Promise<TidyFrameQuestion[]> {
+    if (!choice?.run) return [];
+    const run = db.tidyRuns.get(choice.run);
+    if (!run || run.workspaceId !== workspace.id) return [];
+    const asked = run.questions as TidyChipQuestion[];
+    const choices = run.choices as TidyRefChoice[];
+    if (!choices.some((c) => choice.open?.includes(c.id))) return asked;
+    const index = await tidyIndexFor(workspace);
+    // A file that is gone or was replaced since the tidy is not offered any more.
+    const current = choices.flatMap((c) => {
+      const options = index ? resolveTidyRefPaths(index, c.options.map((o) => o.path)) : [];
+      return options.length ? [tidyChoiceQuestion({ ...c, options })] : [];
+    });
+    return [...asked, ...current];
+  }
+  /** Everything a frame choice needs looked up before code can write it. */
+  async function tidyFrameContext(workspace: { id: string; kind: string; path: string }, agent: string, choice: TidyFrameChoice | null): Promise<TidyFrameContext> {
+    return { agent, refs: await tidyFrameRefs(workspace, choice), questions: await tidyFrameQuestions(workspace, choice) };
   }
   const voiceStore = new VoiceRecordingStore(path.join(hubDir, ".hub", "voice"), {
     retentionMs: deps.voiceRetentionMs
@@ -2947,7 +2971,7 @@ export function createAppServer(deps: AppServerDeps) {
       const promptText = body.prompt;
       // The frame goes to the agent after his words; the thread keeps his words alone.
       const tidyFrameChoice = reply ? null : coerceTidyFrameChoice(body.tidyFrame);
-      const tidyContext: TidyFrameContext = { agent: adapter.id, refs: await tidyFrameRefs(workspace, tidyFrameChoice) };
+      const tidyContext = await tidyFrameContext(workspace, adapter.id, tidyFrameChoice);
       const agentPrompt = withTidyFrame(promptText, tidyFrameChoice, tidyContext);
       const streamRunId = randomUUID();
       const handoff = await prepareChatHandoff({
@@ -4003,10 +4027,14 @@ export function createAppServer(deps: AppServerDeps) {
    * box and is cleaned on the same press (decision 7).
    */
   app.post("/api/prompt/tidy/stream", async (c) => {
-    const body = await readJsonBody<{ text?: string; workspaceId?: string; threadId?: string }>(c);
+    const body = await readJsonBody<{ text?: string; workspaceId?: string; threadId?: string; mode?: string; source?: string }>(c);
     const text = typeof body.text === "string" ? body.text.trim() : "";
     if (!text) throw new HttpError(400, "text is required");
-    if (text.length > MAX_PROMPT_TIDY_CHARS) throw new HttpError(413, "This prompt is too long to tidy.");
+    if (body.mode !== undefined && body.mode !== "clean" && body.mode !== "restructure") throw new HttpError(400, "mode must be clean or restructure");
+    // Restructure (decision 6): the same stream and the same guard, over a text already tidied.
+    const restructure = body.mode === "restructure";
+    const source = restructure && typeof body.source === "string" ? body.source.trim() : "";
+    if (Math.max(text.length, source.length) > MAX_PROMPT_TIDY_CHARS) throw new HttpError(413, "This prompt is too long to tidy.");
     const thread = body.threadId ? db.getThread(body.threadId) : null;
     const { workspace } = resolveWorkspaceContext(body.workspaceId ?? thread?.workspaceId);
 
@@ -4018,7 +4046,8 @@ export function createAppServer(deps: AppServerDeps) {
     const claude = adapterMap.get("claude");
     if (claude && !claude.stub && (await claude.available().catch(() => false))) {
       for (const [model, label] of [["sonnet", "Sonnet"], ["haiku", "Haiku"]] as const) {
-        runners.push(adapterTidyRunner({ adapter: claude, name: `Claude ${label}`, model, effort: "low", modelLabel: `${label} · low`, cwd: tidyCwd }));
+        const effort = restructure && model === "sonnet" ? "medium" : "low";
+        runners.push(adapterTidyRunner({ adapter: claude, name: `Claude ${label}`, model, effort, modelLabel: `${label} · ${effort}`, cwd: tidyCwd }));
       }
     }
     const agy = adapterMap.get("antigravity");
@@ -4044,7 +4073,7 @@ export function createAppServer(deps: AppServerDeps) {
       });
     }
 
-    const recent = thread
+    const recent = thread && !restructure
       ? db
           .listMessages(thread.id)
           .filter((m) => m.role === "user" || m.role === "assistant")
@@ -4054,7 +4083,7 @@ export function createAppServer(deps: AppServerDeps) {
     // The pre-pass: exact hits and the shortlist, from the index (a few ms once built).
     const startedAt = Date.now();
     const index = await tidyIndexFor(workspace);
-    const grounding = index ? groundTidy(index, text) : undefined;
+    const grounding = index && !restructure ? groundTidy(index, text) : undefined;
 
     return streamSSE(c, async (stream) => {
       const abort = new AbortController();
@@ -4068,6 +4097,7 @@ export function createAppServer(deps: AppServerDeps) {
       try {
         await runTidyClean({
           text,
+          ...(restructure ? { mode: "restructure" as const, source } : {}),
           thread: recent,
           runners,
           signal: abort.signal,
@@ -4662,7 +4692,7 @@ export function createAppServer(deps: AppServerDeps) {
       const answered = priorMessages.find((message) => message.id === reply.messageId);
       if (answered) answered.metadata = { ...answered.metadata, questionAnswers: reply.answers };
     }
-    const tidyContext: TidyFrameContext = { agent: opts.engine, refs: await tidyFrameRefs(workspace, opts.tidyFrame ?? null) };
+    const tidyContext = await tidyFrameContext(workspace, opts.engine, opts.tidyFrame ?? null);
     dropResetWaits(thread?.id);
     const userMessage = thread
       ? reply

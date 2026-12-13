@@ -240,6 +240,92 @@ final class ComposerUITests: HubUITestCase {
     clearField()
   }
 
+  /// Question chips and Restructure (ADR 0061, slice 4), one thumb: a question shows the answer
+  /// it assumes and takes his pick; on long input Restructure adds a third version. The bar
+  /// holds its height through both.
+  func test09_tidyUpAsksAndRestructures() {
+    launch()
+    openThread("Metronome click sound")
+    field.tap()
+    let asked = "um add a streak and uh a sound when it grows"
+    field.typeText(asked)
+    settle()
+
+    startTidy()
+    let undo = app.webViews.buttons["Undo"]
+    XCTAssertTrue(undo.waitForExistence(timeout: 30), "the frame row never came")
+    let question = app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Where should it show?")).firstMatch
+    XCTAssertTrue(question.waitForExistence(timeout: 5), "no question chip")
+    XCTAssertTrue(question.label.contains("Assumed: Home screen"), "the chip must say what it assumes: \(question.label)")
+    XCTAssertGreaterThanOrEqual(question.frame.height, 28)
+    settle()
+    let tidied = fieldText
+    let height = field.frame.height
+    shot("tidy-questions")
+    question.tap()
+    // A toggle button: WebKit does not list it under `buttons`.
+    let settings = app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Settings")).firstMatch
+    if !settings.waitForExistence(timeout: 5) {
+      shot("failure-question-menu")
+      print(app.debugDescription)
+      XCTFail("no options")
+    }
+    settle()
+    XCTAssertTrue(settings.isHittable)
+    XCTAssertGreaterThanOrEqual(settings.frame.height, 43.5, "an option must be a thumb tall")
+    shot("tidy-question-menu")
+    settings.tap()
+    let answered = app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Your answer: Settings")).firstMatch
+    XCTAssertTrue(answered.waitForExistence(timeout: 5), "the chip must show his answer")
+    XCTAssertEqual(fieldText, tidied, "an answer never changes his words")
+    settle()
+    shot("tidy-answered")
+    undo.tap()
+    wait("Undo to bring back the original") { self.fieldText == asked }
+    clearField()
+
+    // A long note with nothing to ask about: Restructure is on the line, and a tap keeps the
+    // keyboard. The words stream again and land as a third version.
+    let long = "um the click should be louder on the phone because nobody hears it over the piano when the window is open and the street is loud and the lesson is running late, and the woodblock sound stays since it is the one the students know and like and ask for by name, and the tempo slider stays where it is today. "
+      + "also the lesson plan screen should open on the current week instead of the first one and it should remember where I was when I come back to it from the song list or from the settings or after the phone was locked for a while, and the saved songs keep their order and their names and their notes. "
+      + "finally the release checklist should say which build is on the phone and when it went out and who tested it, and it should never hide a failed step behind a green mark or a summary, because a green mark that lies is worse than a red one that nobody likes to see at all in the morning."
+    field.tap()
+    field.typeText(long)
+    settle()
+    startTidy()
+    XCTAssertTrue(undo.waitForExistence(timeout: 40), "the frame row never came")
+    let restructure = app.webViews.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Restructure")).firstMatch
+    XCTAssertTrue(restructure.waitForExistence(timeout: 5), "no Restructure chip on a long note")
+    XCTAssertTrue(app.keyboards.firstMatch.exists, "the keyboard must still be up")
+    settle()
+    let cleaned = fieldText
+    let full = field.frame.height
+    shot("tidy-restructure-offer")
+    restructure.tap()
+    let cancel = app.webViews.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Cancel")).firstMatch
+    XCTAssertTrue(cancel.waitForExistence(timeout: 5), "no status line while restructuring")
+    XCTAssertTrue(app.keyboards.firstMatch.exists, "the keyboard must stay up through Restructure")
+    shot("tidy-restructuring")
+    let version = { (name: String) in self.app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label == %@", name)).firstMatch }
+    let grouped = version("Grouped")
+    XCTAssertTrue(grouped.waitForExistence(timeout: 30), "no third version")
+    XCTAssertTrue(app.keyboards.firstMatch.exists, "the keyboard must still be up")
+    settle()
+    XCTAssertTrue(fieldText.hasPrefix("Point 1:"), "the grouped text is not in the field: \(fieldText.prefix(60))")
+    XCTAssertEqual(field.frame.height, full, accuracy: 0.5, "the bar moved for a third version")
+    let groupedText = fieldText
+    shot("tidy-grouped")
+    version("Tidied").tap()
+    wait("the tidied version") { self.fieldText == cleaned }
+    grouped.tap()
+    wait("the grouped version") { self.fieldText == groupedText }
+    version("Original").tap()
+    wait("his own words") { self.fieldText == long }
+    undo.tap()
+    wait("Undo to keep the original") { self.fieldText == long }
+    clearField()
+  }
+
   private func startTidy() {
     plus.tap()
     let tidy = app.buttons["Tidy up this prompt"]
