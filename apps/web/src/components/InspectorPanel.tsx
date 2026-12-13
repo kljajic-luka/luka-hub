@@ -36,6 +36,7 @@ import {
 import { hasNativeSettingsBridge, openNativeSettings } from "../utils/nativeVoice.ts";
 import { CompanionSetting } from "./CompanionSetting.tsx";
 import { groupOutputsByRun } from "../utils/contextBreakdown.ts";
+import { isUnread } from "../utils/reviewRows.ts";
 import type { ChangesSummary, ContextSummary, HealthSummary } from "../utils/inspectorOverview.ts";
 import type { InspectorDetailView, InspectorView } from "../utils/inspectorPrefs.ts";
 import { SessionOverview } from "./inspector/SessionOverview.tsx";
@@ -691,8 +692,10 @@ export function InspectorPanel({
                             <span className="truncate text-fg-2">{f.path}</span>
                           </span>
                           <span className="shrink-0 font-mono text-caption">
-                            <span className="text-diff-add-fg">+{f.additions}</span>{" "}
-                            <span className="text-diff-del-fg">−{f.deletions}</span>
+                            {isUnread(f) ? <span className="font-sans text-fg-3">{f.label}</span> : <>
+                              <span className="text-diff-add-fg">+{f.additions}</span>{" "}
+                              <span className="text-diff-del-fg">−{f.deletions}</span>
+                            </>}
                           </span>
                         </Row>
                       ))}

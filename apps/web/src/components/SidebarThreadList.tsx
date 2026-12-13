@@ -76,7 +76,7 @@ export function rowTooltip(row: SidebarRow): string {
   const parts = [row.stateLabel, row.line, row.progress ? `Plan ${row.progress.done}/${row.progress.total}` : undefined];
   const agent = agentShortName(row.agent);
   if (agent) parts.push(agent.name);
-  if (row.diff) parts.push(`+${row.diff.additions} −${row.diff.deletions}`);
+  if (row.diff) parts.push(`+${row.diff.additions} −${row.diff.deletions}${row.diff.partial ? ", partial" : ""}`);
   if (row.readOnly) parts.push("Read-only");
   if (row.thread.archivedAt) parts.push("Archived");
   return `${row.thread.title}\n${parts.filter(Boolean).join(" · ")}`;
