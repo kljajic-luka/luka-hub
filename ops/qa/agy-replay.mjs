@@ -61,6 +61,32 @@ if (!args.includes("stream-json")) {
   process.exit(0);
 }
 
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Tidy up's clean call (ADR 0061): a rough clean-up of the message in code, streamed a word at
+ * a time. It is a call beside the turns, so it never advances the replay.
+ */
+const prompt = args[args.findIndex((a) => a === "-p" || a === "--prompt") + 1] ?? "";
+if (prompt.includes("<<<TIDY_TRAILER>>>")) {
+  const raw = prompt.slice(prompt.lastIndexOf("<raw_message>") + "<raw_message>".length, prompt.lastIndexOf("</raw_message>")).trim();
+  const words = raw.replace(/\b(um|uh|you know),?\s+/gi, "").replace(/\b(\w+)(\s+\1\b)+/gi, "$1").match(/\S+\s*/g) ?? [];
+  const text = words.join("").replace(/^\p{L}/u, (c) => c.toUpperCase());
+  const step = (text_delta) =>
+    console.log(JSON.stringify({ event: "step_update", step_update: { conversation_id: "conv-tidy", step_index: 1, state: "ACTIVE", step_type: "agent_response", text_delta } }));
+  console.log(JSON.stringify({ event: "init", conversation_id: "conv-tidy", init: { model: "gemini-4-hydrogen", permission_mode: "plan" } }));
+  // Slow enough for XCTest, whose first look after a tap can take two seconds.
+  await sleep(2500);
+  for (const word of text.match(/\S+\s*/g) ?? []) {
+    step(word);
+    await sleep(150);
+  }
+  const trailer = '\n<<<TIDY_TRAILER>>>\n{"kind":"plan","ambition":"solid","refs":[],"questions":[]}';
+  step(trailer);
+  console.log(JSON.stringify({ event: "result", result: { conversation_id: "conv-tidy", status: "SUCCESS", response: text + trailer, duration_seconds: 2, num_turns: 1, usage: { input_tokens: 900, output_tokens: 60, total_tokens: 960 } } }));
+  process.exit(0);
+}
+
 const stateFile = process.env.AGY_REPLAY_STATE;
 let count = 0;
 if (stateFile) {
@@ -75,7 +101,6 @@ if (stateFile) {
   count = 1;
 }
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const replayFile = process.env.AGY_REPLAY_FILE;
 
 const replayLines = replayFile && fs.existsSync(replayFile) ? fs.readFileSync(replayFile, "utf8").split("\n").filter((l) => l.trim()) : [];

@@ -14,6 +14,7 @@ import { BASELINE, compareToBaseline, countByKey, lintTokens, readBaseline } fro
 import { CEILING_MS, motionCeiling } from "./craft/motion.mjs";
 import { contrastMatrix, matrixMarkdown } from "./craft/tokens.mjs";
 import { bootHub, ensureBuild, ROOT } from "./hub.mjs";
+import { TIDY_QA } from "./scripts/prompt-tidy.mjs";
 
 process.removeAllListeners("warning");
 
@@ -85,7 +86,7 @@ if (CHECKS["motion-ceiling"].mode !== "skip") {
 }
 
 // ---- browser checks ----
-const browserIds = ["idle-chroma", "webfonts", "mac-conventions", "keyboard-motion", "press", "inspector", "inspector-overview", "changes-review", "review-comments", "files-context", "a11y-modes", "focus-ring", "sidebar-row-height", "stream-perf", "stream-shift", "composer", "thread-open"];
+const browserIds = ["idle-chroma", "webfonts", "mac-conventions", "keyboard-motion", "press", "inspector", "inspector-overview", "changes-review", "review-comments", "files-context", "a11y-modes", "focus-ring", "sidebar-row-height", "stream-perf", "stream-shift", "composer", "tidy-stream", "thread-open"];
 const streamSeconds = Number(valueOf("--stream-seconds") ?? 20);
 const wantBrowser = !has("--static") && browserIds.some((id) => CHECKS[id].mode !== "skip");
 if (wantBrowser) {
@@ -790,6 +791,50 @@ async function runBrowser(chromeBin) {
       const summary = `${idle?.length ?? 0} controls hold their x idle → running${voice ? " → dictating" : ""}; ⏎ queued an editable chip; Esc stopped the agent in ${esc?.stopped ?? "?"} ms${steered ? "; ⌘⏎ steered" : ""}`;
       record("composer", problems.length === 0, problems.length ? `${problems.length} problem(s)` : summary, problems.length || notes.length ? [...problems, ...notes].slice(0, 12) : undefined);
       await page.close();
+    }
+    if (CHECKS["tidy-stream"].mode !== "skip") {
+      // The clean call is answered in the page by a scripted stream, so this measures the
+      // composer alone: no model, and the same words at the same pace every time (ADR 0061).
+      const problems = [];
+      const notes = [];
+      for (const width of [1440, 390]) {
+        const mobile = width < 1024;
+        const page = await browser.page();
+        await page.setViewport({ width, height: mobile ? 844 : 900, mobile, scale: mobile ? 2 : 1 });
+        await page.setMedia({ theme: "dark", reducedMotion: false });
+        await page.goto(`${hub.base}/`);
+        await page.waitFor("#root > *", 15_000);
+        await page.sleep(900);
+        if (mobile) await page.click('button[aria-label="Open projects and threads"]');
+        const scope = mobile ? '[role="dialog"]' : "aside";
+        await page.waitFor(`${scope} [data-craft="sidebar-row"]`, 10_000);
+        await page.evaluate(`(() => { [...document.querySelectorAll(${JSON.stringify(`${scope} [data-craft="sidebar-row"] button`)})].find((b) => b.textContent.includes("Onboarding copy"))?.click(); return true; })()`);
+        await page.waitFor(TIDY_QA.composer, 10_000);
+        await waitInPage(page, `!document.querySelector('[role="dialog"]')`, 3000);
+        await page.sleep(400);
+        await page.evaluate(TIDY_QA.mock);
+        await setDraft(page, TIDY_QA.original);
+        await page.evaluate(TIDY_QA.watch);
+        await page.sleep(50);
+        const at = await page.evaluate(`(() => { const r = document.querySelector("[data-tidy-button]").getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+        await page.mouseDown(at.x, at.y);
+        await page.mouseUp(at.x, at.y);
+        const landed = await waitInPage(page, `Boolean(document.querySelector('${TIDY_QA.row}[data-phase="done"]'))`, 10_000);
+        await page.sleep(600);
+        const w = await page.evaluate(TIDY_QA.read);
+        const text = await page.evaluate(`document.querySelector(${JSON.stringify(TIDY_QA.composer)}).value`);
+        const where = `${width} px`;
+        if (!landed || text !== TIDY_QA.tidied) problems.push(`${where}: the tidied text never landed in the box`);
+        if (!(w.pressed > 0 && w.pressed <= 100)) problems.push(`${where}: the button showed its pressed state after ${Math.round(w.pressed)} ms (max 100)`);
+        if (!(w.dimmed > 0 && w.dimmed <= 100)) problems.push(`${where}: the box dimmed after ${Math.round(w.dimmed)} ms (max 100)`);
+        if (!(w.words > 0 && w.words <= 100)) problems.push(`${where}: the first words showed ${Math.round(w.words)} ms after they arrived (max 100)`);
+        if (w.heights.length !== 1) problems.push(`${where}: the box changed height (${w.heights.join(", ")} px)`);
+        if (w.tops.length !== 1) problems.push(`${where}: the box moved (top at ${w.tops.join(", ")} px)`);
+        if (w.worst > 50) problems.push(`${where}: a frame took ${Math.round(w.worst)} ms while the words streamed (max 50)`);
+        notes.push(`${where}: pressed ${Math.round(w.pressed)} ms, first words ${Math.round(w.words)} ms after arriving, ${w.frames} frames, slowest ${Math.round(w.worst * 10) / 10} ms`);
+        await page.close();
+      }
+      record("tidy-stream", problems.length === 0, problems.length ? `${problems.length} problem(s)` : "pressed and dimmed within 100 ms, the box holds its size and place while the words stream and land, no frame over 50 ms", [...problems, ...notes]);
     }
     if (CHECKS["thread-open"].mode !== "skip") {
       const page = await open("dark");

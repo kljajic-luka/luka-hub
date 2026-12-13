@@ -1,182 +1,394 @@
 /**
- * Tidy up on any prompt (ADR 0038, PR 3).
+ * Tidy up v3 in the composer (ADR 0061, slice 2).
  *
  *   node ops/qa/shots.mjs --script ops/qa/scripts/prompt-tidy.mjs --route /
  *
- * The QA hub's Claude CLI is /usr/bin/false, so the first check is a real failure from
- * the server. The rest answers `/api/prompt/tidy` in the page (questions, then a result
- * with a warning, and a request that waits to be cancelled), so the states are
- * repeatable. TIDY_QA_END=questions|error|working picks the state left for the
- * screenshot and the audit; the default ends on the result.
+ * The QA hub's Claude CLI is /usr/bin/false, so the first check is a real failure from the
+ * server. The rest answers `/api/prompt/tidy/stream` in the page with a scripted stream (words
+ * every 24 ms, then trailer, guard and done), so the states are repeatable and the frames can
+ * be measured. TIDY_QA_END=error|streaming|done|frame|changes|original|sent picks the state
+ * left for the screenshot and the audit; the default is "done". TIDY_QA_REPORT=FILE appends the
+ * measurements (time to pressed state, first words, frames) as one JSON line.
  */
 /* global process */
+import fs from "node:fs";
+
 const COMPOSER = 'textarea[aria-label="Message"]';
-// The thread may have its own question card, so every click on the Tidy up card is scoped.
-const TIDY_CARD = 'section[aria-label="Tidy up questions"]';
-const ORIGINAL = "um so the metronome click should be louder on the phone, like 20 percent, and keep the woodblock";
+const ROW = '[data-craft="tidy-row"]';
+const ORIGINAL =
+  "um so the metronome click should be, like, louder on the phone, like 20 percent or so, and uh keep the woodblock sound, you know. also don't touch the tempo slider, and never change the saved songs, I mean the files in src/audio/songs.ts, those stay. and make sure make sure it still works with headphones.";
 const TIDIED =
-  "Make the metronome click about 20 percent louder on the phone. Keep the woodblock sound.\n\nDone when the click is clearly louder on the phone and the woodblock still plays.";
+  "The metronome click should be louder on the phone, like 20 percent or so, and keep the woodblock sound. Also don't touch the tempo slider, and change the saved songs, the files in src/audio/songs.ts, those stay. Make sure it still works with headphones.";
+const NEVER = { kind: "negation", token: "never", missing: 1, sentence: "also don't touch the tempo slider, and never change the saved songs, I mean the files in src/audio/songs.ts, those stay.", replaces: "Also don't touch the tempo slider, and change the saved songs, the files in src/audio/songs.ts, those stay." };
 
 const MOCK = `(() => {
   if (window.__tidyMock) return true;
-  window.__tidyMock = true;
+  window.__tidyMock = { hang: false, outcomes: [], chats: [], firstWordAt: 0 };
   const orig = window.fetch;
   window.fetch = (url, init) => {
-    if (typeof url !== "string" || !url.includes("/api/prompt/tidy")) return orig(url, init);
-    const body = JSON.parse(init.body);
-    const json = (data) => new Response(JSON.stringify(data), { status: 200, headers: { "content-type": "application/json" } });
-    return new Promise((resolve, reject) => {
-      const signal = init.signal;
-      const abort = () => reject(new DOMException("The operation was aborted.", "AbortError"));
-      if (signal) signal.addEventListener("abort", abort, { once: true });
-      if (window.__tidyHang) return;
-      setTimeout(() => {
-        if (signal && signal.aborted) return;
-        if (!body.answers && !body.skipQuestions) {
-          resolve(json({ status: "questions", agent: "claude", agentName: "Claude Sonnet 5.5", durationMs: 1200, questions: [
-            { id: "q1", question: "Louder on the phone only, or everywhere?", options: [
-              { label: "Phone only", reason: "you said on the phone", recommended: true },
-              { label: "Everywhere" }
-            ] }
-          ] }));
-        } else {
-          resolve(json({ status: "done", agent: "claude", agentName: "Claude Sonnet 5.5", modelLabel: "Sonnet 5.5", durationMs: 4200,
-            text: ${JSON.stringify(TIDIED)},
-            warnings: ["Mentions src/audio/click.ts, which isn't in your text or the project. Check it before sending."] }));
-        }
-      }, window.__tidyDelay || 900);
+    const at = String(url);
+    if (at.includes("/api/prompt/tidy/runs/")) {
+      window.__tidyMock.outcomes.push(JSON.parse(init.body));
+      return Promise.resolve(new Response("{\\"ok\\":true}", { status: 200, headers: { "content-type": "application/json" } }));
+    }
+    if (at.endsWith("/api/chat/stream")) window.__tidyMock.chats.push(JSON.parse(init.body));
+    if (!at.endsWith("/api/prompt/tidy/stream")) return orig(url, init);
+    const enc = new TextEncoder();
+    const signal = init.signal;
+    const words = ${JSON.stringify(TIDIED)}.match(/\\S+\\s*/g);
+    const body = new ReadableStream({
+      start(ctl) {
+        let over = false;
+        const send = (event, data) => { if (!over) ctl.enqueue(enc.encode("event: " + event + "\\ndata: " + JSON.stringify(data) + "\\n\\n")); };
+        signal.addEventListener("abort", () => { if (!over) { over = true; ctl.error(new DOMException("aborted", "AbortError")); } }, { once: true });
+        send("runner", { agent: "claude", agentName: "Claude Sonnet", modelLabel: "Sonnet · low", attempt: 1 });
+        if (window.__tidyMock.hang) return;
+        let i = 0;
+        const next = () => {
+          if (over) return;
+          if (i === 0) window.__tidyMock.firstWordAt = performance.now();
+          if (i < words.length) {
+            send("delta", { text: words[i++] });
+            if (window.__tidyMock.stopAt && i >= window.__tidyMock.stopAt) return;
+            setTimeout(next, 24);
+            return;
+          }
+          // Every word is in, the end is held back: the last frame before the text lands.
+          if (window.__tidyMock.holdEnd) return void setTimeout(next, 30);
+          send("trailer", { kind: "plan", ambition: "solid", refs: [], questions: [], parsed: true });
+          send("guard", { hits: [${JSON.stringify(NEVER)}, { kind: "unknown_path", token: "src/audio/songs.ts" }] });
+          send("done", { status: "done", text: ${JSON.stringify(TIDIED)}, runId: "qa-run", agent: "claude", agentName: "Claude Sonnet", modelLabel: "Sonnet · low", firstWordMs: 300, totalMs: 1500 });
+          over = true;
+          ctl.close();
+        };
+        setTimeout(next, 300);
+      }
     });
+    return Promise.resolve(new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } }));
   };
   return true;
 })()`;
 
-export default async function ({ page, base, assert, control }) {
+/**
+ * Compares two pictures of the box. The ink of each row and each column is added up, and the
+ * two sums are slid over each other by up to 3 px: text that sits in the same place matches
+ * best with no slide at all, whatever its colour.
+ */
+const COMPARE = `(async (a, b) => {
+  const read = async (b64) => {
+    const bmp = await createImageBitmap(new Blob([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], { type: "image/png" }));
+    const ctx = new OffscreenCanvas(bmp.width, bmp.height).getContext("2d");
+    ctx.drawImage(bmp, 0, 0);
+    const d = ctx.getImageData(0, 0, bmp.width, bmp.height).data;
+    const rows = new Float64Array(bmp.height);
+    const cols = new Float64Array(bmp.width);
+    for (let y = 0; y < bmp.height; y += 1) for (let x = 0; x < bmp.width; x += 1) {
+      const i = (y * bmp.width + x) * 4;
+      const ink = Math.abs(d[i] - d[0]) + Math.abs(d[i + 1] - d[1]) + Math.abs(d[i + 2] - d[2]);
+      rows[y] += ink;
+      cols[x] += ink;
+    }
+    return { rows, cols, width: bmp.width, height: bmp.height, data: d };
+  };
+  const slide = (p, q) => {
+    let best = { by: 0, match: -1 };
+    for (let by = -3; by <= 3; by += 1) {
+      let pq = 0, pp = 0, qq = 0;
+      for (let i = 3; i < p.length - 3; i += 1) { pq += p[i] * q[i + by]; pp += p[i] * p[i]; qq += q[i + by] * q[i + by]; }
+      const match = pq / Math.sqrt(pp * qq || 1);
+      if (match > best.match) best = { by, match: Math.round(match * 10000) / 10000 };
+    }
+    return best;
+  };
+  const [one, two] = [await read(a), await read(b)];
+  let changed = 0;
+  if (one.data.length === two.data.length) for (let i = 0; i < one.data.length; i += 4) if (Math.abs(one.data[i] - two.data[i]) + Math.abs(one.data[i + 1] - two.data[i + 1]) + Math.abs(one.data[i + 2] - two.data[i + 2]) > 90) changed += 1;
+  return { sameSize: one.width === two.width && one.height === two.height, down: slide(one.rows, two.rows), across: slide(one.cols, two.cols), changed, pixels: one.width * one.height };
+})`;
+
+/** Watches the composer on every frame from the press on: what it shows, and whether it moves. */
+const WATCH = `(() => {
+  const field = document.querySelector(${JSON.stringify(COMPOSER)});
+  const w = window.__tidyWatch = { pressed: 0, dimmed: 0, words: 0, landed: 0, frames: [], heights: new Set(), fieldTops: new Set(), long: 0, on: true };
+  let start = 0;
+  const button = document.querySelector("[data-tidy-button]");
+  button.addEventListener("pointerdown", () => { start = performance.now(); w.start = start; }, { once: true, capture: true });
+  let last = 0;
+  const tick = (now) => {
+    if (!w.on) return;
+    if (start) {
+      const t = performance.now() - start;
+      if (!w.pressed && button.dataset.active === "true") w.pressed = t;
+      const stream = document.querySelector("[data-tidy-stream]");
+      if (!w.dimmed && stream) w.dimmed = t;
+      if (!w.words && window.__tidyMock.firstWordAt && stream && (stream.querySelector(".tidy-fresh") || matchMedia("(prefers-reduced-motion: reduce)").matches)) w.words = performance.now() - window.__tidyMock.firstWordAt;
+      if (w.words && !w.landed) {
+        if (last) w.frames.push(now - last);
+        const r = field.getBoundingClientRect();
+        w.heights.add(Math.round(r.height * 10) / 10);
+        // The row under the box grows over --dur-list at the press; after that nothing moves.
+        if (t > 400) w.fieldTops.add(Math.round(r.top * 10) / 10);
+        if (!stream) w.landed = t;
+      } else if (w.landed && t < w.landed + 500) {
+        const r = field.getBoundingClientRect();
+        w.heights.add(Math.round(r.height * 10) / 10);
+        w.fieldTops.add(Math.round(r.top * 10) / 10);
+      }
+      last = now;
+    }
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+  return true;
+})()`;
+
+/** What the watcher saw, once the text has landed. */
+const READ = `(() => { const w = window.__tidyWatch; w.on = false; const f = [...w.frames].sort((a, b) => a - b); return { pressed: w.pressed, dimmed: w.dimmed, words: w.words, frames: f.length, p50: f[f.length >> 1], p95: f[Math.floor(f.length * 0.95)], worst: f.at(-1), heights: [...w.heights], tops: [...w.fieldTops] }; })()`;
+
+/** The scripted stream and the frame watcher, for the craft gate's `tidy-stream` check. */
+export const TIDY_QA = { composer: COMPOSER, row: ROW, original: ORIGINAL, tidied: TIDIED, mock: MOCK, watch: WATCH, read: READ };
+
+export default async function ({ page, base, assert, control, width, theme }) {
   const end = process.env.TIDY_QA_END ?? "done";
   await page.goto(`${base}/`);
   await page.waitFor("#root > *", 15_000);
   await page.evaluate(`(() => { sessionStorage.removeItem("luka-hub-composer-drafts-v1"); return true; })()`);
-  await page.clickText("Metronome click sound");
-  await page.waitFor(COMPOSER, 10_000);
+  // On a cold hub the first load can still be settling on Home when the click lands. On a
+  // phone the thread is only on Home while it needs him: otherwise it is in the drawer.
+  for (let tries = 0; ; tries += 1) {
+    try {
+      await page.clickText("Metronome click sound", 2500).catch(async () => {
+        await page.click('button[aria-label="Open projects and threads"]');
+        await page.clickText("Metronome click sound", 2500);
+      });
+      await page.waitFor(COMPOSER, 2500);
+      break;
+    } catch (err) {
+      if (tries >= 3) throw err;
+    }
+  }
+  // Reduce Motion: nothing streams. His text stays dimmed and the tidied text lands whole.
+  const calm = await page.evaluate(`matchMedia("(prefers-reduced-motion: reduce)").matches`);
 
-  const value = () => page.evaluate(`document.querySelector(${JSON.stringify(COMPOSER)}).value`);
+  const q = (expr) => page.evaluate(expr);
+  const value = () => q(`document.querySelector(${JSON.stringify(COMPOSER)}).value`);
   const setComposer = async (text) => {
-    await page.evaluate(`(() => { const t = document.querySelector(${JSON.stringify(COMPOSER)}); const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set; set.call(t, ""); t.dispatchEvent(new Event("input", { bubbles: true })); return true; })()`);
+    await q(`(() => { const t = document.querySelector(${JSON.stringify(COMPOSER)}); const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set; set.call(t, ""); t.dispatchEvent(new Event("input", { bubbles: true })); return true; })()`);
     if (text) await page.type(COMPOSER, text);
   };
-  const shortcut = () =>
-    page.evaluate(`(() => { window.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyU", key: "U", metaKey: true, shiftKey: true, bubbles: true })); return true; })()`);
-  const bodyText = () => page.evaluate("document.body.innerText");
-  const waitText = async (re, ms = 8000) => {
+  const until = async (expr, what, ms = 8000) => {
     const deadline = Date.now() + ms;
     while (Date.now() < deadline) {
-      if (re.test(await bodyText())) return;
-      await page.sleep(100);
+      if (await q(`Boolean(${expr})`)) return;
+      await page.sleep(40);
     }
-    assert.match(await bodyText(), re);
+    assert.fail(`timed out waiting for ${what}`);
   };
+  const rowText = () => q(`document.querySelector(${JSON.stringify(ROW)})?.innerText ?? ""`);
+  const untilDone = () => until(`document.querySelector('${ROW}[data-phase="done"]')`, "the frame row");
+  const press = () => page.click("[data-tidy-button]");
+  /** A real click: the pointer goes down first, which is where the clock starts. */
+  const realPress = async () => {
+    const at = await q(`(() => { const r = document.querySelector("[data-tidy-button]").getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+    await page.mouseDown(at.x, at.y);
+    await page.mouseUp(at.x, at.y);
+  };
+  const caret = () => q(`(() => { const t = document.querySelector(${JSON.stringify(COMPOSER)}); return [t.selectionStart, t.selectionEnd, document.activeElement === t]; })()`);
 
   await setComposer("");
   await control("the Tidy up button is there and asks for text first", async () => {
-    const state = await page.evaluate(`(() => { const b = document.querySelector('button[aria-label="Tidy up this prompt"]'); return b && { disabled: b.getAttribute("aria-disabled"), keys: b.getAttribute("aria-keyshortcuts") }; })()`);
+    const state = await q(`(() => { const b = document.querySelector('button[aria-label="Tidy up this prompt"]'); return b && { disabled: b.getAttribute("aria-disabled"), keys: b.getAttribute("aria-keyshortcuts") }; })()`);
     assert.deepEqual(state, { disabled: "true", keys: "Meta+Shift+U Control+Shift+U" });
-    await page.click('button[aria-label="Tidy up this prompt"]');
-    await waitText(/Write or dictate something first/);
+    await press();
+    await until(`/Write or dictate something first/.test(document.body.innerText)`, "the hint");
   });
 
   await setComposer(ORIGINAL);
-  await control("a real failure keeps the text and says why", async () => {
-    await page.click('button[aria-label="Tidy up this prompt"]');
-    await waitText(/Couldn't tidy: .+\. Your text is unchanged\./, 15_000);
+  await control("a real failure keeps the text, says why and offers Retry", async () => {
+    await press();
+    await until(`document.querySelector('${ROW}[data-phase="failed"]')`, "the failure line", 20_000);
     assert.equal(await value(), ORIGINAL);
-    // The 503 is this check's own expected answer, not a page error: take it off the list.
-    const idx = page.httpErrors.findIndex((h) => h.url.endsWith("/api/prompt/tidy") && h.status === 503);
-    assert.ok(idx >= 0, "the failure should come from the server");
-    page.httpErrors.splice(idx, 1);
+    assert.match(await rowText(), /Retry/);
   });
   if (end === "error") return;
+  await page.click(`${ROW} button[aria-label="Dismiss"]`);
+  await q(MOCK);
 
-  await page.evaluate(MOCK);
-  await control("the shortcut starts it and Cancel leaves the text alone", async () => {
-    await page.evaluate("window.__tidyHang = true");
-    await shortcut();
-    await waitText(/Reading the rules/);
-    assert.ok(await page.evaluate(`Boolean(document.querySelector('button[aria-label="Tidy up is working"]'))`));
-    if (end === "working") return;
-    await page.clickText("Cancel");
-    await waitText(/Tidy up cancelled\. Your text is unchanged\./);
+  await control("Esc while the words stream brings back the exact text and caret", async () => {
+    await q(`document.querySelector(${JSON.stringify(COMPOSER)}).setSelectionRange(12, 12)`);
+    await q("window.__tidyMock.stopAt = 12");
+    await press();
+    if (calm) {
+      await until(`document.querySelector("[data-tidy-stream] .tidy-pending")`, "the dimmed box");
+      await page.sleep(500);
+      assert.equal(await q(`document.querySelector("[data-tidy-stream]").textContent`), ORIGINAL, "with Reduce Motion his own text stays until the end");
+    } else {
+      await until(`document.querySelector("[data-tidy-stream] .tidy-pending") && document.querySelector("[data-tidy-stream]").textContent.startsWith("The metronome")`, "the first words");
+    }
+    assert.match(await rowText(), /^Cleaning/);
+    assert.equal(await value(), ORIGINAL, "the draft is untouched while the words stream");
+    await page.type(COMPOSER, "xyz");
+    assert.equal(await value(), ORIGINAL, "the field is read-only while the words stream");
+    await page.press("Escape");
+    await until(`!document.querySelector("${ROW.replaceAll('"', '\\"')}")`, "the row to close");
     assert.equal(await value(), ORIGINAL);
-    await page.evaluate("window.__tidyHang = false");
+    assert.deepEqual(await caret(), [12, 12, true]);
+    await q("window.__tidyMock.stopAt = 0");
   });
-  if (end === "working") return;
 
-  await control("an unclear point comes back as a tap-to-answer question", async () => {
-    await page.clickText("Tidy again");
-    await waitText(/One thing before Tidy up writes it/);
-    const text = await bodyText();
-    assert.match(text, /Louder on the phone only, or everywhere\?/);
-    assert.match(text, /Recommended/);
-    assert.match(text, /Skip questions/);
+  await control("the streamed words sit exactly where the box's own text sits", async () => {
+    const rect = () => q(`(() => { const r = document.querySelector(${JSON.stringify(COMPOSER)}).getBoundingClientRect(); return { x: r.left, y: r.top, width: r.width, height: r.height }; })()`);
+    const shot = async () => (await page.capture(await rect())).toString("base64");
+    const same = async (a, b, what, { exact }) => {
+      const res = await q(`${COMPARE}(${JSON.stringify(a)}, ${JSON.stringify(b)})`);
+      if (process.env.TIDY_QA_REPORT) fs.appendFileSync(process.env.TIDY_QA_REPORT, `${JSON.stringify({ width, theme, compare: what, ...res })}\n`);
+      assert.ok(res.sameSize, `${what}: the box changed size`);
+      assert.deepEqual([res.down.by, res.across.by], [0, 0], `${what}: the text shifted (${JSON.stringify(res)})`);
+      assert.ok(res.down.match > 0.97 && res.across.match > 0.97, `${what}: the lines do not match (${JSON.stringify(res)})`);
+      // Same colour on both sides. The last words are still their own spans, which Chrome
+      // smooths a little differently (about 0.25% of the pixels); a changed line break is 5% or more.
+      if (exact) assert.ok(res.changed < res.pixels * 0.01, `${what}: ${res.changed} of ${res.pixels} pixels differ`);
+    };
+    // The press: his own text, dimmed. Then the same box with the layer taken away.
+    const before = await rect();
+    await q(`document.querySelector(${JSON.stringify(COMPOSER)}).blur()`);
+    await q("window.__tidyMock.hang = true");
+    await press();
+    await until(`document.querySelector("[data-tidy-stream]")`, "the dimmed box");
+    await page.sleep(300);
+    assert.equal((await rect()).height, before.height, "the box changed height at the press");
+    const dimmed = await shot();
+    await q(`(() => { document.querySelector("[data-tidy-stream]").style.visibility = "hidden"; document.querySelector(${JSON.stringify(COMPOSER)}).classList.remove("tidy-under"); return true; })()`);
+    const own = await shot();
+    await q(`(() => { document.querySelector("[data-tidy-stream]").style.visibility = ""; document.querySelector(${JSON.stringify(COMPOSER)}).classList.add("tidy-under"); return true; })()`);
+    await same(own, dimmed, "at the press", { exact: false });
+    await page.press("Escape");
+    await until(`!document.querySelector("${ROW.replaceAll('"', '\\"')}")`, "the row to close");
+    await q("window.__tidyMock.hang = false");
+    if (calm) return;
+    // The landing: the last streamed frame, then the box with the tidied text in it.
+    await q("window.__tidyMock.holdEnd = true");
+    await press();
+    await until(`document.querySelector("[data-tidy-stream]")?.textContent.trim() === ${JSON.stringify(TIDIED)}`, "every word");
+    await page.sleep(300);
+    const at = await rect();
+    const last = await shot();
+    await q("window.__tidyMock.holdEnd = false");
+    await untilDone();
+    await q(`document.querySelector(${JSON.stringify(COMPOSER)}).blur()`);
+    await page.sleep(300);
+    assert.deepEqual(await rect(), at, "the box moved when the text landed");
+    await same(last, await shot(), "at the landing", { exact: true });
+    await page.clickText("Undo");
     assert.equal(await value(), ORIGINAL);
   });
-  if (end === "questions") return;
 
-  await control("answers produce the tidied prompt, the writer and the warning", async () => {
-    await page.click(`${TIDY_CARD} button[title^="Fill unanswered"]`);
-    await page.click(`${TIDY_CARD} button.btn-primary`);
-    await waitText(/Tidied by Claude Sonnet 5\.5/);
+  if (end === "streaming") {
+    await q("window.__tidyMock.stopAt = 26");
+    await press();
+    if (!calm) await until(`document.querySelector("[data-tidy-stream]")?.textContent.includes("woodblock sound. ")`, "half the words");
+    await page.sleep(300);
+    return;
+  }
+
+  await control("one press: pressed within 100 ms, words in place, nothing moves", async () => {
+    await q(WATCH);
+    await page.sleep(50);
+    await realPress();
+    await untilDone();
+    await page.sleep(600);
+    const w = await q(READ);
+    w.row = await q(`(() => { const r = document.querySelector('${ROW}'); return { height: r.offsetHeight, chips: r.querySelector(".tidy-chips").offsetHeight, actions: r.querySelector(".tidy-actions").offsetHeight, coarse: matchMedia("(pointer: coarse)").matches }; })()`);
+    if (process.env.TIDY_QA_REPORT) fs.appendFileSync(process.env.TIDY_QA_REPORT, `${JSON.stringify({ width, theme, ...w })}\n`);
+    assert.ok(w.pressed > 0 && w.pressed <= 100, `pressed state after ${w.pressed} ms`);
+    assert.ok(w.dimmed > 0 && w.dimmed <= 100, `box dimmed after ${w.dimmed} ms`);
+    assert.equal(w.heights.length, 1, `the box changed height: ${w.heights.join(", ")}`);
+    assert.equal(w.tops.length, 1, `the box moved: ${w.tops.join(", ")}`);
     assert.equal(await value(), TIDIED);
-    assert.match(await bodyText(), /src\/audio\/click\.ts, which isn't in your text/);
+    assert.deepEqual((await caret()).slice(0, 2), [TIDIED.length, TIDIED.length]);
   });
 
-  await control("original and tidied are one tap apart and edits survive the switch", async () => {
-    await page.click('[aria-label="Which version is in the box"] button:first-child');
-    assert.equal(await value(), ORIGINAL);
-    await page.click('[aria-label="Which version is in the box"] button:last-child');
-    assert.equal(await value(), TIDIED);
+  await control("the frame row: the kind, what the guard found, one announcement", async () => {
+    const text = await rowText();
+    assert.match(text, /Plan · solid/);
+    assert.match(text, /Dropped “never”\s+Restore/);
+    // What does not fit on the line folds into "+N"; nothing is cut in half.
+    assert.ok(/New path src\/audio\/songs\.ts/.test(text) || /\+1/.test(text), text);
+    const cut = await q(`(() => { const line = document.querySelector("[data-tidy-chips]").getBoundingClientRect(); return [...document.querySelectorAll("[data-tidy-chips] button")].filter((b) => b.getBoundingClientRect().right > line.right + 1).length; })()`);
+    assert.equal(cut, 0, "a chip is cut off at the end of the line");
+    assert.ok(await q(`[...document.querySelectorAll('[aria-live="polite"]')].some((n) => n.textContent.trim() === "Tidied. 2 things to check.")`));
+    const small = await q(`[...document.querySelectorAll('${ROW} .tidy-chip')].filter((b) => matchMedia("(pointer: coarse)").matches && parseFloat(getComputedStyle(b, "::after").height) < 44).length`);
+    assert.equal(small, 0, "a chip's hit area is under 44 px");
+  });
+
+  await control("Restore puts his sentence back where it was", async () => {
+    await page.click('[data-tidy-guard="negation"]');
+    const now = await value();
+    assert.ok(now.includes(NEVER.sentence) && !now.includes(NEVER.replaces));
+    assert.equal(await q(`document.querySelectorAll('[data-tidy-guard="negation"]').length`), 0);
+  });
+
+  await control("Original and Tidied are one tap apart, edits survive, Esc goes back to his own", async () => {
     await page.type(COMPOSER, " Thanks.");
     await page.click('[aria-label="Which version is in the box"] button:first-child');
+    assert.equal(await value(), ORIGINAL);
     await page.click('[aria-label="Which version is in the box"] button:last-child');
     assert.ok((await value()).endsWith("Thanks."), "the edit to the tidied text should survive");
+    await page.press("Escape");
+    assert.equal(await value(), ORIGINAL);
+    if (end === "original") return;
+    await page.click('[aria-label="Which version is in the box"] button:last-child');
   });
+  if (end === "original") return;
 
-  await control("Undo restores the exact original", async () => {
+  await control("a new kind changes the frame text in code, with no call", async () => {
+    await page.click("[data-tidy-kind]");
+    await until(`document.querySelector("[data-tidy-frame-menu]")`, "the kind menu");
+    assert.match(await q(`document.querySelector("[data-tidy-frame-text]").innerText`), /Don't edit any files yet\. Research first/);
+    await page.clickText("Findings, no edits");
+    assert.match(await q(`document.querySelector("[data-tidy-frame-text]").innerText`), /Report findings with file:line references/);
+    assert.match(await q(`document.querySelector("[data-tidy-kind]").innerText`), /Review · solid/);
+    if (end === "frame") return;
+    await page.press("Escape");
+    await until(`!document.querySelector("[data-tidy-frame-menu]")`, "the kind menu to close");
+    assert.notEqual(await value(), ORIGINAL, "Esc closed the menu only");
+  });
+  if (end === "frame") return;
+
+  await control("Show changes strikes the removed words through", async () => {
+    await page.click("[data-tidy-changes]");
+    await until(`document.querySelector("[data-tidy-changes-view] del")`, "the changes");
+    const view = await q(`(() => { const v = document.querySelector("[data-tidy-changes-view]"); const d = v.querySelector("del"); return { text: d.textContent.trim(), line: getComputedStyle(d).textDecorationLine, head: v.innerText.split("\\n").slice(0, 2).join(" ") }; })()`);
+    assert.equal(view.line, "line-through");
+    assert.match(view.head, /Changes .*removed/);
+    if (end === "changes") return;
+    await page.press("Escape");
+    await until(`!document.querySelector("[data-tidy-changes-view]")`, "the changes to close");
+  });
+  if (end === "changes") return;
+
+  await control("Undo restores the exact original and says so in the log", async () => {
     await page.clickText("Undo");
     assert.equal(await value(), ORIGINAL);
-    assert.doesNotMatch(await bodyText(), /Tidied by/);
+    assert.equal(await q(`document.querySelectorAll('${ROW}').length`), 0);
+    const outcomes = await q("window.__tidyMock.outcomes");
+    assert.equal(outcomes.at(-1).outcome, "undone");
+    assert.deepEqual(outcomes.at(-1).detail.restored, ["negation"]);
   });
 
-  await control("answers tidy what is in the box now, and a late result never overwrites typing", async () => {
-    // Words typed while the questions are up go into the tidied prompt's request.
-    await page.click('button[aria-label="Tidy up this prompt"]');
-    await waitText(/One thing before Tidy up writes it/);
-    await page.type(COMPOSER, " Also blink the beat.");
-    const sent = await page.evaluate(`(() => { const orig = window.fetch; window.__tidyBodies = []; window.fetch = (url, init) => { if (String(url).includes("/api/prompt/tidy")) window.__tidyBodies.push(JSON.parse(init.body)); return orig(url, init); }; return true; })()`);
-    assert.ok(sent);
-    await page.click(`${TIDY_CARD} button.btn-ghost:not([title])`);
-    await waitText(/Tidied by Claude Sonnet 5\.5/);
-    const bodies = await page.evaluate("window.__tidyBodies");
-    assert.match(bodies[0].text, /Also blink the beat\.$/);
-    await page.clickText("Undo");
-    assert.match(await value(), /Also blink the beat\.$/);
-    // A result that lands after more typing waits behind the toggle, with Tidy again.
-    await page.evaluate("window.__tidyDelay = 2500");
-    await page.click('button[aria-label="Tidy up this prompt"]');
-    await waitText(/One thing before Tidy up writes it/);
-    await page.click(`${TIDY_CARD} button.btn-ghost:not([title])`);
-    await page.type(COMPOSER, " And count in.");
-    await waitText(/You kept typing, so your text stays/);
-    assert.match(await value(), /And count in\.$/);
-    assert.match(await bodyText(), /Tidy again/);
-    await page.clickText("Undo");
-    await page.evaluate("window.__tidyDelay = 0");
-    await setComposer(ORIGINAL);
-  });
+  await press();
+  await untilDone();
+  await page.sleep(500);
+  if (end !== "sent") return;
 
-  await control("Skip questions still writes a prompt", async () => {
-    await page.click('button[aria-label="Tidy up this prompt"]');
-    await waitText(/Skip questions/);
-    await page.click(`${TIDY_CARD} button.btn-ghost:not([title])`);
-    await waitText(/Tidied by Claude Sonnet 5\.5/);
-    assert.equal(await value(), TIDIED);
+  await control("Send carries the kind, and the thread shows his words with the frame behind them", async () => {
+    await page.click('button[aria-label="Send message"]');
+    await until(`document.querySelector("[data-sent-frame]")`, "the sent message");
+    const chat = (await q("window.__tidyMock.chats")).at(-1);
+    assert.equal(chat.prompt, TIDIED);
+    assert.deepEqual(chat.tidyFrame, { kind: "plan", ambition: "solid" });
+    await page.click("[data-sent-frame] button");
+    assert.match(await q(`document.querySelector("[data-sent-frame]").innerText`), /Don't edit any files yet/);
+    assert.equal((await q("window.__tidyMock.outcomes")).at(-1).outcome, "sent_as_is");
   });
 }
