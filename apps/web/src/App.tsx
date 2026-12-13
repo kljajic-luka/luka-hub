@@ -258,6 +258,7 @@ import {
   placeTidyChipAtEnd,
   restoreTidyChip,
   seeTidyChip,
+  settleTidyClash,
   setTidyFrame,
   startRestructure,
   startTidy,
@@ -269,6 +270,7 @@ import {
   tidyShortcutLabel,
   toggleTidy,
   undoTidy,
+  type TidyClashChip,
   type TidyDone,
   type TidyFinished,
   type TidyFrame,
@@ -2052,6 +2054,7 @@ export function App() {
       const isCurrent = () => !abort.signal.aborted && tidyRef.current.phase === "streaming" && tidyRef.current.startedAt === state.startedAt;
       let trailer: TidyTrailer | null = null;
       let hits: TidyGuardHit[] = [];
+      let clashes: TidyClashChip[] = [];
       let done: TidyDone | null = null;
       try {
         for await (const ev of streamTidy(
@@ -2069,6 +2072,7 @@ export function App() {
           else if (ev.event === "refs") setTidy(addTidyRefs(tidyRef.current, ev.data));
           else if (ev.event === "trailer") trailer = ev.data;
           else if (ev.event === "guard") hits = ev.data.hits;
+          else if (ev.event === "clash") clashes = ev.data.clashes;
           else if (ev.event === "done") {
             done = ev.data;
             break;
@@ -2088,7 +2092,7 @@ export function App() {
           if (!isCurrent()) return;
         }
         const current = draftsByThreadRef.current[key] ?? "";
-        const next = grouping ? finishRestructure(tidyRef.current, current, { done, hits }) : finishTidy(tidyRef.current, current, { done, trailer, hits });
+        const next = grouping ? finishRestructure(tidyRef.current, current, { done, hits }) : finishTidy(tidyRef.current, current, { done, trailer, hits, clashes });
         // One commit: the last streamed frame goes and the final text is in the field.
         if (next.prompt !== undefined) tidyLandScrollRef.current = document.querySelector("[data-tidy-stream]")?.scrollTop ?? null;
         setTidy(next.state);
@@ -2174,6 +2178,7 @@ export function App() {
   const handleTidyDefaults = useCallback(() => setTidy(answerTidyDefaults(tidyRef.current)), [setTidy]);
   const handleDropTidyQuestion = useCallback((id: string) => setTidy(dropTidyQuestion(tidyRef.current, id)), [setTidy]);
   const handleDropTidyRef = useCallback((id: string) => setTidy(dropTidyRef(tidyRef.current, id)), [setTidy]);
+  const handleSettleTidyClash = useCallback((id: string, as: "dismissed" | "added") => setTidy(settleTidyClash(tidyRef.current, id, as)), [setTidy]);
   const handlePickTidyRef = useCallback(
     (from: { choice: string } | { superseded: string }, path: string) => setTidy(pickTidyRef(tidyRef.current, from, path)),
     [setTidy]
@@ -4575,6 +4580,7 @@ export function App() {
     onAnswer: handleAnswerTidy,
     onDefaults: handleTidyDefaults,
     onDropQuestion: handleDropTidyQuestion,
+    onClash: handleSettleTidyClash,
     onUndo: handleUndoTidy,
     onFrame: handleTidyFrame,
     onRestore: handleRestoreTidyChip,
