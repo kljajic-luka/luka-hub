@@ -1,6 +1,6 @@
 # Tidy up v3: the model cleans your words, code builds the frame
 
-**Approved by Luka on 12 December 2026. Recorded as [ADR 0061](../adr/0061-tidy-up-clean-words-code-frame.md). Slice 1 (server) was built on 13 December 2026: see [Slice 1 result](#slice-1-result-2026-12-13). Slices 2 to 5 are open; the slice 2 kickoff is at the end.**
+**Approved by Luka on 12 December 2026. Recorded as [ADR 0061](../adr/0061-tidy-up-clean-words-code-frame.md). Slice 1 (server) and slice 2 (composer, web and iOS) were built on 13 December 2026: see [Slice 1 result](#slice-1-result-2026-12-13) and [Slice 2 result](#slice-2-result-2026-12-13). Slices 3 to 5 are open; the slice 3 kickoff is at the end.**
 
 - Date: 2026-12-12
 - Author: Claude Code (Fable 5.2) with Luka, nine interactive decisions
@@ -152,7 +152,7 @@ One slice per session and pull request. Each ends with typecheck, lint, test and
 | Slice | Scope | Done when | Stop here if |
 | --- | --- | --- | --- |
 | 1. Server (built 2026-12-13) | Adapter option for a replacement system prompt. Streaming endpoint. Clean prompt and trailer parser. Guard with negations. `tidy_runs`. Unit tests. The old endpoint stays. | A script streams a tidy through the hub and prints first-word and total times for the 10-prompt set. | Median first words through the server is over 1.5 s, or the guard fires falsely on more than 2 of the 10 prompts. |
-| 2. Composer | Stream in place on web and iOS. Frame row with the kind chip and guard chips. Restore. Toggle and Undo on the new state. Show changes. Voice notes use the same button; `/api/voice/tidy` removed. | Craft checks pass at 1440 and 390 px, and a real iPhone run shows no flicker. | The native field flickers and the land-whole fallback also feels wrong. |
+| 2. Composer (built 2026-12-13) | Stream in place on web and iOS. Frame row with the kind chip and guard chips. Restore. Toggle and Undo on the new state. Show changes. Voice notes use the same button; `/api/voice/tidy` removed. | Craft checks pass at 1440 and 390 px, and a real iPhone run shows no flicker. | The native field flickers and the land-whole fallback also feels wrong. |
 | 3. Grounding | `tidy_index`. Exact and shortlist references. Reference and "Which one?" chips. References block. Frame rendered per agent. Whisper word list. | "The reading edge ADR" resolves to the right file on the Hub and Rhythm workspaces. | More than 1 in 5 picked references is wrong on the set's reference cases. |
 | 4. Questions and Restructure | Question chips with defaults, Decided and Open lines. Restructure action and third toggle state. | Both work from the phone with one thumb. | You dismiss question chips unanswered on most tidies in the first week (from the log). |
 | 5. Eval and gate | The set, code checks, pairwise judge, weekly numbers. Clash chips, checked against the set. Ledger rows updated. | The gate runs in one command and blocks a deliberately bad prompt. | Clash chips are wrong more than 1 in 5 times; they stay off. |
@@ -218,6 +218,66 @@ Both stop gates hold: the median is under 1.5 s, and the guard fired on none of 
 - The first-word move at 4 s and the 30 s cap with the real CLI: unit tests only.
 - A cold cache after a long pause: one sample (1.42 s after 7 idle hours).
 - Whether the clean keeps every hedge on a larger set. That is slice 5.
+
+## Slice 2 result (2026-12-13)
+
+Built on `feat/tidy-composer`, web and iOS. The old `/api/prompt/tidy`, the intent card call, the repair call, the blocking questions and `/api/voice/tidy` are gone. One button does it all, for typed text and voice notes.
+
+**Measured.**
+
+| What | Result | How |
+| --- | --- | --- |
+| Pressed state and dimmed box | 10 to 17 ms after the pointer goes down (bar: 100 ms) | Scratch hub, real clean call, 6 presses at 1440 and 390 px |
+| First cleaned words on screen | median 0.76 s, 0.73 to 0.91 s (bar: about 1 s) | Same 6 presses, Sonnet at low effort on the personal login |
+| Text landed | median 1.5 s for a 390-character note | Same |
+| Frames while the words stream | 271 frames, slowest 16.8 ms, none over 50 ms | Same, headless Chrome on the Mac mini |
+| Layout | The box moved 0 px at the press and at the landing; the landed text matches the last streamed frame to under 0.3% of its pixels | Scripted stream, 1440 and 390 px, dark and light |
+| iPhone simulator | The bar keeps its height while the words stream, the keyboard stays up, Cancel and Undo give back the exact text and caret | `ComposerUITests/test08_tidyUpStreamsInTheField`, plus a frame-by-frame recording of the first build |
+
+`node ops/qa/rehearsals/tidy-composer.mjs` repeats the real-call numbers. The craft gate has a new check, `tidy-stream`, with the scripted stream. **No real iPhone run was done: that is Luka's check.**
+
+**How it works.**
+
+- **The draft is never touched while the words stream.** A layer lies exactly over the message field and shows the cleaned words, then his own words the stream has not reached yet, dimmed. The field underneath stays mounted, focused and unchanged, so Esc, Cancel, a failure or a reload lose nothing. Esc gives back the text, the caret and the scroll place.
+- **Nothing moves.** The row under the box takes its full height at the press (38 px, 86 px on a phone). The box holds its height from the press until the row closes, so the landing, Original, Tidied and Undo do not move it.
+- **A tidied text that needs more lines** (the model may add paragraph breaks) grows the box a line at a time as the cleaned words reach the new lines, the way it grows while typing. His dimmed words never push the box, and it never grows at the landing. A box at its limit scrolls with the words and stays there when they land. The real clean call showed this case; the first build grew the box at the landing.
+- **The landing is one frame after the last painted words**, so the swap from layer to field changes no pixel that matters.
+- **The client sends only `{kind, ambition}`.** The server builds the frame from `packages/core/src/tidyFrame.ts`, appends it for the agent and saves it on the message (`metadata.tidyFrame`). A retry, a wait for a reset, an engine switch and a persona turn send the same frame again. "No frame" or an unknown kind sends his words alone.
+- **Reduce Motion:** nothing streams. His text stays dimmed and the tidied text lands whole.
+- **iOS.** The page sends the words to the native field in batches (`composerTidy`: start, text, end, release). The field stays the first responder, takes each batch as the smallest edit to its text storage, and holds its height by the same rule as the web box. The frame row is drawn by the page directly above the native bar. Buttons in it that only change text carry `data-keeps-typing`: the page tells the app at touch-down and the field keeps the keyboard (`composerHold`). An older app build gets the text whole.
+
+**State of the art: what was taken and what was left.**
+
+| Taken | From |
+| --- | --- |
+| The result replaces the text in place, with the original one tap away | Apple Writing Tools, Raycast Quick Fix, Gmail Polish |
+| Each change the guard flags can be put back on its own | Apple Proofread |
+| Keep the original, undo, fail open | Wispr Flow |
+| Changes on demand, inline and word-level, with `<del>` and `<ins>` | ChatGPT canvas, GitHub suggestions |
+| One DOM write per frame, whole text under Reduce Motion | Current streaming UI guidance |
+
+Left out: a preview card with Accept and Discard (Grammarly, Notion, Word Copilot), because it adds a step before Send; a side-by-side diff; Apple's limited-panel mode; red and green as the only signal.
+
+**Differences from the spec above.**
+
+- On iOS the frame row sits above the native bar, not under the box. The bar is native and the row is drawn by the page.
+- The iOS text goes through a new message, `composerTidy`, not `postNativeComposerText`: a text message replaces the whole field and moves the caret. The land-whole fallback was not needed in the simulator.
+- Esc after the text has landed goes back to Original and keeps the row. Undo closes it. ⌘Z is not wired to Tidy up.
+- `ops/eval-tidy.mjs` is now an offline guard re-check with no model call. Live runs stay in `ops/tidy-timing.mjs`.
+
+**Known gaps.**
+
+- Editing a queued message drops its frame.
+- A guard chip folded into "+N" whose sentence has no place in the tidied text is added at the end without asking where.
+- While the bar holds its height on iOS, the last line of his dimmed words can be cut by the bar's edge for a moment.
+- Auto-run steers get no frame and no kind chip.
+
+**Not verified.**
+
+- A real iPhone, and an iPad. Simulator only.
+- Safari on the Mac. The measurements are from Chrome.
+- A hardware keyboard on iOS during a tidy.
+- VoiceOver, beyond the one announcement and the labels the tests read.
 
 ## Ledger and ADR changes
 
@@ -285,7 +345,7 @@ Work on a feat/<slug> branch; run typecheck, lint, test and build; open a PR wit
 .github template.
 ```
 
-## Slice 2 kickoff
+## Slice 2 kickoff (done)
 
 Paste this into a new Claude Code session in the hub, with the model set to Fable 5.2 and effort high.
 
@@ -347,4 +407,112 @@ land-whole fallback also feels wrong.
 Work on a feat/<slug> branch; merge origin/main, run `node ops/qa/checks.mjs`, update this
 plan's status, ledger rows TU07, TU08 and TU11, and STATE.md; open a PR with the
 .github template and add the slice 3 kickoff at the end of this plan.
+```
+
+## Slice 3 kickoff
+
+Paste this into a new Claude Code session in the hub, with the model set to Sonnet 5.5 and effort high.
+
+```text
+Build slice 3 of Tidy up v3 (ADR 0061) in luka-ai-hub: grounding. Run it on Sonnet 5.5 at
+high effort. Work on your own until the PR is MERGED.
+
+SETUP
+Run `git fetch origin` and start `feat/tidy-grounding` from origin/main. Never edit, pull,
+switch branch or build in the main checkout: it runs the live hub. In a worktree make
+`@luka-ai-hub/*` resolve inside the worktree before you trust typecheck or tests. Unset
+GROK_BOT_WEBHOOK_AUTH_HEADER and the GIT_CONFIG_* variables before tests.
+
+READ FIRST
+AGENTS.md, docs/LESSONS.md, docs/adr/0061-tidy-up-clean-words-code-frame.md and
+docs/ideas/2026-12-12-tidy-up-clean-and-frame-plan.md ("Pipeline" is the spec for the index,
+the pre-pass, the trailer and the frame; "Slice 1 result" has the stream protocol; "Slice 2
+result" says how the composer works). Then packages/core/src/brain/brainFts.ts (the pattern
+for the index), packages/core/src/tidyFrame.ts, apps/server/src/tidy/ (stream.ts,
+cleanPrompt.ts, guard.ts, runsStore.ts), apps/web/src/utils/promptTidy.ts,
+apps/web/src/components/composer/TidyRow.tsx and apps/server/src/transcribe.ts.
+
+SCOPE
+- `tidy_index`: an FTS5 table per workspace in node:sqlite. One row per tracked file: path,
+  title from the H1, ADR number, status from the `- Status:` line, a superseded flag, the
+  first paragraph for Markdown. Rebuilt by content hash when files change. Zero-width and
+  bidi characters are stripped at index time. Nothing is embedded.
+- Pre-pass: an ADR number or a file name he typed is an exact hit and becomes a chip at
+  once. Everything else goes to FTS5 for a shortlist of 8 lines (path, title, status) in
+  the user turn, marked as data.
+- Trailer `refs`: code drops any reference that is not in the shortlist, does not exist or
+  is superseded. A superseded match becomes a "superseded" chip.
+- Reference chips in the frame row: file or ADR name with an x. "Which one?" when two
+  docs match, with the candidates as options. The row keeps at most 3 chips that want a
+  tap in view (`tidyChipLayout`); the order is kind, guard, question, reference.
+- A References block in the frame, built in code. The frame is rendered for the thread's
+  agent at send time: tagged sections for Claude Code, a terser inline form for
+  Antigravity and Codex (ADR 0047 decision 3). The client still sends choices, never
+  frame text; the server builds it.
+- The guard's unknown-path check uses the index.
+- Whisper's `--prompt` gets a ranked word list from the index. Test 0, 20 and 100 terms
+  and keep the size with the fewest false hits.
+
+Not in this slice: question chips, Restructure, clash chips, the eval, any change to the
+clean rules beyond what the shortlist needs, any change to how the box streams.
+
+THE COMPOSER RULES FROM SLICE 2 (keep them)
+- Nothing moves. The row's height is reserved from the press. A new chip must fit the
+  reserved row or fold into "+N"; it must not make the row or the box taller.
+- On iOS the row is drawn by the page above the native bar. A button in it that only
+  changes text needs `data-keeps-typing`, or the tap takes the keyboard away.
+- Chips are buttons with 44 pt targets, plain words, an icon plus colour, never colour
+  alone. One announcement at the end.
+- The proof is in ops/qa/scripts/prompt-tidy.mjs (every state at 1440 and 390 px, with a
+  pixel comparison), the craft check `tidy-stream`, the simulator test
+  `ComposerUITests/test08_tidyUpStreamsInTheField` and the real-call rehearsal
+  ops/qa/rehearsals/tidy-composer.mjs. Extend them for the new chips; do not weaken them.
+  Build the iPhone app and run the simulator suite after any change in apps/ios or in the
+  bridge (`node ops/qa/iphone-sim.mjs`).
+
+ASK LUKA ONLY IF
+A choice changes what he sees and the plan does not settle it, or a stop gate fires. Ask
+with a question card, recommended option first, and flag any clash with an ADR. Decide
+everything else yourself and note it in the PR.
+
+STOP GATE
+Stop and ask instead of continuing if more than 1 in 5 picked references is wrong on the
+reference cases, if median first words through the server goes over 1.5 s with the
+shortlist in the call, or if a craft check fails for a reason in your own change.
+
+SCRATCH HUB
+Rehearse against a scratch hub started from your worktree on its own port and HUB_DIR,
+never the live one. Confirm the personal Claude account there with `confirmPersonalClaude`
+in ops/qa/rehearsals/personal-claude.mjs. The prompts in `.hub/tidy-eval/` are private:
+never commit or quote them. Write your own reference cases for the Hub and Rhythm
+workspaces, with made-up prompts.
+
+DONE WHEN
+"The reading edge ADR" resolves to the right file on the Hub and Rhythm workspaces, a
+superseded ADR shows the superseded chip, and first words stay within the budget.
+
+SHIP
+Merge origin/main, run `node ops/qa/checks.mjs`, and update this plan's status, ledger
+rows TU03 and TU04, and STATE.md (three Done entries, under 2,400 characters). Open the
+PR with the .github template and the craft gallery table, run
+`gh pr merge --squash --auto --delete-branch`, check `mergeable`, and wait with a
+background watch until the state is MERGED. Never force-push, never push main, no paid
+API key, never read a token file. If the usage limit gets close, commit, push and write a
+short handoff instead of being cut off.
+
+DONE
+The PR is MERGED and your leftovers are cleared (scratch hub, scratch files, branch).
+Your last message ends with, in this order:
+1. The PR link, what was measured (how many reference cases resolved correctly, first
+   words with the shortlist, the whisper word-list test), the real check results and what
+   is not verified.
+2. "Slice 3 is finished. Status: Finalized." or the open moves split into now, next
+   session and Luka.
+3. For slice 4, on separate lines "Model:" and "Thinking:" (from the plan's model table:
+   Sonnet 5.5, high, unless you learned otherwise, then say why), followed by the slice 4
+   kickoff prompt in one fenced block, ready to paste. Write that same kickoff at the end
+   of the plan in your PR. It must contain this DONE section, adapted to its own slice, so
+   every session passes the rule on. The last slice prints no kickoff.
+
+Do not start slice 4.
 ```

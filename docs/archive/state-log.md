@@ -2,6 +2,10 @@
 
 Done entries that left the active `STATE.md`, newest first (ADR 0042 decision 7). The hub moves entries here when it writes the state; agents editing `STATE.md` by hand move the oldest Done entry here too.
 
+## 2026-12-13 (moved by Tidy up slice 2)
+
+- **Quota recovery (2026-12-13, `fix/quota-recovery`)** ADR 0063. Retry missed checks, verify uncertain prompts without replay and show the next check in Usage.
+
 ## 2026-12-13 (moved by Changes slice 4)
 
 - **Haiku side calls (2026-12-13, `fix/haiku-side-calls`)** ADR 0017 amendment. Side questions, thread names and the Tidy up card now answer on Haiku; plan mode had sent them to Sonnet.
