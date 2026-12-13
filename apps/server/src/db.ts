@@ -37,6 +37,7 @@ import { THREAD_STATUS_SCHEMA, ThreadStatusStore } from "./threadStatusStore.js"
 import { WALK_CAPTURE_SCHEMA, WalkCaptureStore } from "./walkCaptureStore.js";
 import { BRAIN_DIGEST_SCHEMA, BrainDigestStore } from "./brainDigestStore.js";
 import { BRAIN_HITS_SCHEMA, BrainHitsStore } from "./brainHitsStore.js";
+import { TIDY_RUNS_SCHEMA, TidyRunsStore } from "./tidy/runsStore.js";
 import type { CacheBreak, PreviousTurnCache, ThreadCacheState } from "./usage/cacheBreak.js";
 import { usageKind, type BackgroundSpendRow, type UsageKind } from "./usage/kinds.js";
 import { describeUnseenUpdate, type UnseenUpdateKind } from "./unseenUpdates.js";
@@ -803,6 +804,7 @@ export class HubDatabase {
   private walkCaptureStore: WalkCaptureStore | null = null;
   private brainDigestStore: BrainDigestStore | null = null;
   private brainHitsStore: BrainHitsStore | null = null;
+  private tidyRunsStore: TidyRunsStore | null = null;
 
   constructor(private readonly dbPath: string) {
     if (dbPath !== ":memory:") {
@@ -894,6 +896,12 @@ export class HubDatabase {
   get brainHits(): BrainHitsStore {
     this.brainHitsStore ??= new BrainHitsStore(this.db);
     return this.brainHitsStore;
+  }
+
+  /** One row per Tidy up press, local only (ADR 0061 decision 8). */
+  get tidyRuns(): TidyRunsStore {
+    this.tidyRunsStore ??= new TidyRunsStore(this.db);
+    return this.tidyRunsStore;
   }
 
   /**
@@ -1230,6 +1238,7 @@ export class HubDatabase {
     this.db.exec(WALK_CAPTURE_SCHEMA);
     this.db.exec(BRAIN_DIGEST_SCHEMA);
     this.db.exec(BRAIN_HITS_SCHEMA);
+    this.db.exec(TIDY_RUNS_SCHEMA);
     this.db.exec(FINDINGS_SCHEMA);
     this.db.exec(COMPANY_FINDINGS_SCHEMA);
     this.ensureColumn("company_findings", "proposed_at", "TEXT");

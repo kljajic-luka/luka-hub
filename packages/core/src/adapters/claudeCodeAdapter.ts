@@ -1009,6 +1009,10 @@ export class ClaudeCodeAdapter implements AgentAdapter {
       // A /btw side question answers from the prompt alone: no built-in tools, no MCP
       // connectors (`--tools ""` leaves claude.ai connectors loaded), nothing saved.
       args.push("--tools", "", "--strict-mcp-config", "--no-session-persistence");
+      // ADR 0061 decision 2: a side question may bring its own short system prompt in place of
+      // Claude Code's default one. Never `--bare`: the personal sign-in and the guards stay.
+      const systemPrompt = req.systemPrompt?.trim();
+      if (systemPrompt) args.push("--system-prompt", systemPrompt);
     }
     if (persona) {
       const tools = [

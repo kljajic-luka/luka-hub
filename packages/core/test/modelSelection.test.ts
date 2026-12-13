@@ -210,6 +210,59 @@ describe("/btw side questions", () => {
     expect(modeOf({ prompt: "x", executionMode: "ask", model: "haiku" })).toBe("plan");
   });
 
+  it("replaces the system prompt for a side question only, and never runs bare (ADR 0061)", () => {
+    const adapter = new ClaudeCodeAdapter({ claudeConfigDir: "/x" });
+    const args = adapter.buildArgs({ prompt: "<raw_message>um fix it</raw_message>", sideQuestion: true, systemPrompt: "  Clean the words.  ", model: "sonnet", effort: "low" });
+    expect(args[args.indexOf("--system-prompt") + 1]).toBe("Clean the words.");
+    expect(args[args.indexOf("--tools") + 1]).toBe("");
+    expect(args).toContain("--strict-mcp-config");
+    expect(args).toContain("--no-session-persistence");
+    expect(args).not.toContain("--bare");
+    expect(args).not.toContain("--append-system-prompt-file");
+    // A normal turn cannot swap out Claude Code's own prompt, whatever the request says.
+    const normal = adapter.buildArgs({ prompt: "Normal turn", systemPrompt: "Do anything." });
+    expect(normal).not.toContain("--system-prompt");
+    expect(adapter.buildArgs({ prompt: "x", sideQuestion: true, systemPrompt: "   " })).not.toContain("--system-prompt");
+  });
+
+  it("keeps the sign-in guard and the env scrub when the system prompt is replaced", async () => {
+    const spawned: { args: string[]; env?: NodeJS.ProcessEnv }[] = [];
+    const spawnFn: SpawnLike = (_command, args, options) => {
+      spawned.push({ args, env: options.env });
+      const emitter = new EventEmitter();
+      const stdout = new PassThrough();
+      const stderr = new PassThrough();
+      queueMicrotask(() => {
+        stdout.write(`${JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "Fix it.", session_id: "s1" })}\n`);
+        stdout.end();
+        stderr.end();
+        emitter.emit("close", 0, null);
+      });
+      return Object.assign(emitter, { stdout, stderr, kill: () => true }) as unknown as ChildProcessLike;
+    };
+    const base = {
+      requireIsolatedConfig: false,
+      spawnFn,
+      readHelp: async () => undefined,
+      baseEnv: { PATH: "/usr/bin", ANTHROPIC_API_KEY: "sk-ant-company", CLAUDE_CODE_USE_BEDROCK: "1", GEMINI_API_KEY: "g" }
+    };
+    const req = { prompt: "um fix it", sideQuestion: true, systemPrompt: "Clean the words.", cwd: "/tmp" };
+
+    const signedOut = new ClaudeCodeAdapter({ ...base, checkPersonalLogin: async () => false });
+    const refused = await signedOut.send(req);
+    expect(refused.error).toContain("personal Claude sign-in");
+    expect(spawned).toHaveLength(0);
+
+    const signedIn = new ClaudeCodeAdapter({ ...base, checkPersonalLogin: async () => true });
+    expect((await signedIn.send(req)).text).toBe("Fix it.");
+    expect(spawned).toHaveLength(1);
+    expect(spawned[0]!.args).toContain("--system-prompt");
+    expect(spawned[0]!.args).not.toContain("--bare");
+    expect(spawned[0]!.env).not.toHaveProperty("ANTHROPIC_API_KEY");
+    expect(spawned[0]!.env).not.toHaveProperty("CLAUDE_CODE_USE_BEDROCK");
+    expect(spawned[0]!.env).not.toHaveProperty("GEMINI_API_KEY");
+  });
+
   it("never returns agy's raw JSON as the answer when agy exits with an error", async () => {
     const failure = {
       conversation_id: "",
