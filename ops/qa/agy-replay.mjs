@@ -129,13 +129,22 @@ if (prompt.includes("<<<TIDY_TRAILER>>>")) {
 /**
  * A turn with files (ADR 0064) arrives on stdin. The answer names what this process really got,
  * so a script can check the whole way from the tile to the agent. It never advances the replay.
+ * `[wait 8s]` in his words keeps the turn running that long, and `[fail-once x]` ends the first
+ * turn with the same `x` in an error.
  */
 if (args.includes("--input-format")) {
   const sent = JSON.parse(fs.readFileSync(0, "utf8")).message.content[0].text;
   const files = [...sent.matchAll(/<attachment [^>]*name="([^"]*)"[^>]*delivery="([^"]*)"/g)].map((m) => `${m[1]} (${m[2]})`);
   tidyStart();
   step("Reading. ");
-  await sleep(1500);
+  await sleep(1000 * Number(/\[wait (\d+)s\]/.exec(sent)?.[1] ?? 1.5));
+  const fails = /\[fail-once ([\w-]+)\]/.exec(sent)?.[1];
+  const failed = `${process.env.AGY_REPLAY_STATE}.${fails}`;
+  if (fails && !fs.existsSync(failed)) {
+    fs.writeFileSync(failed, "");
+    process.stderr.write("Stream interrupted before final result.\n");
+    process.exit(1);
+  }
   tidyEnd(`Reading. I got ${files.length} file${files.length === 1 ? "" : "s"}: ${files.join(", ")}.`);
   process.exit(0);
 }

@@ -35,7 +35,7 @@ const HELP = `Usage: node ops/qa/shots.mjs [options]
   --wait SELECTOR      wait for this element before each screenshot
   --click SELECTOR     click it before each screenshot, repeatable, in order
   --click-text TEXT    click the first button or link containing TEXT, repeatable
-  --script FILE        an ES module: export default async ({ page, width, theme, route, base, assert, control, record, agyReplay }) => {}
+  --script FILE        an ES module: export default async ({ page, width, theme, route, base, assert, control, record, agyReplay, openDevice, shot }) => {}
                        page has goto, click, clickText, type, press, waitFor, evaluate, sleep, wheel, capture
   --record DIR         let the script's record(name, { seconds, fps, selector }) write an
                        animated PNG per width and theme to DIR (a no-op without --record)
@@ -397,7 +397,19 @@ async function main() {
                     console.log(`  recorded ${path.relative(process.cwd(), outFile)} (${info.frames} frames, ${Math.round(info.bytes / 1024)} KB)`);
                     return outFile;
                   };
-                  await script({ page, width, theme, route, base: hub.base, assert, control, record, agyReplay: o.agyReplay });
+                  // A second window on the same hub. `localhost` has its own storage, so it is another device.
+                  const openDevice = async (url = hub.base.replace("127.0.0.1", "localhost"), { hideFirst = false } = {}) => {
+                    const other = await browser.page();
+                    // Headless Chrome hides every window but the last one; two devices are both in view.
+                    if (!hideFirst) await page.cdp("Emulation.setFocusEmulationEnabled", { enabled: true });
+                    await other.cdp("Emulation.setFocusEmulationEnabled", { enabled: true });
+                    await other.setViewport({ width, height: 900, mobile, scale: 1 });
+                    await other.setMedia({ theme, reducedMotion: o.reducedMotion });
+                    await other.goto(url);
+                    return other;
+                  };
+                  const shot = (name) => page.screenshot(path.join(o.out, `${name}-${width}-${theme}.png`));
+                  await script({ page, width, theme, route, base: hub.base, assert, control, record, agyReplay: o.agyReplay, openDevice, shot });
                 } catch (err) {
                   if (!(err instanceof ControlFailure)) {
                     scriptFailures.push({
