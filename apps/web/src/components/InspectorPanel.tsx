@@ -97,7 +97,7 @@ interface InspectorPanelProps {
   onToggleTheme: () => void;
   onSaveToken: (token: string) => void;
   onRefreshTools: () => Promise<void>;
-  onClose?: () => void;
+  onClose: (pointer: boolean) => void;
 }
 
 function Section({ title, aside, children }: { title: string; aside?: ReactNode; children: ReactNode }) {
@@ -300,11 +300,15 @@ export function InspectorPanel({
             <h2 className="min-w-0 flex-1 truncate text-ui font-semibold text-fg">{VIEW_TITLES[view]}</h2>
           </>
         )}
-        {onClose && (
-          <button type="button" onClick={onClose} aria-label="Close inspector" className="btn-icon btn-icon-sm">
-            <X className="h-4 w-4" />
-          </button>
-        )}
+        <button
+          type="button"
+          onClick={(event) => onClose(event.detail > 0)}
+          aria-label="Close inspector"
+          title="Close inspector"
+          className="btn-icon"
+        >
+          <X className="h-[18px] w-[18px]" />
+        </button>
       </div>
 
       <div className="safe-pb flex-1 space-y-6 overflow-y-auto thin-scroll px-4 pt-3">

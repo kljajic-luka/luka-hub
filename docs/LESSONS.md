@@ -6,7 +6,6 @@ Most arrive from the session retro (ADR 0025) once Luka accepts them; add one yo
 <!-- Example (format is fixed: `- YYYY-MM-DD: <situation or mistake> → <rule>`):
 -->
 
-- 2026-12-11: A long check started with a bare `&` inside a foreground Bash call ran orphaned and sent no notification → start long checks with the tool's background option.
 - 2026-12-11: When asking Luka to approve a prompt the hub will send to an outside bot or model → Show the exact payload the real builder will send, including appended briefs and defaults, not just your part, and check nothing in it competes with the approved question.
 - 2026-12-11: A typecheck in a worktree failed on react-markdown types the change never touched, because its `node_modules` was older than `main`'s lockfile → run `npm ci` in the worktree (and re-link `@luka-ai-hub/*`) before chasing a type error outside your change.
 - 2026-12-11: A new craft check failed only after another check had left the inspector open, because the checks share one browser profile → each browser check clears the localStorage keys it depends on at its start and at its end.
@@ -46,3 +45,4 @@ Most arrive from the session retro (ADR 0025) once Luka accepts them; add one yo
 - 2026-12-13: The clean prompt asked no questions at all as first worded, and once it did ask it questioned a choice Luka had hedged ("maybe the flame should be smaller") although the prompt said never to → tune a prompt line with real calls on inputs that should and should not trigger it, and give every "never" in a prompt a code check.
 - 2026-12-13: The Tidy up gate passed Restructure at 1.02 s because it fed it the raw text, while the app sends the text already tidied; the rehearsal through a scratch hub showed 2.5 s → an eval must take the app's real path, and run the real path once before trusting its pass. When a rerun could pass by luck, take more samples instead.
 - 2026-12-13: A wait loop on `pgrep -f ab.sh` never ended, because the loop's own command line holds that name, and ten minutes went by with nothing measured → wait on the background task's own finish notice or on its output file, never on `pgrep -f` with a name the waiting command also contains.
+- 2026-12-13: A cached Claude usage screen hid a blocked refresh → verify a cold read with the exact child environment, and reject retry notices even when both meters are visible.

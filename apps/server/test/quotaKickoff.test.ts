@@ -373,3 +373,26 @@ describe("approved subscription kickoffs", () => {
     hub.close();
   });
 });
+
+it("keeps a small local history across restarts without exposing errors or other accounts", async () => {
+  const { provider, job } = schedule();
+  provider.read.mockRejectedValue(new Error("raw provider secret"));
+  await advance(26 * hour);
+  job.stop();
+  const restarted = new QuotaKickoff(db, provider);
+  expect(restarted.history()).toHaveLength(8);
+  const rows = db.prepare("SELECT * FROM quota_kickoff_history").all();
+  expect(rows).toHaveLength(32);
+  expect(JSON.stringify(rows)).not.toContain("secret");
+  expect(JSON.stringify(restarted.history())).not.toContain(scope);
+  restarted.select(reading({ scope: "fake:other:shared" }));
+  expect(restarted.history()).toEqual([]);
+  restarted.stop();
+});
+
+it("makes sense of the old failed-check status when a new deadline is already on disk", () => {
+  const { job } = schedule();
+  db.prepare("UPDATE quota_kickoff SET through=?, result='No verified account reading'").run(reset - 5 * hour);
+  expect(job.status().result).toBe("Window active · earlier check failed");
+  expect(job.history()).toEqual([]);
+});

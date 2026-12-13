@@ -41,7 +41,8 @@ export function changesSummary(selected: ScopeSelection | null, changes: Changes
   if (selected?.status === "stale") parts.push("Stale");
   if (selected?.status === "held") parts.push("Base changed");
   if (selected?.status === "unavailable") parts.push("Unavailable");
-  else parts.push(files ? plural(files, "file") : staged ? "No net changes" : "No changes");
+  else if (files || selected?.status !== "held") parts.push(files ? plural(files, "file") : staged ? "No net changes" : "No changes");
+  else if (selected.preview) parts.push(`${plural(selected.preview.files.length, "file")} in preview`);
   if (staged) parts.push(`${staged} staged`);
   if (inLastTurn) parts.push(`${inLastTurn} in last turn`);
   if (aheadCommits) parts.push(`${plural(aheadCommits, "commit")} to merge`);

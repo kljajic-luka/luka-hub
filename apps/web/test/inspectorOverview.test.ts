@@ -101,3 +101,11 @@ it("keeps index-only work distinct from clean, stale, held and unavailable", () 
   expect(line("thread", publication({ thread: { state: "legacy", view: null } }))).toContain("Unavailable");
   expect(line("thread", publication({ thread: { state: "moved", view: view("t", [row("a")]) } }))).toContain("Base changed");
 });
+
+it("names a mixed preview without reporting an old zero as the current thread total", () => {
+  const p = publication({ thread: { state: "moved", view: view("old", []), preview: view("live", [row("incoming"), row("mine")]) }, last: null });
+  const held = selectScope("thread", p);
+  expect(held.view).toBeNull();
+  expect(held.note).toContain("2 files, 2 additions");
+  expect(changesSummary(held, p)).toMatchObject({ counts: null, line: "This thread · Base changed · 2 files in preview" });
+});
