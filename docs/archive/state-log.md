@@ -2,6 +2,10 @@
 
 Done entries that left the active `STATE.md`, newest first (ADR 0042 decision 7). The hub moves entries here when it writes the state; agents editing `STATE.md` by hand move the oldest Done entry here too.
 
+## 2026-12-13 (moved by the protected Git readers fix)
+
+- **Tidy up v3 slice 4 (2026-12-13, `feat/tidy-questions`)** ADR 0061. Question chips and Restructure, web and iOS; Decided and Open reach the agent. First words 0.87 s; Restructure lands in 2.1 s.
+
 ## 2026-12-13 (moved by the blocked-file fix)
 
 - **Tidy up v3 slice 3 (2026-12-13, `feat/tidy-grounding`)** ADR 0061, grounding. Named and vaguely named files become reference chips; 27 of 27 cases, median first words 0.79 s. No whisper word list.
