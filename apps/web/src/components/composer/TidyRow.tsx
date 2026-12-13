@@ -1,5 +1,5 @@
 import * as Popover from "@radix-ui/react-popover";
-import { AlertTriangle, Archive, Check, ChevronDown, CircleHelp, FileText, Loader2, X } from "lucide-react";
+import { AlertTriangle, Archive, Check, ChevronDown, CircleHelp, FileText, ListTree, Loader2, X } from "lucide-react";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import {
   TIDY_AMBITIONS,
@@ -15,7 +15,9 @@ import {
   NO_TIDY_REFS,
   type TidyChip,
   type TidyFinished,
+  type TidyAsked,
   type TidyFrame,
+  type TidyQuestion,
   type TidyRefChip,
   type TidyRefChoice,
   type TidyRefs,
@@ -23,7 +25,8 @@ import {
   type TidyState,
   type TidySupersededChip,
   type TidyStream,
-  type TidyStreaming
+  type TidyStreaming,
+  type TidyVersion
 } from "../../utils/promptTidy.ts";
 import { holdNativeKeyboard } from "../../utils/nativeComposer.ts";
 import { tidyKindLabel } from "@luka-ai-hub/core/tidyFrame";
@@ -32,9 +35,10 @@ import { tidyKindLabel } from "@luka-ai-hub/core/tidyFrame";
  * The frame row of Tidy up v3 (ADR 0061 decision 5): one row under the box. While the words
  * stream it is one status line with Cancel. Afterwards it holds what code added and what the
  * guard found, as chips Luka can change with one tap: the kind chip (with the exact text that
- * will follow his words), the guard chips (Restore puts his sentence back), the files he
- * pointed at ("Which one?", a replaced record, a reference with an x), then the Original and
- * Tidied switch, Show changes and Undo. Nothing here blocks Send.
+ * will follow his words), the guard chips (Restore puts his sentence back), up to three
+ * optional questions, the files he pointed at ("Which one?", a replaced record, a reference
+ * with an x) and, on long input, Restructure; then the Original and Tidied switch (and
+ * Grouped), Show changes and Undo. Nothing here blocks Send.
  */
 export interface TidyRowProps {
   state: Exclude<TidyState, { phase: "idle" }>;
@@ -55,7 +59,13 @@ export interface TidyRowProps {
   onCancel: () => void;
   onRetry: () => void;
   onDismiss: () => void;
-  onToggle: () => void;
+  onToggle: (to: TidyVersion) => void;
+  onRestructure: () => void;
+  /** His answer to a question chip; null leaves it open. */
+  onAnswer: (id: string, answer: number | null) => void;
+  /** Every question he has not answered takes its default. */
+  onDefaults: () => void;
+  onDropQuestion: (id: string) => void;
   onUndo: () => void;
   onFrame: (frame: Partial<TidyFrame>) => void;
   /** Puts the chip's sentence back. "place": it has no place to go back to; ask where. */
@@ -121,10 +131,10 @@ function Cleaning({ state, stream, onCancel, onDropRef }: { state: TidyStreaming
     <div key="cleaning" className="flex min-w-0 flex-1 items-center gap-2">
       <span className="flex min-w-0 flex-1 items-center gap-1.5 text-meta text-fg-2">
         {slow && !hasWords && <Loader2 aria-hidden className="h-3.5 w-3.5 shrink-0 animate-spin text-fg-3" />}
-        Cleaning
+        {state.base ? "Restructuring" : "Cleaning"}
       </span>
       {onDropRef && <NamedRefs refs={state.refs} onDropRef={onDropRef} />}
-      <button type="button" {...KEEPS_TYPING} className={quiet} onClick={onCancel} aria-keyshortcuts="Escape" title="Cancel: your text comes back exactly (Esc)">
+      <button type="button" {...KEEPS_TYPING} className={quiet} onClick={onCancel} aria-keyshortcuts="Escape" title={state.base ? "Cancel: the tidied text stays as it is (Esc)" : "Cancel: your text comes back exactly (Esc)"}>
         Cancel
         <span aria-hidden className="kbd hidden sm:inline-flex">
           Esc
@@ -134,14 +144,18 @@ function Cleaning({ state, stream, onCancel, onDropRef }: { state: TidyStreaming
   );
 }
 
+const VERSION_LABELS: Record<TidyVersion, string> = { original: "Original", tidied: "Tidied", grouped: "Grouped" };
+
 function Finished(props: TidyRowProps & { state: TidyFinished }) {
   const { state, current } = props;
   const [changesOpen, setChangesOpen] = useState(false);
-  const tidied = state.showing === "tidied";
+  const tidied = state.showing !== "original";
   const { inView, folded } = tidyChipLayout(state);
-  const { lineRef, fits } = useFittingChips(inView, folded.length > 0, `${state.showing} ${tidyFrameChipLabel(state.frame)}`);
-  const shown = inView.slice(0, fits);
-  const rest = [...inView.slice(fits), ...folded];
+  const redo = `${state.showing} ${tidyFrameChipLabel(state.frame)} ${state.questions.map((q) => q.answer).join(",")} ${state.restructureFailed ?? ""}`;
+  const { lineRef, fits } = useFittingChips(inView, folded.length > 0, redo);
+  const shown = inView.filter((c) => fits.has(c.id));
+  const rest = [...inView.filter((c) => !fits.has(c.id)), ...folded];
+  const versions: TidyVersion[] = state.versions.grouped === undefined ? ["original", "tidied"] : ["original", "tidied", "grouped"];
   const showChanges = (chipId?: string) => {
     setChangesOpen(true);
     if (chipId) props.onSeen(chipId);
@@ -151,21 +165,26 @@ function Finished(props: TidyRowProps & { state: TidyFinished }) {
     onPlaceAtEnd: props.onPlaceAtEnd,
     onShowChanges: showChanges,
     onDropRef: props.onDropRef,
-    onPickRef: props.onPickRef
+    onPickRef: props.onPickRef,
+    onAnswer: props.onAnswer,
+    onDefaults: props.onDefaults,
+    onDropQuestion: props.onDropQuestion,
+    onRestructure: props.onRestructure,
+    openQuestions: state.questions.filter((q) => q.answer === null).length
   };
+  // Where no frame is sent (a steer), only what concerns the text itself is offered.
+  const offered = (c: TidyRowChip) => props.withFrame || c.type === "guard" || c.type === "restructure";
 
   return (
     <>
       <div ref={lineRef} key="chips" className="tidy-chips tidy-settle" data-tidy-chips>
         {tidied ? (
           <>
-            {props.withFrame && <KindChip frame={state.frame} refs={state.refs} agent={props.agent} onFrame={props.onFrame} />}
-            {shown
-              .filter((c) => props.withFrame || c.type === "guard")
-              .map((c, i) => (
-                <RowChip key={c.id} item={c} index={i + 1} shrinks={shown.length === 1} {...actions} />
-              ))}
-            {rest.length > 0 && <FoldedChips chips={rest} index={shown.length + 1} {...actions} />}
+            {props.withFrame && <KindChip frame={state.frame} refs={state.refs} asked={state} agent={props.agent} onFrame={props.onFrame} />}
+            {shown.filter(offered).map((c, i) => (
+              <RowChip key={c.id} item={c} index={i + 1} shrinks={shown.length === 1} {...actions} />
+            ))}
+            {rest.some(offered) && <FoldedChips chips={rest.filter(offered)} index={shown.length + 1} {...actions} />}
           </>
         ) : (
           <span className="truncate px-1 text-meta text-fg-3">
@@ -175,24 +194,24 @@ function Finished(props: TidyRowProps & { state: TidyFinished }) {
       </div>
       <div className="tidy-actions tidy-settle">
         <div {...KEEPS_TYPING} className="segmented shrink-0" role="group" aria-label="Which version is in the box">
-          {(["original", "tidied"] as const).map((version) => (
+          {versions.map((version) => (
             <button
               key={version}
               type="button"
               className="hit-44"
               data-active={state.showing === version}
               aria-pressed={state.showing === version}
-              onClick={() => state.showing !== version && props.onToggle()}
+              onClick={() => state.showing !== version && props.onToggle(version)}
             >
-              {version === "original" ? "Original" : "Tidied"}
+              {VERSION_LABELS[version]}
             </button>
           ))}
         </div>
         <ChangesView
           open={changesOpen}
           onOpenChange={setChangesOpen}
-          original={tidied ? state.other : current}
-          tidied={tidied ? current : state.other}
+          original={tidied ? state.versions.original : current}
+          tidied={tidied ? current : state.versions.tidied}
         />
         <button type="button" {...KEEPS_TYPING} className={quiet} onClick={props.onUndo} title="Undo: the text from before Tidy up, and this row closes">
           Undo
@@ -206,42 +225,48 @@ const CHIP_GAP = 4;
 /** Room for "+N". */
 const MORE_WIDTH = 36;
 
+/** What stays on the line first: what waits for a tap, then Restructure, then what is already in. */
+const fitRank = (c: TidyRowChip) => (tidyChipWantsTap(c) ? 0 : c.type === "restructure" ? 1 : 2);
+
 /**
- * How many guard chips fit on the line in full. The rest fold into "+N": a chip cut in half
- * says nothing. The first one always shows, with a shorter label if it must: it is the one
- * that matters most. Runs before paint, and again when the composer changes width.
+ * Which chips fit on the line in full. The rest fold into "+N": a chip cut in half says
+ * nothing. The first one always shows, with a shorter label if it must: it is the one that
+ * matters most. The line keeps their order. Runs before paint, and again when the composer
+ * changes width.
  */
-function useFittingChips(chips: readonly { id: string }[], foldsAlready: boolean, redo: string) {
+function useFittingChips(chips: readonly TidyRowChip[], foldsAlready: boolean, redo: string) {
   const lineRef = useRef<HTMLDivElement | null>(null);
   const widths = useRef(new Map<string, number>());
   const ids = chips.map((c) => c.id).join(" ");
-  const [fit, setFit] = useState({ ids, count: chips.length });
+  const order = [...chips].sort((a, b) => fitRank(a) - fitRank(b)).map((c) => c.id).join(" ");
+  const [fit, setFit] = useState({ ids, shown: ids });
   // New chips are all laid out once, so their widths are known.
-  const fits = fit.ids === ids ? fit.count : chips.length;
+  const shown = fit.ids === ids ? fit.shown : ids;
   useLayoutEffect(() => {
     const line = lineRef.current;
     if (!line) return;
     const measure = () => {
       for (const el of line.querySelectorAll<HTMLElement>("[data-chip-id]:not([data-shrinks])")) widths.current.set(el.dataset.chipId!, el.offsetWidth);
-      const order = ids ? ids.split(" ") : [];
+      const list = order ? order.split(" ") : [];
       let used = line.querySelector<HTMLElement>("[data-tidy-kind]")?.offsetWidth ?? 0;
-      let count = 0;
-      for (const [i, id] of order.entries()) {
+      const taken: string[] = [];
+      for (const [i, id] of list.entries()) {
         const next = used + CHIP_GAP + (widths.current.get(id) ?? 0);
-        const more = foldsAlready || i < order.length - 1 ? CHIP_GAP + MORE_WIDTH : 0;
+        const more = foldsAlready || i < list.length - 1 ? CHIP_GAP + MORE_WIDTH : 0;
         if (next + more > line.clientWidth) break;
         used = next;
-        count += 1;
+        taken.push(id);
       }
-      count = Math.max(count, Math.min(1, order.length));
-      setFit((prev) => (prev.ids === ids && prev.count === count ? prev : { ids, count }));
+      if (!taken.length && list.length) taken.push(list[0]!);
+      const value = taken.join(" ");
+      setFit((prev) => (prev.ids === ids && prev.shown === value ? prev : { ids, shown: value }));
     };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(line);
     return () => observer.disconnect();
-  }, [ids, foldsAlready, redo]);
-  return { lineRef, fits };
+  }, [ids, order, foldsAlready, redo]);
+  return { lineRef, fits: new Set(shown.split(" ")) };
 }
 
 /* ---------- The kind chip and "What gets sent" ---------- */
@@ -255,9 +280,9 @@ const KIND_HELP: Record<(typeof TIDY_MODES)[number], string> = {
   review: "Findings, no edits"
 };
 
-function KindChip({ frame, refs, agent, onFrame }: { frame: TidyFrame; refs: TidyRefs; agent?: string; onFrame: (frame: Partial<TidyFrame>) => void }) {
+function KindChip({ frame, refs, asked, agent, onFrame }: { frame: TidyFrame; refs: TidyRefs; asked: TidyAsked; agent?: string; onFrame: (frame: Partial<TidyFrame>) => void }) {
   const asks = frame.kind === "unknown";
-  const text = tidyFrameText(frame, refs, agent);
+  const text = tidyFrameText(frame, refs, agent, asked);
   return (
     <Popover.Root>
       <Popover.Trigger asChild>
@@ -334,7 +359,7 @@ function KindChip({ frame, refs, agent, onFrame }: { frame: TidyFrame; refs: Tid
   );
 }
 
-/* ---------- Guard and reference chips ---------- */
+/* ---------- Guard, question and reference chips ---------- */
 
 interface ChipActions {
   onRestore: (chipId: string) => "done" | "place";
@@ -342,6 +367,12 @@ interface ChipActions {
   onShowChanges: (chipId?: string) => void;
   onDropRef: (id: string) => void;
   onPickRef: (from: { choice: string } | { superseded: string }, path: string) => void;
+  onAnswer: (id: string, answer: number | null) => void;
+  onDefaults: () => void;
+  onDropQuestion: (id: string) => void;
+  onRestructure: () => void;
+  /** Questions he has not answered: "Use defaults" is offered when there are two or more. */
+  openQuestions: number;
 }
 
 /** What names a reference chip when it is read out or hovered. */
@@ -349,9 +380,122 @@ const refName = (ref: TidyRefChip) => (ref.title && ref.title !== ref.label ? `$
 
 function RowChip({ item: entry, index, shrinks, ...actions }: { item: TidyRowChip; index: number; shrinks: boolean } & ChipActions) {
   if (entry.type === "guard") return <GuardChip chip={entry.chip} index={index} shrinks={shrinks} {...actions} />;
+  if (entry.type === "question") return <QuestionChip question={entry.question} index={index} shrinks={shrinks} {...actions} />;
+  if (entry.type === "restructure") return <RestructureChip failed={entry.failed} index={index} shrinks={shrinks} onRestructure={actions.onRestructure} />;
   if (entry.type === "choice") return <ChoiceChip id={entry.id} choice={entry.choice} index={index} shrinks={shrinks} {...actions} />;
   if (entry.type === "superseded") return <SupersededChip id={entry.id} replaced={entry.ref} index={index} shrinks={shrinks} {...actions} />;
   return <RefChip id={entry.id} reference={entry.ref} index={index} shrinks={shrinks} onDropRef={actions.onDropRef} />;
+}
+
+/** Long input only: groups his points under short headings, on this tap and no other way. */
+function RestructureChip({ failed, index, shrinks, onRestructure }: { failed: boolean; index: number; shrinks: boolean; onRestructure: () => void }) {
+  return (
+    <button
+      type="button"
+      {...KEEPS_TYPING}
+      data-tidy-restructure
+      data-chip-id="restructure"
+      data-shrinks={shrinks || undefined}
+      data-tone={failed ? "attention" : undefined}
+      className="tidy-chip hit-44"
+      style={item(index)}
+      title="Group your points under short headings. Repeats are merged and nothing is added."
+      onClick={onRestructure}
+    >
+      {failed ? <AlertTriangle aria-hidden className="h-3.5 w-3.5 shrink-0" /> : <ListTree aria-hidden className="h-3.5 w-3.5 shrink-0 text-fg-3" />}
+      <span className="truncate">{failed ? "Restructure failed" : "Restructure"}</span>
+      {failed && <span className="shrink-0 font-semibold">Retry</span>}
+    </button>
+  );
+}
+
+/** The answers of one question, in its own menu or under "+N". A tap on one decides it. */
+function QuestionOptions({
+  question,
+  openQuestions,
+  onAnswer,
+  onDefaults,
+  onDrop
+}: {
+  question: TidyQuestion;
+  openQuestions: number;
+  onAnswer: (answer: number | null) => void;
+  onDefaults: () => void;
+  onDrop: () => void;
+}) {
+  return (
+    <div role="group" aria-label={question.question}>
+      <p className="menu-label !whitespace-normal">{question.question}</p>
+      {question.options.map((option, i) => (
+        <button key={option} type="button" {...KEEPS_TYPING} data-tidy-answer={i} aria-pressed={question.answer === i} className="menu-item !min-h-11" onClick={() => onAnswer(i)}>
+          <span className="min-w-0 flex-1 text-ui text-fg">{option}</span>
+          {i === question.defaultIndex && <span className="shrink-0 text-caption text-fg-3">Default</span>}
+          <Check aria-hidden className={`h-3.5 w-3.5 shrink-0 text-fg-2 ${question.answer === i ? "" : "invisible"}`} />
+        </button>
+      ))}
+      <div className="menu-sep" />
+      {openQuestions > 1 && (
+        <button type="button" {...KEEPS_TYPING} data-tidy-defaults className="menu-item !min-h-11" onClick={onDefaults}>
+          <span className="min-w-0 flex-1 text-ui text-fg">Use defaults for all {openQuestions}</span>
+        </button>
+      )}
+      {question.answer !== null && (
+        <button type="button" {...KEEPS_TYPING} data-tidy-reopen className="menu-item !min-h-11" onClick={() => onAnswer(null)}>
+          <span className="min-w-0 flex-1 text-ui text-fg">Leave it for the agent to ask</span>
+        </button>
+      )}
+      <button type="button" {...KEEPS_TYPING} data-tidy-unask className="menu-item !min-h-11" onClick={onDrop}>
+        <span className="min-w-0 flex-1 text-ui text-fg">Don't send this question</span>
+      </button>
+    </div>
+  );
+}
+
+/**
+ * One optional question. Untapped it shows what is asked and the model's assumption, and goes
+ * to the agent as open; answered it shows his answer. It never blocks anything.
+ */
+function QuestionChip({ question, index, shrinks, openQuestions, onAnswer, onDefaults, onDropQuestion }: { question: TidyQuestion; index: number; shrinks: boolean } & ChipActions) {
+  const [open, setOpen] = useState(false);
+  const answered = question.answer !== null;
+  const option = question.options[question.answer ?? question.defaultIndex]!;
+  const act = (run: () => void) => {
+    setOpen(false);
+    run();
+  };
+  return (
+    <Popover.Root open={open} onOpenChange={setOpen}>
+      <Popover.Trigger asChild>
+        <button
+          type="button"
+          data-tidy-question={question.id}
+          data-answered={answered || undefined}
+          data-chip-id={question.id}
+          data-shrinks={shrinks || undefined}
+          className="tidy-chip hit-44"
+          style={item(index)}
+          title={answered ? `${question.question} ${option}. Tap to change it.` : `${question.question} Not answered, so the agent will ask you. Tap to pick.`}
+          aria-label={answered ? `${question.question} Your answer: ${option}` : `${question.question} Not answered. Assumed: ${option}`}
+        >
+          {answered ? <Check aria-hidden className="h-3.5 w-3.5 shrink-0" /> : <CircleHelp aria-hidden className="h-3.5 w-3.5 shrink-0" />}
+          <span className={`min-w-0 truncate ${answered ? "text-fg-3" : ""}`}>{question.question}</span>
+          <span className={`min-w-[3rem] max-w-[9rem] truncate ${answered ? "font-semibold text-fg" : "text-fg-3"}`}>{option}</span>
+          <ChevronDown aria-hidden className="h-3 w-3 shrink-0 opacity-60" />
+        </button>
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content side="top" align="start" sideOffset={8} collisionPadding={12} className={`${menu} w-[min(22rem,calc(100vw-24px))]`} data-tidy-question-menu>
+          <QuestionOptions
+            question={question}
+            openQuestions={openQuestions}
+            onAnswer={(answer) => act(() => onAnswer(question.id, answer))}
+            onDefaults={() => act(onDefaults)}
+            onDrop={() => act(() => onDropQuestion(question.id))}
+          />
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
+  );
 }
 
 /** A reference that will be sent: its name, and a tap takes it off. */
@@ -548,24 +692,63 @@ function GuardChip({ chip, index, shrinks, onRestore, onPlaceAtEnd, onShowChange
 function FoldedChips({ chips, index, ...actions }: { chips: TidyRowChip[]; index: number } & ChipActions) {
   const [open, setOpen] = useState(false);
   const waiting = chips.filter(tidyChipWantsTap).length;
+  // Amber for what the guard found or what adds nothing until he taps; a question is optional.
+  const warns = chips.some((c) => (tidyChipWantsTap(c) && c.type !== "question") || (c.type === "restructure" && c.failed));
+  const refsOnly = chips.every((c) => c.type === "ref");
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger asChild>
         <button
           type="button"
           data-tidy-more
-          data-tone={waiting ? "attention" : undefined}
+          data-tone={warns ? "attention" : undefined}
           className="tidy-chip hit-44"
           style={item(index)}
-          aria-label={waiting ? `${chips.length} more ${chips.length === 1 ? "thing" : "things"} to check` : `${chips.length} more ${chips.length === 1 ? "reference" : "references"}`}
+          aria-label={
+            waiting
+              ? `${chips.length} more ${chips.length === 1 ? "thing" : "things"} to check`
+              : refsOnly
+                ? `${chips.length} more ${chips.length === 1 ? "reference" : "references"}`
+                : `${chips.length} more`
+          }
         >
           +{chips.length}
         </button>
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Content side="top" align="start" sideOffset={8} collisionPadding={12} className={`${menu} w-[min(22rem,calc(100vw-24px))]`}>
-          <p className="menu-label">{waiting ? "Also to check" : "Also sent"}</p>
+          <p className="menu-label">{waiting ? "Also to check" : refsOnly ? "Also sent" : "More"}</p>
           {chips.map((entry) => {
+            if (entry.type === "question") {
+              return (
+                <QuestionOptions
+                  key={entry.id}
+                  question={entry.question}
+                  openQuestions={actions.openQuestions}
+                  onAnswer={(answer) => actions.onAnswer(entry.question.id, answer)}
+                  onDefaults={actions.onDefaults}
+                  onDrop={() => actions.onDropQuestion(entry.question.id)}
+                />
+              );
+            }
+            if (entry.type === "restructure") {
+              return (
+                <button
+                  key={entry.id}
+                  type="button"
+                  {...KEEPS_TYPING}
+                  data-tidy-restructure
+                  className="menu-item !min-h-11"
+                  onClick={() => {
+                    setOpen(false);
+                    actions.onRestructure();
+                  }}
+                >
+                  <ListTree aria-hidden className="h-3.5 w-3.5 shrink-0 text-fg-3" />
+                  <span className="min-w-0 flex-1 text-ui text-fg">{entry.failed ? "Retry restructure" : "Restructure"}</span>
+                </button>
+              );
+            }
             if (entry.type === "choice") {
               return <ChoiceOptions key={entry.id} choice={entry.choice} onPick={(path) => actions.onPickRef({ choice: entry.choice.id }, path)} onNone={() => actions.onDropRef(entry.choice.id)} />;
             }

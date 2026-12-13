@@ -3,11 +3,13 @@
  * the box; the draft itself is not touched until the stream ends, so Esc, a failure or a
  * reload always leave Luka's exact text. Afterwards this state keeps the other version, so
  * switching between original and tidied never loses an edit, and Undo brings back the text
- * from before the press. The frame (kind, ambition and references) is a choice here and text
- * only in `@luka-ai-hub/core/tidyFrame`: changing it never calls a model.
+ * from before the press. The frame (kind, ambition, references, answers) is a choice here and
+ * text only in `@luka-ai-hub/core/tidyFrame`: changing it never calls a model. Restructure (long
+ * input, on his tap) is the one second call: it adds a third version, "grouped".
  */
 import {
   composeTidyFrame,
+  tidyChoiceQuestion,
   tidyFrameLabel,
   type TidyAmbition,
   type TidyFrameChoice,
@@ -41,7 +43,27 @@ export interface TidyTrailer {
   kind: TidyKind;
   ambition: TidyAmbition;
   parsed: boolean;
+  questions?: TidyAskedQuestion[];
 }
+
+/** A question of the trailer (`apps/server/src/tidy/cleanPrompt.ts`). */
+export interface TidyAskedQuestion {
+  id: string;
+  question: string;
+  options: string[];
+  defaultIndex: number;
+}
+
+/** A question as it stands: `answer` is the option he picked, null while he has not. */
+export interface TidyQuestion extends TidyAskedQuestion {
+  answer: number | null;
+}
+
+/** The three texts Tidy up can put in the box. */
+export type TidyVersion = "original" | "tidied" | "grouped";
+
+/** Restructure is offered from this many words (ADR 0061 decision 6). */
+export const TIDY_RESTRUCTURE_MIN_WORDS = 150;
 
 export interface TidyDone {
   status: "done" | "failed_open" | "cancelled";
@@ -91,6 +113,8 @@ export type TidyState =
       refs?: TidyRefs;
       /** Chips he closed while it ran, so the final set does not bring them back. */
       dropped?: string[];
+      /** Set while Restructure runs: the finished tidy it groups, and returns to on Esc. */
+      base?: TidyFinished;
     }
   | {
       phase: "done";
@@ -108,14 +132,20 @@ export type TidyState =
       /** What the trailer said, kept to log whether he changed it. */
       readFrame: TidyFrame;
       chips: TidyChip[];
+      /** The optional questions, with what he picked. */
+      questions: TidyQuestion[];
+      /** The grouped version, once Restructure has run: what it wrote and what the guard found. */
+      grouped?: { cleaned: string; runId?: string; chips: TidyChip[] };
+      /** Restructure did not finish: the row offers it again. */
+      restructureFailed?: boolean;
       /** The files he pointed at, as they stand after his taps. */
       refs: TidyRefs;
       /** References he closed, and replaced records he added the newer one for, for the log. */
       dropped: string[];
       picked: string[];
-      showing: "original" | "tidied";
-      /** The version not in the composer, with any edits made to it. */
-      other: string;
+      showing: TidyVersion;
+      /** Each version as he last left it. The one in the box is read from the box. */
+      versions: { original: string; tidied: string; grouped?: string };
       /** The box changed while Tidy up ran, so the result waits for his tap. */
       editedMeanwhile: boolean;
     }
@@ -181,29 +211,82 @@ export function finishTidy(
     frame,
     readFrame: frame,
     chips: (end.hits ?? []).map((hit, i) => ({ id: `g${i + 1}`, hit, status: "open" as const })),
+    // Without a run id the server could not write an answer, so nothing is asked.
+    questions: done.runId ? (trailer.questions ?? []).map((q) => ({ ...q, answer: null })) : [],
     refs,
     dropped: [...dropped],
     picked: [] as string[]
   };
   if (current.trim() === state.original.trim()) {
-    return { state: { ...base, original: state.original, showing: "tidied", other: current, editedMeanwhile: false }, prompt: done.text };
+    return { state: { ...base, original: state.original, showing: "tidied", versions: { original: current, tidied: done.text }, editedMeanwhile: false }, prompt: done.text };
   }
-  return { state: { ...base, original: current, showing: "original", other: done.text, editedMeanwhile: true } };
+  return { state: { ...base, original: current, showing: "original", versions: { original: current, tidied: done.text }, editedMeanwhile: true } };
 }
 
 /** The request itself failed (no connection, a refused call): his text stays, with one line. */
 export function failTidy(state: TidyState, message: string): TidyState {
   if (state.phase !== "streaming") return state;
+  if (state.base) return { ...state.base, restructureFailed: true };
   const found = state.refs?.refs.length ? { refs: { ...NO_TIDY_REFS, refs: state.refs.refs } } : {};
   return { phase: "failed", key: state.key, original: state.original, message, ...found };
 }
 
-/** Swap the composer between original and tidied, keeping edits made to either one. */
-export function toggleTidy(state: TidyState, current: string): { state: TidyState; prompt?: string } {
+/** Cancel: a clean run leaves no trace; a Restructure returns to the tidy it started from. */
+export function cancelTidy(state: TidyState): TidyState {
+  if (state.phase !== "streaming") return state;
+  return state.base ?? TIDY_IDLE;
+}
+
+const countWords = (text: string) => text.split(/\s+/).filter(Boolean).length;
+
+/** Long input, the tidied version in the box, and not grouped yet. */
+export function tidyOffersRestructure(state: TidyFinished): boolean {
+  return state.showing === "tidied" && !state.grouped && countWords(state.original) >= TIDY_RESTRUCTURE_MIN_WORDS;
+}
+
+/** His tap on Restructure: what is in the box streams into groups; the box itself is not touched. */
+export function startRestructure(state: TidyState, current: string, now = Date.now()): TidyState {
+  if (state.phase !== "done" || !tidyOffersRestructure(state) || !current.trim()) return state;
+  const { restructureFailed: _failed, ...base } = state;
+  return { phase: "streaming", key: state.key, original: current, startedAt: now, base };
+}
+
+/**
+ * The Restructure stream ended. If the box still holds what was grouped, the groups go in;
+ * otherwise his newer text stays and the grouped one waits one tap away.
+ */
+export function finishRestructure(
+  state: TidyState,
+  current: string,
+  end: { done: TidyDone; hits?: readonly TidyGuardHit[] }
+): { state: TidyState; prompt?: string } {
+  if (state.phase !== "streaming" || !state.base) return { state };
+  const { done } = end;
+  const { base } = state;
+  if (done.status === "cancelled") return { state: base };
+  if (done.status === "failed_open") return { state: { ...base, restructureFailed: true } };
+  const grouped = {
+    cleaned: done.text,
+    ...(done.runId ? { runId: done.runId } : {}),
+    chips: (end.hits ?? []).map((hit, i) => ({ id: `h${i + 1}`, hit, status: "open" as const }))
+  };
+  const versions = { ...base.versions, grouped: done.text };
+  if (current.trim() !== state.original.trim()) return { state: { ...base, grouped, versions } };
+  return { state: { ...base, grouped, versions: { ...versions, tidied: current }, showing: "grouped", editedMeanwhile: false }, prompt: done.text };
+}
+
+/**
+ * Puts another version in the box, keeping edits made to each. With no `to`: Esc and the
+ * two-way switch, from his own words to the tidied ones and back.
+ */
+export function toggleTidy(state: TidyState, current: string, to?: TidyVersion): { state: TidyState; prompt?: string } {
   if (state.phase !== "done") return { state };
+  const next = to ?? (state.showing === "original" ? "tidied" : "original");
+  const text = state.versions[next];
+  if (next === state.showing || text === undefined) return { state };
   return {
-    state: { ...state, showing: state.showing === "tidied" ? "original" : "tidied", other: current, editedMeanwhile: false },
-    prompt: state.other
+    state: { ...state, showing: next, versions: { ...state.versions, [state.showing]: current }, editedMeanwhile: false },
+    prompt: text
   };
 }
 
@@ -226,17 +309,40 @@ export function tidySentRefs(frame: TidyFrame, refs: TidyRefs | undefined): Tidy
   return frame.kind === "none" ? [] : (refs?.refs ?? []);
 }
 
+/** What a finished tidy asked: the run that asked it, the questions and his answers. */
+export interface TidyAsked {
+  runId?: string;
+  questions: readonly TidyQuestion[];
+}
+
+/** The answers and the open ids that go with the frame, or nothing. */
+function askedChoice(refs: TidyRefs | undefined, asked: TidyAsked | undefined): Pick<TidyFrameChoice, "run" | "answers" | "open"> {
+  if (!asked?.runId) return {};
+  const picked = asked.questions.filter((q) => q.answer !== null);
+  const open = [...asked.questions.filter((q) => q.answer === null).map((q) => q.id), ...(refs?.choices ?? []).map((c) => c.id)];
+  if (!picked.length && !open.length) return {};
+  return {
+    run: asked.runId,
+    ...(picked.length ? { answers: Object.fromEntries(picked.map((q) => [q.id, q.answer!])) } : {}),
+    ...(open.length ? { open } : {})
+  };
+}
+
 /** The choice the server builds the frame from, or null when nothing follows his words. */
-export function tidyFrameChoice(frame: TidyFrame, refs?: TidyRefs): TidyFrameChoice | null {
+export function tidyFrameChoice(frame: TidyFrame, refs?: TidyRefs, asked?: TidyAsked): TidyFrameChoice | null {
+  if (frame.kind === "none") return null;
   const paths = tidySentRefs(frame, refs).map((r) => r.path);
-  if (frame.kind === "none" || (frame.kind === "unknown" && !paths.length)) return null;
-  return { kind: frame.kind, ambition: frame.ambition, ...(paths.length ? { refs: paths } : {}) };
+  const items = askedChoice(refs, asked);
+  if (frame.kind === "unknown" && !paths.length && !items.run) return null;
+  return { kind: frame.kind, ambition: frame.ambition, ...(paths.length ? { refs: paths } : {}), ...items };
 }
 
 /** The exact text that will follow his words, shaped for the agent that gets it. */
-export function tidyFrameText(frame: TidyFrame, refs?: TidyRefs, agent?: string): string {
-  const choice = tidyFrameChoice(frame, refs);
-  return choice ? composeTidyFrame(choice, { refs: tidySentRefs(frame, refs), ...(agent && agent !== "auto" ? { agent } : {}) }) : "";
+export function tidyFrameText(frame: TidyFrame, refs?: TidyRefs, agent?: string, asked?: TidyAsked): string {
+  const choice = tidyFrameChoice(frame, refs, asked);
+  if (!choice) return "";
+  const questions = [...(asked?.questions ?? []), ...(refs?.choices ?? []).map(tidyChoiceQuestion)];
+  return composeTidyFrame(choice, { refs: tidySentRefs(frame, refs), questions, ...(agent && agent !== "auto" ? { agent } : {}) });
 }
 
 /** "Plan · solid", "Kind?" when the model could not tell, "No frame" when he took it off. */
@@ -251,28 +357,44 @@ export const TIDY_CHIPS_IN_VIEW = 3;
 /** One chip of the row after the kind chip. */
 export type TidyRowChip =
   | { id: string; type: "guard"; chip: TidyChip }
+  | { id: string; type: "question"; question: TidyQuestion }
+  | { id: "restructure"; type: "restructure"; failed: boolean }
   | { id: string; type: "choice"; choice: TidyRefChoice }
   | { id: string; type: "superseded"; ref: TidySupersededChip }
   | { id: string; type: "ref"; ref: TidyRefChip };
 
-/** A plain reference is already in the frame; the others wait for him. */
-export const tidyChipWantsTap = (c: TidyRowChip) => c.type !== "ref";
+/**
+ * A reference or an answered question is already in the frame, and Restructure is an offer;
+ * the others wait for him.
+ */
+export const tidyChipWantsTap = (c: TidyRowChip) => c.type !== "ref" && c.type !== "restructure" && !(c.type === "question" && c.question.answer !== null);
 
-export function openTidyChips(state: TidyFinished): TidyChip[] {
-  return state.showing === "tidied" ? state.chips.filter((c) => c.status === "open") : [];
+/** The guard's chips of the version in the box. */
+function versionChips(state: TidyFinished): TidyChip[] {
+  return state.showing === "tidied" ? state.chips : state.showing === "grouped" ? (state.grouped?.chips ?? []) : [];
 }
 
-/** The row's chips in order: what the guard found, then "Which one?", replaced, and references. */
+export function openTidyChips(state: TidyFinished): TidyChip[] {
+  return versionChips(state).filter((c) => c.status === "open");
+}
+
+/**
+ * The row's chips in order: what the guard found, the questions, "Which one?", replaced,
+ * references, then the Restructure offer.
+ */
 export function tidyRowChips(state: TidyFinished): TidyRowChip[] {
-  if (state.showing !== "tidied") return [];
+  if (state.showing === "original") return [];
   const guard = openTidyChips(state).map((chip): TidyRowChip => ({ id: chip.id, type: "guard", chip }));
-  // With "No frame" nothing but his words is sent, so no reference is offered.
-  if (state.frame.kind === "none") return guard;
+  const offer: TidyRowChip[] = tidyOffersRestructure(state) ? [{ id: "restructure", type: "restructure", failed: Boolean(state.restructureFailed) }] : [];
+  // With "No frame" nothing but his words is sent, so no question or reference is offered.
+  if (state.frame.kind === "none") return [...guard, ...offer];
   return [
     ...guard,
+    ...state.questions.map((question): TidyRowChip => ({ id: question.id, type: "question", question })),
     ...state.refs.choices.map((choice): TidyRowChip => ({ id: choice.id, type: "choice", choice })),
     ...state.refs.superseded.map((ref): TidyRowChip => ({ id: `s:${ref.path}`, type: "superseded", ref })),
-    ...state.refs.refs.map((ref): TidyRowChip => ({ id: `r:${ref.path}`, type: "ref", ref }))
+    ...state.refs.refs.map((ref): TidyRowChip => ({ id: `r:${ref.path}`, type: "ref", ref })),
+    ...offer
   ];
 }
 
@@ -290,9 +412,30 @@ export function tidyChipLayout(state: TidyFinished): { inView: TidyRowChip[]; fo
   return { inView, folded };
 }
 
-/** How many things want a look: open guard chips, references to settle, and an unknown kind. */
+/** How many things want a look: open guard chips, questions and references to settle, an unknown kind. */
 export function tidyThingsToCheck(state: TidyFinished): number {
-  return tidyRowChips(state).filter(tidyChipWantsTap).length + (state.showing === "tidied" && state.frame.kind === "unknown" ? 1 : 0);
+  return tidyRowChips(state).filter(tidyChipWantsTap).length + (state.showing !== "original" && state.frame.kind === "unknown" ? 1 : 0);
+}
+
+/** His pick on a question chip; null leaves it open again. */
+export function answerTidyQuestion(state: TidyState, id: string, answer: number | null): TidyState {
+  if (state.phase !== "done") return state;
+  return {
+    ...state,
+    questions: state.questions.map((q) => (q.id === id && (answer === null || (answer >= 0 && answer < q.options.length)) ? { ...q, answer } : q))
+  };
+}
+
+/** "Use defaults": every question he has not answered takes the model's assumption. */
+export function answerTidyDefaults(state: TidyState): TidyState {
+  if (state.phase !== "done") return state;
+  return { ...state, questions: state.questions.map((q) => (q.answer === null ? { ...q, answer: q.defaultIndex } : q)) };
+}
+
+/** The question is not sent at all, neither answered nor open. */
+export function dropTidyQuestion(state: TidyState, id: string): TidyState {
+  if (state.phase !== "done" || !state.questions.some((q) => q.id === id)) return state;
+  return { ...state, questions: state.questions.filter((q) => q.id !== id), dropped: [...state.dropped, id] };
 }
 
 /** The x on a reference, a replaced record or a "Which one?": it is not sent. */
@@ -326,16 +469,18 @@ export function pickTidyRef(state: TidyState, from: { choice: string } | { super
   };
 }
 
-function markRestored(state: TidyFinished, chipId: string): TidyFinished {
-  return { ...state, chips: state.chips.map((c) => (c.id === chipId ? { ...c, status: "restored" } : c)) };
+/** Changes one guard chip, in whichever version's list holds it. */
+function markChip(state: TidyFinished, chipId: string, status: TidyChip["status"]): TidyFinished {
+  const mark = (chips: TidyChip[]) => chips.map((c) => (c.id === chipId ? { ...c, status } : c));
+  return { ...state, chips: mark(state.chips), ...(state.grouped ? { grouped: { ...state.grouped, chips: mark(state.grouped.chips) } } : {}) };
 }
 
 /** A chip that only points at the changes ("Shortened a lot", a new path) is done once opened. */
 export function seeTidyChip(state: TidyState, chipId: string): TidyState {
   if (state.phase !== "done") return state;
-  const chip = state.chips.find((c) => c.id === chipId && c.status === "open");
+  const chip = openTidyChips(state).find((c) => c.id === chipId);
   if (!chip || (chip.hit.kind !== "shortened" && chip.hit.kind !== "unknown_path")) return state;
-  return { ...state, chips: state.chips.map((c) => (c.id === chipId ? { ...c, status: "seen" } : c)) };
+  return markChip(state, chipId, "seen");
 }
 
 /**
@@ -348,26 +493,26 @@ export function restoreTidyChip(
   current: string,
   chipId: string
 ): { state: TidyState; prompt?: string; needsPlace?: true } {
-  if (state.phase !== "done" || state.showing !== "tidied") return { state };
-  const chip = state.chips.find((c) => c.id === chipId && c.status === "open");
+  if (state.phase !== "done") return { state };
+  const chip = openTidyChips(state).find((c) => c.id === chipId);
   if (!chip || (chip.hit.kind !== "literal" && chip.hit.kind !== "negation") || !chip.hit.sentence) return { state };
   const { sentence, replaces } = chip.hit;
-  if (current.includes(sentence)) return { state: markRestored(state, chipId) };
+  if (current.includes(sentence)) return { state: markChip(state, chipId, "restored") };
   const at = replaces ? current.indexOf(replaces) : -1;
   if (replaces && at >= 0) {
-    return { state: markRestored(state, chipId), prompt: current.slice(0, at) + sentence + current.slice(at + replaces.length) };
+    return { state: markChip(state, chipId, "restored"), prompt: current.slice(0, at) + sentence + current.slice(at + replaces.length) };
   }
   return { state, needsPlace: true };
 }
 
 /** His sentence goes at the end of the text: the fallback when it has no place to go back to. */
 export function placeTidyChipAtEnd(state: TidyState, current: string, chipId: string): { state: TidyState; prompt?: string } {
-  if (state.phase !== "done" || state.showing !== "tidied") return { state };
-  const chip = state.chips.find((c) => c.id === chipId && c.status === "open");
+  if (state.phase !== "done") return { state };
+  const chip = openTidyChips(state).find((c) => c.id === chipId);
   if (!chip || (chip.hit.kind !== "literal" && chip.hit.kind !== "negation") || !chip.hit.sentence) return { state };
   const body = current.replace(/\s+$/, "");
   const joiner = !body ? "" : body.includes("\n") ? "\n\n" : " ";
-  return { state: markRestored(state, chipId), prompt: `${body}${joiner}${chip.hit.sentence}` };
+  return { state: markChip(state, chipId, "restored"), prompt: `${body}${joiner}${chip.hit.sentence}` };
 }
 
 /** Plain words for a guard chip. `action` is what one tap does. */
@@ -394,8 +539,10 @@ export function tidyAnnouncement(state: TidyState): string {
   if (state.phase === "failed") return state.message;
   if (state.phase !== "done") return "";
   if (state.editedMeanwhile) return "Tidied, but the box changed meanwhile, so your text stays. The tidied version is one tap away.";
+  if (state.restructureFailed) return "Restructure did not finish. Your text is unchanged.";
+  const done = state.showing === "grouped" ? "Restructured." : "Tidied.";
   const n = tidyThingsToCheck(state);
-  return n === 0 ? "Tidied." : `Tidied. ${n} ${n === 1 ? "thing" : "things"} to check.`;
+  return n === 0 ? done : `${done} ${n} ${n === 1 ? "thing" : "things"} to check.`;
 }
 
 export type TidyRunOutcome = "sent_as_is" | "edited" | "undone";
@@ -411,32 +558,43 @@ export interface TidyOutcomeReport {
 export function tidyOutcome(state: TidyFinished, sentText: string | null): TidyOutcomeReport & { detail: Record<string, unknown> } {
   const sent = (sentText ?? "").trim();
   // A text that needed no cleaning reads the same in both versions: the version in the box decides.
-  const tidied = state.showing === "tidied";
+  const tidied = state.showing !== "original";
+  const wrote = state.showing === "grouped" && state.grouped ? state.grouped.cleaned : state.cleaned;
   const outcome: TidyRunOutcome =
     sentText === null || (!tidied && sent === state.original.trim())
       ? "undone"
-      : sent === state.cleaned.trim()
+      : sent === wrote.trim()
         ? "sent_as_is"
         : sent === state.original.trim()
           ? "undone"
           : "edited";
-  const frameText = outcome === "undone" || !tidied ? "" : tidyFrameText(state.frame, state.refs);
+  const asked = { runId: state.runId, questions: state.questions };
+  const frameText = outcome === "undone" || !tidied ? "" : tidyFrameText(state.frame, state.refs, undefined, asked);
+  const chips = [...state.chips, ...(state.grouped?.chips ?? [])];
   return {
     outcome,
     ...(sentText !== null ? { sentText } : {}),
     detail: {
       showing: state.showing,
       keptTyping: state.editedMeanwhile,
-      chipsShown: state.chips.map((c) => c.hit.kind),
-      restored: state.chips.filter((c) => c.status === "restored").map((c) => c.hit.kind),
+      chipsShown: chips.map((c) => c.hit.kind),
+      restored: chips.filter((c) => c.status === "restored").map((c) => c.hit.kind),
       frame: state.frame,
       frameRead: state.readFrame,
       frameSent: Boolean(frameText),
       refsSent: frameText ? tidySentRefs(state.frame, state.refs).map((r) => r.path) : [],
-      refsDropped: state.dropped,
+      refsDropped: state.dropped.filter((id) => !/^q\d+$/.test(id)),
       refsPicked: state.picked,
       refsOpen: state.refs.choices.length,
-      refsReplaced: state.refs.superseded.length
+      refsReplaced: state.refs.superseded.length,
+      // The plan's gate after release: question chips dismissed unanswered on most tidies.
+      questions: {
+        shown: state.questions.length + state.dropped.filter((id) => /^q\d+$/.test(id)).length,
+        answered: state.questions.filter((q) => q.answer !== null).length,
+        dropped: state.dropped.filter((id) => /^q\d+$/.test(id)).length,
+        open: state.questions.filter((q) => q.answer === null).length
+      },
+      ...(state.grouped ? { restructured: { runId: state.grouped.runId ?? null, sent: state.showing === "grouped" } } : {})
     }
   };
 }
@@ -496,12 +654,22 @@ export interface TidyStreamView {
  * His words stay in view until theirs replace them, so the box keeps its height. `atLeast` is
  * how far an earlier frame had got: half a word can match further ahead than the whole word.
  */
-export function tidyStreamView(original: string, cleaned: string, atLeast = 0): TidyStreamView {
+export function tidyStreamView(original: string, cleaned: string, atLeast = 0, offsetOf = tidyStreamOffset): TidyStreamView {
   if (!cleaned) return { settled: "", pending: original };
-  const rest = original.slice(Math.max(atLeast, tidyStreamOffset(original, cleaned)));
+  const rest = original.slice(Math.max(atLeast, offsetOf(original, cleaned)));
   if (!rest.trim()) return { settled: cleaned, pending: "" };
   // One gap between the two, whichever side it came from.
   return { settled: cleaned, pending: /\s$/.test(cleaned) ? rest.trimStart() : /^\s/.test(rest) ? rest : ` ${rest}` };
+}
+
+/**
+ * Restructure moves sentences, so no word of the reply says where his text has got to: the
+ * box simply fills with the new text, and what is left of the old one by length stays dimmed.
+ */
+export function tidyFillOffset(original: string, cleaned: string): number {
+  if (cleaned.length >= original.length) return original.length;
+  const at = original.slice(cleaned.length).search(/\s/);
+  return at < 0 ? original.length : cleaned.length + at;
 }
 
 /** How long newly arrived words take to reach full colour (`--dur-hover`). */
@@ -535,6 +703,8 @@ export function createTidyStream(
     /** His text, so each snapshot also says which of his words are still to come. */
     original?: string;
     startedAt?: number;
+    /** How far into `original` the words have got: by their words, or by length for Restructure. */
+    offsetOf?: (original: string, cleaned: string) => number;
     now?: () => number;
     /** Runs `flush` on the next frame; returns a cancel. */
     schedule?: (flush: () => void) => () => void;
@@ -554,6 +724,7 @@ export function createTidyStream(
     });
   const listeners = new Set<() => void>();
   const original = opts.original ?? "";
+  const offsetOf = opts.offsetOf ?? tidyStreamOffset;
   let cleaned = "";
   let offset = 0;
   let firstTextMs: number | null = null;
@@ -577,8 +748,8 @@ export function createTidyStream(
     if (cleaned.length > shown) marks.push({ from: shown, at });
     shown = cleaned.length;
     // Never backwards within one runner's stream.
-    offset = Math.max(offset, tidyStreamOffset(original, cleaned));
-    snapshot = { cleaned, firstTextMs, fresh: marks.map((m) => m.from), ...tidyStreamView(original, cleaned, offset) };
+    offset = Math.max(offset, offsetOf(original, cleaned));
+    snapshot = { cleaned, firstTextMs, fresh: marks.map((m) => m.from), ...tidyStreamView(original, cleaned, offset, offsetOf) };
     for (const l of [...listeners]) l();
     release();
   };

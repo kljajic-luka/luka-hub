@@ -1,7 +1,16 @@
 import { describe, expect, it } from "vitest";
 import {
   TIDY_IDLE,
+  TIDY_RESTRUCTURE_MIN_WORDS,
   addTidyRefs,
+  answerTidyDefaults,
+  answerTidyQuestion,
+  cancelTidy,
+  dropTidyQuestion,
+  finishRestructure,
+  startRestructure,
+  tidyFillOffset,
+  tidyOffersRestructure,
   createTidyStream,
   dropTidyRef,
   pickTidyRef,
@@ -53,7 +62,7 @@ describe("Tidy up state", () => {
     expect(state).toMatchObject({
       phase: "done",
       showing: "tidied",
-      other: RAW,
+      versions: { original: RAW, tidied: CLEAN },
       original: RAW,
       cleaned: CLEAN,
       runId: "run-1",
@@ -66,7 +75,7 @@ describe("Tidy up state", () => {
   it("never overwrites a box that changed while it ran", () => {
     const { state, prompt } = finishTidy(startTidy("t1", RAW), `${RAW} and one more thing`, { done: done() });
     expect(prompt).toBeUndefined();
-    expect(state).toMatchObject({ phase: "done", showing: "original", other: CLEAN, original: `${RAW} and one more thing`, editedMeanwhile: true });
+    expect(state).toMatchObject({ phase: "done", showing: "original", versions: { tidied: CLEAN }, original: `${RAW} and one more thing`, editedMeanwhile: true });
   });
 
   it("fails open: his text stays and one line says why", () => {
@@ -392,5 +401,141 @@ describe("references", () => {
     expect(state).toMatchObject({ refs: { refs: [] } });
     const finishedState = finishTidy(state, RAW, end()).state as TidyFinished;
     expect(finishedState.refs.refs).toEqual([]);
+  });
+});
+
+describe("question chips", () => {
+  const questions = [
+    { id: "q1", question: "Where should it show?", options: ["Home screen", "Settings"], defaultIndex: 0 },
+    { id: "q2", question: "Which sound?", options: ["Click", "Beep", "Silent"], defaultIndex: 2 }
+  ];
+  const asked = (hits: TidyGuardHit[] = [], refs?: Parameters<typeof addTidyRefs>[1]) => {
+    const start = refs ? addTidyRefs(startTidy("t1", RAW), refs) : startTidy("t1", RAW);
+    return finishTidy(start, RAW, { done: done(), trailer: { kind: "plan", ambition: "solid", parsed: true, questions }, hits }).state as TidyFinished;
+  };
+
+  it("come after what the guard found, and only unanswered ones wait for a tap", () => {
+    const state = asked([NEVER]);
+    expect(tidyRowChips(state).map((c) => c.id)).toEqual(["g1", "q1", "q2"]);
+    expect(tidyThingsToCheck(state)).toBe(3);
+    const answered = answerTidyQuestion(state, "q1", 1) as TidyFinished;
+    expect(tidyThingsToCheck(answered)).toBe(2);
+    expect(tidyChipLayout(answered).folded).toEqual([]);
+  });
+
+  it("send the answers he picked and leave the rest open, in the agent's shape", () => {
+    const state = answerTidyQuestion(asked(), "q1", 1) as TidyFinished;
+    expect(tidyFrameChoice(state.frame, state.refs, state)).toEqual({ kind: "plan", ambition: "solid", run: "run-1", answers: { q1: 1 }, open: ["q2"] });
+    const claude = tidyFrameText(state.frame, state.refs, "claude", state);
+    expect(claude).toContain("<decided>\n- Where should it show? Settings\n</decided>");
+    expect(claude).toContain("<open>\nAsk me before acting on these:\n- Which sound? (Click or Beep or Silent)");
+    const codex = tidyFrameText(state.frame, state.refs, "codex", state);
+    expect(codex).toContain("Decided: Where should it show? Settings");
+    expect(codex).toContain("Open, ask me before acting on these: Which sound?");
+    // Without the chips nothing about them is written.
+    expect(tidyFrameText(state.frame, state.refs)).not.toContain("decided");
+  });
+
+  it("takes every default at once, and a question can be reopened or not sent at all", () => {
+    let state: TidyState = answerTidyDefaults(asked());
+    expect((state as TidyFinished).questions.map((q) => q.answer)).toEqual([0, 2]);
+    expect(tidyFrameText((state as TidyFinished).frame, undefined, "claude", state as TidyFinished)).not.toContain("<open>");
+    state = answerTidyQuestion(state, "q1", null);
+    expect((state as TidyFinished).questions[0]!.answer).toBeNull();
+    // An option that was never offered is not taken.
+    expect((answerTidyQuestion(state, "q1", 7) as TidyFinished).questions[0]!.answer).toBeNull();
+    state = dropTidyQuestion(state, "q1");
+    const after = state as TidyFinished;
+    expect(tidyFrameChoice(after.frame, after.refs, after)).toMatchObject({ answers: { q2: 2 } });
+    expect(tidyFrameChoice(after.frame, after.refs, after)).not.toHaveProperty("open");
+    expect(tidyOutcome(after, CLEAN).detail).toMatchObject({ questions: { shown: 2, answered: 1, dropped: 1, open: 0 }, refsDropped: [] });
+  });
+
+  it("an untapped Which one? goes to the agent as open", () => {
+    const chip = (path: string) => ({ path, label: path, title: path });
+    const state = asked([], { refs: [], choices: [{ id: "r1", said: "the ledger", options: [chip("a/ledger.md"), chip("b/ledger.md")] }], superseded: [] });
+    expect(tidyFrameChoice(state.frame, state.refs, state)).toMatchObject({ open: ["q1", "q2", "r1"] });
+    expect(tidyFrameText(state.frame, state.refs, "claude", state)).toContain("Which one did I mean by “the ledger”? (a/ledger.md or b/ledger.md)");
+  });
+
+  it("are not asked with no run to answer to, nor sent with no frame", () => {
+    const noRun = finishTidy(startTidy("t1", RAW), RAW, { done: done({ runId: undefined }), trailer: { kind: "plan", ambition: "solid", parsed: true, questions } }).state as TidyFinished;
+    expect(noRun.questions).toEqual([]);
+    const off = setTidyFrame(asked(), { kind: "none" }) as TidyFinished;
+    expect(tidyRowChips(off)).toEqual([]);
+    expect(tidyFrameChoice(off.frame, off.refs, off)).toBeNull();
+  });
+
+  it("still ask when the kind is unknown", () => {
+    const state = finishTidy(startTidy("t1", RAW), RAW, { done: done(), trailer: { kind: "unknown", ambition: "solid", parsed: true, questions } }).state as TidyFinished;
+    expect(tidyFrameChoice(state.frame, state.refs, state)).toMatchObject({ kind: "unknown", open: ["q1", "q2"] });
+    expect(tidyFrameText(state.frame, state.refs, "claude", state)).toMatch(/^<open>/);
+  });
+});
+
+describe("Restructure", () => {
+  const LONG = `${"the streak should survive a missed day and the flame stays small. ".repeat(14)}never auto-send.`;
+  const GROUPED = "Streak:\nThe streak should survive a missed day.\n\nSend:\nNever auto-send.";
+  const long = () => finishTidy(startTidy("t1", LONG), LONG, { done: done({ text: LONG }), trailer: { kind: "execute", ambition: "solid", parsed: true }, hits: [] }).state as TidyFinished;
+  const run = (end: Partial<TidyDone> = {}, current = LONG) =>
+    finishRestructure(startRestructure(long(), LONG), current, { done: done({ text: GROUPED, runId: "run-2", ...end }), hits: [] });
+
+  it("is offered on long input only, as the last chip", () => {
+    expect(LONG.split(/\s+/).length).toBeGreaterThanOrEqual(TIDY_RESTRUCTURE_MIN_WORDS);
+    expect(tidyOffersRestructure(finished())).toBe(false);
+    expect(tidyRowChips(long()).map((c) => c.type)).toEqual(["restructure"]);
+    expect(tidyThingsToCheck(long())).toBe(0);
+    // Not while his own words are in the box.
+    expect(tidyOffersRestructure(toggleTidy(long(), LONG).state as TidyFinished)).toBe(false);
+  });
+
+  it("adds a third version and switches between all three without losing an edit", () => {
+    const step = run();
+    expect(step.prompt).toBe(GROUPED);
+    const state = step.state as TidyFinished;
+    expect(state).toMatchObject({ showing: "grouped", runId: "run-1", grouped: { cleaned: GROUPED, runId: "run-2" } });
+    expect(tidyRowChips(state)).toEqual([]);
+    expect(tidyAnnouncement(state)).toBe("Restructured.");
+    const toOriginal = toggleTidy(state, `${GROUPED} Edited.`, "original");
+    expect(toOriginal.prompt).toBe(LONG);
+    const back = toggleTidy(toOriginal.state, LONG, "grouped");
+    expect(back.prompt).toBe(`${GROUPED} Edited.`);
+    expect(toggleTidy(back.state, `${GROUPED} Edited.`, "tidied").prompt).toBe(LONG);
+    expect(tidyOutcome(state, GROUPED)).toMatchObject({ outcome: "sent_as_is", detail: { showing: "grouped", restructured: { runId: "run-2", sent: true } } });
+    expect(undoTidy(state)).toEqual({ state: TIDY_IDLE, prompt: LONG });
+  });
+
+  it("cancels back to the tidy it started from, and a failure offers it again", () => {
+    const streaming = startRestructure(long(), LONG);
+    expect(streaming).toMatchObject({ phase: "streaming", original: LONG, base: { phase: "done" } });
+    expect(cancelTidy(streaming)).toMatchObject({ phase: "done", showing: "tidied" });
+    expect(cancelTidy(startTidy("t1", RAW))).toEqual(TIDY_IDLE);
+    for (const state of [run({ status: "failed_open" }).state, failTidy(streaming, "No connection.")]) {
+      expect(state).toMatchObject({ phase: "done", showing: "tidied", restructureFailed: true });
+      expect(tidyRowChips(state as TidyFinished)).toMatchObject([{ type: "restructure", failed: true }]);
+      expect(tidyAnnouncement(state)).toMatch(/unchanged/);
+    }
+  });
+
+  it("never overwrites a box he typed into while it ran", () => {
+    const step = run({}, `${LONG} one more thing`);
+    expect(step.prompt).toBeUndefined();
+    expect(step.state).toMatchObject({ showing: "tidied", versions: { grouped: GROUPED } });
+  });
+
+  it("shows its own findings with the grouped version", () => {
+    const step = finishRestructure(startRestructure(long(), LONG), LONG, { done: done({ text: GROUPED }), hits: [NEVER] });
+    const state = step.state as TidyFinished;
+    expect(openTidyChips(state).map((c) => c.id)).toEqual(["h1"]);
+    const restored = restoreTidyChip(state, "Send:\nAuto-send.", "h1");
+    expect(restored.prompt).toBe("Send:\nnever auto-send.");
+    expect(openTidyChips(restored.state as TidyFinished)).toEqual([]);
+    expect(openTidyChips(toggleTidy(state, GROUPED, "tidied").state as TidyFinished)).toEqual([]);
+  });
+
+  it("fills the box by length: moved sentences say nothing about where it got to", () => {
+    expect(tidyFillOffset(LONG, "")).toBeLessThanOrEqual(5);
+    expect(tidyFillOffset(LONG, "x".repeat(100))).toBeGreaterThanOrEqual(100);
+    expect(tidyFillOffset(LONG, "x".repeat(LONG.length + 5))).toBe(LONG.length);
   });
 });
