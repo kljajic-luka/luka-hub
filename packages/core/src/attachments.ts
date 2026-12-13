@@ -317,6 +317,58 @@ export interface AttachmentDraftSelection {
   mode?: (typeof ATTACHMENT_DRAFT_SELECTION_MODES)[number] | null;
 }
 
+/** Highest page number a selection can name. */
+export const ATTACHMENT_MAX_PAGE_NUMBER = 10_000;
+
+/** Reads "2, 4-6" as page numbers, in order and once each. Null: it is not a page list. */
+export function parsePageRange(input: string): number[] | null {
+  const pages = new Set<number>();
+  for (const part of input.split(",")) {
+    const match = /^\s*(\d{1,5})\s*(?:[-\u2013]\s*(\d{1,5})\s*)?$/.exec(part);
+    if (!match) return null;
+    const first = Number(match[1]);
+    const last = match[2] === undefined ? first : Number(match[2]);
+    if (first < 1 || last < first || last > ATTACHMENT_MAX_PAGE_NUMBER) return null;
+    for (let page = first; page <= last; page += 1) pages.add(page);
+  }
+  return [...pages].sort((a, b) => a - b);
+}
+
+/** The shortest way to write these pages: [2, 4, 5, 6] is "2, 4-6". */
+export function formatPageRange(pages: readonly number[]): string {
+  const sorted = [...new Set(pages)].sort((a, b) => a - b);
+  const parts: string[] = [];
+  for (let i = 0; i < sorted.length; i += 1) {
+    const first = sorted[i]!;
+    while (sorted[i + 1] === sorted[i]! + 1) i += 1;
+    const last = sorted[i]!;
+    parts.push(first === last ? String(first) : last === first + 1 ? `${first}, ${last}` : `${first}-${last}`);
+  }
+  return parts.join(", ");
+}
+
+/** The pages he picked, in order. Null: no pages were picked, so the whole document goes. */
+export function selectedPages(selection: AttachmentDraftSelection | null | undefined): number[] | null {
+  if (selection?.pageRange) return parsePageRange(selection.pageRange);
+  return selection?.pages?.length ? [...new Set(selection.pages)].sort((a, b) => a - b) : null;
+}
+
+/** A selection with these pages next to its other choices. No pages means the whole document. */
+export function withSelectedPages(
+  selection: AttachmentDraftSelection | null | undefined,
+  pages: readonly number[] | null
+): AttachmentDraftSelection | null {
+  const rest = { ...selection };
+  delete rest.pages;
+  delete rest.pageRange;
+  if (pages?.length) {
+    const range = formatPageRange(pages);
+    if (range.length <= 128) rest.pageRange = range;
+    else rest.pages = [...pages];
+  }
+  return normalizeAttachmentSelection(rest, false);
+}
+
 /** Validates and normalizes an item's selection (pages, pageRange, resizePreset, mode). */
 export function normalizeAttachmentSelection(raw: unknown, strict = true): AttachmentDraftSelection | null {
   if (raw === undefined || raw === null) return null;
@@ -338,6 +390,7 @@ export function normalizeAttachmentSelection(raw: unknown, strict = true): Attac
           if (strict) throw new Error("selection.pages must contain positive integers");
           continue;
         }
+        if (strict && pages.length >= 500) throw new Error("selection.pages can name at most 500 pages");
         if (!seen.has(entry as number) && pages.length < 500) {
           seen.add(entry as number);
           pages.push(entry as number);
@@ -379,6 +432,15 @@ export function normalizeAttachmentSelection(raw: unknown, strict = true): Attac
       if (strict) throw new Error("Invalid selection.mode");
     } else {
       out.mode = obj.mode as AttachmentDraftSelection["mode"];
+    }
+  }
+
+  // Strict is the way to a send: there, a page list that cannot be read must not become "all pages".
+  if (strict && out.pageRange) {
+    const range = parsePageRange(out.pageRange);
+    if (!range) throw new Error('selection.pageRange must look like "2, 4-6"');
+    if (out.pages && [...out.pages].sort((a, b) => a - b).join() !== range.join()) {
+      throw new Error("selection.pages and selection.pageRange name different pages");
     }
   }
 
@@ -724,6 +786,23 @@ export const ATTACHMENT_INLINE_TOTAL_MAX_BYTES = 128 * 1024;
 
 export type AttachmentReceiptDeliveryMode = "inline_text" | "metadata_only";
 
+/** Which pages of a document reached the agent. */
+export interface AttachmentDocumentPages {
+  /** Null: the format has no fixed pages. */
+  pageCount: number | null;
+  /** Pages whose text was sent, like "2, 4-6". Not set when there are no fixed pages. */
+  sentPages?: string;
+  /** Pages the agent was told are missing, for whatever reason. */
+  omittedPages?: string;
+  /** Pages that were read and hold no text: pictures, scans or blank ones. */
+  emptyPages?: string;
+}
+
+/** One piece of a document's text in a prepared block, or a gap the agent is told about. */
+export type PreparedDocumentPart =
+  | { type: "text"; page: number | null; text: string; cut?: boolean }
+  | { type: "gap"; pages: string; why: "not_picked" | "no_text" | "limit" };
+
 /** One attachment in a send request: ids only, in the user's order, never bytes. */
 export interface AttachmentSendItemInput {
   attachmentId: string;
@@ -744,6 +823,11 @@ export interface MessageAttachmentReceipt {
   deliveryMode: AttachmentReceiptDeliveryMode;
   /** The agent got only the start of the text. */
   truncated?: boolean;
+  document?: AttachmentDocumentPages;
+  /** Why only the name was sent. */
+  reason?: string;
+  /** The pages he picked. Sending the message again sends the same pages. */
+  selection?: AttachmentDraftSelection | null;
 }
 
 /** Most follow-ups with files that can wait in one thread. */
@@ -795,6 +879,9 @@ export interface PreparedAttachmentBlock {
   /** Bytes of the original's text that are in `text`. */
   includedBytes?: number;
   note?: string;
+  /** Set for PDF and DOCX. Their text is in `parts`, page by page, and not in `text`. */
+  document?: AttachmentDocumentPages;
+  parts?: PreparedDocumentPart[];
 }
 
 export interface PreparedAttachmentEnvelope {
@@ -825,18 +912,32 @@ export function formatLineNumberedExtract(text: string, startLine = 1): string {
   return lines.map((line, i) => `${String(startLine + i).padStart(width, " ")} | ${line}`).join("\n");
 }
 
-/** Formats one prepared attachment block exactly as it appears in `<attached_files>`. */
-export function formatPreparedAttachmentBlock(block: PreparedAttachmentBlock): string {
-  const attrs = [
-    `index="${block.position}"`,
-    `name="${attachmentTagAttribute(block.filename)}"`,
-    `type="${attachmentTagAttribute(block.mimeType)}"`,
-    `kind="${block.kind}"`,
-    `bytes="${block.sizeBytes}"`,
-    `delivery="${block.deliveryMode}"`
-  ].join(" ");
+function formatDocumentPart(part: PreparedDocumentPart): string {
+  if (part.type === "text") {
+    const lines = formatLineNumberedExtract(escapeUntrustedAttachmentTagContent(part.text));
+    const cut = part.cut
+      ? `\n[The text limit was reached here.${part.page === null ? " The rest was left out." : ` The rest of page ${part.page} was left out.`}]`
+      : "";
+    return `${part.page === null ? "" : `[Page ${part.page}]\n`}${lines}${cut}`;
+  }
+  const many = /[,-]/.test(part.pages);
+  const name = `Page${many ? "s" : ""} ${part.pages}`;
+  switch (part.why) {
+    case "not_picked":
+      return `[${name} left out: the user did not pick ${many ? "them" : "it"}]`;
+    case "no_text":
+      return `[${name} ${many ? "have" : "has"} no readable text: probably a scan or a picture]`;
+    case "limit":
+      return `[${name} left out: the text limit of this message was reached]`;
+  }
+}
+
+/** The lines inside an attachment's tags. The viewer shows exactly this. */
+export function formatPreparedAttachmentBody(block: PreparedAttachmentBlock): string {
   const body: string[] = [];
-  if (block.deliveryMode === "inline_text") {
+  if (block.deliveryMode === "inline_text" && block.parts) {
+    body.push(...block.parts.map(formatDocumentPart));
+  } else if (block.deliveryMode === "inline_text") {
     body.push(formatLineNumberedExtract(escapeUntrustedAttachmentTagContent(block.text ?? "")));
     if (block.truncated) {
       body.push(
@@ -847,7 +948,21 @@ export function formatPreparedAttachmentBlock(block: PreparedAttachmentBlock): s
     body.push("[The contents of this file were not included. Only its name, type and size are known.]");
   }
   if (block.note) body.push(`[${escapeUntrustedAttachmentTagContent(block.note)}]`);
-  return `<attachment ${attrs}>\n${body.join("\n")}\n</attachment>`;
+  return body.join("\n");
+}
+
+/** Formats one prepared attachment block exactly as it appears in `<attached_files>`. */
+export function formatPreparedAttachmentBlock(block: PreparedAttachmentBlock): string {
+  const attrs = [
+    `index="${block.position}"`,
+    `name="${attachmentTagAttribute(block.filename)}"`,
+    `type="${attachmentTagAttribute(block.mimeType)}"`,
+    `kind="${block.kind}"`,
+    `bytes="${block.sizeBytes}"`,
+    `delivery="${block.deliveryMode}"`,
+    ...(block.document?.pageCount ? [`pages="${block.document.pageCount}"`] : [])
+  ].join(" ");
+  return `<attachment ${attrs}>\n${formatPreparedAttachmentBody(block)}\n</attachment>`;
 }
 
 /** The block after Luka's words that carries the files, in order, marked as data and not instructions. */
@@ -971,9 +1086,8 @@ export function metadataOnlyReasonForBlock(
     case "image":
       return "Image pixels are not sent yet in this build. Only its name, type and size are sent.";
     case "pdf":
-      return "PDF text extraction is not active yet. Only its name, type and size are sent.";
     case "ooxml":
-      return "Document text extraction is not active yet. Only its name, type and size are sent.";
+      return "Its text could not be read. Only its name, type and size are sent.";
     case "archive":
       return "Archives are not unpacked. Only its name, type and size are sent.";
     default:

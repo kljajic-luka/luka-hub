@@ -1,8 +1,9 @@
-import type {
-  AttachmentDraftItemState,
-  AttachmentFileKind,
-  AttachmentSendItemInput,
-  MessageAttachmentReceipt
+import {
+  parsePageRange,
+  type AttachmentDraftItemState,
+  type AttachmentFileKind,
+  type AttachmentSendItemInput,
+  type MessageAttachmentReceipt
 } from "@luka-ai-hub/core/attachments";
 import type { AttachmentStripState, AttachmentTileView, StripTransitionResult } from "./attachmentTileStrip.ts";
 
@@ -68,7 +69,8 @@ export function planAttachmentSend(tiles: readonly AttachmentTileView[]): Attach
       sizeBytes: item.sizeBytes,
       sha256: item.sha256 ?? "",
       kind: optimisticKind(tile),
-      deliveryMode: "metadata_only"
+      deliveryMode: "metadata_only",
+      ...(item.selection ? { selection: item.selection } : {})
     });
   }
   return { status: "ready", items, receipts, provisional: true };
@@ -99,9 +101,24 @@ export function attachmentSendLabel(receipts: readonly { filename: string }[]): 
 }
 
 /** What went to the agent. It does not claim the agent read it: the turn can still fail. */
-export function receiptDeliveryLabel(receipt: Pick<MessageAttachmentReceipt, "deliveryMode" | "truncated">): string {
+export function receiptDeliveryLabel(
+  receipt: Pick<MessageAttachmentReceipt, "deliveryMode" | "truncated" | "document" | "selection">
+): string {
   if (receipt.deliveryMode === "metadata_only") return "Name only";
-  return receipt.truncated ? "First part sent" : "Text sent";
+  if (receipt.truncated) return "First part sent";
+  const { pageCount, sentPages, omittedPages } = receipt.document ?? {};
+  if (!pageCount || !sentPages || !omittedPages) return "Text sent";
+  const count = parsePageRange(sentPages)?.length ?? 0;
+  if (sentPages.length > 9) return `${count} of ${pageCount} pages sent`;
+  return `Page${count === 1 ? "" : "s"} ${sentPages} sent`;
+}
+
+/** What did not go along, said after Send as it was said before it. Null: nothing to add. */
+export function receiptOmission(receipt: MessageAttachmentReceipt): string | null {
+  if (receipt.deliveryMode === "metadata_only") return receipt.reason ?? null;
+  const { pageCount, sentPages, omittedPages } = receipt.document ?? {};
+  if (!pageCount || !sentPages || !omittedPages) return null;
+  return `The agent got ${/[,-]/.test(sentPages) ? "pages" : "page"} ${sentPages} of ${pageCount}. It was told the others are missing.`;
 }
 
 /** Above this the viewer offers a download and does not fetch the file by itself. */

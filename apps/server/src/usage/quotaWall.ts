@@ -1,4 +1,4 @@
-import type { AgentEvent, FileChangeSummary } from "@luka-ai-hub/core";
+import type { AgentEvent, AttachmentDraftSelection, FileChangeSummary } from "@luka-ai-hub/core";
 import type { QuotaJob, QuotaJobState, QuotaWindowRow } from "../quotaClock.js";
 
 /**
@@ -182,13 +182,16 @@ export interface ResumeRequestPayload {
   prompt: string;
   /** The files of the request, in order (ADR 0064). Held by `scheduled_retry` references. */
   attachmentIds?: string[];
+  /** The pages he picked of each of them, in the same order. */
+  selections?: Array<AttachmentDraftSelection | null>;
 }
 
 export function readResumePayload(value: unknown): ResumeRequestPayload | null {
   const raw = value as Partial<ResumeRequestPayload> | null;
   return raw && typeof raw.threadId === "string" && typeof raw.messageId === "string" &&
     typeof raw.agent === "string" && typeof raw.prompt === "string" &&
-    (raw.attachmentIds === undefined || Array.isArray(raw.attachmentIds)) ? (raw as ResumeRequestPayload) : null;
+    (raw.attachmentIds === undefined || Array.isArray(raw.attachmentIds)) &&
+    (raw.selections === undefined || Array.isArray(raw.selections)) ? (raw as ResumeRequestPayload) : null;
 }
 
 /** Why a waiting request is not sent at the reset, as the card says it; null when it may go. */

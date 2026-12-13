@@ -91,6 +91,7 @@ import {
 } from "@luka-ai-hub/core";
 import { AttachmentStorageError } from "./attachments/storage.js";
 import { redactAttachmentBuffer, scanAttachmentFile } from "./attachments/safety.js";
+import { DocumentReader, type DocumentLimits } from "./attachments/documents.js";
 import {
   assertHeavySendApproved,
   buildAttachmentSendPreview,
@@ -368,6 +369,7 @@ export interface AppServerDeps {
     abandonedTtlMs?: number;
     now?: () => number;
     cleanupIntervalMs?: number;
+    documentLimits?: Partial<DocumentLimits>;
   };
   hubDir?: string;
   /** Tests replace the Craft Lab's git and PR work (ADR 0048 A6). */
@@ -891,6 +893,9 @@ export function createAppServer(deps: AppServerDeps) {
           now: deps.attachmentsStorage?.now
         }
       )
+    : undefined;
+  const documents = attachments
+    ? new DocumentReader(attachments, { limits: deps.attachmentsStorage?.documentLimits, now: deps.attachmentsStorage?.now })
     : undefined;
   const attachmentsReady = attachments ? attachments.reconcileOnStartup() : undefined;
   attachmentsReady?.catch(() => undefined);
@@ -2421,12 +2426,13 @@ export function createAppServer(deps: AppServerDeps) {
     workspace: WorkspaceRecord,
     items: AttachmentSendItemInput[]
   ): Promise<PreparedSentAttachments | undefined> {
-    if (items.length === 0 || !attachments) return undefined;
+    if (items.length === 0 || !attachments || !documents) return undefined;
     if (!thread) throw new HttpError(400, "Files can only be sent in a thread");
     if (thread.workspaceId !== workspace.id) throw new HttpError(403, "Thread does not belong to workspace");
     await attachmentsReady;
     return prepareSentAttachments({
       storage: attachments,
+      documents,
       items,
       workspaceId: workspace.id,
       threadId: thread.id,
@@ -8297,11 +8303,13 @@ export function createAppServer(deps: AppServerDeps) {
     }
     const { clock, key } = wall;
     const attachmentIds = wall.files.map((file) => file.attachmentId);
+    const selections = wall.files.map((file) => file.selection ?? null);
     const scheduled = db.withWriteTx(() => {
       const added = clock.schedule("resume_request", key, {
         threadId: wall.thread.id, messageId: wall.failed.id, agent: wall.agent,
         prompt: resumePrompt({ request: wall.request, from: wall.agent, to: wall.agent, work: wall.work }),
-        ...(attachmentIds.length ? { attachmentIds } : {})
+        ...(attachmentIds.length ? { attachmentIds } : {}),
+        ...(selections.some(Boolean) ? { selections } : {})
       });
       if (!added.ok) return added;
       db.updateMessageMetadata(wall.failed.id, { resetWait: { jobId: added.job.id } });
@@ -8356,7 +8364,10 @@ export function createAppServer(deps: AppServerDeps) {
       tell(text);
       throw new Error(text);
     }
-    const items = (payload.attachmentIds ?? []).map((attachmentId) => ({ attachmentId }));
+    const items = (payload.attachmentIds ?? []).map((attachmentId, index) => ({
+      attachmentId,
+      ...(payload.selections?.[index] ? { selection: payload.selections[index] } : {})
+    }));
     let files: PreparedSentAttachments | undefined;
     try {
       const home = resolveWorkspaceContext(thread.workspaceId).workspace;
@@ -9672,7 +9683,9 @@ export function createAppServer(deps: AppServerDeps) {
       }
     }
     const agents = db.attachmentCapabilities.listEffectiveForMode(mode, identities);
-    const localConverters = await probeLocalConverters();
+    const found = await probeLocalConverters();
+    // Reading PDF text needs no program on this Mac: the hub brings its own reader.
+    const localConverters = { ...found, pdf: { ...found.pdf, available: true, textTool: "pdf.js" } };
     return c.json({
       enabled: true,
       mode,
@@ -10160,6 +10173,7 @@ export function createAppServer(deps: AppServerDeps) {
     });
     const preview = await buildAttachmentSendPreview({
       storage: storeRef,
+      documents: documents!,
       items,
       workspaceId: workspace.id,
       threadId: thread?.id ?? null,

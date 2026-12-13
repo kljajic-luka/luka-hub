@@ -3,8 +3,6 @@ import type { DatabaseSync } from "node:sqlite";
 import {
   ATTACHMENT_DESTINATION_MODES,
   ATTACHMENT_DRAFT_ITEM_STATES,
-  ATTACHMENT_DRAFT_RESIZE_PRESETS,
-  ATTACHMENT_DRAFT_SELECTION_MODES,
   ATTACHMENT_MAX_DRAFT_TEXT_CHARS,
   ATTACHMENT_MAX_FILES_PER_MESSAGE,
   ATTACHMENT_MAX_FILE_BYTES,
@@ -15,6 +13,7 @@ import {
   isValidUploadId,
   isVideoMimeOrFilename,
   normalizeAttachmentMimeType,
+  normalizeAttachmentSelection,
   safeAttachmentResponseMimeType,
   sanitizeAttachmentFilename,
   type AttachmentBlobStatus,
@@ -249,87 +248,11 @@ function validateDraftText(text: unknown): string {
 }
 
 function normalizeSelection(raw: unknown, strict: boolean): AttachmentDraftSelection | null {
-  if (raw === undefined || raw === null) return null;
-  if (!isPlainObject(raw)) {
-    if (strict) {
-      throw new AttachmentStorageError(400, "invalid_selection", "Item selection must be an object");
-    }
-    return null;
+  try {
+    return normalizeAttachmentSelection(raw, strict);
+  } catch (err) {
+    throw new AttachmentStorageError(400, "invalid_selection", err instanceof Error ? err.message : "Invalid selection");
   }
-
-  const out: AttachmentDraftSelection = {};
-  if (raw.pages !== undefined && raw.pages !== null) {
-    if (!Array.isArray(raw.pages)) {
-      if (strict) {
-        throw new AttachmentStorageError(400, "invalid_selection", "selection.pages must be an array");
-      }
-    } else {
-      const seen = new Set<number>();
-      const pages: number[] = [];
-      for (const entry of raw.pages) {
-        if (!Number.isSafeInteger(entry) || entry < 1) {
-          if (strict) {
-            throw new AttachmentStorageError(
-              400,
-              "invalid_selection",
-              "selection.pages must contain positive integers"
-            );
-          }
-          continue;
-        }
-        if (!seen.has(entry) && pages.length < 500) {
-          seen.add(entry);
-          pages.push(entry);
-        }
-      }
-      if (pages.length > 0) out.pages = pages;
-    }
-  }
-
-  if (raw.pageRange !== undefined && raw.pageRange !== null) {
-    if (typeof raw.pageRange !== "string") {
-      if (strict) {
-        throw new AttachmentStorageError(400, "invalid_selection", "selection.pageRange must be a string");
-      }
-    } else {
-      const trimmed = raw.pageRange.trim();
-      if (trimmed.length > 128) {
-        if (strict) {
-          throw new AttachmentStorageError(400, "invalid_selection", "selection.pageRange is too long");
-        }
-      } else if (trimmed) {
-        out.pageRange = trimmed;
-      }
-    }
-  }
-
-  if (raw.resizePreset !== undefined && raw.resizePreset !== null) {
-    if (
-      typeof raw.resizePreset !== "string" ||
-      !(ATTACHMENT_DRAFT_RESIZE_PRESETS as readonly string[]).includes(raw.resizePreset)
-    ) {
-      if (strict) {
-        throw new AttachmentStorageError(400, "invalid_selection", "Invalid selection.resizePreset");
-      }
-    } else {
-      out.resizePreset = raw.resizePreset as AttachmentDraftSelection["resizePreset"];
-    }
-  }
-
-  if (raw.mode !== undefined && raw.mode !== null) {
-    if (
-      typeof raw.mode !== "string" ||
-      !(ATTACHMENT_DRAFT_SELECTION_MODES as readonly string[]).includes(raw.mode)
-    ) {
-      if (strict) {
-        throw new AttachmentStorageError(400, "invalid_selection", "Invalid selection.mode");
-      }
-    } else {
-      out.mode = raw.mode as AttachmentDraftSelection["mode"];
-    }
-  }
-
-  return Object.keys(out).length > 0 ? out : null;
 }
 
 /** What he can change about a file. Names, sizes and states follow from the stored file. */

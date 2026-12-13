@@ -3,8 +3,8 @@ import type { MessageAttachmentReceipt } from "@luka-ai-hub/core/attachments";
 import { Download, File, FileCode2, FileText, Image as ImageIcon, Loader2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { fetchAttachmentContentBlob } from "../../api.ts";
-import { formatTileBytes } from "../../utils/attachmentTileStrip.ts";
-import { RECEIPT_TEXT_PREVIEW_BYTES, receiptDeliveryLabel, receiptPreviewKind } from "../../utils/attachmentSend.ts";
+import { fileTypeLabel, formatTileBytes } from "../../utils/attachmentTileStrip.ts";
+import { RECEIPT_TEXT_PREVIEW_BYTES, receiptDeliveryLabel, receiptOmission, receiptPreviewKind } from "../../utils/attachmentSend.ts";
 import { SheetGrabber } from "../SheetGrabber.tsx";
 
 interface Scope {
@@ -84,6 +84,7 @@ type Content =
 
 function ReceiptViewer({ receipt, scope }: { receipt: MessageAttachmentReceipt; scope: Scope }) {
   const preview = receiptPreviewKind(receipt);
+  const omission = receiptOmission(receipt);
   const [wanted, setWanted] = useState(preview !== "none");
   const [content, setContent] = useState<Content>({ phase: wanted ? "loading" : "idle" });
   const [imageFailed, setImageFailed] = useState(false);
@@ -125,8 +126,13 @@ function ReceiptViewer({ receipt, scope }: { receipt: MessageAttachmentReceipt; 
         </Dialog.Close>
       </div>
       <p className="text-meta text-fg-3">
-        {receipt.mimeType} · {formatTileBytes(receipt.sizeBytes)} · {receiptDeliveryLabel(receipt)}
+        {fileTypeLabel(receipt.mimeType, receipt.filename)} · {formatTileBytes(receipt.sizeBytes)} · {receiptDeliveryLabel(receipt)}
       </p>
+      {omission && (
+        <p data-receipt-omission className="mt-1 text-meta text-fg-2">
+          {omission}
+        </p>
+      )}
       <div className="sent-att-body">
         {content.phase === "loading" && (
           <span role="status" className="inline-flex items-center gap-2 text-ui text-fg-3">
