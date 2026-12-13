@@ -5,6 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AccountsService } from "../src/accounts.js";
 import { receiptsOf, startServer, until } from "./helpers/attachmentHub.js";
 
+interface WallView {
+  waitNote: string | null;
+  prompts: Record<string, string>;
+  wait: { id: string; state: string; result: string | null };
+}
+
 const MIN = 60_000;
 const HOUR = 60 * MIN;
 const T0 = Date.parse("2026-12-13T09:00:00.000Z");
@@ -32,7 +38,7 @@ describe("a request that waits for a usage reset keeps its files (PR 9)", () => 
     accounts.startResetChecks(s.db, () => false, { resume_request: s.resumeAfterReset });
     const call = async (method: string, url: string) => {
       const res = await fetch(`${s.baseUrl}${url}`, { method });
-      return { status: res.status, json: (await res.json()) as Record<string, any> };
+      return { status: res.status, json: (await res.json()) as WallView };
     };
     const stop = async () => {
       for (const check of accounts.resetChecks) check.stop();

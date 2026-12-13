@@ -176,14 +176,13 @@ describe("a queued follow-up keeps its files (PR 9)", () => {
     let run = await busy(s);
     await mac.queue("q-a", "first", [a.id]);
     await mac.queue("q-b", "second", [b.id]);
-    // Out of turn: only the first one goes by itself.
     await mac.cancel(run.runId, "q-b");
     await run.end();
-    expect((await mac.list()).map((q) => [q.id, q.paused])).toEqual([["q-b", false], ["q-a", true]]);
-    expect(code((await mac.send("q-a")).text)).toBe("follow_up_waits");
+    expect((await mac.list()).map((q) => [q.id, q.paused])).toEqual([["q-b", false], ["q-a", false]]);
+    // Out of turn: only the first one goes by itself.
+    expect(JSON.parse((await mac.send("q-a")).text)).toMatchObject({ code: "follow_up_waits", reason: "not_next" });
     expect((await mac.send("q-b")).status).toBe(200);
-    expect(code((await mac.send("q-a")).text)).toBe("follow_up_waits");
-    expect((await mac.send("q-a", false)).status).toBe(200);
+    expect((await mac.send("q-a")).status).toBe(200);
     expect(s.userMessages().map((m) => m.content)).toEqual(["a long job", "second", "first"]);
     s.claude.requests.length = 0;
     run = await busy(s);
@@ -191,6 +190,8 @@ describe("a queued follow-up keeps its files (PR 9)", () => {
     await mac.cancel(run.runId);
     await run.end();
     expect((await mac.list())[0]).toMatchObject({ id: "q-c", paused: true });
+    expect(JSON.parse((await device(s, "dev_phone").send("q-c")).text)).toMatchObject({ reason: "paused" });
+    expect((await mac.send("q-c", false)).status).toBe(200);
   });
 
   it("does not go out by itself after an error, only by hand", async () => {

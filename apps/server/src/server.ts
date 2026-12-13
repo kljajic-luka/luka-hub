@@ -4167,7 +4167,8 @@ export function createAppServer(deps: AppServerDeps) {
     if (followUps && run?.threadId && run.status === "running") {
       // Before the run ends, or another device would send what he just paused.
       const body = (await c.req.json().catch(() => null)) as { nextFollowUpId?: unknown } | null;
-      followUps.pauseThread(run.threadId, typeof body?.nextFollowUpId === "string" ? body.nextFollowUpId : undefined);
+      if (typeof body?.nextFollowUpId === "string") followUps.moveToFront(body.nextFollowUpId, run.threadId);
+      else followUps.pauseThread(run.threadId);
     }
     return c.json({ ok: runs.cancel(id) });
   });

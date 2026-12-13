@@ -180,19 +180,20 @@ export class AttachmentQueueStore {
     });
   }
 
-  /** Stop pauses what waits. Steer names the one that goes next: it moves to the front, ready to go. */
-  pauseThread(threadId: string, nextId?: string): void {
-    this.withWriteTx(() => {
-      this.db.prepare(`UPDATE attachment_queue SET paused = 1 WHERE thread_id = ?`).run(threadId);
-      if (!nextId || !this.row(nextId, threadId)) return;
-      this.db
-        .prepare(
-          `UPDATE attachment_queue
-           SET paused = 0, position = (SELECT MIN(position) - 1 FROM attachment_queue WHERE thread_id = ?)
-           WHERE id = ? AND thread_id = ?`
-        )
-        .run(threadId, nextId, threadId);
-    });
+  /** Stop: nothing here goes out by itself, on any device. */
+  pauseThread(threadId: string): void {
+    this.db.prepare(`UPDATE attachment_queue SET paused = 1 WHERE thread_id = ?`).run(threadId);
+  }
+
+  /** Steer: this one goes next. */
+  moveToFront(id: string, threadId: string): void {
+    this.db
+      .prepare(
+        `UPDATE attachment_queue
+         SET paused = 0, position = (SELECT MIN(position) - 1 FROM attachment_queue WHERE thread_id = ?)
+         WHERE id = ? AND thread_id = ?`
+      )
+      .run(threadId, id, threadId);
   }
 
   isNext(id: string, threadId: string): boolean {
