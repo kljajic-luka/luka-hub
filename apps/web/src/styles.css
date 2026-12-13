@@ -3059,6 +3059,7 @@ html[data-input="keyboard"] :is(.btn, .btn-icon, .press, .buddy-button, .buddy-p
 
 .att-agent-sees {
   display: flex;
+  flex: none; /* on a short screen the sheet scrolls, so the text never shrinks to a sliver */
   flex-direction: column;
   max-height: 45dvh;
   overflow: hidden;
@@ -3094,4 +3095,69 @@ html[data-input="keyboard"] :is(.btn, .btn-icon, .press, .buddy-button, .buddy-p
 
 .att-agent-sees-metadata {
   padding: 16px;
+}
+
+/* ---------- Document pages (PR 11 / ADR 0064) ---------- */
+
+.att-pages {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.att-pages-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.att-pages-input {
+  flex: 1;
+  min-width: 0;
+  border-color: var(--color-hairline-strong);
+}
+
+.att-page-buttons {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  /* Room for the focus ring, which a scrolling box would cut off. */
+  margin: -4px;
+  padding: 4px;
+}
+
+.att-page {
+  flex: none;
+  min-width: 36px;
+  height: 36px;
+  padding: 0 8px;
+  border: 1px solid var(--color-hairline);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
+  color: var(--color-fg-2);
+  font-size: var(--text-meta);
+  font-variant-numeric: tabular-nums;
+  transition: background-color var(--dur-hover) ease, color var(--dur-hover) ease;
+}
+
+.att-page[data-empty] {
+  border-style: dashed;
+  color: var(--color-fg-3);
+}
+
+.att-page[aria-pressed="true"] {
+  border-color: var(--color-accent);
+  background: var(--color-accent-tint);
+  color: var(--color-accent-fg);
+  font-weight: 600;
+}
+
+@media (pointer: coarse) {
+  .att-page {
+    min-width: 44px;
+    height: 44px;
+  }
 }

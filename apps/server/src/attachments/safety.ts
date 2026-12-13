@@ -512,6 +512,15 @@ function sniffFormat(buf: Buffer, filename: string, isText: boolean): SniffedFor
     };
   }
 
+  // Word, Excel and PowerPoint put a password-protected file into an OLE container.
+  if (
+    OOXML_EXTENSIONS.has(ext) &&
+    startsWithBytes(buf, [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]) &&
+    buf.includes(Buffer.from("EncryptedPackage", "utf16le"))
+  ) {
+    return { kind: "ooxml", detectedMime: "application/x-encrypted-ooxml", encrypted: true };
+  }
+
   // Reject dangerous executable/installer extensions even when payload mimics ZIP or benign bytes
   if (DANGEROUS_EXTENSIONS.has(ext)) {
     return {
@@ -835,6 +844,32 @@ function findTextSecretSpans(text: string): SecretSpan[] {
   });
 }
 
+function replaceSpans(text: string, spans: readonly SecretSpan[]): string {
+  let out = "";
+  let cursor = 0;
+  for (const span of spans) {
+    out += `${text.slice(cursor, span.start)}[REDACTED:${span.kind}]`;
+    cursor = span.end;
+  }
+  return out + text.slice(cursor);
+}
+
+/**
+ * Replaces everything in extracted document text that looks like a secret, with the rules
+ * uploads are checked by. Text that still looks like one after three passes is dropped whole.
+ */
+export function maskSecretsInText(text: string): { text: string; count: number } {
+  let out = text;
+  let count = 0;
+  for (let pass = 0; pass < 3; pass += 1) {
+    const spans = findTextSecretSpans(out);
+    if (spans.length === 0) return { text: out, count };
+    count += spans.length;
+    out = replaceSpans(out, spans);
+  }
+  return findTextSecretSpans(out).length === 0 ? { text: out, count } : { text: "[REDACTED:page]", count };
+}
+
 function groupSpansToFindings(spans: SecretSpan[]): AttachmentSafetyFinding[] {
   const grouped = new Map<
     string,
@@ -1030,21 +1065,21 @@ export function scanAttachmentBuffer(buf: Buffer, input: SafetyScanInput): Safet
       detail: msg
     });
   } else if (sniffed.kind === "pdf") {
-    const msg = "PDF contents are not yet text-extracted or secret-scanned in this slice.";
+    const msg = "The text of a PDF is checked for secrets when it is read for a message. Pictures and scans in it are not.";
     blindSpots.push(msg);
     findings.push({
       kind: "pdf_blind_spot",
       severity: "info",
-      title: "Unextracted PDF blind spot",
+      title: "PDF pictures and scans blind spot",
       detail: msg
     });
   } else if (sniffed.kind === "ooxml") {
-    const msg = "Office document contents are not yet text-extracted or secret-scanned in this slice.";
+    const msg = "The text of a Word document is checked for secrets when it is read for a message. Its pictures and other Office files are not.";
     blindSpots.push(msg);
     findings.push({
       kind: "ooxml_blind_spot",
       severity: "info",
-      title: "Unextracted Office document blind spot",
+      title: "Office pictures and sheets blind spot",
       detail: msg
     });
   } else if (sniffed.kind === "binary") {
@@ -1129,16 +1164,7 @@ export function redactAttachmentBuffer(
     throw new Error("No redactable secret patterns found in attachment");
   }
 
-  let out = "";
-  let cursor = 0;
-  for (const span of spans) {
-    out += text.slice(cursor, span.start);
-    out += `[REDACTED:${span.kind}]`;
-    cursor = span.end;
-  }
-  out += text.slice(cursor);
-
-  const redactedBuffer = Buffer.from(out, "utf8");
+  const redactedBuffer = Buffer.from(replaceSpans(text, spans), "utf8");
   const verification = scanAttachmentBuffer(redactedBuffer, input);
   const remainingSecrets = verification.report.findings.some(
     (f) =>

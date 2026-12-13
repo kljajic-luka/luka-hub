@@ -1,7 +1,7 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import {
-  escapeUntrustedAttachmentTagContent,
-  formatLineNumberedExtract,
+  formatPreparedAttachmentBody,
+  selectedPages,
   type AttachmentPreviewBlock,
   type AttachmentSendPreview
 } from "@luka-ai-hub/core/attachments";
@@ -25,6 +25,7 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { fetchAttachmentContentBlob } from "../../api.ts";
+import { canPickPages, documentNotes, isPreviewBlockStale } from "../../utils/attachmentPages.ts";
 import { findPreviewBlock } from "../../utils/attachmentReview.ts";
 import {
   RECEIPT_TEXT_PREVIEW_BYTES,
@@ -32,6 +33,7 @@ import {
   receiptPreviewKind
 } from "../../utils/attachmentSend.ts";
 import {
+  fileTypeLabel,
   formatTileBytes,
   tileAriaLabel,
   tilePreparationLabel,
@@ -43,6 +45,7 @@ import {
 import { formatTokensShort } from "../../utils/cacheState.ts";
 import { holdNativeKeyboard } from "../../utils/nativeComposer.ts";
 import { SheetGrabber } from "../SheetGrabber.tsx";
+import { DocumentPagePicker } from "./DocumentPagePicker.tsx";
 
 export interface AttachmentTileStripProps {
   state: AttachmentStripState;
@@ -60,6 +63,8 @@ export interface AttachmentTileStripProps {
   onRetry: (clientItemId: string) => void;
   onOpenViewer: (clientItemId: string) => void;
   onCloseViewer: () => void;
+  /** The pages of a document he wants to send. Null: all of them. */
+  onSelectPages: (clientItemId: string, pages: number[] | null) => void;
 }
 
 const KEEPS_TYPING = { "data-keeps-typing": true } as const;
@@ -83,7 +88,7 @@ function TileKindIcon({ mimeType, filename }: { mimeType: string; filename: stri
   if (lowerMime.startsWith("image/")) {
     return <ImageIcon aria-hidden className="h-4 w-4 text-fg-3" />;
   }
-  if (lowerMime === "application/pdf" || lowerName.endsWith(".pdf") || lowerMime.startsWith("text/plain")) {
+  if (/\.(pdf|docx?)$/.test(lowerName) || lowerMime === "application/pdf" || lowerMime.startsWith("text/plain")) {
     return <FileText aria-hidden className="h-4 w-4 text-fg-3" />;
   }
   if (
@@ -149,7 +154,8 @@ export function AttachmentTileStrip({
   onCancel,
   onRetry,
   onOpenViewer,
-  onCloseViewer
+  onCloseViewer,
+  onSelectPages
 }: AttachmentTileStripProps) {
   const { tiles, undo, viewerItemId, announcement } = state;
   const stripRef = useRef<HTMLDivElement | null>(null);
@@ -181,6 +187,11 @@ export function AttachmentTileStrip({
   const viewerBlock: AttachmentPreviewBlock | null = viewerTile
     ? findPreviewBlock(preview, viewerTile.item.attachmentId)
     : null;
+
+  const viewerPageCount = viewerBlock?.document?.pageCount ?? null;
+  const pickingPages =
+    viewerHasAgentView && viewerTab === "agent" && Boolean(preview?.supported) && viewerPageCount !== null && canPickPages(viewerBlock);
+  const viewerStale = isPreviewBlockStale(viewerBlock, viewerTile?.item.selection);
 
   useEffect(() => {
     if (!viewerItemId) return;
@@ -413,10 +424,9 @@ export function AttachmentTileStrip({
             const prepLabel = tilePreparationLabel(tile);
             const tileBlock = findPreviewBlock(preview, item.attachmentId);
             const baseStatus = tileStatusLabel(tile);
-            const statusText =
-              tileBlock && (item.state === "ready" || item.state === "redacted")
-                ? `${baseStatus} · ${receiptDeliveryLabel(tileBlock)}`
-                : baseStatus;
+            const delivery =
+              tileBlock && (item.state === "ready" || item.state === "redacted") ? receiptDeliveryLabel(tileBlock) : undefined;
+            const statusText = delivery ? `${baseStatus} · ${delivery}` : baseStatus;
             const isDragging = draggingId === item.clientItemId;
             const isDropTarget = dropIndex === index && draggingId !== null && !isDragging;
             const showRetry =
@@ -447,7 +457,7 @@ export function AttachmentTileStrip({
                   type="button"
                   data-tile-trigger
                   {...KEEPS_TYPING}
-                  aria-label={tileAriaLabel(tile, index, tiles.length)}
+                  aria-label={tileAriaLabel(tile, index, tiles.length, delivery)}
                   onMouseDown={keepFocus}
                   onKeyDown={(e) => handleTileKeyDown(e, item.clientItemId, index)}
                   onClick={() => {
@@ -668,7 +678,7 @@ export function AttachmentTileStrip({
           <Dialog.Content
             data-attachment-viewer
             aria-describedby={undefined}
-            className="anim-dialog fixed inset-x-0 bottom-0 z-50 flex max-h-[88dvh] flex-col rounded-t-2xl bg-surface-overlay px-5 pb-5 pt-2 shadow-[var(--shadow-elevated)] sm:inset-x-auto sm:bottom-auto sm:left-[calc(50%-18rem)] sm:top-[9vh] sm:w-[36rem] sm:rounded-xl sm:pt-5"
+            className="anim-dialog fixed inset-x-0 bottom-0 z-50 flex max-h-[88dvh] flex-col overflow-y-auto overscroll-contain rounded-t-2xl bg-surface-overlay px-5 pb-5 pt-2 shadow-[var(--shadow-elevated)] sm:inset-x-auto sm:bottom-auto sm:left-[calc(50%-18rem)] sm:top-[9vh] sm:w-[36rem] sm:rounded-xl sm:pt-5"
           >
             <SheetGrabber className="sm:hidden" />
             {viewerTile && (
@@ -695,12 +705,14 @@ export function AttachmentTileStrip({
                 </div>
 
                 <p className="text-meta text-fg-3">
-                  {viewerTile.item.mimeType} · {formatTileBytes(viewerTile.item.sizeBytes)}
+                  {fileTypeLabel(viewerTile.item.mimeType, viewerTile.item.filename)} ·{" "}
+                  {formatTileBytes(viewerTile.item.sizeBytes)}
+                  {viewerPageCount ? ` · ${viewerPageCount} page${viewerPageCount === 1 ? "" : "s"}` : ""}
                   {tileStatusLabel(viewerTile) !== formatTileBytes(viewerTile.item.sizeBytes)
                     ? ` · ${tileStatusLabel(viewerTile)}`
                     : ""}
                   {tilePreparationLabel(viewerTile) ? ` · ${tilePreparationLabel(viewerTile)}` : ""}
-                  {viewerBlock ? ` · ${receiptDeliveryLabel(viewerBlock)}` : ""}
+                  {viewerBlock && viewerTab !== "agent" ? ` · ${receiptDeliveryLabel(viewerBlock)}` : ""}
                 </p>
 
                 {viewerHasAgentView && (
@@ -732,6 +744,17 @@ export function AttachmentTileStrip({
                   </div>
                 )}
 
+                {pickingPages && (
+                  <DocumentPagePicker
+                    key={viewerTile.item.clientItemId}
+                    pageCount={viewerPageCount}
+                    picked={selectedPages(viewerTile.item.selection)}
+                    emptyPages={viewerBlock?.document?.emptyPages}
+                    filename={viewerTile.item.filename}
+                    onPick={(pages) => onSelectPages(viewerTile.item.clientItemId, pages)}
+                  />
+                )}
+
                 {viewerHasAgentView && viewerTab === "agent" ? (
                   <div data-agent-sees-panel className="att-agent-sees mt-3">
                     {previewLoading && !viewerBlock ? (
@@ -745,10 +768,12 @@ export function AttachmentTileStrip({
                           <span className="font-medium text-fg">
                             {receiptDeliveryLabel(viewerBlock)}
                           </span>
-                          <span>
-                            {viewerBlock.estimatedTokens > 0
-                              ? `~${formatTokensShort(viewerBlock.estimatedTokens)} tokens (est.)`
-                              : "Name, type and size only"}
+                          <span data-agent-sees-tokens role="status">
+                            {viewerStale
+                              ? "Updating…"
+                              : viewerBlock.estimatedTokens > 0
+                                ? `~${formatTokensShort(viewerBlock.estimatedTokens)} tokens (est.)`
+                                : "Name, type and size only"}
                           </span>
                         </div>
 
@@ -759,7 +784,17 @@ export function AttachmentTileStrip({
                           </div>
                         ) : viewerBlock.deliveryMode === "inline_text" ? (
                           <>
-                            {viewerBlock.truncated && (
+                            {documentNotes(viewerBlock).map((note) => (
+                              <div
+                                key={note.text}
+                                data-agent-sees-note={note.tone}
+                                className={`att-agent-sees-note ${note.tone === "attention" ? "text-attention" : "text-fg-2"}`}
+                              >
+                                {note.tone === "attention" && <AlertTriangle aria-hidden className="h-4 w-4 shrink-0" />}
+                                <span>{note.text}</span>
+                              </div>
+                            ))}
+                            {viewerBlock.truncated && !viewerBlock.document && (
                               <div data-agent-sees-truncated className="att-agent-sees-note text-attention">
                                 <AlertTriangle aria-hidden className="h-4 w-4 shrink-0" />
                                 <span>
@@ -771,12 +806,11 @@ export function AttachmentTileStrip({
                             <pre
                               data-agent-sees-payload
                               tabIndex={0}
+                              aria-busy={viewerStale || undefined}
                               aria-label={`What ${engineLabel} receives for ${viewerTile.item.filename}`}
                               className="sent-att-text att-agent-sees-pre"
                             >
-                              {formatLineNumberedExtract(
-                                escapeUntrustedAttachmentTagContent(viewerBlock.text ?? "")
-                              )}
+                              {formatPreparedAttachmentBody(viewerBlock)}
                             </pre>
                           </>
                         ) : (
@@ -787,7 +821,7 @@ export function AttachmentTileStrip({
                                 "The contents of this file were not included. Only its name, type and size are known."}
                             </p>
                             <p className="mt-2 text-caption text-fg-3">
-                              {viewerBlock.filename} · {viewerBlock.mimeType} ·{" "}
+                              {viewerBlock.filename} · {fileTypeLabel(viewerBlock.mimeType, viewerBlock.filename)} ·{" "}
                               {formatTileBytes(viewerBlock.sizeBytes)}
                             </p>
                           </div>
@@ -854,15 +888,17 @@ export function AttachmentTileStrip({
                         : "Agent only (private hub staging)"}
                     </dd>
                   </div>
-                  <div>
-                    <dt className="text-caption text-fg-3">Acknowledged upload</dt>
-                    <dd className="mt-0.5 text-fg">
-                      {formatTileBytes(viewerTile.item.acknowledgedBytes)} of{" "}
-                      {formatTileBytes(viewerTile.item.sizeBytes)} (
-                      {Math.round(tileProgressFraction(viewerTile.item) * 100)}%)
-                    </dd>
-                  </div>
-                  {viewerTile.item.selection && (
+                  {tileProgressFraction(viewerTile.item) < 1 && (
+                    <div>
+                      <dt className="text-caption text-fg-3">Acknowledged upload</dt>
+                      <dd className="mt-0.5 text-fg">
+                        {formatTileBytes(viewerTile.item.acknowledgedBytes)} of{" "}
+                        {formatTileBytes(viewerTile.item.sizeBytes)} (
+                        {Math.round(tileProgressFraction(viewerTile.item) * 100)}%)
+                      </dd>
+                    </div>
+                  )}
+                  {viewerTile.item.selection && !pickingPages && (
                     <div className="sm:col-span-2">
                       <dt className="text-caption text-fg-3">Selection</dt>
                       <dd className="mt-0.5 text-fg">

@@ -1,17 +1,15 @@
 import {
   ATTACHMENT_DESTINATION_MODES,
   ATTACHMENT_DRAFT_ITEM_STATES,
-  ATTACHMENT_DRAFT_RESIZE_PRESETS,
-  ATTACHMENT_DRAFT_SELECTION_MODES,
   PRE_THREAD_KEY_RE,
   isValidPreThreadKey,
+  normalizeAttachmentSelection,
   sanitizeAttachmentFilename,
   type AttachmentDraftConflictRecord,
   type AttachmentDraftConflictResolutionAction,
   type AttachmentDraftItem,
   type AttachmentDraftItemState,
   type AttachmentDraftRecord,
-  type AttachmentDraftSelection,
   type AttachmentSafetyStatus
 } from "@luka-ai-hub/core/attachments";
 import {
@@ -235,42 +233,6 @@ export function draftTargetKey(target: AttachmentDraftTargetInput): string {
   return `pre:${ws}:${preThreadKey}`;
 }
 
-export function sanitizeSelectionForOutbox(raw: unknown): AttachmentDraftSelection | null {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
-  const src = raw as Record<string, unknown>;
-  const out: AttachmentDraftSelection = {};
-
-  if (Array.isArray(src.pages)) {
-    const pages = Array.from(
-      new Set(
-        src.pages.filter((n): n is number => typeof n === "number" && Number.isSafeInteger(n) && n >= 1)
-      )
-    ).slice(0, 500);
-    if (pages.length > 0) out.pages = pages;
-  }
-
-  if (typeof src.pageRange === "string") {
-    const trimmed = src.pageRange.trim().slice(0, 128);
-    if (trimmed) out.pageRange = trimmed;
-  }
-
-  if (
-    typeof src.resizePreset === "string" &&
-    (ATTACHMENT_DRAFT_RESIZE_PRESETS as readonly string[]).includes(src.resizePreset)
-  ) {
-    out.resizePreset = src.resizePreset as AttachmentDraftSelection["resizePreset"];
-  }
-
-  if (
-    typeof src.mode === "string" &&
-    (ATTACHMENT_DRAFT_SELECTION_MODES as readonly string[]).includes(src.mode)
-  ) {
-    out.mode = src.mode as AttachmentDraftSelection["mode"];
-  }
-
-  return Object.keys(out).length > 0 ? out : null;
-}
-
 function safeOutboxText(value: unknown, maxLen: number): string | null {
   if (typeof value !== "string") return null;
   const trimmed = value.trim();
@@ -318,7 +280,7 @@ export function sanitizeItemForOutbox(raw: Partial<AttachmentDraftItem> & Record
       ? (raw.destination as AttachmentDraftItem["destination"])
       : "agent_only";
   const workspaceRelPath = safeOutboxText(raw.workspaceRelPath, 512);
-  const selection = sanitizeSelectionForOutbox(raw.selection);
+  const selection = normalizeAttachmentSelection(raw.selection, false);
   const statusNote = safeOutboxText(raw.statusNote, 512);
   const safetyStatus =
     typeof raw.safetyStatus === "string" && SAFETY_STATUSES.has(raw.safetyStatus as AttachmentSafetyStatus)

@@ -7,11 +7,13 @@ import {
   estimateAttachmentTokens,
   evaluateHeavySend,
   formatPreparedAttachmentAppendix,
+  formatPageRange,
   formatPreparedAttachmentBlock,
   isValidAttachmentId,
   isVideoMimeOrFilename,
   metadataOnlyReasonForBlock,
   normalizeAttachmentSelection,
+  selectedPages,
   type AttachmentBlobSummary,
   type AttachmentFileKind,
   type AttachmentHeavySendCheck,
@@ -20,8 +22,10 @@ import {
   type AttachmentSendPreview,
   type MessageAttachmentReceipt,
   type PreparedAttachmentBlock,
-  type PreparedAttachmentEnvelope
+  type PreparedAttachmentEnvelope,
+  type PreparedDocumentPart
 } from "@luka-ai-hub/core";
+import { documentFailureReason, documentPlan, type DocumentReader, type DocumentText } from "./documents.js";
 import { AttachmentStorageError, type AttachmentStorage } from "./storage.js";
 
 /**
@@ -112,6 +116,110 @@ export function decodeTextHead(head: Buffer, maxBytes: number): { text: string; 
   }
 }
 
+const LIMIT_USED_NOTE = "The text limit of this message was already used by the files before it.";
+
+/** What a block gets from its document: the text page by page, or the reason there is none. */
+type DocumentBlock = Pick<PreparedAttachmentBlock, "deliveryMode" | "document" | "parts" | "includedBytes" | "truncated" | "note">;
+
+/**
+ * Lays out the picked pages of a document within `room` bytes of text. Every page that is not
+ * there gets a mark that says why, so the agent never takes a part for the whole.
+ */
+export function layOutDocument(doc: DocumentText, picked: readonly number[] | null, room: number): DocumentBlock {
+  const { pageCount, pages, format } = doc;
+  const known = pageCount === null ? {} : { document: { pageCount } };
+  const nameOnly = (note: string): DocumentBlock => ({ deliveryMode: "metadata_only", note, ...known });
+
+  const wanted = picked && pageCount !== null ? picked.filter((page) => page <= pageCount) : null;
+  if (wanted?.length === 0) {
+    return nameOnly(`None of the picked pages exist. It has ${pageCount} page${pageCount === 1 ? "" : "s"}.`);
+  }
+  if (doc.failure) return nameOnly(documentFailureReason(doc.failure, format));
+  const read = new Map(pages.map((entry) => [entry.page, entry.text]));
+  const chosen = wanted ?? (pageCount === null ? [1] : Array.from({ length: pageCount }, (_, i) => i + 1));
+  if (!chosen.some((page) => read.get(page))) {
+    const which = wanted && wanted.length < pageCount! ? `Page${wanted.length === 1 ? "" : "s"} ${formatPageRange(wanted)} ${wanted.length === 1 ? "has" : "have"}` : "It has";
+    return {
+      ...nameOnly(`${which} no readable text: probably a scan or pictures only.`),
+      ...(pageCount !== null ? { document: { pageCount, emptyPages: formatPageRange(chosen.filter((page) => read.has(page))) } } : {})
+    };
+  }
+  if (room <= 0) return nameOnly(LIMIT_USED_NOTE);
+
+  const parts: PreparedDocumentPart[] = [];
+  const sent: number[] = [];
+  const empty: number[] = [];
+  const left: number[] = [];
+  let bytes = 0;
+  let masked = 0;
+  let full = false;
+  // Pages next to each other that are missing for the same reason share one mark.
+  let gap: { why: "not_picked" | "no_text" | "limit"; pages: number[] } | null = null;
+  const closeGap = () => {
+    if (gap) parts.push({ type: "gap", pages: formatPageRange(gap.pages), why: gap.why });
+    gap = null;
+  };
+  const skip = (page: number, why: "not_picked" | "no_text" | "limit") => {
+    left.push(page);
+    if (gap?.why !== why) closeGap();
+    gap ??= { why, pages: [] };
+    gap.pages.push(page);
+  };
+  const want = new Set(chosen);
+  for (let page = 1; page <= (pageCount ?? 1); page += 1) {
+    if (!want.has(page)) {
+      skip(page, "not_picked");
+      continue;
+    }
+    const text = read.get(page);
+    // Reading stops at its own limits, and such a page is as left out as one over the text limit.
+    if (full || text === undefined) {
+      skip(page, "limit");
+      continue;
+    }
+    if (!text) {
+      empty.push(page);
+      skip(page, "no_text");
+      continue;
+    }
+    const encoded = Buffer.from(text);
+    const head = encoded.length > room - bytes ? decodeTextHead(encoded, room - bytes) : null;
+    full = head !== null;
+    if (head && !head.text.trim()) {
+      skip(page, "limit");
+      continue;
+    }
+    closeGap();
+    parts.push({ type: "text", page: pageCount === null ? null : page, text: head ? head.text : text, ...(head ? { cut: true } : {}) });
+    bytes += head ? head.bytes : encoded.length;
+    masked += doc.masked?.[page] ?? 0;
+    sent.push(page);
+  }
+  closeGap();
+  if (sent.length === 0) return nameOnly(LIMIT_USED_NOTE);
+
+  const notes: string[] = [];
+  const beyond = picked && pageCount !== null ? picked.filter((page) => page > pageCount) : [];
+  if (beyond.length > 0) notes.push(`Picked page${beyond.length === 1 ? "" : "s"} ${formatPageRange(beyond)} ${beyond.length === 1 ? "does" : "do"} not exist.`);
+  if (picked && pageCount === null) notes.push("This document has no fixed pages, so the page choice did not apply.");
+  if (masked > 0) notes.push(`${masked === 1 ? "1 string that looks" : `${masked} strings that look`} like a secret ${masked === 1 ? "was" : "were"} replaced with a [REDACTED] mark.`);
+  if (doc.leftOut) notes.push(`Not included: ${doc.leftOut.join(" and ")}.`);
+  const cut = parts.some((part) => part.type === "text" ? part.cut : part.why === "limit");
+  return {
+    deliveryMode: "inline_text",
+    parts,
+    includedBytes: bytes,
+    ...(cut ? { truncated: true } : {}),
+    document: {
+      pageCount,
+      ...(pageCount !== null ? { sentPages: formatPageRange(sent) } : {}),
+      ...(left.length > 0 ? { omittedPages: formatPageRange(left) } : {}),
+      ...(empty.length > 0 ? { emptyPages: formatPageRange(empty) } : {})
+    },
+    ...(notes.length > 0 ? { note: notes.join(" ") } : {})
+  };
+}
+
 export interface PreparedSentAttachments {
   receipts: MessageAttachmentReceipt[];
   envelope: PreparedAttachmentEnvelope;
@@ -121,6 +229,7 @@ export interface PreparedSentAttachments {
 
 export async function prepareSentAttachments(opts: {
   storage: AttachmentStorage;
+  documents: DocumentReader;
   items: readonly AttachmentSendItemInput[];
   workspaceId: string;
   threadId: string | null;
@@ -152,10 +261,19 @@ export async function prepareSentAttachments(opts: {
     });
   }
 
+  // Documents are read side by side: the wait for a batch is the wait for its slowest file.
+  const kinds = blobs.map((blob) => storage.getSafetyReport(blob.id, scope)?.detectedKind ?? kindFromMetadata(blob));
+  const plans = blobs.map((blob, index) => documentPlan(kinds[index]!, blob));
+  const documents = await Promise.all(
+    plans.map((plan, index) =>
+      plan && "format" in plan ? opts.documents.read(blobs[index]!, plan.format, selectedPages(items[index]!.selection), scope) : null
+    )
+  );
+
   const blocks: PreparedAttachmentBlock[] = [];
   let inlineBytes = 0;
   for (const [index, blob] of blobs.entries()) {
-    const kind = storage.getSafetyReport(blob.id, scope)?.detectedKind ?? kindFromMetadata(blob);
+    const kind = kinds[index]!;
     const base = {
       position: index + 1,
       attachmentId: blob.id,
@@ -167,13 +285,27 @@ export async function prepareSentAttachments(opts: {
     const metadataOnly = (note?: string) =>
       blocks.push({ ...base, deliveryMode: "metadata_only", ...(note ? { note } : {}) });
 
-    if (kind !== "text" && kind !== "code") {
-      metadataOnly();
+    const room = Math.min(ATTACHMENT_INLINE_TEXT_MAX_BYTES, ATTACHMENT_INLINE_TOTAL_MAX_BYTES - inlineBytes);
+    const doc = documents[index];
+    if (doc) {
+      const laidOut = layOutDocument(doc, selectedPages(items[index]!.selection), room);
+      inlineBytes += laidOut.includedBytes ?? 0;
+      blocks.push({ ...base, ...laidOut });
       continue;
     }
-    const room = Math.min(ATTACHMENT_INLINE_TEXT_MAX_BYTES, ATTACHMENT_INLINE_TOTAL_MAX_BYTES - inlineBytes);
+    const plan = plans[index];
+    if (plan && "reason" in plan) {
+      metadataOnly(plan.reason);
+      continue;
+    }
+    if (kind !== "text" && kind !== "code") {
+      metadataOnly(
+        kind === "binary" && /\.(txt|md|markdown|csv|tsv|log)$/i.test(blob.filename) ? "It is not readable UTF-8 text." : undefined
+      );
+      continue;
+    }
     if (room <= 0) {
-      metadataOnly("The text limit of this message was already used by the files before it.");
+      metadataOnly(LIMIT_USED_NOTE);
       continue;
     }
     // A few extra bytes show where the last character ends.
@@ -193,7 +325,10 @@ export async function prepareSentAttachments(opts: {
     });
   }
 
-  const receipts = blocks.map((block, index): MessageAttachmentReceipt => ({
+  const receipts = blocks.map((block, index): MessageAttachmentReceipt => {
+    const reason = metadataOnlyReasonForBlock(block);
+    const { selection } = items[index]!;
+    return {
     attachmentId: block.attachmentId,
     ...(items[index]!.clientItemId ? { clientItemId: items[index]!.clientItemId } : {}),
     position: block.position,
@@ -203,8 +338,12 @@ export async function prepareSentAttachments(opts: {
     sha256: blobs[index]!.sha256,
     kind: block.kind,
     deliveryMode: block.deliveryMode,
-    ...(block.truncated ? { truncated: true } : {})
-  }));
+    ...(block.truncated ? { truncated: true } : {}),
+    ...(block.document ? { document: block.document } : {}),
+    ...(reason ? { reason } : {}),
+    ...(selection ? { selection } : {})
+    };
+  });
   return { receipts, envelope: { blocks, totalBytes, inlineBytes }, unassignedBlobIds };
 }
 
@@ -217,6 +356,7 @@ export const GROK_FILES_UNSUPPORTED_REASON =
  */
 export async function buildAttachmentSendPreview(opts: {
   storage: AttachmentStorage;
+  documents: DocumentReader;
   items: readonly AttachmentSendItemInput[];
   workspaceId: string;
   threadId: string | null;
@@ -248,6 +388,7 @@ export async function buildAttachmentSendPreview(opts: {
 
   const prepared = await prepareSentAttachments({
     storage: opts.storage,
+    documents: opts.documents,
     items,
     workspaceId: opts.workspaceId,
     threadId: opts.threadId,
@@ -261,6 +402,7 @@ export async function buildAttachmentSendPreview(opts: {
       ...block,
       deliveryMode: "metadata_only",
       text: undefined,
+      parts: undefined,
       truncated: undefined,
       includedBytes: undefined,
       formattedBlock: "",

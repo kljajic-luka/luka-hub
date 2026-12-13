@@ -192,6 +192,7 @@ import {
   type AttachmentSendFiles,
   type AttachmentSendPlan
 } from "./utils/attachmentSend.ts";
+import { isPreviewBlockStale } from "./utils/attachmentPages.ts";
 import {
   classifyClipboardPaste,
   decodeBase64ToFile,
@@ -215,6 +216,7 @@ import {
   revokePreviewUrls,
   syncStripWithServerDraft,
   undoRemoveTile,
+  updateTileInPlace,
   type AttachmentStripState,
   type StripTransitionResult
 } from "./utils/attachmentTileStrip.ts";
@@ -224,6 +226,7 @@ import {
 } from "./utils/attachmentUploader.ts";
 import {
   addMissingTiles,
+  draftFilesSignature,
   filesToSend,
   HELD_RETRY_MS,
   isTakenElsewhere,
@@ -348,6 +351,7 @@ import {
   answerTidyDefaults,
   answerTidyQuestion,
   cancelTidy,
+  clearTidyOnEmpty,
   createTidyStream,
   dropTidyQuestion,
   dropTidyRef,
@@ -424,12 +428,13 @@ import {
 import { SheetGrabber } from "./components/SheetGrabber.tsx";
 import { reduceMotion } from "./utils/a11yFlags.ts";
 import { coerceTidyFrameChoice, type TidyFrameChoice } from "@luka-ai-hub/core/tidyFrame";
-import type {
-  AttachmentDraftItem,
-  AttachmentDraftRecord,
-  AttachmentSendPreview,
-  MessageAttachmentReceipt,
-  QueuedFollowUp
+import {
+  withSelectedPages,
+  type AttachmentDraftItem,
+  type AttachmentDraftRecord,
+  type AttachmentSendPreview,
+  type MessageAttachmentReceipt,
+  type QueuedFollowUp
 } from "@luka-ai-hub/core/attachments";
 
 const LAST_THREAD_KEY = "luka_last_thread_id";
@@ -934,7 +939,7 @@ export function App() {
         if (cancelled) return;
         hydratedAttachmentDraftKeysRef.current.add(attachmentStripKey);
         attachmentDraftRevisionRef.current[attachmentStripKey] = res.draft.revision;
-        attachmentDraftSyncedRef.current[attachmentStripKey] = { text: res.draft.text, ids: res.draft.items.map((i) => i.clientItemId).join() };
+        attachmentDraftSyncedRef.current[attachmentStripKey] = { text: res.draft.text, ids: draftFilesSignature(res.draft.items) };
         if (res.draft.items.length === 0) return;
         const current = attachmentStripsRef.current[attachmentStripKey];
         if (current && current.tiles.length > 0) return;
@@ -988,6 +993,19 @@ export function App() {
         updateStripMapForKey(
           key,
           (cur) => reorderTile(cur, fromIndex, toIndex),
+          attachmentStripsRef,
+          setAttachmentStripsByKey
+        );
+        scheduleAttachmentDraftSyncRef.current(key);
+      },
+      onSelectPages: (clientItemId: string, pages: number[] | null) => {
+        const key = activeStripKeyRef.current;
+        updateStripMapForKey(
+          key,
+          (cur) => {
+            const tile = cur.tiles.find((t) => t.item.clientItemId === clientItemId);
+            return updateTileInPlace(cur, clientItemId, { item: { selection: withSelectedPages(tile?.item.selection, pages) } });
+          },
           attachmentStripsRef,
           setAttachmentStripsByKey
         );
@@ -2632,6 +2650,12 @@ export function App() {
 
   const tidyHere = tidy.phase !== "idle" && tidy.key === draftKey ? tidy : null;
   const tidyRunning = tidyHere?.phase === "streaming";
+  useLayoutEffect(() => {
+    const next = clearTidyOnEmpty(tidy, draftKey, prompt);
+    if (next === tidy) return;
+    setTidy(next);
+    setTidyField({ height: 0, scrollTop: 0, limit: 0 });
+  }, [tidy, draftKey, prompt, setTidy]);
   const tidyStreamHere = tidyRunning ? tidyStream : null;
   // The layer over the box goes away: the box shows the same place. Where the words landed,
   // or after Esc or a failure where his own text was scrolled to at the press.
@@ -3682,7 +3706,7 @@ export function App() {
 
   function markDraftSynced(key: string, draft: AttachmentDraftRecord) {
     attachmentDraftRevisionRef.current[key] = draft.revision;
-    attachmentDraftSyncedRef.current[key] = { text: draft.text, ids: draft.items.map((i) => i.clientItemId).join() };
+    attachmentDraftSyncedRef.current[key] = { text: draft.text, ids: draftFilesSignature(draft.items) };
   }
 
   /** Saves the draft as it is now, so the hub can take exactly this revision, once. */
@@ -3770,7 +3794,7 @@ export function App() {
     const res = await fetchAttachmentDraft(target).catch(() => null);
     if (!res || pending() || res.draft.revision <= (attachmentDraftRevisionRef.current[key] ?? 0)) return;
     const tiles = attachmentStripsRef.current[key]?.tiles ?? [];
-    const here = { text: draftsByThreadRef.current[promptKey] ?? "", ids: tiles.map((t) => t.item.clientItemId).join() };
+    const here = { text: draftsByThreadRef.current[promptKey] ?? "", ids: draftFilesSignature(tiles.map((t) => t.item)) };
     const synced = attachmentDraftSyncedRef.current[key];
     // Nothing with files on either side: plain words stay this device's own, as before.
     if (tiles.length === 0 && res.draft.items.length === 0) {
@@ -4024,7 +4048,9 @@ export function App() {
       const currentPreview =
         attachmentPreview &&
         attachmentPreview.blocks.length === files.items.length &&
-        attachmentPreview.blocks.every((b, idx) => b.attachmentId === files.items[idx]?.attachmentId)
+        attachmentPreview.blocks.every((b, idx) =>
+          b.attachmentId === files.items[idx]?.attachmentId && !isPreviewBlockStale(b, files.items[idx]?.selection)
+        )
           ? attachmentPreview
           : null;
       if (currentPreview && !currentPreview.supported) {
@@ -5749,7 +5775,7 @@ export function App() {
       void flushAttachmentDraftTarget(target).then((res) => {
         if (res.status === "synced") {
           attachmentDraftRevisionRef.current[key] = res.draft.revision;
-          attachmentDraftSyncedRef.current[key] = { text: res.draft.text, ids: res.draft.items.map((i) => i.clientItemId).join() };
+          attachmentDraftSyncedRef.current[key] = { text: res.draft.text, ids: draftFilesSignature(res.draft.items) };
         } else if (res.status === "conflict" && res.draft) {
           joinServerDraftRef.current(key, promptKey, res.draft);
         } else if (res.status === "already_sent" && res.draft) {

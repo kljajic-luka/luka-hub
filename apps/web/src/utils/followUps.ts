@@ -49,7 +49,11 @@ export const HELD_RETRY_MS = 5_000;
 export function filesToSend(receipts: readonly MessageAttachmentReceipt[]): AttachmentSendFiles | undefined {
   if (receipts.length === 0) return undefined;
   return {
-    items: receipts.map(({ attachmentId, clientItemId }) => ({ attachmentId, ...(clientItemId ? { clientItemId } : {}) })),
+    items: receipts.map(({ attachmentId, clientItemId, selection }) => ({
+      attachmentId,
+      ...(clientItemId ? { clientItemId } : {}),
+      ...(selection ? { selection } : {})
+    })),
     receipts: [...receipts]
   };
 }
@@ -124,7 +128,7 @@ export function tilesFromReceipts(receipts: readonly MessageAttachmentReceipt[],
     // Saving into the workspace needs his yes again on every send.
     destination: "agent_only",
     workspaceRelPath: null,
-    selection: null,
+    selection: file.selection ?? null,
     sha256: file.sha256 || null
   }));
 }
@@ -139,6 +143,11 @@ export function putTilesFirst(state: AttachmentStripState, items: readonly Attac
   const rest = state.tiles.filter((tile) => !front.includes(tile));
   const label = items.length === 1 ? `${items[0]!.filename} is back in the composer` : `${items.length} files are back in the composer`;
   return { state: { ...state, tiles: [...front, ...rest], announcement: label }, revokedUrls: [] };
+}
+
+/** The files of a draft and the pages picked of them, to tell whether anything changed here. */
+export function draftFilesSignature(items: readonly Pick<AttachmentDraftItem, "clientItemId" | "selection">[]): string {
+  return items.map((item) => `${item.clientItemId}${item.selection ? JSON.stringify(item.selection) : ""}`).join();
 }
 
 /** Files another device put into the same draft join the ones here. Nothing is taken out. */
