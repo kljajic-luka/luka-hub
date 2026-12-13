@@ -57,6 +57,7 @@ export interface Comparison {
 }
 /** A private start boundary: every path's identity, plus the bytes Git did not have. */
 export interface Baseline {
+  head: string;
   dir: string;
   manifest: string;
   checkout: string;
@@ -108,7 +109,7 @@ export const nextRevision = () => ++revision;
 /** Two captures show the same thing only when every comparison they carry does. */
 function sameView(a: Frozen, b: Frozen) {
   const view = (f: Frozen) => JSON.stringify([f.stamp, Object.entries(f.scopes).map(([k, c]) =>
-    [k, c.trees, c.error, c.moved, c.replaced, c.target, c.targetHead, c.files?.length])]);
+    [k, c.trees, c.error, c.moved, c.replaced, c.base, c.target, c.targetHead, c.files?.length])]);
   return view(a) === view(b);
 }
 

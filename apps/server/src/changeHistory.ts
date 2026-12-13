@@ -26,9 +26,7 @@ interface Saved {
   bytes: number;
   at: number;
 }
-interface SavedStart extends Saved, Omit<Baseline, "known"> {
-  head: string;
-}
+type SavedStart = Saved & Omit<Baseline, "known">;
 export type TurnStatus = "completed" | "cancelled" | "error";
 export interface HistoryState {
   start?: SavedStart;
@@ -133,8 +131,11 @@ const start = (dir: string, f: Frozen, at: number): SavedStart => ({
 });
 const trusted = (c: Comparison | undefined) => Boolean(c && !c.error && !c.moved && !c.replaced);
 /** The start head stays first, so a bounded list never forgets where the thread began. */
-const remember = (known: string[], head: string) =>
-  known.includes(head) ? known : known.length < 256 ? [...known, head] : [known[0], ...known.slice(2), head];
+const remember = (known: string[], { head, scopes }: Frozen) => {
+  // A synced head needs its incoming base on every read. Never trust it against the original start.
+  if (scopes.thread?.base || known.includes(head)) return known;
+  return known.length < 256 ? [...known, head] : [known[0], ...known.slice(2), head];
+};
 
 export interface HistoryOptions {
   store: ChangeHistoryStore;
@@ -282,7 +283,7 @@ export class ChangeHistory {
         Object.assign(next, { start: saved, known: [frozen.head], latest: undefined, missing: undefined, armed: undefined });
       } else if (next.start && trusted(frozen.scopes.thread)) {
         next.latest = { dir, at, bytes: frozen.allocated };
-        next.known = remember(next.known, frozen.head);
+        next.known = remember(next.known, frozen);
       }
     } else if (!next.start && !next.missing) {
       next.missing = { code: "failed", reason: reason! };
@@ -327,7 +328,7 @@ export class ChangeHistory {
     next.last = { ...ended, ...(reason ? { reason } : { capture: saved, ...(scope?.moved ? { moved: true } : {}) }) };
     if (captured && next.start && trusted(captured.frozen.scopes.thread)) {
       next.latest = saved;
-      next.known = remember(next.known, captured.frozen.head);
+      next.known = remember(next.known, captured.frozen);
     }
     const used = saved && dirs(next).has(saved.dir);
     await this.save(threadId, next, true);
@@ -446,7 +447,7 @@ export class ChangeHistory {
       if ((state.latest?.at ?? 0) < live.capturedAt && await this.reviews.pin(live.dir, live.frozen)) {
         const now = this.store.get(s.threadId!);
         if (now?.start?.dir === state.start.dir && (now.latest?.at ?? 0) < live.capturedAt) {
-          await this.save(s.threadId!, { ...now, known: remember(now.known, live.frozen.head),
+          await this.save(s.threadId!, { ...now, known: remember(now.known, live.frozen),
             latest: { dir: live.dir, at: live.capturedAt, bytes: live.frozen.allocated } });
         } else if (!dirs(now).has(live.dir)) await this.reviews.unpin(live.dir);
       }
@@ -458,7 +459,7 @@ export class ChangeHistory {
     const reason = error ?? (s.branch ? scope?.error : "This thread no longer has its own folder. These are its last trusted changes.");
     if (reason || !scope || !current) return { state: "stale", since, view: kept, reason: reason ?? "This comparison is being refreshed." };
     return {
-      state: scope.replaced ? "replaced" : "moved", since, view: kept,
+      state: scope.replaced ? "replaced" : "moved", since, view: kept?.files.length ? kept : null,
       reason: scope.replaced ? "The folder of this thread was replaced." : "Commits arrived that this thread did not make.",
       preview: view(live!.id, live!.capturedAt, scope)
     };

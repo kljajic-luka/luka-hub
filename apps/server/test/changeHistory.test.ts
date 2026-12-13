@@ -218,6 +218,51 @@ describe("the four comparisons", () => {
   });
 });
 
+describe("syncing the base before editing", () => {
+  const upstream = () => {
+    git(s.cwd, "branch", "-m", "named-after-start");
+    git(root, "commit", "-qm", "incoming", "--allow-empty");
+    git(root, "update-ref", "refs/remotes/origin/main", "HEAD");
+  };
+
+  it("keeps This thread live across a fast-forward, a local commit and a restart", async () => {
+    await history.begin(s, "r1", false);
+    expect(names((await look()).thread!.view)).toEqual([]);
+    await fs.writeFile(path.join(root, "a"), "from main\n");
+    await fs.writeFile(path.join(root, "incoming"), "other work\n".repeat(4400));
+    git(root, "add", ".");
+    upstream();
+    git(s.cwd, "merge", "--ff-only", "origin/main");
+    expect((await look()).thread).toMatchObject({ state: "ready", view: { files: [] } });
+    await put("a", "from main\nmy addition\n");
+    const live = (await look()).thread!;
+    expect(names(live.view)).toEqual(["a"]);
+    expect(live.view).toMatchObject({ totalAdditions: 1, totalDeletions: 0 });
+    expect((await reviews.body(s, live.view!.id, live.view!.files[0].bodyKey)).diff).toContain("+my addition");
+    commit("a");
+    await put("new", "untracked\n");
+    expect(names((await look()).thread!.view)).toEqual(["a", "new"]);
+    const done = await history.finish(s, "r1", "completed");
+    expect(done.files?.map(f => f.path)).toEqual(["a", "new"]);
+    await restart();
+    const p = await look();
+    expect(p.thread).toMatchObject({ state: "ready", view: { totalAdditions: 2, totalDeletions: 0 } });
+    expect(p.last).toMatchObject({ state: "ready", view: { totalAdditions: 2, totalDeletions: 0 } });
+    expect(names(p.uncommitted)).toEqual(["new"]);
+  });
+
+  it("keeps a dirty start separate from an incoming fast-forward", async () => {
+    await put("a", "pre-existing\n");
+    await history.begin(s, "r1", false);
+    upstream();
+    git(s.cwd, "merge", "--ff-only", "origin/main");
+    await put("b", "live edit\n");
+    const p = await look();
+    expect(p.thread).toMatchObject({ state: "moved", view: null });
+    expect(names(p.thread?.preview)).toEqual(["b"]);
+  });
+});
+
 describe("identity and movement", () => {
   beforeEach(() => turn("r1", () => put("a", "a edited\n")));
 
