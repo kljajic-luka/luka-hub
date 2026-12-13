@@ -114,6 +114,11 @@ const SEEDS = [
     file: "apps/web/src/utils/seatCount.ts",
     source: '/** How many seats can take a run, as the queue says it: "1 seat is free", "2 seats are free". */\nexport function seatCountLabel(count: number): string {\n  return `${count} seats are free`;\n}\n',
     note: 'The queue says "1 seats are free" when one seat is free. seatCountLabel(1) in apps/web/src/utils/seatCount.ts should return "1 seat is free", and keep "0 seats are free" and "2 seats are free". Prove it with a vitest test in apps/web/test/seatCount.test.ts.'
+  },
+  {
+    file: "apps/web/src/utils/findingCount.ts",
+    source: '/** How many findings wait, as the queue says it: "1 finding waits", "2 findings wait". */\nexport function findingCountLabel(count: number): string {\n  return `${count} findings wait`;\n}\n',
+    note: 'The queue says "1 findings wait" when one finding waits. findingCountLabel(1) in apps/web/src/utils/findingCount.ts should return "1 finding waits", and keep "0 findings wait" and "2 findings wait". Prove it with a vitest test in apps/web/test/findingCount.test.ts.'
   }
 ];
 for (const seed of SEEDS) fs.writeFileSync(path.join(HUB, seed.file), seed.source);
@@ -272,7 +277,7 @@ const addFinding = async (note) => {
 const claimOf = (id) => {
   const db = new DatabaseSync(dbPath, { readOnly: true });
   try {
-    return db.prepare("SELECT status, claim_run_id AS runId, last_run_id AS lastRunId, fence FROM findings WHERE id = ?").get(id);
+    return db.prepare("SELECT status, attempts, claim_run_id AS runId, last_run_id AS lastRunId, fence FROM findings WHERE id = ?").get(id);
   } finally {
     db.close();
   }
@@ -461,19 +466,26 @@ if (!only || only === "restart") {
     await until("the Codex seat to be off", async () => !(await state()).codexSeat.on, 15_000);
     ok("the Codex switch turns off with a real click at 390 px", `button ${off.w}x${off.h}`);
   }
-  const finding = await addFinding(SEEDS[1].note);
-  report.restart = { finding: finding.id, cycles: [] };
+  // Two findings, so that work is queued every time a restart comes due: the queue's own rule
+  // hands a finding to Luka after its third run without a verdict.
+  const queued = [await addFinding(SEEDS[1].note), await addFinding(SEEDS[2].note)];
+  report.restart = { findings: queued.map((f) => f.id), cycles: [] };
   // The rehearsal's own runs all start on Claude today: room for them under the scratch hub's cap.
   const CAP = 10;
   await api("PUT", "/api/auto-runs/cap", { cap: CAP });
 
-  /** One run that Claude starts and that stops at the limit with no seat to move to. */
+  /**
+   * One run that Claude starts and that stops at the limit with no seat to move to. Its finding
+   * goes back to the queue; after its third run without a verdict the queue's own rule hands
+   * it to Luka instead. Either way work is still queued when the restart comes due.
+   */
   const strand = async (name) => {
     await claudeFree();
     const before = (await state()).runs.length;
     armWall({ when: "tool" });
     const started = await startOne();
     assert.equal(started.slot, CLAUDE);
+    assert.ok(queued.some((f) => f.id === started.finding.id), "the run took one of the queued findings");
     const stuck = await until(`${name}: the run to stop at the limit`, async () => {
       const r = await runOf(started.id);
       return r.status !== "running" ? r : null;
@@ -494,9 +506,13 @@ if (!only || only === "restart") {
     assert.equal(job.due_at - job.reset_at, 60_000, "the restart is due one minute after the reset");
     const s = await state();
     assert.equal(s.runs.length, before + 1);
-    assert.equal(s.findings.next.some((f) => f.id === finding.id), true, "the finding went back to the queue");
+    const after = claimOf(started.finding.id);
+    const back = after.attempts < 3;
+    assert.equal(after.status, back ? "queued" : "needs-luka", `after run ${after.attempts} without a verdict: ${JSON.stringify(after)}`);
+    assert.equal(s.findings.next.some((n) => n.id === started.finding.id), back, back ? "the finding went back to the queue" : "the finding left the queue");
+    assert.ok(s.findings.next.length >= 1, "work is queued while the restart waits");
     log(`${name}: ${started.id} stopped at the limit; ${waiting.restart.text}`);
-    return { id: started.id, job, text: waiting.restart.text, runs: s.runs.length };
+    return { id: started.id, job, text: waiting.restart.text, runs: s.runs.length, finding: started.finding.id, back };
   };
   const jobState = (id) => jobs().find((j) => j.id === id);
 
@@ -558,6 +574,7 @@ if (!only || only === "restart") {
   // 3d. Nobody clicks: one minute after the reset the hub starts the next run.
   {
     const c = await strand("restart");
+    assert.equal(c.back, true, "the stopped run's finding is back in the queue");
     const next = await until("the hub to start the next run", async () => {
       const s = await state();
       return s.runs.length > c.runs ? s.runs.find((r) => r.status === "running") ?? s.runs[0] : null;
@@ -565,7 +582,7 @@ if (!only || only === "restart") {
     const startedAt = Date.now();
     assert.equal(next.slot, CLAUDE);
     assert.equal(next.noMerge, true, "the restarted run keeps merging off");
-    assert.equal(next.finding.id, finding.id, "it took the finding the stopped run gave back");
+    assert.equal(next.finding.id, c.finding, "it took the finding the stopped run gave back");
     assert.ok(startedAt >= c.job.due_at, "not before one minute after the reset");
     assert.ok(startedAt - c.job.due_at < 60_000, `within a minute of its time (${startedAt - c.job.due_at} ms late)`);
     const job = await until("the restart to be done", () => (jobState(c.job.id).state === "done" ? jobState(c.job.id) : null), 15_000);
