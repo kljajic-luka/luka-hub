@@ -198,6 +198,18 @@ describe("/btw side questions", () => {
     expect(adapter.buildArgs({ prompt: "Normal turn" })).not.toContain("--tools");
   });
 
+  it("keeps Claude side questions out of plan mode, where the CLI answers Haiku with Sonnet", () => {
+    const adapter = new ClaudeCodeAdapter({ claudeConfigDir: "/x" });
+    const modeOf = (req: Parameters<typeof adapter.buildArgs>[0]) => {
+      const args = adapter.buildArgs(req);
+      return args[args.indexOf("--permission-mode") + 1];
+    };
+    expect(modeOf({ prompt: "x", sideQuestion: true, executionMode: "ask", model: "haiku", effort: "low" })).toBe("dontAsk");
+    // Never the edit mode's bypass, whatever the request says.
+    expect(modeOf({ prompt: "x", sideQuestion: true, executionMode: "edit" })).toBe("dontAsk");
+    expect(modeOf({ prompt: "x", executionMode: "ask", model: "haiku" })).toBe("plan");
+  });
+
   it("replaces the system prompt for a side question only, and never runs bare (ADR 0061)", () => {
     const adapter = new ClaudeCodeAdapter({ claudeConfigDir: "/x" });
     const args = adapter.buildArgs({ prompt: "<raw_message>um fix it</raw_message>", sideQuestion: true, systemPrompt: "  Clean the words.  ", model: "sonnet", effort: "low" });
