@@ -1103,7 +1103,8 @@ export class AutoRunner {
     const from = Date.parse(f.triesFrom) || 0;
     const tries: EarlierTry[] = [];
     for (const r of this.ledger.runs()) {
-      if (r.id === rec.id || r.finding?.id !== ref.id || r.status === "running" || r.dryRun) continue;
+      // A dry run that only rehearsed is not a try (its ending refunds it); one that ended on a claim is.
+      if (r.id === rec.id || r.finding?.id !== ref.id || r.status === "running") continue;
       if (Date.parse(r.startedAt) < from) continue;
       const end = endOf(r);
       if (end && END_RULES[end.kind].finding === "release") tries.push({ agent: familyOf(r.failover?.from ?? r.slot), end });

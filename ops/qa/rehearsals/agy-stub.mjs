@@ -1,6 +1,16 @@
 #!/usr/bin/env node
 /* global process, setTimeout */
-/** A stub `agy` for the rehearsals in this folder: no model, no network, nothing changed. */
+/**
+ * A stub `agy` for the rehearsals in this folder: no model and no network. By default it
+ * changes nothing. A rehearsal can give it a plan for the next turn: `AGY_STUB_PLAN` names a
+ * JSON file `{ turnMs?, result?, proof?, test?: { path, content, message } }`. The stub then
+ * writes `result.json` and `proof.json` into the run folder (the first `--add-dir`) and
+ * commits the test in the worktree, the way a real agent would.
+ */
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+
 const args = process.argv.slice(2);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const out = (o) => process.stdout.write(`${typeof o === "string" ? o : JSON.stringify(o)}\n`);
@@ -61,6 +71,25 @@ const conv = "conv-rehearsal-1";
 const usage = { input_tokens: 900, output_tokens: 24, thinking_tokens: 8, cache_read_tokens: 1200, total_tokens: 924 };
 out({ event: "init", conversation_id: conv, init: { model: "gemini-4-hydrogen", permission_mode: "accept-edits" } });
 out({ event: "step_update", step_update: { conversation_id: conv, step_index: 0, state: "DONE", step_type: "user_input" } });
-await sleep(Number(process.env.AGY_STUB_TURN_MS ?? 30_000));
+let plan = {};
+try {
+  plan = process.env.AGY_STUB_PLAN ? JSON.parse(fs.readFileSync(process.env.AGY_STUB_PLAN, "utf8")) : {};
+} catch {
+  plan = {};
+}
+await sleep(Number(plan.turnMs ?? process.env.AGY_STUB_TURN_MS ?? 30_000));
+const runDir = args[args.indexOf("--add-dir") + 1];
+if (args.includes("--add-dir") && runDir && fs.existsSync(runDir)) {
+  if (plan.test) {
+    const file = path.join(process.cwd(), plan.test.path);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, plan.test.content);
+    const git = (...a) => execFileSync("git", ["-c", "user.name=QA Kit", "-c", "user.email=qa@example.invalid", ...a], { cwd: process.cwd(), stdio: "ignore" });
+    git("add", plan.test.path);
+    git("commit", "-q", "--no-verify", "-m", plan.test.message ?? "test: rehearsal");
+  }
+  if (plan.proof) fs.writeFileSync(path.join(runDir, "proof.json"), JSON.stringify(plan.proof));
+  if (plan.result) fs.writeFileSync(path.join(runDir, "result.json"), JSON.stringify(plan.result));
+}
 out({ event: "step_update", step_update: { conversation_id: conv, step_index: 1, state: "DONE", step_type: "agent_response", text_delta: "Rehearsal: nothing to change.", usage } });
 out({ event: "result", result: { conversation_id: conv, status: "SUCCESS", response: "Rehearsal: nothing to change.", duration_seconds: 30, num_turns: 1, usage } });
