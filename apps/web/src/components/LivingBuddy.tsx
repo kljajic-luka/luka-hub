@@ -12,6 +12,7 @@ import {
 import { usePrefersReducedMotion } from "../mascot/PixelBuddyCanvas.tsx";
 import { askFlourish, watchDecorationHold } from "../motion/governor.ts";
 import { durationToken, hopsForRun } from "../motion/tokens.ts";
+import type { Gaze } from "../mascot/rig/motion.ts";
 import type { PixelBuddyControls } from "../mascot/rig/renderer.ts";
 import type {
   AgentActivityItem,
@@ -46,6 +47,7 @@ import {
   setCompanionMode,
   type CompanionPill
 } from "../utils/companionPolicy.ts";
+import { waitingSoot } from "../utils/waitingTimeline.ts";
 import { useCalmUi } from "../utils/calmUi.ts";
 import { haptic, hapticFor, hasNativeApp, runEndHaptic } from "../utils/haptics.ts";
 import { playSound, runEndSound } from "../utils/sounds.ts";
@@ -267,8 +269,49 @@ export function LivingBuddy({
       }),
     [streaming, activity, longWait, partialText, todos, hasError, finishActive, isPendingGrok, pendingQuestionsCount]
   );
+  // Calm UI's wait (ADR 0066 decision 5): Soot stays as he was for 400 ms, looks at Luka once at
+  // 10 s and sits at 60 s, not 12. Each change comes on its own timer, never a polling tick.
+  const sentMs = calm && streaming && startedAt ? Date.parse(startedAt) : Number.NaN;
+  const [, setWaitTick] = useState(0);
+  const wait = Number.isFinite(sentMs) ? waitingSoot(sentMs, Date.now()) : null;
+  const waitNextAt = wait?.nextAt ?? null;
+  useEffect(() => {
+    if (waitNextAt === null) return;
+    const t = window.setTimeout(() => setWaitTick((n) => n + 1), Math.max(0, waitNextAt - Date.now()));
+    return () => window.clearTimeout(t);
+  }, [waitNextAt]);
+
   // A long run: sit and blink, progress lives in the status line (report 5.5).
-  const rigState: MascotState = sitting && streaming && !hasError ? "sitting" : mood.state;
+  const sits = calm ? wait?.phase === "sitting" : sitting;
+  const liveState: MascotState = sits && streaming && !hasError ? "sitting" : mood.state;
+  const shownStateRef = useRef<MascotState>(liveState);
+  const rigState: MascotState = wait?.phase === "quiet" ? shownStateRef.current : liveState;
+  shownStateRef.current = rigState;
+
+  // No word of the reply yet: his eyes are on the thread, and on Luka once (the glance is
+  // optional, so it asks the limits and is dropped while Luka types, reads or is away).
+  const awaitingWords = wait?.phase === "working" && !partialText;
+  const glancing = Boolean(awaitingWords && wait?.glance);
+  const glanceRef = useRef<{ about?: string; granted: boolean }>({ granted: false });
+  const gazeRef = useRef<{ soot: PixelBuddyControls | null; gaze: Gaze | null }>({ soot: null, gaze: null });
+  useEffect(() => {
+    const soot = rigControlsRef.current;
+    if (!soot) return;
+    let gaze: Gaze | null = null;
+    if (awaitingWords) {
+      if (glancing && glanceRef.current.about !== about) {
+        glanceRef.current = { about, granted: askFlourish("wait-glance", { event: about }).granted };
+      }
+      gaze = glancing && glanceRef.current.about === about && glanceRef.current.granted ? "centre" : "up";
+    }
+    // Only a change is told: a gaze costs Soot a draw.
+    if (gazeRef.current.soot === soot && gazeRef.current.gaze === gaze) return;
+    gazeRef.current = { soot, gaze };
+    soot.setGaze(gaze);
+    // For the checks: where his eyes are is drawn on a canvas, so the lane says it too.
+    if (gaze) laneRef.current?.setAttribute("data-gaze", gaze);
+    else laneRef.current?.removeAttribute("data-gaze");
+  }, [awaitingWords, glancing, about, rigState]);
 
   useEffect(() => {
     if (rigState !== "dizzy") {

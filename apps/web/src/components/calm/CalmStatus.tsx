@@ -21,15 +21,25 @@ interface CalmStatusProps {
   action?: (() => void) | null;
   /** The action goes down the page. */
   down?: boolean;
+  /** A run was sent a moment ago: until this time the slot shows nothing new (ADR 0066 decision 5). */
+  quietUntil?: number | null;
 }
 
 /**
  * The text half of the status slot: one line, and the only live region of the thread's status.
  * It says a status once, when the status becomes it; the clock is never read out.
  */
-export function CalmStatus({ status, onHosts, action, down }: CalmStatusProps) {
+export function CalmStatus({ status, onHosts, action, down, quietUntil }: CalmStatusProps) {
   const [step, setStep] = useState<HTMLElement | null>(null);
   const [stall, setStall] = useState<HTMLElement | null>(null);
+  const [tick, setTick] = useState(0);
+  // The running turn draws its own step and keeps its own 400 ms. This is for the stand-in.
+  const quiet = status.kind === "working" && quietUntil != null && Date.now() < quietUntil;
+  useEffect(() => {
+    if (!quiet || quietUntil == null) return;
+    const timer = window.setTimeout(() => setTick((n) => n + 1), Math.max(0, quietUntil - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [quiet, quietUntil, tick]);
   const hostsRef = useRef(onHosts);
   hostsRef.current = onHosts;
   useEffect(() => {
@@ -41,7 +51,7 @@ export function CalmStatus({ status, onHosts, action, down }: CalmStatusProps) {
     line = (
       <>
         <span ref={setStep} className="calm-step" />
-        <span className="calm-step-fallback" aria-hidden>{status.text}</span>
+        {!quiet && <span className="calm-step-fallback" aria-hidden>{status.text}</span>}
       </>
     );
   } else if (status.kind !== "idle") {

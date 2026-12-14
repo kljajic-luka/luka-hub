@@ -199,6 +199,8 @@ export const FLOURISHES = {
   "needs-you-wave": { channel: "visual", tier: "small", cooldownMs: 15_000, perEvent: 3 },
   /** Soot walking along the message bar (the phone layout). */
   stroll: { channel: "visual", tier: "small", cooldownMs: 0 },
+  /** Soot looking at Luka once, ten seconds into a wait for the first words (ADR 0066 slice 08). */
+  "wait-glance": { channel: "visual", tier: "small", cooldownMs: 0 },
   /** One of Soot's eight fidgets at rest, every 2 to 4 minutes (ADR 0066 slice 07). */
   fidget: { channel: "visual", tier: "small", cooldownMs: 120_000, variants: FIDGETS },
   "finish-tap": { channel: "haptic", tier: "small", cooldownMs: 30_000 },
@@ -216,6 +218,7 @@ export const FLOURISH_NAMES: Record<FlourishId, string> = {
   "finish-nod": "Soot's nod",
   "needs-you-wave": "Soot's wave",
   stroll: "Soot's walk",
+  "wait-glance": "Soot's glance",
   fidget: "Soot's fidget",
   "finish-tap": "the done tap",
   "failed-tap": "the failed tap",

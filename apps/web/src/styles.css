@@ -2377,6 +2377,45 @@ button.calm-status-line:hover {
   min-height: 26px;
   padding: 3px 13px;
 }
+/* ---------- The wait (ADR 0066 decision 5, Board 1 Wait A) ---------- */
+
+/* One line of prose, kept from the send on: the ribbed line and then the reply's first words
+   take it, and nothing above or below moves. */
+.reply-space {
+  display: flex;
+  height: var(--leading-reading);
+  align-items: center;
+}
+.reply-rib {
+  position: relative;
+  display: block;
+  overflow: hidden;
+  width: 60%;
+  height: 12px;
+  border-radius: var(--radius-sm);
+  -webkit-mask-image: linear-gradient(to right, black, transparent);
+  mask-image: linear-gradient(to right, black, transparent);
+}
+/* The ribs are 60 px wider than the line, so they can run backwards without showing an end. */
+.reply-rib > span {
+  position: absolute;
+  inset: 0 -60px 0 0;
+  background: repeating-linear-gradient(115deg, var(--color-surface-selected) 0 3px, transparent 3px 6px);
+}
+/* One burst: the component sets the cycle (1.2 s) and how many (4), then the ribs rest. */
+.reply-rib[data-rib="moving"] > span {
+  animation-name: rib-back;
+  animation-timing-function: cubic-bezier(0.33, 1, 0.68, 1);
+}
+@keyframes rib-back {
+  to {
+    transform: translateX(-60px);
+  }
+}
+:root[data-reduce-motion] .reply-rib > span {
+  animation: none;
+}
+
 /* The clear button over Soot while a status shows. */
 .buddy-button.calm-over {
   position: absolute;
