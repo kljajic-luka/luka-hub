@@ -61,6 +61,11 @@ interface AgentStatusBarProps {
   compactLabel?: string | null;
   /** Set inside a warm thread over the threshold (agents plan, slice d): thinking is listed first. */
   modelHint?: ModelChangeHint | null;
+  /**
+   * Calm UI (ADR 0066 decision 1): one pill says engine, model and thinking, and the menu
+   * holds every pick: agent, model, thinking, Ask or Edit, and the worktree branch.
+   */
+  combined?: boolean;
 }
 
 const AGENT_ORDER = ["claude", "antigravity", "codex", "grok"] as const;
@@ -96,7 +101,8 @@ export function AgentStatusBar({
   onPickModel,
   onPickEffort,
   compactLabel,
-  modelHint
+  modelHint,
+  combined = false
 }: AgentStatusBarProps) {
   const grokChipLabel = (selectedPersona || "pm").toUpperCase();
   const isEditLocked = workspaceKind === "brain" || workspaceKind === "scratch";
@@ -125,6 +131,9 @@ export function AgentStatusBar({
         ? `@${selectedPersona} · ${engineLabel}`
         : visual.shortName;
   const modeLabel = mode === "edit" ? "Edit" : "Ask";
+  // "Sonnet 5.5 · High" → the model alone, for the calm pill.
+  const pillSplit = compactLabel ? compactLabel.lastIndexOf(" · ") : -1;
+  const pillModel = compactLabel ? (pillSplit > 0 ? compactLabel.slice(0, pillSplit) : compactLabel) : null;
 
   // Grok Bot is off unless the server registers it (HUB_GROK_BOT=on).
   const rows = AGENT_ORDER.map((id) => ({
@@ -172,6 +181,22 @@ export function AgentStatusBar({
     <div className="flex min-w-0 items-center gap-1.5">
       <Popover.Root>
         <Popover.Trigger asChild>
+          {combined ? (
+          <button
+            type="button"
+            aria-label={`Agent: ${chipLabel}${compactLabel ? `, ${compactLabel}` : ""}${pendingGrokCount ? `, ${pendingGrokCount} waiting` : ""}${modeControl && !isEditLocked ? `, ${modeLabel} mode` : ""}. Open agent status`}
+            data-calm-engine
+            title={compactLabel ? `${chipLabel} · ${compactLabel}` : chipLabel}
+            className="calm-engine hit-44"
+          >
+            {activeTone !== "ok" && <span className={`dot shrink-0 ${toneDotClass(activeTone)}`} />}
+            {/* Engine and model, as the mock has it. The thinking level is in the menu, the tooltip and the label. */}
+            <span className="truncate">{pillModel ? `${chipLabel} · ${pillModel}` : chipLabel}</span>
+            {selectedAgent === "antigravity" && agyAccount && <AgyAccountBadge label={agyAccount} active />}
+            {pendingGrokCount > 0 && <span className="shrink-0 text-fg-3">· {pendingGrokCount} waiting</span>}
+            <ChevronDown className="h-3 w-3 shrink-0 text-fg-3" aria-hidden />
+          </button>
+          ) : (
           <button
             type="button"
             aria-label={`Agent: ${chipLabel}${compactLabel ? `, ${compactLabel}` : ""}${pendingGrokCount ? `, ${pendingGrokCount} waiting` : ""}${modeControl && !isEditLocked ? `, ${modeLabel} mode` : ""}. Open agent status`}
@@ -205,6 +230,7 @@ export function AgentStatusBar({
             {compactLabel && <ChevronDown className="h-3.5 w-3.5 shrink-0 text-fg-3 sm:hidden" />}
             <ChevronDown className="hidden h-3.5 w-3.5 shrink-0 text-fg-3 sm:block" />
           </button>
+          )}
         </Popover.Trigger>
         <Popover.Portal>
           <Popover.Content
@@ -215,7 +241,7 @@ export function AgentStatusBar({
             className="menu anim-pop max-h-[min(78vh,40rem)] w-[min(22rem,calc(100vw-16px))] overflow-y-auto p-1.5"
           >
             {modeControl && (
-              <div className="hidden items-center justify-between gap-2 px-2.5 pb-1 pt-1 max-[420px]:flex">
+              <div className={combined ? "flex items-center justify-between gap-2 px-2.5 pb-1 pt-1" : "hidden items-center justify-between gap-2 px-2.5 pb-1 pt-1 max-[420px]:flex"}>
                 <span className="text-meta text-fg-3">Thread mode</span>
                 {modeControl}
               </div>
@@ -271,7 +297,7 @@ export function AgentStatusBar({
                         </div>
                       );
                 return (
-                  <div className="sm:hidden">
+                  <div className={combined ? undefined : "sm:hidden"} data-engine-picks>
                     <div className="menu-label">{modelHint ? "Thinking & model" : "Model & thinking"}</div>
                     <div className="space-y-1.5 px-2 pb-2">
                       {modelHint && <p data-model-hint className="text-caption leading-snug text-fg-3">{modelHint.note}</p>}
@@ -283,7 +309,7 @@ export function AgentStatusBar({
                 );
               }
               return pickers ? (
-                <div className="sm:hidden">
+                <div className={combined ? undefined : "sm:hidden"}>
                   <div className="menu-label">Model &amp; thinking</div>
                   <div className="flex flex-wrap items-center gap-1 px-1 pb-1">{pickers}</div>
                   <div className="menu-sep" />
@@ -459,6 +485,20 @@ export function AgentStatusBar({
                     : "—"}
                 </span>
               </div>
+              {combined && mode === "edit" && worktreeBranch && (
+                <div className="flex items-center justify-between gap-2">
+                  <span className="shrink-0">Worktree</span>
+                  <button
+                    type="button"
+                    onClick={onOpenWorktreeDiff}
+                    title={`Isolated worktree: ${worktreeBranch}. Review changes`}
+                    className="inline-flex min-w-0 items-center gap-1.5 rounded-sm font-mono text-caption text-accent-fg hover:underline"
+                  >
+                    <GitBranch className="h-3.5 w-3.5 shrink-0" />
+                    <span className="max-w-[180px] truncate">{worktreeBranch}</span>
+                  </button>
+                </div>
+              )}
               {tools && (
                 <div className="flex items-start justify-between gap-3">
                   <span className="shrink-0">Host tools</span>
@@ -481,11 +521,11 @@ export function AgentStatusBar({
         </Popover.Portal>
       </Popover.Root>
 
-      {pickers && <div className={compactLabel ? "hidden min-w-0 items-center sm:flex" : "flex min-w-0 items-center"}>{pickers}</div>}
+      {!combined && pickers && <div className={compactLabel ? "hidden min-w-0 items-center sm:flex" : "flex min-w-0 items-center"}>{pickers}</div>}
 
-      {modeControl && <div className="shrink-0 max-[420px]:hidden">{modeControl}</div>}
+      {!combined && modeControl && <div className="shrink-0 max-[420px]:hidden">{modeControl}</div>}
 
-      {mode === "edit" && worktreeBranch && (
+      {!combined && mode === "edit" && worktreeBranch && (
         <button
           type="button"
           onClick={onOpenWorktreeDiff}

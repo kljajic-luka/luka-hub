@@ -11,6 +11,7 @@ import {
   ArrowUp,
   Check,
   ChevronDown,
+  Copy,
   GitBranch,
   GitMerge,
   Info,
@@ -26,7 +27,7 @@ import {
   VolumeX,
   X
 } from "lucide-react";
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type FormEvent, type SetStateAction } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type FormEvent, type ReactNode, type SetStateAction } from "react";
 import {
   ApiError,
   captureContext,
@@ -152,6 +153,7 @@ import { TidyStreamField } from "./components/composer/TidyStreamField.tsx";
 import { AttachmentDropOverlay } from "./components/composer/AttachmentDropOverlay.tsx";
 import {
   AttachmentPlusMenu,
+  type PlusMenuRow,
   MissingBytesNotice
 } from "./components/composer/AttachmentPlusMenu.tsx";
 import { AttachmentTileStrip } from "./components/composer/AttachmentTileStrip.tsx";
@@ -423,6 +425,9 @@ import { CHAIN_PRESETS } from "./utils/format.ts";
 import { answersPromptKey } from "./utils/questionCard.ts";
 import { DensityToggle } from "./components/thread/DensityToggle.tsx";
 import { ThreadTitleMenu } from "./components/calm/ThreadTitleMenu.tsx";
+import { CalmStatus, CalmStatusHostsContext, type CalmStatusHosts } from "./components/calm/CalmStatus.tsx";
+import { calmStatus } from "./utils/calmStatus.ts";
+import { showCalmContext, showCalmTidy } from "./utils/calmBar.ts";
 import { applyTabPresence, deriveTabPresence } from "./utils/tabPresence.ts";
 import {
   mergeActiveRunLists,
@@ -449,6 +454,8 @@ const LAST_THREAD_KEY = "luka_last_thread_id";
 const VOICE_TIDY_MIN_WORDS = 25;
 /** The message field's type and padding; Tidy up's stream lies over it with the same ones. */
 const COMPOSER_TEXT = "px-4 pb-1 pt-3.5 text-input leading-[1.5] sm:text-title";
+/** The calm bar's one-line field: 15 px text, 34 px tall like the buttons beside it. */
+const CALM_COMPOSER_TEXT = "px-0 py-[6px] text-title leading-[22px]";
 const THEME_KEY = "luka_hub_theme";
 
 function updateStripMapForKey(
@@ -562,6 +569,9 @@ export function App() {
   const [usageOpenSignal, setUsageOpenSignal] = useState(0);
   // The flag dialog when the palette or the calm title menu opens it (the header button owns its own).
   const [frictionOpen, setFrictionOpen] = useState(false);
+  // Where the running turn draws its one step, in the calm status slot (ADR 0066 decision 2).
+  const [calmHosts, setCalmHosts] = useState<CalmStatusHosts>({ step: null, stall: null });
+  const [calmContextOpen, setCalmContextOpen] = useState(false);
   // iPhone app (ADR 0048 F5): left more than ten minutes ago, it opens on Home; a link to a thread still wins.
   const [reopenHome] = useState(
     () => isIphoneApp() && !threadIdFromSearch(window.location.search) && reopensOnHome(readLeftAt(), Date.now(), reopenLimitMs())
@@ -5769,7 +5779,9 @@ export function App() {
     agentName: agentDisplayName,
     editMode: isEditMode,
     workspaceName: activeWorkspace.name,
-    touch: nativeComposer || touchOnly || narrow
+    touch: nativeComposer || touchOnly || narrow,
+    // The calm bar is one row: short hints. Its Stop button names the keys.
+    calm: calmThread
   });
 
   const attachmentSyncTimersRef = useRef<Record<string, number>>({});
@@ -6314,6 +6326,101 @@ export function App() {
     if (focus) latest.focus({ preventScroll: true });
   }
 
+  // Calm bar (ADR 0066 decision 1): Context shows from 70%, Tidy up from 40 characters or a
+  // second line. Below that they are rows of the + menu, with Copy draft.
+  const composerText = calmThread ? CALM_COMPOSER_TEXT : COMPOSER_TEXT;
+  const calmContextShown = showCalmContext(contextFraction);
+  const calmTidyShown = showCalmTidy(prompt, Boolean(tidyHere));
+  const composerPlusButton = () => document.querySelector<HTMLElement>("[data-attachment-plus-trigger]");
+  const calmPlusRows: PlusMenuRow[] = [
+    {
+      id: "tidy",
+      label: "Tidy up",
+      shortcut: tidyShortcutLabel(),
+      icon: <Sparkles aria-hidden className="h-4 w-4 shrink-0 text-fg-2" />,
+      disabled: !prompt.trim() || tidyRunning,
+      run: handleStartTidy
+    },
+    {
+      id: "copy-draft",
+      label: "Copy draft",
+      icon: <Copy aria-hidden className="h-4 w-4 shrink-0 text-fg-2" />,
+      disabled: !prompt.trim(),
+      run: () => void copyToClipboard(prompt).then((ok) => showToast(ok ? "Draft copied" : "Could not copy the draft"))
+    },
+    {
+      id: "context",
+      label: "Session context",
+      value: activeThread && messages.length > 0 && contextFraction >= 0.01 ? `${Math.round(Math.min(1, contextFraction) * 100)}%` : undefined,
+      icon: <Minimize2 aria-hidden className="h-4 w-4 shrink-0 text-fg-2" />,
+      run: () => setCalmContextOpen(true)
+    }
+  ];
+
+  // The + and the engine chip, placed by each layout: the calm bar puts + before the draft and
+  // the engine pill among the right-hand controls (ADR 0066 slice 05).
+  const renderComposerPlus = () =>
+    attachmentsEnabled || calmThread ? (
+                      <AttachmentPlusMenu
+                        attach={attachmentsEnabled}
+                        extra={calmThread ? calmPlusRows : undefined}
+                        touch={Boolean(touchOnly || narrow)}
+                        onPickPhotos={() => openAttachmentPicker("photos")}
+                        onPickCamera={() => openAttachmentPicker("camera")}
+                        onPickFiles={() => openAttachmentPicker("files")}
+                        onOpenCommands={() => setCommandOpen(true)}
+                      />
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setCommandOpen(true)}
+                        aria-label="Actions and review chains"
+                        title="Actions and review chains (⌘K)"
+                        className="btn-icon btn-icon-sm !h-8 !w-8 shrink-0"
+                      >
+                        <Plus className="h-[18px] w-[18px]" />
+                      </button>
+                    );
+  const renderAgentBar = () => (
+    <AgentStatusBar
+                      combined={calmThread}
+                      selectedAgent={selectedAgent}
+                      selectedPersona={selectedPersona}
+                      personas={personas}
+                      personaEngine={
+                        activeThread ? (activeThread.personaEngine ?? null) : draftPersonaEngine
+                      }
+                      onPickPersonaEngine={(engine) => void handlePickPersonaEngine(engine)}
+                      agents={telemetry?.agents ?? []}
+                      contextBudget={telemetry?.contextBudget ?? null}
+                      tools={telemetry?.tools ?? null}
+                      mode={alwaysEdit ? "edit" : (activeThread?.mode ?? "ask")}
+                      alwaysEdit={alwaysEdit}
+                      workspaceKind={activeWorkspace.kind}
+                      worktreeBranch={activeThread?.worktreeBranch ?? gitStatus?.worktreeBranch ?? null}
+                      pendingGrokCount={pendingGrokRequests.length}
+                      hasLastAssistantMessage={lastAssistantAvailable}
+                      onSelectAgent={(id) => void handleSelectAgent(id)}
+                      onSelectPersona={(pid) => setSelectedPersona(pid)}
+                      onToggleMode={(m) => void handleToggleMode(m)}
+                      onQuickHandoff={(to) => void handleQuickHandoff(to)}
+                      onOpenWorktreeDiff={() => openChanges(null)}
+                      accounts={accountsState.accounts ?? []}
+                      compactLabel={showAccountControls ? compactSelectionLabel(accountsState, selectedAgent) : null}
+                      onPickModel={(agent, model) => void accountsState.select(agent, { model })}
+                      onPickEffort={(agent, effort) => void accountsState.select(agent, { effort })}
+                      modelHint={busy ? null : sendHints.modelChange}
+                      pickers={
+                        showAccountControls ? (
+                          <>
+                            <ModelPicker state={accountsState} selectedAgent={selectedAgent} hint={busy ? null : sendHints.modelChange} />
+                            <ThinkingPicker state={accountsState} selectedAgent={selectedAgent} />
+                          </>
+                        ) : null
+                      }
+                    />
+  );
+
   const renderLivingBuddy = () => {
     const streamingMsg =
       viewMode === "thread" && streamingMessageId
@@ -6346,18 +6453,53 @@ export function App() {
         dismissedMessageCount: distillOfferState.dismissedAtCount
       });
 
+    const activity = Array.isArray(contextMsg?.metadata?.activity) ? contextMsg.metadata.activity : [];
+    const hasRunError = Boolean(error || (!streamingMsg && lastAssistant?.metadata?.error));
+    const errorRecoverable =
+      !error && typeof lastAssistant?.metadata?.error === "string"
+        ? isRecoverableRunError(lastAssistant.metadata.error, { agent: lastAssistant.agent, interrupted: Boolean(lastAssistant.metadata.interrupted) })
+        : false;
+    const wrapUpOffer = canOfferDistill ? "Done! Save what we learned?" : null;
+
+    // Calm UI: the thread's one status, on the bar's edge (ADR 0066 decisions 2 and 17).
+    let calmSlot: ReactNode = null;
+    let calmActive = false;
+    if (calmThread) {
+      const status = calmStatus({
+        streaming: Boolean(streamingMsg),
+        activity,
+        hasError: hasRunError,
+        errorRecoverable,
+        pendingQuestions: pendingQuestionsCount,
+        question: pendingQuestionsCount > 0 ? pendingBatch(messages)?.metadata?.questions?.[0]?.question : null,
+        isPendingGrok,
+        recentlyFinished: isRecentlyFinished,
+        changedFiles: contextMsg?.metadata?.changedFiles?.length ?? 0,
+        offer: wrapUpOffer
+      });
+      calmActive = status.kind !== "idle";
+      const away = !isNearBottom && (status.kind === "done" || status.kind === "failed");
+      const action = away
+        ? jumpToLatest
+        : status.kind === "needs-you" && pendingQuestionsCount > 0
+          ? () => jumpToQuestion(true)
+          : status.kind === "done" && wrapUpOffer
+            ? () => void handleSaveWhatWeLearned()
+            : null;
+      calmSlot = <CalmStatus status={status} onHosts={setCalmHosts} action={action} down={away} />;
+    }
+
     return (
       <LivingBuddy
+        calm={calmThread}
+        calmSlot={calmSlot}
+        calmActive={calmActive}
         streaming={Boolean(streamingMsg)}
-        activity={Array.isArray(contextMsg?.metadata?.activity) ? contextMsg.metadata.activity : []}
+        activity={activity}
         partialText={contextMsg?.content}
         startedAt={streamingMsg?.createdAt ?? contextMsg?.createdAt}
-        hasError={Boolean(error || (!streamingMsg && lastAssistant?.metadata?.error))}
-        errorRecoverable={
-          !error && typeof lastAssistant?.metadata?.error === "string"
-            ? isRecoverableRunError(lastAssistant.metadata.error, { agent: lastAssistant.agent, interrupted: Boolean(lastAssistant.metadata.interrupted) })
-            : false
-        }
+        hasError={hasRunError}
+        errorRecoverable={errorRecoverable}
         recentlyFinished={isRecentlyFinished}
         isPendingGrok={isPendingGrok}
         pendingQuestionsCount={pendingQuestionsCount}
@@ -6372,7 +6514,7 @@ export function App() {
         changedFiles={contextMsg?.metadata?.changedFiles}
         todos={contextMsg?.metadata?.todos}
         gitFiles={liveFiles}
-        wrapUpOfferText={canOfferDistill ? "Done! Save what we learned?" : null}
+        wrapUpOfferText={wrapUpOffer}
         onAcceptWrapUpOffer={() => void handleSaveWhatWeLearned()}
         onJumpToBottom={jumpToLatest}
         onJumpToQuestions={() => jumpToQuestion()}
@@ -7069,6 +7211,7 @@ export function App() {
                       )}
                     </div>
                   ) : (
+                    <CalmStatusHostsContext.Provider value={calmThread ? calmHosts : null}>
                     <MessageList
                       key={activeViewKey}
                       onHistoryMount={onHistoryMount}
@@ -7131,6 +7274,7 @@ export function App() {
                       collectingResearchId={collectingResearchId}
                       onCollectResearchAgain={handleCollectResearchAgain}
                     />
+                    </CalmStatusHostsContext.Provider>
                   )}
                   {activeThread?.threadKind === "brainstorm" && !awaitingHistory && messages.length > 0 && (
                     <SayBackCard
@@ -7394,6 +7538,7 @@ export function App() {
                   aria-busy={sending}
                   className="composer-card"
                   data-mode={isEditMode ? "edit" : "ask"}
+                  data-calm={calmThread ? "true" : undefined}
                 >
                   {stripHere && (stripHere.tiles.length > 0 || stripHere.undo) && (
                     <AttachmentTileStrip
@@ -7415,7 +7560,8 @@ export function App() {
                       onDismiss={() => setMissingBytesKey(null)}
                     />
                   )}
-                  <div className="relative">
+                  {calmThread && <div data-calm-plus className="flex">{renderComposerPlus()}</div>}
+                  <div className="relative" data-calm-field={calmThread ? "" : undefined}>
                   <textarea
                     ref={composerRef}
                     rows={1}
@@ -7481,7 +7627,7 @@ export function App() {
                       if (action === "stop") stopGeneration(activeThreadId);
                       else void handleSend(undefined, { steer: action === "steer" });
                     }}
-                    className={`block max-h-[200px] min-h-[48px] w-full resize-none overflow-y-auto bg-transparent ${COMPOSER_TEXT} text-fg [field-sizing:content] placeholder:text-fg-3 focus:outline-none${tidyStreamHere ? " tidy-under" : ""}`}
+                    className={`block max-h-[200px] ${calmThread ? "min-h-[34px]" : "min-h-[48px]"} w-full resize-none overflow-y-auto bg-transparent ${composerText} text-fg [field-sizing:content] placeholder:text-fg-3 focus:outline-none${tidyStreamHere ? " tidy-under" : ""}`}
                   />
                   {tidyRunning && tidyStreamHere && (
                     <TidyStreamField
@@ -7492,73 +7638,22 @@ export function App() {
                       scrollTop={tidyField.scrollTop}
                       limit={tidyField.limit}
                       onNeedHeight={growTidyField}
-                      className={COMPOSER_TEXT}
+                      className={composerText}
                     />
                   )}
                   </div>
                   {tidyHere && <TidyRow {...tidyRowProps} state={tidyHere} />}
 
-                  <div data-composer-controls className="flex items-center gap-1 px-2 pb-2">
-                    {attachmentsEnabled ? (
-                      <AttachmentPlusMenu
-                        touch={Boolean(touchOnly || narrow)}
-                        onPickPhotos={() => openAttachmentPicker("photos")}
-                        onPickCamera={() => openAttachmentPicker("camera")}
-                        onPickFiles={() => openAttachmentPicker("files")}
-                        onOpenCommands={() => setCommandOpen(true)}
-                      />
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setCommandOpen(true)}
-                        aria-label="Actions and review chains"
-                        title="Actions and review chains (⌘K)"
-                        className="btn-icon btn-icon-sm !h-8 !w-8 shrink-0"
-                      >
-                        <Plus className="h-[18px] w-[18px]" />
-                      </button>
-                    )}
+                  <div data-composer-controls className={calmThread ? "flex items-center" : "flex items-center gap-1 px-2 pb-2"}>
+                    {!calmThread && renderComposerPlus()}
+                    {!calmThread && renderAgentBar()}
 
-                    <AgentStatusBar
-                      selectedAgent={selectedAgent}
-                      selectedPersona={selectedPersona}
-                      personas={personas}
-                      personaEngine={
-                        activeThread ? (activeThread.personaEngine ?? null) : draftPersonaEngine
-                      }
-                      onPickPersonaEngine={(engine) => void handlePickPersonaEngine(engine)}
-                      agents={telemetry?.agents ?? []}
-                      contextBudget={telemetry?.contextBudget ?? null}
-                      tools={telemetry?.tools ?? null}
-                      mode={alwaysEdit ? "edit" : (activeThread?.mode ?? "ask")}
-                      alwaysEdit={alwaysEdit}
-                      workspaceKind={activeWorkspace.kind}
-                      worktreeBranch={activeThread?.worktreeBranch ?? gitStatus?.worktreeBranch ?? null}
-                      pendingGrokCount={pendingGrokRequests.length}
-                      hasLastAssistantMessage={lastAssistantAvailable}
-                      onSelectAgent={(id) => void handleSelectAgent(id)}
-                      onSelectPersona={(pid) => setSelectedPersona(pid)}
-                      onToggleMode={(m) => void handleToggleMode(m)}
-                      onQuickHandoff={(to) => void handleQuickHandoff(to)}
-                      onOpenWorktreeDiff={() => openChanges(null)}
-                      accounts={accountsState.accounts ?? []}
-                      compactLabel={showAccountControls ? compactSelectionLabel(accountsState, selectedAgent) : null}
-                      onPickModel={(agent, model) => void accountsState.select(agent, { model })}
-                      onPickEffort={(agent, effort) => void accountsState.select(agent, { effort })}
-                      modelHint={busy ? null : sendHints.modelChange}
-                      pickers={
-                        showAccountControls ? (
-                          <>
-                            <ModelPicker state={accountsState} selectedAgent={selectedAgent} hint={busy ? null : sendHints.modelChange} />
-                            <ThinkingPicker state={accountsState} selectedAgent={selectedAgent} />
-                          </>
-                        ) : null
-                      }
-                    />
-
-                    <div className="ml-auto flex shrink-0 items-center gap-0.5">
-                      <CopyFieldButton value={prompt} label="message" compact />
+                    <div className={calmThread ? "ml-auto flex shrink-0 items-center gap-[12px]" : "ml-auto flex shrink-0 items-center gap-0.5"}>
+                      {!calmThread && <CopyFieldButton value={prompt} label="message" compact />}
                       <ContextRing
+                        {...(calmThread
+                          ? { anchorOnly: !calmContextShown, open: calmContextOpen, onOpenChange: setCalmContextOpen, returnFocusTo: composerPlusButton }
+                          : {})}
                         thread={activeThread}
                         selectedAgent={selectedAgent}
                         activeModel={activeAccountModel}
@@ -7569,7 +7664,7 @@ export function App() {
                         onCompactSession={handleCompactSession}
                         onResetSession={handleResetSession}
                       />
-                      <button
+                      {(!calmThread || calmTidyShown) && <button
                         type="button"
                         // The field keeps the focus, and a phone its keyboard.
                         onMouseDown={(e) => e.preventDefault()}
@@ -7583,7 +7678,8 @@ export function App() {
                         className="btn-icon btn-icon-sm !h-8 !w-8 aria-disabled:opacity-45 data-[active=true]:!bg-surface-selected data-[active=true]:!text-fg data-[active=true]:!opacity-100"
                       >
                         <Sparkles className="h-[17px] w-[17px]" />
-                      </button>
+                      </button>}
+                      {calmThread && renderAgentBar()}
                       <VoiceButton
                         onTranscript={handleVoiceTranscript}
                         onError={showToast}
@@ -7596,7 +7692,7 @@ export function App() {
                           type="button"
                           disabled
                           aria-label="Sending message"
-                          className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-surface-selected text-fg-3"
+                          className={calmThread ? "calm-send" : "inline-flex h-8 w-8 items-center justify-center rounded-full bg-surface-selected text-fg-3"}
                         >
                           <Loader2 className="h-4 w-4 motion-safe:animate-spin" />
                         </button>
@@ -7606,9 +7702,10 @@ export function App() {
                           disabled={!activeRunId || stopping}
                           onClick={() => stopGeneration(activeThreadId)}
                           aria-label={stopping ? "Stopping generation" : "Stop generation"}
-                          title={stopping ? "Stopping…" : "Stop (Esc)"}
+                          title={stopping ? "Stopping…" : calmThread ? "Stop (Esc). ⏎ queues a follow-up, ⌘⏎ sends it now" : "Stop (Esc)"}
                           aria-keyshortcuts="Escape"
-                          className="hit-44 inline-flex h-8 w-8 items-center justify-center rounded-full bg-fg text-surface-canvas press hover:opacity-85 disabled:bg-surface-selected disabled:text-fg-3"
+                          data-lit={calmThread && activeRunId && !stopping ? "true" : undefined}
+                          className={calmThread ? "calm-send hit-44 press" : "hit-44 inline-flex h-8 w-8 items-center justify-center rounded-full bg-fg text-surface-canvas press hover:opacity-85 disabled:bg-surface-selected disabled:text-fg-3"}
                         >
                           {stopping ? <Loader2 className="h-4 w-4 motion-safe:animate-spin" aria-hidden /> : <Square className="h-3 w-3 fill-current" aria-hidden />}
                         </button>
@@ -7619,7 +7716,8 @@ export function App() {
                           aria-label="Send message"
                           // Wake the Taptic Engine at touch-down, so the send haptic lands on time.
                           onPointerDown={() => prepareHaptic("send")}
-                          className="hit-44 inline-flex h-8 w-8 items-center justify-center rounded-full bg-fg text-surface-canvas press hover:opacity-85 disabled:bg-surface-selected disabled:text-fg-3 disabled:opacity-100"
+                          data-lit={calmThread && (prompt.trim() || hasFiles) && !awaitingHistory && !blockedClaude ? "true" : undefined}
+                          className={calmThread ? "calm-send hit-44 press" : "hit-44 inline-flex h-8 w-8 items-center justify-center rounded-full bg-fg text-surface-canvas press hover:opacity-85 disabled:bg-surface-selected disabled:text-fg-3 disabled:opacity-100"}
                         >
                           <ArrowUp className="h-4 w-4" strokeWidth={2.25} />
                         </button>
