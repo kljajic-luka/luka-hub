@@ -1,6 +1,7 @@
 import {
   formatPageRange,
   parsePageRange,
+  selectedImageSize,
   selectedPages,
   type AttachmentDraftSelection,
   type AttachmentPreviewBlock
@@ -30,12 +31,13 @@ export function togglePage(picked: readonly number[] | null, page: number, pageC
 export const pagesText = (selection: AttachmentDraftSelection | null | undefined): string =>
   formatPageRange(selectedPages(selection) ?? []);
 
-/** The preview still shows the earlier page choice: its text and tokens are about to change. */
+/** The preview still shows the earlier choice of pages or size: it is about to change. */
 export function isPreviewBlockStale(
   block: Pick<AttachmentPreviewBlock, "selection"> | null,
   selection: AttachmentDraftSelection | null | undefined
 ): boolean {
-  return Boolean(block) && pagesText(block?.selection) !== pagesText(selection);
+  if (!block) return false;
+  return pagesText(block.selection) !== pagesText(selection) || selectedImageSize(block.selection) !== selectedImageSize(selection);
 }
 
 /** Whether choosing pages can change anything: not for one page, and not when no page has text. */

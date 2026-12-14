@@ -99,7 +99,9 @@ export async function startServer(opts: Partial<AppServerDeps> & { rootDir?: str
     projectsRoot,
     dbPath: path.join(rootDir, "hub.sqlite"),
     attachmentsEnabled: true,
-    ...opts
+    ...opts,
+    // The same on every system: a test that wants pictures read brings a reader.
+    attachmentsStorage: { imageTools: null, ...opts.attachmentsStorage }
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const address = server.address();

@@ -5,6 +5,7 @@ import type {
   AttachmentDraftConflictResolutionAction,
   AttachmentDraftItem,
   AttachmentDraftRecord,
+  AttachmentImageSize,
   AttachmentSafetyReport,
   AttachmentSendItemInput,
   AttachmentSendPreview,
@@ -2603,20 +2604,36 @@ export async function completeAttachmentUpload(input: {
   );
 }
 
+async function fetchAttachmentBlob(path: string, cache: RequestCache, failed: string, signal?: AbortSignal): Promise<Blob> {
+  const token = getSavedToken();
+  const res = await fetch(`/api/attachments/${path}`, {
+    cache,
+    headers: token ? { authorization: `Bearer ${token}` } : undefined,
+    signal
+  });
+  if (!res.ok) throw new ApiError(res.status, (await readErrorText(res)) || `${failed} (${res.status})`);
+  return res.blob();
+}
+
 /** The original of a sent file. The sign-in goes in a header, never in the address. */
-export async function fetchAttachmentContentBlob(
+export function fetchAttachmentContentBlob(
   attachmentId: string,
   scope: { workspaceId: string; threadId?: string | null },
   signal?: AbortSignal
 ): Promise<Blob> {
-  const token = getSavedToken();
-  const res = await fetch(`/api/attachments/${encodeURIComponent(attachmentId)}/content?${buildUploadScopeQuery(scope)}`, {
-    cache: "no-store",
-    headers: token ? { authorization: `Bearer ${token}` } : undefined,
-    signal
-  });
-  if (!res.ok) throw new ApiError(res.status, (await readErrorText(res)) || `Could not open this file (${res.status})`);
-  return res.blob();
+  return fetchAttachmentBlob(`${encodeURIComponent(attachmentId)}/content?${buildUploadScopeQuery(scope)}`, "no-store", "Could not open this file", signal);
+}
+
+/** A picture the hub made of an attachment: upright, bounded and without metadata. */
+export function fetchAttachmentPictureBlob(
+  attachmentId: string,
+  what: "thumbnail" | AttachmentImageSize,
+  scope: { workspaceId: string; threadId?: string | null },
+  signal?: AbortSignal
+): Promise<Blob> {
+  const query = buildUploadScopeQuery(scope);
+  const path = what === "thumbnail" ? `thumbnail?${query}` : `picture?size=${what}&${query}`;
+  return fetchAttachmentBlob(`${encodeURIComponent(attachmentId)}/${path}`, "default", "Could not open this picture", signal);
 }
 
 export async function abortAttachmentUpload(

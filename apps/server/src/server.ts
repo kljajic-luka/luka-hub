@@ -75,6 +75,7 @@ import {
   ATTACHMENT_MAX_CHUNK_BYTES,
   buildUserPromptWithAttachments,
   formatAttachmentContentDisposition,
+  isAttachmentImageSize,
   isValidPreThreadKey,
   probeLocalConverters,
   runOfflineCapabilitySuite,
@@ -93,6 +94,7 @@ import {
 import { AttachmentStorageError } from "./attachments/storage.js";
 import { redactAttachmentBuffer, scanAttachmentFile } from "./attachments/safety.js";
 import { DocumentReader, type DocumentLimits } from "./attachments/documents.js";
+import { PictureReader, imageFailureReason, isPassingImageFailure, type ImageTools } from "./attachments/images.js";
 import {
   assertHeavySendApproved,
   buildAttachmentSendPreview,
@@ -372,6 +374,8 @@ export interface AppServerDeps {
     now?: () => number;
     cleanupIntervalMs?: number;
     documentLimits?: Partial<DocumentLimits>;
+    /** Null: this system cannot open pictures. Not set: what the system has. */
+    imageTools?: ImageTools | null;
   };
   hubDir?: string;
   /** Tests replace the Craft Lab's git and PR work (ADR 0048 A6). */
@@ -898,6 +902,9 @@ export function createAppServer(deps: AppServerDeps) {
     : undefined;
   const documents = attachments
     ? new DocumentReader(attachments, { limits: deps.attachmentsStorage?.documentLimits, now: deps.attachmentsStorage?.now })
+    : undefined;
+  const pictures = attachments
+    ? new PictureReader(attachments, { tools: deps.attachmentsStorage?.imageTools, now: deps.attachmentsStorage?.now })
     : undefined;
   const attachmentsReady = attachments ? attachments.reconcileOnStartup() : undefined;
   attachmentsReady?.catch(() => undefined);
@@ -2428,15 +2435,18 @@ export function createAppServer(deps: AppServerDeps) {
   async function prepareTurnFiles(
     thread: ThreadRecord | null,
     workspace: WorkspaceRecord,
-    items: AttachmentSendItemInput[]
+    items: AttachmentSendItemInput[],
+    pictureWaitMs?: number
   ): Promise<PreparedSentAttachments | undefined> {
-    if (items.length === 0 || !attachments || !documents) return undefined;
+    if (items.length === 0 || !attachments || !documents || !pictures) return undefined;
     if (!thread) throw new HttpError(400, "Files can only be sent in a thread");
     if (thread.workspaceId !== workspace.id) throw new HttpError(403, "Thread does not belong to workspace");
     await attachmentsReady;
     return prepareSentAttachments({
       storage: attachments,
       documents,
+      pictures,
+      pictureWaitMs,
       items,
       workspaceId: workspace.id,
       threadId: thread.id,
@@ -8376,7 +8386,8 @@ export function createAppServer(deps: AppServerDeps) {
     try {
       const home = resolveWorkspaceContext(thread.workspaceId).workspace;
       if (items.length && !attachments) throw new Error("Attachments feature is disabled");
-      files = await prepareTurnFiles(thread, home, items);
+      // Nobody waits at the screen for this one, so a slow reader may take its time.
+      files = await prepareTurnFiles(thread, home, items, 90_000);
     } catch {
       const text = "The hub could not open the files of this request, so this was not sent.";
       tell(text);
@@ -9700,7 +9711,14 @@ export function createAppServer(deps: AppServerDeps) {
     const agents = db.attachmentCapabilities.listEffectiveForMode(mode, identities);
     const found = await probeLocalConverters();
     // Reading PDF text needs no program on this Mac: the hub brings its own reader.
-    const localConverters = { ...found, pdf: { ...found.pdf, available: true, textTool: "pdf.js" } };
+    const system = pictures?.tools?.names;
+    const localConverters = {
+      ...found,
+      pdf: { ...found.pdf, available: true, textTool: "pdf.js" },
+      // What reads and opens pictures comes with macOS. Nothing else is used, even if it is installed.
+      heic: { ...found.heic, available: Boolean(system), tool: system?.decode ?? null },
+      ocr: { available: Boolean(system), tool: system?.ocr ?? null }
+    };
     return c.json({
       enabled: true,
       mode,
@@ -9824,6 +9842,7 @@ export function createAppServer(deps: AppServerDeps) {
       clientUploadKey,
       chunkSize
     });
+    if (res.upload.declaredMime.startsWith("image/")) pictures?.wake();
     return c.json({ upload: res.upload, quota: res.quota, idempotent: res.idempotent }, res.idempotent ? 200 : 201);
   });
 
@@ -9904,6 +9923,8 @@ export function createAppServer(deps: AppServerDeps) {
         };
       }
     });
+    const isPicture = store.getSafetyReport(res.blob.id, scope)?.detectedKind === "image";
+    if (isPicture && res.blob.status === "ready") pictures?.prepareAhead(res.blob, scope);
     return c.json({
       attachment: res.blob,
       safetyReport: store.getSafetyReport(res.blob.id, scope),
@@ -10189,6 +10210,7 @@ export function createAppServer(deps: AppServerDeps) {
     const preview = await buildAttachmentSendPreview({
       storage: storeRef,
       documents: documents!,
+      pictures: pictures!,
       items,
       workspaceId: workspace.id,
       threadId: thread?.id ?? null,
@@ -10250,10 +10272,48 @@ export function createAppServer(deps: AppServerDeps) {
     });
   });
 
+  /** A picture the hub made itself. Under one id it never changes, so his own browser may keep it. */
+  const pictureResponse = (c: Context, picture: Awaited<ReturnType<PictureReader["copy"]>>) => {
+    if ("failure" in picture) {
+      const { failure } = picture;
+      return c.json({ error: imageFailureReason(failure), code: `picture_${failure}` }, isPassingImageFailure(failure) ? 503 : 422);
+    }
+    return new Response(new Uint8Array(picture.bytes), {
+      status: 200,
+      headers: {
+        "content-type": picture.mime,
+        "content-length": String(picture.bytes.length),
+        "content-disposition": "inline",
+        "content-security-policy": "default-src 'none'; sandbox",
+        "x-content-type-options": "nosniff",
+        "cache-control": "private, max-age=86400",
+        vary: "authorization"
+      }
+    });
+  };
+
+  app.get("/api/attachments/:id/thumbnail", async (c) => {
+    const store = await requireAttachmentsStore();
+    const scope = resolveRequiredAttachmentScope(c);
+    const picture = await pictures!.thumbnail(store.getDeliverableBlob(c.req.param("id"), scope), scope);
+    // A picture that cannot be opened has no thumbnail. The preview says why, so this is no error.
+    if ("failure" in picture && !isPassingImageFailure(picture.failure)) return c.body(null, 204);
+    return pictureResponse(c, picture);
+  });
+
+  app.get("/api/attachments/:id/picture", async (c) => {
+    const store = await requireAttachmentsStore();
+    const scope = resolveRequiredAttachmentScope(c);
+    const size = c.req.query("size") ?? "balanced";
+    if (!isAttachmentImageSize(size)) throw new HttpError(400, "size must be original, balanced or compact");
+    return pictureResponse(c, await pictures!.copy(store.getDeliverableBlob(c.req.param("id"), scope), size, scope));
+  });
+
   app.delete("/api/attachments/:id", async (c) => {
     const store = await requireAttachmentsStore();
     const scope = resolveRequiredAttachmentScope(c);
     await store.deleteBlob(c.req.param("id"), scope);
+    pictures?.cancel(c.req.param("id"));
     return c.json({ ok: true });
   });
 
@@ -10323,6 +10383,7 @@ export function createAppServer(deps: AppServerDeps) {
   server.on("close", () => {
     clearInterval(voicePruneTimer);
     if (attachmentsCleanupTimer) clearInterval(attachmentsCleanupTimer);
+    pictures?.close();
     clearInterval(stallTimer);
     clearInterval(brainExpiryTimer);
     clearInterval(sayBackSweepTimer);
@@ -10347,6 +10408,7 @@ export function createAppServer(deps: AppServerDeps) {
     stopRetroScheduler,
     grokDropPoller,
     researchService,
-    resumeAfterReset
+    resumeAfterReset,
+    pictures
   };
 }

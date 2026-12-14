@@ -25,6 +25,7 @@ import {
   type PreparedAttachmentEnvelope,
   type PreparedDocumentPart
 } from "@luka-ai-hub/core";
+import { imageFailureReason, unsureRange, type PictureReader, type PictureText } from "./images.js";
 import { documentFailureReason, documentPlan, type DocumentReader, type DocumentText } from "./documents.js";
 import { AttachmentStorageError, type AttachmentStorage } from "./storage.js";
 
@@ -118,6 +119,10 @@ export function decodeTextHead(head: Buffer, maxBytes: number): { text: string; 
 
 const LIMIT_USED_NOTE = "The text limit of this message was already used by the files before it.";
 
+/** "a", "a and b", "a, b and c". */
+const listWords = (words: readonly string[]) =>
+  words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;
+
 /** What a block gets from its document: the text page by page, or the reason there is none. */
 type DocumentBlock = Pick<PreparedAttachmentBlock, "deliveryMode" | "document" | "parts" | "includedBytes" | "truncated" | "note">;
 
@@ -202,8 +207,8 @@ export function layOutDocument(doc: DocumentText, picked: readonly number[] | nu
   const beyond = picked && pageCount !== null ? picked.filter((page) => page > pageCount) : [];
   if (beyond.length > 0) notes.push(`Picked page${beyond.length === 1 ? "" : "s"} ${formatPageRange(beyond)} ${beyond.length === 1 ? "does" : "do"} not exist.`);
   if (picked && pageCount === null) notes.push("This document has no fixed pages, so the page choice did not apply.");
-  if (masked > 0) notes.push(`${masked === 1 ? "1 string that looks" : `${masked} strings that look`} like a secret ${masked === 1 ? "was" : "were"} replaced with a [REDACTED] mark.`);
-  if (doc.leftOut) notes.push(`Not included: ${doc.leftOut.join(" and ")}.`);
+  if (masked > 0) notes.push(maskedNote(masked));
+  if (doc.leftOut) notes.push(`Not included: ${listWords(doc.leftOut)}.`);
   const cut = parts.some((part) => part.type === "text" ? part.cut : part.why === "limit");
   return {
     deliveryMode: "inline_text",
@@ -220,6 +225,46 @@ export function layOutDocument(doc: DocumentText, picked: readonly number[] | nu
   };
 }
 
+const maskedNote = (count: number) =>
+  `${count === 1 ? "1 string that looks" : `${count} strings that look`} like a secret ${count === 1 ? "was" : "were"} replaced with a [REDACTED] mark.`;
+
+/** What a block gets from its picture: the text in it, or the reason there is none. */
+type PictureBlock = Pick<PreparedAttachmentBlock, "deliveryMode" | "image" | "text" | "includedBytes" | "truncated" | "note">;
+
+/** Null: the hub is still reading the text. The picture itself is not sent in any case. */
+export function layOutPicture(found: PictureText | null, room: number): PictureBlock {
+  if (!found) {
+    return { deliveryMode: "metadata_only", image: { reading: true }, note: "The hub was still reading the text in this picture." };
+  }
+  if (found.failure) return { deliveryMode: "metadata_only", note: imageFailureReason(found.failure) };
+  const facts = { width: found.width, height: found.height, ...(found.animated ? { animated: true } : {}) };
+  const nameOnly = (note: string): PictureBlock => ({ deliveryMode: "metadata_only", image: facts, note });
+  if (!found.text) return nameOnly("No readable text was found in this picture, and the picture itself is not sent to agents yet.");
+  if (room <= 0) return nameOnly(LIMIT_USED_NOTE);
+  const encoded = Buffer.from(found.text);
+  const head = encoded.length > room ? decodeTextHead(encoded, room) : null;
+  const text = head ? head.text : found.text;
+  if (!text.trim()) return nameOnly(LIMIT_USED_NOTE);
+  const unsureLines = unsureRange(found, text.split("\n").length);
+  const notes = [
+    ...(found.animated ? ["This picture moves. Only its first frame was read."] : []),
+    ...(found.masked > 0 ? [maskedNote(found.masked)] : [])
+  ];
+  return {
+    deliveryMode: "inline_text",
+    text,
+    includedBytes: head ? head.bytes : encoded.length,
+    image: { ...facts, ...(unsureLines ? { unsureLines } : {}), ...(found.masked > 0 ? { masked: found.masked } : {}) },
+    ...(head ? { truncated: true } : {}),
+    ...(notes.length > 0 ? { note: notes.join(" ") } : {})
+  };
+}
+
+/** How long a send waits for text that is still being read. He sees the spinner of Send meanwhile. */
+export const PICTURE_WAIT_SEND_MS = 4_000;
+/** A preview answers sooner: it shows that the text is being read, and asks again. */
+export const PICTURE_WAIT_PREVIEW_MS = 600;
+
 export interface PreparedSentAttachments {
   receipts: MessageAttachmentReceipt[];
   envelope: PreparedAttachmentEnvelope;
@@ -230,6 +275,9 @@ export interface PreparedSentAttachments {
 export async function prepareSentAttachments(opts: {
   storage: AttachmentStorage;
   documents: DocumentReader;
+  pictures: PictureReader;
+  /** How long to wait for text that is still being read in a picture. */
+  pictureWaitMs?: number;
   items: readonly AttachmentSendItemInput[];
   workspaceId: string;
   threadId: string | null;
@@ -264,11 +312,15 @@ export async function prepareSentAttachments(opts: {
   // Documents are read side by side: the wait for a batch is the wait for its slowest file.
   const kinds = blobs.map((blob) => storage.getSafetyReport(blob.id, scope)?.detectedKind ?? kindFromMetadata(blob));
   const plans = blobs.map((blob, index) => documentPlan(kinds[index]!, blob));
-  const documents = await Promise.all(
-    plans.map((plan, index) =>
-      plan && "format" in plan ? opts.documents.read(blobs[index]!, plan.format, selectedPages(items[index]!.selection), scope) : null
-    )
-  );
+  const waitMs = opts.pictureWaitMs ?? PICTURE_WAIT_SEND_MS;
+  const [documents, pictures] = await Promise.all([
+    Promise.all(
+      plans.map((plan, index) =>
+        plan && "format" in plan ? opts.documents.read(blobs[index]!, plan.format, selectedPages(items[index]!.selection), scope) : null
+      )
+    ),
+    Promise.all(blobs.map((blob, index) => (kinds[index] === "image" ? opts.pictures.text(blob, waitMs, scope) : null)))
+  ]);
 
   const blocks: PreparedAttachmentBlock[] = [];
   let inlineBytes = 0;
@@ -289,6 +341,12 @@ export async function prepareSentAttachments(opts: {
     const doc = documents[index];
     if (doc) {
       const laidOut = layOutDocument(doc, selectedPages(items[index]!.selection), room);
+      inlineBytes += laidOut.includedBytes ?? 0;
+      blocks.push({ ...base, ...laidOut });
+      continue;
+    }
+    if (kind === "image") {
+      const laidOut = layOutPicture(pictures[index]!, room);
       inlineBytes += laidOut.includedBytes ?? 0;
       blocks.push({ ...base, ...laidOut });
       continue;
@@ -357,6 +415,7 @@ export const GROK_FILES_UNSUPPORTED_REASON =
 export async function buildAttachmentSendPreview(opts: {
   storage: AttachmentStorage;
   documents: DocumentReader;
+  pictures: PictureReader;
   items: readonly AttachmentSendItemInput[];
   workspaceId: string;
   threadId: string | null;
@@ -389,6 +448,8 @@ export async function buildAttachmentSendPreview(opts: {
   const prepared = await prepareSentAttachments({
     storage: opts.storage,
     documents: opts.documents,
+    pictures: opts.pictures,
+    pictureWaitMs: PICTURE_WAIT_PREVIEW_MS,
     items,
     workspaceId: opts.workspaceId,
     threadId: opts.threadId,
@@ -482,7 +543,7 @@ export function assertHeavySendApproved(opts: {
       parts.push(`about ${heavy.estimatedAddedTokens.toLocaleString("en-US")} added tokens (est.)`);
     }
     if (heavy.reasons.includes("images")) {
-      parts.push(`${heavy.imageCount} images`);
+      parts.push(`the text of ${heavy.imageCount} pictures`);
     }
     throw new AttachmentStorageError(
       409,

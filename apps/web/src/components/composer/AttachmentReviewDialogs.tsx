@@ -34,7 +34,7 @@ export function HeavySendDialog({ prompt }: { prompt: HeavySendPromptState | nul
   }
   if (prompt && reasons.includes("images")) {
     summaryParts.push(
-      `${prompt.heavy.imageCount} images (over ${ATTACHMENT_WARN_IMAGE_COUNT})`
+      `the text of ${prompt.heavy.imageCount} pictures (over ${ATTACHMENT_WARN_IMAGE_COUNT})`
     );
   }
 
