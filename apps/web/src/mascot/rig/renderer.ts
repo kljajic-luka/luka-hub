@@ -13,7 +13,25 @@
 // With Calm UI on (ADR 0066 slice 03) it takes a `clock`: every buddy then shares one 8 fps
 // timer (scheduler.ts), rests completely when no agent is at work, and stands still for as long
 // as the page's one decision says so (`watchDecorationHold` in motion/governor.ts).
+//
+// At rest on that clock the full-size buddy lives (ADR 0066 slice 07, idle.ts): it blinks,
+// breathes, glances, fidgets, follows the pointer and falls asleep, exactly as the approved mock.
 import atlasUrl from "./atlas.png";
+import {
+  advanceIdleLife,
+  createIdleLife,
+  idleOps,
+  idlePoseAt,
+  idleStillPose,
+  isNight,
+  msToNightChange,
+  nextFidgetInTurn,
+  nextIdleChange,
+  resetIdleLife,
+  settleIdleLife,
+  type IdleLife
+} from "./idle.ts";
+import type { Fidget, IdlePose } from "./idleSpec.ts";
 import {
   createLifeDirector,
   nextLifeEventFrame,
@@ -25,6 +43,7 @@ import {
 import {
   BLINK_CLIPS,
   BLINK_SLOW_CLIP,
+  FPS,
   FRAME_MS,
   TICK_BLINKS,
   TICK_FRAMES,
@@ -36,7 +55,7 @@ import {
   type RigState
 } from "./motion.ts";
 import { RIG_ART } from "./parts.ts";
-import { canBlink, drawOps, nextChange, type RigTimeline } from "./pose.ts";
+import { canBlink, drawOps, nextChange, type DrawOp, type RigTimeline } from "./pose.ts";
 import type { RigClock } from "./scheduler.ts";
 
 let atlasPromise: Promise<HTMLImageElement> | null = null;
@@ -61,6 +80,13 @@ export function loadRigAtlas(): Promise<HTMLImageElement> {
 export type BuddyMode = "full" | "mini" | "still";
 
 /**
+ * With Calm UI on the canvas is this many rig pixels larger than the 64 grid on every side: the
+ * mock's sway reaches one art pixel past the left edge, its hop one past the top and its sleep
+ * Z two past the right.
+ */
+export const RIG_PAD = 8;
+
+/**
  * Why a buddy on the shared clock holds still. `still`: it can be seen, so news (a question,
  * the end of a run) draws its still pose once. `unseen`: nothing is drawn until it can be seen again.
  */
@@ -78,6 +104,12 @@ export interface PixelBuddyControls {
   setSpeedMultiplier(speed: number): void;
   /** Look somewhere, or null to let the idle life director wander on its own. */
   setGaze(gaze: Gaze | null): void;
+  /** At rest on the shared clock: play one fidget now (the mock's "Try a fidget"). */
+  playFidget(fidget: Fidget): void;
+  /** At rest on the shared clock: fall asleep now (the mock's "Sleep now"). */
+  sleepNow(): void;
+  /** The pose of its life at rest as last drawn, or null when something else is showing. */
+  readonly idlePose: IdlePose | null;
   /** Draw calls since mount, for the Lab's idle-cost readout. */
   readonly draws: number;
   /** Most recent behaviour picked by the idle shuffle bag. */
@@ -94,6 +126,12 @@ export interface PixelBuddyOptions {
   /** The page's shared 8 fps clock. Without it the buddy keeps its own timer, as before Calm UI. */
   clock?: RigClock;
   hold?: BuddyHold;
+  /** Transparent rig pixels around the 64 grid, so a sway, a hop and the sleep Z are not cut off. */
+  pad?: number;
+  /** Local time, for the sleep clock (23:00 to 06:00 sleeps sooner). */
+  wallNow?: () => Date;
+  /** Which fidget may play now, or null for none. Default: each in turn, as the mock. */
+  pickFidget?: (last: Fidget | null) => Fidget | null;
   onIdleBehaviour?: (behaviour: IdleBehaviour) => void;
 }
 
@@ -104,6 +142,13 @@ export class PixelBuddy implements PixelBuddyControls {
   private readonly now: () => number;
   private readonly clock: RigClock | null;
   private hold: BuddyHold;
+  private readonly pad: number;
+  private readonly wallNow: () => Date;
+  private readonly pickFidget: (last: Fidget | null) => Fidget | null;
+  /** Its life at rest, while the state is idle on the shared clock. */
+  private idle: IdleLife | null = null;
+  private cursor: IdleLife["cursor"] = null;
+  private shownIdlePose: IdlePose | null = null;
   private readonly onIdleBehaviour?: (behaviour: IdleBehaviour) => void;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private elapsedFrames = 0;
@@ -127,6 +172,9 @@ export class PixelBuddy implements PixelBuddyControls {
     const clock = opts.clock ?? null;
     this.clock = clock;
     this.hold = opts.hold ?? null;
+    this.pad = opts.pad ?? 0;
+    this.wallNow = opts.wallNow ?? (() => new Date());
+    this.pickFidget = opts.pickFidget ?? nextFidgetInTurn;
     this.now = clock ? () => clock.now() : (opts.now ?? (() => performance.now()));
     this.onIdleBehaviour = opts.onIdleBehaviour;
     this.mode = opts.mode ?? "full";
@@ -164,6 +212,10 @@ export class PixelBuddy implements PixelBuddyControls {
 
   get lastIdleBehaviour(): IdleBehaviour | null {
     return this.life.lastBehaviour;
+  }
+
+  get idlePose(): IdlePose | null {
+    return this.shownIdlePose;
   }
 
   /** Change state; `animate` plays the enter clip (the stateChanged trigger). */
@@ -245,6 +297,12 @@ export class PixelBuddy implements PixelBuddyControls {
   private playBlink(kind: BlinkKind): void {
     if (this.t.reducedMotion || !canBlink(this.t.state) || this.resting()) return;
     const frame = this.frame();
+    if (this.livesAtRest() && this.idle) {
+      // At rest there is one blink: the mock's.
+      if (this.idle.asleepAt === null) this.idle = { ...this.idle, blinkAt: this.msAt(frame) };
+      this.render();
+      return;
+    }
     this.t = { ...this.t, frame, blink: { start: frame, ...this.blinkClip(kind) } };
     this.render();
   }
@@ -263,6 +321,41 @@ export class PixelBuddy implements PixelBuddyControls {
   setGaze(gaze: Gaze | null): void {
     this.hostGaze = gaze;
     this.render();
+  }
+
+  playFidget(fidget: Fidget): void {
+    if (!this.idle || this.resting()) return;
+    const now = this.msAt(this.frame());
+    this.idle = { ...resetIdleLife(this.idle, now), fidget, fidgetAt: now, lastFidget: fidget };
+    this.render();
+  }
+
+  sleepNow(): void {
+    if (!this.idle || this.resting()) return;
+    const now = this.msAt(this.frame());
+    this.idle = { ...resetIdleLife(this.idle, now), asleepAt: now };
+    this.render();
+  }
+
+  /**
+   * Luka typed, clicked or scrolled: the idle time starts over and a sleeping Soot wakes.
+   * Held still (he is typing), nothing is drawn for it: Soot is awake when the hold ends.
+   */
+  noteInput(): void {
+    if (!this.idle) return;
+    this.idle = resetIdleLife(this.idle, this.msAt(this.frame()));
+    if (!this.resting()) this.render();
+  }
+
+  /**
+   * Where the eyes look for the pointer (`cursorGaze` in idle.ts), or null when it is out of
+   * reach. The host reads the pointer at most every 250 ms; the eyes move on the next tick.
+   */
+  setCursor(cursor: IdleLife["cursor"]): void {
+    if (cursor?.dx === this.cursor?.dx && cursor?.dy === this.cursor?.dy) return;
+    this.cursor = cursor;
+    if (!this.clock || !this.idle || this.resting() || this.unseen()) return;
+    this.clock.wake(this, this.now() + TICK_MS, () => this.render());
   }
 
   setOnScreen(onScreen: boolean): void {
@@ -351,6 +444,7 @@ export class PixelBuddy implements PixelBuddyControls {
       if (!this.clock || this.disposed) return;
       // It stops where it stands, but never with its eyes shut or a hand half raised.
       this.t = { ...this.t, blink: null, moment: null, boopStart: null };
+      if (this.idle) this.idle = settleIdleLife(this.idle);
       this.render();
     }
   }
@@ -380,20 +474,53 @@ export class PixelBuddy implements PixelBuddyControls {
     }
   }
 
+  /** Idle on the shared clock at full size: Soot lives (idle.ts) instead of only resting. */
+  private livesAtRest(): boolean {
+    return this.clock !== null && this.mode === "full" && this.t.state === "idle" && !this.t.reducedMotion && !this.t.calmPose && this.hostGaze === null;
+  }
+
+  /** A frame as milliseconds of the buddy's own clock. */
+  private msAt(frame: number): number {
+    return Math.round((frame * 1000) / FPS);
+  }
+
   private render(): void {
     if (this.disposed) return;
     this.clearTimer();
     // Nobody can see it: the next look at it draws what is true then.
     if (this.unseen()) return;
     const frame = this.frame();
-    if (!this.resting()) this.runEvents(frame);
+    const resting = this.resting();
+    const lives = this.livesAtRest();
+    if (!lives) this.idle = null;
+    else if (!this.idle) this.idle = createIdleLife(this.msAt(frame));
+    if (!resting && !lives) this.runEvents(frame);
     const gaze = this.hostGaze ?? this.life.activeGaze;
     this.t = { ...this.t, frame, gaze };
-    this.draw();
-    if (this.runningSince === null) return;
     const nextPose = nextChange(this.t);
-    const nextLife = this.t.calmPose ? null : nextLifeEventFrame(this.life);
-    const next = Math.min(nextPose ?? Infinity, nextLife ?? Infinity);
+    let next = nextPose ?? Infinity;
+    // An enter clip, a boop or a wave plays first; then its life at rest goes on.
+    if (this.idle && nextPose === null) {
+      const now = this.msAt(frame);
+      this.idle = { ...this.idle, cursor: this.cursor };
+      if (resting) {
+        this.shownIdlePose = idleStillPose(this.idle);
+      } else {
+        const wall = this.wallNow();
+        this.idle = advanceIdleLife(this.idle, now, { random: this.random, night: isNight(wall), pickFidget: this.pickFidget });
+        this.shownIdlePose = idlePoseAt(this.idle, now);
+        next = (nextIdleChange(this.idle, now, msToNightChange(wall) * this.speed) * FPS) / 1000;
+      }
+      this.draw(idleOps(this.shownIdlePose));
+    } else {
+      this.shownIdlePose = null;
+      this.draw(drawOps(this.t));
+      if (!this.idle) {
+        const nextLife = this.t.calmPose ? null : nextLifeEventFrame(this.life);
+        next = Math.min(next, nextLife ?? Infinity);
+      }
+    }
+    if (this.runningSince === null) return;
     if (!Number.isFinite(next)) return;
     const framesAway = Math.max(0, next - this.exactFrame());
     if (this.clock) {
@@ -405,19 +532,18 @@ export class PixelBuddy implements PixelBuddyControls {
     this.timer = setTimeout(() => this.render(), delayMs + 1);
   }
 
-  private draw(): void {
-    const ops = drawOps(this.t);
+  private draw(ops: DrawOp[]): void {
     const signature = ops.map((o) => `${o.part}:${o.x}:${o.y}:${o.row ?? ""}`).join("|");
     if (signature === this.lastSignature) return;
     this.lastSignature = signature;
-    const { ctx } = this;
-    ctx.clearRect(0, 0, RIG_ART.grid, RIG_ART.grid);
+    const { ctx, pad } = this;
+    ctx.clearRect(0, 0, RIG_ART.grid + 2 * pad, RIG_ART.grid + 2 * pad);
     for (const op of ops) {
       const p = RIG_ART.parts[op.part];
       if (!p) continue;
       const row = op.row ?? 0;
       const rows = op.rows ?? p.h;
-      ctx.drawImage(this.atlas, p.sx, p.sy + row, p.w, rows, op.x, op.y, p.w, rows);
+      ctx.drawImage(this.atlas, p.sx, p.sy + row, p.w, rows, op.x + pad, op.y + pad, p.w, rows);
     }
     this.drawCount++;
   }

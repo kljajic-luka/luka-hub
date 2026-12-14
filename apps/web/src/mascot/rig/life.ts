@@ -61,8 +61,9 @@ export interface BlinkSchedule {
 }
 
 /**
- * At rest on the shared clock: one single blink every 7 to 12 s. A blink is two draws, so even
- * the shortest gap stays under the budget of 0.3 draws a second.
+ * At rest on the shared clock with a question, a finish or a failure showing: one single blink
+ * every 7 to 12 s. A blink is two draws, so even the shortest gap stays under 0.3 draws a
+ * second. Idle is not here: there Soot lives by idle.ts (ADR 0066 slice 07).
  */
 export const RESTING_BLINK_GAP = [420, 720] as const;
 

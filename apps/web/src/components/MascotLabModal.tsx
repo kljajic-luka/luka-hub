@@ -1,10 +1,12 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { Eye, FastForward, FlaskConical, Hand, Sparkles, Volume2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { FIDGET_LABELS, FIDGETS } from "../mascot/rig/idleSpec.ts";
 import type { IdleBehaviour } from "../mascot/rig/life.ts";
 import type { Gaze } from "../mascot/rig/motion.ts";
 import type { PixelBuddyControls } from "../mascot/rig/renderer.ts";
 import type { MascotState } from "../types.ts";
+import { useCalmUi } from "../utils/calmUi.ts";
 import { playSound, SOUND_EVENTS } from "../utils/sounds.ts";
 import { MASCOT_STATE_LABELS, MASCOT_STATES } from "../utils/mascot.ts";
 import { MascotSprite } from "./MascotSprite.tsx";
@@ -42,6 +44,7 @@ interface MascotLabModalProps {
 }
 
 export function MascotLabModal({ open, onOpenChange }: MascotLabModalProps) {
+  const calm = useCalmUi();
   const [tab, setTab] = useState<"stage" | "living">("stage");
   const [activeState, setActiveState] = useState<MascotState>("idle");
   const [zoom, setZoom] = useState<(typeof LAB_ZOOMS)[number]>(4);
@@ -557,6 +560,28 @@ export function MascotLabModal({ open, onOpenChange }: MascotLabModalProps) {
                         className="btn btn-sm"
                       >
                         Double blink
+                      </button>
+                    </div>
+                    {/* Its life at rest (ADR 0066 slice 07): each fidget and sleep, on demand. */}
+                    <div className="flex flex-wrap gap-1.5" data-lab-idle-life>
+                      {FIDGETS.map((fidget) => (
+                        <button
+                          key={fidget}
+                          type="button"
+                          disabled={!calm || livingState !== "idle"}
+                          onClick={() => livingControls.current?.playFidget(fidget)}
+                          className="btn btn-sm"
+                        >
+                          {FIDGET_LABELS[fidget]}
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        disabled={!calm || livingState !== "idle"}
+                        onClick={() => livingControls.current?.sleepNow()}
+                        className="btn btn-sm"
+                      >
+                        Sleep now
                       </button>
                     </div>
                     <div className="flex flex-wrap gap-1 pt-1">

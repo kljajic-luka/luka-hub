@@ -108,13 +108,17 @@ describe("buddies on the shared clock", () => {
     return draws.length - before;
   };
 
-  it("rests at 0.3 draws a second or fewer in every minute of an hour, and still blinks", () => {
+  it("rests inside its limit in every minute of an hour, and still blinks", () => {
+    // Slice 03's limit was 0.3 draws a second. Slice 07 raised it for Soot's life at rest, as
+    // Luka decided on 2026-12-14: 2.05 awake (the mock's blink every 3 to 7 s is 1.4 of it, the
+    // mock's breath 0.33, a glance and a fidget the rest) and 1.4 asleep, after ten idle minutes.
+    // `idleLife.test.ts` holds each motion to its share. A question at rest keeps 0.3 (below).
     for (const seed of [1, 2, 3, 4, 5]) {
       const buddy = make("idle", { random: createSeededRandom(seed) });
       for (let minute = 0; minute < 60; minute += 1) {
         const n = during(60 * SECOND);
         expect(n).toBeGreaterThan(0);
-        expect(n / 60).toBeLessThanOrEqual(0.3);
+        expect(n / 60).toBeLessThanOrEqual(minute < 10 ? 2.05 : 1.4);
       }
       buddy.dispose();
     }

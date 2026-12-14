@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type Ref } from "react";
-import { watchDecorationHold } from "../motion/governor.ts";
+import { askFlourish, watchDecorationHold, watchInput } from "../motion/governor.ts";
 import type { MascotState } from "../types.ts";
 import { useCalmUi } from "../utils/calmUi.ts";
 import {
@@ -10,9 +10,11 @@ import {
   type RigDriver
 } from "../utils/mascotRig.ts";
 import { onA11yChange, reduceMotion } from "../utils/a11yFlags.ts";
+import { cursorGaze } from "./rig/idle.ts";
+import { IDLE_TIMING, type Fidget } from "./rig/idleSpec.ts";
 import type { IdleBehaviour } from "./rig/life.ts";
 import { RIG_ART } from "./rig/parts.ts";
-import { loadRigAtlas, PixelBuddy, type BuddyMode, type PixelBuddyControls } from "./rig/renderer.ts";
+import { loadRigAtlas, PixelBuddy, RIG_PAD, type BuddyMode, type PixelBuddyControls } from "./rig/renderer.ts";
 import { rigClock } from "./rig/scheduler.ts";
 
 /** Reduce Motion from the media query or the native shell (`data-reduce-motion`, ADR 0048 E2). */
@@ -95,6 +97,9 @@ export function PixelBuddyCanvas({
   const latest = useRef({ state, reduced, immediate, mode, speedMultiplier, onIdleBehaviour, onUnavailable });
   latest.current = { state, reduced, immediate, mode, speedMultiplier, onIdleBehaviour, onUnavailable };
   const { px, offset } = rigDisplaySize(size);
+  // Room for the sway, the hop and the sleep Z of its life at rest (slice 07). The box keeps its size.
+  const pad = calm ? RIG_PAD : 0;
+  const cells = RIG_ART.grid + 2 * pad;
   const imageRendering = rigImageRendering(px, useDevicePixelRatio());
 
   // Create the renderer once the shared atlas has loaded.
@@ -118,6 +123,12 @@ export function PixelBuddyCanvas({
           mode: latest.current.mode,
           speedMultiplier: latest.current.speedMultiplier,
           clock: calm ? rigClock() : undefined,
+          pad,
+          // A fidget is an optional effect like any other: the flourish limits pick it (slice 02).
+          pickFidget: () => {
+            const answer = askFlourish("fidget");
+            return answer.granted ? (answer.variant as Fidget | null) : null;
+          },
           // Nothing is drawn until the watch below says whether it can be seen.
           hold: calm ? "unseen" : null,
           onIdleBehaviour: (b) => latest.current.onIdleBehaviour?.(b)
@@ -128,7 +139,15 @@ export function PixelBuddyCanvas({
         buddy.setPageVisible(!document.hidden);
         buddy.setWindowFocused(document.hasFocus());
         buddy.setOnScreen(onScreenRef.current);
-        if (calm) unwatch = watchDecorationHold((hold) => buddy.setHold(hold === null ? null : hold === "hidden" ? "unseen" : "still"));
+        if (calm) {
+          const unhold = watchDecorationHold((hold) => buddy.setHold(hold === null ? null : hold === "hidden" ? "unseen" : "still"));
+          // A key, a click, a tap or a scroll: the idle time starts over and a sleeping Soot wakes.
+          const uninput = watchInput(() => buddy.noteInput());
+          unwatch = () => {
+            unhold();
+            uninput();
+          };
+        }
       })
       .catch(() => {
         if (!cancelled) latest.current.onUnavailable();
@@ -203,6 +222,41 @@ export function PixelBuddyCanvas({
     };
   }, []);
 
+  // At rest its eyes follow a mouse within 120 px, read at most every 250 ms (ADR 0066 decision 4).
+  useEffect(() => {
+    if (!calm || mode !== "full") return;
+    let at: { x: number; y: number } | null = null;
+    let readAt = Number.NEGATIVE_INFINITY;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const read = () => {
+      timer = null;
+      const buddy = buddyRef.current;
+      const canvas = canvasRef.current;
+      if (!at || !buddy || !canvas || latest.current.state !== "idle") return;
+      readAt = performance.now();
+      // The mock's centre: the middle of the art, twelve art pixels above the feet.
+      const box = canvas.getBoundingClientRect();
+      const unit = box.width / cells;
+      const x = box.left + (pad + RIG_ART.centreX) * unit;
+      const y = box.top + (pad + RIG_ART.baselineY - 24) * unit;
+      buddy.setCursor(cursorGaze(at.x - x, at.y - y));
+    };
+    const onMove = (e: PointerEvent) => {
+      if (e.pointerType !== "mouse") return;
+      at = { x: e.clientX, y: e.clientY };
+      if (timer !== null) return;
+      const wait = readAt + IDLE_TIMING.cursorEveryMs - performance.now();
+      if (wait <= 0) read();
+      else timer = setTimeout(read, wait);
+    };
+    window.addEventListener("pointermove", onMove, { passive: true });
+    return () => {
+      window.removeEventListener("pointermove", onMove);
+      if (timer !== null) clearTimeout(timer);
+      buddyRef.current?.setCursor(null);
+    };
+  }, [calm, mode, cells, pad]);
+
   // Boop when the button the buddy sits in is pressed (disabled for ADR 0018 LivingBuddy).
   useEffect(() => {
     if (disableBoop) return;
@@ -237,14 +291,14 @@ export function PixelBuddyCanvas({
     >
       <canvas
         ref={canvasRef}
-        width={RIG_ART.grid}
-        height={RIG_ART.grid}
+        width={cells}
+        height={cells}
         style={{
           position: "absolute",
-          left: offset,
-          top: offset,
-          width: px,
-          height: px,
+          left: offset - (pad * px) / RIG_ART.grid,
+          top: offset - (pad * px) / RIG_ART.grid,
+          width: (cells * px) / RIG_ART.grid,
+          height: (cells * px) / RIG_ART.grid,
           imageRendering,
           pointerEvents: "none"
         }}
