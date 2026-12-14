@@ -39,14 +39,15 @@ const SMOKE = ["webfonts", "mac-conventions"];
 const SURFACES = ["idle-chroma", "a11y-modes", "focus-ring", "calm-title-bar", ...group("calm-audit")];
 
 /**
- * Areas whose pictures and behaviour stay inside known craft checks. `files` must be imported
- * only from the area itself or from `hosts` (a test checks it), so a file that gets a new user
- * falls out of its narrow selection instead of being missed.
+ * Areas whose pictures and behaviour stay inside known craft checks. Only for parts that appear
+ * on demand: what is on every page, such as the Auto-runs control in the header, can break every
+ * check (seeded on 2026-12-14: 27 failed, a narrow mapping had picked 16). `files` must be
+ * imported only from the area itself or from `hosts`; a test fails when one gets a new user.
  */
 export const CRAFT_AREAS = [
   {
-    name: "auto-runs",
-    files: /^apps\/web\/src\/(?:components\/AutoRun\w*\.tsx|hooks\/useAutoRunPage\.ts)$/,
+    name: "an Auto-runs job's page",
+    files: /^apps\/web\/src\/components\/AutoRunPage\.tsx$/,
     hosts: ["apps/web/src/App.tsx"],
     craft: ["auto-run-card", "auto-run-page", ...SURFACES]
   },

@@ -76,11 +76,12 @@ describe("which checks a change affects", { timeout: 30_000 }, () => {
   it("keeps documents and tests away from the browser, and product code on all of craft unless its area is mapped", () => {
     expect(plan("docs/ui-spec.md")).toMatchObject({ full: null, craft: [], checks: ["preflight", "test"] });
     expect(plan("apps/web/test/motion.test.ts")).toMatchObject({ craft: [], checks: ["preflight", "lint", "test"] });
-    for (const f of ["apps/web/src/App.tsx", "apps/web/src/styles.css", "apps/web/src/utils/format.ts", "apps/server/src/server.ts", "packages/core/src/types.ts", "apps/web/public/manifest.webmanifest", "apps/web/index.html", "ops/qa/openThread.mjs", "ops/qa/craft/calmPage.mjs", "ops/qa/craft/browser.mjs"]) expect(plan(f).craft, f).toBe("all");
+    // The Auto-runs card is in the header of every page: breaking it broke every check when it was mapped.
+    for (const f of ["apps/web/src/components/AutoRunCard.tsx", "apps/web/src/hooks/useAutoRunPage.ts", "apps/web/src/App.tsx", "apps/web/src/styles.css", "apps/web/src/utils/format.ts", "apps/server/src/server.ts", "packages/core/src/types.ts", "apps/web/public/manifest.webmanifest", "apps/web/index.html", "ops/qa/openThread.mjs", "ops/qa/craft/calmPage.mjs", "ops/qa/craft/browser.mjs"]) expect(plan(f).craft, f).toBe("all");
     expect(plan("ops/qa/craft/calmReplies.mjs").craft).toEqual(["calm-replies"]);
-    expect(plan("apps/web/src/components/AutoRunCard.tsx").craft).toEqual(expect.arrayContaining(["auto-run-card", "auto-run-page", "contrast", "focus-ring", "webfonts", "calm-audit-a11y"]));
+    expect(plan("apps/web/src/components/AutoRunPage.tsx").craft).toEqual(expect.arrayContaining(["auto-run-card", "auto-run-page", "contrast", "focus-ring", "webfonts", "calm-audit-a11y"]));
     // The widest of several changes wins.
-    expect(plan("apps/web/src/components/AutoRunCard.tsx", "apps/web/src/App.tsx").craft).toBe("all");
+    expect(plan("apps/web/src/components/AutoRunPage.tsx", "apps/web/src/App.tsx").craft).toBe("all");
   });
 
   it("maps an area only while its files are used inside it or by its named hosts", () => {
