@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { componentName, nativeSnapshot } from "../src/craft/pointNote.ts";
+import { componentName, heldStill, nativeSnapshot, twoFingers } from "../src/craft/pointNote.ts";
 
 type Fake = {
   tagName: string;
@@ -66,5 +66,20 @@ describe("native snapshot bridge", () => {
       webkit: { messageHandlers: { lukaApp: { postMessage: (b: { id: number }) => setTimeout(() => (win as { __lukaCraftSnapshot?: (id: number, d: string) => void }).__lukaCraftSnapshot?.(b.id, ""), 1) } } }
     };
     expect(await nativeSnapshot({ x: 0, y: 0, width: 1, height: 1 }, win as unknown as Window)).toBeNull();
+  });
+});
+
+describe("a two-finger hold (iPhone)", () => {
+  const at = (x1: number, y1: number, x2: number, y2: number) => twoFingers({ clientX: x1, clientY: y1 }, { clientX: x2, clientY: y2 });
+  const down = at(100, 300, 200, 300);
+
+  it("allows the small movements of a resting hand", () => {
+    expect(heldStill(down, at(104, 303, 205, 297))).toBe(true);
+  });
+
+  it("is not a scroll, and not a pinch, which keeps its middle where it is", () => {
+    expect(heldStill(down, at(100, 330, 200, 330))).toBe(false);
+    expect(heldStill(down, at(80, 300, 220, 300))).toBe(false);
+    expect(heldStill(down, at(120, 300, 180, 300))).toBe(false);
   });
 });

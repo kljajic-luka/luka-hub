@@ -144,3 +144,22 @@ export async function domSnapshot(el: Element, rect: NoteRect): Promise<string |
 export async function captureElement(el: Element, rect: NoteRect = rectOf(el)): Promise<string | null> {
   return (await nativeSnapshot(rect)) ?? (await domSnapshot(el, rect));
 }
+
+/** Two fingers on the screen: the point between them, and how far they are apart. */
+export interface TwoFingers {
+  x: number;
+  y: number;
+  apart: number;
+}
+
+type Finger = Pick<Touch, "clientX" | "clientY">;
+export const twoFingers = (a: Finger, b: Finger): TwoFingers => ({
+  x: (a.clientX + b.clientX) / 2,
+  y: (a.clientY + b.clientY) / 2,
+  apart: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)
+});
+
+const MOVE_SLOP = 12;
+/** A pinch leaves the point between the fingers where it is, so only their distance gives it away. */
+export const heldStill = (from: TwoFingers, to: TwoFingers): boolean =>
+  Math.hypot(to.x - from.x, to.y - from.y) <= MOVE_SLOP && Math.abs(to.apart - from.apart) <= MOVE_SLOP;

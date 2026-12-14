@@ -581,7 +581,8 @@ extension ComposerUITests {
     let words = "Only the streak card. Fix the error in this screenshot."
     wait("the words to stand after his own") { self.fieldText == words }
     XCTAssertTrue(app.keyboards.firstMatch.exists, "the shortcut closed the keyboard")
-    XCTAssertFalse(pageText("I got 1 file").exists, "the shortcut sent the message")
+    // The thread still holds what the tests before sent, so this asks for this photo.
+    XCTAssertFalse(pageText("crash-phone.heic (").exists, "the shortcut sent the message")
     field.typeText(" Today.")
     wait("typing to go on at the end") { self.fieldText == words + " Today." }
     wait("the shortcuts to go") { !fix.exists }
@@ -601,6 +602,8 @@ extension ComposerUITests {
     shot("photo-original")
     picture.pinch(withScale: 2, velocity: 2)
     wait("the pinch to zoom the picture") { picture.frame.width > before * 1.3 }
+    RunLoop.current.run(until: Date().addingTimeInterval(1))
+    XCTAssertFalse(pageElement("Craft note").exists, "the pinch counted as a two-finger hold and opened a note")
     shot("photo-original-zoomed")
 
     app.webViews.buttons["Close attachment preview"].firstMatch.tap()
