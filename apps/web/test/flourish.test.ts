@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSeededRandom } from "../src/mascot/rig/life.ts";
 import {
   askFlourish,
-  decorationFrozen,
   FLOURISH_KEY,
   installMotionGovernor,
   markLastFlourish,
@@ -10,7 +9,8 @@ import {
   noteTyping,
   readFlourishBook,
   resetFlourishSignals,
-  setPowerSaving
+  setPowerSaving,
+  watchDecorationHold
 } from "../src/motion/governor.ts";
 import { calmStatus } from "../src/utils/calmStatus.ts";
 import {
@@ -368,6 +368,7 @@ describe("the governor in a page", () => {
   let store: Map<string, string>;
   let broken: "no" | "write" | "all";
   let focus: boolean;
+  let hidden: boolean;
   let selection: { rangeCount: number; isCollapsed: boolean };
   let handlers: Map<string, Array<(e: unknown) => void>>;
   let uninstall: () => void;
@@ -378,13 +379,14 @@ describe("the governor in a page", () => {
     store = new Map([["calmUi", "1"]]);
     broken = "no";
     focus = true;
+    hidden = false;
     selection = { rangeCount: 0, isCollapsed: true };
     handlers = new Map();
     const listen = {
       addEventListener: (type: string, fn: (e: unknown) => void) => void handlers.set(type, [...(handlers.get(type) ?? []), fn]),
       removeEventListener: (type: string, fn: (e: unknown) => void) => void handlers.set(type, (handlers.get(type) ?? []).filter((f) => f !== fn))
     };
-    const doc = { ...listen, documentElement: { dataset: {} }, activeElement: null, visibilityState: "visible", hasFocus: () => focus, getAnimations: () => [] };
+    const doc = { ...listen, documentElement: { dataset: {} }, activeElement: null, get visibilityState() { return hidden ? "hidden" : "visible"; }, hasFocus: () => focus, getAnimations: () => [] };
     const win = {
       ...listen,
       document: doc,
@@ -419,7 +421,6 @@ describe("the governor in a page", () => {
     noteTyping();
     for (let i = 0; i < 20; i += 1) expect(askFlourish("finish-hop", { event: `r${i}` }).granted).toBe(true);
     expect(store.has(FLOURISH_KEY)).toBe(false);
-    expect(decorationFrozen()).toBe(false);
   });
 
   it("keeps one cap across a reload and a second tab", () => {
@@ -503,12 +504,59 @@ describe("the governor in a page", () => {
     expect(askFlourish("stroll").held).toBe("selecting");
     selection = { rangeCount: 1, isCollapsed: true };
     setPowerSaving(true);
-    expect([askFlourish("stroll").held, decorationFrozen()]).toEqual(["power", true]);
+    expect(askFlourish("stroll").held).toBe("power");
     setPowerSaving(false);
+    expect(askFlourish("stroll").granted).toBe(true);
+  });
+
+  it("tells what moves by itself to stop and start on the same rules, with no polling", () => {
+    const told: Array<FlourishHold | null> = [];
+    const unwatch = watchDecorationHold((hold) => told.push(hold));
+    const news = () => told.splice(0);
+    expect(news()).toEqual([null]);
+    expect(vi.getTimerCount()).toBe(0);
+
+    focus = false;
+    fire("blur");
+    focus = true;
+    fire("focus");
+    hidden = true;
+    fire("visibilitychange");
+    hidden = false;
+    fire("visibilitychange");
+    expect(news()).toEqual(["unfocused", null, "hidden", null]);
+    selection = { rangeCount: 1, isCollapsed: false };
+    fire("selectionchange");
+    selection = { rangeCount: 1, isCollapsed: true };
+    fire("selectionchange");
+    setPowerSaving(true);
+    setPowerSaving(false);
+    expect(news()).toEqual(["selecting", null, "power", null]);
+
+    // Typing on: one hold from the first key until 1.5 s after the last.
+    for (let i = 0; i < 20; i += 1) {
+      noteTyping();
+      pass(200);
+    }
+    expect(news()).toEqual(["typing"]);
+    pass(1299);
+    expect(news()).toEqual([]);
+    pass(2);
+    expect(news()).toEqual([null]);
+    // A scroll during typing outlasts it.
+    noteTyping();
     noteScrolling();
-    expect(decorationFrozen()).toBe(true);
-    pass(3000);
-    expect([askFlourish("stroll").granted, decorationFrozen()]).toEqual([true, false]);
+    pass(1501);
+    expect(news()).toEqual(["typing", "reading"]);
+    pass(1500);
+    expect(news()).toEqual([null]);
+    expect(vi.getTimerCount()).toBe(0);
+
+    noteTyping();
+    unwatch();
+    expect(vi.getTimerCount()).toBe(0);
+    setPowerSaving(true);
+    expect(news()).toEqual(["typing"]);
   });
 
   it("marks the last effect by name, once, and keeps only the count", () => {

@@ -10,7 +10,7 @@ import {
   type RefObject
 } from "react";
 import { usePrefersReducedMotion } from "../mascot/PixelBuddyCanvas.tsx";
-import { askFlourish, decorationFrozen } from "../motion/governor.ts";
+import { askFlourish, watchDecorationHold } from "../motion/governor.ts";
 import { durationToken, hopsForRun } from "../motion/tokens.ts";
 import type { PixelBuddyControls } from "../mascot/rig/renderer.ts";
 import type {
@@ -557,14 +557,26 @@ export function LivingBuddy({
       const ms = walkTo(target);
       timer = window.setTimeout(rest, ms);
     };
-    timer = window.setTimeout(stroll, 700);
+    const begin = () => {
+      timer = window.setTimeout(stroll, 700);
+    };
+    // Calm UI: stop mid-stride on the same signal as the rig, and wait without a timer.
+    const unwatch = limited
+      ? watchDecorationHold((hold) => {
+          window.clearTimeout(timer);
+          if (hold) holdStill();
+          else begin();
+        })
+      : undefined;
+    if (!limited) begin();
     return () => {
       cancelled = true;
+      unwatch?.();
       window.clearTimeout(timer);
       // Stop mid-stride where it stands (done hops in place, typing freezes it).
       holdStill();
     };
-  }, [wander, maxX, walkTo, holdStill]);
+  }, [wander, maxX, walkTo, holdStill, limited]);
 
   // Typing in the composer: freeze where it stands, so nothing moves under the user.
   useEffect(() => {
@@ -582,22 +594,33 @@ export function LivingBuddy({
     let arrive = 0;
     let t = 0;
     const home = () => {
-      if (decorationFrozen()) {
-        t = window.setTimeout(home, 1500);
-        return;
-      }
       const ms = walkTo(0);
       arrive = window.setTimeout(() => {
         setMoving(false);
         setWalk((w) => ({ ...w, facing: 1 }));
       }, ms);
     };
-    t = window.setTimeout(home, 900);
-    return () => {
+    const stop = () => {
       window.clearTimeout(t);
       window.clearTimeout(arrive);
     };
-  }, [napping, reducedMotion, calm, composerTyping, walkTo]);
+    const begin = () => {
+      t = window.setTimeout(home, 900);
+    };
+    if (!limited) {
+      begin();
+      return stop;
+    }
+    const unwatch = watchDecorationHold((hold) => {
+      stop();
+      if (hold) holdStill();
+      else begin();
+    });
+    return () => {
+      unwatch();
+      stop();
+    };
+  }, [napping, reducedMotion, calm, composerTyping, walkTo, holdStill, limited]);
 
   // Keep the buddy inside the lane when the composer narrows.
   useEffect(() => {

@@ -28,6 +28,33 @@ export type RigState = (typeof RIG_STATES)[number];
 export const FPS = 60;
 export const FRAME_MS = 1000 / FPS;
 
+// --- the shared clock's grid (ADR 0066 slice 03) -------------------------------------
+// With Calm UI on, every buddy draws on one 8 fps clock. A tick is 125 ms, 7.5 of the frames
+// above, and every key sits on a tick, so a short key (a 2-frame half blink) can't fall
+// between two draws and vanish.
+export const TICK_MS = 125;
+export const TICK_FRAMES = 7.5;
+
+/** Moves hold keys to the nearest tick. Each key keeps at least one tick to itself. */
+export function snapKeys<K extends readonly [number, unknown]>(keys: readonly K[]): K[] {
+  let at = -1;
+  return keys.map(([frame, value]) => {
+    at = Math.max(at + 1, Math.round(frame / TICK_FRAMES));
+    return [at * TICK_FRAMES, value] as unknown as K;
+  });
+}
+
+/** A clip's length on the grid: long enough for its last key to show. */
+export function snapLength(duration: number, lists: readonly (readonly (readonly [number, unknown])[])[], loop: boolean): number {
+  const last = Math.max(0, ...lists.map((keys) => keys[keys.length - 1]?.[0] ?? 0));
+  // A loop's last key is its rest value, the same as its first, so the wrap can stand in for it.
+  return Math.max(Math.round(duration / TICK_FRAMES) * TICK_FRAMES, last + (loop ? 0 : TICK_FRAMES));
+}
+
+export function snapTracks(tracks: Tracks): Tracks {
+  return Object.fromEntries(Object.entries(tracks).map(([name, keys]) => [name, snapKeys(keys as readonly Key[])]));
+}
+
 /**
  * Channels a clip can key. Offsets are added to the part's rest position.
  * body.squash: the body's height change in pixels about the ground line
@@ -195,6 +222,21 @@ export const LOOPS: Record<RigState, Clip> = {
   }
 };
 
+/** No ambient burst outlasts this (ADR 0066, WCAG 2.2.2). */
+export const BURST_FRAMES = 5 * FPS;
+/** States where an agent is at work: their loop says so and plays for as long as it is true. */
+export const WORKING_STATES: readonly RigState[] = ["thinking", "typing", "terminal", "searching", "sitting"];
+
+/**
+ * On the shared clock, how long a state's loop plays: nothing at rest, whole loops within one
+ * burst for news (a question, a finish, a failure), then the still pose, which says the same.
+ */
+export function loopPlayFrames(state: RigState, loopLength: number): number {
+  if (WORKING_STATES.includes(state)) return Number.POSITIVE_INFINITY;
+  if (state === "idle") return 0;
+  return Math.floor(BURST_FRAMES / loopLength) * loopLength;
+}
+
 export const ENTER: Clip = { duration: ENTER_FRAMES, loop: false, tracks: ENTER_TRACKS };
 
 // --- blinks -----------------------------------------------------------------------
@@ -226,6 +268,18 @@ export const BLINK_CLIPS = [
   { eyes: BLINK_DOUBLE, duration: 24, weight: 1 }
 ] as const;
 export const BLINK_SLOW_CLIP = { eyes: BLINK_SLOW, duration: 20 } as const;
+
+export interface BlinkClip {
+  eyes: readonly EyeKey[];
+  duration: number;
+}
+const T = TICK_FRAMES;
+/** The same blinks on the 8 fps clock: the lids are down for one tick, so a blink is two draws. */
+export const TICK_BLINKS: Record<"single" | "double" | "slow", BlinkClip> = {
+  single: { eyes: [[0, "line"], [T, "open"]], duration: 2 * T },
+  double: { eyes: [[0, "line"], [T, "open"], [2 * T, "line"], [3 * T, "open"]], duration: 4 * T },
+  slow: { eyes: [[0, "half"], [T, "line"], [3 * T, "half"], [4 * T, "open"]], duration: 5 * T }
+};
 
 // --- gaze ---------------------------------------------------------------------------
 // The pack's glance frames are the open eyes moved two pixels (rig/eyes/

@@ -289,6 +289,14 @@ export function flourishFreeze(ctx: FlourishContext): FlourishHold | null {
   return null;
 }
 
+/** When a typing or reading freeze ends by itself. The other holds end with an event. */
+export function flourishFreezeEnds(ctx: FlourishContext): number | null {
+  const hold = flourishFreeze(ctx);
+  if (hold === "typing") return ctx.lastTypedAt! + FLOURISH_TYPING_HOLD_MS;
+  if (hold === "reading") return ctx.lastScrolledAt! + FLOURISH_READING_HOLD_MS;
+  return null;
+}
+
 export interface FlourishVerdict {
   granted: boolean;
   held: FlourishHold | null;
