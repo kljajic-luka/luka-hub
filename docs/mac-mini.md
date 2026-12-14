@@ -53,7 +53,7 @@ From `HUB_UPDATE_TIME` (01:30) for 45 minutes the hub installs what merged into 
   ```
   It writes `rate_limits` to `.hub/claude-statusline.json`. The hub also uses the reading from its own last Claude run, whichever is newer. Nothing polls `/api/oauth/usage`.
 - **Antigravity quota:** the active account's cached reading only; the loop never runs `agy`.
-- **STATE.md:** `In flight` items whose PRs (`#N`, `PR #N`, `#2-#8`, branch names) are all merged, read from `main` on GitHub (`HUB_WATCH_STATE_REPO`, default the first watched repo). A bare `#N` or branch name means a PR in that repo; write `repo#N` or `owner/repo#N` for another watched repo.
+- **STATE.md:** (for a watched repo that still writes one; this repo generates its state, ADR 0068) `In flight` items whose PRs (`#N`, `PR #N`, `#2-#8`, branch names) are all merged, read from `main` on GitHub (`HUB_WATCH_STATE_REPO`, default the first watched repo). A bare `#N` or branch name means a PR in that repo; write `repo#N` or `owner/repo#N` for another watched repo.
 - **Machine:** free disk, `kern.memorystatus_vm_pressure_level`, swap in use.
 
 Observations go to `.hub/watch.sqlite`, one row per idempotency key: polling an unchanged state only refreshes `last_seen_at`.

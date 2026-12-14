@@ -1,6 +1,6 @@
 ## What and why
 
-<!-- One or two sentences. Link the ADR or idea this implements. -->
+<!-- One or two sentences. Link the ADR or idea this implements. This description is the record of the work: don't retell it in other files. -->
 
 ## Changes
 
@@ -8,16 +8,12 @@
 
 ## How it was checked
 
-- [ ] `npm run typecheck`
-- [ ] `npm run lint`
-- [ ] `npm test`
-- [ ] `npm run build`
-- [ ] `npm run craft` (UI changes: paste the `npm run craft:gallery -- --slice <name> --publish` table below)
-- [ ] Checked in the browser (say what), or not needed
+- [ ] `node ops/qa/checks.mjs` (preflight, typecheck, lint, test, build, craft)
+- [ ] The changed behaviour itself: <!-- the regression test, the before and after (UI: the `npm run craft:gallery -- --slice <name> --publish` table), the recording (motion) or the rehearsal -->
 
 ## Notes for review
 
-<!-- Anything not verified, follow-ups, risks. -->
+<!-- Anything not verified (say which device or engine), follow-ups, risks. -->
 
 - [ ] No `.env`, `.hub/` or real keys in the diff
-- [ ] `STATE.md` updated if this ends a work session
+- [ ] `docs/state/` says what is next for this workstream, or its file is deleted

@@ -36,7 +36,7 @@ One session and one branch PR per slice, in the order set at the top of this pla
 
 - Extend the existing craft gate and QA kit in a throwaway fixture. Follow the handoff's counting algorithm. Count the native and web layers together where needed. Never count a hidden web duplicate as proof of a native target.
 - Capture before and after at Mac 1440×900 and iPhone 390×844, dark first. Check light, text selection, keyboard, VoiceOver, Reduce Motion and contrast. Record motion. Open the images and inspect the actual frames. Report any missing real-device proof.
-- Run `node ops/qa/checks.mjs` for typecheck, lint, test, build and craft before pushing. Include checks and proof in the PR. Update ledger rows with tested references, the slice status here and STATE.md. Respect personal account and merge rules.
+- Run `node ops/qa/checks.mjs` for typecheck, lint, test, build and craft before pushing. Include checks and proof in the PR. Update ledger rows with tested references, the slice status here and `docs/state/next/calm.md`. Respect personal account and merge rules.
 
 | Surface | Fixed controls | Idle fixture | Active fixture | Exposed accessibility nodes |
 |---|---:|---:|---:|---:|

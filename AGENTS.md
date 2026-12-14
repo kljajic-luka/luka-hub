@@ -8,10 +8,12 @@ Luka Hub is a project, app and product accelerator. The product idea (ADR 0050):
 
 ## Core Conventions
 
-1. **Shared State (`STATE.md`)**
-   - `STATE.md` holds the live session handoff state in four sections: `Done`, `In flight`, `Next`, `Open questions`.
-   - Update `STATE.md` at the end of a work session (via `endSession` or `POST /api/context/state`).
-   - Keep `STATE.md` under 2,400 characters (about 600 tokens; a test checks it). Done keeps the last three milestones in one line each; move older entries, in full, to the top of `docs/archive/state-log.md` (ADR 0042 decision 7).
+1. **Where the project stands (ADR 0068)**
+   - Start with `npm run state`: the last merged work, open pull requests, what is next and open questions, built from git, GitHub and `docs/state/`.
+   - Nobody edits `STATE.md`; it is a pointer. Next steps live in `docs/state/next/<workstream>.md` (Luka's own: `luka-<what>.md`), open questions in `docs/state/questions/<name>.md`. One item per file: a first paragraph of at most 280 characters, detail below a blank line.
+   - The PR that finishes a piece of work changes only its own workstream's file: the next step with its kickoff path and model, or no file when nothing is left.
+   - Say a result once, in the PR description. Set the slice's status in its plan, update the ledger rows it changes, and retell it nowhere else.
+   - Read what the task needs: the kickoff, its ADR sections and ledger rows, the code and its tests, and the lessons for the area (`grep -i <area> docs/LESSONS.md`). Old plans are background unless the kickoff names them. Adjacent slices that need the same context can share a session, each with its own PR.
 2. **Architecture Decision Records (`docs/adr/`)**
    - Record significant architectural decisions as sequentially numbered Markdown files (`docs/adr/NNNN-slug.md`).
 3. **Ideas (`docs/ideas/`)**
@@ -29,19 +31,22 @@ Luka Hub is a project, app and product accelerator. The product idea (ADR 0050):
 6. **Security**
    - Single-user hub bound to `127.0.0.1` by default. Set `HUB_TOKEN` before exposing over Tailscale or LAN.
    - Never commit `.env`, `.hub/`, or real API keys.
+   - The live hub runs from the main checkout: never build, pull or switch branches there. Work in a worktree from a fresh `origin/main`.
+   - Code that writes into the home folder takes its paths as options; tests always pass temporary ones.
 7. **Source control (ADR 0015)**
    - Remote: `github.com/kljajic-luka/luka-hub`, private, on Luka's personal GitHub account. Never the HireAI company GitHub or NebCore GitHub App tokens.
    - `main` changes only through a pull request. Never commit on `main`, push to it directly or force-push it.
    - Work on a branch named `<type>/<slug>` (types from ADR 0011). Commit with Conventional Commits (`feat(web): ...`), in small logical commits.
-   - Before pushing, run `npm run typecheck`, `npm run lint`, `npm test`, `npm run build` and `npm run craft` (the craft gate, ADR 0048); CI runs the same on every PR. `node ops/qa/checks.mjs` runs all five with a short summary.
+   - While working, run the smallest check that can prove the change wrong. Before pushing, run `node ops/qa/checks.mjs` (preflight, typecheck, lint, test, build and the craft gate, ADR 0048); CI runs the last five on every PR.
+   - Proof fits the risk. A bug fix has a test that fails without it, or says why not. A visual change has one compact before and after, motion a recording. Accounts, permissions, private data, storage, execution and merging also get their own safety checks or rehearsal. Say what was not verified.
    - Agents and the hub have permission (ADR 0039) to push `<type>/<slug>` branches, open PRs (template in `.github/`), and squash-merge + delete the branch on personal `kljajic-luka` repos. Never push or force-push `main`.
-   - Merge without waiting: right after `gh pr create`, run `gh pr merge --squash --auto --delete-branch`. GitHub merges the PR once the required `verify` check passes; the branch does not have to be up to date with `main`. Don't poll CI or rebase just to merge. If `verify` fails, fix it and push again; auto-merge stays on.
+   - Right after `gh pr create`, run `gh pr merge --squash --auto --delete-branch` and check `gh pr view <n> --json mergeable`: a conflicting PR starts no `verify`. GitHub merges once `verify` passes; the branch does not have to be up to date with `main`. Wait with `gh event listen`, not by polling. If `verify` fails, find the cause, fix it and push again. Never call a PR merged before GitHub says `MERGED`.
    - Commit as Luka's personal git identity; `gh` signed in as `kljajic-luka`.
 8. **Personal Claude profile**
    - Claude Code sessions in this repo and in `~/projects/MaliRitam` run with `CLAUDE_CONFIG_DIR=~/.claude-personal` (Luka's personal login, no company plugins). The work profile `~/.claude` is not used here.
 9. **Lessons (`docs/LESSONS.md`)**
-   - Dated one-line agent lessons (`- YYYY-MM-DD: <situation or mistake> → <rule>`), newest at the bottom. Read them at session start and follow them. The file keeps at most 40; older lessons move to `docs/archive/lessons-log.md` (a test checks it).
-   - At session end, add a lesson when you were corrected or repeated a mistake. The session retro (ADR 0025) proposes lessons too; Luka accepts them in the hub.
+   - Dated one-line agent lessons (`- YYYY-MM-DD: <situation or mistake> → <rule>`), newest at the bottom. Search them for the area you work in and follow what you find. The file keeps at most 40; older lessons move to `docs/archive/lessons-log.md` (a test checks it).
+   - Add a lesson only when you were corrected or an incident shows a rule others can reuse. The session retro (ADR 0025) proposes lessons too; Luka accepts them in the hub.
 10. **Research reports (`docs/research/`, ADR 0030)**
    - Before proposing, planning or rebuilding something a report may have covered, search the ledgers: `grep -ri <term> docs/research/*/ledger.md`. `built` → extend it; `partial` → build only what is missing; `open` → ask Luka; `parked` → check its trigger; `rejected` → don't re-propose without new evidence.
    - When your change builds, drops or moves something listed, update that row in the same PR (`npm test` checks the code references).

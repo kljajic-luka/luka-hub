@@ -190,7 +190,7 @@ Build slice 5, the last one, of the Auto-runs rebuild in Luka Hub (repo kljajic-
 Read first, in this order:
 1. docs/ideas/2026-12-13-auto-runs-glance-plan.md ("Slices", "How it is tested", the "Built" notes, "Decisions in slice 4", "The real runs")
 2. docs/adr/0065-auto-runs-glance.md (decisions 1, 3 and 7, "Consequences")
-3. AGENTS.md, docs/LESSONS.md, docs/auto-run.md, the ledger row R12 in docs/research/2026-12-08-autorun-verified-upgrade-loop/ledger.md
+3. AGENTS.md, the auto-run lines of docs/LESSONS.md, docs/auto-run.md, the ledger row R12 in docs/research/2026-12-08-autorun-verified-upgrade-loop/ledger.md
 
 Remove from the app and the Morning Brief: the day-14 ratings and the yield (VerdictButtons.tsx, autoRunDigest's verdict part in apps/server/src/watch/brief.ts, createAttentionTimer and the verdict helpers in apps/web/src/utils/autoRun.ts). The tables and their records stay. Remove from the server what only the old window used: the routes and state fields for seats, cap, kill switch, account pause, Start's checklist, Stop all, seen and attention. First list every caller of each one (the app, the CLI in ops/, the rehearsals, the tests) and keep what the CLI or the dispatcher needs. The daily limit of 12 runs stays in code, and the kill switch file keeps working. Decide what is left of the failover of ADR 0057 and say so in the ADR.
 
@@ -200,5 +200,5 @@ Rules: fetch origin and work in a fresh worktree from origin/main. The main chec
 
 Prove it: node ops/qa/checks.mjs, node ops/qa/rehearsals/auto-run-glance.mjs on a scratch hub, node ops/qa/rehearsals/auto-run-page-pictures.mjs. Then, on 2026-12-21 or later (a week after slice 4 went live on 2026-12-14), read the live hub's jobs without changing them: is any job stuck, lost or wrongly called fixed? List each job with its ending and check three "fixed" ones against main by hand.
 
-Finish: one PR with auto-merge, watched until MERGED. Update STATE.md and the plan's status, archive the sessions of this workstream and delete its sidebar section, and tell Luka in a few plain sentences what is gone, what is left and what you could not verify.
+Finish: one PR with auto-merge, watched until MERGED. Delete docs/state/next/auto-runs.md, set the plan's status, archive the sessions of this workstream and delete its sidebar section, and tell Luka in a few plain sentences what is gone, what is left and what you could not verify.
 ```

@@ -5,10 +5,11 @@ import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { checkLibrary } from "../research/research.mjs";
+import { STATE_GENERATED_MARKER, STATE_ITEM_MAX_CHARS, STATE_ITEMS_DIR, STATE_SECTION_DIRS, stateItemText } from "../../packages/core/src/store/stateMarkdown.ts";
 
 /**
  * Fast repository preflight (engineering audit slice 1):
- * checks the STATE.md character cap, docs/LESSONS.md entry limit, and
+ * checks the session state (STATE.md and docs/state/), docs/LESSONS.md entry limit, and
  * docs/research ledger references in milliseconds without booting Vitest or TypeScript.
  *
  *   npm run preflight
@@ -40,6 +41,42 @@ export function checkStateCap(root = ROOT, maxChars = STATE_MAX_CHARS) {
     };
   }
   return { id: "state-cap", pass: true, summary: `STATE.md ${len}/${maxChars} chars` };
+}
+
+/**
+ * A generated state (ADR 0068): STATE.md stays a pointer, and every item is one short file in a
+ * known folder. Each file is judged alone, so two pull requests that pass can't fail together.
+ */
+export function checkGeneratedState(root = ROOT) {
+  const details = [];
+  if (/^## /m.test(fs.readFileSync(path.join(root, "STATE.md"), "utf8"))) {
+    details.push(`STATE.md is a pointer and nobody edits it. Restore it (git checkout origin/main -- STATE.md) and put the open item in ${STATE_ITEMS_DIR}/`);
+  }
+  const dir = path.join(root, STATE_ITEMS_DIR);
+  const known = Object.values(STATE_SECTION_DIRS);
+  let count = 0;
+  for (const entry of fs.existsSync(dir) ? fs.readdirSync(dir, { recursive: true, withFileTypes: true }) : []) {
+    if (entry.isDirectory()) continue;
+    const abs = path.join(entry.parentPath, entry.name);
+    const rel = path.relative(dir, abs).split(path.sep).join("/");
+    const [section, name, ...deeper] = rel.split("/");
+    if (!known.includes(section) || !name || deeper.length || !/^[a-z0-9][a-z0-9-]*\.md$/.test(name)) {
+      details.push(`${STATE_ITEMS_DIR}/${rel}: not read by anything. Use ${known.map((k) => `${k}/<name>.md`).join(", ")}`);
+      continue;
+    }
+    count += 1;
+    const length = stateItemText(fs.readFileSync(abs, "utf8")).length;
+    if (length === 0) details.push(`${STATE_ITEMS_DIR}/${rel}: empty. Delete the file when the item is finished`);
+    if (length > STATE_ITEM_MAX_CHARS) details.push(`${STATE_ITEMS_DIR}/${rel}: its first paragraph is ${length} characters; the limit is ${STATE_ITEM_MAX_CHARS}. Put the detail below a blank line`);
+  }
+  return details.length
+    ? { id: "state", pass: false, summary: `${details.length} problem(s) in the session state`, details }
+    : { id: "state", pass: true, summary: `STATE.md is generated; ${count} open item(s)` };
+}
+
+export function checkState(root = ROOT, maxChars = STATE_MAX_CHARS) {
+  const file = path.join(root, "STATE.md");
+  return fs.existsSync(file) && fs.readFileSync(file, "utf8").includes(STATE_GENERATED_MARKER) ? checkGeneratedState(root) : checkStateCap(root, maxChars);
 }
 
 export function checkLessonsCap(root = ROOT, maxLessons = LESSONS_MAX) {
@@ -75,7 +112,7 @@ export function checkLedgerReferences(root = ROOT) {
 
 export function runPreflight(root = ROOT, opts = {}) {
   const results = [
-    checkStateCap(root, opts.stateMaxChars ?? STATE_MAX_CHARS),
+    checkState(root, opts.stateMaxChars ?? STATE_MAX_CHARS),
     checkLessonsCap(root, opts.lessonsMax ?? LESSONS_MAX),
     checkLedgerReferences(root)
   ];
