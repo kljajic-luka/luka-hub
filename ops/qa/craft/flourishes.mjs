@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { bootHub } from "../hub.mjs";
 import { openSampleThread } from "../openThread.mjs";
+import { waitInPage } from "../wait.mjs";
 
 // ADR 0066 slice 02, the live half of `apps/web/test/flourish.test.ts`: real key presses and
 // real runs against the flourish limits. Each held effect is paired with the same run where it
@@ -63,14 +64,12 @@ export async function flourishes(browser, scratch, { running, out } = {}) {
     await page.evaluate(WATCH);
 
     const until = async (expression, ms, what) => {
-      const end = Date.now() + ms;
-      while (Date.now() < end) {
-        if (await page.evaluate(expression)) return;
-        await page.sleep(40);
-      }
+      if (await waitInPage(page, expression, ms)) return;
       if (out) await page.screenshot(path.join(out, "flourishes-failure.png"));
       assert.fail(`timed out: ${what}; status ${await page.evaluate(KIND)}, remembered ${JSON.stringify(await page.evaluate(BOOK))}`);
     };
+    /** An effect has played this often: waited for, never slept for (ops/qa/wait.mjs). */
+    const played = (effect, times) => until(`(${BOOK})?.counts?.["${effect}"]?.fired === ${times}`, 3000, `${effect} played ${times} time(s)`);
     const count = async (effect) => (await page.evaluate(BOOK))?.counts?.[effect] ?? { fired: 0, annoying: 0, held: {} };
     const hops = () => page.evaluate("window.__flourish.hops");
     const shot = async (name) => { if (out) await page.screenshot(path.join(out, `flourishes-${name}.png`)); };
@@ -90,8 +89,8 @@ export async function flourishes(browser, scratch, { running, out } = {}) {
         if (typing) await page.press("x");
         await page.sleep(typing ? 150 : 40);
       }
+      // Keeps typing past the finish, so a nod that came late would be seen too.
       if (typing) for (let i = 0; i < 4; i += 1) { await page.press("x"); await page.sleep(150); }
-      else await page.sleep(400);
       return startMs;
     };
     const clearDraft = async () => {
@@ -111,8 +110,7 @@ export async function flourishes(browser, scratch, { running, out } = {}) {
 
     // ---- the same run with still hands: the nod plays ----
     await go({});
-    nod = await count("finish-nod");
-    assert.equal(nod.fired, 1, `still hands at the finish: ${JSON.stringify(nod)}`);
+    await played("finish-nod", 1);
     await shot("still-done");
 
     // ---- ⌥⌘X marks it once; the key animates nothing ----
@@ -123,18 +121,20 @@ export async function flourishes(browser, scratch, { running, out } = {}) {
     await until(`document.body.innerText.includes("Marked Soot's nod as annoying")`, 2000, "the mark names the effect");
     await shot("marked");
     await page.press("Alt+Meta+x");
-    await page.sleep(100);
+    await until(`document.body.innerText.includes("Already marked Soot's nod")`, 2000, "the second mark is refused");
     assert.equal((await count("finish-nod")).annoying, 1, "one effect was marked twice");
 
     // ---- a long run hops; the next long run says Done without one ----
     await page.evaluate("(window.__skip(60000), true)");
     await go({ longer: 61_000 });
+    await played("finish-hop", 1);
     assert.equal(await hops(), 1, `a long run did not hop: ${JSON.stringify(await count("finish-hop"))}`);
     await page.evaluate("(window.__skip(60000), true)");
     await go({ longer: 61_000 });
+    // The nod stands in for the second hop, so once it has played the choice is made.
+    await played("finish-nod", 2);
     assert.equal(await hops(), 1, "a second hop within 30 minutes");
     assert.equal((await count("finish-hop")).held.cooldown, 1, "the second hop was not held by the shared gap");
-    assert.equal((await count("finish-nod")).fired, 2, "the used-up hop did not become a nod");
 
     // ---- a question arrives while he types, with storage refusing: it still shows at once ----
     await page.evaluate(`(() => { const set = Storage.prototype.setItem; Storage.prototype.setItem = function (k, v) { if (k === "hub.flourishes") throw new Error("full"); return set.call(this, k, v); }; return true; })()`);
