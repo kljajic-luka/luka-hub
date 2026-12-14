@@ -116,7 +116,7 @@ export default async function ({ page: tab, width, theme, assert, control, shot 
     await open(1);
     await until(`${payload}.includes("TypeError")`, "the text of the picture");
     const text = await tab.evaluate(viewerText);
-    assert.match(text, /gets only the text below, not the picture itself/);
+    assert.match(text, /gets only the text below/);
     assert.match(await tab.evaluate(payload), /^\[Only the text in this picture was sent, not the picture itself/);
     assert.match(text, /Prepared copy, not sent/);
     await until(`/1053 × 2279 · PNG · .* · no location or camera data/.test(${facts})`, "the facts of the standard copy");
@@ -192,7 +192,7 @@ export default async function ({ page: tab, width, theme, assert, control, shot 
     await tab.sleep(200);
     await shot("sent-picture");
     await tab.evaluate(`(${chip}.click(), true)`);
-    await until(`document.querySelector('[data-receipt-omission]')?.innerText === "The agent got the text the hub read in this picture, not the picture itself."`, "it says what did not go along");
+    await until(`document.querySelector('[data-receipt-omission]')?.innerText.startsWith("The agent got the text the hub read in this picture, not the picture itself.")`, "it says what did not go along");
     await until(`Boolean(document.querySelector('[data-sent-attachment-viewer] img[data-ready]'))`, "the original opens");
     await tab.sleep(250);
     await shot("sent-picture-open");

@@ -176,13 +176,13 @@ export default async function ({ page, width, theme, assert, control, codexFakeL
     await until(`${viewerText}.includes("Picture and text")`, "mode=auto restores Picture and text");
     await close();
 
-    // Switching to Antigravity names the engine instead of claiming no agent supports pictures.
+    // Switching to unverified Antigravity shows Text only with the true live-check reason.
     await switchEngine("Antigravity");
-    await until(`${tileText(1)}.includes("Text only")`, "switching to Antigravity shows Text only");
+    await until(`${tileText(1)}.includes("Text only")`, "switching to unverified Antigravity shows Text only");
     await open(1);
     await until(
-      `${viewerText}.includes("Antigravity cannot get pictures from the hub yet.")`,
-      "Antigravity footer names Antigravity"
+      `${viewerText}.includes("Pictures for Antigravity need a verified live check")`,
+      "Antigravity footer explains that a verified live check is needed"
     );
     await close();
 
