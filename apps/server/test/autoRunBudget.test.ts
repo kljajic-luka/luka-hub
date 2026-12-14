@@ -119,9 +119,9 @@ describe("what an over-budget run becomes", () => {
     expect(rec.status).toBe("held");
     expect(rec.breach).toMatchObject({ triage: "held" });
     expect(rec.reasons?.[0]).toMatch(/The agent turn made 201 tool calls \(ceiling 200\)\. The red test was frozen and fails on main, but the change does not make it pass; F2 is tried again, and its red test is kept\.$/);
-    expect(rec.end).toMatchObject({ kind: "retry", sentence: "The agent used up its budget. Another try starts by itself." });
+    expect(rec.end).toMatchObject({ kind: "retry", sentence: "The job needed more than one run may use. Another try starts by itself." });
     expect(findings.get(2)).toMatchObject({ status: "queued", end: "retry", effort: before.effort + 1 });
-    expect(findings.get(2)!.outcome).toBe("The agent used up its budget. Another try starts by itself.");
+    expect(findings.get(2)!.outcome).toBe("The job needed more than one run may use. Another try starts by itself.");
     expect(removed(m, rec.id)).toHaveLength(0);
     expect(rec.worktree).toBeDefined();
     expect(rec.proof?.status).toBe("head-failed");
@@ -207,7 +207,7 @@ describe("what an over-budget run becomes", () => {
     }
     expect(efforts).toEqual([4, 5, 6, 7]);
     expect(findings.get(1)).toMatchObject({ status: "needs-luka", end: "tries-used" });
-    expect(findings.get(1)!.outcome).toBe("Three tries did not get it done: a used-up budget (3 times).");
+    expect(findings.get(1)!.outcome).toBe("Three tries did not get it done: running out of room (3 times).");
   });
 });
 

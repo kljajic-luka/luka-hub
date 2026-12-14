@@ -11,6 +11,7 @@ import {
   ArrowUp,
   Check,
   ChevronDown,
+  ChevronLeft,
   Copy,
   GitBranch,
   GitMerge,
@@ -87,7 +88,11 @@ import {
   followAutoRuns,
   reportFindingExposure,
   reportNotificationPresence,
-  steerAutoRun
+  steerAutoRun,
+  addJobDetail,
+  fetchAutoRunFix,
+  handAutoRunToThread,
+  reportFriction
 } from "./api.ts";
 import { AgentStatusBar } from "./components/AgentStatusBar.tsx";
 import {
@@ -121,6 +126,7 @@ import { contextBreakdown, feedbackPrompt, filesReadTokens, loadedMemoryFiles } 
 import { LineTotals } from "./components/LineTotals.tsx";
 import { LivingBuddy } from "./components/LivingBuddy.tsx";
 import { MessageList } from "./components/MessageList.tsx";
+import { useAutoRunPage } from "./hooks/useAutoRunPage.ts";
 import { useThreadScrollLock } from "./hooks/useThreadScrollLock.ts";
 import { nextNeedsYou, postNeedsYouBadge, statusQueues } from "./utils/needsYou.ts";
 import { useRunActivity } from "./hooks/useRunActivity.ts";
@@ -247,7 +253,7 @@ import {
 } from "./utils/followUps.ts";
 import { WorkspaceSidebar } from "./components/WorkspaceSidebar.tsx";
 import { AutoRunGlanceControl, type AutoRunSeed } from "./components/AutoRunCard.tsx";
-import { AutoRunThreadBar } from "./components/AutoRunControls.tsx";
+import { AutoRunPage } from "./components/AutoRunPage.tsx";
 import { useReloadOnNewBuild } from "./components/HubUpdateCard.tsx";
 
 const LazyCaptureModal = lazy(() =>
@@ -346,7 +352,6 @@ import {
 } from "./utils/personas.ts";
 import { projectFromSearch, requestProjectFocus } from "./utils/company.ts";
 import { briefDateFromSearch, threadIdFromSearch } from "./utils/morningBrief.ts";
-import { agentName, steerCopy } from "./utils/autoRun.ts";
 import { getResumableThreads } from "./utils/resumableThreads.ts";
 import {
   TIDY_IDLE,
@@ -1184,6 +1189,10 @@ export function App() {
     () => (activeThreadId ? (messagesByThread[activeThreadId] ?? []) : []),
     [activeThreadId, messagesByThread]
   );
+  const activeThread = useMemo(
+    () => threads.find((t) => t.id === activeThreadId) ?? null,
+    [threads, activeThreadId]
+  );
   const activeViewKey = !booting && viewMode === "thread" ? activeThreadId : null;
   const {
     onHistoryMount,
@@ -1197,7 +1206,8 @@ export function App() {
     forgetScrollPosition,
     navigateToHistory,
     preserveAnchorDuringToggle
-  } = useThreadScrollLock(activeViewKey, messages.length);
+    // A job's page reads from the top and stays where Luka left it.
+  } = useThreadScrollLock(activeThread?.autoRunId ? null : activeViewKey, activeThread?.autoRunId ? 0 : messages.length);
   const { density, setDensity } = useThreadDensity(activeViewKey);
   const threadLoad = activeThreadId ? threadLoads[activeThreadId] : undefined;
   const awaitingHistory = Boolean(threadLoad && activeThreadId && messagesByThread[activeThreadId] === undefined);
@@ -1500,16 +1510,11 @@ export function App() {
     [workspaces, activeWorkspaceId]
   );
 
-  const activeThread = useMemo(
-    () => threads.find((t) => t.id === activeThreadId) ?? null,
-    [threads, activeThreadId]
-  );
   /** Auto-run threads stay out of every list; the supervisor is their home (ADR 0027). */
   const visibleThreads = useMemo(() => threads.filter((t) => !t.autoRunId), [threads]);
-  const activeAutoRun = useMemo(
-    () => (activeThread?.autoRunId ? autoRunState?.runs.find((r) => r.id === activeThread.autoRunId) : undefined),
-    [activeThread?.autoRunId, autoRunState]
-  );
+  /** The job behind this thread: its page shows the result first, the conversation under Details. */
+  const jobPage = useAutoRunPage(activeThread?.autoRunId ?? null, autoRunState);
+  const activeAutoRun = jobPage?.run;
 
   /** Grok Bot is off unless the server registers it (HUB_GROK_BOT=on). Unknown until telemetry loads. */
   const grokBotOff = telemetry ? !telemetry.agents.some((a) => a.id === "grok") : false;
@@ -2197,7 +2202,7 @@ export function App() {
 
   const handleNewThread = useCallback(
     /** `draft` starts the thread with that text in its message box, ready to send. */
-    async (workspaceId: string, opts?: { draft?: string; title?: string; agent?: string }) => {
+    async (workspaceId: string, opts?: { draft?: string; title?: string; agent?: string; mode?: ThreadMode }): Promise<string | undefined> => {
       const ws = workspaces.find((w) => w.id === workspaceId);
       try {
         const created = await createThread({
@@ -2205,7 +2210,7 @@ export function App() {
           title: opts?.title || "New thread",
           ...(opts?.title ? { titleSource: "prompt" as const } : {}),
           activeAgent: opts?.agent || ws?.defaultAgent || "claude",
-          mode: "ask"
+          mode: opts?.mode ?? "ask"
         });
         saveCurrentScrollState();
         setThreads((prev) => [created, ...prev]);
@@ -2224,8 +2229,10 @@ export function App() {
         }).catch(() => undefined);
         if (opts?.draft) handleEditResend(opts.draft);
         else composerRef.current?.focus();
+        return created.id;
       } catch (err) {
         setError(err instanceof Error ? err.message : "Failed to create thread");
+        return undefined;
       }
     },
     [
@@ -3500,43 +3507,80 @@ export function App() {
     void loadThreadMessages(activeThreadId).catch(() => undefined);
   }, [autoRunStatusKey, activeThreadId, loadThreadMessages]);
 
-  /** Opens a run's hidden thread, fetching it first when this tab hasn't seen it yet. */
-  async function openAutoRunThread(threadId: string) {
+  const focusMessageBox = () => {
+    focusNativeComposer();
+    window.requestAnimationFrame(() => composerRef.current?.focus({ preventScroll: true }));
+  };
+
+  /** Where the back arrow of a job's page leads on the phone: the thread Luka came from, else Home. */
+  const beforeJobRef = useRef<string | null>(null);
+  const leaveJobPage = () => {
+    const back = threadsRef.current.find((t) => t.id === beforeJobRef.current && !t.autoRunId);
+    beforeJobRef.current = null;
+    if (back) void handleSelectThread(back);
+    else goHome();
+  };
+
+  /** Opens a job's page (a run's hidden thread), fetching it first when this tab hasn't seen it yet. */
+  async function openAutoRunThread(threadId: string, write = false) {
     setAutoRunSheetOpen(false);
     let thread = threadsRef.current.find((t) => t.id === threadId);
     if (!thread) {
       const data = await fetchThread(threadId).catch(() => null);
       if (!data) {
-        showToast("That run's thread is gone", "error");
+        showToast("That thread is gone", "error");
         return;
       }
       thread = data.thread;
       const found = thread;
       setThreads((prev) => (prev.some((t) => t.id === found.id) ? prev : [found, ...prev]));
     }
+    if (thread.autoRunId && !activeThread?.autoRunId) beforeJobRef.current = viewModeRef.current === "thread" ? activeThreadIdRef.current : null;
     await handleSelectThread(thread);
+    if (write) focusMessageBox();
   }
 
-  /** In an auto-run thread the composer steers the run instead of starting a chat turn. */
-  async function steerFromComposer(text: string) {
+  /** "Fix it in a thread": the thread that has the job, or a new one with the diagnosis ready to send. */
+  async function fixInThread(runId: string) {
+    const fix = await fetchAutoRunFix(runId);
+    if (fix.threadId) return openAutoRunThread(fix.threadId);
+    setAutoRunSheetOpen(false);
+    const threadId = await handleNewThread(fix.workspaceId, { title: fix.title, draft: fix.draft, mode: "edit" });
+    if (!threadId) return;
+    try {
+      const res = await handAutoRunToThread(runId, threadId);
+      if (res.state) setAutoRunState(res.state);
+    } catch (err) {
+      showToast(`The job still shows in Auto-runs: ${err instanceof Error ? err.message : "the hub didn't answer"}`, "error");
+    }
+  }
+
+  /** On a job's page a message goes to its agent, into the job, or starts the next job: the server says which. */
+  async function sendToJob(text: string) {
     const thread = activeThread;
-    const run = activeAutoRun;
-    if (!thread || !run) {
-      showToast("The supervisor is still loading. Try again in a moment.", "error");
+    const page = activeAutoRun?.page;
+    if (!thread || !page) {
+      showToast("The job is still loading. Try again in a moment.", "error");
       return;
     }
-    if (!run.canSteer) {
-      showToast(run.status === "merged" ? "This job merged. Undo is in the bar above." : `${agentName(run)} can't be steered right now.`, "error");
-      return;
-    }
+    const { mode } = page.input;
     setPromptForKey(thread.id, "");
     try {
-      const res = await steerAutoRun(run.id, text);
-      if (res.state) setAutoRunState(res.state);
-      showToast(res.mode === "live" ? `${agentName(run)} pauses and reads your steer` : `${agentName(run)} picks up again`, "success");
+      if (mode === "steer") {
+        const res = await steerAutoRun(page.runId, text);
+        if (res.state) setAutoRunState(res.state);
+        showToast(`${activeAutoRun.agent.family} ${res.mode === "live" ? "reads it and carries on" : "picks it up again"}`, "success");
+      } else if (mode === "detail" && page.jobId !== undefined) {
+        const res = await addJobDetail(page.jobId, { text, runId: page.runId });
+        if (res.state) setAutoRunState(res.state);
+        showToast("Added. The job is in line again", "success");
+      } else {
+        const res = await reportFriction({ note: text, route: "/thread", width: window.innerWidth, theme, follows: page.runId });
+        showToast(res.message ?? "Added as a new job", "success");
+      }
     } catch (err) {
-      setPromptForKey(thread.id, text);
-      showToast(err instanceof Error ? err.message : "Could not steer the run", "error");
+      setPromptForKey(thread.id, (cur) => cur || text);
+      showToast(err instanceof Error ? err.message : "Could not send it", "error");
     }
   }
 
@@ -4213,7 +4257,7 @@ export function App() {
     playSound("sent");
     if (activeThread?.autoRunId) {
       reportTidied();
-      await steerFromComposer(trimmed);
+      await sendToJob(trimmed);
       return;
     }
 
@@ -5875,17 +5919,7 @@ export function App() {
     [attachmentsEnabled, readyPreviewItems.length, attachmentPreviewMatchesReady, attachmentPreview, agentDisplayName]
   );
   const composerPlaceholderText = composerPlaceholder({
-    autoRun: !activeThread?.autoRunId
-      ? null
-      : !activeAutoRun
-        ? { loaded: false }
-        : {
-            loaded: true,
-            canSteer: activeAutoRun.canSteer,
-            steerPlaceholder: steerCopy(activeAutoRun).placeholder,
-            status: activeAutoRun.status,
-            agent: agentName(activeAutoRun)
-          },
+    job: activeThread?.autoRunId ? (activeAutoRun?.page?.input.placeholder ?? "Ask or change something…") : null,
     busy,
     persona: isPersonaSelection(selectedAgent),
     agentName: agentDisplayName,
@@ -6940,6 +6974,11 @@ export function App() {
         )}
         <header data-review-thread={activeThreadId ?? undefined} data-craft="thread-header" className="safe-pt shrink-0">
           <div ref={titlebarRow} data-calm-titlebar={calmThread || undefined} className="titlebar-row flex h-[var(--titlebar-h)] items-center gap-1 px-1.5 sm:px-3">
+            {jobPage && narrow ? (
+              <button type="button" onClick={leaveJobPage} aria-label="Back" className="btn-icon">
+                <ChevronLeft className="h-5 w-5" />
+              </button>
+            ) : (
             <button
               type="button"
               onClick={() => setMobileNavOpen(true)}
@@ -6948,11 +6987,13 @@ export function App() {
             >
               <PanelLeft className="h-[18px] w-[18px]" />
             </button>
+            )}
 
-            {calmThread && !booting ? (
+            {jobPage && narrow ? null : calmThread && !booting ? (
               <ThreadTitleMenu
                 project={activeWorkspace.name}
-                thread={activeThread ? { id: activeThread.id, title: activeThread.title, pinned: Boolean(activeThread.pinnedAt) } : null}
+                // A job's page carries its own title.
+                thread={activeThread && !jobPage ? { id: activeThread.id, title: activeThread.title, pinned: Boolean(activeThread.pinnedAt) } : null}
                 density={activeThreadId && messages.length > 0 ? density : null}
                 onDensity={setDensity}
                 soundEnabled={soundEnabled}
@@ -6989,12 +7030,12 @@ export function App() {
                 <>
                   <span
                     className={`truncate text-ui ${
-                      activeThread ? "hidden text-fg-3 sm:inline" : "font-semibold text-fg"
+                      activeThread && !jobPage ? "hidden text-fg-3 sm:inline" : "font-semibold text-fg"
                     }`}
                   >
                     {activeWorkspace.name}
                   </span>
-                  {activeThread && (
+                  {activeThread && !jobPage && (
                     <>
                       <span className="hidden text-fg-3 sm:inline">/</span>
                       <span className="min-w-0 truncate text-ui font-semibold text-fg sm:max-w-[420px]">
@@ -7022,7 +7063,8 @@ export function App() {
                   view={viewMode === "thread" ? `${activeWorkspace.name}${activeThread ? ` / ${activeThread.title}` : ""}` : "Home"}
                   onFlag={() => openAutoRunInput()}
                   onState={setAutoRunState}
-                  onOpenThread={(threadId) => void openAutoRunThread(threadId)}
+                  onOpenThread={(threadId, write) => void openAutoRunThread(threadId, write)}
+                  onFix={fixInThread}
                   quiet={calmThread}
                   {...(showAccountControls
                     ? {
@@ -7060,7 +7102,7 @@ export function App() {
                 )}
               </button>}
 
-              {!calmThread && viewMode === "thread" && activeThreadId && messages.length > 0 && (
+              {!calmThread && !jobPage && viewMode === "thread" && activeThreadId && messages.length > 0 && (
                 <span className="titlebar-low contents">
                   <DensityToggle density={density} onChange={setDensity} />
                 </span>
@@ -7322,8 +7364,11 @@ export function App() {
                 tabIndex={0}
                 className="thread-scroller flex-1 overflow-y-auto outline-offset-[-2px] thin-scroll"
               >
-                <div ref={threadContentRef} className={messages.length === 0 ? "h-full" : undefined}>
-                  {awaitingHistory ? (
+                <div ref={threadContentRef} className={messages.length === 0 && !jobPage ? "h-full" : undefined}>
+                  {jobPage && (
+                    <AutoRunPage job={jobPage} onState={setAutoRunState} onOpenThread={(id) => void openAutoRunThread(id)} onFix={fixInThread} onWrite={focusMessageBox} />
+                  )}
+                  {jobPage && !jobPage.open ? null : awaitingHistory ? (
                     <div role="status" className="flex h-full items-center justify-center gap-2 px-6 text-ui text-fg-3">
                       {threadLoad?.status === "loading" && (
                         <>
@@ -7409,7 +7454,7 @@ export function App() {
                   )}
                 </div>
               </main>
-              <PromptRail prompts={prompts} active={activePrompt} onJump={jumpToPrompt} />
+              {!jobPage && <PromptRail prompts={prompts} active={activePrompt} onJump={jumpToPrompt} />}
               {!isNearBottom && messages.length > 0 && (
                 <div className="pointer-events-none absolute inset-x-0 bottom-3 z-20 flex justify-center px-4">
                   <button
@@ -7429,7 +7474,7 @@ export function App() {
             <footer className={`${nativeComposer ? "" : "safe-pb "}shrink-0 px-3 sm:px-6`}>
               <div className="relative mx-auto max-w-3xl">
 
-                {activeThreadId && (
+                {activeThreadId && !jobPage && (
                   <ThreadStatePanel
                     threadId={activeThreadId}
                     refreshKey={`${messages.length}:${messages.at(-1)?.id ?? ""}:${busy}:${batonByThread[activeThreadId]?.updatedAt ?? ""}`}
@@ -7567,12 +7612,6 @@ export function App() {
                   />
                 )}
 
-                {activeAutoRun && (
-                  <div className="mb-2">
-                    <AutoRunThreadBar run={activeAutoRun} onState={setAutoRunState} onOpenCard={() => setAutoRunSheetOpen(true)} />
-                  </div>
-                )}
-
                 {showHandoff && activeThreadId && isAccountAgent(selectedAgent) && (
                   <HandoffSeamBar
                     key={handoffKey}
@@ -7588,7 +7627,7 @@ export function App() {
                 )}
 
                 {selectedAgent === "claude" && <ClaudeRecovery />}
-                {!blockedClaude && renderLivingBuddy()}
+                {!blockedClaude && !jobPage && renderLivingBuddy()}
 
                 {nativeComposer && tidyHere && <TidyRow {...tidyRowProps} state={tidyHere} placement="dock" />}
                 {nativeComposer && missingBytesKey === attachmentStripKey && (
@@ -7660,6 +7699,7 @@ export function App() {
                   onSubmit={handleSend}
                   aria-busy={sending}
                   className="composer-card"
+                  data-job={jobPage && !calmThread ? "" : undefined}
                   data-mode={isEditMode ? "edit" : "ask"}
                   data-calm={calmThread ? "true" : undefined}
                 >
@@ -7683,7 +7723,7 @@ export function App() {
                       onDismiss={() => setMissingBytesKey(null)}
                     />
                   )}
-                  {calmThread && <div data-calm-plus className="flex">{renderComposerPlus()}</div>}
+                  {calmThread && !jobPage && <div data-calm-plus className="flex">{renderComposerPlus()}</div>}
                   <div className="relative" data-calm-field={calmThread ? "" : undefined}>
                   <textarea
                     ref={composerRef}
@@ -7768,12 +7808,13 @@ export function App() {
                   {tidyHere && <TidyRow {...tidyRowProps} state={tidyHere} />}
 
                   <div data-composer-controls className={calmThread ? "flex items-center" : "flex items-center gap-1 px-2 pb-2"}>
-                    {!calmThread && renderComposerPlus()}
-                    {!calmThread && renderAgentBar()}
+                    {/* A job's own agent reads the message, so there is nothing to attach or pick. */}
+                    {!calmThread && !jobPage && renderComposerPlus()}
+                    {!calmThread && !jobPage && renderAgentBar()}
 
                     <div className={calmThread ? "ml-auto flex shrink-0 items-center gap-[12px]" : "ml-auto flex shrink-0 items-center gap-0.5"}>
                       {!calmThread && <CopyFieldButton value={prompt} label="message" compact />}
-                      <ContextRing
+                      {!jobPage && <ContextRing
                         {...(calmThread
                           ? { anchorOnly: !calmContextShown, open: calmContextOpen, onOpenChange: setCalmContextOpen, returnFocusTo: composerPlusButton }
                           : {})}
@@ -7786,7 +7827,7 @@ export function App() {
                         compacting={compacting}
                         onCompactSession={handleCompactSession}
                         onResetSession={handleResetSession}
-                      />
+                      />}
                       {(!calmThread || calmTidyShown) && <button
                         type="button"
                         // The field keeps the focus, and a phone its keyboard.
@@ -7802,7 +7843,7 @@ export function App() {
                       >
                         <Sparkles className="h-[17px] w-[17px]" />
                       </button>}
-                      {calmThread && renderAgentBar()}
+                      {calmThread && !jobPage && renderAgentBar()}
                       <VoiceButton
                         onTranscript={handleVoiceTranscript}
                         onError={showToast}
@@ -7819,7 +7860,7 @@ export function App() {
                         >
                           <Loader2 className="h-4 w-4 motion-safe:animate-spin" />
                         </button>
-                      ) : busy ? (
+                      ) : composerRunning ? (
                         <button
                           type="button"
                           disabled={!activeRunId || stopping}

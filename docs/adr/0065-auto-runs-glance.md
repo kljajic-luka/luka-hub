@@ -1,7 +1,7 @@
 # 0065. Auto-runs become a glance: one card, one line per job, and an honest end for every run
 
 - Date: 2026-12-13
-- Status: Accepted. Slices 1 to 3 are built (endings, the queue that starts by itself, the card); the job page and the removals are open. The plan file has the state of each slice.
+- Status: Accepted. Slices 1 to 4 are built (endings, the queue that starts by itself, the card, the job page); the removals and the last real proof are open. The plan file has the state of each slice.
 - Deciders: Luka (13 interactive answers and the pictures), Claude Code (the defaults below, which Luka can override)
 - Plan and kickoff: [docs/ideas/2026-12-13-auto-runs-glance-plan.md](../ideas/2026-12-13-auto-runs-glance-plan.md)
 - Pictures: [docs/ideas/2026-12-13-auto-runs-glance/](../ideas/2026-12-13-auto-runs-glance/)
@@ -39,6 +39,14 @@ Research points the same way. The ETH Zurich study "Coding Agents Don't Know Whe
 | 12 | The other moments | As drawn (`states.png`, `jobs.png`). **Pause lets the running job finish.** Stop for one job is on its page. |
 | 13 | What the hub finds itself | **Asks once, as one line** ("2 problems found", Fix). It never starts by itself. |
 
+Added on 2026-12-14, when the job page was built:
+
+| # | Topic | Luka's decision |
+|---|---|---|
+| 14 | A number in the result block | **Only in "Already fixed in #248",** as drawn. Every other page and the card stay without numbers. |
+| 15 | A message on a finished job | **It starts a follow-up job** that knows which fix it follows and starts by itself. |
+| 16 | After "Fix it in a thread" | **The job leaves Needs you.** The day's list says "In a thread", and the job's page keeps a button back to that thread. |
+
 ## Defaults taken without a question (Luka can override any)
 
 - Auto keeps the order Claude, then the Google accounts, with Sonnet 5.5 High and Gemini 4 Hydrogen High. Codex runs only when it is picked for a job, as `AGENTS.md` rule 4 says.
@@ -46,6 +54,7 @@ Research points the same way. The ETH Zurich study "Coding Agents Don't Know Whe
 - The reviewer is never the model that wrote the change, also when Luka picks Opus.
 - At most 3 automatic tries per job, then it needs Luka. A job Luka stops stays stopped.
 - The header flag and "Queue as Auto Run" stay, and open the card's input instead of their own dialog.
+- Merge on a job's page is Luka's own look at a pull request that waits. It stands in for the proof and the review only; `verify`, the size limits and the protected paths hold as for every merge.
 - Finding numbers (F4), seat names (A1) and account emails leave the card. They are in Details.
 
 ## Consequences

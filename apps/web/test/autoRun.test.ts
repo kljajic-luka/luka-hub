@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { AutoRunPickOption, AutoRunView } from "../src/types.ts";
+import type { AutoRunPickOption, AutoRunState, AutoRunView } from "../src/types.ts";
 import {
   actionReducer,
   createAttentionTimer,
@@ -12,13 +12,14 @@ import {
   pickFor,
   pickLine,
   queueNoteFrom,
-  steerCopy,
-  threadBarLine,
+  runFrom,
+  runsKey,
+  tookLine,
   VERDICT_OPTIONS
 } from "../src/utils/autoRun.ts";
 import { composerPlaceholder } from "../src/utils/composerPlaceholder.ts";
 
-/** ADR 0065, look B: the helpers behind the Auto-runs card and a job's thread bar. */
+/** ADR 0065, look B: the helpers behind the Auto-runs card and a job's page. */
 
 const PICKS: AutoRunPickOption[] = [
   { agent: "claude", name: "Claude", models: [{ id: "sonnet", label: "Sonnet 5.5" }, { id: "opus", label: "Opus 5.5" }], defaultModel: "sonnet", defaultEffort: "high" },
@@ -78,21 +79,34 @@ describe("adding a job", () => {
   });
 });
 
-describe("a job's thread bar", () => {
-  it("names the model that really ran and where the job is, never a seat", () => {
+describe("a job's page", () => {
+  const state = (runs: AutoRunView[], findings = { queued: 1, claimed: 0, needsLuka: 0, resolved: 4 }) => ({ runs, findings }) as unknown as AutoRunState;
+
+  it("says how long it took, or has been at it", () => {
     const now = Date.parse("2026-12-14T18:06:10Z");
-    expect(threadBarLine(run(), now)).toEqual({ who: "Gemini 4 Hydrogen", text: "Checking · 6 min" });
-    expect(threadBarLine(run({ phase: "merging" }), now).text).toBe("Merging · 6 min");
-    expect(threadBarLine(run({ status: "merged", end: { kind: "merged", sentence: "Fixed and merged.", group: "fixed" } }), now).text).toBe("Fixed and merged");
-    expect(threadBarLine(run({ status: "merged", revert: { status: "running" } as never }), now).text).toBe("Undoing it");
+    expect(tookLine("2026-12-14T18:00:00Z", undefined, now)).toBe("6 min");
+    expect(tookLine("2026-12-14T18:06:00Z", undefined, now)).toBe("now");
+    expect(tookLine("2026-12-14T17:00:00Z", "2026-12-14T17:14:20Z", now)).toBe("14 min");
+    expect(tookLine("2026-12-14T17:00:00Z", "2026-12-14T17:00:20Z", now)).toBe("under 1 min");
   });
 
-  it("tells Luka what a steer does, live or resumed, by the agent's name", () => {
-    expect(steerCopy(run())).toMatchObject({ placeholder: "Steer Gemini…", hint: expect.stringMatching(/pauses, reads this, and carries on/) });
-    expect(steerCopy(run({ status: "stopped" })).hint).toMatch(/picks up where it stopped/);
-    expect(composerPlaceholder({ autoRun: { loaded: true, canSteer: false, steerPlaceholder: "", status: "held", agent: "Claude" }, busy: false, persona: false, agentName: "", editMode: false, workspaceName: "" })).toBe(
-      "Claude is done. Add a new job from Auto-runs."
-    );
+  it("takes its run from the stream, and knows when an older one may have moved on", () => {
+    const one = run();
+    expect(runFrom(state([one]), "a1-x")).toBe(one);
+    expect(runFrom(state([one]), "a1-old")).toBeNull();
+    expect(runFrom(null, "a1-x")).toBeNull();
+    expect(runFrom(state([one]), null)).toBeNull();
+    // A narrator's new line is not news; an ending, an undo or the queue is.
+    expect(runsKey(state([run({ now: { text: "x", source: "step", at: "" } })]))).toBe(runsKey(state([one])));
+    expect(runsKey(state([run({ status: "merged" })]))).not.toBe(runsKey(state([one])));
+    expect(runsKey(state([run({ revert: { status: "running", at: "" } })]))).not.toBe(runsKey(state([one])));
+    expect(runsKey(state([one], { queued: 2, claimed: 0, needsLuka: 0, resolved: 4 }))).not.toBe(runsKey(state([one])));
+  });
+
+  it("the message box says what the server says it is for", () => {
+    const p = { busy: true, persona: false, agentName: "Claude", editMode: true, workspaceName: "Hub" };
+    expect(composerPlaceholder({ ...p, job: "Your answer…" })).toBe("Your answer…");
+    expect(composerPlaceholder({ ...p, job: null })).toMatch(/^Queue a follow-up/);
   });
 });
 

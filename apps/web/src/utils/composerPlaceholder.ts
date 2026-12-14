@@ -3,8 +3,8 @@
  * (ADR 0048 F4). `touch` drops the keyboard hints a phone can't use.
  */
 export interface ComposerPlaceholderInput {
-  /** The thread belongs to an auto-run: the composer steers it. */
-  autoRun: null | { loaded: false } | { loaded: true; canSteer: boolean; steerPlaceholder: string; status: string; agent: string };
+  /** The thread is a job's page (ADR 0065): the server says what the message box is for. */
+  job: string | null;
   busy: boolean;
   persona: boolean;
   agentName: string;
@@ -16,13 +16,7 @@ export interface ComposerPlaceholderInput {
 }
 
 export function composerPlaceholder(i: ComposerPlaceholderInput): string {
-  if (i.autoRun) {
-    if (!i.autoRun.loaded) return "Steer this run…";
-    if (i.autoRun.canSteer) return i.autoRun.steerPlaceholder;
-    if (i.autoRun.status === "merged") return "Merged. Undo is in the bar above.";
-    if (i.autoRun.status === "running") return `${i.autoRun.agent} is publishing; Stop it to change course.`;
-    return `${i.autoRun.agent} is done. Add a new job from Auto-runs.`;
-  }
+  if (i.job) return i.job;
   if (i.busy) return i.touch || i.calm ? "Queue a follow-up…" : "Queue a follow-up (⏎), send it now (⌘⏎), or Esc to stop…";
   if (i.persona) return `Message ${i.agentName}…`;
   if (i.calm) return i.editMode ? "Describe a change…" : "Ask anything…";

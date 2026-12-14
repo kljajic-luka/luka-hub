@@ -17,6 +17,7 @@ export const END_KINDS = [
   "protected",
   "decision",
   "too-large",
+  "handed-over",
   "pr-open",
   "retry",
   "interrupted",
@@ -58,6 +59,8 @@ export const END_RULES: Record<AutoRunEndKind, EndRule> = {
   decision: { row: 6, group: "needs-you", action: "answer", finding: "needs-luka" },
   // Not in the table: the fix does not fit a run's size limits. It is handled like row 5.
   "too-large": { row: null, group: "needs-you", action: "fix", finding: "needs-luka" },
+  // Luka pressed Fix on one of the two above: a normal thread carries the job from there.
+  "handed-over": { row: null, group: "quiet", finding: "park" },
   "pr-open": { row: 7, group: "needs-you", action: "look", finding: "needs-luka" },
   retry: { row: 9, group: "again", finding: "release" },
   interrupted: { row: 13, group: "again", finding: "refund" },
@@ -80,6 +83,8 @@ export interface AutoRunEnd {
   sentence: string;
   /** The longer text for the job page: the diagnosis, the question, what was checked. */
   detail?: string;
+  /** The whole question, when the sentence had to cut it. */
+  question?: string;
   /** "#248" or a short commit id, for "Already fixed in #248". */
   fixedBy?: string;
   /** When the job can start again (out of usage). */
@@ -104,7 +109,7 @@ export function endView(end: AutoRunEnd): AutoRunEndView {
 export const MAX_TRIES = 3;
 
 /** Why a PR was left open (row 7). */
-export type PrOpenWhy = "no-proof" | "review-blocked" | "review-missing" | "ci" | "no-merge" | "stopped" | "github" | "result" | "repairs" | "lost" | "restart" | "gate";
+export type PrOpenWhy = "no-proof" | "review-blocked" | "review-missing" | "answered" | "ci" | "no-merge" | "stopped" | "github" | "result" | "repairs" | "lost" | "restart" | "gate";
 /** How a try broke (rows 8 and 9, and what the table does not name). */
 export type BrokeHow = "result" | "crash" | "timeout" | "budget" | "checks" | "proof" | "conflict" | "setup" | "github" | "rate-limit" | "no-agent";
 
@@ -181,7 +186,7 @@ const BROKE: Record<BrokeHow, { sentence: string; tried: string }> = {
   result: { sentence: "The agent left no usable result.", tried: "a broken result file" },
   crash: { sentence: "The agent stopped with an error.", tried: "a crash" },
   timeout: { sentence: "The agent ran out of time.", tried: "a timeout" },
-  budget: { sentence: "The agent used up its budget.", tried: "a used-up budget" },
+  budget: { sentence: "The job needed more than one run may use.", tried: "running out of room" },
   checks: { sentence: "The checks stayed red.", tried: "red checks" },
   proof: { sentence: "Its test did not hold.", tried: "a test that did not hold" },
   conflict: { sentence: "It clashed with another change.", tried: "a clash with another change" },
@@ -195,6 +200,7 @@ const PR_OPEN: Record<PrOpenWhy, string> = {
   "no-proof": "It has no test that proves it, so the change waits for your look.",
   "review-blocked": "The review found a problem the agent could not fix.",
   "review-missing": "The review could not run, so the change waits for your look.",
+  answered: "The agent answered and changed nothing more. The change waits as a pull request.",
   ci: "The checks on GitHub stayed red.",
   "no-merge": "Merging was off for this run.",
   stopped: "You stopped it before the merge. The change waits as a pull request.",
@@ -282,6 +288,7 @@ export function resolveEnd(cause: EndCause, facts: EndFacts): AutoRunEnd {
       return {
         kind: "decision",
         sentence: cause.question ? clip(cause.question, 140) : "It needs a decision from you.",
+        ...(cause.question && cause.question.trim().length > 140 ? { question: cause.question.trim() } : {}),
         ...(cause.detail ? { detail: clip(cause.detail, 2400) } : {})
       };
     case "too-large":

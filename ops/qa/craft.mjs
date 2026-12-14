@@ -8,6 +8,7 @@ import path from "node:path";
 import process from "node:process";
 import { connect, findChrome, launchChrome } from "./cdp.mjs";
 import { BANNED_ON_CARD, cardLimitsInPage, glanceInitScript, glanceStates, stateWith } from "./autoRunCard.mjs";
+import { anyWorkspace, jobPageProblems, openJobPage, pageStates } from "./autoRunPage.mjs";
 import { armEscTimerInPage, backdropFiltersInPage, composerControlsInPage, focusStopInPage, detachedAfterWheelInPage, idleChromaInPage, pillTimerInPage, pointerCursorsInPage, ringOnCanvasInPage, runningAnimationsInPage, selectAllTextInPage, sidebarRowHeightsInPage, streamPerfInPage, streamShiftInPage, threadOpenInPage, webfontsInPage } from "./craft/browser.mjs";
 import { writeLongStream } from "./fixtures/longStream.mjs";
 import { auditCalm } from "./craft/calmAudit.mjs";
@@ -92,7 +93,7 @@ if (CHECKS["motion-ceiling"].mode !== "skip") {
 }
 
 // ---- browser checks ----
-const browserIds = ["idle-chroma", "webfonts", "mac-conventions", "keyboard-motion", "press", "inspector", "inspector-overview", "changes-review", "review-comments", "files-context", "a11y-modes", "focus-ring", "sidebar-row-height", "auto-run-card", "stream-perf", "stream-shift", "composer", "tidy-stream", "thread-open", "calm-rollback", "calm-title-bar", "calm-message-bar", "calm-audit"];
+const browserIds = ["idle-chroma", "webfonts", "mac-conventions", "keyboard-motion", "press", "inspector", "inspector-overview", "changes-review", "review-comments", "files-context", "a11y-modes", "focus-ring", "sidebar-row-height", "auto-run-card", "auto-run-page", "stream-perf", "stream-shift", "composer", "tidy-stream", "thread-open", "calm-rollback", "calm-title-bar", "calm-message-bar", "calm-audit"];
 const streamSeconds = Number(valueOf("--stream-seconds") ?? 20);
 const wantBrowser = !has("--static") && browserIds.some((id) => CHECKS[id].mode !== "skip");
 if (wantBrowser) {
@@ -681,6 +682,28 @@ async function runBrowser(chromeBin) {
         }
       }
       record("auto-run-card", problems.length === 0, problems.length ? `${problems.length} problem(s)` : `${seen} cards inside their limits`, problems.length ? problems.slice(0, 12) : undefined);
+    }
+
+    if (CHECKS["auto-run-page"].mode !== "skip") {
+      // The approved job pages, opened with a real press on the card.
+      const states = pageStates();
+      const workspaceId = await anyWorkspace(hub.base);
+      const problems = [];
+      let seen = 0;
+      for (const view of [{ name: "mac", width: 1440, height: 900, mobile: false }, { name: "iphone", width: 390, height: 844, mobile: true }]) {
+        for (const name of ["merged", "running", "needs-you", "already-fixed"]) {
+          const page = await browser.page();
+          await page.setViewport({ width: view.width, height: view.height, mobile: view.mobile, scale: 1 });
+          await page.setMedia({ theme: "dark", reducedMotion: true });
+          const bad = await openJobPage(page, { base: hub.base, workspaceId, state: states[name] })
+            .then(() => jobPageProblems(page, states[name]))
+            .catch((err) => [err.message]);
+          seen += 1;
+          problems.push(...bad.map((b) => `${name} ${view.name}: ${b}`));
+          await page.close();
+        }
+      }
+      record("auto-run-page", problems.length === 0, problems.length ? `${problems.length} problem(s)` : `${seen} job pages as approved`, problems.length ? problems.slice(0, 12) : undefined);
     }
 
     if (CHECKS["stream-perf"].mode !== "skip") {

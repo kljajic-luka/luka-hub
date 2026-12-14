@@ -11,6 +11,8 @@ export interface AutoRunWaitingView {
   sentence: string;
   until?: string;
   agent?: string;
+  /** What it waits for is an account Luka paused by hand, not a used-up limit. Resume lifts it. */
+  byLuka?: true;
 }
 
 export interface DispatcherDeps {
@@ -316,9 +318,10 @@ export class AutoRunDispatcher {
       if (misses.every((m) => m.res.code === "not_signed_in")) {
         return { kind: "picked-wait", agent, sentence: `Sign in to ${agent} to start.` };
       }
-      const until = misses.map((m) => m.res.until).filter((u): u is string => Boolean(u)).sort()[0];
+      const next = misses.filter((m) => Boolean(m.res.until)).sort((a, b) => String(a.res.until).localeCompare(String(b.res.until)))[0];
+      const until = next?.res.until;
       if (until) {
-        return { kind: "picked-wait", agent, until, sentence: `Waits for ${agent} until ${formatShortTime(until)}` };
+        return { kind: "picked-wait", agent, until, ...(next.res.code === "paused_by_luka" ? { byLuka: true as const } : {}), sentence: `Waits for ${agent} until ${formatShortTime(until)}` };
       }
       if (misses.every((m) => m.res.code === "working")) return null;
       return { kind: "picked-wait", agent, sentence: `Waits for ${agent}` };
@@ -329,7 +332,7 @@ export class AutoRunDispatcher {
     const first = misses.filter((m) => Boolean(m.res.until)).sort((a, b) => String(a.res.until).localeCompare(String(b.res.until)))[0];
     if (first?.res.until) {
       // Who it waits for, as a family name: the card says "Gemini is first to have usage again".
-      return { kind: "usage", until: first.res.until, agent: familyOf(first.slot), sentence: `Starts at ${formatShortTime(first.res.until)}` };
+      return { kind: "usage", until: first.res.until, agent: familyOf(first.slot), ...(first.res.code === "paused_by_luka" ? { byLuka: true as const } : {}), sentence: `Starts at ${formatShortTime(first.res.until)}` };
     }
     if (misses.every((m) => m.res.code === "working")) return null;
     const anySignedIn = misses.some((m) => m.res.code !== "not_signed_in");

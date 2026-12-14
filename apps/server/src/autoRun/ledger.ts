@@ -4,6 +4,7 @@ import path from "node:path";
 import type { BudgetBreach, StageCeilings } from "./budget.js";
 import type { AutoRunEnd } from "./endings.js";
 import type { JobPick } from "./findings.js";
+import type { PictureInfo } from "./pictures.js";
 import type { ProofReceipt, ProofStatus } from "./proof.js";
 import type { QuotaReading } from "./quota.js";
 import type { ReviewApproval, ReviewFinding, ReviewerUsage } from "./review.js";
@@ -299,6 +300,10 @@ export interface AutoRunRecord {
   line?: string;
   /** Explicit per-job agent/model/effort pick when Luka chose one (ADR 0065). */
   picked?: JobPick;
+  /** Before and after in `runs/<id>/pictures`; null when the change shows nowhere; absent when nobody looked. */
+  pictures?: (PictureInfo & { at: string }) | null;
+  /** The normal thread Luka took the job into ("Fix it in a thread"). */
+  handoff?: { threadId: string; at: string };
 }
 
 /** A run moved to another seat in the same worktree, once, at a quota wall. */
@@ -556,6 +561,11 @@ export class AutoRunLedger {
     if (!iso) return null;
     const until = new Date(iso);
     return until.getTime() > this.now().getTime() ? until : null;
+  }
+
+  /** Lifts every pause Luka set on one account; a pause after a used-up limit stays. */
+  resumeHandPaused(): void {
+    for (const slot of Object.keys(this.read().pausedUntil).map(Number)) if (this.pauseReason(slot) === "luka") this.resume(slot);
   }
 
   pauseReason(slot: number): "quota" | "luka" | null {

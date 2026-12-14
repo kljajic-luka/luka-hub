@@ -75,6 +75,7 @@ import type {
   AutoRunOutcomeView,
   AutoRunJobPick,
   AutoRunState,
+  AutoRunView,
   CommandIssue,
   CommandRunRecord,
   OutcomeVerdict,
@@ -1863,6 +1864,38 @@ export async function revertAutoRun(id: string, activeMs?: number) {
   });
 }
 
+/** One run with its page; null when the hub does not know it. The state stream carries only two days. */
+export async function fetchAutoRun(id: string): Promise<AutoRunView | null> {
+  const res = await fetch(`/api/auto-runs/${encodeURIComponent(id)}`, { headers: buildHeaders(), cache: "no-store" });
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return ((await res.json()) as { run: AutoRunView }).run;
+}
+
+/** Luka's decision on a pull request a run left for him (ADR 0065, row 7). */
+export async function mergeAutoRun(id: string) {
+  return apiJson<WithState<{ ok: true }>>(`/api/auto-runs/${encodeURIComponent(id)}/merge`, { method: "POST" });
+}
+
+export async function closeAutoRun(id: string) {
+  return apiJson<WithState<{ ok: true }>>(`/api/auto-runs/${encodeURIComponent(id)}/close`, { method: "POST" });
+}
+
+/** What "Fix it in a thread" starts from; `threadId` when a thread has the job already. */
+export async function fetchAutoRunFix(id: string) {
+  return apiJson<{ workspaceId: string; title: string; draft: string; threadId?: string }>(`/api/auto-runs/${encodeURIComponent(id)}/fix`);
+}
+
+/** The thread has the job now: it leaves "Needs you". */
+export async function handAutoRunToThread(id: string, threadId: string) {
+  return apiJson<WithState<{ ok: true }>>(`/api/auto-runs/${encodeURIComponent(id)}/fix`, { method: "POST", body: JSON.stringify({ threadId }) });
+}
+
+/** More about a job, or "Still happens" with no words: it runs again and the next agent reads it. */
+export async function addJobDetail(jobId: number, detail: { text?: string; runId?: string }) {
+  return apiJson<WithState<{ finding: AutoRunFindingView }>>(`/api/findings/${jobId}/detail`, { method: "POST", body: JSON.stringify(detail) });
+}
+
 /** Pause: running jobs finish, nothing new starts. Resume lifts it (ADR 0065). */
 export async function setAutoRunsPaused(paused: boolean) {
   return apiJson<WithState<{ paused: boolean }>>("/api/auto-runs/pause", { method: "PUT", body: JSON.stringify({ paused }) });
@@ -1883,6 +1916,8 @@ export async function reportFriction(payload: {
   threadId?: string;
   messageId?: string;
   pick?: AutoRunJobPick;
+  /** The finished run this one follows: the new job knows what that run did. */
+  follows?: string;
 }) {
   return apiJson<{ finding: AutoRunFindingView; created: boolean; joined?: boolean; message?: string }>("/api/findings/friction", {
     method: "POST",

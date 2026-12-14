@@ -103,6 +103,23 @@ describe("merge gate", () => {
     expect(checkMergeReady(pr({ files: [{ path: "AGENTS.md", additions: 1, deletions: 0 }] }), authorized).ok).toBe(false);
   });
 
+  it("Luka's own Merge needs no proof or review, and nothing else gets easier (ADR 0065)", () => {
+    const luka = { kind: "luka" as const };
+    expect(checkMergeReady(pr(), luka).ok).toBe(true);
+    for (const over of [
+      { labels: [] },
+      { isDraft: true },
+      { state: "CLOSED" },
+      { mergeable: "CONFLICTING" },
+      { baseRefName: "other" },
+      { statusCheckRollup: [] },
+      { statusCheckRollup: [{ name: "verify", status: "COMPLETED", conclusion: "FAILURE" }] },
+      { files: [{ path: "AGENTS.md", additions: 1, deletions: 0 }] },
+      { files: [{ path: "apps/server/src/autoRun/runner.ts", additions: 1, deletions: 0 }] },
+      { files: [{ path: "apps/web/src/App.tsx", additions: 5000, deletions: 0 }] }
+    ]) expect(checkMergeReady(pr(over), luka).ok).toBe(false);
+  });
+
   it("needs a proof receipt and a review approval for the PR's exact head (ADR 0032)", () => {
     expect(checkMergeReady(pr(), { ...authorized, proof: null })).toMatchObject({ ok: false, reasons: ["No valid proof receipt."], reviewPending: false });
     // A stale receipt: the head changed after the proof ran.

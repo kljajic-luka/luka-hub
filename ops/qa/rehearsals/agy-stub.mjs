@@ -8,6 +8,8 @@
  * commits the test in the worktree, the way a real agent would. `when` is a list of
  * `{ has, ...plan }`: the first entry whose `has` is in the run's own `prompt.md` replaces
  * the plan, so jobs that start by themselves one after another each get their own ending.
+ * `AGY_STUB_LOG` names a file that gets one line per agent turn: its folder, the conversation
+ * it resumes and its prompt.
  */
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -68,6 +70,10 @@ if (!args.includes("-p") && !args.includes("--prompt")) process.exit(0);
 if (!args.includes("stream-json")) {
   out({ conversation_id: "conv-narrator", status: "SUCCESS", response: "Reading the finding.", usage: { input_tokens: 100, output_tokens: 10, total_tokens: 110 } });
   process.exit(0);
+}
+if (process.env.AGY_STUB_LOG) {
+  const valueOf = (...flags) => args[args.findIndex((a) => flags.includes(a)) + 1];
+  fs.appendFileSync(process.env.AGY_STUB_LOG, `${JSON.stringify({ cwd: process.cwd(), conversation: args.includes("--conversation") ? valueOf("--conversation") : null, prompt: valueOf("-p", "--prompt") })}\n`);
 }
 const conv = "conv-rehearsal-1";
 const usage = { input_tokens: 900, output_tokens: 24, thinking_tokens: 8, cache_read_tokens: 1200, total_tokens: 924 };

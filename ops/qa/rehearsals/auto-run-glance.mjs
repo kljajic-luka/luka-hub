@@ -3,7 +3,7 @@
 /**
  * Rehearsal of the Auto-runs glance rebuild (ADR 0065) on a scratch hub. It grows with the
  * slices of `docs/ideas/2026-12-13-auto-runs-glance-plan.md`: slices 1 and 2 (honest endings,
- * a queue that starts by itself) and slice 3 (the card under the pill).
+ * a queue that starts by itself), slice 3 (the card under the pill) and slice 4 (the job page).
  *
  *   node ops/qa/rehearsals/auto-run-glance.mjs [--out DIR] [--keep]
  *
@@ -17,16 +17,19 @@
  * What it plays, with real mouse presses and key presses on the card: the pill opens it,
  * Pause, the flag opens it on its input, a note of about 3,500 characters added with Return,
  * the agent pick, the same note twice, Resume, a job that runs and then needs an answer, a
- * job whose fix is in a protected place, "1 more need you", a tap on a job (it opens the
- * job's thread), Stop and Try again in that thread, "Queue as Auto Run" on a message, the
- * bottom sheet on the phone, and Undo. Then the endings a run can write without pushing
+ * job whose fix is in a protected place, "1 more need you", "Queue as Auto Run" on a message
+ * and the bottom sheet on the phone. And on the job page: a tap on a job opens it, Details,
+ * Answer (the same conversation goes on in a folder that was cleaned up), Add detail, Fix
+ * (a normal thread with the diagnosis in its message box), Open the thread, Stop, Try again,
+ * Undo, Merge, Close, Still happens, a follow-up typed on a finished job, and the back arrow
+ * on the phone. Then the endings a run can write without pushing
  * ("already fixed" with nobody to check the test, no result file) and the hub killed in the
  * middle of a run. At rest the card is measured each time: at most 60 words and 8 things to
  * press, no scrolling, nothing banned, no colour but amber.
  *
- * Undo is played on a run the rehearsal marks as merged in the scratch hub's own ledger
- * while that hub is down: a real merge needs GitHub. It checks that Undo is reachable in
- * the thread, asks once and reaches the hub; the revert itself stops at the stub `gh`.
+ * Undo, Merge, Close and Still happens are played on runs the rehearsal marks in the scratch
+ * hub's own ledger while that hub is down: a real pull request needs GitHub. Undo stops at
+ * the stub `gh`; Merge and Close go through it, and the rehearsal reads what was asked.
  *
  * Screenshots (1440 and 390 px, dark and light) and `rehearsal.json` go to --out, by
  * default qa-gallery/auto-run-glance/rehearsal. Exits 1 when a step fails.
@@ -128,15 +131,37 @@ fs.writeFileSync(
 const fs = require("node:fs");
 const args = process.argv.slice(2);
 fs.appendFileSync(${JSON.stringify(ghLog)}, JSON.stringify({ at: new Date().toISOString(), args }) + "\\n");
-const [a, b] = args;
+const [a, b, url] = args;
+const file = ${JSON.stringify(path.join(SCR, "prs.json"))};
+const prs = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : {};
+const pr = prs[url];
 if (a === "api") console.log("kljajic-luka");
 else if (a === "pr" && b === "list") console.log("[]");
+else if (a === "pr" && pr && b === "view") {
+  if (args.includes("--jq")) console.log(pr.state + "\\t" + (pr.state === "MERGED" ? "feedc0de12345" : ""));
+  else console.log(JSON.stringify(pr));
+} else if (a === "pr" && pr && (b === "merge" || b === "close")) {
+  pr.state = b === "merge" ? "MERGED" : "CLOSED";
+  fs.writeFileSync(file, JSON.stringify(prs));
+} else if (a === "pr" && b === "view") process.exit(1);
 `,
   { mode: 0o755 }
 );
 const ghCalls = () => (fs.existsSync(ghLog) ? fs.readFileSync(ghLog, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
 
-// The stub agent's plan for the next turn.
+/** A pull request the stub `gh` knows. */
+const addPr = (number, check) => {
+  const file = path.join(SCR, "prs.json");
+  const prs = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : {};
+  const url = `https://github.com/kljajic-luka/luka-hub/pull/${number}`;
+  prs[url] = { number, state: "OPEN", isDraft: false, baseRefName: "main", headRefOid: `${number}abc`, mergeable: "MERGEABLE", labels: [{ name: "auto-run" }], files: [{ path: "apps/web/src/App.tsx", additions: 10, deletions: 2 }], statusCheckRollup: [{ name: "verify", status: "COMPLETED", conclusion: check }] };
+  fs.writeFileSync(file, JSON.stringify(prs));
+  return url;
+};
+
+// The stub agent's plan for the next turn, and what its turns were given.
+const agyLog = path.join(SCR, "agy-turns.jsonl");
+const agyTurns = () => (fs.existsSync(agyLog) ? fs.readFileSync(agyLog, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
 const planFile = path.join(SCR, "agy-plan.json");
 const plan = (p) => fs.writeFileSync(planFile, JSON.stringify({ turnMs: 1500, ...p }));
 plan({});
@@ -173,6 +198,7 @@ const startHub = async () => {
       CLAUDE_BIN: "/usr/bin/false",
       AGY_BIN: path.join(import.meta.dirname, "agy-stub.mjs"),
       AGY_STUB_PLAN: planFile,
+      AGY_STUB_LOG: agyLog,
       AGY_STUB_USAGE_MS: "50",
       CLAUDE_CONFIG_DIR: path.join(SCR, ".claude-personal"),
       WHISPER_SERVER_BIN: "/usr/bin/false",
@@ -300,7 +326,8 @@ const VIEWS = [
 ];
 const CARD = `document.querySelector(".glance-card, .glance-sheet")`;
 const INPUT = `document.querySelector('textarea[aria-label="What should be fixed?"]')`;
-const BAR = `document.querySelector("[data-auto-run-bar]")`;
+const PAGE = `document.querySelector("[data-job-page]")`;
+const BOX = `document.querySelector('textarea[aria-label="Message"]')`;
 const settle = async () => {
   await page.evaluate("document.fonts ? document.fonts.ready.then(() => true) : true");
   await sleep(500);
@@ -355,6 +382,20 @@ const realClick = async (what, js) => {
 };
 const button = (label) => `[...document.querySelectorAll("button")].find((b) => (b.getAttribute("aria-label") || "") === ${JSON.stringify(label)} && b.getBoundingClientRect().width > 0)`;
 const buttonStarts = (label) => `[...document.querySelectorAll("button")].find((b) => (b.getAttribute("aria-label") || "").startsWith(${JSON.stringify(label)}) && b.getBoundingClientRect().width > 0)`;
+const pageAction = (id) => `${PAGE}?.querySelector('[data-job-action="${id}"]')`;
+const pageText = () => text(PAGE);
+/** The result block of the open job page: nothing banned, no colour but amber, nothing to scroll. */
+const pageLimits = async (name, allowed = "") => {
+  const m = await page.evaluate(`(${cardLimitsInPage.toString()})("[data-job-page]")`);
+  assert.ok(m, `${name}: the job page is open`);
+  const shown = allowed ? m.text.replaceAll(allowed, "") : m.text;
+  for (const re of BANNED_ON_CARD) assert.ok(!re.test(shown), `${name}: banned in the result block (${re}): ${m.text}`);
+  assert.deepEqual(m.coloured, [], `${name}: only "needs you" has colour on the page`);
+  assert.equal(m.pageScrolls, false, `${name}: the page scrolls`);
+  return m;
+};
+const boxFocused = () => page.evaluate(`document.activeElement === ${BOX} || null`);
+const placeholder = () => page.evaluate(`${BOX}?.placeholder ?? null`);
 const buttonText = (label) => `[...document.querySelectorAll("button")].find((b) => b.textContent.trim() === ${JSON.stringify(label)} && b.getBoundingClientRect().width > 0)`;
 const within = (root, sel, has) => `[...(${root}?.querySelectorAll(${JSON.stringify(sel)}) ?? [])].find((b) => b.textContent.includes(${JSON.stringify(has)}) && b.getBoundingClientRect().width > 0)`;
 /** Types into the field that has the focus, the way the keyboard does. */
@@ -492,17 +533,55 @@ assert.equal((await limits("two need Luka")).amber, 2, "one amber dot per job th
 ok("a decision and a fix in a protected place each end as one line with one button", await cardText());
 await shootAll("04-needs-you");
 
-// 6. A tap on a job opens its thread (until the job page of slice 4). -------------------------
+// 6. A tap on a job opens its page. ------------------------------------------------------------
 await openCard(VIEWS[0]);
 await realClick("the job that needs an answer", within(CARD, ".glance-main", longJob.shortTitle));
-await page.waitFor(`[data-auto-run-bar="${decided.id}"]`, 10_000);
+await page.waitFor(`[data-job-page="${decided.id}"]`, 10_000);
 assert.equal(await page.evaluate(`Boolean(${CARD})`), false, "the card closes when a job opens");
-const barText = await text(BAR);
-assert.ok(barText.startsWith(`Gemini 4 Hydrogen · ${QUESTION}`), `the thread's bar says who ran it and how it ended: ${barText}`);
+await settle();
+const decisionPage = await pageLimits("a decision");
+// Nobody named it yet: the card cuts Luka's words at 40 characters, the page has room for the whole sentence.
+assert.equal(decisionPage.text, `The input box stays tall after I clear it Needs you ${QUESTION} Answer Details`);
+assert.equal(decisionPage.amber, 1);
+assert.equal(await placeholder(), "Your answer…");
+assert.equal(await page.evaluate(`document.querySelectorAll("[data-message-id]").length`), 0, "the conversation is not on the page until Details");
+await page.screenshot(path.join(SHOTS, "page-01-decision-1440-dark.png"));
+await realClick("Details", `${PAGE}.querySelector(".job-details-toggle")`);
+await until("Details to open", async () => ((await pageText())?.includes("Ran on A1, Gemini 4 Hydrogen, high") ? true : null), 5_000);
+const details = await pageText();
+assert.ok(details.includes(`Job F${longJob.id}`) && details.includes("You wrote The input box stays tall after I clear it."), details.slice(0, 600));
+await until("the conversation to be under Details", () => page.evaluate(`document.querySelectorAll("main [data-message-id]").length > 1 || null`), 10_000);
+assert.equal(await page.evaluate(`document.querySelector("main").scrollTop`), 0, "opening Details leaves the page where it was");
+await page.screenshot(path.join(SHOTS, "page-02-details-1440-dark.png"));
+await realClick("Details again", `${PAGE}.querySelector(".job-details-toggle")`);
+assert.equal(await page.evaluate(`Boolean(document.querySelector("#job-details"))`), false);
+ok("a tap on a job opens its page: the question, one button, and everything technical behind Details", decisionPage.text);
+
+// Answer, from the card: the message box is ready, and the same conversation goes on. The run
+// changed nothing, so its folder was cleaned up long ago: the hub brings it back.
+const SECOND = "Should it also shrink while a file is attached?";
+assert.equal(decided.hasWorktree, false, "the run's folder is gone before the answer");
+const firstTurn = agyTurns().find((t) => t.cwd.includes(decided.id));
+plan({ turnMs: 1500, result: { outcome: "decision", question: SECOND, body: "Files make the box taller on purpose.", notice: "One more question." } });
 await openCard(VIEWS[0]);
-await realClick("Fix", within(`${within(CARD, ".glance-row", pickedJob.shortTitle)}`, "button.glance-btn", "Fix"));
-await page.waitFor(`[data-auto-run-bar="${blocked.id}"]`, 10_000);
-ok("a tap on a job, or on its button, opens the job's thread", `bar: ${barText}`);
+await realClick("Answer", within(`${within(CARD, ".glance-row", longJob.shortTitle)}`, "button.glance-btn", "Answer"));
+await page.waitFor(`[data-job-page="${decided.id}"]`, 10_000);
+await until("the message box to have the focus", boxFocused, 5_000);
+await typeText("At once, please.");
+await page.press("Enter");
+await until("the run to go on", async () => ((await state()).runs.find((r) => r.id === decided.id)?.status === "running" ? true : null), 10_000, 50);
+await until("the page to show it running", async () => ((await pageText())?.includes("Stop Details") ? true : null), 10_000, 100);
+const answered = await until("the answered run to end again", async () => {
+  const r = (await state()).runs.find((x) => x.id === decided.id);
+  return r && r.status !== "running" ? r : null;
+}, 120_000, 500);
+assert.deepEqual({ kind: answered.end.kind, sentence: answered.end.sentence }, { kind: "decision", sentence: SECOND });
+const secondTurn = agyTurns().filter((t) => t.cwd.includes(decided.id)).at(-1);
+assert.deepEqual({ cwd: secondTurn.cwd, conversation: secondTurn.conversation }, { cwd: firstTurn.cwd, conversation: "conv-rehearsal-1" }, "the same conversation in the same folder");
+assert.ok(secondTurn.prompt.includes("At once, please."), "the agent got the answer");
+await until("the page to show the new question", async () => ((await pageText())?.includes(SECOND) ? true : null), 10_000);
+assert.equal(await page.evaluate(`${BOX}.value`), "", "the message box is empty again");
+ok("Answer on the card opens the page with the message box ready, and the same conversation goes on in the folder it had", await pageText());
 
 // 7. A third job needs Luka: the card shows two and counts the rest. --------------------------
 plan({ result: { outcome: "cant-reproduce", body: "Opened and left the hub twenty times at 1440 and 390 px; the sidebar never flickered.", notice: "Could not make it happen." } });
@@ -524,7 +603,52 @@ await realClick("1 more need you", within(CARD, "button.glance-row", "1 more nee
 await until("the third to unfold in place", async () => ((await cardText())?.includes(`${pickedJob.shortTitle} The fix is in the auto-runner itself Fix`) ? true : null), 5_000);
 ok("a claim without proof gets a second try that knows about the first; three that need Luka show as two and a count", three.text);
 
-// 8. Stop in the job's thread, and Try again there. -------------------------------------------
+// Fix, from the card: a normal thread with the diagnosis in its message box, nothing sent. ----
+await realClick("Fix", within(`${within(CARD, ".glance-row", pickedJob.shortTitle)}`, "button.glance-btn", "Fix"));
+await until("a thread with the diagnosis in its message box", async () => ((await page.evaluate(`${BOX}?.value ?? ""`)).includes("The fix is in the runner's stop().") ? true : null), 10_000);
+const fixDraft = await page.evaluate(`${BOX}.value`);
+assert.ok(fixDraft.includes(PICKED), `the draft has Luka's own words: ${fixDraft}`);
+assert.equal(await page.evaluate(`Boolean(${PAGE})`), false, "it is a normal thread, not a job page");
+await settle();
+await page.screenshot(path.join(SHOTS, "page-03-fix-in-a-thread-1440-dark.png"));
+const handed = await until("the job to leave Needs you", async () => {
+  const s = await state();
+  return s.glance.needsYou.concat(s.glance.otherNeeds ?? []).some((n) => n.jobId === pickedJob.id) ? null : s.runs.find((r) => r.id === blocked.id);
+}, 10_000);
+assert.equal(handed.end.kind, "handed-over");
+const fixThread = (await api("GET", `/api/threads/${handed.handoff.threadId}`)).json;
+assert.deepEqual({ messages: fixThread.messages.length, mode: fixThread.thread.mode, autoRunId: fixThread.thread.autoRunId ?? null }, { messages: 0, mode: "edit", autoRunId: null }, "nothing was sent; Luka does that");
+await openCard(VIEWS[0]);
+await realClick("the day", within(CARD, "button.glance-row", "Today"));
+await realClick("the job in a thread", within(CARD, "button.glance-row", pickedJob.shortTitle));
+await page.waitFor(`[data-job-page="${blocked.id}"]`, 10_000);
+await settle();
+const handedPage = await pageLimits("a job in a thread");
+assert.ok(handedPage.text.includes("In a thread Gemini 4 Hydrogen") && handedPage.text.includes("Open the thread Details"), handedPage.text);
+await realClick("Open the thread", pageAction("open-thread"));
+await until("the same thread to open, with the draft still there", async () => ((await page.evaluate(`${BOX}?.value ?? ""`)) === fixDraft ? true : null), 10_000);
+ok("Fix on the card starts a normal thread with the diagnosis ready to send; the job leaves Needs you and its page leads back there", handedPage.text);
+
+// Add detail, from the card: the words go into the job, and it runs again by itself. ----------
+plan({ result: { outcome: "decision", question: "Should the sidebar wait for the threads?", body: "It flickers when the threads arrive late.", notice: "It needs your call." } });
+await openCard(VIEWS[0]);
+await realClick("Add detail", within(`${within(CARD, ".glance-row", "Gemini couldn't make it happen")}`, "button.glance-btn", "Add detail"));
+await page.waitFor(`[data-job-page="${second.id}"]`, 10_000);
+await until("the message box to have the focus", boxFocused, 5_000);
+assert.equal(await placeholder(), "Where did you see it?");
+assert.match((await pageLimits("cannot reproduce")).text, /Needs you Gemini couldn't make it happen in two tries\. Say where you saw it and what you did just before\. Add detail Details$/);
+await page.screenshot(path.join(SHOTS, "page-04-add-detail-1440-dark.png"));
+await typeText("On the phone, when I come back after an hour.");
+await page.press("Enter");
+const detailed = await until("the job to run again by itself", endedRunOf(vague.id, [first.id, second.id]), 120_000, 500);
+assert.equal(detailed.end.kind, "decision");
+assert.ok(fs.readFileSync(path.join(stateDir, "auto-run", "runs", detailed.id, "prompt.md"), "utf8").includes("On the phone, when I come back after an hour."), "the next try read the detail");
+await until("the old try's page to lead to the new one", async () => ((await pageText())?.includes("Tried again since") ? true : null), 10_000);
+await realClick("Open the new try", pageAction("latest"));
+await page.waitFor(`[data-job-page="${detailed.id}"]`, 10_000);
+ok("Add detail puts Luka's words into the job, it runs again by itself, and the old page leads to the new try", await pageText());
+
+// 8. Stop on the job's page, and Try again there. ---------------------------------------------
 plan({ turnMs: 120_000 });
 const broken = await addJob("The retry link in the sync banner does nothing");
 const going = await until("the job to be building", async () => (await state()).runs.find((r) => r.finding?.id === broken.id && r.status === "running" && r.phase === "building") ?? null, 60_000);
@@ -532,8 +656,12 @@ await openCard(VIEWS[0]);
 await until("the running job to be on the card", async () => ((await cardText())?.includes(broken.shortTitle ?? "The retry link") ? true : null), 10_000);
 await limits("a job running while three need Luka");
 await realClick("the running job", `document.querySelector(".glance-open")`);
-await page.waitFor(`[data-auto-run-bar="${going.id}"]`, 10_000);
-await realClick("Stop", `${BAR}.querySelector('button[aria-label^="Stop"]')`);
+await page.waitFor(`[data-job-page="${going.id}"]`, 10_000);
+await settle();
+const runningPage = await pageLimits("a running job");
+assert.match(runningPage.text, /Gemini 4 Hydrogen · (now|\d+ min) .+ Building Check Merge Stop Details$/);
+await page.screenshot(path.join(SHOTS, "page-05-running-1440-dark.png"));
+await realClick("Stop", pageAction("stop"));
 const stopped = await until("the run to stop", async () => {
   const r = (await state()).runs.find((x) => x.id === going.id);
   return r && r.status !== "running" ? r : null;
@@ -544,11 +672,12 @@ plan({ result: { outcome: "decision", question: "Should the link retry at once?"
 await sleep(6000);
 assert.equal((await state()).runs.filter((r) => r.finding?.id === broken.id).length, 1, "a stopped job does not start again by itself");
 assert.ok(!(await state()).glance.needsYou.some((n) => n.jobId === broken.id), "a job Luka stopped himself is not in Needs you");
-await realClick("Try again", `${BAR}.querySelector('button[aria-label="Try again"]')`);
+assert.match((await pageLimits("a stopped job")).text, /Stopped Gemini 4 Hydrogen · (under 1|\d+) min Try again Details$/);
+await realClick("Try again", pageAction("try-again"));
 const again = await until("the job to run again and end", endedRunOf(broken.id, [going.id]), 120_000, 500);
 assert.equal(again.end.kind, "decision");
 assert.equal(job(broken.id).attempts, 1, "the count started over");
-ok("Stop in the job's thread parks the job; Try again there starts it with a fresh count", `${stopped.end.sentence}; then: ${again.end.sentence}`);
+ok("Stop on the job's page parks the job; Try again there starts it with a fresh count", `${stopped.end.sentence}; then: ${again.end.sentence}`);
 
 // 9. "Queue as Auto Run" on a message opens the card with the input filled. -------------------
 await api("PUT", "/api/auto-runs/pause", { paused: true });
@@ -638,10 +767,22 @@ await until("the hub to be gone", async () => hub.exitCode !== null || hub.signa
   assert.ok(rec, "the first run is in the scratch ledger");
   Object.assign(rec, { status: "merged", mergeCommit: FIX, prUrl: "https://github.com/kljajic-luka/luka-hub/pull/999", finishedAt: new Date().toISOString(), end: { kind: "merged", sentence: "Fixed and merged" }, line: "The input box shrinks back after clearing" });
   delete rec.reasons;
+  delete rec.worktree;
+  // Two runs left a pull request for Luka, and one proved its job was fixed already.
+  for (const [id, number, line] of [[again.id, 998, "The retry link works"], [detailed.id, 997, "The sidebar waits for the threads"]]) {
+    const r = led.runs.find((x) => x.id === id);
+    Object.assign(r, { status: "ready", prUrl: addPr(number, "SUCCESS"), line, end: { kind: "pr-open", sentence: "The review could not run, so the change waits for your look." } });
+  }
+  Object.assign(led.runs.find((r) => r.id === claimed.id), { status: "held", end: { kind: "already-fixed", sentence: "Already fixed in #999", fixedBy: "#999" }, line: "Thread titles stop in time" });
   fs.writeFileSync(file, `${JSON.stringify(led, null, 2)}\n`);
   const db = new DatabaseSync(dbPath);
   try {
-    db.prepare("UPDATE findings SET status = 'resolved', job_end = 'merged', updated_at = ? WHERE id = ?").run(new Date().toISOString(), longJob.id);
+    const set = db.prepare("UPDATE findings SET status = ?, job_end = ?, outcome = ?, last_run_id = ?, updated_at = ? WHERE id = ?");
+    const at = new Date().toISOString();
+    set.run("resolved", "merged", null, decided.id, at, longJob.id);
+    set.run("resolved", "already-fixed", null, claimed.id, at, stale.id);
+    set.run("needs-luka", "pr-open", "The review could not run", again.id, at, broken.id);
+    set.run("needs-luka", "pr-open", "The review could not run", detailed.id, at, vague.id);
   } finally {
     db.close();
   }
@@ -657,24 +798,77 @@ assert.deepEqual({ status: job(flaky.id).status, attempts: job(flaky.id).attempt
 assert.equal((await state()).paused, true, "Pause holds over a restart");
 ok("a hub killed mid-run gives the job back without counting the try, and stays paused", cut.end.sentence);
 
-// 13. A finished job folds into its day; its thread holds Undo, which asks once. --------------
+// 13. A finished job folds into its day; its page holds Undo, which asks once. ----------------
 await openCard(VIEWS[0]);
-const day = await limits("a day with one fixed job");
-assert.ok(day.text.includes("1 fixed today"), day.text);
+const day = await limits("a day with two fixed jobs");
+assert.ok(day.text.includes("2 fixed today"), day.text);
 assert.equal(await pill(), "Auto-runs: Needs you");
-await realClick("1 fixed today", within(CARD, "button.glance-row", "1 fixed today"));
+await realClick("2 fixed today", within(CARD, "button.glance-row", "2 fixed today"));
 await until("the day to unfold to one line per job", async () => ((await cardText())?.includes("The input box shrinks back after clearing") ? true : null), 5_000);
 await page.screenshot(path.join(SHOTS, "06-day-unfolded-1440-dark.png"));
 await realClick("the fixed job", within(CARD, "button.glance-row", "The input box shrinks back after clearing"));
-await page.waitFor(`[data-auto-run-bar="${decided.id}"]`, 10_000);
-await realClick("Undo", `${BAR}.querySelector('button[aria-label="Undo this change"]')`);
-await until("Undo to ask once", async () => ((await text(BAR))?.includes("Undo it?") ? true : null), 3_000);
+await page.waitFor(`[data-job-page="${decided.id}"]`, 10_000);
+await settle();
+const mergedPage = await pageLimits("a merged job");
+assert.match(mergedPage.text, /^The input box shrinks back after clearing Merged Gemini 4 Hydrogen · .+ Undo Details$/);
+await realClick("Undo", pageAction("undo"));
+await until("Undo to ask once", async () => ((await pageText())?.includes("Undo it?") ? true : null), 3_000);
 assert.equal((await state()).runs.find((r) => r.id === decided.id).revert ?? null, null, "the first press undoes nothing");
 await page.screenshot(path.join(SHOTS, "07-undo-asks-1440-dark.png"));
-const undoAt = new Date().toISOString();
-await realClick("Undo it?", `${BAR}.querySelector('button[aria-label^="Undo it"]')`);
+await realClick("Undo it?", pageAction("undo"));
 const undo = await until("the hub to take the Undo", async () => (await state()).runs.find((r) => r.id === decided.id)?.revert ?? null, 30_000);
-ok("Undo is in the job's thread, asks once in the same button, and reaches the hub", `on a run marked merged in the scratch ledger; the hub took the Undo (revert ${undo.status}); a real revert needs GitHub`);
+ok("Undo is on the job's page, asks once in the same button, and reaches the hub", `on a run marked merged in the scratch ledger; the hub took the Undo (revert ${undo.status}); a real revert needs GitHub`);
+
+// What Luka types on a finished job becomes a new job that knows which one it follows.
+assert.equal(await placeholder(), "Ask or change something…");
+const beforeFollow = (await state()).findings.next.map((f) => f.id);
+await realClick("the message box", BOX);
+await typeText("Make it a little smoother.");
+await page.press("Enter");
+const follow = await until("the message to be a new job", async () => (await state()).findings.next.find((f) => !beforeFollow.includes(f.id)) ?? null, 10_000);
+assert.match(evidence(follow.id), /Luka: Make it a little smoother\.\nFollow-up to a finished job: "The input box shrinks back after clearing"/);
+assert.equal(await page.evaluate(`${BOX}.value`), "", "the message box is empty again");
+await api("POST", `/api/findings/${follow.id}/decline`);
+ok("a message on a finished job becomes a new job that knows the fix it follows", evidence(follow.id).split("\n")[1]);
+
+// Still happens: the one page with a number on it. ---------------------------------------------
+await openCard(VIEWS[0]);
+await realClick("2 fixed today", within(CARD, "button.glance-row", "2 fixed today"));
+await realClick("the job that was fixed already", within(CARD, "button.glance-row", "Thread titles stop in time"));
+await page.waitFor(`[data-job-page="${claimed.id}"]`, 10_000);
+await settle();
+const alreadyPage = await pageLimits("already fixed", "#999");
+assert.equal(alreadyPage.text, "Thread titles stop in time Already fixed in #999 The test for it failed before #999 and passes now, so nothing was changed. Still happens Details");
+await page.screenshot(path.join(SHOTS, "page-06-already-fixed-1440-dark.png"));
+await realClick("Still happens", pageAction("still-happens"));
+await until("the job to be in line again", async () => (job(stale.id).status === "queued" ? true : null), 10_000);
+assert.match(evidence(stale.id), /Luka: It still happens\.\nAn earlier run said this was already fixed in #999\./);
+await until("the page to say so", async () => ((await pageText())?.includes("In line") ? true : null), 10_000);
+await api("POST", `/api/findings/${stale.id}/decline`);
+ok("Still happens puts the job back in line, and the next agent knows the claim was wrong", alreadyPage.text);
+
+// Merge and Close on a pull request that waits. -------------------------------------------------
+await openCard(VIEWS[0]);
+await realClick("Look", within(`${within(CARD, ".glance-row", "The retry link")}`, "button.glance-btn", "Look"));
+await page.waitFor(`[data-job-page="${again.id}"]`, 10_000);
+await settle();
+assert.match((await pageLimits("a pull request that waits")).text, /Needs you The retry link works\. The review could not run, so the change waits for your look\. .*Merge Close Details$/);
+await page.screenshot(path.join(SHOTS, "page-07-waits-1440-dark.png"));
+await realClick("Merge", pageAction("merge"));
+await until("the page to say Merged", async () => ((await pageText())?.startsWith("The retry link works Merged") ? true : null), 20_000);
+assert.deepEqual({ status: job(broken.id).status, end: job(broken.id).end }, { status: "resolved", end: "merged" });
+const mergeCall = ghCalls().find((c) => c.args[1] === "merge");
+assert.deepEqual(mergeCall.args.slice(3), ["--squash", "--delete-branch", "--match-head-commit", "998abc"], "only the head the gate looked at is merged");
+await openCard(VIEWS[0]);
+await realClick("Look", within(`${within(CARD, ".glance-row", "Sometimes the sidebar")}`, "button.glance-btn", "Look"));
+await page.waitFor(`[data-job-page="${detailed.id}"]`, 10_000);
+await realClick("Close", pageAction("close"));
+await until("Close to ask once", async () => ((await pageText())?.includes("Close it?") ? true : null), 3_000);
+assert.equal(ghCalls().some((c) => c.args[1] === "close"), false, "the first press closes nothing");
+await realClick("Close it?", pageAction("close"));
+await until("the page to say Closed", async () => ((await pageText())?.includes("Closed Gemini 4 Hydrogen") ? true : null), 20_000);
+assert.deepEqual({ status: job(vague.id).status, end: job(vague.id).end }, { status: "needs-luka", end: "closed" });
+ok("Look opens the waiting change; Merge merges exactly the head the gate checked, and Close asks once", mergeCall.args.join(" "));
 
 // 14. The phone: the pill opens a bottom sheet with the same card. ----------------------------
 await fresh(VIEWS[2], `${base}/`);
@@ -691,12 +885,26 @@ await api("PUT", "/api/auto-runs/pause", { paused: true });
 await until("every run to end", async () => ((await state()).runs.some((r) => r.status === "running") ? null : true), 180_000, 1000);
 ok("on the phone the pill opens a bottom sheet, and Resume is a 44-point press", `${sheet.words} words, ${sheet.pressables.length} to press, ${sheet.width}x${sheet.height}`);
 
+// The job page on the phone: the back arrow leads Home, and every press is 44 points. -----------
+await openCard(VIEWS[2]);
+await realClick("the day on the phone", within(CARD, "button.glance-row", "fixed today"));
+await realClick("a fixed job on the phone", within(CARD, "button.glance-row", "The retry link works"));
+await page.waitFor(`[data-job-page="${again.id}"]`, 10_000);
+await settle();
+await pageLimits("a merged job on the phone");
+await page.screenshot(path.join(SHOTS, "page-08-merged-390-dark.png"));
+const phoneDetails = await realClick("Details on the phone", `${PAGE}.querySelector(".job-details-toggle")`);
+const back = await realClick("Back", button("Back"));
+await until("Home", () => page.evaluate(`!${PAGE} || null`), 5_000);
+assert.ok(phoneDetails.h >= 44 && back.h >= 44 && back.w >= 44, `44-point targets: Details ${phoneDetails.w}x${phoneDetails.h}, Back ${back.w}x${back.h}`);
+ok("on the phone a job's page has a back arrow that leads Home", `Details ${phoneDetails.w}x${phoneDetails.h}, Back ${back.w}x${back.h}`);
+
 // 15. The card with all of it, in the four views. ---------------------------------------------
 await shootAll("08-all");
 const last = await state();
 for (const r of last.runs) assert.ok(r.end || r.status === "running", `every run has an ending: ${r.id}`);
 const prCalls = ghCalls().filter((c) => c.args[0] === "pr" && (c.args[1] === "create" || c.args[1] === "merge"));
-assert.ok(prCalls.every((c) => c.at >= undoAt), "the only pull request calls are the Undo's, at the stub");
+assert.deepEqual(prCalls.filter((c) => c.args[1] === "merge").map((c) => c.args[2].split("/").at(-1)), ["998"], "the only merge is the one Luka pressed");
 ok("the card holds its limits in every state, at 1440 and 390 px, dark and light", `${measured.length} measurements, at most ${Math.max(...measured.map((m) => m.words))} words and ${Math.max(...measured.map((m) => m.pressables))} things to press`);
 
 const errors = { console: page.errors?.length ?? 0, http: page.httpErrors?.length ?? 0 };

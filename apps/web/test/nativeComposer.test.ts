@@ -140,18 +140,15 @@ describe("the ＋ menu", () => {
 });
 
 describe("composer placeholder", () => {
-  const p = { autoRun: null, busy: false, persona: false, agentName: "Claude Code", editMode: false, workspaceName: "Rhythm" };
+  const p = { job: null, busy: false, persona: false, agentName: "Claude Code", editMode: false, workspaceName: "Rhythm" };
 
   it("matches the web composer's wording", () => {
     expect(composerPlaceholder(p)).toBe("Ask Claude Code anything…");
     expect(composerPlaceholder({ ...p, editMode: true })).toBe("Describe the change for Rhythm…");
     expect(composerPlaceholder({ ...p, persona: true, agentName: "@pm" })).toBe("Message @pm…");
     expect(composerPlaceholder({ ...p, busy: true })).toBe("Queue a follow-up (⏎), send it now (⌘⏎), or Esc to stop…");
-    expect(composerPlaceholder({ ...p, autoRun: { loaded: false } })).toBe("Steer this run…");
-    expect(composerPlaceholder({ ...p, autoRun: { loaded: true, canSteer: false, steerPlaceholder: "", status: "merged", agent: "Gemini" } })).toBe("Merged. Undo is in the bar above.");
-    expect(composerPlaceholder({ ...p, autoRun: { loaded: true, canSteer: false, steerPlaceholder: "", status: "running", agent: "Gemini" } })).toBe(
-      "Gemini is publishing; Stop it to change course."
-    );
+    // On a job's page the server's line wins, also while its agent works (ADR 0065).
+    expect(composerPlaceholder({ ...p, busy: true, job: "Ask or change something…" })).toBe("Ask or change something…");
   });
 
   it("keeps the calm bar's hints short enough for one row", () => {
