@@ -64,18 +64,20 @@ export function glanceStates(now = Date.now()) {
   };
 }
 
-/** A whole hub state around one card. */
-export function stateWith(glance) {
-  return { enabled: true, at: new Date().toISOString(), killSwitch: false, cap: 6, capSource: "default", usedToday: 0, accounts: [], runs: [], paused: glance.paused, waiting: null, glance };
+/** A whole hub state around one card, with the runs whose pages can be opened from it. */
+export function stateWith(glance, runs = []) {
+  return { enabled: true, at: new Date().toISOString(), killSwitch: false, cap: 6, capSource: "default", usedToday: 0, accounts: [], runs, paused: glance.paused, waiting: null, glance };
 }
 
 /**
  * Source for `page.addInitScript`: the app's state stream and state read answer with this
- * state instead of the hub's. Everything else still goes to the scratch hub.
+ * state instead of the hub's, and `threads` (id to `{ thread, messages }`) answer as if the
+ * hub had them. Everything else still goes to the scratch hub.
  */
-export function glanceInitScript(state) {
+export function glanceInitScript(state, threads = {}) {
   return `(() => {
   const state = ${JSON.stringify(state)};
+  const threads = ${JSON.stringify(threads)};
   const real = window.fetch.bind(window);
   window.fetch = (input, init) => {
     const url = typeof input === "string" ? input : input && input.url ? input.url : String(input);
@@ -94,6 +96,8 @@ export function glanceInitScript(state) {
       return Promise.resolve(new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } }));
     }
     if (/\\/api\\/auto-runs(\\?|$)/.test(url)) return Promise.resolve(new Response(JSON.stringify(state), { status: 200, headers: { "content-type": "application/json" } }));
+    const thread = threads[(url.match(/\\/api\\/threads\\/([^/?]+)$/) || [])[1]];
+    if (thread) return Promise.resolve(new Response(JSON.stringify(thread), { status: 200, headers: { "content-type": "application/json" } }));
     return real(input, init);
   };
 })();`;
@@ -105,10 +109,10 @@ export const BANNED_ON_CARD = [/#\d/, /\bF\d+\b/, /\bA[123]\b/, /\S@\S/, /\b(?=[
 /**
  * Runs in the page. The open card's words, the things that can be pressed, whether it has
  * to scroll or leaves the window, and every saturated colour on it that is not the amber
- * of "Needs you". Null when no card is open.
+ * of "Needs you". Null when no card is open. The job page is measured the same way (`root`).
  */
-export function cardLimitsInPage() {
-  const card = document.querySelector(".glance-card, .glance-sheet");
+export function cardLimitsInPage(root = ".glance-card, .glance-sheet") {
+  const card = document.querySelector(root);
   if (!card) return null;
   const rect = card.getBoundingClientRect();
   const visible = (el) => {

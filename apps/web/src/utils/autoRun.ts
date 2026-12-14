@@ -1,9 +1,9 @@
-import type { AutoRunJobPick, AutoRunPickOption, AutoRunView, OutcomeVerdict } from "../types.ts";
+import type { AutoRunJobPick, AutoRunPickOption, AutoRunState, AutoRunView, OutcomeVerdict } from "../types.ts";
 
 /**
- * Pure helpers for Auto-runs in the app (ADR 0065): the card under the pill, the bar in a
- * job's thread, and the verdict helpers the morning brief still uses. What a line says is
- * the server's (`glance`); this file only formats clocks, keeps the pick and the add row.
+ * Pure helpers for Auto-runs in the app (ADR 0065): the card under the pill, a job's
+ * page, and the verdict helpers the morning brief still uses. What a line says is the
+ * server's (`glance`, `page`); this file only formats clocks, keeps the pick and the add row.
  */
 
 /** Luka's note can be this long, and all of it reaches the agent. */
@@ -131,37 +131,24 @@ export function actionReducer(state: ActionState, ev: ActionEvent): ActionState 
   }
 }
 
-// ---- A job's own thread: the bar above the composer ----
+// ---- A job's own page (ADR 0065, slice 4) ----
 
-/** Who is working, by the name Luka knows: "Claude", "Gemini", "Codex". Never a seat. */
-export function agentName(run: Pick<AutoRunView, "agent">): string {
-  return run.agent?.family ?? "The agent";
+/** The run behind a thread, when the state stream carries it. */
+export function runFrom(state: AutoRunState | null, runId: string | null): AutoRunView | null {
+  return (runId && state?.runs.find((r) => r.id === runId)) || null;
 }
 
-/** Steer placeholder and hint for a run, by whether it is live or picks up again. */
-export function steerCopy(run: Pick<AutoRunView, "agent" | "status">): { placeholder: string; hint: string } {
-  const who = agentName(run);
-  return run.status === "running"
-    ? { placeholder: `Steer ${who}…`, hint: `${who} pauses, reads this, and carries on in the same conversation.` }
-    : { placeholder: `Steer ${who}…`, hint: `${who} picks up where it ${run.status === "stopped" ? "stopped" : "left off"}, then goes through the checks and the merge gate again.` };
+/** Changes when a job may have moved on, so a page the stream does not carry is read again. */
+export function runsKey(state: AutoRunState | null): string {
+  if (!state) return "";
+  const f = state.findings;
+  return [state.runs.map((r) => `${r.id}:${r.status}:${r.revert?.status ?? ""}`).join(), f ? [f.queued, f.claimed, f.needsLuka, f.resolved].join() : ""].join("|");
 }
 
-const STEP_OF: Record<NonNullable<AutoRunView["phase"]>, string> = {
-  preparing: "Building",
-  building: "Building",
-  checking: "Checking",
-  publishing: "Checking",
-  "waiting-ci": "Checking",
-  reviewing: "Checking",
-  merging: "Merging"
-};
-
-/** The bar's one line: the model, then where the job is or how it ended. */
-export function threadBarLine(run: AutoRunView, now: Date | number = new Date()): { who: string; text: string } {
-  const who = run.agent?.model ?? agentName(run);
-  if (run.revert?.status === "running") return { who, text: "Undoing it" };
-  if (run.status === "running") return { who, text: `${STEP_OF[run.phase ?? "preparing"]} · ${elapsed(run.startedAt, now)}` };
-  return { who, text: (run.end?.sentence ?? "Finished").replace(/\.$/, "") };
+/** How long it took, or has been at it: "14 min", "under 1 min", "now". */
+export function tookLine(from: string, to: string | undefined, now: number): string {
+  const took = elapsed(from, to ?? now);
+  return to && took === "now" ? "under 1 min" : took;
 }
 
 // ---- Day-14 verdicts and the attention timer (ADR 0032 slice 5), used by the morning brief ----

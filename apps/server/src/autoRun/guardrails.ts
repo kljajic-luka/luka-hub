@@ -208,10 +208,13 @@ export function requiredCheckState(pr: Pick<PullRequestSnapshot, "statusCheckRol
 /**
  * What authorizes a merge besides GitHub's side (ADR 0032). An auto-run needs a valid proof
  * receipt and a review approval, both for the PR's exact head. A revert is Luka's own
- * decision (he pressed Revert), so it needs neither.
+ * decision (he pressed Revert), so it needs neither. The same holds for a pull request a run
+ * left for him that he merges from its page (ADR 0065, row 7): his look stands in for the
+ * proof and the review, while `verify`, the size limits and the protected paths still hold.
  */
 export type MergeAuthorization =
   | { kind: "revert" }
+  | { kind: "luka" }
   | { kind: "auto-run"; proof: { head: string; audit?: { ok: boolean } } | null | undefined; review: { head: string } | null | undefined };
 
 /** Final gate before `gh pr merge --squash`. Re-checks the diff on GitHub's side. */
@@ -226,7 +229,7 @@ export function checkMergeReady(pr: PullRequestSnapshot, auth: MergeAuthorizatio
   if (check !== "passed") reasons.push(`The ${REQUIRED_CHECK} check is ${check}.`);
   const diff = checkDiffGuardrails(pr.files, pr.files.length > 0 ? 1 : 0);
   reasons.push(...diff.reasons);
-  if (auth.kind === "revert") return { ok: reasons.length === 0, reasons };
+  if (auth.kind === "revert" || auth.kind === "luka") return { ok: reasons.length === 0, reasons };
   const short = (s: string) => s.slice(0, 7);
   if (!auth.proof) reasons.push("No valid proof receipt.");
   else if (auth.proof.head !== pr.headRefOid) reasons.push(`The proof receipt is for ${short(auth.proof.head)}, but the PR head is ${short(pr.headRefOid)}.`);
@@ -266,6 +269,8 @@ export interface AutoRunNoChange {
   notice: string;
   /** `already-fixed`: the commit on main that fixed it. The runner proves it. */
   fixedBy?: string;
+  /** `already-fixed`: what works now, in one short line for the lists and the job page. */
+  line?: string;
   /** `protected`: the protected paths the fix has to change. */
   paths?: string[];
   /** `decision`: the one question Luka has to answer. */
@@ -275,6 +280,12 @@ export interface AutoRunNoChange {
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 /** How long a result line may be before it is shortened. */
 export const RESULT_LINE_MAX = 70;
+
+/** The agent's one line, on one line and short enough. */
+function resultLine(raw: string): string {
+  const line = raw.replace(/\s+/g, " ").trim();
+  return line.length > RESULT_LINE_MAX ? `${line.slice(0, RESULT_LINE_MAX - 1).replace(/\s+\S*$/, "")}…` : line;
+}
 
 function parseNoChange(r: Record<string, unknown>, outcome: string): { noChange?: AutoRunNoChange; error?: string } {
   const str = (k: string) => (typeof r[k] === "string" ? (r[k] as string).trim() : "");
@@ -290,6 +301,8 @@ function parseNoChange(r: Record<string, unknown>, outcome: string): { noChange?
     const fixedBy = str("fixedBy");
     if (!/^[0-9a-f]{7,40}$/i.test(fixedBy)) return { error: "fixedBy must be the commit on main that fixed it (7 to 40 hex characters)." };
     out.fixedBy = fixedBy.toLowerCase();
+    const line = resultLine(str("line"));
+    if (line) out.line = line;
   }
   if (outcome === "protected") {
     const paths = Array.isArray(r.paths) ? r.paths.filter((p): p is string => typeof p === "string" && p.trim().length > 0).map((p) => p.trim().replace(/^\.?\//, "")) : [];
@@ -337,7 +350,7 @@ export function parseRunResult(raw: unknown): { result?: AutoRunResult; noChange
   if (!title || title.length > 100) return { error: "title is required (at most 100 characters)." };
   if (!body) return { error: "body is required." };
   if (!notice) return { error: "notice is required." };
-  const line = str("line").replace(/\s+/g, " ");
+  const line = resultLine(str("line"));
   return {
     result: {
       type: type as BranchType,
@@ -345,7 +358,7 @@ export function parseRunResult(raw: unknown): { result?: AutoRunResult; noChange
       title,
       body: body.slice(0, 20_000),
       notice: notice.slice(0, 600),
-      ...(line ? { line: line.length > RESULT_LINE_MAX ? `${line.slice(0, RESULT_LINE_MAX - 1).replace(/\s+\S*$/, "")}…` : line } : {})
+      ...(line ? { line } : {})
     }
   };
 }

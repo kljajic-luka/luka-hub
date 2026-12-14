@@ -260,6 +260,12 @@ describe("the Auto-runs card (ADR 0065, look B)", () => {
       title: "Starts at 8:59 PM",
       sub: "Gemini is first to have usage again"
     });
+    // Paused by hand in the old window: it says so, and Resume lifts it.
+    expect(buildGlance(input({ queued: waiting, waiting: { kind: "usage", sentence: "Starts at 8:59 PM", until: at(-60), agent: "Claude", byLuka: true } })).calm).toEqual({
+      title: "Starts at 8:59 PM",
+      sub: "You paused Claude by hand",
+      button: "resume"
+    });
     expect(buildGlance(input({ queued: waiting, waiting: { kind: "cap", sentence: "Starts tomorrow" } })).calm).toEqual({ title: "Starts tomorrow", sub: "1 job is waiting" });
     expect(buildGlance(input({ queued: waiting, waiting: { kind: "picked-wait", agent: "Claude", sentence: "Waits for Claude until 9:10 PM" } })).calm?.title).toBe("Waits for Claude until 9:10 PM");
     expect(buildGlance(input({ queued: waiting })).calm).toEqual({ title: "Starting", sub: "1 job is waiting" });

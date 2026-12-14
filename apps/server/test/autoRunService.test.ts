@@ -8,10 +8,12 @@ import { registerAutoRunRoutes, registerFindingRoutes } from "../src/autoRun/rou
 import { AutoRunService, type AutoRunServiceOptions, type AutoRunState } from "../src/autoRun/service.js";
 import type { AgentTurn } from "../src/autoRun/agentTurn.js";
 import type { Shell } from "../src/autoRun/runner.js";
+import type { AutoRunPage } from "../src/autoRun/page.js";
+import { decodePng, encodePng } from "../src/company/imageDiff.js";
 import { HubDatabase } from "../src/db.js";
 import { RunManager } from "../src/runs.js";
 import type { PushMessage } from "../src/watch/push.js";
-import { approveJson, fakeShell, goodProof, fakeTurn, manifestPaths, pr, seedFindings, until, untilKilled, writes } from "./helpers/autoRunFakes.js";
+import { approveJson, defaultQaShots, fakeShell, goodProof, goodResult, fakeTurn, manifestPaths, pr, seedFindings, until, untilKilled, writes } from "./helpers/autoRunFakes.js";
 
 const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
@@ -113,7 +115,7 @@ describe("auto-run service and routes", () => {
     expect(db.findings.get(2)).toMatchObject({ status: "resolved", lastRunId: id });
     expect(service.state().findings).toMatchObject({ queued: 2, resolved: 1, claimed: 0, needsLuka: 0 });
     expect(service.state().findings.next.map((f) => f.label)).toEqual(["F1", "F3"]);
-    expect(db.getThread(threadId)?.title).toBe("A1 · Resume from the brief");
+    expect(db.getThread(threadId)?.title).toBe("Resume from the brief");
     const messages = db.listMessages(threadId);
     expect(messages.map((msg) => (msg.metadata as { autoRun?: { kind: string } })?.autoRun?.kind)).toEqual(["brief", "turn", "receipt"]);
     expect(messages[2].content).toMatch(/Merged.*`feedc0d`/s);
@@ -290,6 +292,42 @@ describe("auto-run service and routes", () => {
     expect(service.state().glance).toMatchObject({ paused: true, calm: { title: "Paused", sub: "3 jobs are waiting", button: "resume" } });
   });
 
+  it("a title no account could write at the hub start is asked for again on Resume and after a run", async () => {
+    let free = false;
+    let asked = 0;
+    const { service, db, call } = setup(fakeShell({ numstat }).shell, fakeTurn(writes()).turn, {
+      autoDispatch: false,
+      nameJob: async (id) => {
+        asked += 1;
+        return free ? (db.findings.setShortTitle(id, "Sidebar flickers on return")?.shortTitle ?? null) : null;
+      }
+    });
+    const job = (await call("POST", "/api/findings/friction", { note: `The sidebar flickers ${"again and again ".repeat(6)}`, route: "/" })).body.finding as { id: number };
+    await service.start();
+    await service.naming;
+    expect(asked).toBeGreaterThan(0);
+    expect(db.findings.get(job.id)?.shortTitle).toBeNull();
+    free = true;
+    service.setPaused(false);
+    await service.naming;
+    expect(db.findings.get(job.id)?.shortTitle).toBe("Sidebar flickers on return");
+  });
+
+  it("a single account paused in the old window is named on the card, and Resume lifts it (but not a used-up limit)", async () => {
+    const { service, call, db } = setup(fakeShell({ numstat }).shell, fakeTurn(writes()).turn);
+    service.runner.ledger.pause(9, 5, "luka");
+    service.runner.ledger.pause(1, 3, "luka");
+    service.runner.ledger.pause(3, 4, "quota");
+    for (const f of db.findings.list({ statuses: ["queued"], limit: 50 })) db.findings.decline(f.id, "", new Date());
+    await call("POST", "/api/findings/friction", { note: "The sidebar flickers", route: "/thread" });
+    await service.dispatcher.wake("job_added");
+    expect(service.state().waiting).toMatchObject({ byLuka: true });
+    expect(service.state().glance.calm).toMatchObject({ sub: expect.stringMatching(/^You paused \w+ by hand$/), button: "resume" });
+    service.dispatcher.stop();
+    await call("PUT", "/api/auto-runs/pause", { paused: false });
+    expect([9, 1, 3].map((s) => service.runner.ledger.pauseReason(s))).toEqual([null, null, "quota"]);
+  });
+
   it("validates the cap, pauses and steers", async () => {
     const m = fakeShell({ numstat });
     const { call } = setup(m.shell, fakeTurn(writes()).turn);
@@ -308,6 +346,104 @@ describe("auto-run service and routes", () => {
     expect((await call("POST", "/api/auto-runs/nope/steer", { message: "" })).status).toBe(400);
     expect((await call("POST", "/api/auto-runs/nope/steer", { message: "go" })).status).toBe(404);
     expect((await call("POST", "/api/auto-runs/nope/stop")).status).toBe(404);
+  });
+
+  // ---- The job page (ADR 0065, slice 4) ----
+
+  /** Screenshots where the change draws a light box; main has none. */
+  const drawnShots = (tree: "base" | "head", o: { routes: string[]; out: string }) => {
+    const report = defaultQaShots(tree, undefined, o.routes);
+    fs.mkdirSync(o.out, { recursive: true });
+    for (const s of report.shots ?? []) {
+      const [width, height] = [s.width ?? 390, 800];
+      const data = Buffer.alloc(width * height * 3, 20);
+      if (tree === "head") for (let y = 400; y < 440; y += 1) data.fill(220, (y * width + 80) * 3, (y * width + 240) * 3);
+      fs.writeFileSync(path.join(o.out, s.file as string), encodePng({ width, height, channels: 3, data }));
+    }
+    return report;
+  };
+
+  it("a merged job has its page: the sentence, before and after from the QA kit, Undo, and the rest in Details", async () => {
+    const m = fakeShell({ numstat });
+    const shell: Shell = async (cmd, args, opts) => {
+      const res = await m.shell(cmd, args, opts);
+      if (cmd === "node" && args[0] === "ops/qa/shots.mjs") {
+        const routes = args.flatMap((a, i) => (args[i - 1] === "--route" ? [a] : []));
+        drawnShots(path.basename(opts.cwd) === "base" ? "base" : "head", { routes, out: args[args.indexOf("--out") + 1] });
+      }
+      return res;
+    };
+    const { service, app, call } = setup(shell, fakeTurn(writes({ ...goodResult, line: "Resume opens the last thread in one tap." })).turn);
+    const start = await call("POST", "/api/auto-runs/start", { accounts: [1] });
+    const id = (start.body.runs as { id: string }[])[0].id;
+    await until(() => service.state().runs[0]?.status === "merged");
+    const { body } = await call("GET", `/api/auto-runs/${id}`);
+    const page = (body.run as { page: AutoRunPage }).page;
+    expect(page).toEqual(service.state().runs[0].page);
+    expect(page).toMatchObject({ runId: id, jobId: 2, title: "Resume opens the last thread in one tap", by: { mark: "check", word: "Merged" }, actions: [{ id: "undo" }], input: { mode: "follow-up" } });
+    expect(page.pictures).toMatchObject({ w: 260, h: 150, where: "on the phone, dark" });
+    for (const side of ["before", "after"] as const) {
+      const res = await app.request(page.pictures![side]);
+      expect([res.status, res.headers.get("content-type")]).toEqual([200, "image/png"]);
+      const r = decodePng(Buffer.from(await res.arrayBuffer()))!;
+      expect([r.width, r.height, r.data.includes(220)]).toEqual([260, 150, side === "after"]);
+    }
+    for (const bad of ["other.png", "..%2Frun.png", "before"]) expect((await app.request(`/api/auto-runs/${id}/pictures/${bad}`)).status).toBe(bad === "before" ? 200 : 404);
+    expect((await call("GET", "/api/auto-runs/nope")).status).toBe(404);
+  });
+
+  it("Fix in a thread: the text to start from, then the thread has the job and the card lets go of it", async () => {
+    const said = { outcome: "protected", paths: ["apps/server/src/autoRun/runner.ts"], body: "The run is marked stopped before the push is read.", notice: "The fix is in the runner." };
+    const { service, db, call } = setup(fakeShell({ numstat }).shell, fakeTurn(writes(said, null)).turn);
+    const start = await call("POST", "/api/auto-runs/start", { accounts: [1] });
+    const { id, threadId } = (start.body.runs as { id: string; threadId: string }[])[0];
+    await until(() => service.state().runs[0]?.status === "held");
+    expect(service.state().glance.needsYou).toMatchObject([{ jobId: 2, runId: id, action: "fix" }]);
+    const draft = await call("GET", `/api/auto-runs/${id}/fix`);
+    expect(draft.body).toMatchObject({ workspaceId: "hub", draft: expect.stringContaining("The run is marked stopped before the push is read.") });
+    expect(draft.body.threadId).toBeUndefined();
+    const thread = db.createThread({ workspaceId: "hub", title: "Fix it", agent: "claude" });
+    // The run's own thread can't carry it, and an unknown one can't either.
+    expect((await call("POST", `/api/auto-runs/${id}/fix`, { threadId })).status).toBe(400);
+    expect((await call("POST", `/api/auto-runs/${id}/fix`, { threadId: "nope" })).status).toBe(400);
+    expect((await call("POST", `/api/auto-runs/${id}/fix`, { threadId: thread.id })).status).toBe(200);
+    const state = service.state();
+    expect(state.glance.needsYou).toEqual([]);
+    expect(state.glance.pill.state).not.toBe("needs-you");
+    expect(state.glance.days[0].jobs).toMatchObject([{ word: "In a thread" }]);
+    expect(state.runs[0].page).toMatchObject({ by: { word: "In a thread" }, actions: [{ id: "open-thread", threadId: thread.id }] });
+    expect((await call("GET", `/api/auto-runs/${id}/fix`)).body.threadId).toBe(thread.id);
+    db.deleteThread(thread.id);
+    expect((await call("GET", `/api/auto-runs/${id}/fix`)).body.threadId).toBeUndefined();
+  });
+
+  it("more detail queues the job again, and a note on a finished job becomes a new one that follows it", async () => {
+    const cant = { outcome: "cant-reproduce", body: "Opened it ten times.", notice: "Could not make it happen." };
+    const agent = fakeTurn((input, n) => writes(n === 1 ? goodResult : cant)(input));
+    const { service, db, call } = setup(fakeShell({ numstat }).shell, agent.turn);
+    const start = await call("POST", "/api/auto-runs/start", { accounts: [1] });
+    const id = (start.body.runs as { id: string }[])[0].id;
+    await until(() => service.state().runs[0]?.status === "merged");
+    // "Make it bigger" on a merged job: a new job, with the fix it follows.
+    const follow = await call("POST", "/api/findings/friction", { note: "make it bigger", route: "/?thread=x", follows: id });
+    expect(follow.status).toBe(201);
+    const next = (follow.body.finding as { id: number; route: string }).id;
+    expect(db.findings.get(next)).toMatchObject({ route: "/", status: "queued" });
+    expect(db.findings.observations(next, 1)[0].evidence).toMatch(/Follow-up to a finished job: "Resume from the brief", merged as feedc0de/);
+    // Detail: needs words on an open job, none on "Still happens".
+    expect((await call("POST", "/api/findings/1/detail", {})).status).toBe(400);
+    expect((await call("POST", "/api/findings/999/detail", { text: "x" })).status).toBe(404);
+    const more = await call("POST", "/api/findings/1/detail", { text: "only on the phone" });
+    expect(more.body.finding).toMatchObject({ status: "queued" });
+    const again = await call("POST", "/api/findings/2/detail", { runId: id });
+    expect(again.body.finding).toMatchObject({ status: "queued" });
+    expect(db.findings.observations(2, 5).map((o) => o.evidence).join("\n")).toContain("Luka: It still happens.");
+  });
+
+  it("merge and close answer plainly when nothing waits", async () => {
+    const { call } = setup(fakeShell({ numstat }).shell, fakeTurn(writes()).turn);
+    for (const what of ["merge", "close"]) expect((await call("POST", `/api/auto-runs/nope/${what}`)).status).toBe(404);
+    expect((await call("POST", "/api/auto-runs/nope/fix", {})).status).toBe(400);
   });
 
   it("serves a run's screenshots, phone first, and nothing outside its shots folder (ADR 0028)", async () => {
@@ -362,7 +498,7 @@ describe("auto-run service and routes", () => {
     const title = db.getThread(threadId)!.title;
     expect(title.length).toBeLessThanOrEqual(120);
     expect(title.endsWith("…")).toBe(true);
-    expect(`A1 · ${topic}`.startsWith(title.slice(0, -1))).toBe(true);
+    expect(topic.startsWith(title.slice(0, -1))).toBe(true);
     const kinds = db.listMessages(threadId).map((msg) => (msg.metadata as { autoRun?: { kind: string } })?.autoRun?.kind);
     expect(kinds).toEqual(["brief", "turn", "repair", "turn", "receipt"]);
     const receipt = db.listMessages(threadId).at(-1)!.content;

@@ -239,6 +239,18 @@ describe("finding store", () => {
     expect(s.setShortTitle(f.id, "Something else")).toBeNull();
   });
 
+  it("more detail queues the job again with a fresh count and is read after Luka's first words; a running job refuses it", () => {
+    const s = store();
+    const { finding } = s.observe(frictionFinding({ note: "the list jumps", route: "/" }) as FindingInput, t0);
+    const claim = s.claim("r1", 1, t0)!.claim;
+    expect(s.addDetail(finding.id, "Luka: on the phone", later(1))).toBeNull();
+    s.settle(claim, "r1", { kind: "needs-luka", end: "cant-reproduce", why: "Two agents couldn't make it happen." }, later(2));
+    expect(s.addDetail(finding.id, "Luka: on the phone, after I come back from a thread", later(3))).toMatchObject({ status: "queued", attempts: 0, end: null });
+    expect(s.noteOf(finding.id)).toBe("the list jumps");
+    expect(s.observations(finding.id, 5).map((o) => o.evidence).join("\n")).toContain("after I come back from a thread");
+    expect(s.addDetail(999, "Luka: x", later(4))).toBeNull();
+  });
+
   it("a later merge or revert of the same run still settles it after needs-luka", () => {
     const s = store();
     const f = s.observe(input(), t0).finding;
@@ -291,6 +303,19 @@ describe("sources", () => {
     expect([mac.journey, mac.action, mac.stateClass, mac.invariant]).toEqual([(f as FindingInput).journey, (f as FindingInput).action, "any", "friction"]);
     expect((f as FindingInput).evidence).toContain("On screen: Auto-runs");
     expect(frictionFinding({ note: " ", route: "/" })).toEqual({ error: expect.any(String) });
+  });
+
+  it("a follow-up knows the fix it follows, and the same words after two fixes are two jobs", () => {
+    const s = store();
+    const after = (runId: string, text: string) => frictionFinding({ note: "make it bigger", route: "/", follows: { runId, text } }) as FindingInput;
+    const one = s.observe(after("a1-1", '"The box shrinks back", merged as feedc0de.'), t0);
+    const two = s.observe(after("a1-2", '"The list keeps its place".'), t0);
+    expect(two.finding.id).not.toBe(one.finding.id);
+    expect(s.observe(after("a1-1", "again"), t0).finding.id).toBe(one.finding.id);
+    const [first] = s.observations(one.finding.id, 1);
+    expect(first.evidence).toContain("Luka: make it bigger");
+    expect(after("a1-1", "x").evidence).toContain("Follow-up to a finished job: x");
+    expect(s.noteOf(one.finding.id)).toBe("make it bigger");
   });
 
   it("reads the QA kit's shots.json: one finding per key, browser-only issues marked", () => {

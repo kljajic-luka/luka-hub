@@ -202,6 +202,56 @@ export function registerAutoRunRoutes<E extends Env>(app: Hono<E>, service: Auto
     return c.json({ outcome, state: service.state() });
   });
 
+  // ---- The job page (ADR 0065, slice 4) ----
+
+  /** One run with its page. The state holds two days; an older job opens through this. */
+  app.get("/api/auto-runs/:id", (c) => {
+    if (!service) return c.json(off, 404);
+    const run = service.runView(c.req.param("id"));
+    return run ? c.json({ run }) : c.json({ error: "Unknown run." }, 404);
+  });
+
+  for (const what of ["merge", "close"] as const) {
+    app.post(`/api/auto-runs/:id/${what}`, async (c) => {
+      if (!service) return c.json(off, 404);
+      try {
+        await service.decide(c.req.param("id"), what);
+        return c.json({ ok: true, state: service.state() });
+      } catch (err) {
+        return fail(c, err);
+      }
+    });
+  }
+
+  app.get("/api/auto-runs/:id/fix", (c) => {
+    if (!service) return c.json(off, 404);
+    try {
+      return c.json(service.fixThread(c.req.param("id")));
+    } catch (err) {
+      return fail(c, err);
+    }
+  });
+
+  app.post("/api/auto-runs/:id/fix", async (c) => {
+    if (!service) return c.json(off, 404);
+    const b = await body(c);
+    if (typeof b.threadId !== "string" || !b.threadId) return c.json({ error: "threadId is required" }, 400);
+    try {
+      service.handOver(c.req.param("id"), b.threadId);
+      return c.json({ ok: true, state: service.state() });
+    } catch (err) {
+      return fail(c, err);
+    }
+  });
+
+  app.get("/api/auto-runs/:id/pictures/:file", async (c) => {
+    if (!service) return c.json(off, 404);
+    const file = service.picturePath(c.req.param("id"), c.req.param("file").replace(/\.png$/, ""));
+    const data = file ? await fs.readFile(file).catch(() => null) : null;
+    if (!data) return c.json({ error: "No such picture." }, 404);
+    return c.body(new Uint8Array(data), 200, { "content-type": "image/png", "cache-control": "private, max-age=86400, immutable", "x-content-type-options": "nosniff" });
+  });
+
   // A run's visual receipt (ADR 0028): PNGs from its own shots folder, nothing else.
   app.get("/api/auto-runs/:id/shots/:file", async (c) => {
     if (!service) return c.json(off, 404);
@@ -321,9 +371,12 @@ export function registerFindingRoutes<E extends Env>(
     const b = await body(c);
     const pick = parseJobPick(b.pick);
     if (pick && "error" in pick) return c.json({ error: pick.error }, 400);
+    // Written on the page of a finished job: the new one knows which fix it follows.
+    const follows = typeof b.follows === "string" ? (service?.followUp(b.follows) ?? null) : null;
     const input = frictionFinding({
       note: typeof b.note === "string" ? b.note : "",
-      route: typeof b.route === "string" ? b.route.slice(0, 300) : "/",
+      route: follows ? follows.route : typeof b.route === "string" ? b.route.slice(0, 300) : "/",
+      ...(follows ? { follows } : {}),
       ...(typeof b.view === "string" ? { view: b.view.slice(0, 200) } : {}),
       ...(typeof b.width === "number" && Number.isFinite(b.width) ? { width: Math.round(b.width) } : {}),
       ...(typeof b.theme === "string" ? { theme: b.theme.slice(0, 20) } : {}),
@@ -374,6 +427,20 @@ export function registerFindingRoutes<E extends Env>(
     if (f.status !== "declined") return c.json({ error: "A run is working on it; stop the run first." }, 409);
     service?.findingsChanged();
     return c.json({ finding: findingView(f), ...(service ? { state: service.state() } : {}) });
+  });
+
+  /** More about a job, or "Still happens": it runs again with Luka's words (ADR 0065, rows 2 and 4). */
+  app.post("/api/findings/:id/detail", async (c) => {
+    const n = id(c);
+    if (!service) return c.json({ error: "Auto-runs are off on this hub." }, 404);
+    if (!n) return c.json({ error: "Unknown finding." }, 404);
+    const b = await body(c);
+    try {
+      const f = service.addDetail(n, { ...(typeof b.text === "string" ? { text: b.text } : {}), ...(typeof b.runId === "string" ? { runId: b.runId } : {}) });
+      return c.json({ finding: findingView(f), state: service.state() });
+    } catch (err) {
+      return fail(c, err);
+    }
   });
 
   app.post("/api/findings/:id/requeue", (c) => {
