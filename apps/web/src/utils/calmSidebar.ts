@@ -3,7 +3,7 @@
  *
  * One row per thread, always under its project. Needs you, Running and Pinned are no longer
  * lists of their own, so no thread shows twice. A row that needs attention is never folded
- * behind "Show N older", and a closed project says what its most urgent thread is doing.
+ * behind "Show N older", and a closed project shows what its most urgent thread is doing.
  */
 import type { ThreadRecord, WorkspaceWithMeta } from "../types.ts";
 import {
@@ -79,9 +79,7 @@ export function visibleCalmRows(
   return { visible, hidden: rows.length - visible.length };
 }
 
-export type CalmRowTone = "quiet" | "attention" | "danger";
-
-/** The words that go with each pose. A failure is always written out (ADR 0066 decision 3). */
+/** The state in words, for the row's accessible name. On screen the pose carries it. */
 export const CALM_STATE_WORD: Record<SidebarRowState, string> = {
   working: "Working",
   "needs-you": "Needs you",
@@ -90,24 +88,16 @@ export const CALM_STATE_WORD: Record<SidebarRowState, string> = {
   idle: ""
 };
 
-/** The row's trailing text: the state in words, a running clock, or a quiet age at rest. */
-export function calmRowMeta(row: SidebarRow, now: number): { text: string; tone: CalmRowTone } {
-  switch (row.state) {
-    case "needs-you":
-      return { text: CALM_STATE_WORD["needs-you"], tone: "attention" };
-    case "error":
-      return { text: CALM_STATE_WORD.error, tone: "danger" };
-    case "done-unreviewed":
-      return { text: CALM_STATE_WORD["done-unreviewed"], tone: "quiet" };
-    case "working":
-      return { text: formatElapsed(row.since, now) || CALM_STATE_WORD.working, tone: "quiet" };
-    default:
-      return { text: formatShortAge(row.since, now), tone: "quiet" };
-  }
+/** The row's trailing text: a running clock, or how long ago the row's state began. */
+export function calmRowMeta(row: SidebarRow, now: number): string {
+  return row.state === "working" ? formatElapsed(row.since, now) : formatShortAge(row.since, now);
 }
 
-/** What a closed project shows beside its name; nothing when every thread rests. */
-export function calmProjectMeta(state: SidebarRowState): { text: string; tone: CalmRowTone } | null {
-  if (state === "idle") return null;
-  return { text: CALM_STATE_WORD[state], tone: state === "needs-you" ? "attention" : state === "error" ? "danger" : "quiet" };
+/**
+ * What a folded project shows: its most urgent state, and a failure that a more urgent thread
+ * would hide (slice 11's stop condition). Nothing when every thread rests.
+ */
+export function calmProjectStates(state: SidebarRowState, failed: boolean): SidebarRowState[] {
+  if (state === "idle") return [];
+  return failed && state !== "error" ? [state, "error"] : [state];
 }

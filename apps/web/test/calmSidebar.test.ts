@@ -1,10 +1,10 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { ThreadStatusView } from "../src/api.ts";
 import { WorkspaceSidebar, type WorkspaceSidebarProps } from "../src/components/WorkspaceSidebar.tsx";
 import type { RunSnapshot, ThreadRecord, WorkspaceWithMeta } from "../src/types.ts";
-import { calmProjectMeta, calmProjects, calmRowMeta, listedCalmProjects, visibleCalmRows } from "../src/utils/calmSidebar.ts";
+import { calmProjects, calmProjectStates, calmRowMeta, listedCalmProjects, visibleCalmRows } from "../src/utils/calmSidebar.ts";
 import { MINI_SOOT, miniSootPaths } from "../src/utils/miniSoot.ts";
 import { classifySidebarRow, type SidebarSignals } from "../src/utils/sidebarGroups.ts";
 
@@ -106,17 +106,18 @@ describe("calm sidebar rules (ADR 0066 slice 11)", () => {
     expect(visibleCalmRows(rows.slice(0, 5), 8, null).hidden).toBe(0);
   });
 
-  it("writes the state in words, a clock while working and an age at rest", () => {
+  it("shows only an age, or a clock while working, whatever the state", () => {
     const run = { id: "r", threadId: "busy", workspaceId: "rhythm", agent: "claude", status: "running", startedAt: ago(2), lastSeq: 1 } as RunSnapshot;
     const s = signals(STATUSES, [run]);
     const meta = (id: string) => calmRowMeta(classifySidebarRow(thread(id), s), NOW);
-    expect(meta("asks")).toEqual({ text: "Needs you", tone: "attention" });
-    expect(meta("failed")).toEqual({ text: "Failed", tone: "danger" });
-    expect(meta("finished")).toEqual({ text: "Done", tone: "quiet" });
-    expect(meta("busy")).toEqual({ text: "2m 0s", tone: "quiet" });
-    expect(meta("resting")).toEqual({ text: "1h", tone: "quiet" });
-    expect(calmProjectMeta("error")).toEqual({ text: "Failed", tone: "danger" });
-    expect(calmProjectMeta("idle")).toBeNull();
+    expect(["asks", "failed", "finished", "busy", "resting"].map(meta)).toEqual(["3m", "14m", "6m", "2m 0s", "1h"]);
+  });
+
+  it("keeps a failure's pose on a folded project beside a more urgent one", () => {
+    expect(calmProjectStates("needs-you", true)).toEqual(["needs-you", "error"]);
+    expect(calmProjectStates("error", true)).toEqual(["error"]);
+    expect(calmProjectStates("working", false)).toEqual(["working"]);
+    expect(calmProjectStates("idle", false)).toEqual([]);
   });
 });
 
@@ -186,10 +187,14 @@ describe("the sidebar with Calm UI on", () => {
     expect(count(legacy, 'title="asks\n')).toBe(2);
   });
 
-  it("says a failure in words beside the pose, and marks the pinned row", () => {
+  it("carries the state as a pose and in the accessible name, and marks the pinned row", () => {
     const calm = html(true);
     expect(calm).toMatch(/data-mini-soot="error"/);
-    expect(calm).toMatch(/data-row-meta="error"[^>]*>(<span class="sr-only">\. <\/span>)?Failed</);
+    for (const word of ["Needs you", "Failed", "Done"]) {
+      expect(count(calm, `<span class="sr-only">${word}: </span>`), word).toBe(1);
+      expect(calm, word).not.toMatch(new RegExp(`data-row-meta="[^"]*"[^>]*>[^<]*${word}`));
+    }
+    expect(calm).not.toContain("font-semibold");
     expect(calm).toContain("The model rate-limited the run");
     expect(calm).toContain("Pinned");
     expect(calm).not.toContain("status-spinner");
@@ -203,6 +208,18 @@ describe("the sidebar with Calm UI on", () => {
     expect(elsewhere).toMatch(/data-row-meta="error"/);
     const quiet = html(true, { activeWorkspaceId: "studio", activeThreadId: "studio-note", threadStatuses: new Map() });
     expect(quiet).toContain('aria-label="Open Rhythm"');
+  });
+
+  it("names a folded project's states and shows no words for them", () => {
+    const storage = { getItem: (key: string) => (key === "luka_hub_sidebar_open_projects" ? "[]" : null), setItem: () => undefined };
+    vi.stubGlobal("window", { localStorage: storage });
+    vi.stubGlobal("localStorage", storage);
+    const folded = html(true);
+    vi.unstubAllGlobals();
+    expect(folded).toContain('aria-label="Open Rhythm, Needs you, Failed"');
+    expect(folded).toContain('aria-label="Open Studio"');
+    expect(folded).not.toMatch(/>[^<]*(Needs you|Failed)[^<]*</);
+    expect(count(folded, "data-mini-soot=")).toBe(2);
   });
 
   it("warns only when the sign-in is lost", () => {

@@ -2,20 +2,22 @@ import { ChevronRight, Inbox, ListFilter, MoreHorizontal, PanelLeft, SquarePen, 
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { PROJECT_COLORS, type PendingReviewSummary, type ProjectColor, type RunSnapshot } from "../../types.ts";
 import { showNativeMenu, showNativeMenuFrom, type MenuEntry } from "../../commands/nativeMenus.ts";
-import { calmProjectMeta, calmProjects, listedCalmProjects } from "../../utils/calmSidebar.ts";
+import { calmProjectStates, calmProjects, CALM_STATE_WORD, listedCalmProjects } from "../../utils/calmSidebar.ts";
 import { THREAD_CUE } from "../../utils/firstRun.ts";
 import { readOpenProjects, writeOpenProjects } from "../../utils/sidebarFold.ts";
 import { classifySidebarRow, type SidebarGroup, type SidebarSignals } from "../../utils/sidebarGroups.ts";
 import { filterThreads } from "../../utils/sidebarSections.ts";
-import { calmToneClass, SidebarThreadList, StateGlyph } from "../SidebarThreadList.tsx";
+import { SidebarThreadList, StateGlyph } from "../SidebarThreadList.tsx";
 import type { WorkspaceSidebarProps } from "../WorkspaceSidebar.tsx";
 import { Menu, MenuItem, MenuSeparator } from "./Menu.tsx";
 
 /** Newest threads under an open project before "Show N older…". Urgent rows never fold. */
 const PROJECT_ROW_LIMIT = 8;
 
+// The mock's values in px (calm-and-fun-02.html, `.mac aside`): a rem is 13 px here, so a
+// spacing step such as `gap-2` would come out at 81% of the mock.
 const ROW =
-  "relative flex h-[var(--tap-min)] w-full items-center gap-2 rounded-sm px-2 text-left text-ui transition-colors lg:h-[var(--row-h)]";
+  "relative my-px flex h-[var(--tap-min)] w-full items-center gap-[10px] rounded-sm px-[9px] text-left text-ui transition-colors lg:h-[var(--row-h)]";
 
 const colourName = (color: ProjectColor) => color[0]!.toUpperCase() + color.slice(1);
 const DOT: Record<ProjectColor, string> = {
@@ -42,7 +44,7 @@ function projectNotes(ws: WorkspaceSidebarProps["workspaces"][number], reviewCou
  *
  * At rest: Collapse, New thread, Inbox, then one row per project and one per thread. Search is
  * ⌘K and the menus; the theme follows the menus too. Every thread shows once, under its
- * project, with a still mini Soot and the state in words when something is going on. A project
+ * project, with its age and a still mini Soot when something is going on. A project
  * command never needs a mouse: ⋯ takes the focus by Tab, and ← → fold and open a project.
  */
 export function CalmSidebar({
@@ -186,25 +188,25 @@ export function CalmSidebar({
 
   return (
     <div ref={root} data-craft="sidebar" data-calm-sidebar="" onKeyDown={onKeyDown} className="flex h-full flex-col bg-surface-sidebar">
-      <div className="sidebar-top px-2.5 pb-1 pt-3">
+      <div className="sidebar-top px-[10px]">
         {/* In the Mac app the window's own button does this, beside the traffic lights. */}
         {onToggleCollapse && (
-          <div className="mac-native-toggle flex h-9 items-center justify-end">
-            <button type="button" onClick={onToggleCollapse} aria-label="Collapse sidebar (⌘B)" title="Collapse sidebar (⌘B)" className="btn-icon btn-icon-sm">
-              <PanelLeft className="h-4 w-4" />
+          <div className="mac-native-toggle flex h-[var(--titlebar-h)] items-center justify-end pr-[6px]">
+            <button type="button" onClick={onToggleCollapse} aria-label="Collapse sidebar (⌘B)" title="Collapse sidebar (⌘B)" className="btn-icon btn-icon-sm !text-fg-2 hover:!text-fg">
+              <PanelLeft size={17} strokeWidth={1.8} />
             </button>
           </div>
         )}
-        <nav aria-label="Start" className="space-y-0.5">
+        <nav aria-label="Start" className="flex flex-col pt-[7px]">
           <button
             type="button"
             data-craft="sidebar-row"
             data-nav-row=""
             onClick={() => onNewThread(newThreadIn)}
             aria-keyshortcuts="Meta+N"
-            className={`${ROW} text-fg hover:bg-surface-hover`}
+            className={`${ROW} font-[450] text-fg hover:bg-surface-hover`}
           >
-            <SquarePen aria-hidden className="h-4 w-4 shrink-0 text-fg-2" />
+            <SquarePen aria-hidden size={17} strokeWidth={1.8} className="shrink-0" />
             New thread
           </button>
           {/* Home holds the Inbox until the Home batch gives it a page of its own (ADR 0067). */}
@@ -214,18 +216,18 @@ export function CalmSidebar({
             data-nav-row=""
             onClick={onGoHome}
             aria-current={viewMode === "hub" ? "page" : undefined}
-            className={`${ROW} ${viewMode === "hub" ? "bg-surface-selected text-fg" : "text-fg-2 hover:bg-surface-hover hover:text-fg"}`}
+            className={`${ROW} ${viewMode === "hub" ? "bg-surface-selected font-medium text-fg" : "font-[450] text-fg-2 hover:bg-surface-hover hover:text-fg"}`}
           >
-            <Inbox aria-hidden className="h-4 w-4 shrink-0 text-fg-2" />
+            <Inbox aria-hidden size={17} strokeWidth={1.8} className="shrink-0" />
             Inbox
           </button>
         </nav>
       </div>
 
-      <div className="thin-scroll flex-1 overflow-y-auto px-2.5 pb-4 pt-4">
+      <div className="thin-scroll flex-1 overflow-y-auto px-[10px] pb-4 pt-[30px]">
         <section aria-label="Projects">
-          <div className="group flex h-6 items-center justify-between pl-2 pr-1">
-            <h2 className="text-caption font-medium text-fg-3">Projects</h2>
+          <div className="group relative mb-[4px] flex h-[16.5px] items-center pl-[10px]">
+            <h2 className="text-caption font-[550] text-fg-3">Projects</h2>
             {/* Shown on hover or focus (CU17): the filter stays one Tab away. */}
             <button
               type="button"
@@ -240,7 +242,7 @@ export function CalmSidebar({
               aria-label="Filter threads"
               aria-pressed={filterOpen}
               data-force={filterOpen ? "true" : undefined}
-              className="reveal-on-hover btn-icon btn-icon-sm !h-6 !w-6 focus-visible:opacity-100 [@media(hover:none)]:opacity-70"
+              className="reveal-on-hover btn-icon btn-icon-sm absolute right-1 top-1/2 !h-6 !w-6 -translate-y-1/2 focus-visible:opacity-100 [@media(hover:none)]:opacity-70"
             >
               <ListFilter className="h-3.5 w-3.5" />
             </button>
@@ -278,12 +280,11 @@ export function CalmSidebar({
               threadList(filterGroup)
             )
           ) : (
-            <div className="mt-0.5">
+            <div>
               {listed.map(({ workspace: ws, rows, state, failed }) => {
                 const isOpen = openProjects.has(ws.id);
-                const meta = isOpen ? null : calmProjectMeta(state);
-                // A failure never hides behind a more urgent thread (slice 11's stop condition).
-                const alsoFailed = Boolean(meta) && failed && state !== "error";
+                // A folded project shows its most urgent pose, and a failure's beside it.
+                const states = isOpen ? [] : calmProjectStates(state, failed);
                 const notes = projectNotes(ws, reviewCount.get(ws.id) ?? 0);
                 const describedBy = `${baseId}-${ws.id}`;
                 const entries: MenuEntry[] = [
@@ -304,7 +305,7 @@ export function CalmSidebar({
                     : [])
                 ];
                 return (
-                  <div key={ws.id} data-calm-project={ws.id} className="[&:not(:first-child)]:mt-3">
+                  <div key={ws.id} data-calm-project={ws.id} className="[&:not(:first-child)]:mt-[12px]">
                     <div
                       data-craft="sidebar-row"
                       data-project-row={ws.kind === "repo" ? ws.id : undefined}
@@ -312,7 +313,7 @@ export function CalmSidebar({
                         e.preventDefault();
                         if (!showNativeMenu({ x: e.clientX, y: e.clientY }, entries)) setMenuFor(ws.id);
                       }}
-                      className="group relative flex h-[var(--tap-min)] items-center rounded-sm transition-colors hover:bg-surface-hover lg:h-[var(--row-h)]"
+                      className="group relative mb-px flex h-[var(--tap-min)] items-center rounded-sm transition-colors hover:bg-surface-hover lg:h-[var(--row-h)]"
                     >
                       <button
                         type="button"
@@ -320,28 +321,29 @@ export function CalmSidebar({
                         data-project-toggle={ws.id}
                         onClick={() => toggleProject(ws.id)}
                         aria-expanded={isOpen}
-                        aria-label={isOpen ? `Close ${ws.name}` : `Open ${ws.name}`}
+                        aria-label={[isOpen ? `Close ${ws.name}` : `Open ${ws.name}`, ...states.map((s) => CALM_STATE_WORD[s])].join(", ")}
                         aria-describedby={describedBy}
                         title={[ws.name, ...notes].join("\n")}
-                        className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-sm pl-2 pr-2 text-left text-ui"
+                        className="flex h-full min-w-0 flex-1 items-center gap-[6px] rounded-sm px-[9px] text-left text-ui"
                       >
-                        <span aria-hidden className="status-slot status-slot-mini text-fg-3">
-                          <ChevronRight className={`h-3 w-3 transition-transform duration-[var(--dur-hover)] ${isOpen ? "rotate-90" : ""}`} />
-                        </span>
-                        <span className="min-w-0 flex-1 truncate font-semibold text-fg">{ws.name}</span>
+                        <ChevronRight
+                          aria-hidden
+                          size={13}
+                          strokeWidth={1.8}
+                          className={`shrink-0 text-fg transition-transform duration-[var(--dur-hover)] ${isOpen ? "rotate-90" : ""}`}
+                        />
+                        <span className="min-w-0 flex-1 truncate font-[550] text-fg">{ws.name}</span>
                         {ws.color && (
                           <span aria-hidden data-craft-allow-color="project" className={`project-dot ${DOT[ws.color]}`} />
                         )}
-                        {meta && (
-                          <span className="flex shrink-0 items-center gap-1.5 transition-opacity [@media(hover:hover)]:group-focus-within:opacity-0 [@media(hover:hover)]:group-hover:opacity-0">
-                            <StateGlyph state={state} calm />
-                            <span data-row-meta={state} className={`text-meta ${calmToneClass(meta.tone, false)}`}>{meta.text}</span>
-                            {alsoFailed && <span data-row-meta="error" className="text-meta text-danger-fg">· Failed</span>}
+                        {states.length > 0 && (
+                          <span className="flex shrink-0 items-center gap-[6px] transition-opacity [@media(hover:hover)]:group-focus-within:opacity-0 [@media(hover:hover)]:group-hover:opacity-0">
+                            {states.map((s) => <StateGlyph key={s} state={s} calm />)}
                           </span>
                         )}
                       </button>
                       <span id={describedBy} className="sr-only">
-                        {[meta?.text, alsoFailed ? "Failed" : "", ...notes].filter(Boolean).join(". ")}
+                        {notes.join(". ")}
                       </span>
                       <Menu
                         open={menuFor === ws.id}
@@ -385,7 +387,7 @@ export function CalmSidebar({
                     {isOpen &&
                       (rows.length === 0 ? (
                         // First run (report 5.2, NN/g): a learning cue, one primary action, a sample task.
-                        <div data-craft="empty-project" className="pb-2 pl-8 pr-2 pt-1">
+                        <div data-craft="empty-project" className="pb-2 pl-[28px] pr-[9px] pt-1">
                           <p className="text-meta leading-snug text-fg-3">{THREAD_CUE}</p>
                           <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
                             <button type="button" onClick={() => onNewThread(ws.id)} className="btn btn-primary btn-sm min-h-[44px] lg:min-h-0">
