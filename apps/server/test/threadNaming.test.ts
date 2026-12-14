@@ -110,9 +110,17 @@ describe("thread names: parsing the model reply", () => {
     }
   });
 
-  it("keeps the old 45-character rule as the instant placeholder", () => {
+  it("shortens temporary titles at a whole word with one ellipsis", () => {
     const prompt = "When we record in this hub, can you tell me which model does the transcription";
-    expect(fallbackThreadTitle(prompt)).toBe("When we record in this hub, can you tell me w...");
+    expect(fallbackThreadTitle(prompt)).toBe("When we record in this hub, can you tell me…");
+    expect(fallbackThreadTitle(`Start… ${"x".repeat(60)}`)).toBe("Start…");
+    expect(fallbackThreadTitle(`${"x".repeat(46)}👩‍💻more`)).toBe(`${"x".repeat(46)}…`);
+  });
+
+  it("strips opening heading syntax and keeps literal hashes", () => {
+    expect(fallbackThreadTitle("  ### Goal ###\r\n\r\nCheck routing")).toBe("Goal Check routing");
+    expect(fallbackThreadTitle("##\nCheck routing")).toBe("Check routing");
+    expect(fallbackThreadTitle("#42 uses C#")).toBe("#42 uses C#");
     expect(fallbackThreadTitle("  short   one ")).toBe("short one");
     expect(fallbackThreadTitle("   ")).toBe("New thread");
   });
@@ -308,11 +316,11 @@ describe("thread names: end to end in a repo", () => {
       agent: "claude",
       text: '{"title":"Voice transcription model","type":"docs","slug":"voice-transcription-model"}'
     }));
-    const prompt = "When we record in this hub, can you tell me which model does the transcription and how fast it is?";
-    const created = (await (await post("/api/threads", { workspaceId: "rhythm", title: fallbackThreadTitle(prompt), titleSource: "prompt" })).json()) as {
+    const prompt = "## When we record in this hub, can you tell me which model does the transcription and how fast it is?";
+    const created = (await (await post("/api/threads", { workspaceId: "rhythm", titlePrompt: prompt })).json()) as {
       thread: ThreadRecord;
     };
-    expect(created.thread.titleSource).toBe("prompt");
+    expect(created.thread).toMatchObject({ title: "When we record in this hub, can you tell me…", titleSource: "prompt" });
     const chat = await post("/api/chat", { threadId: created.thread.id, agent: "claude", prompt });
     expect(chat.status).toBe(200);
     const named = await waitFor(() => {
@@ -377,6 +385,10 @@ describe("thread names: end to end in a repo", () => {
     };
     const res = (await (await post(`/api/threads/${thread.id}`, { title: "  Mine   now " }, "PATCH")).json()) as { thread: ThreadRecord };
     expect(res.thread).toMatchObject({ title: "Mine now", titleSource: "manual" });
+    const stale = (await (await post(`/api/threads/${thread.id}`, { titlePrompt: "A late first message" }, "PATCH")).json()) as {
+      thread: ThreadRecord;
+    };
+    expect(stale.thread).toMatchObject({ title: "Mine now", titleSource: "manual" });
     const placeholder = (await (await post(`/api/threads/${thread.id}`, { title: "Again...", titleSource: "prompt" }, "PATCH")).json()) as {
       thread: ThreadRecord;
     };

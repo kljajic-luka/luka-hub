@@ -543,12 +543,6 @@ function saveLastThreadId(id: string | null): void {
   }
 }
 
-function deriveThreadTitle(prompt: string): string {
-  const clean = prompt.trim().replace(/\s+/g, " ");
-  if (!clean) return "New thread";
-  return clean.length > 48 ? `${clean.slice(0, 45)}...` : clean;
-}
-
 /** Before the first poll: not the same as "no thread has a status". */
 const NO_STATUSES: ReadonlyMap<string, ThreadStatusView> = new Map();
 
@@ -4321,7 +4315,7 @@ export function App() {
     };
 
     let thread = currentThread;
-    const title = deriveThreadTitle(trimmed || attachmentSendLabel(files?.receipts ?? []));
+    const titlePrompt = trimmed || attachmentSendLabel(files?.receipts ?? []);
     let stripKey = attachmentStripKey;
     let promptKey = draftKey;
     let createdHere: ThreadRecord | null = null;
@@ -4360,8 +4354,7 @@ export function App() {
         await waitForSelection(null, selectedAgent);
         const created = await createThread({
           workspaceId: activeWorkspaceId,
-          title,
-          titleSource: "prompt",
+          titlePrompt,
           activeAgent: selectedAgent,
           mode: "ask",
           personaEngine: draftPersonaEngine ?? undefined
@@ -4390,7 +4383,7 @@ export function App() {
           saveLastThreadId(created.id);
         }
       } else if (thread.title === "New thread") {
-        const renamed = await updateThread(thread.id, { title, titleSource: "prompt" });
+        const renamed = await updateThread(thread.id, { titlePrompt });
         thread = renamed;
         setThreads((prev) => prev.map((t) => (t.id === renamed.id ? renamed : t)));
       }
@@ -4822,8 +4815,7 @@ export function App() {
       if (!thread || thread.workspaceId !== activeWorkspaceId) {
         thread = await createThread({
           workspaceId: activeWorkspaceId,
-          title: deriveThreadTitle(goalPrompt),
-          titleSource: "prompt",
+          titlePrompt: goalPrompt,
           activeAgent: preset.step1Agent,
           mode: "ask"
         });
