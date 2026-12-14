@@ -89,18 +89,26 @@ export function evaluateCalmAudit({ samples = [], errors = [], expected = EXPECT
       if (hasReviewChanges !== active) {
         integrityFailures.push(`${s.name}: expected Review changes=${active}, got ${hasReviewChanges}`);
       }
-      if (s.width !== 390 && !active) {
-        const rows = controls.filter((c) => c.row).length;
-        if (rows !== 8) {
-          integrityFailures.push(`${s.name}: expected 8 sidebar rows on idle desktop, got ${rows}`);
-        }
-      }
       if (!s.probe || s.probe.error) {
         integrityFailures.push(`${s.name}: +1 probe failed${s.probe?.error ? `: ${s.probe.error}` : ""}`);
       } else if (s.probe.after !== s.total + 1) {
         integrityFailures.push(`${s.name}: +1 probe returned ${s.probe.after}, expected ${s.total + 1}`);
       }
     }
+  }
+
+  // ADR 0066 slice 11: the calm Mac sidebar. One row per thread on every sample; at idle nine
+  // controls: Collapse, New thread, Inbox, two projects and four threads.
+  for (const s of samples) {
+    if (s.fixture === "legacy" || s.width === 390) continue;
+    const controls = Array.isArray(s.controls) ? s.controls : [];
+    const rows = controls.filter((c) => c.row && c.region === "sidebar").map((c) => c.label);
+    const twice = [...new Set(rows.filter((label, i) => rows.indexOf(label) !== i))];
+    if (twice.length) integrityFailures.push(`${s.name}: sidebar row shown twice: ${twice.join(" | ")}`);
+    if (s.fixture !== "idle") continue;
+    if (rows.length !== 6) integrityFailures.push(`${s.name}: expected 6 sidebar rows on idle desktop, got ${rows.length}`);
+    const sidebar = controls.filter((c) => c.region === "sidebar").length;
+    if (sidebar !== 9) integrityFailures.push(`${s.name}: expected 9 sidebar controls on idle desktop, got ${sidebar}`);
   }
 
   const integrity = {
