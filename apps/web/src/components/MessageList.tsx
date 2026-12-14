@@ -63,6 +63,7 @@ import { RunErrorCard } from "./RunErrorCard.tsx";
 import { RunSummaryCard } from "./RunSummaryCard.tsx";
 import { RunCommandContext, type RunCommandScope } from "./thread/CommandRun.tsx";
 import { RunFooter } from "./thread/RunFooter.tsx";
+import { ReplyActions, type ReplyOption, type ReplyOptionRow } from "./calm/ReplyActions.tsx";
 import { EditChips, TurnActivity, WarningRows } from "./thread/TurnActivity.tsx";
 import { WaitingLine } from "./thread/WaitingLine.tsx";
 import { buildLiveFileChips } from "./LiveFileChips.tsx";
@@ -76,6 +77,9 @@ interface MessageListProps {
   messages: ThreadMessage[];
   /** Summary / Normal / Verbose (ADR 0048 C1, ⌃O); prose is never folded in any of them. */
   density?: Density;
+  /** Calm UI (ADR 0066 slice 06): quiet finished replies. `calmSheet` on a phone, where the options are a sheet. */
+  calm?: boolean;
+  calmSheet?: boolean;
   /** The last reply's footer was on screen for a second (ADR 0048 A5: clears Done–unreviewed). */
   onRunFooterSeen?: (threadId: string) => void;
   /** "Queue as Auto Run" on a message: opens the Auto-runs card on its input, filled from that message. */
@@ -159,6 +163,8 @@ interface MessageRowProps {
   runCommands: RunCommandScope | null;
   msg: ThreadMessage;
   density: Density;
+  calm: boolean;
+  calmSheet: boolean;
   isStreamingThis: boolean;
   isSettled: boolean;
   preserveAnchorDuringToggle: MessageListProps["preserveAnchorDuringToggle"];
@@ -253,6 +259,8 @@ const MessageRow = memo(function MessageRow({
   runCommands,
   msg,
   density,
+  calm,
+  calmSheet,
   isStreamingThis,
   isSettled,
   preserveAnchorDuringToggle,
@@ -363,6 +371,26 @@ const MessageRow = memo(function MessageRow({
     "separator",
     ...captureEntries
   ];
+  const saveWhatWeLearned =
+    density !== "verbose" && isLastAssistant && meta.runSummary && !alreadyDistilled ? onSaveWhatWeLearned : undefined;
+  // Calm UI: the same actions as the two menus above, as the rows of Reply options.
+  const calmTargets: ReplyOption[] = calm
+    ? [
+        ...(["claude", "antigravity"] as const).map((id) => ({ id, label: getAgentVisual(id).shortName, run: () => void onHandoff(msg, id) })),
+        ...personas.map((p) => ({ id: p.id, label: p.handle, hint: p.role, run: () => void onHandoff(msg, "persona", p.id) }))
+      ]
+    : [];
+  const calmOptions: ReplyOptionRow[] = calm
+    ? [
+        ...(saveWhatWeLearned ? [{ id: "save-learned", label: distilling ? "Saving what we learned…" : "Save what we learned", disabled: distilling, run: saveWhatWeLearned }, "separator" as const] : []),
+        { id: "idea", label: "Save as idea", disabled: captureOff, run: () => void onCapture(msg, "idea") },
+        { id: "adr", label: "Draft ADR", disabled: captureOff, run: () => void onCapture(msg, "adr") },
+        { id: "state", label: "Update STATE.md", disabled: captureOff, run: () => void onCapture(msg, "state") },
+        "separator",
+        { id: "auto-run", label: "Queue as auto run", run: () => onQueueAutoRun(msg) },
+        ...(onCopyForGrok ? [{ id: "copy-grok", label: "Copy for Grok", run: () => void onCopyForGrok(msg) }] : [])
+      ]
+    : [];
   const finishedAt =
     msg.role === "assistant" && !isPendingGrok && !isStreamingThis
       ? finishedAtMs(msg.createdAt, meta.lastEventAt)
@@ -493,6 +521,18 @@ const MessageRow = memo(function MessageRow({
   const subtitle = meta.personaRole || routeHint;
   const modelBadge = formatModelBadge(meta.model ?? meta.contextUsage?.model, meta.effort);
   const isIconOnlyBrand = !meta.personaHandle && (visual.id === "antigravity" || visual.id === "claude");
+  // Calm UI (ADR 0066 slice 06): the model is plain text in the footer and "Stopped" is its
+  // lead, so the line above the prose stays only for what the footer does not say.
+  const calmSpeakerLine = Boolean(
+    meta.personaHandle || meta.chainStep || meta.baton?.next || (!meta.baton && meta.turnCardInvalid) || meta.requestPath || subtitle
+  );
+  const speakerLine = !calm || isPendingGrok || calmSpeakerLine;
+  const modelName = formatModelBadge(meta.model ?? meta.contextUsage?.model);
+  const calmWho = meta.personaHandle ? modelName : modelName ?? visual.shortName;
+  const calmWhoTitle = [
+    [visual.shortName, modelBadge].filter(Boolean).join(" · "),
+    meta.worktreeBranch
+  ].filter(Boolean).join(" · ");
 
   return (
     <article
@@ -526,7 +566,7 @@ const MessageRow = memo(function MessageRow({
       )}
 
       {/* Speaker line */}
-      <div className="mb-2 flex min-w-0 items-center gap-2">
+      {speakerLine && <div className="mb-2 flex min-w-0 items-center gap-2">
         <span
           title={modelBadge ? `${visual.shortName} · ${modelBadge}` : visual.shortName}
           className="inline-flex shrink-0 items-center"
@@ -538,7 +578,7 @@ const MessageRow = memo(function MessageRow({
             {meta.personaHandle || visual.shortName}
           </span>
         )}
-        {modelBadge && (
+        {modelBadge && !calm && (
           <span
             title={`Model: ${meta.model ?? meta.contextUsage?.model ?? ""}${meta.effort ? ` (${meta.effort})` : ""}`}
             className="inline-flex shrink-0 items-center rounded-full bg-surface-raised px-2 py-0.5 text-caption font-medium text-fg-3 hairline"
@@ -546,7 +586,7 @@ const MessageRow = memo(function MessageRow({
             {modelBadge}
           </span>
         )}
-        {meta.cancelled && (
+        {meta.cancelled && !calm && (
           <span className="inline-flex items-center gap-1.5 text-meta text-fg-3">
             <Square className="h-2.5 w-2.5" aria-hidden />
             Stopped
@@ -573,12 +613,12 @@ const MessageRow = memo(function MessageRow({
         {subtitle && (
           <span className="min-w-0 truncate text-meta text-fg-3">{subtitle}</span>
         )}
-        {meta.worktreeBranch && (
+        {meta.worktreeBranch && !calm && (
           <span className="ml-auto hidden shrink-0 font-mono text-caption text-fg-3 sm:inline">
             {meta.worktreeBranch}
           </span>
         )}
-      </div>
+      </div>}
 
       {turnFiles.length > 0 && <div className="mb-3"><EditChips files={turnFiles} onOpenFileDiff={onOpenFileDiff} /></div>}
 
@@ -813,18 +853,30 @@ const MessageRow = memo(function MessageRow({
         <RunFooter
           onToggle={toggleHistory}
           expanded={historyOpen}
-          kind={finishKind(meta)}
+          // Calm UI has no "Stopped" above the prose: the footer's lead says it.
+          kind={calm && meta.cancelled && finishKind(meta) === "finished" ? "stopped" : finishKind(meta)}
           workedMs={meta.durationMs ?? meta.activityDurationMs}
           finishedAtMs={finishedAt}
           files={changedFiles}
           checks={summary.failed.length ? meta.runSummary?.checks.filter(c => c.status !== "passed") : meta.runSummary?.checks}
           onReviewChanges={() => onOpenFileDiff(null)}
-          onSaveWhatWeLearned={
-            density !== "verbose" && isLastAssistant && meta.runSummary && !alreadyDistilled
-              ? onSaveWhatWeLearned
-              : undefined
-          }
+          onSaveWhatWeLearned={saveWhatWeLearned}
           distilling={distilling}
+          calm={calm}
+          who={calmWho}
+          whoTitle={calmWhoTitle}
+          actions={calm && showActions ? (
+            <ReplyActions
+              copied={isCopied}
+              onCopy={() => void onCopyText(msg.id, msg.content)}
+              latest={isLastAssistant}
+              sheet={calmSheet}
+              targets={calmTargets}
+              handoffDisabled={busy}
+              options={calmOptions}
+              note={capturingKind === "adr" ? "Drafting ADR…" : capturingKind === "state" ? "Updating STATE…" : capturingKind ? "Saving idea…" : null}
+            />
+          ) : undefined}
         />
       )}
 
@@ -834,7 +886,7 @@ const MessageRow = memo(function MessageRow({
       )}
 
       {/* Actions: copy, hand off, and the rest behind ⋯ */}
-      {showActions && (
+      {showActions && !calm && (
         <div
           className="reveal-on-hover -ml-2 mt-2 flex items-center gap-0.5"
           data-force={isLastAssistant ? "true" : undefined}
@@ -997,6 +1049,8 @@ export function MessageList({
   onHistoryMount, mountHistory, eagerHistory = false,
   messages,
   density = DEFAULT_DENSITY,
+  calm = false,
+  calmSheet = false,
   onRunFooterSeen,
   onQueueAsAutoRun,
   pendingGrokRequests,
@@ -1222,6 +1276,8 @@ export function MessageList({
             runCommands={runCommands}
             msg={msg}
             density={density}
+            calm={calm}
+            calmSheet={calmSheet}
             isStreamingThis={isStreamingThis}
             isSettled={idx < messages.length - 1 && !isStreamingThis}
             preserveAnchorDuringToggle={stablePreserveAnchor}

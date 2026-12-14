@@ -43,6 +43,7 @@ export function Menu({
   trigger,
   label,
   align = "start",
+  alignOffset = 0,
   side = "bottom",
   width = "w-[225px]",
   children
@@ -54,6 +55,8 @@ export function Menu({
   /** What VoiceOver calls the menu. */
   label: string;
   align?: "start" | "end";
+  /** Moves the menu along its edge, in px (the reply's menu starts left of its button). */
+  alignOffset?: number;
   side?: "top" | "bottom";
   width?: string;
   children: ReactNode;
@@ -70,6 +73,7 @@ export function Menu({
           aria-orientation="vertical"
           side={side}
           align={align}
+          alignOffset={alignOffset}
           sideOffset={6}
           collisionPadding={12}
           onKeyDown={onMenuKey}

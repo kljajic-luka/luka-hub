@@ -700,6 +700,48 @@
   .calm-send[data-lit="true"]:hover {
     opacity: 0.88;
   }
+  /* A finished reply's two actions (ADR 0066 slice 06): the mock's 6 px of padding round a
+     15 or 17 px icon. On a phone each is a full 44 pt square. */
+  .calm-reply-btn {
+    position: relative;
+    display: inline-flex;
+    width: 29px;
+    height: 29px;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    border-radius: var(--radius-md);
+    color: var(--color-fg-3);
+    transition: background-color var(--dur-hover) ease, color var(--dur-hover) ease;
+  }
+  .calm-reply-btn:hover,
+  .calm-reply-btn[aria-expanded="true"] {
+    background: var(--color-surface-hover);
+    color: var(--color-fg);
+  }
+  @media (pointer: coarse) {
+    .calm-reply-btn {
+      width: 44px;
+      height: 44px;
+    }
+  }
+  /* A row of the phone's Reply options sheet: the mock's 16 px of padding and a hairline. */
+  .calm-sheet-row {
+    display: flex;
+    width: 100%;
+    min-height: 56px;
+    align-items: center;
+    gap: 10px;
+    padding: 16px 4px;
+    border-bottom: 1px solid var(--color-hairline);
+    text-align: left;
+    font-size: var(--text-ui);
+    font-weight: 500;
+    color: var(--color-fg);
+  }
+  .calm-sheet-row:disabled {
+    color: var(--color-fg-3);
+  }
   .calm-engine {
     display: inline-flex;
     height: 29px;

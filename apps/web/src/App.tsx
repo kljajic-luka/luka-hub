@@ -324,6 +324,7 @@ import {
   pickCodingTeammate
 } from "./utils/dayOne.ts";
 import { toggleCalmUi, useCalmUi } from "./utils/calmUi.ts";
+import { REPLY_HANDOFF_EVENT } from "./components/calm/ReplyActions.tsx";
 import { installSoundsBridge, playSound, setSoundsEnabled, soundsEnabled } from "./utils/sounds.ts";
 import {
   capacityBanner,
@@ -6358,7 +6359,8 @@ export function App() {
       openMascotLab: () => setMascotLabOpen(true),
       openUsage: () => setUsageOpenSignal((n) => n + 1),
       openAutoRuns: () => setAutoRunSheetOpen(true),
-      logFriction: () => openAutoRunInput()
+      logFriction: () => openAutoRunInput(),
+      handOffLatest: () => window.dispatchEvent(new Event(REPLY_HANDOFF_EVENT))
     }
   );
 
@@ -7341,6 +7343,8 @@ export function App() {
                       eagerHistory={hasSavedPosition || pendingJumpMessageRef.current?.threadId === activeViewKey || resumedQuestionRef.current?.threadId === activeViewKey}
                       messages={messages}
                       density={density}
+                      calm={calmUi}
+                      calmSheet={narrow}
                       onRunFooterSeen={handleRunFooterSeen}
                       onQueueAsAutoRun={openAutoRunInput}
                       pendingGrokRequests={pendingGrokRequests}
