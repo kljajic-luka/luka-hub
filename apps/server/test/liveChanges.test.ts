@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ChangeHistory } from "../src/changeHistory.js";
-import { CheckoutWatches, type WatchOptions } from "../src/checkoutWatch.js";
+import { CheckoutWatches, type CheckoutWatch, type WatchOptions } from "../src/checkoutWatch.js";
 import { HubDatabase } from "../src/db.js";
 import { LiveChanges } from "../src/liveChanges.js";
 import { Reviews, type Selection } from "../src/uncommitted.js";
@@ -14,7 +14,6 @@ import { Reviews, type Selection } from "../src/uncommitted.js";
 /** Live review (ADR 0058, slice 4): one watch per visible folder, and captures only when needed. */
 const identity = ["-c", "user.name=QA", "-c", "user.email=qa@example.invalid"];
 const git = (cwd: string, ...args: string[]) => execFileSync("git", [...identity, ...args], { cwd, encoding: "utf8" });
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 let base: string, root: string, linked: string, open: CheckoutWatches[];
 
 beforeEach(async () => {
@@ -36,21 +35,49 @@ afterEach(async () => {
   await fs.rm(base, { recursive: true, force: true, maxRetries: 5 });
 });
 
+/** A callback for `watch` sees what the system reports, in the order it reports it. */
+type Report = (event: string, name: string | null) => void;
+/** Every real event this test's watches got: which folder, which name. */
+let heard: { dir: string; name: string | null }[];
+const observed = ((dir: string, opts: object, on: Report) =>
+  nodeFs.watch(dir, opts, (event, name) => { heard.push({ dir, name: name === null ? null : String(name) }); on(event, name === null ? null : String(name)); })) as never;
+beforeEach(() => { heard = []; });
+
+/** Real watches of the real file system, with short times. The clock is real too, so nothing here asserts how long something took. */
 const watches = (opts: WatchOptions = {}) => {
-  const w = new CheckoutWatches({ quietMs: 20, gapMs: 60, lingerMs: 300, auditMs: 60_000, pollMs: 80, canaryRoot: base, ...opts });
+  const w = new CheckoutWatches({ quietMs: 20, gapMs: 60, lingerMs: 60_000, auditMs: 60_000, pollMs: 80, canaryRoot: base, watch: observed, ...opts });
   open.push(w);
   return w;
 };
-/** Follow a folder and count what it reports once things are quiet. */
+
+/**
+ * Waits until everything done so far was reported and dealt with. The system reports in order, so
+ * a file written now into the watch's own canary folder arrives after all of it. No guess at how
+ * long events take, which is what made these tests fail on a busy Mac.
+ */
+let barriers = 0;
+const settled = async (watch: CheckoutWatch) => {
+  // Twice: one batch can hand the canary over before the folder it shares the batch with.
+  for (let i = 0; i < 2; i++) {
+    const canary = heard.findLast((e) => path.basename(e.dir).startsWith("luka-watch-"))!.dir;
+    const name = `barrier-${++barriers}`;
+    await fs.writeFile(path.join(canary, name), "");
+    await vi.waitFor(() => expect(heard.some((e) => e.dir === canary && e.name === name)).toBe(true), { timeout: 15_000, interval: 5 });
+  }
+  await vi.waitFor(() => expect(watch.busy).toBe(false), { timeout: 15_000, interval: 5 });
+};
+
+/** Follow a folder and count what it reports for one piece of work. */
 const follow = async (w: CheckoutWatches, cwd: string) => {
   const watch = (await w.get(cwd))!;
   let told = 0;
   const stop = watch.subscribe(() => { told++; });
-  await sleep(200);
-  return { watch, stop, during: async (work: () => unknown) => { const from = told; await work(); await sleep(350); return told - from; } };
+  // Setting up the repository can still be arriving.
+  await settled(watch);
+  return { watch, stop, during: async (work: () => unknown) => { const from = told; await work(); await settled(watch); return told - from; } };
 };
 
-describe("the checkout watch", () => {
+describe("the checkout watch, on the real file system", () => {
   it("reports edits, commits, staging and its target branch, and nothing else", async () => {
     const { watch, during } = await follow(watches(), linked);
     expect(watch.mode).toBe("watching");
@@ -70,7 +97,10 @@ describe("the checkout watch", () => {
       await fs.mkdir(path.join(linked, "dist/deep"), { recursive: true });
       for (let i = 0; i < 400; i++) await fs.writeFile(path.join(linked, `dist/deep/${i}.js`), "x");
     })).toBe(0);
-  });
+    // Quiet because they were looked at and set aside, not because nothing arrived.
+    expect(heard.some((e) => e.name === "debug.log")).toBe(true);
+    expect(heard.some((e) => e.name?.startsWith("dist"))).toBe(true);
+  }, 60_000);
 
   it("still reports a tracked file inside an ignored folder, and a change of what is ignored", async () => {
     await fs.mkdir(path.join(linked, "dist"));
@@ -81,43 +111,17 @@ describe("the checkout watch", () => {
     expect(await during(() => fs.writeFile(path.join(linked, "dist/kept.js"), "y\n"))).toBeGreaterThan(0);
     expect(await during(() => fs.writeFile(path.join(linked, ".gitignore"), "*.log\n"))).toBeGreaterThan(0);
     expect(await during(() => fs.writeFile(path.join(linked, "dist/other.js"), "z"))).toBeGreaterThan(0);
-  });
-
-  it("is shared by every reader of a folder and stops when nobody looks", async () => {
-    const w = watches();
-    const a = await follow(w, linked);
-    const b = await follow(w, path.join(linked, "src", ".."));
-    expect(a.watch).toBe(b.watch);
-    expect(w.stats()).toEqual({ open: 1, watching: 1, readers: 2 });
-    a.stop();
-    b.stop();
-    await sleep(100);
-    // A quick return finds it still running.
-    const again = (await w.get(linked))!;
-    expect(again).toBe(a.watch);
-    await sleep(500);
-    expect(w.stats()).toEqual({ open: 0, watching: 0, readers: 0 });
-    expect(nodeFs.readdirSync(base).filter((n) => n.startsWith("luka-watch-"))).toEqual([]);
-    expect((await w.get(linked))!.mark()).not.toBe(a.watch.mark());
-  });
+  }, 60_000);
 
   it("marks other folders as changed when the shared event stream restarts", async () => {
     const w = watches();
-    const { during } = await follow(w, linked);
-    expect(await during(() => w.get(root))).toBeGreaterThan(0);
-  });
-
-  it("polls at a bounded rate when watching fails, and never claims to be current", async () => {
-    const w = watches({ watch: (() => { throw Object.assign(new Error("no space"), { code: "ENOSPC" }); }) as never });
-    const { watch, during, stop } = await follow(w, linked);
-    expect(watch.mode).toBe("polling");
-    expect(watch.mark()).toBeNull();
-    const told = await during(() => undefined);
-    expect(told).toBeGreaterThan(1);
-    expect(told).toBeLessThan(8);
-    stop();
-    await sleep(400);
-    expect(w.stats().open).toBe(0);
+    const watch = (await w.get(linked))!;
+    let told = 0;
+    watch.subscribe(() => { told++; });
+    await settled(watch);
+    const from = told;
+    await w.get(root);
+    await vi.waitFor(() => expect(told).toBeGreaterThan(from), { timeout: 15_000 });
   });
 
   it("polls when a watch starts but delivers nothing", async () => {
@@ -134,14 +138,108 @@ describe("the checkout watch", () => {
     const second = await w.get(linked);
     expect(second?.mark()).not.toBe(first?.mark());
   });
+});
+
+/**
+ * When to tell, how often, and when to stop: on a clock the test moves, with events the test
+ * sends. Commits of this worktree stand in for any change, because they need no Git process.
+ */
+describe("the checkout watch, on a clock the test moves", () => {
+  let reports: Map<string, Report>, closed: number;
+  const watch = ((dir: string, _opts: object, on: Report) => {
+    reports.set(dir, on);
+    // The canary folder is added last and proves that this watch delivers.
+    if (path.basename(dir).startsWith("luka-watch-")) setImmediate(() => on("change", "canary"));
+    return { on: () => undefined, close: () => { closed++; } };
+  }) as never;
+  beforeEach(() => {
+    reports = new Map();
+    closed = 0;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
+  });
+  afterEach(() => { vi.useRealTimers(); });
+
+  /** Opening a folder runs Git and writes files, so let real work finish while the clock ticks. */
+  const opened = async (w: CheckoutWatches) => {
+    let done = false;
+    const result = w.get(linked).finally(() => { done = true; });
+    while (!done) await vi.advanceTimersByTimeAsync(1);
+    return (await result)!;
+  };
+  /** Subscribe and note the time of every notification, counted from the first event. */
+  const listen = async (opts: WatchOptions) => {
+    const w = watches({ watch, ...opts });
+    const it = await opened(w);
+    // Past the gap after opening, so the first event is free to go out.
+    await vi.advanceTimersByTimeAsync(5000);
+    const start = Date.now();
+    const told: number[] = [];
+    const stop = it.subscribe(() => { told.push(Date.now() - start); });
+    const commit = () => reports.get(git(linked, "rev-parse", "--absolute-git-dir").trim())!("change", "HEAD");
+    return { w, it, told, stop, commit };
+  };
+
+  it("turns one burst into one notification after a short quiet", async () => {
+    const { it, told, commit } = await listen({ quietMs: 20, gapMs: 150 });
+    const mark = it.mark();
+    for (let i = 0; i < 10; i++) commit();
+    expect(it.busy).toBe(true);
+    await vi.advanceTimersByTimeAsync(19);
+    expect(told).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(told).toEqual([20]);
+    expect(it.mark()).not.toBe(mark);
+    expect(it.busy).toBe(false);
+  });
 
   it("coalesces a steady writer instead of postponing it", async () => {
-    const { during } = await follow(watches({ gapMs: 150 }), linked);
-    const told = await during(async () => {
-      for (let i = 0; i < 60; i++) { await fs.writeFile(path.join(linked, "src/a.ts"), `${i}\n`); await sleep(10); }
-    });
-    expect(told).toBeGreaterThan(2);
-    expect(told).toBeLessThan(9);
+    const { told, commit } = await listen({ quietMs: 20, gapMs: 150 });
+    for (let i = 0; i < 60; i++) { commit(); await vi.advanceTimersByTimeAsync(10); }
+    await vi.advanceTimersByTimeAsync(1000);
+    // Never quiet for 20 ms, so the first goes out after five times that, then one per gap and a last one.
+    expect(told[0]).toBe(100);
+    expect(told.slice(1).every((at, i) => at - told[i]! >= 150)).toBe(true);
+    expect(told.length).toBeGreaterThanOrEqual(4);
+    expect(told.length).toBeLessThanOrEqual(5);
+    expect(told.at(-1)).toBeGreaterThanOrEqual(590);
+  });
+
+  it("polls at a bounded rate when watching fails, and never claims to be current", async () => {
+    const broken = (() => { throw Object.assign(new Error("no space"), { code: "ENOSPC" }); }) as never;
+    const w = watches({ watch: broken, pollMs: 80, lingerMs: 300 });
+    const it = await opened(w);
+    expect(it.mode).toBe("polling");
+    expect(it.mark()).toBeNull();
+    let told = 0;
+    const stop = it.subscribe(() => { told++; });
+    await vi.advanceTimersByTimeAsync(800);
+    expect(told).toBe(10);
+    stop();
+    await vi.advanceTimersByTimeAsync(301);
+    expect(w.stats().open).toBe(0);
+  });
+
+  it("is shared by every reader of a folder and stops when nobody looks", async () => {
+    const w = watches({ watch, lingerMs: 300 });
+    const a = await opened(w);
+    const stopA = a.subscribe(() => undefined);
+    expect(await w.get(path.join(linked, "src", ".."))).toBe(a);
+    const stopB = a.subscribe(() => undefined);
+    expect(w.stats()).toEqual({ open: 1, watching: 1, readers: 2 });
+    const mark = a.mark();
+    stopA();
+    stopB();
+    await vi.advanceTimersByTimeAsync(299);
+    // A quick return finds it still running, and starts the wait again.
+    expect(await w.get(linked)).toBe(a);
+    await vi.advanceTimersByTimeAsync(299);
+    expect(w.stats().open).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(w.stats()).toEqual({ open: 0, watching: 0, readers: 0 });
+    expect(closed).toBe(reports.size);
+    vi.useRealTimers();
+    await vi.waitFor(() => expect(nodeFs.readdirSync(base).filter((n) => n.startsWith("luka-watch-"))).toEqual([]));
+    expect((await w.get(linked))!.mark()).not.toBe(mark);
   });
 });
 
@@ -159,14 +257,15 @@ describe("shared publications", () => {
   };
 
   it("captures once for every tab and device until something changes", async () => {
-    // The hub's own linger. With the 300 ms of the other tests a busy Mac closes the watch between two reads.
-    const { live, get, history, s } = setup({ lingerMs: 15_000 });
+    const { live, get, history, s, w } = setup();
+    const watch = (await w.get(linked))!;
+    await settled(watch);
     const [a, b] = await Promise.all([get(), get()]);
     expect(b.publication.revision).toBe(a.publication.revision);
     for (let i = 0; i < 5; i++) expect((await get()).mark).toBe(a.mark);
     expect(live.counts.captured).toBe(1);
     await fs.writeFile(path.join(linked, "src/a.ts"), "changed\n");
-    await sleep(200);
+    await settled(watch);
     const after = await get();
     expect(after.publication.uncommitted!.files.map((f) => f.path)).toEqual(["src/a.ts"]);
     expect(after.publication.revision).toBeGreaterThan(a.publication.revision);
@@ -182,27 +281,39 @@ describe("shared publications", () => {
     const { reviews, live, get, s, w } = setup();
     await get();
     let running = 0, most = 0, total = 0;
+    /** Captures wait here until the test has asked for everything it wants to overlap. */
+    let gate: Promise<unknown> = Promise.resolve();
     const capture = reviews.capture.bind(reviews);
     vi.spyOn(reviews, "capture").mockImplementation(async (...args) => {
       most = Math.max(most, ++running);
       total++;
-      try { return await capture(...args); } finally { running--; }
+      try { await gate; return await capture(...args); } finally { running--; }
     });
+    const held = () => { let go!: () => void; gate = new Promise<void>((r) => { go = r; }); return go; };
+    const asked = () => live.counts.captured + live.counts.reused;
     const main: Selection = { ...s, threadId: null, branch: null, cwd: root };
+
+    let go = held();
+    const before = asked();
     const waits = [];
     for (let i = 0; i < 12; i++) {
       await w.touch(linked);
       waits.push(get());
-      await sleep(5);
+      await vi.waitFor(() => expect(asked()).toBe(before + i + 1), { timeout: 15_000, interval: 1 });
     }
+    go();
     await Promise.all(waits);
     expect(most).toBe(1);
-    expect(total).toBeLessThanOrEqual(3);
+    expect(total).toBe(2);
     // Another thread in the same folder waits too. Another folder does not.
     await w.touch(linked);
     await Promise.all([get(), live.publish({ ...s, threadId: null }, { legacy: false })]);
     expect(most).toBe(1);
-    await Promise.all([get(true), live.publish(main, { legacy: false }, true)]);
+    go = held();
+    const both = Promise.all([get(true), live.publish(main, { legacy: false }, true)]);
+    await vi.waitFor(() => expect(running).toBe(2), { timeout: 15_000, interval: 1 });
+    go();
+    await both;
     expect(most).toBe(2);
   });
 
