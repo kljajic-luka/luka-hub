@@ -350,7 +350,6 @@ export function createFakeClaudeTransport(opts: FakeClaudeTransportOptions = {})
     }
 
     const inputFormat = flagValue(args, "--input-format");
-    const outputFormat = flagValue(args, "--output-format") ?? "stream-json";
     const addDirs = flagValues(args, "--add-dir");
     const allowedRoots = [...(cwd ? [cwd] : []), ...addDirs];
     const resumeId = flagValue(args, "--resume");
