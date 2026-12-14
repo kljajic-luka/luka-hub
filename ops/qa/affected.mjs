@@ -121,8 +121,8 @@ export function buildUsers(files, read) {
     }
     for (const m of text.matchAll(LITERALS)) {
       const parts = [m[2], m[4], m[6], m[8]].filter(Boolean);
-      for (let n = 1; n <= parts.length; n += 1) {
-        const named = parts.slice(0, n).join("/").replace(/^\/+|\/+$/g, "");
+      for (let i = 0; i < parts.length; i += 1) for (let n = i + 1; n <= parts.length; n += 1) {
+        const named = parts.slice(i, n).join("/").replace(/^\/+|\/+$/g, "");
         if (!named || named === "." || named === "..") continue;
         const beside = path.posix.join(dir, named);
         if (known.has(beside)) link(file, beside);

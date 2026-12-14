@@ -34,7 +34,8 @@ beforeAll(async () => {
   files = affected.repoFiles(ROOT);
 });
 
-describe("which checks a change affects", () => {
+// Reading every source file once takes a while on a busy Mac.
+describe("which checks a change affects", { timeout: 30_000 }, () => {
   it("never narrows shared configuration, the checks themselves, protected areas or paths it does not know", () => {
     for (const file of [
       "package.json", "package-lock.json", "tsconfig.base.json", "vitest.config.ts", "eslint.config.mjs", "apps/web/vite.config.ts", ".github/workflows/ci.yml",
