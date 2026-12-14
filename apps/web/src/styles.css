@@ -678,6 +678,13 @@
     width: 34px !important;
     height: 34px !important;
   }
+  /* The mock's icons read as clearly as the +. A control that is off stays dim. */
+  .composer-card[data-calm="true"] .btn-icon:not(:disabled) {
+    color: var(--color-fg-2);
+  }
+  .composer-card[data-calm="true"] .btn-icon:not(:disabled):hover {
+    color: var(--color-fg);
+  }
   .calm-send {
     display: inline-flex;
     align-items: center;
