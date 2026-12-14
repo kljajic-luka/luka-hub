@@ -608,7 +608,7 @@ export class AutoRunService {
     if (!claude || claude.stub) return { unavailable: "no Claude adapter in this hub" };
     const capacity = this.opts.accounts?.claudeFiveHourLeft();
     if (capacity && capacity.left <= 0) {
-      return { unavailable: "Claude has exhausted its 5-hour quota" };
+      return { unavailable: "Claude has exhausted its 5-hour quota", limit: capacity.resetsAt ? { until: capacity.resetsAt } : {} };
     }
     if (!(await claude.available().catch(() => false))) return { unavailable: "Claude is not available" };
     const model = req.model ?? "sonnet";
@@ -647,7 +647,11 @@ export class AutoRunService {
       };
       const claudeQuota = before || after ? { ...(before ? { before } : {}), ...(after ? { after } : {}) } : undefined;
       if (signal.aborted) return { timedOut: true, usage, ...(claudeQuota ? { claudeQuota } : {}) };
-      if (res.error) return { error: res.error, usage, ...(claudeQuota ? { claudeQuota } : {}) };
+      if (res.error) {
+        const until = this.opts.accounts?.claudeFiveHourLeft()?.resetsAt ?? res.usage?.cooldownUntil;
+        const limit = res.usage?.status === "rate_limited" ? { limit: until ? { until } : {} } : {};
+        return { error: res.error, usage, ...limit, ...(claudeQuota ? { claudeQuota } : {}) };
+      }
       return { text: res.text, usage, ...(claudeQuota ? { claudeQuota } : {}) };
     } catch (err) {
       if (signal.aborted) return { timedOut: true };

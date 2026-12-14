@@ -89,6 +89,10 @@ export interface AutoRunEnd {
   fixedBy?: string;
   /** When the job can start again (out of usage). */
   until?: string;
+  /** Set when `until` is the reviewer's reset, not the builder's: the job waits for it (no seat is paused). */
+  waitsFor?: "review";
+  /** Why an "already fixed" claim was not proven, in the runner's words. */
+  why?: string;
   /** This try in a few words ("a timeout"), for the sentence when the tries run out. */
   tried?: string;
   /** What the agent claimed, when the claim was not proven. */
@@ -117,6 +121,8 @@ export type EndCause =
   | { cause: "merged"; line?: string }
   | { cause: "already-fixed"; fixedBy?: string; detail?: string }
   | { cause: "unproven"; claim: "already-fixed" | "cant-reproduce"; why?: string; detail?: string }
+  // The second check of an "already fixed" claim did not happen. That says nothing about the claim.
+  | { cause: "unchecked"; why: string; limited?: boolean; until?: string; detail?: string }
   | { cause: "protected"; paths?: readonly string[]; detail?: string }
   | { cause: "decision"; question?: string; detail?: string }
   | { cause: "too-large"; detail?: string }
@@ -256,13 +262,23 @@ export function resolveEnd(cause: EndCause, facts: EndFacts): AutoRunEnd {
     }
     case "unproven": {
       const tried = cause.claim === "already-fixed" ? "an unproven \"already fixed\"" : "no way to make it happen";
+      const detail = clip([cause.detail, cause.why ? `Not proven: ${cause.why}` : ""].filter(Boolean).join("\n\n"), 1200) || undefined;
+      const why = cause.why ? { why: clip(cause.why, 600) } : {};
       const before = facts.earlier.filter((t) => t.end.kind === "second-opinion");
       if (before.length > 0) {
         const agents = new Set([...before.map((t) => t.agent), facts.agent]);
         return {
           kind: "cant-reproduce",
-          sentence: agents.size > 1 ? "Two agents couldn't make it happen." : `${facts.agent} couldn't make it happen in two tries.`,
-          ...(cause.detail ? { detail: clip(cause.detail, 1200) } : {}),
+          sentence:
+            cause.claim === "already-fixed"
+              ? agents.size > 1
+                ? "Two agents couldn't prove it is fixed."
+                : `${facts.agent} couldn't prove it is fixed in two tries.`
+              : agents.size > 1
+                ? "Two agents couldn't make it happen."
+                : `${facts.agent} couldn't make it happen in two tries.`,
+          ...(detail ? { detail } : {}),
+          ...why,
           tried,
           claim: cause.claim
         };
@@ -274,10 +290,20 @@ export function resolveEnd(cause: EndCause, facts: EndFacts): AutoRunEnd {
           cause.claim === "already-fixed"
             ? `${facts.agent} says it is already fixed but could not prove it. Another agent checks.`
             : `${facts.agent} could not make it happen. Another agent tries.`,
-        detail: clip([cause.detail, cause.why ? `Not proven: ${cause.why}` : ""].filter(Boolean).join("\n\n"), 1200) || undefined,
+        detail,
+        ...why,
         tried,
         claim: cause.claim
       };
+    }
+    case "unchecked": {
+      const detail = clip([`Not checked: ${cause.why}`, cause.detail].filter(Boolean).join("\n\n"), 1200);
+      if (cause.limited) {
+        return { kind: "waiting-usage", sentence: "Claude is out of usage to check it. It starts again by itself.", detail, waitsFor: "review", ...(cause.until ? { until: cause.until } : {}) };
+      }
+      const tried = "a check that could not run";
+      if (facts.tries >= max) return { ...triesUsed(tried, facts), detail };
+      return { kind: "retry", sentence: "The check of its test could not run. Another try starts by itself.", detail, tried };
     }
     case "protected":
       return {

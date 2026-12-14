@@ -2201,7 +2201,20 @@ export class AutoRunner {
     const why = satisfiedReason(this.ledger.get(id)?.proof);
     const coverage = await this.coverage(id, p, { failedWith: why });
     if (coverage.status === "covers") return { cause: "already-fixed", detail: "Its test failed on an earlier main and passes on today's, so nothing was changed." };
-    return { cause: "unproven", claim: "already-fixed", why: coverage.status === "partial" ? coverageGap(coverage) : `the check of the test did not run (${coverage.reason})`, detail: why };
+    if (coverage.status === "not-run") return this.uncheckedCause(coverage, why);
+    return { cause: "unproven", claim: "already-fixed", why: coverageGap(coverage), detail: why };
+  }
+
+  /** The reviewer never answered. A used-up plan is waited out; a reset that is unknown or past gets an hour. */
+  private uncheckedCause(o: { reason: string; limit?: { until?: string } }, detail: string | undefined): EndCause {
+    const now = this.now().getTime();
+    const reset = Date.parse(o.limit?.until ?? "");
+    return {
+      cause: "unchecked",
+      why: o.reason,
+      ...(o.limit ? { limited: true, until: new Date(reset > now ? reset : now + 3_600_000).toISOString() } : {}),
+      ...(detail ? { detail } : {})
+    };
   }
 
   /** Luka's words for a finding: the newest sightings, as the prompt gives them to the agent. */
@@ -2256,6 +2269,7 @@ export class AutoRunner {
     const proven = await this.proveAlreadyFixed(id, p, nc.fixedBy ?? "", control.step());
     if (control.stopRequested) return this.finish(id, { status: "stopped", reasons: [`${control.stopReason} while the runner checked the claim; nothing was pushed.`] }, this.stopCause(control));
     if ("fixedBy" in proven) return held({ cause: "already-fixed", fixedBy: proven.fixedBy }, true);
+    if ("unchecked" in proven) return held(this.uncheckedCause(proven.unchecked, nc.body));
     return held({ cause: "unproven", claim: "already-fixed", why: proven.why, detail: nc.body });
   }
 
@@ -2265,7 +2279,7 @@ export class AutoRunner {
    * on today's main (the same verifier as every proof, with other base and head commits), and
    * the coverage check agrees that the test covers Luka's words.
    */
-  private async proveAlreadyFixed(id: string, p: RunPaths, fixedBy: string, signal: AbortSignal): Promise<{ fixedBy: string } | { why: string }> {
+  private async proveAlreadyFixed(id: string, p: RunPaths, fixedBy: string, signal: AbortSignal): Promise<{ fixedBy: string } | { why: string } | { unchecked: { reason: string; limit?: { until?: string } } }> {
     const worktree = p.worktree;
     const not = (why: string) => {
       this.log(`${id}: "already fixed" not proven: ${why}`);
@@ -2309,7 +2323,7 @@ export class AutoRunner {
     const failedWith = verdict.receipt.baseResult.map((t) => `"${t.name}": ${(t.message ?? "").split("\n")[0]}`).join("; ");
     const coverage = await this.coverage(id, p, { failedWith, fixedBy: { sha, subject } });
     if (coverage.status === "partial") return not(coverageGap(coverage));
-    if (coverage.status !== "covers") return not(`the check of the test did not run (${coverage.reason})`);
+    if (coverage.status !== "covers") return { unchecked: coverage };
     const pr = /\(#(\d+)\)\s*$/.exec(subject);
     return { fixedBy: pr ? `#${pr[1]}` : sha.slice(0, 7) };
   }

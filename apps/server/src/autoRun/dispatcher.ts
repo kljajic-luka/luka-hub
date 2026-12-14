@@ -115,6 +115,22 @@ export class AutoRunDispatcher {
     }
   }
 
+  /**
+   * A job whose last try ended because the reviewer was out of usage waits for that reset: the
+   * builder's seat is free, so starting it again at once would only spend another run. Read from
+   * the ledger, so a hub restart keeps the wait. Luka's own "try again" overrides it.
+   */
+  private reviewWait(job: Finding): string | null {
+    const last = this.deps.runner.ledger
+      .runs()
+      .filter((r) => r.finding?.id === job.id)
+      .sort((a, b) => a.startedAt.localeCompare(b.startedAt))
+      .at(-1);
+    const end = last?.end;
+    if (!last || end?.waitsFor !== "review" || !end.until || Date.parse(end.until) <= this.nowMs()) return null;
+    return Date.parse(last.startedAt) >= Date.parse(job.triesFrom) ? end.until : null;
+  }
+
   private now(): Date {
     return this.deps.now?.() ?? new Date();
   }
@@ -231,6 +247,13 @@ export class AutoRunDispatcher {
         const untilIso = new Date(backoff.until).toISOString();
         trackWake(untilIso);
         candidateWaiting ??= { kind: "github", sentence: "Waiting for GitHub", until: untilIso };
+        continue;
+      }
+
+      const reviewUntil = this.reviewWait(job);
+      if (reviewUntil) {
+        trackWake(reviewUntil);
+        candidateWaiting ??= { kind: "usage", agent: "Claude", until: reviewUntil, sentence: `Starts at ${formatShortTime(reviewUntil)}` };
         continue;
       }
 

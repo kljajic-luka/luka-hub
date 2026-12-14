@@ -48,6 +48,8 @@ export interface ReviewerReply {
   timedOut?: boolean;
   /** Why it could not run at all: no adapter, quota too low, not signed in. */
   unavailable?: string;
+  /** It could not run because the reviewer's plan is used up; `until` is when it comes back, if known. */
+  limit?: { until?: string };
   usage?: ReviewerUsage;
   claudeQuota?: { before?: QuotaReading; after?: QuotaReading };
 }

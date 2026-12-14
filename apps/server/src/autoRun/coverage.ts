@@ -29,7 +29,7 @@ export interface CoverageInput {
 export type CoverageOutcome =
   | { status: "covers"; why: string; usage?: ReviewerUsage }
   | { status: "partial"; missing: string[]; why: string; usage?: ReviewerUsage }
-  | { status: "not-run"; reason: string; usage?: ReviewerUsage };
+  | { status: "not-run"; reason: string; limit?: { until?: string }; usage?: ReviewerUsage };
 
 export const COVERAGE_PROMPT_HEAD = 'You are checking an "already fixed" claim for Luka Hub.';
 const COVERAGE_MAX_CHARS = 120_000;
@@ -102,9 +102,10 @@ export async function runCoverageReview(input: CoverageInput, reviewer: Reviewer
     return { status: "not-run", reason: `the reviewer failed: ${err instanceof Error ? err.message : String(err)}`.slice(0, 300) };
   }
   const usage = reply.usage ? { usage: reply.usage } : {};
-  if (reply.unavailable) return { status: "not-run", reason: reply.unavailable, ...usage };
+  const limit = reply.limit ? { limit: reply.limit } : {};
+  if (reply.unavailable) return { status: "not-run", reason: reply.unavailable, ...limit, ...usage };
   if (reply.timedOut) return { status: "not-run", reason: "the reviewer timed out", ...usage };
-  if (reply.error) return { status: "not-run", reason: `the reviewer failed: ${reply.error.slice(0, 240)}`, ...usage };
+  if (reply.error) return { status: "not-run", reason: `the reviewer failed: ${reply.error.slice(0, 240)}`, ...limit, ...usage };
   const parsed = parseCoverageVerdict(reply.text ?? "");
   if (!parsed.verdict) return { status: "not-run", reason: `invalid answer: ${parsed.error}`, ...usage };
   if (parsed.verdict === "covers" && parsed.missing.length === 0) return { status: "covers", why: parsed.why, ...usage };
