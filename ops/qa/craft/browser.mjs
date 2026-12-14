@@ -1,4 +1,4 @@
-/* global document, window, getComputedStyle, performance, SVGElement, setTimeout, PerformanceObserver, requestAnimationFrame, MutationObserver, ResizeObserver, fetch, Response */
+/* global document, window, getComputedStyle, performance, SVGElement, DOMMatrixReadOnly, setTimeout, PerformanceObserver, requestAnimationFrame, MutationObserver, ResizeObserver, fetch, Response */
 
 /**
  * In-page craft checks (ADR 0048). Each function runs inside the hub page through CDP
@@ -201,6 +201,83 @@ export async function streamPerfInPage(seconds, finishedIds) {
   const renders = Object.entries(window.__craftRenders).filter(([id]) => finishedIds.includes(id));
   delete window.__craftRenders;
   return { seconds, longTasks, fps: Math.round((frames / seconds) * 10) / 10, finishedRenders: Object.fromEntries(renders), grewBy: textAfter - textBefore };
+}
+
+/**
+ * Calm UI's wait for the first words (ADR 0066 decision 5), on a fixture that is silent for
+ * more than 3 s. Call it right after sending, with `window.__craftSent` set by the Enter that
+ * sent. From 350 ms after the send (the sent bubble takes 300 ms to rise) until `afterMs` past
+ * the first words it reads every frame:
+ *   - main-thread tasks over 50 ms and renders of the turns that were already finished,
+ *   - the slot's line and the ribbed line in the reserved reply space,
+ *   - where the sent message and the reply's first line are (they must not move at all).
+ */
+export async function calmWaitInPage(finishedIds, afterMs) {
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const sent = window.__craftSent;
+  if (!sent) return { error: "the send was not timed" };
+  const fresh = (selector) => [...document.querySelectorAll(selector)].find((el) => !finishedIds.includes(el.dataset.messageId));
+  while (!(fresh("[data-user-prompt]") && fresh("article[data-message-id]")) && performance.now() - sent < 10_000) await sleep(16);
+  const prompt = fresh("[data-user-prompt]");
+  const turn = fresh("article[data-message-id]");
+  if (!prompt || !turn) return { error: "the sent message and its reply never showed" };
+  if (performance.now() - sent > 330) return { error: `the measurement started ${Math.round(performance.now() - sent)} ms after the send, too late to see the first 400 ms` };
+  // Before 400 ms nothing new may show: read it before the settle below is over.
+  const early = { line: "", rib: false };
+  const slotLine = () => {
+    const own = document.querySelector('[data-calm-status="working"] .calm-step [data-waiting-line]:not([hidden])');
+    const standIn = document.querySelector('[data-calm-status="working"] .calm-step-fallback');
+    return own ? own.textContent : standIn && standIn.getClientRects().length ? standIn.textContent : "";
+  };
+  while (performance.now() - sent < 350) {
+    early.line ||= slotLine();
+    early.rib ||= Boolean(document.querySelector("[data-reply-space] .reply-rib"));
+    await new Promise((r) => requestAnimationFrame(r));
+  }
+  window.__craftRenders = {};
+  const longTasks = [];
+  const observer = new PerformanceObserver((list) => {
+    for (const e of list.getEntries()) if (e.duration > 50) longTasks.push(Math.round(e.duration));
+  });
+  try {
+    observer.observe({ type: "longtask" });
+  } catch {
+    /* no long-task API: report none */
+  }
+  const place = () => turn.querySelector("[data-reply-space], .md");
+  const tops = () => [prompt, place()].map((el) => (el ? el.getBoundingClientRect().top : null));
+  const base = tops();
+  const out = { reserved: Boolean(turn.querySelector("[data-reply-space]")), lineAt: null, line: "", ribAt: null, ribMoved: 0, wordsAt: null, maxShift: 0, samples: 0, moved: "" };
+  let wordsSeen = 0;
+  for (;;) {
+    await new Promise((r) => requestAnimationFrame(r));
+    const t = Math.round(performance.now() - sent);
+    out.samples += 1;
+    const line = slotLine();
+    if (line && out.lineAt === null) {
+      out.lineAt = t;
+      out.line = line;
+    }
+    const rib = turn.querySelector("[data-reply-space] .reply-rib");
+    if (rib && out.ribAt === null) out.ribAt = t;
+    if (rib && new DOMMatrixReadOnly(getComputedStyle(rib.firstElementChild).transform).m41 !== 0) out.ribMoved += 1;
+    if (out.wordsAt === null && (turn.querySelector(".md")?.textContent || "").trim()) {
+      out.wordsAt = t;
+      wordsSeen = performance.now();
+    }
+    tops().forEach((top, i) => {
+      const shift = top === null || base[i] === null ? Infinity : Math.abs(top - base[i]);
+      if (shift > out.maxShift) {
+        out.maxShift = shift;
+        out.moved = `${i ? "the reply's first line" : "the sent message"} at ${t} ms`;
+      }
+    });
+    if ((wordsSeen && performance.now() - wordsSeen > afterMs) || t > 20_000) break;
+  }
+  observer.disconnect();
+  const renders = Object.entries(window.__craftRenders).filter(([id]) => finishedIds.includes(id));
+  delete window.__craftRenders;
+  return { ...out, early, maxShift: Math.round(out.maxShift * 10) / 10, longTasks, finishedRenders: Object.fromEntries(renders) };
 }
 
 /**

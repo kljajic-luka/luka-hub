@@ -1,7 +1,8 @@
 import { ChevronRight } from "lucide-react";
 import { useContext, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { waitingLine, type WaitingInput } from "../../utils/waitingTimeline.ts";
+import { prefersReducedMotion, watchDecorationHold } from "../../motion/governor.ts";
+import { WAIT_RIB_CYCLES, WAIT_RIB_CYCLE_MS, waitingLine, waitingPlaceholder, type WaitingInput } from "../../utils/waitingTimeline.ts";
 import { CalmStatusHostsContext } from "../calm/CalmStatus.tsx";
 
 /**
@@ -15,11 +16,12 @@ import { CalmStatusHostsContext } from "../calm/CalmStatus.tsx";
  *
  * Calm UI (ADR 0066 decision 2): the line is drawn in the status slot on the message bar's
  * edge instead, and the transcript keeps no box for it. The slot's one live region says a stall.
+ * There it follows the calm timeline (decision 5): nothing before 400 ms, then always a step.
  */
-export function WaitingLine({ expanded, onToggle, ...props }: Omit<WaitingInput, "now"> & { expanded: boolean; onToggle?: () => void }) {
+export function WaitingLine({ expanded, onToggle, ...props }: Omit<WaitingInput, "now" | "calm"> & { expanded: boolean; onToggle?: () => void }) {
   const hosts = useContext(CalmStatusHostsContext);
   const [, setTick] = useState(0);
-  const line = waitingLine({ ...props, now: Date.now() });
+  const line = waitingLine({ ...props, calm: Boolean(hosts), now: Date.now() });
 
   useEffect(() => {
     if (line.nextAt === null) return;
@@ -39,7 +41,9 @@ export function WaitingLine({ expanded, onToggle, ...props }: Omit<WaitingInput,
     </>
   );
   if (hosts) {
-    if (!hosts.step || !label) return null;
+    if (!hosts.step) return null;
+    // The first 400 ms: the slot holds this turn's place, so its "Working" stand-in stays out.
+    if (!label) return createPortal(<span data-waiting-line="none" hidden />, hosts.step);
     return (
       <>
         {createPortal(
@@ -66,6 +70,45 @@ export function WaitingLine({ expanded, onToggle, ...props }: Omit<WaitingInput,
           {content}
         </button>
       ) : <span aria-hidden className="flex min-h-8 items-center">{content}</span>}
+    </div>
+  );
+}
+
+/**
+ * Calm UI, Board 1 Wait A (ADR 0066 decision 5): where the reply's first line will be. The box
+ * is one line of prose tall from the send on and empty for three seconds; then it holds one
+ * faint ribbed line. So the line coming, and the first words taking its place, move nothing.
+ *
+ * The ribs run backwards and slow down, for four 1.2 s cycles, then rest. They also rest, for
+ * good, as soon as Luka types, reads, selects or looks away (the decoration hold), and under
+ * Reduce Motion they never move. Only the running turn of the calm thread mounts it.
+ */
+export function ReplyPlaceholder({ sentAt }: { sentAt: number }) {
+  const hosts = useContext(CalmStatusHostsContext);
+  const [, setTick] = useState(0);
+  const [held, setHeld] = useState(false);
+  const calm = Boolean(hosts);
+  const scene = waitingPlaceholder(sentAt, Date.now());
+
+  useEffect(() => {
+    if (!calm || scene.nextAt === null) return;
+    const timer = window.setTimeout(() => setTick((n) => n + 1), Math.max(0, scene.nextAt - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [calm, scene.nextAt]);
+
+  // Watched only while the ribs move (the send's own keys are long over by 3 s). A burst that
+  // is stopped is over: it is never picked up again.
+  const moving = calm && scene.moving && !held && !prefersReducedMotion();
+  useEffect(() => (moving ? watchDecorationHold((hold) => { if (hold) setHeld(true); }) : undefined), [moving]);
+
+  if (!calm) return null;
+  return (
+    <div className="reply-space" data-reply-space aria-hidden>
+      {scene.show && (
+        <span className="reply-rib" data-rib={moving ? "moving" : "still"}>
+          <span style={{ animationDuration: `${WAIT_RIB_CYCLE_MS}ms`, animationIterationCount: WAIT_RIB_CYCLES }} />
+        </span>
+      )}
     </div>
   );
 }

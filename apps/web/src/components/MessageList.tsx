@@ -66,7 +66,7 @@ import { RunCommandContext, type RunCommandScope } from "./thread/CommandRun.tsx
 import { RunFooter } from "./thread/RunFooter.tsx";
 import { ReplyActions, type ReplyOption, type ReplyOptionRow } from "./calm/ReplyActions.tsx";
 import { EditChips, TurnActivity, WarningRows } from "./thread/TurnActivity.tsx";
-import { WaitingLine } from "./thread/WaitingLine.tsx";
+import { ReplyPlaceholder, WaitingLine } from "./thread/WaitingLine.tsx";
 import { buildLiveFileChips } from "./LiveFileChips.tsx";
 import { TurnCardChip } from "./TurnCardChip.tsx";
 import { SentAttachmentReceipts } from "./composer/SentAttachmentReceipts.tsx";
@@ -641,6 +641,9 @@ const MessageRow = memo(function MessageRow({
           </Markdown>
         </RunCommandContext.Provider>
       ) : null}
+
+      {/* Calm UI: the reply's first line has its place before any word has come (Wait A). */}
+      {isStreamingThis && !displayText && !preparingQuestions && <ReplyPlaceholder sentAt={Date.parse(msg.createdAt)} />}
 
       <WarningRows failures={summary.failed} />
 

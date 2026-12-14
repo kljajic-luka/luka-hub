@@ -9,7 +9,7 @@ import process from "node:process";
 import { connect, findChrome, launchChrome, MOUSE_ARGS } from "./cdp.mjs";
 import { BANNED_ON_CARD, cardLimitsInPage, glanceInitScript, glanceStates, stateWith } from "./autoRunCard.mjs";
 import { anyWorkspace, jobPageProblems, openJobPage, pageStates } from "./autoRunPage.mjs";
-import { armEscTimerInPage, armPressInPage, backdropFiltersInPage, composerControlsInPage, focusStopInPage, heldPressInPage, detachedAfterWheelInPage, idleChromaInPage, pillTimerInPage, pointerCursorsInPage, ringOnCanvasInPage, runningAnimationsInPage, selectAllTextInPage, sidebarRowHeightsInPage, calmSidebarRowsInPage, streamPerfInPage, streamShiftInPage, threadOpenInPage, webfontsInPage } from "./craft/browser.mjs";
+import { armEscTimerInPage, armPressInPage, backdropFiltersInPage, calmWaitInPage, composerControlsInPage, focusStopInPage, heldPressInPage, detachedAfterWheelInPage, idleChromaInPage, pillTimerInPage, pointerCursorsInPage, ringOnCanvasInPage, runningAnimationsInPage, selectAllTextInPage, sidebarRowHeightsInPage, calmSidebarRowsInPage, streamPerfInPage, streamShiftInPage, threadOpenInPage, webfontsInPage } from "./craft/browser.mjs";
 import { writeLongStream } from "./fixtures/longStream.mjs";
 import { auditCalm } from "./craft/calmAudit.mjs";
 import { rollback } from "./craft/calmRollback.mjs";
@@ -845,18 +845,38 @@ async function runBrowser(chromeBin) {
       const page = await open("dark");
       const res = await sendFixtureStream(page);
       const out = await page.evaluate(`(${streamPerfInPage.toString()})(${streamSeconds}, ${JSON.stringify(res.finishedIds)})`);
+      await stopRun(page);
+      await page.close();
       if (out.error) record("stream-perf", false, out.error);
       else {
+        // Calm UI's wait (ADR 0066 slice 08): the same two rules from the send on, through the
+        // step at 400 ms, the ribbed line's burst from 3 s and the first words in its place.
+        writeLongStream(agyReplay, { seconds: streamSeconds + 25, wordsPerSecond: 30, leadMs: 4600 });
+        const calmPage = await open("dark");
+        await calmPage.cdp("Emulation.setFocusEmulationEnabled", { enabled: true });
+        await setCalm(calmPage, true);
+        await calmPage.sleep(300);
+        const sent = await sendFixtureStream(calmPage, { timed: true });
+        const wait = await calmPage.evaluate(`(${calmWaitInPage.toString()})(${JSON.stringify(sent.finishedIds)}, 1000)`);
+        await stopRun(calmPage);
+        await setCalm(calmPage, false);
+        await calmPage.close();
+        writeLongStream(agyReplay, { seconds: streamSeconds + 25, wordsPerSecond: 30 });
+
         const rerendered = Object.entries(out.finishedRenders);
+        const waitRerendered = Object.entries(wait.finishedRenders ?? {});
         const problems = [
           ...out.longTasks.map((ms) => `main-thread task ${ms} ms`),
           ...rerendered.map(([id, n]) => `finished turn ${id} rendered ${n}×`),
-          ...(out.grewBy <= 0 ? ["the streaming turn did not grow"] : [])
+          ...(out.grewBy <= 0 ? ["the streaming turn did not grow"] : []),
+          ...(wait.error ? [wait.error] : [
+            ...wait.longTasks.map((ms) => `main-thread task ${ms} ms`),
+            ...waitRerendered.map(([id, n]) => `finished turn ${id} rendered ${n}×`),
+            ...(wait.ribAt === null ? ["the ribbed line never showed"] : wait.ribMoved < 20 ? [`the ribbed line moved on ${wait.ribMoved} frame(s), so its burst was not measured`] : [])
+          ]).map((p) => `Calm UI's wait: ${p}`)
         ];
-        record("stream-perf", problems.length === 0, `${out.seconds} s: ${out.longTasks.length} task(s) > 50 ms, ${rerendered.length} finished turn(s) re-rendered, ${out.fps} fps, +${out.grewBy} chars`, problems.length ? problems.slice(0, 10) : undefined);
+        record("stream-perf", problems.length === 0, `${out.seconds} s: ${out.longTasks.length} task(s) > 50 ms, ${rerendered.length} finished turn(s) re-rendered, ${out.fps} fps, +${out.grewBy} chars${wait.error ? "" : ` · Calm UI's wait to the first words (${wait.wordsAt} ms): ${wait.longTasks.length} task(s) > 50 ms, ${waitRerendered.length} finished turn(s) re-rendered, ribs moving on ${wait.ribMoved} frames`}`, problems.length ? problems.slice(0, 10) : undefined);
       }
-      await stopRun(page);
-      await page.close();
     }
 
     if (CHECKS["stream-shift"].mode !== "skip") {
@@ -870,10 +890,14 @@ async function runBrowser(chromeBin) {
       for (const calm of [false, true]) {
       const page = await open("dark");
       if (calm) {
+        // Silent for 3.6 s first, so the ribbed line shows and the first words take its place.
+        writeLongStream(agyReplay, { seconds: streamSeconds + 45, wordsPerSecond: 60, toolEvery: 20, edits: true, leadMs: 3600 });
         await setCalm(page, true);
         await page.sleep(300);
       }
-      const res = await sendFixtureStream(page);
+      const res = await sendFixtureStream(page, { timed: calm });
+      // Following the reply, not scrolled up: the wait must not move a line either.
+      const wait = calm ? await page.evaluate(`(${calmWaitInPage.toString()})(${JSON.stringify(res.finishedIds)}, 150)`) : null;
       const tall = await page.evaluate(`(async () => {
         const ids = ${JSON.stringify(res.finishedIds)};
         const main = document.querySelector('main[aria-label="Conversation"]');
@@ -887,6 +911,15 @@ async function runBrowser(chromeBin) {
       })()`);
       const problems = [];
       let summary = "";
+      if (wait?.error) problems.push(wait.error);
+      else if (wait) {
+        if (!wait.reserved) problems.push("the reply's first line had no reserved place at the send");
+        if (wait.early.line || wait.early.rib) problems.push(`something new showed before 400 ms (${wait.early.line ? `"${wait.early.line}"` : "the ribbed line"})`);
+        if (wait.lineAt === null || wait.lineAt > 500) problems.push(`the slot's step showed at ${wait.lineAt} ms (400 expected)`);
+        if (wait.ribAt === null || wait.ribAt < 2950 || wait.ribAt > 3150) problems.push(`the ribbed line showed at ${wait.ribAt} ms (3000 expected)`);
+        if (wait.wordsAt === null) problems.push("the first words never showed");
+        if (wait.maxShift > 0) problems.push(`${wait.moved} moved ${wait.maxShift} px while waiting for the first words`);
+      }
       const timer = tall ? await page.evaluate(fn(pillTimerInPage)) : { error: "the streaming turn never grew taller than the thread + 500 px" };
       if (timer.error) problems.push(timer.error);
       else {
@@ -917,6 +950,7 @@ async function runBrowser(chromeBin) {
             if (fin.replaced) problems.push(`stopping the run replaced the first visible line (${fin.line})`);
           }
           summary = `${out.seconds} s scrolled up: first line moved ${out.maxShift} px (${out.samples} samples, content above it grew ${out.aboveGrewPx} px); ${fin.maxShift ?? "?"} px when the turn finished (above it ${fin.aboveGrewPx ?? "?"} px); pill ${det.pillMs} ms after a 1 px wheel`;
+          if (wait && !wait.error) summary += `; waiting: step at ${wait.lineAt} ms, ribbed line at ${wait.ribAt} ms, first words at ${wait.wordsAt} ms, the sent message and the reply's first line moved ${wait.maxShift} px (${wait.samples} frames)`;
         }
       }
       if (calm && !problems.length) {
@@ -1231,8 +1265,14 @@ async function openFixtureThread(page) {
 }
 
 /** Opens the antigravity thread and sends a prompt; the agy replay answers with the long stream. */
-async function sendFixtureStream(page) {
+async function sendFixtureStream(page, { timed = false } = {}) {
   const finishedIds = await openFixtureThread(page);
+  // `timed` notes the Enter that sends, for a check that measures from the send (calmWaitInPage).
+  if (timed) await page.evaluate(`(() => {
+    window.__craftSent = 0;
+    document.querySelector('textarea[aria-label="Message"]').addEventListener("keydown", (e) => { if (e.key === "Enter") window.__craftSent ||= performance.now(); }, { capture: true });
+    return true;
+  })()`);
   await page.type('textarea[aria-label="Message"]', "Explain the streak helper in detail");
   await page.press("Enter");
   return { finishedIds };

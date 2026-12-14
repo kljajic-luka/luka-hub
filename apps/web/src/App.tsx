@@ -431,6 +431,7 @@ import { answersPromptKey } from "./utils/questionCard.ts";
 import { DensityToggle } from "./components/thread/DensityToggle.tsx";
 import { ThreadTitleMenu } from "./components/calm/ThreadTitleMenu.tsx";
 import { CalmStatus, CalmStatusHostsContext, type CalmStatusHosts } from "./components/calm/CalmStatus.tsx";
+import { WAIT_CALM_QUIET_MS } from "./utils/waitingTimeline.ts";
 import { calmStatus } from "./utils/calmStatus.ts";
 import { showCalmContext, showCalmTidy } from "./utils/calmBar.ts";
 import { bannerRepeatsCard } from "./utils/calmRecovery.ts";
@@ -6653,7 +6654,9 @@ export function App() {
           : status.kind === "done" && wrapUpOffer
             ? () => void handleSaveWhatWeLearned()
             : null;
-      calmSlot = <CalmStatus status={status} onHosts={setCalmHosts} action={action} down={away} />;
+      const sentAt = streamingMsg ? Date.parse(streamingMsg.createdAt) : Number.NaN;
+      calmSlot = <CalmStatus status={status} onHosts={setCalmHosts} action={action} down={away}
+        quietUntil={Number.isFinite(sentAt) ? sentAt + WAIT_CALM_QUIET_MS : null} />;
     }
 
     return (

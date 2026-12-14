@@ -15,14 +15,17 @@ const WORDS = (
 /**
  * `edits` makes every third tool an edit of a new file and every fifth a thinking step, so
  * rows above the prose (edit chips, the thought row) keep growing: what `stream-shift` needs.
+ * `leadMs` keeps the model silent that long before the first word.
  */
-export function longStreamLines({ seconds = 120, wordsPerSecond = 30, chunkWords = 3, toolEvery = 40, edits = false } = {}) {
+export function longStreamLines({ seconds = 120, wordsPerSecond = 30, chunkWords = 3, toolEvery = 40, edits = false, leadMs = 0 } = {}) {
   const conv = "conv-long-1";
   const lines = [
     { replay: { everyTurn: true } },
     { event: "init", conversation_id: conv, init: { model: "gemini-4-hydrogen", permission_mode: "plan" } },
     { event: "step_update", step_update: { conversation_id: conv, step_index: 0, state: "DONE", step_type: "user_input" } }
   ];
+  // A silent start: what Calm UI's wait is measured on (the ribbed line shows at 3 s).
+  if (leadMs > 0) lines.push({ replay: { sleep: leadMs } });
   const chunks = Math.round((seconds * wordsPerSecond) / chunkWords);
   const gap = Math.round((chunkWords / wordsPerSecond) * 1000);
   let step = 1;
