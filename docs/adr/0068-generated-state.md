@@ -6,7 +6,7 @@
 
 ## Context
 
-Every session rewrote the same few lines of `STATE.md` and the top of its archive. Replaying the last 60 merged pull requests as if each had run beside the one before it, 23 of 59 pairs conflict. `STATE.md` is in 14 of them and the archive in 10; no other file is in more than 4. A conflicting pull request starts no `verify`, so it waits until somebody notices. #285 was in that state while this was written.
+Every session rewrote the same few lines of `STATE.md` and the top of its archive. Replaying the last 60 merged pull requests as if each had run beside the one before it, 23 of 59 pairs conflict. `STATE.md` is in 14 of them and the archive in 10; no other file is in more than 4. In 8 of the 23 nothing else conflicts; the other 15 also meet in code or plans, which this does not change. A conflicting pull request starts no `verify`, so it waits until somebody notices. #285 was in that state while this was written.
 
 The same facts were already elsewhere: what was done is the merged pull request, and what is in flight is the open one.
 
