@@ -1,6 +1,7 @@
 import { ClaudeConnection } from "./claudeConnection.js";
 import { liveClaudeUsage } from "./claudeKickoff.js";
 import {
+  agyImageStagingRoot,
   AntigravityAdapter,
   ClaudeCodeAdapter,
   CodexAdapter,
@@ -12,6 +13,7 @@ import {
   GrokModelAdapter,
   hubProtectedFiles,
   LayeredContextStore,
+  probeAntigravityCapabilities,
   probeClaudeCapabilities,
   probeCodexCapabilities
 } from "@luka-ai-hub/core";
@@ -126,6 +128,7 @@ async function main() {
     personalGhConfigDir,
     gitGuardHooksDir,
     ghShimDir: ghShimPath ? ghShimDir : undefined,
+    imageStagingRoot: agyImageStagingRoot(config.hubDir),
     // ADR 0013: every turn runs on the Google account Luka picked (its own home folder),
     // with the conversation's local files copied there first so it can resume.
     resolveAccountHome: (req) => late.accounts?.prepareAgyTurnAsync(req.conversationId),
@@ -308,6 +311,8 @@ async function main() {
             })
         : undefined,
       ...(codexAdapter && codexInstalled ? { codexBin: config.codexBin } : {}),
+      agyBin: config.agyBin,
+      agyEnv: () => accounts.agyTurnEnv(),
       getSelection: (agent) =>
         agent === "claude" || agent === "codex" || agent === "antigravity"
           ? accounts.getSelection(agent)
@@ -344,7 +349,21 @@ async function main() {
           visionOnly: true
         });
       }
-      throw new Error("Only claude and codex live probes are supported");
+      if (agent === "antigravity") {
+        const diag = await antigravityAdapter.diagnose();
+        if (diag) throw new Error(diag);
+        // ADR 0013: probe runs on the active Google account slot only — never switches accounts silently.
+        const accountHome = await accounts.prepareAgyTurnAsync();
+        return probeAntigravityCapabilities({
+          bin: config.agyBin,
+          executionMode,
+          ...(model ? { model } : {}),
+          ...(accountHome ? { accountHome } : {}),
+          source: "live_probe",
+          visionOnly: true
+        });
+      }
+      throw new Error("Only claude, codex and antigravity live probes are supported");
     },
     threadNaming: process.env.HUB_THREAD_NAMES !== "off",
     hubDir: config.hubDir,

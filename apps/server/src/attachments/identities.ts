@@ -37,6 +37,7 @@ interface CachedCodexIdentity {
 }
 
 const versionCache = new Map<string, CachedVersion>();
+const agyVersionCache = new Map<string, CachedVersion>();
 const codexIdentityCache = new Map<string, CachedCodexIdentity>();
 
 /**
@@ -65,6 +66,47 @@ export async function readClaudeCliVersion(
     return version;
   } catch {
     versionCache.set(key, { version: undefined, checkedAt: now });
+    return undefined;
+  }
+}
+
+/**
+ * Reads `agy --version` cleanly without spawning a model turn.
+ * Caches per binary for 60 seconds so preview polling stays fast.
+ */
+export async function readAgyCliVersion(
+  bin: string,
+  opts?: {
+    env?: NodeJS.ProcessEnv;
+    bypassCache?: boolean;
+    now?: () => number;
+    execVersion?: (bin: string, env: NodeJS.ProcessEnv) => Promise<string>;
+  }
+): Promise<string | undefined> {
+  const key = bin;
+  const now = (opts?.now ?? Date.now)();
+  if (!opts?.bypassCache) {
+    const cached = agyVersionCache.get(key);
+    if (cached && now - cached.checkedAt < CLI_VERSION_CACHE_MS) {
+      return cached.version;
+    }
+  }
+  try {
+    const stdout = opts?.execVersion
+      ? await opts.execVersion(bin, opts.env ?? process.env)
+      : (
+          await execFileAsync(bin, ["--version"], {
+            timeout: 3_000,
+            env: opts?.env ?? process.env,
+            maxBuffer: 64 * 1024
+          })
+        ).stdout;
+    const match = SEMVER_RE.exec(stdout);
+    const version = match?.[1];
+    agyVersionCache.set(key, { version, checkedAt: now });
+    return version;
+  } catch {
+    agyVersionCache.set(key, { version: undefined, checkedAt: now });
     return undefined;
   }
 }
@@ -157,14 +199,23 @@ export function createAttachmentIdentityResolver(opts: {
   codexBin?: string;
   codexEnv?: () => NodeJS.ProcessEnv;
   codexSpawnFn?: SpawnLike;
+  agyBin?: string;
+  agyEnv?: () => NodeJS.ProcessEnv;
+  agyExecVersion?: (bin: string, env: NodeJS.ProcessEnv) => Promise<string>;
   getSelection?: (agent: AttachmentEngineId) => { model?: string } | undefined;
 }): () => Promise<Partial<Record<AttachmentEngineId, AttachmentEngineIdentity>>> {
   return async () => {
-    const [claudeVersion, codexIdentity] = await Promise.all([
+    const [claudeVersion, codexIdentity, agyVersion] = await Promise.all([
       readClaudeCliVersion(opts.claudeBin, opts.claudeEnv?.()),
       opts.codexBin
         ? readCodexCliIdentity(opts.codexBin, { env: opts.codexEnv?.(), spawnFn: opts.codexSpawnFn })
-        : Promise.resolve<{ cliVersion?: string; defaultModel?: string; modelModalities?: Record<string, string[]> }>({})
+        : Promise.resolve<{ cliVersion?: string; defaultModel?: string; modelModalities?: Record<string, string[]> }>({}),
+      opts.agyBin
+        ? readAgyCliVersion(opts.agyBin, {
+            env: opts.agyEnv?.(),
+            ...(opts.agyExecVersion ? { execVersion: opts.agyExecVersion, bypassCache: true } : {})
+          })
+        : Promise.resolve<string | undefined>(undefined)
     ]);
     const out: Partial<Record<AttachmentEngineId, AttachmentEngineIdentity>> = {};
     for (const agent of ATTACHMENT_ENGINE_IDS) {
@@ -184,8 +235,13 @@ export function createAttachmentIdentityResolver(opts: {
             ...(modelModalities ? { modelModalities } : {})
           };
         }
-      } else if (selectedModel) {
-        out[agent] = { model: selectedModel };
+      } else if (agent === "antigravity") {
+        if (agyVersion || selectedModel) {
+          out.antigravity = {
+            ...(agyVersion ? { cliVersion: agyVersion } : {}),
+            ...(selectedModel ? { model: selectedModel } : {})
+          };
+        }
       }
     }
     return out;

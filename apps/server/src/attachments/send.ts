@@ -259,7 +259,7 @@ export function layOutPicture(found: PictureText | null, room: number, engine?: 
   const nameOnly = (note: string): PictureBlock => ({ deliveryMode: "metadata_only", image: facts, note });
   if (!found.text) {
     return nameOnly(
-      `No readable text was found in this picture, and ${pictureEngineDisplayName(engine)} cannot get pictures from the hub yet.`
+      `No readable text was found in this picture, and ${pictureEngineDisplayName(engine)} cannot get pictures from the hub.`
     );
   }
   if (room <= 0) return nameOnly(LIMIT_USED_NOTE);
@@ -287,7 +287,7 @@ export const PICTURE_WAIT_SEND_MS = 4_000;
 /** A preview answers sooner: it shows that the text is being read, and asks again. */
 export const PICTURE_WAIT_PREVIEW_MS = 600;
 
-export const HUB_NATIVE_IMAGE_ENGINES = new Set<string>(["claude", "codex"]);
+export const HUB_NATIVE_IMAGE_ENGINES = new Set<string>(["claude", "codex", "antigravity"]);
 
 export function hubSupportsNativeImages(engine: string): boolean {
   return HUB_NATIVE_IMAGE_ENGINES.has(engine);
@@ -295,7 +295,7 @@ export function hubSupportsNativeImages(engine: string): boolean {
 
 export interface PictureDeliveryPolicy {
   engine: string;
-  /** True only for engines whose native picture transport is enabled in this hub (Claude, Codex). */
+  /** True for engines whose native picture transport is enabled in this hub (Claude, Codex, Antigravity). */
   hubSupportsNative: boolean;
   /** Fresh `live_probe` verified native vision for current (engine, cliVersion, model, executionMode). */
   canSendNativeImage: boolean;

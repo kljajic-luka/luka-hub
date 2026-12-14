@@ -71,6 +71,7 @@ import {
   composeTidyFrame,
   tidyChoiceQuestion,
   withTidyFrame,
+  agyImageStagingRoot,
   ATTACHMENT_ENGINE_IDS,
   ATTACHMENT_MAX_CHUNK_BYTES,
   ATTACHMENT_MAX_FILES_PER_MESSAGE,
@@ -86,6 +87,7 @@ import {
   resolveImageDeliveryStrategy,
   runOfflineCapabilitySuite,
   safeAttachmentResponseMimeType,
+  sweepStaleAgyImageStagingDirs,
   type AgentAttachmentCapabilityRecord,
   type AttachmentDraftConflictResolutionAction,
   type AttachmentEngineId,
@@ -924,12 +926,19 @@ export function createAppServer(deps: AppServerDeps) {
     : undefined;
   const attachmentsReady = attachments ? attachments.reconcileOnStartup() : undefined;
   attachmentsReady?.catch(() => undefined);
+  const agyImageStagingDir = attachments ? agyImageStagingRoot(hubDir) : undefined;
+  if (agyImageStagingDir) {
+    void sweepStaleAgyImageStagingDirs(agyImageStagingDir).catch(() => undefined);
+  }
   const attachmentsCleanupTimer = attachments
     ? setInterval(() => {
         void (async () => {
           await attachmentsReady?.catch(() => undefined);
           db.releaseSettledResetFiles();
           await attachments.cleanupExpired();
+          if (agyImageStagingDir) {
+            await sweepStaleAgyImageStagingDirs(agyImageStagingDir);
+          }
         })().catch(() => undefined);
       }, deps.attachmentsStorage?.cleanupIntervalMs ?? 60 * 60_000)
     : undefined;
@@ -9969,8 +9978,8 @@ export function createAppServer(deps: AppServerDeps) {
     requireAttachmentsEnabled();
     const body = await readJsonBody<{ agent?: unknown; executionMode?: unknown; model?: unknown }>(c);
     const agent = readOptionalString(body.agent, "agent") ?? "claude";
-    if (agent !== "claude" && agent !== "codex") {
-      throw new HttpError(400, "Live picture probing is only supported for claude and codex in this release.");
+    if (agent !== "claude" && agent !== "codex" && agent !== "antigravity") {
+      throw new HttpError(400, "Live picture probing is only supported for claude, codex and antigravity.");
     }
     const mode = readOptionalString(body.executionMode, "executionMode") ?? defaultMode;
     if (mode !== "ask" && mode !== "edit") {
