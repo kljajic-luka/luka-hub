@@ -73,13 +73,19 @@ import {
   withTidyFrame,
   ATTACHMENT_ENGINE_IDS,
   ATTACHMENT_MAX_CHUNK_BYTES,
+  ATTACHMENT_MAX_FILES_PER_MESSAGE,
   buildUserPromptWithAttachments,
+  claudeVisionTier,
+  computePictureSecretApprovalKey,
   formatAttachmentContentDisposition,
+  isAttachmentEngineId,
   isAttachmentImageSize,
   isValidPreThreadKey,
   probeLocalConverters,
+  resolveImageDeliveryStrategy,
   runOfflineCapabilitySuite,
   safeAttachmentResponseMimeType,
+  type AgentAttachmentCapabilityRecord,
   type AttachmentDraftConflictResolutionAction,
   type AttachmentEngineId,
   type AttachmentSendItemInput,
@@ -98,8 +104,10 @@ import { PictureReader, imageFailureReason, isPassingImageFailure, type ImageToo
 import {
   assertHeavySendApproved,
   buildAttachmentSendPreview,
+  hubSupportsNativeImages,
   prepareSentAttachments,
   validateAttachmentSendInputs,
+  type PictureDeliveryPolicy,
   type PreparedSentAttachments
 } from "./attachments/send.js";
 import { Hono, type Context } from "hono";
@@ -364,6 +372,12 @@ export interface AppServerDeps {
   resolveAttachmentIdentities?: () =>
     | Promise<Partial<Record<AttachmentEngineId, { cliVersion?: string; model?: string }>>>
     | Partial<Record<AttachmentEngineId, { cliVersion?: string; model?: string }>>;
+  /** Optional runner to run a minimal live capability probe when Luka triggers verification. */
+  probeAttachmentCapabilities?: (input: {
+    agent: AttachmentEngineId;
+    executionMode: ExecutionMode;
+    model?: string;
+  }) => Promise<AgentAttachmentCapabilityRecord>;
   /** Storage & quota options for private attachments (PR 2+, mainly for tests with fake clocks or tight quotas). */
   attachmentsStorage?: {
     rootDir?: string;
@@ -2432,11 +2446,100 @@ export function createAppServer(deps: AppServerDeps) {
     return "";
   }
 
+  function readPictureSecretApprovals(raw: unknown): string[] {
+    if (raw === undefined || raw === null) return [];
+    if (!Array.isArray(raw)) throw new HttpError(400, "pictureSecretApprovals must be a list");
+    if (raw.length > ATTACHMENT_MAX_FILES_PER_MESSAGE) {
+      throw new HttpError(400, "Too many picture secret approvals");
+    }
+    const seen = new Set<string>();
+    for (const entry of raw) {
+      if (typeof entry !== "string" || !entry.trim() || entry.length > 256) {
+        throw new HttpError(400, "Invalid picture secret approval key");
+      }
+      seen.add(entry.trim());
+    }
+    return [...seen];
+  }
+
+  function resolveTurnExecutionMode(opts: {
+    workspace: WorkspaceRecord;
+    thread: ThreadRecord | null;
+    requestedMode?: string;
+    adapterIsStub: boolean;
+    forceReadOnly?: boolean;
+  }): ExecutionMode {
+    const requested = opts.requestedMode ?? opts.thread?.mode ?? defaultMode;
+    if (requested !== "ask" && requested !== "edit") {
+      throw new HttpError(400, "mode must be 'ask' or 'edit'");
+    }
+    const rawMode: ExecutionMode = opts.forceReadOnly ? "ask" : deps.alwaysEdit ? "edit" : requested;
+    if (opts.workspace.kind === "scratch") return "ask";
+    if (opts.workspace.kind !== "repo") {
+      return rawMode === "edit" && !opts.adapterIsStub && Boolean(deps.personalGitName && deps.personalGitEmail)
+        ? "edit"
+        : "ask";
+    }
+    return rawMode === "ask" || opts.adapterIsStub ? "ask" : "edit";
+  }
+
+  async function resolvePictureDeliveryPolicy(opts: {
+    engine: string;
+    executionMode: ExecutionMode;
+    thread: ThreadRecord | null;
+    modelOverride?: string;
+    secretApprovals?: readonly string[];
+    isPreview?: boolean;
+  }): Promise<PictureDeliveryPolicy> {
+    if (!hubSupportsNativeImages(opts.engine) || !isAttachmentEngineId(opts.engine)) {
+      return { engine: opts.engine, hubSupportsNative: false, canSendNativeImage: false };
+    }
+    const resolved = deps.resolveAttachmentIdentities
+      ? await deps.resolveAttachmentIdentities()
+      : undefined;
+    const model =
+      opts.modelOverride?.trim() ||
+      selectionForTurn(opts.thread, opts.engine)?.model?.trim() ||
+      resolved?.[opts.engine]?.model?.trim() ||
+      "default";
+    const cliVersion = resolved?.[opts.engine]?.cliVersion?.trim() || "unknown";
+    const stored = db.attachmentCapabilities.getForModel(opts.engine, opts.executionMode, model);
+    const strategy = resolveImageDeliveryStrategy(
+      stored,
+      { agent: opts.engine, cliVersion, model, executionMode: opts.executionMode },
+      true
+    );
+    const unverifiedReason = strategy.canSendNativeImage
+      ? undefined
+      : strategy.status === "stale"
+        ? strategy.reason
+        : `Pictures for ${engineName(opts.engine)} need a verified live check for this CLI version, model and mode.`;
+    return {
+      engine: opts.engine,
+      hubSupportsNative: true,
+      canSendNativeImage: strategy.canSendNativeImage,
+      transport: strategy.transport,
+      ...(unverifiedReason ? { unverifiedReason } : {}),
+      model,
+      visionTier: claudeVisionTier(model),
+      ...(opts.secretApprovals?.length ? { secretApprovals: new Set(opts.secretApprovals) } : {}),
+      ...(opts.isPreview ? { isPreview: true } : {})
+    };
+  }
+
+  function turnAttachmentFields(files: PreparedSentAttachments | undefined) {
+    if (!files) return {};
+    return {
+      promptOverStdin: true as const,
+      ...(files.images.length > 0 ? { images: files.images } : {})
+    };
+  }
+
   async function prepareTurnFiles(
     thread: ThreadRecord | null,
     workspace: WorkspaceRecord,
     items: AttachmentSendItemInput[],
-    pictureWaitMs?: number
+    opts?: { pictureWaitMs?: number; picturePolicy?: PictureDeliveryPolicy }
   ): Promise<PreparedSentAttachments | undefined> {
     if (items.length === 0 || !attachments || !documents || !pictures) return undefined;
     if (!thread) throw new HttpError(400, "Files can only be sent in a thread");
@@ -2446,7 +2549,8 @@ export function createAppServer(deps: AppServerDeps) {
       storage: attachments,
       documents,
       pictures,
-      pictureWaitMs,
+      ...(opts?.pictureWaitMs !== undefined ? { pictureWaitMs: opts.pictureWaitMs } : {}),
+      ...(opts?.picturePolicy ? { picturePolicy: opts.picturePolicy } : {}),
       items,
       workspaceId: workspace.id,
       threadId: thread.id,
@@ -2686,9 +2790,11 @@ export function createAppServer(deps: AppServerDeps) {
       draftRevision?: unknown;
       preThreadKey?: unknown;
       heavySendApproval?: unknown;
+      pictureSecretApprovals?: unknown;
     }>(c);
     const attachmentInputs = readSendAttachments(body.attachments);
     const heavySendApproval = readOptionalString(body.heavySendApproval, "heavySendApproval") ?? null;
+    const secretApprovals = readPictureSecretApprovals(body.pictureSecretApprovals);
     const promptText = readSendPrompt(body.prompt, attachmentInputs.length);
     const chatProvenance = isTurnProvenance(body.provenance) ? body.provenance : null;
 
@@ -2716,7 +2822,6 @@ export function createAppServer(deps: AppServerDeps) {
       const resolvedWorkspaceId = body.workspaceId ?? thread?.workspaceId;
       const { workspace, store } = resolveWorkspaceContext(resolvedWorkspaceId);
 
-      const files = await prepareTurnFiles(thread, workspace, attachmentInputs);
       const resolved = await resolveTurnAgentRoute({
         workspace,
         store,
@@ -2726,6 +2831,28 @@ export function createAppServer(deps: AppServerDeps) {
         persona: body.persona,
         skipMentions: Boolean(handoffIntent || handoffOverride !== undefined || body.explicitTarget)
       });
+      const personaEngine = resolved.personaTarget?.engine;
+      const localPersonaEngine = personaEngine && personaEngine !== "grok" ? personaEngine : null;
+      const previewAdapter = isAccountAgent(resolved.engine) ? adapterMap.get(resolved.engine) : undefined;
+      const picturePolicy = attachmentInputs.length > 0
+        ? await resolvePictureDeliveryPolicy({
+            engine: resolved.engine,
+            executionMode: resolveTurnExecutionMode({
+              workspace,
+              thread,
+              requestedMode: body.mode,
+              adapterIsStub: Boolean(previewAdapter?.stub),
+              forceReadOnly: Boolean(localPersonaEngine) || handoffIntent === "critique"
+            }),
+            thread,
+            modelOverride: localPersonaEngine
+              ? personaModelPick(localPersonaEngine).model ??
+                selectionForTurn(thread, localPersonaEngine)?.model
+              : undefined,
+            secretApprovals
+          })
+        : undefined;
+      const files = await prepareTurnFiles(thread, workspace, attachmentInputs, { picturePolicy });
       const { personaTarget, personas } = resolved;
       if (personaTarget && personaTarget.engine !== "grok") {
         await checkClaude(personaTarget.engine);
@@ -2919,7 +3046,7 @@ export function createAppServer(deps: AppServerDeps) {
       const rawResponse = await adapter.send({
         ...savedSelection,
         prompt: buildUserPromptWithAttachments(promptText, files?.envelope),
-        ...(files ? { promptOverStdin: true } : {}),
+        ...turnAttachmentFields(files),
         context,
         ...grokThread,
         ...(grokBatonContext ? { baton: grokBatonContext } : {}),
@@ -3185,6 +3312,8 @@ export function createAppServer(deps: AppServerDeps) {
       preThreadKey?: unknown;
       /** Approval key matching a heavy-send warning (>10k tokens or >10 images). */
       heavySendApproval?: unknown;
+      /** Explicit consent keys (`picsec:v1:...`) for masked pictures in this turn. */
+      pictureSecretApprovals?: unknown;
       /**
        * Sends a follow-up the hub holds. Its words, files, engine and mode come from the queue,
        * never from this request. `auto`: the page sends it by itself, so it waits its turn.
@@ -3211,6 +3340,7 @@ export function createAppServer(deps: AppServerDeps) {
         agent: options.agent, persona: options.persona, mode: options.mode, provenance: options.provenance,
         tidyFrame: options.tidyFrame, handoffIntent: options.handoffIntent, handoffOverrideMarkdown: options.handoffOverrideMarkdown,
         heavySendApproval: options.heavySendApproval,
+        pictureSecretApprovals: options.pictureSecretApprovals,
         clientSendId: item.id, observedQuestionId: null, workspaceId: home.workspaceId,
         draftRevision: undefined, preThreadKey: undefined, questionReply: undefined, switchAgent: undefined, explicitTarget: undefined
       });
@@ -3218,6 +3348,7 @@ export function createAppServer(deps: AppServerDeps) {
     const origin: TurnOrigin = { draftRevision: body.draftRevision, preThreadKey: body.preThreadKey, queueItemId };
     const attachmentInputs = readSendAttachments(body.attachments);
     const heavySendApproval = readOptionalString(body.heavySendApproval, "heavySendApproval") ?? null;
+    const secretApprovals = readPictureSecretApprovals(body.pictureSecretApprovals);
     const promptText = readSendPrompt(body.prompt, attachmentInputs.length);
     if (body.switchAgent && !isAccountAgent(body.agent ?? "")) {
       throw new HttpError(400, "switchAgent needs agent to be claude, antigravity or codex");
@@ -3266,7 +3397,6 @@ export function createAppServer(deps: AppServerDeps) {
       const resolvedWorkspaceId = body.workspaceId ?? thread?.workspaceId;
       const { workspace, store } = resolveWorkspaceContext(resolvedWorkspaceId);
 
-      const files = await prepareTurnFiles(thread, workspace, attachmentInputs);
       const skipMentions = Boolean(
         reply || handoffIntent || handoffOverride !== undefined || body.explicitTarget || body.switchAgent
       );
@@ -3279,6 +3409,28 @@ export function createAppServer(deps: AppServerDeps) {
         persona: body.persona,
         skipMentions
       });
+      const personaEngine = resolved.personaTarget?.engine;
+      const localPersonaEngine = personaEngine && personaEngine !== "grok" ? personaEngine : null;
+      const previewAdapter = isAccountAgent(resolved.engine) ? adapterMap.get(resolved.engine) : undefined;
+      const picturePolicy = attachmentInputs.length > 0
+        ? await resolvePictureDeliveryPolicy({
+            engine: resolved.engine,
+            executionMode: resolveTurnExecutionMode({
+              workspace,
+              thread,
+              requestedMode: body.mode,
+              adapterIsStub: Boolean(previewAdapter?.stub),
+              forceReadOnly: Boolean(localPersonaEngine) || handoffIntent === "critique"
+            }),
+            thread,
+            modelOverride: localPersonaEngine
+              ? personaModelPick(localPersonaEngine).model ??
+                selectionForTurn(thread, localPersonaEngine)?.model
+              : undefined,
+            secretApprovals
+          })
+        : undefined;
+      const files = await prepareTurnFiles(thread, workspace, attachmentInputs, { picturePolicy });
       const { personaTarget, personas } = resolved;
       if (personaTarget && personaTarget.engine !== "grok") {
         await checkClaude(personaTarget.engine);
@@ -3605,7 +3757,7 @@ export function createAppServer(deps: AppServerDeps) {
           for await (const ev of adapter.stream({
             ...savedSelection,
             prompt: agentPrompt,
-            ...(files ? { promptOverStdin: true } : {}),
+            ...turnAttachmentFields(files),
             context,
             ...grokThread,
             ...(grokBatonContext ? { baton: grokBatonContext } : {}),
@@ -4264,6 +4416,7 @@ export function createAppServer(deps: AppServerDeps) {
     const body = await readJsonBody<{
       id?: unknown; text?: unknown; attachments?: unknown; options?: Record<string, unknown>; deviceId?: unknown;
       draftRevision?: unknown; preThreadKey?: unknown; heavySendApproval?: unknown; explicitTarget?: unknown;
+      pictureSecretApprovals?: unknown;
     }>(c);
     if (!isClientSendId(body.id)) throw new HttpError(400, "A follow-up needs an id");
     const id = body.id;
@@ -4277,6 +4430,7 @@ export function createAppServer(deps: AppServerDeps) {
     const handoffIntent = readHandoffIntent(raw.handoffIntent);
     const handoffOverrideMarkdown = readHandoffOverride(raw.handoffOverrideMarkdown);
     const heavySendApproval = readOptionalString(body.heavySendApproval ?? raw.heavySendApproval, "heavySendApproval");
+    const secretApprovals = readPictureSecretApprovals(body.pictureSecretApprovals ?? raw.pictureSecretApprovals);
     const options = {
       agent,
       persona: word(raw.persona),
@@ -4286,12 +4440,10 @@ export function createAppServer(deps: AppServerDeps) {
       tidyFrameShown: word(raw.tidyFrameShown),
       handoffIntent,
       handoffOverrideMarkdown,
-      ...(heavySendApproval ? { heavySendApproval } : {})
+      ...(heavySendApproval ? { heavySendApproval } : {}),
+      ...(secretApprovals.length ? { pictureSecretApprovals: secretApprovals } : {})
     };
     const { workspace, store } = resolveWorkspaceContext(thread.workspaceId);
-    const files = (await prepareTurnFiles(thread, workspace, items))!;
-    // The first answer got lost and it went out since: nothing to queue again.
-    if (db.getChatSendIdempotency(thread.id, id)) return c.json({ item: null, sent: true });
     const resolved = await resolveTurnAgentRoute({
       workspace,
       store,
@@ -4301,6 +4453,30 @@ export function createAppServer(deps: AppServerDeps) {
       persona: options.persona,
       skipMentions: Boolean(body.explicitTarget || handoffIntent || handoffOverrideMarkdown !== undefined)
     });
+    const personaEngine = resolved.personaTarget?.engine;
+    const localPersonaEngine = personaEngine && personaEngine !== "grok" ? personaEngine : null;
+    const adapter = isAccountAgent(resolved.engine) ? adapterMap.get(resolved.engine) : undefined;
+    const executionMode = resolveTurnExecutionMode({
+      workspace,
+      thread,
+      requestedMode: options.mode,
+      adapterIsStub: Boolean(adapter?.stub),
+      forceReadOnly: Boolean(localPersonaEngine)
+    });
+    const modelOverride = localPersonaEngine
+      ? personaModelPick(localPersonaEngine).model ??
+        selectionForTurn(thread, localPersonaEngine)?.model
+      : undefined;
+    const picturePolicy = await resolvePictureDeliveryPolicy({
+      engine: resolved.engine,
+      executionMode,
+      thread,
+      modelOverride,
+      secretApprovals
+    });
+    const files = (await prepareTurnFiles(thread, workspace, items, { picturePolicy }))!;
+    // The first answer got lost and it went out since: nothing to queue again.
+    if (db.getChatSendIdempotency(thread.id, id)) return c.json({ item: null, sent: true });
     refuseFilesForAgent(resolved.engine, files);
     assertHeavySendApproved({
       engine: resolved.engine,
@@ -5038,7 +5214,7 @@ export function createAppServer(deps: AppServerDeps) {
           try {
             for await (const ev of adapter.stream({
               prompt: buildUserPromptWithAttachments(opts.prompt, files?.envelope),
-              ...(files ? { promptOverStdin: true } : {}),
+              ...turnAttachmentFields(files),
               context,
               cwd: opts.cwd,
               executionMode: "ask",
@@ -5728,7 +5904,7 @@ export function createAppServer(deps: AppServerDeps) {
             for await (const ev of adapter.stream({
               ...savedSelection,
               prompt: buildUserPromptWithAttachments(handoffPrompt, opts.files?.envelope),
-              ...(opts.files ? { promptOverStdin: true } : {}),
+              ...turnAttachmentFields(opts.files),
               context,
               conversationId: savedConversationId,
               ...(resumeFallbackContext !== undefined ? { resumeFallbackContext } : {}),
@@ -8318,12 +8494,22 @@ export function createAppServer(deps: AppServerDeps) {
     const { clock, key } = wall;
     const attachmentIds = wall.files.map((file) => file.attachmentId);
     const selections = wall.files.map((file) => file.selection ?? null);
+    const pictureSecretApprovals = wall.files
+      .filter((file) => file.image?.secretApproved && file.image.engine === wall.agent)
+      .map((file) =>
+        computePictureSecretApprovalKey({
+          engine: wall.agent,
+          attachmentId: file.attachmentId,
+          sha256: file.sha256
+        })
+      );
     const scheduled = db.withWriteTx(() => {
       const added = clock.schedule("resume_request", key, {
         threadId: wall.thread.id, messageId: wall.failed.id, agent: wall.agent,
         prompt: resumePrompt({ request: wall.request, from: wall.agent, to: wall.agent, work: wall.work }),
         ...(attachmentIds.length ? { attachmentIds } : {}),
-        ...(selections.some(Boolean) ? { selections } : {})
+        ...(selections.some(Boolean) ? { selections } : {}),
+        ...(pictureSecretApprovals.length ? { pictureSecretApprovals } : {})
       });
       if (!added.ok) return added;
       db.updateMessageMetadata(wall.failed.id, { resetWait: { jobId: added.job.id } });
@@ -8386,8 +8572,21 @@ export function createAppServer(deps: AppServerDeps) {
     try {
       const home = resolveWorkspaceContext(thread.workspaceId).workspace;
       if (items.length && !attachments) throw new Error("Attachments feature is disabled");
+      const executionMode = resolveTurnExecutionMode({
+        workspace: home,
+        thread,
+        adapterIsStub: Boolean(adapterMap.get(agent)?.stub)
+      });
+      const picturePolicy = items.length
+        ? await resolvePictureDeliveryPolicy({
+            engine: agent,
+            executionMode,
+            thread,
+            secretApprovals: payload.pictureSecretApprovals
+          })
+        : undefined;
       // Nobody waits at the screen for this one, so a slow reader may take its time.
-      files = await prepareTurnFiles(thread, home, items, 90_000);
+      files = await prepareTurnFiles(thread, home, items, { pictureWaitMs: 90_000, picturePolicy });
     } catch {
       const text = "The hub could not open the files of this request, so this was not sent.";
       tell(text);
@@ -9739,6 +9938,30 @@ export function createAppServer(deps: AppServerDeps) {
     return c.json(report);
   });
 
+  app.post("/api/attachments/capabilities/probe", async (c) => {
+    requireAttachmentsEnabled();
+    const body = await readJsonBody<{ agent?: unknown; executionMode?: unknown; model?: unknown }>(c);
+    const agent = readOptionalString(body.agent, "agent") ?? "claude";
+    if (agent !== "claude") {
+      throw new HttpError(400, "Live picture probing is only supported for claude in this release.");
+    }
+    const mode = readOptionalString(body.executionMode, "executionMode") ?? defaultMode;
+    if (mode !== "ask" && mode !== "edit") {
+      throw new HttpError(400, "executionMode must be 'ask' or 'edit'");
+    }
+    const model = readOptionalString(body.model, "model")?.trim() || deps.accounts?.getSelection("claude")?.model?.trim() || undefined;
+    if (!deps.probeAttachmentCapabilities) {
+      throw new HttpError(503, "Live capability probing is not available on this hub.");
+    }
+    const record = await deps.probeAttachmentCapabilities({
+      agent,
+      executionMode: mode,
+      ...(model ? { model } : {})
+    });
+    db.attachmentCapabilities.save(record);
+    return c.json({ record });
+  });
+
   const requireAttachmentsStore = async () => {
     requireAttachmentsEnabled();
     if (!attachments) {
@@ -10185,10 +10408,12 @@ export function createAppServer(deps: AppServerDeps) {
       threadId?: unknown;
       agent?: unknown;
       persona?: unknown;
+      mode?: unknown;
       prompt?: unknown;
       explicitTarget?: unknown;
       switchAgent?: unknown;
       attachments?: unknown;
+      pictureSecretApprovals?: unknown;
     }>(c);
     const scope = resolveRequiredAttachmentScope(c, body);
     const thread = scope.threadId ? db.getThread(scope.threadId) : null;
@@ -10197,6 +10422,7 @@ export function createAppServer(deps: AppServerDeps) {
       Array.isArray(body.attachments) && body.attachments.length === 0
         ? []
         : readSendAttachments(body.attachments);
+    const secretApprovals = readPictureSecretApprovals(body.pictureSecretApprovals);
     const promptText = typeof body.prompt === "string" ? body.prompt : "";
     const resolved = await resolveTurnAgentRoute({
       workspace,
@@ -10207,10 +10433,33 @@ export function createAppServer(deps: AppServerDeps) {
       persona: readOptionalString(body.persona, "persona"),
       skipMentions: Boolean(body.explicitTarget || body.switchAgent)
     });
+    const personaEngine = resolved.personaTarget?.engine;
+    const localPersonaEngine = personaEngine && personaEngine !== "grok" ? personaEngine : null;
+    const adapter = isAccountAgent(resolved.engine) ? adapterMap.get(resolved.engine) : undefined;
+    const executionMode = resolveTurnExecutionMode({
+      workspace,
+      thread,
+      requestedMode: readOptionalString(body.mode, "mode"),
+      adapterIsStub: Boolean(adapter?.stub),
+      forceReadOnly: Boolean(localPersonaEngine)
+    });
+    const modelOverride = localPersonaEngine
+      ? personaModelPick(localPersonaEngine).model ??
+        selectionForTurn(thread, localPersonaEngine)?.model
+      : undefined;
+    const picturePolicy = await resolvePictureDeliveryPolicy({
+      engine: resolved.engine,
+      executionMode,
+      thread,
+      modelOverride,
+      secretApprovals,
+      isPreview: true
+    });
     const preview = await buildAttachmentSendPreview({
       storage: storeRef,
       documents: documents!,
       pictures: pictures!,
+      picturePolicy,
       items,
       workspaceId: workspace.id,
       threadId: thread?.id ?? null,
