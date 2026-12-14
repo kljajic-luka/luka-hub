@@ -8,7 +8,8 @@
     "apps/*"
   ],
   "scripts": {
-    "preflight": "node ops/qa/preflight.mjs",
+    "state": "node --no-warnings ops/state.mjs",
+    "preflight": "node --no-warnings ops/qa/preflight.mjs",
     "typecheck": "tsc -b packages/core apps/server && tsc -p apps/web/tsconfig.json --noEmit",
     "lint": "eslint .",
     "test": "vitest run",

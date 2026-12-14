@@ -32,9 +32,11 @@ import {
   inferContextWindow,
   LayeredContextStore,
   Orchestrator,
+  parseStateMarkdown,
   resolveSafePath,
   routePrompt,
   sanitizeContextUsage,
+  STATE_ITEMS_DIR,
   type AdrInput,
   type AgentActivityItem,
   type AgentAdapter,
@@ -1119,6 +1121,7 @@ export function createAppServer(deps: AppServerDeps) {
         "AGENTS.md",
         "CLAUDE.md",
         ps.statePath,
+        STATE_ITEMS_DIR,
         ps.handoffPath,
         ps.ideasDir,
         ps.adrDir,
@@ -2003,10 +2006,15 @@ export function createAppServer(deps: AppServerDeps) {
 
   async function persistWorkspaceState(opts: {
     workspace: WorkspaceRecord;
+    store: LayeredContextStore;
     nextState: string;
     commitMessage: string;
     worktreePath?: string | null;
   }) {
+    if (await opts.store.projectStore?.hasGeneratedState()) {
+      await opts.store.writeState(parseStateMarkdown(opts.nextState));
+      return;
+    }
     const { roles } = resolveWorkspaceRoles(opts.workspace);
     const stateRel = roles.state || "STATE.md";
     const statePath = resolveRolePath(opts.workspace.path, stateRel, "state");
@@ -2043,6 +2051,7 @@ export function createAppServer(deps: AppServerDeps) {
       if (!nextState) return;
       await persistWorkspaceState({
         workspace: opts.workspace,
+        store: opts.store,
         nextState,
         commitMessage: "chore: record kickoff plan in STATE.md",
         worktreePath: opts.thread.worktreePath
@@ -2072,6 +2081,7 @@ export function createAppServer(deps: AppServerDeps) {
       if (!nextState) return;
       await persistWorkspaceState({
         workspace: opts.workspace,
+        store: opts.store,
         nextState,
         commitMessage: "chore: record kickoff decisions in STATE.md",
         worktreePath: opts.thread?.worktreePath

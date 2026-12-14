@@ -89,11 +89,11 @@ export function sizeReasons(size: DiffSize, limits: SizeLimits = SIZE_LIMITS): s
 export const REQUIRED_CHECK = "verify";
 
 /**
- * Paths an autonomous run may never change. `STATE.md` is left to the Morning Brief so
- * three parallel runs never conflict on it; the rest is policy, CI, secrets and auth.
+ * Paths an autonomous run may never change. What is next (`docs/state/`) is for Luka's sessions
+ * and `STATE.md` is only a pointer to it; the rest is policy, CI, secrets and auth.
  */
 const PROTECTED_PATTERNS: readonly { pattern: RegExp; why: string }[] = [
-  { pattern: /^STATE\.md$/, why: "STATE.md is updated by Luka's sessions, not by auto-runs" },
+  { pattern: /^STATE\.md$|^docs\/state\//, why: "the session state is updated by Luka's sessions, not by auto-runs" },
   { pattern: /^AGENTS\.md$/, why: "repo rules" },
   { pattern: /^CLAUDE\.md$/, why: "repo rules" },
   { pattern: /^\.github\//, why: "CI and repo settings" },

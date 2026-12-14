@@ -1,3 +1,5 @@
+> **Historical.** The first scaffolding brief, kept for reference. Its rules on commits, paid Gemini and `STATE.md` no longer hold. Follow `AGENTS.md`; don't read this at the start of a session.
+
 # Task: scaffold "luka-ai-hub" (personal unified AI hub)
 
 ## Goal

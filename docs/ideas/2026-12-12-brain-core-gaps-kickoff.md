@@ -17,7 +17,7 @@ You are closing the gaps the first Decision Replay found in Luka's second brain,
 
 ## Read first
 
-`AGENTS.md`, `STATE.md`, `docs/LESSONS.md`, ADR 0042 (Slice 5 amendments), ADR 0014, ADR 0039, the execution plan's Slice 5 notes, `~/luka-brain/core.md`, and the first run's report (`replay-2026-12-12.md` in the Slice 5 thread's outputs; the same data is in `~/luka-brain/review/eval-results/2026-12-12/`: `cases.json`, `answers.json`, `grades.jsonl`, `score.md`).
+`AGENTS.md`, `npm run state`, the brain lines of `docs/LESSONS.md`, ADR 0042 (Slice 5 amendments), ADR 0014, ADR 0039, the execution plan's Slice 5 notes, `~/luka-brain/core.md`, and the first run's report (`replay-2026-12-12.md` in the Slice 5 thread's outputs; the same data is in `~/luka-brain/review/eval-results/2026-12-12/`: `cases.json`, `answers.json`, `grades.jsonl`, `score.md`).
 
 ## What the first run found (17/40 with the brain, 18/40 without, McNemar p = 1.00)
 
@@ -44,7 +44,7 @@ Luka accepts brain changes; the agent proposes (core.md no-go: no autonomous rew
 
 Out of scope: new replay or health features, new cases, per-repo context in the brain arm (unless Luka picks it in card 2).
 
-Done means: accepted edits committed in the brain; the re-run graded with the McNemar result reported; the execution plan's Slice 5 notes and `STATE.md` updated in a small docs PR.
+Done means: accepted edits committed in the brain; the re-run graded with the McNemar result reported; the execution plan's Slice 5 notes and `docs/state/next/brain.md` updated in a small docs PR.
 
 Stop here if: the brain arm clears 75-80% (the Slice 5 stop gate): stop building and use the brain. If it gains under 10 points again, stop tuning the core and record that per-repo context, not the core, is the lever.
 

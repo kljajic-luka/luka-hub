@@ -394,10 +394,11 @@ describe("Claude gets the brain in its system prompt, and no private memory", ()
   });
 });
 
-describe("this repo's own STATE.md", () => {
-  it("stays under the active-state cap (AGENTS.md rule 1, ADR 0042 decision 7)", async () => {
+describe("this repo's own state", () => {
+  it("stays under the active-state cap (ADR 0042 decision 7, ADR 0068)", async () => {
     const repoRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..", "..", "..");
-    const state = await fs.readFile(path.join(repoRoot, "STATE.md"), "utf8");
+    const state = await new RepoHubStore(repoRoot).readState();
+    expect(state).toContain("## Next");
     expect(state.length).toBeLessThanOrEqual(STATE_MAX_CHARS);
   });
 });

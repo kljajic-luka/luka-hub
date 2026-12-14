@@ -2,6 +2,10 @@
 
 Older lessons moved out of `docs/LESSONS.md` when it went over 40 (ADR 0042 decision 14, ledger B13). Newest moves on top; each block keeps the lessons word for word.
 
+## 2026-12-14 (moved by engineering audit slice 3: the state is generated now)
+
+- 2026-12-14: Two full check runs failed only on the STATE.md cap, because the file was trimmed by eye → after editing STATE.md, print its length and run `packages/core/test/brain.test.ts` before the full checks.
+
 ## 2026-12-14 (moved by engineering audit slice 2)
 
 - 2026-12-10: In a hub thread worktree `tsc` failed with "has no exported member" on a fresh branch, because `@luka-ai-hub/*` resolved to the main checkout's older packages → in the worktree, `mkdir -p node_modules/@luka-ai-hub` and symlink `core`, `server`, `web` to `../../packages/core`, `../../apps/server`, `../../apps/web`, then build before typecheck; never pull or build in the main checkout, the live hub runs from it.

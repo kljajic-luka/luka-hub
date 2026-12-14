@@ -243,7 +243,7 @@ Every slice session follows this, so a kickoff prompt can stay short. Added on 2
 **Start**
 
 1. Fetch `origin` and work in a new worktree cut from `origin/main`. Never pull or build in the main checkout; the live hub runs from it.
-2. Read this plan (the slice's row, its architecture section and its spec below), `docs/LESSONS.md` and the ledger rows the slice touches.
+2. Read this plan (the slice's row, its architecture section and its spec below), the lessons for its area (`grep -i <area> docs/LESSONS.md`) and the ledger rows the slice touches.
 3. Check the spec against the code as it is that day. Code moves between slices. Where a file, a function or a number differs, follow the code and say so in the pull request.
 4. Check "Facts that expire" for rows due on or before that day.
 
@@ -271,7 +271,7 @@ Ask early, with every open question in one round where possible, and keep buildi
 
 1. `node ops/qa/checks.mjs` passes. The real rehearsal named in Tests is done on a scratch hub (its own data folder, never the live `.hub`). The live hub's kill switch is not touched.
 2. Pull request from the template, auto-merge on, watched until it shows as merged. A red check or a conflict is fixed on the branch.
-3. In the same pull request: the ledger rows, `STATE.md`, the Progress line above and any spec line the code proved wrong.
+3. In the same pull request: the ledger rows, `docs/state/next/agents.md`, the Progress line above and any spec line the code proved wrong.
 4. Leftovers cleared: worktree, local branch, scratch hub, stray processes.
 5. The last reply says what was and was not verified, then ends with exactly one of these:
    - Slices a to e and b2: "Slice x is finished. Status: Finalized." and the kickoff for the next slice in one fenced block, from the template under Kickoffs, with every fact the next slice needs.

@@ -1,0 +1,1 @@
+Audit: slice 4 (model allocation and CI), section 9 of `docs/research/2026-12-14-engineering-audit.md`. Wait for enough full runs in `luka-qa/affected.jsonl` (shared Git folder) to judge the affected-check selector.
