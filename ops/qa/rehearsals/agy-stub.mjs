@@ -3,9 +3,11 @@
 /**
  * A stub `agy` for the rehearsals in this folder: no model and no network. By default it
  * changes nothing. A rehearsal can give it a plan for the next turn: `AGY_STUB_PLAN` names a
- * JSON file `{ turnMs?, result?, proof?, test?: { path, content, message } }`. The stub then
- * writes `result.json` and `proof.json` into the run folder (the first `--add-dir`) and
- * commits the test in the worktree, the way a real agent would.
+ * JSON file `{ turnMs?, result?, proof?, test?: { path, content, message }, when? }`. The stub
+ * then writes `result.json` and `proof.json` into the run folder (the first `--add-dir`) and
+ * commits the test in the worktree, the way a real agent would. `when` is a list of
+ * `{ has, ...plan }`: the first entry whose `has` is in the run's own `prompt.md` replaces
+ * the plan, so jobs that start by themselves one after another each get their own ending.
  */
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -77,8 +79,18 @@ try {
 } catch {
   plan = {};
 }
-await sleep(Number(plan.turnMs ?? process.env.AGY_STUB_TURN_MS ?? 30_000));
 const runDir = args[args.indexOf("--add-dir") + 1];
+if (Array.isArray(plan.when) && args.includes("--add-dir") && runDir) {
+  let prompt = "";
+  try {
+    prompt = fs.readFileSync(path.join(runDir, "prompt.md"), "utf8");
+  } catch {
+    // No prompt file: the plan stays as it is.
+  }
+  const mine = plan.when.find((w) => typeof w.has === "string" && prompt.includes(w.has));
+  if (mine) plan = mine;
+}
+await sleep(Number(plan.turnMs ?? process.env.AGY_STUB_TURN_MS ?? 30_000));
 if (args.includes("--add-dir") && runDir && fs.existsSync(runDir)) {
   if (plan.test) {
     const file = path.join(process.cwd(), plan.test.path);

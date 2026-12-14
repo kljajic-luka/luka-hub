@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { submitFindingVerdict } from "../api.ts";
 import type { AutoRunState, OutcomeVerdict } from "../types.ts";
-import { VERDICT_OPTIONS, VERDICT_TEXT } from "../utils/autoRunSupervisor.ts";
+import { VERDICT_OPTIONS, VERDICT_TEXT } from "../utils/autoRun.ts";
 
 /**
  * Shared one-tap outcome verdict buttons (ADR 0032 slice 5, R12): used both on

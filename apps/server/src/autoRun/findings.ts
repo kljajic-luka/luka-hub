@@ -980,6 +980,33 @@ export class FindingStore {
     });
   }
 
+  /**
+   * Jobs the card can name that have no short title: rows from before ADR 0065, and jobs
+   * whose naming call failed. Open jobs first, then what was fixed in the last two days.
+   */
+  listUntitled(now: Date, limit = 25): Finding[] {
+    const since = new Date(now.getTime() - 2 * 86_400_000).toISOString();
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM findings
+         WHERE short_title IS NULL
+           AND (status IN ('claimed', 'building', 'needs-luka') OR (status = 'queued' AND auto_start = 1) OR (status = 'resolved' AND updated_at >= ?))
+         ORDER BY (status = 'resolved') ASC, updated_at DESC, id DESC LIMIT ?`
+      )
+      .all(since, Math.min(Math.max(limit, 1), 200)) as unknown as FindingRow[];
+    return rows.map(toFinding);
+  }
+
+  /** Luka's own words for a job, whole (the title keeps the first 120 characters). Null when the hub found it. */
+  noteOf(id: number): string | null {
+    const rows = this.db.prepare(`SELECT evidence FROM finding_observations WHERE finding_id = ? ORDER BY id ASC LIMIT 20`).all(id) as { evidence: string }[];
+    for (const r of rows) {
+      const line = r.evidence.split("\n").find((l) => l.startsWith("Luka: "));
+      if (line && line.length > 9) return line.slice(6).trim();
+    }
+    return null;
+  }
+
   /** The short title a naming call wrote, unless Luka's job got one meanwhile. */
   setShortTitle(id: number, title: string): Finding | null {
     const clean = clipWords(title.replace(/\s+/g, " ").trim(), SHORT_TITLE_MAX);

@@ -84,7 +84,6 @@ import {
   updateThread,
   updateThreadBaton,
   followAutoRuns,
-  markAutoRunsSeen,
   reportFindingExposure,
   reportNotificationPresence,
   steerAutoRun
@@ -243,13 +242,10 @@ import {
   type QueuedPrompt
 } from "./utils/followUps.ts";
 import { WorkspaceSidebar } from "./components/WorkspaceSidebar.tsx";
-import { FrictionButton, FrictionDialog } from "./components/FrictionButton.tsx";
-import { AutoRunPill, AutoRunThreadBar } from "./components/AutoRunControls.tsx";
+import { AutoRunGlanceControl, type AutoRunSeed } from "./components/AutoRunCard.tsx";
+import { AutoRunThreadBar } from "./components/AutoRunControls.tsx";
 import { useReloadOnNewBuild } from "./components/HubUpdateCard.tsx";
 
-const LazyAutoRunSheet = lazy(() =>
-  import("./components/AutoRunSupervisor.tsx").then((m) => ({ default: m.AutoRunSheet }))
-);
 const LazyCaptureModal = lazy(() =>
   import("./components/CaptureModal.tsx").then((m) => ({ default: m.CaptureModal }))
 );
@@ -346,7 +342,7 @@ import {
 } from "./utils/personas.ts";
 import { projectFromSearch, requestProjectFocus } from "./utils/company.ts";
 import { briefDateFromSearch, threadIdFromSearch } from "./utils/morningBrief.ts";
-import { laneLabel, seenIds, steerCopy } from "./utils/autoRunSupervisor.ts";
+import { agentName, steerCopy } from "./utils/autoRun.ts";
 import { getResumableThreads } from "./utils/resumableThreads.ts";
 import {
   TIDY_IDLE,
@@ -553,15 +549,19 @@ export function App() {
   // A dated brief or a project push opens Home rather than the last thread.
   const [openedProject] = useState(() => projectFromSearch(window.location.search));
   const opensOnHome = Boolean(openedBriefDate || openedProject);
-  // Auto-run supervisor (ADR 0027): live state over SSE; a push opens the sheet with ?autoRuns=1.
+  // Auto-runs (ADR 0065): live state over SSE; a push opens the card with ?autoRuns=1. The flag
+  // and "Queue as Auto Run" open it on its input (`autoRunSeed`).
   const [autoRunState, setAutoRunState] = useState<AutoRunState | null>(null);
   const [autoRunSheetOpen, setAutoRunSheetOpen] = useState(
     () => new URLSearchParams(window.location.search).get("autoRuns") === "1"
   );
-  // The supervisor's "Open Usage" (a Google seat that is not signed in) opens the usage popover.
+  const [autoRunSeed, setAutoRunSeed] = useState<AutoRunSeed | null>(null);
+  const openAutoRunInput = useCallback((job?: { note: string; origin: { threadId: string; messageId: string } }) => {
+    setAutoRunSeed({ nonce: Date.now(), ...(job ?? {}) });
+    setAutoRunSheetOpen(true);
+  }, []);
+  // The card's "Sign in" (no agent is signed in) opens the usage popover.
   const [usageOpenSignal, setUsageOpenSignal] = useState(0);
-  // The flag dialog when the palette or the calm title menu opens it (the header button owns its own).
-  const [frictionOpen, setFrictionOpen] = useState(false);
   // iPhone app (ADR 0048 F5): left more than ten minutes ago, it opens on Home; a link to a thread still wins.
   const [reopenHome] = useState(
     () => isIphoneApp() && !threadIdFromSearch(window.location.search) && reopensOnHome(readLeftAt(), Date.now(), reopenLimitMs())
@@ -3402,7 +3402,7 @@ export function App() {
     return () => ac.abort();
   }, [booting, authBlocked]);
 
-  // A push link (?autoRuns=1) opened the sheet: drop the parameter so a reload doesn't.
+  // A push link (?autoRuns=1) opened the card: drop the parameter so a reload doesn't.
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     if (params.get("autoRuns") !== "1") return;
@@ -3425,18 +3425,6 @@ export function App() {
       exposureAtRef.current.delete(surface);
     });
   }, [booting, authBlocked, autoRunSheetOpen, viewMode, activeThreadId]);
-
-  // Opening the sheet counts as seeing what waited on Luka.
-  const autoRunSeenRef = useRef(new Set<string>());
-  useEffect(() => {
-    if (!autoRunSheetOpen) return;
-    const ids = seenIds(autoRunState).filter((id) => !autoRunSeenRef.current.has(id));
-    if (ids.length === 0) return;
-    for (const id of ids) autoRunSeenRef.current.add(id);
-    void markAutoRunsSeen(ids).catch(() => {
-      for (const id of ids) autoRunSeenRef.current.delete(id);
-    });
-  }, [autoRunSheetOpen, autoRunState]);
 
   // An open auto-run thread follows each new agent turn (a steer starts one) and picks up
   // the receipt when the run finishes.
@@ -3493,14 +3481,14 @@ export function App() {
       return;
     }
     if (!run.canSteer) {
-      showToast(run.status === "merged" ? "This run merged. Revert it from the supervisor." : `${laneLabel(run.slot)} can't be steered right now.`, "error");
+      showToast(run.status === "merged" ? "This job merged. Undo is in the bar above." : `${agentName(run)} can't be steered right now.`, "error");
       return;
     }
     setPromptForKey(thread.id, "");
     try {
       const res = await steerAutoRun(run.id, text);
       if (res.state) setAutoRunState(res.state);
-      showToast(res.mode === "live" ? `${laneLabel(run.slot)} pauses and reads your steer` : `${laneLabel(run.slot)} picks up again`, "success");
+      showToast(res.mode === "live" ? `${agentName(run)} pauses and reads your steer` : `${agentName(run)} picks up again`, "success");
     } catch (err) {
       setPromptForKey(thread.id, text);
       showToast(err instanceof Error ? err.message : "Could not steer the run", "error");
@@ -5762,7 +5750,7 @@ export function App() {
             canSteer: activeAutoRun.canSteer,
             steerPlaceholder: steerCopy(activeAutoRun).placeholder,
             status: activeAutoRun.status,
-            slot: activeAutoRun.slot
+            agent: agentName(activeAutoRun)
           },
     busy,
     persona: isPersonaSelection(selectedAgent),
@@ -6234,7 +6222,7 @@ export function App() {
       openMascotLab: () => setMascotLabOpen(true),
       openUsage: () => setUsageOpenSignal((n) => n + 1),
       openAutoRuns: () => setAutoRunSheetOpen(true),
-      logFriction: () => setFrictionOpen(true)
+      logFriction: () => openAutoRunInput()
     }
   );
 
@@ -6708,7 +6696,7 @@ export function App() {
                 onSearch={() => setCommandOpen(true)}
                 onUsage={showAccountControls ? () => setUsageOpenSignal((n) => n + 1) : undefined}
                 onAutoRuns={autoRunState ? () => setAutoRunSheetOpen(true) : undefined}
-                onFriction={() => setFrictionOpen(true)}
+                onFriction={() => openAutoRunInput()}
               />
             ) : (
             // Title: tap to jump anywhere (command palette); a long press on iPhone opens the Craft Lab.
@@ -6755,14 +6743,30 @@ export function App() {
             )}
 
             <div className="ml-auto flex shrink-0 items-center gap-0.5">
-              {!booting && <AutoRunPill state={autoRunState} onOpen={() => setAutoRunSheetOpen(true)} quiet={calmThread} />}
-              {!booting && !calmThread && (
-                <span className="titlebar-mid contents">
-                  <FrictionButton
-                    route={viewMode === "thread" ? "/thread" : "/"}
-                    view={viewMode === "thread" ? `${activeWorkspace.name}${activeThread ? ` / ${activeThread.title}` : ""}` : "Home"}
-                  />
-                </span>
+              {!booting && (
+                <AutoRunGlanceControl
+                  state={autoRunState}
+                  open={autoRunSheetOpen}
+                  onOpenChange={(next) => {
+                    setAutoRunSheetOpen(next);
+                    if (!next) setAutoRunSeed(null);
+                  }}
+                  seed={autoRunSeed}
+                  route={viewMode === "thread" ? "/thread" : "/"}
+                  view={viewMode === "thread" ? `${activeWorkspace.name}${activeThread ? ` / ${activeThread.title}` : ""}` : "Home"}
+                  onFlag={() => openAutoRunInput()}
+                  onState={setAutoRunState}
+                  onOpenThread={(threadId) => void openAutoRunThread(threadId)}
+                  quiet={calmThread}
+                  {...(showAccountControls
+                    ? {
+                        onOpenUsage: () => {
+                          setAutoRunSheetOpen(false);
+                          setUsageOpenSignal((n) => n + 1);
+                        }
+                      }
+                    : {})}
+                />
               )}
               {!booting && showAccountControls && (
                 <UsageHeaderPill
@@ -6909,12 +6913,6 @@ export function App() {
             </div>
           </div>
         </header>
-        <FrictionDialog
-          open={frictionOpen}
-          onOpenChange={setFrictionOpen}
-          route={viewMode === "thread" ? "/thread" : "/"}
-          view={viewMode === "thread" ? `${activeWorkspace.name}${activeThread ? ` / ${activeThread.title}` : ""}` : "Home"}
-        />
 
         {/* Auth fallback (only when the server really returns 401) */}
         {authBlocked && (
@@ -7077,6 +7075,7 @@ export function App() {
                       messages={messages}
                       density={density}
                       onRunFooterSeen={handleRunFooterSeen}
+                      onQueueAsAutoRun={openAutoRunInput}
                       pendingGrokRequests={pendingGrokRequests}
                       personas={personas}
                       busy={busy}
@@ -7302,7 +7301,7 @@ export function App() {
 
                 {activeAutoRun && (
                   <div className="mb-2">
-                    <AutoRunThreadBar run={activeAutoRun} onState={setAutoRunState} onOpenSupervisor={() => setAutoRunSheetOpen(true)} />
+                    <AutoRunThreadBar run={activeAutoRun} onState={setAutoRunState} onOpenCard={() => setAutoRunSheetOpen(true)} />
                   </div>
                 )}
 
@@ -7706,24 +7705,6 @@ export function App() {
             onAfterMutate={async () => {
               await refreshAll();
             }}
-          />
-        )}
-
-        {autoRunSheetOpen && (
-          <LazyAutoRunSheet
-            open={autoRunSheetOpen}
-            onOpenChange={setAutoRunSheetOpen}
-            state={autoRunState}
-            onState={setAutoRunState}
-            onOpenThread={(threadId) => void openAutoRunThread(threadId)}
-            {...(showAccountControls
-              ? {
-                  onOpenUsage: () => {
-                    setAutoRunSheetOpen(false);
-                    setUsageOpenSignal((n) => n + 1);
-                  }
-                }
-              : {})}
           />
         )}
 

@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { Hono } from "hono";
 import { afterEach, describe, expect, it } from "vitest";
 import { registerAutoRunRoutes, registerFindingRoutes } from "../src/autoRun/routes.js";
-import { AutoRunService, type AutoRunState } from "../src/autoRun/service.js";
+import { AutoRunService, type AutoRunServiceOptions, type AutoRunState } from "../src/autoRun/service.js";
 import type { AgentTurn } from "../src/autoRun/agentTurn.js";
 import type { Shell } from "../src/autoRun/runner.js";
 import { HubDatabase } from "../src/db.js";
@@ -18,7 +18,7 @@ afterEach(async () => {
   for (const fn of cleanups.splice(0)) await fn();
 });
 
-function setup(shell: Shell, agentTurn: AgentTurn) {
+function setup(shell: Shell, agentTurn: AgentTurn, extra: Partial<AutoRunServiceOptions> = {}) {
   const repoDir = fs.mkdtempSync(path.join(os.tmpdir(), "auto-run-svc-"));
   fs.mkdirSync(path.join(repoDir, "ops", "prompts"), { recursive: true });
   fs.copyFileSync(path.resolve(__dirname, "../../../ops/prompts/autonomous-improvement.md"), path.join(repoDir, "ops", "prompts", "autonomous-improvement.md"));
@@ -46,7 +46,8 @@ function setup(shell: Shell, agentTurn: AgentTurn) {
     resolveGitIdentity: async () => ({ name: "Luka", email: "luka@example.com" }),
     // A stand-in for Claude: approves the whole manifest it was given.
     claudeReviewAdapter: () =>
-      ({ stub: false, available: async () => true, send: async (req: { prompt: string }) => ({ agent: "claude", text: approveJson(manifestPaths(req.prompt)) }) }) as never
+      ({ stub: false, available: async () => true, send: async (req: { prompt: string }) => ({ agent: "claude", text: approveJson(manifestPaths(req.prompt)) }) }) as never,
+    ...extra
   });
   const app = new Hono();
   registerAutoRunRoutes(app, service, { heartbeatMs: 1000 });
@@ -240,6 +241,53 @@ describe("auto-run service and routes", () => {
     expect(service.state().runs[0].reasons?.[0]).toMatch(/kill switch/);
     expect((await call("POST", "/api/auto-runs/start", {})).status).toBe(409);
     expect((await call("PUT", "/api/auto-runs/kill-switch", { on: false })).body.killSwitch).toBe(false);
+  });
+
+  it("jobs from before short titles get one in code: the title when it fits, a naming call on the whole note when not (ADR 0065)", async () => {
+    const asked: { id: number; note: string }[] = [];
+    const { service, db, call } = setup(fakeShell({ numstat }).shell, fakeTurn(writes()).turn, {
+      autoDispatch: false,
+      nameJob: async (id, note) => {
+        asked.push({ id, note });
+        if (/never named/.test(note)) return null;
+        return db.findings.setShortTitle(id, "Input box stays tall after clearing")?.shortTitle ?? null;
+      }
+    });
+    const dictated = `So the input box, it stays tall after I clear it, on the phone and on the Mac, and I have to reload the page ${"and again ".repeat(20)}to get it back.`;
+    const long = (await call("POST", "/api/findings/friction", { note: dictated, route: "/" })).body.finding as { id: number; shortTitle: string };
+    const short = (await call("POST", "/api/findings/friction", { note: "Resume takes a scroll", route: "/" })).body.finding as { id: number };
+    const failing = (await call("POST", "/api/findings/friction", { note: `This one is never named ${"at all ".repeat(12)}`, route: "/" })).body.finding as { id: number };
+    // As the rows were before slice 1: the card shows the note's first words, clipped.
+    expect(db.findings.get(long.id)?.shortTitle).toBeNull();
+    expect(long.shortTitle).toMatch(/…$/);
+    expect(db.findings.noteOf(long.id)).toBe(dictated.replace(/\s+/g, " ").trim());
+
+    const named = await service.nameOldJobs();
+    expect(asked.map((a) => a.id).sort()).toEqual([long.id, failing.id].sort());
+    // The naming call reads all of what Luka said, not the 120 characters the title kept.
+    expect(asked.find((a) => a.id === long.id)?.note).toBe(dictated.replace(/\s+/g, " ").trim());
+    expect(db.findings.get(long.id)?.shortTitle).toBe("Input box stays tall after clearing");
+    expect(db.findings.get(short.id)?.shortTitle).toBe("Resume takes a scroll");
+    expect(db.findings.get(failing.id)?.shortTitle).toBeNull();
+    expect(named).toBeGreaterThanOrEqual(2);
+    expect(service.state().glance.waiting.map((w) => w.title)).toContain("Input box stays tall after clearing");
+
+    // The next hub start asks only for what is still missing.
+    asked.length = 0;
+    await service.nameOldJobs();
+    expect(asked.map((a) => a.id)).toEqual([failing.id]);
+  });
+
+  it("the app has one switch: Pause covers the old kill switch, and Resume lifts both (ADR 0065)", async () => {
+    const { service, call } = setup(fakeShell({ numstat }).shell, fakeTurn(writes()).turn, { autoDispatch: false });
+    expect(service.state().glance).toMatchObject({ paused: false, pill: { state: "idle" } });
+    await call("PUT", "/api/auto-runs/kill-switch", { on: true });
+    expect(service.state()).toMatchObject({ killSwitch: true, paused: true, glance: { paused: true, calm: { title: "Paused", button: "resume" }, pill: { state: "paused" } } });
+    const resumed = await call("PUT", "/api/auto-runs/pause", { paused: false });
+    expect(resumed.status).toBe(200);
+    expect(service.state()).toMatchObject({ killSwitch: false, paused: false, glance: { paused: false } });
+    await call("PUT", "/api/auto-runs/pause", { paused: true });
+    expect(service.state().glance).toMatchObject({ paused: true, calm: { title: "Paused", sub: "3 jobs are waiting", button: "resume" } });
   });
 
   it("validates the cap, pauses and steers", async () => {

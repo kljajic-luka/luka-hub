@@ -2228,6 +2228,8 @@ export function createAppServer(deps: AppServerDeps) {
         accounts: deps.accounts,
         narratorAdapter: () => adapterMap.get("antigravity"),
         claudeReviewAdapter: () => adapterMap.get("claude"),
+        // Old jobs get their short title at hub start, from the same namer as new ones (ADR 0065).
+        nameJob: (id, note) => jobNamer.name(id, note),
         resolveGitIdentity: () =>
           assertPersonalGitIdentity(deps.autoRun!.repoDir, { name: deps.personalGitName, email: deps.personalGitEmail }),
         ensureWorkspace: () => {

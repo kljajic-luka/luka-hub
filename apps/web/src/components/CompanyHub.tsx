@@ -34,7 +34,6 @@ import type { StatusQueues } from "../utils/needsYou.ts";
 import { HomeStatusLists } from "./HomeStatusLists.tsx";
 import { BrainDigestCard } from "./BrainDigestCard.tsx";
 import { TidyWeekLine } from "./TidyWeekLine.tsx";
-import { laneLabel } from "../utils/autoRunSupervisor.ts";
 
 interface CompanyHubProps {
   workspaces: WorkspaceWithMeta[];
@@ -233,8 +232,12 @@ export function CompanyHub({
   for (const item of pendingReviewItems) {
     reviewCountByWorkspace.set(item.workspaceId, (reviewCountByWorkspace.get(item.workspaceId) ?? 0) + 1);
   }
+  // What the Auto-runs card says is running or waits for Luka, in the same words.
   const autoRunAttentionRuns = useMemo(
-    () => (autoRunState?.runs ?? []).filter((r) => r.needsYou || r.status === "running"),
+    () => [
+      ...(autoRunState?.glance?.needsYou ?? []).map((n) => ({ id: n.key, title: n.title, sub: n.why })),
+      ...(autoRunState?.glance?.running ?? []).map((r) => ({ id: r.key, title: r.title, sub: r.now }))
+    ],
     [autoRunState]
   );
 
@@ -416,12 +419,8 @@ export function CompanyHub({
                   {autoRunAttentionRuns.map((run) => (
                     <li key={run.id} className="flex items-center justify-between gap-3 px-4 py-3">
                       <div className="min-w-0">
-                        <div className="truncate text-ui font-medium text-fg">
-                          {laneLabel(run.slot)} · {run.title || run.finding?.title || run.claim?.topic || run.id}
-                        </div>
-                        <div className="truncate text-meta text-fg-3">
-                          {run.now?.text || run.notice || run.status}
-                        </div>
+                        <div className="truncate text-ui font-medium text-fg">{run.title}</div>
+                        <div className="truncate text-meta text-fg-3">{run.sub}</div>
                       </div>
                       {onOpenAutoRuns && (
                         <button type="button" onClick={onOpenAutoRuns} className="btn btn-sm shrink-0">

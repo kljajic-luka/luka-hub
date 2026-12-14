@@ -39,7 +39,7 @@ const HELP = `Usage: node ops/qa/shots.mjs [options]
                        page has goto, click, clickText, type, press, waitFor, evaluate, sleep, wheel, capture
   --record DIR         let the script's record(name, { seconds, fps, selector }) write an
                        animated PNG per width and theme to DIR (a no-op without --record)
-  --auto-runs          seed the auto-run supervisor with sample runs
+  --auto-runs          seed the auto-run ledger with sample runs
   --guards             seed a turn that ran out of usage, a cold thread and a warm one (slice d)
   --agy-replay FILE    replay an agy stream-json JSONL fixture instead of /usr/bin/false
   --receipt-shots DIR  use these PNGs as a merged run's visual receipt (with --auto-runs)

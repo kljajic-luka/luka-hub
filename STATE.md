@@ -1,11 +1,11 @@
 # State
 
-Updated: 2026-12-14T11:16:58.000Z
+Updated: 2026-12-14T12:30:01.000Z
 
 ## Done
 - **Home B (2026-12-14)** ADR 0067. Mock, evidence and Calm 10+ prompts in `docs/ideas/2026-12-14-home-workspace/`. Design only.
+- **Auto-runs slice 3 (2026-12-14, `feat/auto-run-card`)** ADR 0065. One card under the pill (sheet on iPhone) replaces the old window: 60 words, 8 presses.
 - **Calm 04 (2026-12-14, `feat/calm-title-bar`)** Calm Mac title bar: thread menu plus inspector; usage from 80%. Mocks in the repo.
-- **Auto-runs slices 1-2 (2026-12-13, `feat/auto-run-dispatcher`)** ADR 0065. Honest endings (#263), self-starting dispatcher, per-job picks, QA separation, retries, 7d cleanup, F1-F5 pack.
 
 Older entries and full text: `docs/archive/state-log.md`
 
@@ -14,7 +14,7 @@ Older entries and full text: `docs/archive/state-log.md`
 
 ## Next
 - Calm after 06: slice 02 (Opus 5.5 high), then 03, 07, in `docs/ideas/2026-12-13-calm-and-fun-execution-plan.md`. Luka: Calm UI with VoiceOver.
-- Auto-runs rebuild (ADR 0065), Opus 5.5 high: slices 1 and 2 merged; run slices 3 to 5 of `docs/ideas/2026-12-13-auto-runs-glance-plan.md`.
+- Auto-runs (ADR 0065), Opus 5.5 high: slice 4 kickoff (job page, real runs before 2026-12-25) at the end of `docs/ideas/2026-12-13-auto-runs-glance-plan.md`.
 - Luka, iPhone over Tailscale: Changes after 10 s, 60 s, 10 min in the background; VoiceOver; touch.
 - Luka: on the next genuine Claude sign-in, approve in Anthropic and confirm the personal account. Check phone return. Never force a logout.
 - From 2026-12-26: the rest of agents plan slice f (gate, terms, cards), Opus 5.5 high; kickoff under "Slice f" at the end of `docs/ideas/2026-12-12-agents-usage-auto-runs-plan.md`.
