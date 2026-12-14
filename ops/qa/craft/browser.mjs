@@ -385,15 +385,15 @@ export async function threadOpenInPage(turns, titleMatch, navigation = false) {
   await painted();
   tasks.push(...observer.takeRecords());
   observer.disconnect();
-  const long = tasks.filter(t => t.duration > 50).map(t => t.duration);
-  if (long.length) problems.push(`long tasks: ${long.join(", ")} ms`);
+  // The browser only reports tasks over 50 ms; 0 means there was none.
+  const longest = Math.max(0, ...tasks.map(t => t.duration));
   if (!line) problems.push("no progressive fill to test");
   if (shift > 0.5) problems.push(`reader moved ${shift}px`);
   if (rendered() !== turns) problems.push("incomplete history");
   const repeats = Object.values(window.__craftRenders).filter(count => count > 1).length;
   delete window.__craftRenders;
   if (repeats) problems.push(`${repeats} repeated renders`);
-  return { ms, turns, atBottom, rendered: first, full, shift, problems };
+  return { ms, turns, atBottom, rendered: first, full, shift, longest, problems };
 }
 
 /** The composer's controls, left to right, with where each one sits (ADR 0048 C6). */

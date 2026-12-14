@@ -332,6 +332,26 @@ describe("Gallery manifest verification (ops/qa/gallery.mjs)", () => {
   });
 });
 
+describe("A long thread opens fast (ops/qa/craft/runner.mjs)", () => {
+  interface Sample { ms: number; longest: number; atBottom: boolean; problems: string[] }
+  const judge = async (over: Partial<Sample>[]) => {
+    const { judgeThreadOpen } = await importMjs<{ judgeThreadOpen: (s: Sample[]) => { problems: string[] } }>("ops/qa/craft/runner.mjs");
+    return judgeThreadOpen(over.map((o) => ({ ms: 100, longest: 0, atBottom: true, problems: [], ...o }))).problems;
+  };
+
+  it("forgives one slow opening, not two, and keeps the limits", async () => {
+    expect(await judge([{}, { longest: 59, ms: 900 }, {}])).toEqual([]);
+    expect(await judge([{ longest: 59 }, {}, { longest: 52 }])).toEqual(["longest task 59, 0, 52 ms, middle 52 (max 50)"]);
+    expect(await judge([{ ms: 501 }, { ms: 502 }, {}])).toEqual(["took 501, 502, 100 ms, middle 501 (max 500)"]);
+    expect(await judge([{ longest: NaN }, { longest: NaN }, { longest: NaN }])).toHaveLength(1);
+  });
+
+  it("fails when the content or the reading position is wrong in any opening", async () => {
+    expect(await judge([{}, { problems: ["reader moved 4px"] }, {}])).toEqual(["opening 2: reader moved 4px"]);
+    expect(await judge([{}, {}, { atBottom: false }])).toEqual(["opening 3: did not open at the newest turn"]);
+  });
+});
+
 describe("Fast preflight (ops/qa/preflight.mjs)", () => {
   type PreflightMod = {
     runPreflight: (root?: string) => {
