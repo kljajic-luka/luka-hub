@@ -1,0 +1,822 @@
+{
+  "code": "B-1.hy.g.1.1.1.0.2.1.2.1.1.0.1.0.7e.0.1.0.1.1.1.0.1.1.1.0.78.0.0.0",
+  "choices": [
+    [
+      "layout",
+      "Writing surface",
+      "Two rows"
+    ],
+    [
+      "width",
+      "Mac width",
+      "646px"
+    ],
+    [
+      "curve",
+      "Corner radius",
+      "16px"
+    ],
+    [
+      "voice",
+      "Input type size",
+      "17 pt"
+    ],
+    [
+      "prompt",
+      "Prompt",
+      "Describe"
+    ],
+    [
+      "actions",
+      "Plus menu",
+      "Project first"
+    ],
+    [
+      "model",
+      "Model label",
+      "Full"
+    ],
+    [
+      "send",
+      "Send control",
+      "Iris tint"
+    ],
+    [
+      "glow",
+      "Iris light",
+      "Soft"
+    ],
+    [
+      "depth",
+      "Shadow",
+      "Long"
+    ],
+    [
+      "frame",
+      "Light source",
+      "Overhead"
+    ],
+    [
+      "outline",
+      "Edge",
+      "Soft rim"
+    ],
+    [
+      "soot",
+      "Soot position",
+      "Left"
+    ],
+    [
+      "body",
+      "Soot size",
+      "Fuller"
+    ],
+    [
+      "life",
+      "Soot activity",
+      "Lively"
+    ],
+    [
+      "sidebar",
+      "Mac sidebar",
+      "266px"
+    ],
+    [
+      "rows",
+      "Row spacing",
+      "Compact"
+    ],
+    [
+      "tree",
+      "Project markers",
+      "Folder"
+    ],
+    [
+      "times",
+      "Thread time",
+      "Relative"
+    ],
+    [
+      "nav",
+      "iPhone navigation",
+      "Top labels"
+    ],
+    [
+      "inbox",
+      "Inbox layout",
+      "Preview"
+    ],
+    [
+      "order",
+      "First in Inbox",
+      "Reviews"
+    ],
+    [
+      "wait",
+      "Waiting question",
+      "Direct"
+    ],
+    [
+      "morning",
+      "Morning offer",
+      "Agenda"
+    ],
+    [
+      "fail",
+      "Failure",
+      "Diagnosis"
+    ],
+    [
+      "step",
+      "Running",
+      "Project"
+    ],
+    [
+      "transition",
+      "Thread entry",
+      "Travel"
+    ],
+    [
+      "duration",
+      "Travel time",
+      "260ms"
+    ],
+    [
+      "ink",
+      "Needs you",
+      "Apricot"
+    ],
+    [
+      "type",
+      "Typeface",
+      "Inter"
+    ],
+    [
+      "tidy",
+      "Tidy Up",
+      "Flow"
+    ]
+  ],
+  "spring": "linear(0, 0.017, 0.061, 0.122, 0.194, 0.27, 0.347, 0.422, 0.494, 0.561, 0.622, 0.677, 0.726, 0.769, 0.807, 0.84, 0.868, 0.893, 0.913, 0.93, 0.944, 0.956, 0.966, 0.974, 0.98, 0.986, 0.99, 0.993, 0.995, 0.997, 0.999, 1, 1)",
+  "inter": true,
+  "frames": {
+    "clean-mac.png": {
+      "bar": [
+        410,
+        305,
+        646,
+        130
+      ],
+      "controls": 14
+    },
+    "clean-phone.png": {
+      "bar": [
+        16,
+        358,
+        358,
+        128
+      ],
+      "controls": 6
+    },
+    "running-mac.png": {
+      "bar": [
+        410,
+        305,
+        646,
+        130
+      ],
+      "controls": 15
+    },
+    "running-phone.png": {
+      "bar": [
+        16,
+        358,
+        358,
+        128
+      ],
+      "controls": 7
+    },
+    "needs-mac.png": {
+      "bar": [
+        410,
+        305,
+        646,
+        130
+      ],
+      "story": [
+        416,
+        146.1,
+        636,
+        108.9
+      ],
+      "controls": 17
+    },
+    "needs-phone.png": {
+      "bar": [
+        16,
+        358,
+        358,
+        128
+      ],
+      "story": [
+        24,
+        195,
+        342,
+        120
+      ],
+      "controls": 9
+    },
+    "failed-mac.png": {
+      "bar": [
+        410,
+        305,
+        646,
+        130
+      ],
+      "story": [
+        416,
+        115.6,
+        636,
+        139.4
+      ],
+      "controls": 16
+    },
+    "failed-phone.png": {
+      "bar": [
+        16,
+        358,
+        358,
+        128
+      ],
+      "story": [
+        24,
+        142,
+        342,
+        173
+      ],
+      "controls": 8
+    },
+    "morning-mac.png": {
+      "bar": [
+        410,
+        305,
+        646,
+        130
+      ],
+      "story": [
+        416,
+        122.1,
+        636,
+        132.9
+      ],
+      "controls": 16
+    },
+    "morning-phone.png": {
+      "bar": [
+        16,
+        358,
+        358,
+        128
+      ],
+      "story": [
+        24,
+        172,
+        342,
+        143
+      ],
+      "controls": 8
+    },
+    "brief-mac.png": {
+      "bar": [
+        410,
+        305,
+        646,
+        130
+      ],
+      "panel": [
+        330,
+        236.5,
+        540,
+        267.1
+      ],
+      "controls": 4
+    },
+    "brief-phone.png": {
+      "bar": [
+        16,
+        358,
+        358,
+        128
+      ],
+      "panel": [
+        0,
+        503.3,
+        390,
+        340.8
+      ],
+      "controls": 4
+    },
+    "inbox-mac.png": {
+      "bar": [
+        410,
+        305,
+        646,
+        130
+      ],
+      "story": [
+        416,
+        146.1,
+        636,
+        108.9
+      ],
+      "panel": [
+        170,
+        71.5,
+        860,
+        596.9
+      ],
+      "controls": 21
+    },
+    "inbox-phone.png": {
+      "bar": [
+        16,
+        358,
+        358,
+        128
+      ],
+      "story": [
+        24,
+        195,
+        342,
+        120
+      ],
+      "panel": [
+        0,
+        84.4,
+        390,
+        759.6
+      ],
+      "controls": 19
+    },
+    "projects-mac.png": {
+      "bar": [
+        410,
+        305,
+        646,
+        130
+      ],
+      "panel": [
+        330,
+        136.8,
+        540,
+        466.5
+      ],
+      "controls": 9
+    },
+    "projects-phone.png": {
+      "bar": [
+        16,
+        358,
+        358,
+        128
+      ],
+      "panel": [
+        0,
+        84.4,
+        390,
+        759.6
+      ],
+      "controls": 16
+    },
+    "actions-mac.png": {
+      "bar": [
+        410,
+        305,
+        646,
+        130
+      ],
+      "panel": [
+        427,
+        12,
+        294,
+        490
+      ],
+      "controls": 13
+    },
+    "actions-phone.png": {
+      "bar": [
+        16,
+        358,
+        358,
+        128
+      ],
+      "panel": [
+        0,
+        84.4,
+        390,
+        759.6
+      ],
+      "controls": 13
+    },
+    "picker-mac.png": {
+      "bar": [
+        410,
+        305,
+        646,
+        130
+      ],
+      "panel": [
+        550.3,
+        428.5,
+        294,
+        221.1
+      ],
+      "controls": 4
+    },
+    "picker-phone.png": {
+      "bar": [
+        16,
+        358,
+        358,
+        128
+      ],
+      "panel": [
+        0,
+        550.8,
+        390,
+        293.3
+      ],
+      "controls": 4
+    },
+    "search-mac.png": {
+      "bar": [
+        410,
+        305,
+        646,
+        130
+      ],
+      "panel": [
+        330,
+        51.8,
+        540,
+        636.4
+      ],
+      "controls": 30
+    },
+    "search-phone.png": {
+      "bar": [
+        16,
+        358,
+        358,
+        128
+      ],
+      "panel": [
+        0,
+        84.4,
+        390,
+        759.6
+      ],
+      "controls": 30
+    },
+    "usage-mac.png": {
+      "bar": [
+        410,
+        305,
+        646,
+        130
+      ],
+      "story": [
+        416,
+        146.1,
+        636,
+        108.9
+      ],
+      "controls": 15
+    },
+    "usage-phone.png": {
+      "bar": [
+        16,
+        358,
+        358,
+        128
+      ],
+      "story": [
+        24,
+        195,
+        342,
+        120
+      ],
+      "controls": 7
+    },
+    "file-map-mac.png": {
+      "bar": [
+        410,
+        305,
+        646,
+        130
+      ],
+      "panel": [
+        330,
+        144.4,
+        540,
+        451.3
+      ],
+      "controls": 7
+    },
+    "file-map-phone.png": {
+      "bar": [
+        16,
+        358,
+        358,
+        128
+      ],
+      "panel": [
+        0,
+        331,
+        390,
+        513
+      ],
+      "controls": 7
+    },
+    "review-mac.png": {
+      "bar": [
+        410,
+        305,
+        646,
+        130
+      ],
+      "panel": [
+        330,
+        216.5,
+        540,
+        307
+      ],
+      "controls": 3
+    },
+    "review-phone.png": {
+      "bar": [
+        16,
+        358,
+        358,
+        128
+      ],
+      "panel": [
+        0,
+        492.8,
+        390,
+        351.2
+      ],
+      "controls": 3
+    },
+    "health-mac.png": {
+      "bar": [
+        410,
+        305,
+        646,
+        130
+      ],
+      "panel": [
+        330,
+        233.9,
+        540,
+        272.2
+      ],
+      "controls": 4
+    },
+    "health-phone.png": {
+      "bar": [
+        16,
+        358,
+        358,
+        128
+      ],
+      "panel": [
+        0,
+        528.4,
+        390,
+        315.6
+      ],
+      "controls": 4
+    },
+    "answered-mac.png": {
+      "bar": [
+        410,
+        305,
+        646,
+        130
+      ],
+      "controls": 15
+    },
+    "answered-phone.png": {
+      "bar": [
+        16,
+        358,
+        358,
+        128
+      ],
+      "controls": 7
+    },
+    "recording-mac.png": {
+      "bar": [
+        410,
+        305,
+        646,
+        130
+      ],
+      "controls": 16,
+      "voice": "listen"
+    },
+    "recording-phone.png": {
+      "bar": [
+        16,
+        358,
+        358,
+        128
+      ],
+      "controls": 8,
+      "voice": "listen"
+    },
+    "original-mac.png": {
+      "bar": [
+        410,
+        305,
+        646,
+        130
+      ],
+      "controls": 17,
+      "voice": "ready"
+    },
+    "original-phone.png": {
+      "bar": [
+        16,
+        358,
+        358,
+        128
+      ],
+      "controls": 9,
+      "voice": "ready"
+    },
+    "flow-mac.png": {
+      "bar": [
+        410,
+        305,
+        646,
+        130
+      ],
+      "controls": 15,
+      "voice": "stream"
+    },
+    "flow-phone.png": {
+      "bar": [
+        16,
+        358,
+        358,
+        128
+      ],
+      "controls": 7,
+      "voice": "stream"
+    },
+    "tidied-mac.png": {
+      "bar": [
+        410,
+        305,
+        646,
+        130
+      ],
+      "controls": 21,
+      "voice": "review"
+    },
+    "tidied-phone.png": {
+      "bar": [
+        16,
+        358,
+        358,
+        128
+      ],
+      "controls": 13,
+      "voice": "review"
+    },
+    "changes-mac.png": {
+      "bar": [
+        410,
+        305,
+        646,
+        130
+      ],
+      "panel": [
+        330,
+        221,
+        540,
+        298.1
+      ],
+      "controls": 2,
+      "voice": "review"
+    },
+    "changes-phone.png": {
+      "bar": [
+        16,
+        358,
+        358,
+        128
+      ],
+      "panel": [
+        0,
+        449,
+        390,
+        395
+      ],
+      "controls": 2,
+      "voice": "review"
+    },
+    "draft-mac.png": {
+      "bar": [
+        410,
+        305,
+        646,
+        130
+      ],
+      "controls": 14
+    },
+    "draft-phone.png": {
+      "bar": [
+        16,
+        358,
+        358,
+        128
+      ],
+      "controls": 6
+    },
+    "send-65-mac.png": {
+      "bar": [
+        393,
+        477.4,
+        680,
+        60
+      ],
+      "controls": 20
+    },
+    "send-65-phone.png": {
+      "bar": [
+        16,
+        549.7,
+        358,
+        58
+      ],
+      "controls": 9
+    },
+    "send-130-mac.png": {
+      "bar": [
+        393,
+        607.9,
+        680,
+        60
+      ],
+      "controls": 20
+    },
+    "send-130-phone.png": {
+      "bar": [
+        16,
+        694.8,
+        358,
+        58
+      ],
+      "controls": 9
+    },
+    "send-260-mac.png": {
+      "bar": [
+        393,
+        654,
+        680,
+        60
+      ],
+      "controls": 20
+    },
+    "send-260-phone.png": {
+      "bar": [
+        16,
+        746,
+        358,
+        58
+      ],
+      "controls": 9
+    },
+    "thread-mac.png": {
+      "bar": [
+        393,
+        654,
+        680,
+        60
+      ],
+      "controls": 20
+    },
+    "thread-phone.png": {
+      "bar": [
+        16,
+        746,
+        358,
+        58
+      ],
+      "controls": 9
+    }
+  }
+}

@@ -1,5 +1,7 @@
 # Luka AI Hub — Phase 4 UX/UI Blueprint (`docs/ui-spec.md`)
 
+Planned calm Home follows [Workspace B](ideas/2026-12-14-home-workspace/README.md) and [ADR 0067](adr/0067-home-workspace.md), including the scoped Inter and apricot decisions. The shared defaults below continue elsewhere.
+
 Date: 2026-12-06
 References: `ADR-0003`, `ADR-0004`, `ADR-0005`
 
