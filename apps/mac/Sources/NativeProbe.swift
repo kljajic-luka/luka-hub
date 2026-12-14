@@ -38,6 +38,7 @@ final class NativeProbe {
             "web": await js("JSON.stringify(window.qaVisibleControls(document))") ?? "",
             "sidebar": await js("JSON.stringify(__side() === document ? [] : window.qaVisibleControls(__side()))") ?? ""
           ]
+          if surface == "thread" { out["titleBar"] = await calmTitleBar() }
         }
         write(out)
         exit(0)
@@ -291,6 +292,34 @@ final class NativeProbe {
       "titlebarHeight": insets.height, "insetLeft": insets.left, "insetRight": insets.right,
       "doubleClickSetting": UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") ?? "default",
       "doubleClickMoved": window.frame != before || window.isMiniaturized
+    ]
+  }
+
+  /// ADR 0066 slice 04: the calm title menu under a real click in the page's own web view, with
+  /// the native toolbar on top of it, and the empty title bar beside it that moves the window.
+  private func calmTitleBar() async -> [String: Any] {
+    let spot = await js("""
+      (() => { const b = document.querySelector('[data-craft="title-menu"]'); if (!b) return "";
+        const r = b.getBoundingClientRect(), row = document.querySelector('.titlebar-row').getBoundingClientRect();
+        const gx = (r.right + row.right) / 2, gy = row.top + row.height / 2, gap = document.elementFromPoint(gx, gy);
+        return JSON.stringify({ x: r.left + r.width / 2, y: r.top + r.height / 2,
+          free: Boolean(gap) && !gap.closest('button, a[href], input, [role="menu"], [role="dialog"], [tabindex]:not([tabindex="-1"])') }); })()
+      """) ?? ""
+    guard let at = (try? JSONSerialization.jsonObject(with: Data(spot.utf8))) as? [String: Any],
+          let x = at["x"] as? Double, let y = at["y"] as? Double else { return ["titleMenu": "none"] }
+    let web = app.webView!, zoom = Double(web.pageZoom)
+    let inView = NSPoint(x: x * zoom, y: web.isFlipped ? y * zoom : Double(web.bounds.height) - y * zoom)
+    let point = web.convert(inView, to: nil)
+    mouse(.leftMouseDown, point, clicks: 1)
+    mouse(.leftMouseUp, point, clicks: 1)
+    await pause(600)
+    let rows = await js("JSON.stringify([...document.querySelectorAll('[role=\"menu\"][aria-label=\"Thread menu\"] [role^=\"menuitem\"]')].map((e) => e.dataset.menuItem))") ?? "[]"
+    _ = await js("document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))")
+    await pause(300)
+    return [
+      "titleMenu": rows, "dragFree": at["free"] as? Bool ?? false,
+      "view": app.window.contentView?.superview?.hitTest(point).map { String(describing: type(of: $0)) } ?? "none",
+      "closed": await js("String(!document.querySelector('[role=\"menu\"][aria-label=\"Thread menu\"]'))") ?? ""
     ]
   }
 

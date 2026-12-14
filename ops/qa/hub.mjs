@@ -97,6 +97,8 @@ export async function bootHub(scratch, o) {
   const repo = seedProjectRepo(path.join(scratch, "projects", "rhythm"));
   const dbPath = path.join(stateDir, "hub.sqlite");
   await seedDatabase(ROOT, dbPath, repo, o.calmFixture);
+  // A Claude usage reading of the caller's own (ADR 0066 slice 04: 79 and 80%, out, stale).
+  if (o.claudeUsage) fs.writeFileSync(path.join(stateDir, "claude-usage.json"), JSON.stringify(o.claudeUsage));
   if (o.autoRuns) seedAccounts(stateDir);
   if (o.guards) await seedGuards(ROOT, dbPath, stateDir);
   fs.mkdirSync(path.join(scratch, "brain"), { recursive: true });

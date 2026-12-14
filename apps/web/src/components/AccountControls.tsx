@@ -13,6 +13,7 @@ import {
 import type { CapacityOption } from "../utils/capacity.ts";
 import type { ModelChangeHint } from "../utils/sendHints.ts";
 import { activeAgyAccount, pct, quotaRefreshOnPick } from "../utils/capacity.ts";
+import { usageSignal } from "../utils/usageWarning.ts";
 import { BackgroundSpend } from "./BackgroundSpend.tsx";
 import { CapacityOptionIcon } from "./CapacitySwitcherBanner.tsx";
 import type {
@@ -847,10 +848,17 @@ export function UsageHeaderPill({
   capacityOptions = [],
   capacityBusyId = null,
   onPickCapacity,
-  openSignal = 0
+  openSignal = 0,
+  calm = false
 }: {
   state: AccountsState;
   selectedAgent: string;
+  /**
+   * Calm UI (ADR 0066 decision 9): the pill shows only at 80% of a window, out of usage, or
+   * when the reading is missing or old. Below that an empty anchor keeps its place, so the
+   * same popover still opens from the title menu and the palette.
+   */
+  calm?: boolean;
   /** Counts up when something else asks for the popover (the supervisor's "Open Usage"). */
   openSignal?: number;
   /** Ranked recovery options for the selected agent (see utils/capacity.ts). */
@@ -866,8 +874,12 @@ export function UsageHeaderPill({
     return () => window.clearInterval(t);
   }, []);
   const [open, setOpen] = useState(false);
+  // Whatever asked for the popover gets the focus back when it closes.
+  const opener = useRef<HTMLElement | null>(null);
   useEffect(() => {
-    if (openSignal > 0) setOpen(true);
+    if (openSignal <= 0) return;
+    opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setOpen(true);
   }, [openSignal]);
   // Only newer servers promise a prompt-free Claude refresh. Keep closed menus passive.
   const usage = useRef(state);
@@ -905,12 +917,21 @@ export function UsageHeaderPill({
     .filter(Boolean)
     .join(" · ");
 
+  const signal = calm ? usageSignal(snap) : null;
+  const quiet = calm && !signal;
+
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
+      {quiet ? (
+        <Popover.Anchor asChild>
+          <span data-usage-anchor data-usage-title={tooltip} aria-hidden className="h-8 w-0 shrink-0" />
+        </Popover.Anchor>
+      ) : (
       <Popover.Trigger asChild>
         <button
           type="button"
           title={tooltip}
+          data-usage-signal={signal?.kind}
           data-usage-pill
           className="hit-44 inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md bg-surface-raised px-2 text-meta font-medium text-fg-2 transition-colors hover:bg-surface-hover hover:text-fg data-[state=open]:bg-surface-hover sm:gap-2 sm:px-2.5"
         >
@@ -972,12 +993,22 @@ export function UsageHeaderPill({
           )}
         </button>
       </Popover.Trigger>
+      )}
       <Popover.Portal>
         <Popover.Content
           side="bottom"
           align="end"
           sideOffset={8}
           collisionPadding={12}
+          aria-label="Usage across accounts"
+          onCloseAutoFocus={(e) => {
+            // Opened from the title menu, the row that opened it is gone: its button stands in.
+            const back = opener.current?.isConnected ? opener.current : calm ? document.querySelector<HTMLElement>('[data-craft="title-menu"]') : null;
+            opener.current = null;
+            if (!back) return;
+            e.preventDefault();
+            back.focus();
+          }}
           className="menu anim-pop max-h-[var(--radix-popover-content-available-height)] w-[min(26rem,calc(100vw-24px))] overflow-y-auto p-1.5"
         >
           <div className="menu-label">Usage across accounts</div>

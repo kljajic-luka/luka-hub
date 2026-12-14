@@ -1,19 +1,19 @@
 # State
 
-Updated: 2026-12-13T23:20:00.000Z
+Updated: 2026-12-14T08:40:00.000Z
 
 ## Done
-- **Auto-runs slices 1-2 (2026-12-13, `feat/auto-run-dispatcher`)** ADR 0065. Honest endings (PR #263) and self-starting dispatcher, per-job picks, QA separation, CI/GitHub retries, 7d cleanup, and F1-F5 pack.
+- **Calm 04 (2026-12-14, `feat/calm-title-bar`)** Calm Mac title bar: thread menu plus inspector; usage from 80%. Mocks in the repo.
+- **Auto-runs slices 1-2 (2026-12-13, `feat/auto-run-dispatcher`)** ADR 0065. Honest endings (#263), self-starting dispatcher, per-job picks, QA separation, retries, 7d cleanup, F1-F5 pack.
 - **Calm 01 (2026-12-13, `feat/calm-measurement`)** Off by default. ⌘K keeps selected text. Craft measures three fixtures and tests rollback.
-- **Calm and fun (2026-12-13)** ADR 0066. Two mock boards, 18 choices and 21 build kickoffs. No app code.
 
 Older entries and full text: `docs/archive/state-log.md`
 
 ## In flight
-- None
+- Calm 05 (message bar, Soot status), then 06 (replies). 05 waits for Luka.
 
 ## Next
-- Calm and fun, Opus 5.5 high. Run slice 02 of `docs/ideas/2026-12-13-calm-and-fun-execution-plan.md`. Check Calm UI with VoiceOver on a real iPhone.
+- Calm after 06: slice 02 (Opus 5.5 high), then 03, 07, in `docs/ideas/2026-12-13-calm-and-fun-execution-plan.md`. Luka: Calm UI with VoiceOver.
 - Auto-runs rebuild (ADR 0065), Opus 5.5 high: slices 1 and 2 merged; run slices 3 to 5 of `docs/ideas/2026-12-13-auto-runs-glance-plan.md`.
 - Luka, iPhone over Tailscale: Changes after 10 s, 60 s, 10 min in the background; VoiceOver; touch.
 - Luka: on the next genuine Claude sign-in, approve in Anthropic and confirm the personal account. Check phone return. Never force a logout.

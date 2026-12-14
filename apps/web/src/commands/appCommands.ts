@@ -67,6 +67,8 @@ export interface CommandState {
   /** No hover, so a phone or tablet: the sidebar is a drawer opened by hand. */
   touch: boolean;
   mascotLab: boolean;
+  /** The picked agent has a subscription account, so there is usage to show. */
+  usage?: boolean;
 }
 
 export interface CommandActions {
@@ -97,6 +99,11 @@ export interface CommandActions {
   toggleCalmUi: () => void;
   toggleSound: () => void;
   openMascotLab: () => void;
+  /** The usage popover, also when Calm UI keeps its pill out of the title bar (ADR 0066). */
+  openUsage?: () => void;
+  openAutoRuns?: () => void;
+  /** "This got in my way": the flag dialog. */
+  logFriction?: () => void;
 }
 
 const cmd = (code: string, mods: Omit<Shortcut, "code" | "cmd"> = {}): Shortcut => ({ code, cmd: true, ...mods });
@@ -110,6 +117,7 @@ export function buildCommands(s: CommandState, actions: () => CommandActions): A
 
     { id: "home", group: "Navigation", label: "Go home", menuTitle: "Home", menu: "go", section: 0, run: () => actions().goHome() },
     { id: "new-thread", group: "Navigation", label: "New thread", menuTitle: "New Thread", menu: "file", section: 0, shortcut: cmd("KeyN"), run: () => actions().newThread() },
+    { id: "auto-runs", group: "Navigation", label: "Auto-runs", hint: "Background runs and their queue", menuTitle: "Auto-Runs", menu: "go", section: 0, run: () => actions().openAutoRuns?.() },
     { id: "next-needs-you", group: "Navigation", label: "Next thread that needs you", menuTitle: "Next Thread That Needs You", menu: "go", section: 0, shortcut: cmd("KeyA", { alt: true }), run: () => actions().nextNeedsYou() },
 
     ...s.workspaces.map((w): AppCommand => ({
@@ -139,6 +147,7 @@ export function buildCommands(s: CommandState, actions: () => CommandActions): A
       section: 1,
       run: () => actions().distillReview()
     },
+    { id: "friction", group: "Capture", label: "This got in my way", hint: "Adds a note to the auto-run queue", menuTitle: "This Got in My Way…", menu: "file", section: 1, run: () => actions().logFriction?.() },
     { id: "new-decision", group: "Capture", label: "Record decision", menuTitle: "Record Decision…", menu: "file", section: 1, run: () => actions().newDecision() },
     ...(s.inThread
       ? [{ id: "brainstorm", group: "Capture", label: s.brainstorm ? "Not a brainstorm" : "Brainstorm: say back at the end", hint: "Say-Back on this Mac", menuTitle: "Brainstorm Thread", checked: Boolean(s.brainstorm), menu: "file", section: 1, run: () => actions().toggleBrainstorm?.() } satisfies AppCommand,
@@ -161,6 +170,9 @@ export function buildCommands(s: CommandState, actions: () => CommandActions): A
     { id: "open-outputs", group: "View", label: "Show files", menuTitle: "Files", menu: "view", section: 2, shortcut: cmd("Digit2", { alt: true }), run: () => actions().openInspector("files") },
     { id: "open-context", group: "View", label: "Show context", menuTitle: "Context", menu: "view", section: 2, shortcut: cmd("Digit3", { alt: true }), run: () => actions().openInspector("context") },
     { id: "open-health", group: "View", label: "Show health", menuTitle: "Health", menu: "view", section: 2, shortcut: cmd("Digit4", { alt: true }), run: () => actions().openInspector("health") },
+    ...(s.usage
+      ? [{ id: "usage", group: "View", label: "Usage and limits", hint: "5-hour and weekly windows, all accounts", menuTitle: "Usage and Limits", menu: "view", section: 2, run: () => actions().openUsage?.() } satisfies AppCommand]
+      : []),
     // ⌃O, as in Claude Code desktop. Not ⌘O: that is Open in Mac apps.
     ...(s.inThread
       ? [{ id: "transcript-detail", group: "View", label: "Change transcript detail", menuTitle: "Change Transcript Detail", menu: "view", section: 2, shortcut: { code: "KeyO", ctrl: true }, run: () => actions().cycleDensity() } satisfies AppCommand]
