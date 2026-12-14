@@ -1,0 +1,46 @@
+# Claude Code execution protocol
+
+**Read the current tree before writing.** At packaging, Calm 01 and 04 were merged. 05 had a dedicated owner and Luka's side-by-side review gate. Don't start another copy, approve it on his behalf or assume this handoff authorizes product rollout. [Readiness and all pasteable prompts](../kickoffs.md).
+
+## One sequence
+
+Follow the [existing plan](../../2026-12-13-calm-and-fun-execution-plan.md). Run 05 with its explicit check-in, then 06, 02, 03, 07, 08 and 09 using that plan's original prompts. Keep the assigned owner where work is active. Compare Home compatibility during these steps without moving Home work forward. A shared bar must allow the two-row layout, scoped tones, native editor and a status slot, without forking its send logic.
+
+Use the 12 prompts below in place of the broad 10, 11, 12, 13, 16 and 20 prompts. These are **twelve scoped sessions within the existing rollout**. The remaining shared slices keep their existing prompts and order. No parallel edits to the same ownership boundary.
+
+| Slice | PR boundary | After | Claude Code · high | Initial status |
+|---|---|---|---|---|
+| 10a | Unified Home state | 09 | Opus 5.5 | Planned |
+| 10b | Draft routing and first dispatch | 10a | Opus 5.5 | Planned |
+| 10c | Safe answers and retries | 10b | Opus 5.5 | Planned |
+| 10d | Morning delivery and verdicts | 10c | Opus 5.5 | Planned |
+| 10e | Mac Home composer and Flow | 10d | Fable 5.2 | Planned |
+| 10f | Mac Inbox and project parity | 10e | Fable 5.2 | Planned |
+| 11 | Sidebar and mini Soot | 10f | Fable 5.2 | Planned |
+| 12a | iPhone root and sheets | 11 | Fable 5.2 | Planned |
+| 12b | Native composer and voice parity | 12a | Fable 5.2 | Planned |
+| 13 | Palette and native menus | 12b | Fable 5.2 | Planned |
+| 16 | Send travel and attachment motion | 15 | Fable 5.2 | Planned |
+| 20 | Release audit and rollout | 19 | Opus 5.5 | Planned |
+
+After 13 run **14 then 15** from the original plan before 16. After 16 run **17, 18 and 19** before 20. Run **21** separately after the observation gate. Attach a merged PR and tested evidence to each completed row. If a newer implementation already meets a contract, record proof and avoid rewriting it. If one PR grows beyond a reviewable boundary, split it with a passing compatibility checkpoint. Don't skip the remainder.
+
+## Personal profile
+
+Use the existing personal subscription. Check account and resolved model with `/status` before work. No API spend, work profile, silent switch or service upgrade. Suggested launches from the repository root, only if available on the personal plan:
+
+```sh
+CLAUDE_CONFIG_DIR="$HOME/.claude-personal" claude --model claude-opus-5-5 --effort high
+CLAUDE_CONFIG_DIR="$HOME/.claude-personal" claude --model claude-fable-5-2 --effort high
+```
+
+Opus for state, persistence, race conditions and release evidence. Fable for visual implementation, Apple interaction and motion. This is an allocation recommendation matching the [shared handoff](../../2026-12-13-calm-and-fun-handoff.md). Versions and access can change. See [Claude Code model configuration](https://code.claude.com/docs/en/model-config) and [Opus 5.5](https://www.anthropic.com/claude-opus-5-5). These models are for engineering sessions only. The app's selected engine and Tidy pipeline are independent.
+
+## Execution protocol for every implementation prompt
+
+1. Read the repo rules, CLAUDE.md, STATE.md and docs/LESSONS.md. Verify personal git and model identity. Check current merged main, open PRs, working trees, dependency evidence and the [rollout](../../2026-12-13-calm-and-fun-execution-plan.md). Protect unrelated work and the live hub. Use one isolated branch PR from current main. If occupied, give the owner and exact dependency. Never merge someone else's change.
+2. Read [0067](../../../adr/0067-home-workspace.md), [0066](../../../adr/0066-calm-and-fun.md), the [package index](../README.md), the original parent kickoff, shared gates and applicable ADRs. Search [calm](../../../research/2026-12-13-ux-calm-default-surface/ledger.md), [playful](../../../research/2026-12-13-ux-playful-delight-motion/ledger.md), [Tidy](../../../research/2026-12-12-ux-tidy-up-prompts/ledger.md) and other relevant ledgers. Extend built work, respect parked and rejected entries. Keep reads targeted. Load the HTML in a browser instead of feeding embedded fonts to the model.
+3. Reproduce current behavior in a disposable fixture. Trace each action from visible target to authoritative owner and back. Write failing tests for the gap. Preserve legacy behavior behind `calmUi` and feature-specific flags. Keep old clients compatible. Use existing primitives. No fake success, agent calls for mock data, new cloud storage, private content, unrelated refactor or broad rule changes.
+4. Implement only this boundary. Compare both device states at each step, including a regression check on the unchanged device. Read [design latitude](../README.md) before diverging. Resolve ordinary engineering details with tests. For a genuine product conflict use a clickable card, at most three options, best fit first labeled “(recommended)” with a trade-off. Keep it open until answered. Do not reopen settled choices.
+5. Apply [proof.md](../proof.md) and parent stop gates. On failure fix within scope or stop with evidence. Update status here and in the original plan, ledger rows with tested references and STATE. No claims for unverified native behavior. Run all five checks using `node ops/qa/checks.mjs` before push. Follow repo PR, gallery and merge policy subject to explicit review gates. No direct main push, deploy or default flip outside the scheduled step.
+6. Hand off only durable evidence. Give the base and PR, test results, missing device checks, design discrepancies, rollback path and next exact kickoff. Clean your own temporary resources. Do not pre-start the next session.

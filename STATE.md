@@ -4,8 +4,8 @@ Updated: 2026-12-14T15:00:00.000Z
 
 ## Done
 - **Calm 05 (2026-12-14, `feat/calm-message-bar`)** Calm Mac message bar: 5 controls, one status slot (Soot or a plain capsule), each change said once.
+- **Home B (2026-12-14)** ADR 0067. Mock, evidence and Calm 10+ prompts in `docs/ideas/2026-12-14-home-workspace/`. Design only.
 - **Auto-runs slice 3 (2026-12-14, `feat/auto-run-card`)** ADR 0065. One card under the pill (sheet on iPhone) replaces the old window: 60 words, 8 presses.
-- **Calm 04 (2026-12-14, `feat/calm-title-bar`)** Calm Mac title bar: thread menu plus inspector; usage from 80%. Mocks in the repo.
 
 Older entries and full text: `docs/archive/state-log.md`
 

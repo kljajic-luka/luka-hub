@@ -184,6 +184,8 @@ export interface ResumeRequestPayload {
   attachmentIds?: string[];
   /** The pages he picked of each of them, in the same order. */
   selections?: Array<AttachmentDraftSelection | null>;
+  /** Explicit consent keys (`picsec:v1:...`) for masked pictures bound to this engine. */
+  pictureSecretApprovals?: string[];
 }
 
 export function readResumePayload(value: unknown): ResumeRequestPayload | null {
@@ -191,7 +193,10 @@ export function readResumePayload(value: unknown): ResumeRequestPayload | null {
   return raw && typeof raw.threadId === "string" && typeof raw.messageId === "string" &&
     typeof raw.agent === "string" && typeof raw.prompt === "string" &&
     (raw.attachmentIds === undefined || Array.isArray(raw.attachmentIds)) &&
-    (raw.selections === undefined || Array.isArray(raw.selections)) ? (raw as ResumeRequestPayload) : null;
+    (raw.selections === undefined || Array.isArray(raw.selections)) &&
+    (raw.pictureSecretApprovals === undefined || Array.isArray(raw.pictureSecretApprovals))
+    ? (raw as ResumeRequestPayload)
+    : null;
 }
 
 /** Why a waiting request is not sent at the reset, as the card says it; null when it may go. */

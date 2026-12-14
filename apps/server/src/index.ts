@@ -11,13 +11,15 @@ import {
   GrokBotAdapter,
   GrokModelAdapter,
   hubProtectedFiles,
-  LayeredContextStore
+  LayeredContextStore,
+  probeClaudeCapabilities
 } from "@luka-ai-hub/core";
 import { grokDropMode, loadConfig } from "./config.js";
 import os from "node:os";
 import path from "node:path";
 import { codexTurn, isolated, personalEnv, readCodex } from "./kickoffTurns.js";
 import { AccountsService } from "./accounts.js";
+import { createAttachmentIdentityResolver } from "./attachments/identities.js";
 import { BrainDeliveryService } from "./brainDelivery.js";
 import { createClaudeTurn, createCodexTurn } from "./autoRun/agentTurn.js";
 import { authStartupWarnings } from "./auth.js";
@@ -295,6 +297,39 @@ async function main() {
     allowedHosts: config.allowedHosts,
     alwaysEdit: config.alwaysEdit,
     attachmentsEnabled: config.attachmentsEnabled,
+    resolveAttachmentIdentities: createAttachmentIdentityResolver({
+      claudeBin: config.claudeBin,
+      claudeEnv: claudeIsolated
+        ? () =>
+            buildClaudeChildEnv(process.env, {
+              personalAnthropicApiKey: config.personalAnthropicApiKey,
+              claudeConfigDir: config.claudeConfigDir
+            })
+        : undefined,
+      getSelection: (agent) =>
+        agent === "claude" || agent === "codex" || agent === "antigravity"
+          ? accounts.getSelection(agent)
+          : undefined
+    }),
+    probeAttachmentCapabilities: async ({ agent, executionMode, model }) => {
+      if (agent !== "claude") throw new Error("Only claude live probes are supported");
+      const configErr = claudeAdapter.configError();
+      if (configErr) throw new Error(configErr);
+      if (!(await personalLogin.checkPersonalLogin())) {
+        throw new Error("Check your personal Claude sign-in in Usage.");
+      }
+      return probeClaudeCapabilities({
+        bin: config.claudeBin,
+        executionMode,
+        ...(model ? { model } : {}),
+        claudeConfigDir: config.claudeConfigDir,
+        source: "live_probe",
+        visionOnly: true,
+        baseEnv: config.personalAnthropicApiKey
+          ? { ...process.env, PERSONAL_ANTHROPIC_API_KEY: config.personalAnthropicApiKey }
+          : process.env
+      });
+    },
     threadNaming: process.env.HUB_THREAD_NAMES !== "off",
     hubDir: config.hubDir,
     dbPath: config.dbPath,

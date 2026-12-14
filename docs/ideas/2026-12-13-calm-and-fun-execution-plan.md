@@ -2,6 +2,8 @@
 
 Codex with Luka, 2026-12-13. Design accepted in [ADR 0066](../adr/0066-calm-and-fun.md). Slices 01 and 04 implemented. Next is 05, then 06, then 02.
 
+**Home refinement, 2026-12-14.** [ADR 0067](../adr/0067-home-workspace.md) and [Workspace B](2026-12-14-home-workspace/README.md) refine the Home portions of this plan. For 10 through 13, 16 and 20 use the [scoped kickoffs](2026-12-14-home-workspace/sessions/README.md) in place of the broad prompts below. Retain their checks, ledger rows and stop gates. Complete every sub-slice before advancing. No change to the 05 review gate, intervening work or 21.
+
 ## Order and session changes (Luka, 2026-12-14)
 
 - Slices 04, 05 and 06 run before 02 and 03, so the calm Mac thread can be seen and judged first. Until 02 and 03 exist, 04 to 06 add no idle life, celebrations or looping motion. Slice 05 uses Soot's existing poses and motion tokens only.
@@ -260,7 +262,7 @@ Stop here if a tint could be mistaken for status or the engine label becomes red
 ```text
 Run slice 16 of docs/ideas/2026-12-13-calm-and-fun-execution-plan.md only. Fable 5.2, high effort.
 Read ADR 0066, the plan's references and shared checks. Match the chosen boards. Update D07.
-Match Board 2 Motion A and B. Use interruptible shared-element motion, 300 ms send and 250 ms attach. Render and dispatch immediately. Catch for two frames, at most three times per ten seconds. Keep an instant fallback.
+Match Board 2 Motion A and B. Use interruptible shared-element motion, 260 ms Home send (ADR 0067), 300 ms ordinary thread send and 250 ms attach. Render and dispatch immediately. Catch for two frames, at most three times per ten seconds. Keep an instant fallback.
 Extend composer and keyboard-motion. Compare p95 over 50 sends per arm. Interrupt with a second send. Verify no motion from keyboard or Reduce Motion. Run all five repo checks and attach the shared proof.
 Stop here if the effect increases send-to-paint time, duplicates a bubble or moves existing text.
 ```

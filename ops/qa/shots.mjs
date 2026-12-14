@@ -42,6 +42,7 @@ const HELP = `Usage: node ops/qa/shots.mjs [options]
   --auto-runs          seed the auto-run ledger with sample runs
   --guards             seed a turn that ran out of usage, a cold thread and a warm one (slice d)
   --agy-replay FILE    replay an agy stream-json JSONL fixture instead of /usr/bin/false
+  --claude-fake        boot the fake-Claude QA hub with native picture delivery enabled
   --receipt-shots DIR  use these PNGs as a merged run's visual receipt (with --auto-runs)
   --serve              keep the throwaway hub running and print its URL (Ctrl-C ends it)
   --no-build           don't rebuild, even when sources are newer than the build
@@ -78,6 +79,7 @@ function parseArgs(argv) {
     else if (a === "--auto-runs") o.autoRuns = true;
     else if (a === "--guards") o.guards = true;
     else if (a === "--agy-replay") o.agyReplay = path.resolve(next());
+    else if (a === "--claude-fake") o.claudeFake = true;
     else if (a === "--receipt-shots") o.receiptShots = path.resolve(next());
     else if (a === "--serve") o.serve = true;
     else if (a === "--no-build") o.build = false;
@@ -409,7 +411,7 @@ async function main() {
                     return other;
                   };
                   const shot = (name) => page.screenshot(path.join(o.out, `${name}-${width}-${theme}.png`));
-                  await script({ page, width, theme, route, base: hub.base, assert, control, record, agyReplay: o.agyReplay, openDevice, shot });
+                  await script({ page, width, theme, route, base: hub.base, assert, control, record, agyReplay: o.agyReplay, claudeFakeLog: hub.claudeFakeLog, openDevice, shot });
                 } catch (err) {
                   if (!(err instanceof ControlFailure)) {
                     scriptFailures.push({

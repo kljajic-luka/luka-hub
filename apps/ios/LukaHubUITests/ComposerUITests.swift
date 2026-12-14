@@ -615,6 +615,56 @@ extension ComposerUITests {
     shot("photo-sent")
   }
 
+  /// The same kind of photo to Claude: the tile, the viewer and the receipt say that the picture itself
+  /// goes along, and the next message does not send it again (PR 13 / ADR 0064). Claude is a fake here:
+  /// `node ops/qa/iphone-sim.mjs --claude-fake`.
+  func test14_claudeGetsThePictureItself() throws {
+    try XCTSkipIf(ProcessInfo.processInfo.environment["QA_CLAUDE_FAKE"] == nil, "Run with --claude-fake.")
+    let title = "Onboarding copy for the first lesson"
+    let thread = try XCTUnwrap(threads[title])
+    let photo = try sidewaysPhoto(["Lesson one", "Hold the sticks", "Start slowly"])
+    draft(thread, file: "lesson-phone.heic", words: "What is on this card?", bytes: photo, mimeType: "image/heic")
+    launch()
+    openThread(title, clear: false)
+    wait("the draft's words to load") { self.fieldText == "What is on this card?" }
+
+    let tile = app.webViews.descendants(matching: .any)
+      .matching(NSPredicate(format: "label CONTAINS 'lesson-phone.heic' AND label CONTAINS 'Picture and text'")).firstMatch
+    XCTAssertTrue(tile.waitForExistence(timeout: 45), "the tile does not say that the picture goes along")
+    shot("claude-picture-tile")
+    tile.tap()
+    XCTAssertTrue(pageText("gets this picture and the text below").waitForExistence(timeout: 10), "the viewer does not say what goes along")
+    XCTAssertTrue(pageText("Hold the sticks").exists, "the text of the photo is missing")
+    XCTAssertTrue(pageText("1200 × 1600").waitForExistence(timeout: 20), "the sent copy is not upright")
+    shot("claude-picture-viewer")
+    let copy = app.webViews.images.matching(NSPredicate(format: "label BEGINSWITH 'Copy sent to Claude'")).firstMatch
+    XCTAssertTrue(copy.waitForExistence(timeout: 20), "the copy Claude gets is not shown")
+    for _ in 0..<3 where copy.frame.midY > app.frame.height * 0.7 { app.webViews.firstMatch.swipeUp(velocity: .slow) }
+    XCTAssertGreaterThan(copy.frame.height, copy.frame.width, "the copy lies on its side")
+    // The photo is no larger than Standard, so Full would change nothing and is not offered.
+    for size in ["Standard, 1200 by 1600", "Small, "] {
+      let choice = app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS 'tokens'", size)).firstMatch
+      XCTAssertTrue(choice.exists, "\(size) does not name its cost")
+    }
+    shot("claude-picture-copy")
+
+    app.webViews.buttons["Close attachment preview"].firstMatch.tap()
+    wait("Send to be ready") { self.send.exists && self.send.isHittable }
+    send.tap()
+    XCTAssertTrue(pageText("I saw 1 picture").waitForExistence(timeout: 30), "the picture did not reach Claude")
+    let receipt = app.webViews.buttons
+      .matching(NSPredicate(format: "label BEGINSWITH 'Open lesson-phone.heic' AND label CONTAINS 'Picture and text'")).firstMatch
+    XCTAssertTrue(receipt.waitForExistence(timeout: 10), "the receipt does not say that the picture went along")
+    wait("the turn to end", timeout: 20) { self.send.label != "Stop generation" }
+    shot("claude-picture-sent")
+
+    field.tap()
+    field.typeText("And what comes after that?")
+    send.tap()
+    XCTAssertTrue(pageText("with 0 pictures re-sent").waitForExistence(timeout: 30), "the next message did not resume without the picture")
+    shot("claude-picture-resumed")
+  }
+
   /// What an iPhone stores when it is held upright: the pixels lie on their side, and a note says so.
   private func sidewaysPhoto(_ lines: [String]) throws -> Data {
     let format = UIGraphicsImageRendererFormat()

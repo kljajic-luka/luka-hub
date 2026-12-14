@@ -1,11 +1,27 @@
-import { formatPreparedAttachmentBody, withImageSize, type AttachmentPreviewBlock, type AttachmentSendPreview, type MessageAttachmentReceipt } from "@luka-ai-hub/core/attachments";
+import {
+  computePictureSecretApprovalKey,
+  formatPreparedAttachmentBody,
+  withImageMode,
+  withImageSize,
+  type AttachmentPreviewBlock,
+  type AttachmentSendPreview,
+  type MessageAttachmentReceipt
+} from "@luka-ai-hub/core/attachments";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { PreparedPicture } from "../src/components/composer/AttachmentPicture.tsx";
 import { AttachmentTileStrip, type AttachmentTileStripProps } from "../src/components/composer/AttachmentTileStrip.tsx";
 import { isPreviewBlockStale } from "../src/utils/attachmentPages.ts";
 import { isPictureFile, isReadingPictures, openHubPicture, PICTURE_RELEASE_MS, pictureNotes, pictureSizeChoices, pictureTruth } from "../src/utils/attachmentPictures.ts";
-import { planAttachmentSend, receiptDeliveryLabel, receiptOmission } from "../src/utils/attachmentSend.ts";
+import { buildAttachmentCostHint } from "../src/utils/attachmentReview.ts";
+import {
+  filterPictureSecretApprovals,
+  pictureSecretApprovalsFromReceipts,
+  planAttachmentSend,
+  receiptDeliveryLabel,
+  receiptOmission
+} from "../src/utils/attachmentSend.ts";
 import { createEmptyStripState, updateTileInPlace, type AttachmentStripState, type AttachmentTileView } from "../src/utils/attachmentTileStrip.ts";
 import { draftFilesSignature, filesToSend, tilesFromReceipts } from "../src/utils/followUps.ts";
 import { appendWords, screenshotChips, showsAnError } from "../src/utils/screenshotChips.ts";
@@ -244,5 +260,273 @@ describe("zooming a picture (PR 12)", () => {
     // Two fingers that move while they pinch take the picture along.
     expect(scrollAfterZoom({ left: 0, top: 0 }, { x: 150, y: 150 }, box, before, after, { x: 100, y: 150 }).left).toBe(200);
     expect(scrollAfterZoom({ left: 150, top: 0 }, { x: 150, y: 150 }, box, after, before)).toEqual({ left: 0, top: 0 });
+  });
+});
+
+describe("native picture delivery, token estimates, and secret hold (PR 13)", () => {
+  it("reports all four typed delivery modes honestly and preserves pre-PR-13 receipts", () => {
+    expect(receiptDeliveryLabel(block({ deliveryMode: "inline_text", imageDelivery: "native" }))).toBe("Picture and text");
+    expect(receiptDeliveryLabel(block({ deliveryMode: "inline_text", imageDelivery: "native", truncated: true }))).toBe(
+      "Picture and first part of text"
+    );
+    expect(receiptDeliveryLabel(block({ deliveryMode: "metadata_only", imageDelivery: "native" }))).toBe("Picture only");
+    expect(receiptDeliveryLabel(block({ deliveryMode: "inline_text", imageDelivery: "none" }))).toBe("Text only");
+    expect(receiptDeliveryLabel(block({ deliveryMode: "metadata_only", imageDelivery: "none" }))).toBe("Name only");
+    expect(receiptDeliveryLabel(block({ deliveryMode: "metadata_only", image: { reading: true } }))).toBe("Reading text…");
+
+    // Pre-PR-13 receipts without imageDelivery keep reading as text-only or name-only.
+    expect(receiptDeliveryLabel({ deliveryMode: "inline_text", kind: "image" })).toBe("Text only");
+    expect(receiptDeliveryLabel({ deliveryMode: "metadata_only", kind: "image" })).toBe("Name only");
+  });
+
+  it("explains omissions honestly across modes, scaling, secret approvals, and legacy receipts", () => {
+    expect(
+      receiptOmission(block({ deliveryMode: "inline_text", imageDelivery: "native" }) as unknown as MessageAttachmentReceipt)
+    ).toBeNull();
+    expect(
+      receiptOmission(
+        block({
+          deliveryMode: "inline_text",
+          imageDelivery: "native",
+          image: { width: 3000, height: 2000, downscaledByModel: { width: 2576, height: 1717 } }
+        }) as unknown as MessageAttachmentReceipt
+      )
+    ).toBe("Claude read this picture at 2576 × 1717 px after automatic scaling.");
+    expect(
+      receiptOmission({
+        attachmentId: "att_1",
+        position: 1,
+        filename: "secret.png",
+        mimeType: "image/png",
+        sizeBytes: 100,
+        sha256: "abc",
+        kind: "image",
+        deliveryMode: "inline_text",
+        imageDelivery: "native",
+        image: { secretApproved: true, engine: "claude" }
+      })
+    ).toBe("You approved sending this picture even though secret-like text was found.");
+    expect(
+      receiptOmission(block({ deliveryMode: "metadata_only", imageDelivery: "native" }) as unknown as MessageAttachmentReceipt)
+    ).toBe("The agent got this picture without extracted text.");
+    expect(
+      receiptOmission(
+        block({
+          deliveryMode: "inline_text",
+          imageDelivery: "none",
+          image: { pictureOmittedReason: "Held back due to secrets." }
+        }) as unknown as MessageAttachmentReceipt
+      )
+    ).toBe("The agent got the text the hub read in this picture, not the picture itself.");
+    expect(
+      receiptOmission({
+        attachmentId: "att_2",
+        position: 1,
+        filename: "secret.png",
+        mimeType: "image/png",
+        sizeBytes: 100,
+        sha256: "abc",
+        kind: "image",
+        deliveryMode: "inline_text",
+        imageDelivery: "none",
+        image: { omittedReason: "Need a fresh Edit mode probe." }
+      })
+    ).toBe("The agent got the text the hub read in this picture, not the picture itself. Need a fresh Edit mode probe.");
+  });
+
+  it("writes honest pictureTruth and pictureNotes for native, unverified, secret-held, and reading states", () => {
+    expect(pictureTruth(block({ deliveryMode: "inline_text", imageDelivery: "native" }), "Claude")).toBe(
+      "Claude gets this picture and the text below."
+    );
+    expect(pictureTruth(block({ deliveryMode: "metadata_only", imageDelivery: "native" }), "Claude")).toBe(
+      "Claude gets this picture without extracted text."
+    );
+    expect(
+      pictureTruth(block({ deliveryMode: "inline_text", imageDelivery: "none", image: { secretHeld: true } }), "Claude")
+    ).toBe("Claude gets only the redacted text below. The picture itself is held back because it may contain a secret.");
+    expect(
+      pictureTruth(
+        block({ deliveryMode: "metadata_only", imageDelivery: "none", image: { reading: true, secretCheckPending: true } }),
+        "Claude"
+      )
+    ).toBe("Checking this picture for secrets before sending it to Claude…");
+    expect(
+      pictureTruth(
+        block({
+          deliveryMode: "inline_text",
+          imageDelivery: "none",
+          image: { pictureOmittedReason: "Not checked in Edit mode yet." }
+        }),
+        "Claude"
+      )
+    ).toBe("Claude gets only the text below. Not checked in Edit mode yet.");
+
+    const nativeNotes = pictureNotes(
+      block({
+        deliveryMode: "inline_text",
+        imageDelivery: "native",
+        image: { secretApproved: true, downscaledByModel: { width: 2576, height: 1717 } }
+      })
+    );
+    expect(nativeNotes.map((n) => n.text)).toEqual([
+      "Claude reads this copy at 2576 × 1717 px after automatic scaling.",
+      "You approved sending this picture unmasked even though secret-like text was found."
+    ]);
+  });
+
+  it("shows visual token estimates per copy size when sending natively and detects stale mode selections", () => {
+    const choices = pictureSizeChoices(
+      { width: 4032, height: 3024 },
+      "balanced",
+      { visionTier: "high", showTokens: true }
+    );
+    expect(choices.map((c) => c.label)).toEqual(["Full", "Standard", "Small"]);
+    expect(choices[0]!.estimatedTokens).toBeGreaterThan(choices[1]!.estimatedTokens!);
+    expect(choices[1]!.estimatedTokens).toBeGreaterThan(choices[2]!.estimatedTokens!);
+
+    const vision = withImageMode(null, "vision");
+    expect(isPreviewBlockStale(block(), vision)).toBe(true);
+    expect(isPreviewBlockStale(block({ selection: vision }), vision)).toBe(false);
+    expect(isPreviewBlockStale(block({ selection: vision }), withImageMode(null, "ocr"))).toBe(true);
+  });
+
+  it("computes native cost hints and scopes picture secret approvals strictly by file and engine", () => {
+    const pictureOnlyPreview = {
+      ...preview([block({ deliveryMode: "metadata_only", imageDelivery: "native", estimatedTokens: 1_500 })]),
+      estimatedAddedTokens: 1_500
+    };
+    expect(buildAttachmentCostHint(pictureOnlyPreview)).toEqual({
+      kind: "estimate",
+      tone: "neutral",
+      text: "~1.5k added tokens (est.)"
+    });
+
+    const elevenNative = {
+      ...preview([block()]),
+      estimatedAddedTokens: 2_000,
+      heavy: { required: true, reasons: ["images"], imageCount: 11, nativeImageCount: 11, estimatedAddedTokens: 2_000, approvalKey: "k" }
+    } as unknown as AttachmentSendPreview;
+    expect(buildAttachmentCostHint(elevenNative)?.text).toBe("11 pictures — Send asks once");
+
+    const elevenText = {
+      ...preview([block()]),
+      estimatedAddedTokens: 2_000,
+      heavy: { required: true, reasons: ["images"], imageCount: 11, nativeImageCount: 0, estimatedAddedTokens: 2_000, approvalKey: "k" }
+    } as unknown as AttachmentSendPreview;
+    expect(buildAttachmentCostHint(elevenText)?.text).toBe("text of 11 pictures — Send asks once");
+
+    const claudeKey = computePictureSecretApprovalKey({ engine: "claude", attachmentId: "att_1", sha256: "hash1" });
+    const codexKey = computePictureSecretApprovalKey({ engine: "codex", attachmentId: "att_1", sha256: "hash1" });
+    expect(filterPictureSecretApprovals([claudeKey, codexKey], "claude", [{ attachmentId: "att_1" }])).toEqual([claudeKey]);
+    expect(filterPictureSecretApprovals([claudeKey], "claude", [{ attachmentId: "att_other" }])).toEqual([]);
+    expect(
+      pictureSecretApprovalsFromReceipts(
+        [
+          {
+            attachmentId: "att_1",
+            position: 1,
+            filename: "s.png",
+            mimeType: "image/png",
+            sizeBytes: 10,
+            sha256: "hash1",
+            kind: "image",
+            deliveryMode: "inline_text",
+            imageDelivery: "native",
+            image: { secretApproved: true, engine: "claude" }
+          }
+        ],
+        "claude"
+      )
+    ).toEqual([claudeKey]);
+    expect(
+      pictureSecretApprovalsFromReceipts(
+        [
+          {
+            attachmentId: "att_1",
+            position: 1,
+            filename: "s.png",
+            mimeType: "image/png",
+            sizeBytes: 10,
+            sha256: "hash1",
+            kind: "image",
+            deliveryMode: "inline_text",
+            imageDelivery: "native",
+            image: { secretApproved: true, engine: "claude" }
+          }
+        ],
+        "codex"
+      )
+    ).toEqual([]);
+  });
+
+  it("renders native tile aria-label, token-labeled sizes, and mode toggles in AttachmentTileStrip & PreparedPicture", () => {
+    const nothing = () => undefined;
+    const nativeBlock = block({
+      deliveryMode: "inline_text",
+      imageDelivery: "native",
+      image: { width: 4032, height: 3024, imageTokens: 1500, visionTier: "high" }
+    });
+    const baseProps: AttachmentTileStripProps = {
+      state: state(),
+      preview: preview([nativeBlock]),
+      engineLabel: "Claude",
+      onRemove: nothing,
+      onUndo: nothing,
+      onDismissUndo: nothing,
+      onReorder: nothing,
+      onMoveDelta: nothing,
+      onCancel: nothing,
+      onRetry: nothing,
+      onOpenViewer: nothing,
+      onCloseViewer: nothing,
+      onSelectPages: nothing,
+      onSelectSize: nothing,
+      onSelectMode: nothing,
+      onApprovePictureSecret: nothing,
+      onRevokePictureSecret: nothing
+    };
+
+    const stripHtml = renderToStaticMarkup(createElement(AttachmentTileStrip, baseProps));
+    expect(stripHtml).toContain('aria-label="crash.png, attachment 1 of 1, 88 KB, Picture and text, Agent only"');
+
+    const pictureOnlyHtml = renderToStaticMarkup(
+      createElement(AttachmentTileStrip, {
+        ...baseProps,
+        preview: preview([block({ deliveryMode: "metadata_only", imageDelivery: "native" })])
+      })
+    );
+    expect(pictureOnlyHtml).toContain('aria-label="crash.png, attachment 1 of 1, 88 KB, Picture only, Agent only"');
+
+    const preparedNativeHtml = renderToStaticMarkup(
+      createElement(PreparedPicture, {
+        block: nativeBlock,
+        selection: null,
+        scope: null,
+        engineLabel: "Claude",
+        canToggleMode: true,
+        onSize: nothing,
+        onSelectMode: nothing
+      })
+    );
+    expect(preparedNativeHtml).toContain("Copy sent to Claude");
+    expect(preparedNativeHtml).toContain("Sent upright without metadata (~1.5k tokens, est.).");
+    expect(preparedNativeHtml).toContain('data-picture-mode="auto"');
+    expect(preparedNativeHtml).toContain('data-picture-mode="vision"');
+    expect(preparedNativeHtml).toContain('data-picture-mode="ocr"');
+    expect(preparedNativeHtml).toContain("~");
+
+    const preparedLegacyHtml = renderToStaticMarkup(
+      createElement(PreparedPicture, {
+        block: block({ deliveryMode: "inline_text", imageDelivery: "none" }),
+        selection: null,
+        scope: null,
+        engineLabel: "Codex",
+        canToggleMode: false,
+        onSize: nothing
+      })
+    );
+    expect(preparedLegacyHtml).toContain("Prepared copy, not sent");
+    expect(preparedLegacyHtml).toContain("Agents cannot get pictures from the hub yet.");
+    expect(preparedLegacyHtml).not.toContain('data-picture-mode="vision"');
   });
 });

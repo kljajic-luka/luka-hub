@@ -1,0 +1,12 @@
+--- a/workspace.html
++++ b/workspace.html
+@@ -1127,8 +1127,7 @@
+  for(const el of $$('button',bar)){
+  const from=origin[el.dataset.a],to=positions.get(el);if(!from)continue;
+  const distX=(from.left+from.width/2-to.left-to.width/2)/scale;
+- // The parent travels by dy. Move each control only by its remaining offset.
+- const distY=(from.top+from.height/2-to.top-to.height/2)/scale-dy;
++ const distY=(from.top+from.height/2-to.top-to.height/2)/scale;
+  el.animate([{transform:'translate('+distX+'px,'+distY+'px)',opacity:el.dataset.a==='plus'?.38:1},{transform:'none',opacity:1}],opts);
+  }
+  $('input,textarea',bar).animate([{opacity:0},{opacity:1}],{duration:150});

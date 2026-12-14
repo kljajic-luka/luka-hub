@@ -4,6 +4,10 @@ Done entries that left the active `STATE.md`, newest first (ADR 0042 decision 7)
 
 ## 2026-12-14 (moved by calm 05)
 
+- **Calm 04 (2026-12-14, `feat/calm-title-bar`)** Calm Mac title bar: thread menu plus inspector; usage from 80%. Mocks in the repo.
+
+## 2026-12-14 (moved by Home B)
+
 - **Auto-runs slices 1-2 (2026-12-13, `feat/auto-run-dispatcher`)** ADR 0065. Honest endings and a self-starting dispatcher with per-job picks, retries and 7d cleanup.
 
 ## 2026-12-14 (moved by auto-runs slice 3)
