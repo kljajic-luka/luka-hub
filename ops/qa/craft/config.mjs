@@ -8,6 +8,7 @@
 export const CHECKS = {
   "calm-rollback": { mode: "enforce", title: "Calm UI rollback retains the draft, selection, queue and stream" },
   "calm-title-bar": { mode: "enforce", title: "Calm Mac title bar: two controls at rest, every moved action in the title menu by pointer and keyboard, ⌃O, a diff and an 80% usage warning show and never stop a send" },
+  "calm-message-bar": { mode: "enforce", title: "Calm Mac message bar: five controls at rest that never move, Tidy up from 40 characters, Context from 70%, one status on the bar's edge with Soot or a plain capsule, each change said once, a failure and a question stay with a draft typed" },
   "calm-audit": { mode: "report", until: "ADR 0066 slice 20", title: "Visible controls, exposed accessibility tree and WCAG 2.2 A/AA" },
   "contrast": { mode: "enforce", title: "Contrast matrix: text ≥ 4.5:1, dots and rings ≥ 3:1, dark and light" },
   "token-lint": { mode: "enforce", title: "No raw colours or ad-hoc radii beyond the baseline" },
@@ -27,7 +28,7 @@ export const CHECKS = {
   "sidebar-row-height": { mode: "enforce", title: "Sidebar thread and project rows are 28 px" },
   "stream-perf": { mode: "enforce", title: "While a fixture streams: no main-thread task over 50 ms, finished turns never re-render" },
   "thread-open": { mode: "enforce", title: "A 500-turn thread shows its newest turn within 500 ms of the click" },
-  "composer": { mode: "enforce", title: "Composer: every control keeps its x-position idle, running and dictating; ⏎ queues an editable chip; Esc stops the agent within 300 ms" },
+  "composer": { mode: "enforce", title: "Composer: every control keeps its x-position idle, running and dictating, in the original bar and the calm one; ⏎ queues an editable chip; Esc stops the agent within 300 ms" },
   "tidy-stream": { mode: "enforce", title: "Tidy up: the button is pressed and the box dimmed within 100 ms, the first words show within 100 ms of arriving, the box keeps its size and place while the words stream and when they land, no frame over 50 ms; at 1440 and 390 px" },
   "stream-shift": { mode: "enforce", title: "While scrolled up during a stream: the first visible line moves 0 px; a 1 px wheel up stops following and shows Jump to latest within 100 ms" }
 };
