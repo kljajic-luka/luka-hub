@@ -2361,6 +2361,7 @@ html[data-input="keyboard"] :is(.btn, .btn-icon, .press, .buddy-button, .buddy-p
     background: var(--color-surface-overlay);
     box-shadow: var(--shadow-elevated);
     outline: none;
+    line-height: 1.4;
   }
   .glance-sheet {
     position: fixed;
@@ -2375,9 +2376,10 @@ html[data-input="keyboard"] :is(.btn, .btn-icon, .press, .buddy-button, .buddy-p
     background: var(--color-surface-overlay);
     box-shadow: var(--shadow-elevated);
     outline: none;
+    line-height: 1.4;
   }
   .glance-sheet .sheet-grab-zone {
-    height: 24px;
+    height: 19px;
   }
   .glance-spin {
     display: block;
@@ -2661,7 +2663,7 @@ html[data-input="keyboard"] :is(.btn, .btn-icon, .press, .buddy-button, .buddy-p
     .glance-ib {
       width: 44px;
       height: 44px;
-      margin: -15px -12px -15px 0;
+      margin: -8px -8px -8px 0;
     }
     .glance-ib[data-flat] {
       margin: 0 -10px 0 0;
