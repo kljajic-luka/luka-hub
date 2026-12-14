@@ -1,8 +1,9 @@
 /* global Buffer, console, Response */
 /**
  * Throwaway QA hub launcher (PR 13): boots `createAppServer` wired with the fake Claude CLI,
- * deterministic in-memory PNG/OCR tools on non-darwin hosts, and seeded fresh live_probe
- * capability records for Claude in both `ask` and `edit` modes.
+ * deterministic in-memory PNG/OCR tools, and seeded fresh live_probe capability records for
+ * Claude in both `ask` and `edit` modes. `CLAUDE_QA_REAL_IMAGES=on` (macOS only, the iPhone run)
+ * keeps the system's own picture and text readers instead.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -208,7 +209,9 @@ async function main() {
     personalGitEmail,
     attachmentsEnabled: process.env.HUB_ATTACHMENTS_TEST_ONLY === "on",
     resolveAttachmentIdentities: () => ({ claude: { cliVersion: "2.1.340", model: "opus" } }),
-    attachmentsStorage: { imageTools: makeQaImageTools() }
+    ...(process.env.CLAUDE_QA_REAL_IMAGES === "on"
+      ? {}
+      : { attachmentsStorage: { imageTools: makeQaImageTools() } })
   });
 
   const probedAt = new Date().toISOString();

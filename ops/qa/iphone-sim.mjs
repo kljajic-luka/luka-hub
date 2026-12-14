@@ -7,6 +7,7 @@
  *   node ops/qa/iphone-sim.mjs --only ComposerUITests/test04_twentyKeyboardCyclesKeepTheThreadOnTheBar
  *   node ops/qa/iphone-sim.mjs --calm idle --appearance dark   legacy, idle or active (ADR 0066)
  *   node ops/qa/iphone-sim.mjs --unit                the unit tests only (no hub)
+ *   node ops/qa/iphone-sim.mjs --claude-fake         pictures to a fake Claude (ADR 0064, PR 13)
  *   node ops/qa/iphone-sim.mjs --device "iPhone 17" --out /tmp/shots --appearance dark
  *
  * What it does: builds the web app if stale, boots this checkout's hub on a free port with
@@ -36,6 +37,7 @@ function parseArgs(argv) {
     if (a === "--calm") o.calm = next();
     else if (a === "--only") o.only.push(next());
     else if (a === "--unit") o.unit = true;
+    else if (a === "--claude-fake") o.claudeFake = true;
     else if (a === "--device") o.device = next();
     else if (a === "--out") o.out = path.resolve(next());
     else if (a === "--derived") o.derived = path.resolve(next());
@@ -115,6 +117,12 @@ async function main() {
       hub = await bootHub(scratch, nativeFixture(ROOT, scratch, o.calm, true));
       env.TEST_RUNNER_QA_CALM = o.calm;
       only.push("HomeUITests/testCalmControls");
+    } else if (o.claudeFake) {
+      // Its hub has no replayed Antigravity, so only the Claude picture test can run on it.
+      process.env.HUB_ATTACHMENTS_TEST_ONLY = "on";
+      hub = await liveHub(scratch, { claudeFake: true, realImages: true });
+      env.TEST_RUNNER_QA_CLAUDE_FAKE = "1";
+      only.splice(0, only.length, "ComposerUITests/test14_claudeGetsThePictureItself");
     } else hub = await liveHub(scratch, { agyReplay });
     const { threads } = await (await fetch(`${hub.base}/api/threads`)).json();
     patchForLocalHttp(path.join(o.derived, "Build", "Products", "Debug-iphonesimulator", "Luka Hub.app"));

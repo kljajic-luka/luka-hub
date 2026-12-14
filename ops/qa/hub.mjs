@@ -131,7 +131,8 @@ export async function bootHub(scratch, o) {
     ...(o.claudeFake
       ? {
           CLAUDE_BIN: path.join(ROOT, "ops", "qa", "claude-fake.mjs"),
-          CLAUDE_FAKE_LOG: path.join(scratch, "claude-fake-calls.json")
+          CLAUDE_FAKE_LOG: path.join(scratch, "claude-fake-calls.json"),
+          ...(o.realImages ? { CLAUDE_QA_REAL_IMAGES: "on" } : {})
         }
       : {})
   };
