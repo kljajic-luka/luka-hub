@@ -9,6 +9,7 @@ export const CHECKS = {
   "calm-rollback": { mode: "enforce", title: "Calm UI rollback retains the draft, selection, queue and stream" },
   "calm-title-bar": { mode: "enforce", title: "Calm Mac title bar: two controls at rest, every moved action in the title menu by pointer and keyboard, ⌃O, a diff and an 80% usage warning show and never stop a send" },
   "calm-message-bar": { mode: "enforce", title: "Calm Mac message bar: five controls at rest that never move, Tidy up from 40 characters, Context from 70%, one status on the bar's edge with Soot or a plain capsule, each change said once, a failure and a question stay with a draft typed" },
+  "calm-replies": { mode: "enforce", title: "Calm finished replies: model and duration as plain text, Copy and Reply options on the newest reply, older actions on hover or focus (never display: none), Hand off and every other action inside Reply options, 44 pt on iPhone, edited files and Review changes kept, prose and selection never moved" },
   "calm-audit": { mode: "report", until: "ADR 0066 slice 20", title: "Visible controls, exposed accessibility tree and WCAG 2.2 A/AA" },
   "contrast": { mode: "enforce", title: "Contrast matrix: text ≥ 4.5:1, dots and rings ≥ 3:1, dark and light" },
   "token-lint": { mode: "enforce", title: "No raw colours or ad-hoc radii beyond the baseline" },

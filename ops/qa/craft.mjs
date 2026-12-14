@@ -6,7 +6,7 @@ import { rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
-import { connect, findChrome, launchChrome } from "./cdp.mjs";
+import { connect, findChrome, launchChrome, MOUSE_ARGS } from "./cdp.mjs";
 import { BANNED_ON_CARD, cardLimitsInPage, glanceInitScript, glanceStates, stateWith } from "./autoRunCard.mjs";
 import { anyWorkspace, jobPageProblems, openJobPage, pageStates } from "./autoRunPage.mjs";
 import { armEscTimerInPage, backdropFiltersInPage, composerControlsInPage, focusStopInPage, detachedAfterWheelInPage, idleChromaInPage, pillTimerInPage, pointerCursorsInPage, ringOnCanvasInPage, runningAnimationsInPage, selectAllTextInPage, sidebarRowHeightsInPage, streamPerfInPage, streamShiftInPage, threadOpenInPage, webfontsInPage } from "./craft/browser.mjs";
@@ -15,6 +15,7 @@ import { auditCalm } from "./craft/calmAudit.mjs";
 import { rollback } from "./craft/calmRollback.mjs";
 import { titleBar } from "./craft/calmTitleBar.mjs";
 import { messageBar } from "./craft/calmMessageBar.mjs";
+import { replies } from "./craft/calmReplies.mjs";
 import { CHECKS } from "./craft/config.mjs";
 import { BASELINE, compareToBaseline, countByKey, lintTokens, readBaseline } from "./craft/lint.mjs";
 import { CEILING_MS, motionCeiling } from "./craft/motion.mjs";
@@ -93,7 +94,7 @@ if (CHECKS["motion-ceiling"].mode !== "skip") {
 }
 
 // ---- browser checks ----
-const browserIds = ["idle-chroma", "webfonts", "mac-conventions", "keyboard-motion", "press", "inspector", "inspector-overview", "changes-review", "review-comments", "files-context", "a11y-modes", "focus-ring", "sidebar-row-height", "auto-run-card", "auto-run-page", "stream-perf", "stream-shift", "composer", "tidy-stream", "thread-open", "calm-rollback", "calm-title-bar", "calm-message-bar", "calm-audit"];
+const browserIds = ["idle-chroma", "webfonts", "mac-conventions", "keyboard-motion", "press", "inspector", "inspector-overview", "changes-review", "review-comments", "files-context", "a11y-modes", "focus-ring", "sidebar-row-height", "auto-run-card", "auto-run-page", "stream-perf", "stream-shift", "composer", "tidy-stream", "thread-open", "calm-rollback", "calm-title-bar", "calm-message-bar", "calm-replies", "calm-audit"];
 const streamSeconds = Number(valueOf("--stream-seconds") ?? 20);
 const wantBrowser = !has("--static") && browserIds.some((id) => CHECKS[id].mode !== "skip");
 if (wantBrowser) {
@@ -125,7 +126,7 @@ async function runBrowser(chromeBin) {
     // The agy replay streams a long fixture turn for the stream checks (ADR 0048 C2/C3).
     const agyReplay = writeLongStream(path.join(scratch, "long-stream.jsonl"), { seconds: streamSeconds + 25, wordsPerSecond: 30 });
     hub = await bootHub(scratch, { agyReplay });
-    const { wsUrl } = await launchChrome(chromeBin, path.join(scratch, "chrome"), { onSpawn: (c) => (chrome = c) });
+    const { wsUrl } = await launchChrome(chromeBin, path.join(scratch, "chrome"), { onSpawn: (c) => (chrome = c), args: MOUSE_ARGS });
     browser = await connect(wsUrl);
     const open = async (theme) => {
       const page = await browser.page();
@@ -431,9 +432,32 @@ async function runBrowser(chromeBin) {
         await page.mouseUp(calmBadge.x, calmBadge.y);
         await page.waitFor('[data-craft="changes-review"] [data-review-file]', 10_000).catch(() => problems.push("Calm UI: a click on the badge did not open the review"));
       }
+      // ADR 0066 slice 06: the calm reply keeps its edited file and its Review changes, and both
+      // open the same review.
+      await page.press("Alt+Meta+i");
+      await page.sleep(500);
+      if (await page.evaluate(`document.querySelector('[data-craft="inspector-shell"]')?.dataset.open`) !== "false") problems.push("Calm UI: ⌥⌘I did not close the review before the reply's button was tried");
+      const calmReply = await page.evaluate(`(() => {
+        const a = document.querySelector("article[data-message-id] [data-run-footer]")?.closest("article");
+        if (!a) return null;
+        const chip = [...a.querySelectorAll("button")].find((b) => b.textContent.includes("streaks.ts"));
+        const review = [...a.querySelectorAll("[data-run-footer] button")].find((b) => b.textContent.trim() === "Review changes");
+        const shown = (el) => { if (!el) return false; const r = el.getBoundingClientRect(); return r.width > 0 && el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); };
+        return { chip: shown(chip), review: shown(review), files: a.querySelector("[data-finished-stamp]")?.textContent.includes("1 file") ?? false, calm: Boolean(a.querySelector("[data-reply-actions]")) };
+      })()`);
+      if (!calmReply?.calm) problems.push("Calm UI: the reply has no calm footer");
+      else {
+        if (!calmReply.chip) problems.push("Calm UI: the edited file's chip is gone from the reply");
+        if (!calmReply.files) problems.push("Calm UI: the footer no longer counts the edited files");
+        if (!calmReply.review) problems.push("Calm UI: Review changes is gone from the reply");
+        else {
+          await page.evaluate(`(() => { [...document.querySelectorAll("article[data-message-id] [data-run-footer] button")].find((b) => b.textContent.trim() === "Review changes").click(); return true; })()`);
+          await page.waitFor('[data-craft="inspector-shell"][data-open="true"] [data-craft="changes-review"]', 10_000).catch(() => problems.push("Calm UI: Review changes on the reply did not open the review"));
+        }
+      }
       await setCalm(page, false);
       await page.evaluate(clean);
-      record("changes-review", problems.length === 0, problems.length ? `${problems.length} problem(s)` : "opens on This thread, an unsaved turn says so, Uncommitted matches the badge, Viewed 1 of 2, split only at ≥ 900 px, the badge opens it the same with Calm UI on", problems.length ? problems : undefined);
+      record("changes-review", problems.length === 0, problems.length ? `${problems.length} problem(s)` : "opens on This thread, an unsaved turn says so, Uncommitted matches the badge, Viewed 1 of 2, split only at ≥ 900 px, the badge and the reply's Review changes open it the same with Calm UI on", problems.length ? problems : undefined);
       await page.close();
     }
 
@@ -635,6 +659,18 @@ async function runBrowser(chromeBin) {
         await page.sleep(300);
         await page.evaluate(`(() => { document.querySelector('textarea[aria-label="Message"]')?.focus(); return true; })()`);
         await walk("thread", 30);
+        // ADR 0066 slice 06: with Calm UI on the reply's own stops (the edited file, Review
+        // changes, Copy, Reply options) wear the same ring.
+        await setCalm(page, true);
+        await page.waitFor("[data-reply-actions]", 10_000).catch(() => problems.push(`${theme}: Calm UI showed no reply actions`));
+        await page.sleep(400);
+        await page.evaluate(`(() => { document.querySelector("article[data-message-id] [data-run-footer]")?.closest("article").querySelector("button")?.focus(); return true; })()`);
+        await walk("calm reply", 8);
+        for (const want of ["Copy reply", "Reply options"]) {
+          if (![...seen].some((key) => key.startsWith("calm reply") && key.includes(want))) problems.push(`${theme}: Tab did not reach ${want} with Calm UI on`);
+        }
+        await setCalm(page, false);
+        await page.sleep(300);
         notes.push(`${theme}: ${stops} stops, lowest ring contrast ${worst === 99 ? "n/a" : `${worst}:1`}`);
         await page.evaluate(clean);
         await page.close();
@@ -728,7 +764,16 @@ async function runBrowser(chromeBin) {
       // A faster stream that keeps adding edit chips and thought rows above the prose; the
       // replay rereads its file on every turn.
       writeLongStream(agyReplay, { seconds: streamSeconds + 45, wordsPerSecond: 60, toolEvery: 20, edits: true });
+      const allProblems = [];
+      const summaries = [];
+      // The second pass is the calm reply (ADR 0066 slice 06): no line above the prose while it
+      // streams, and its footer with Copy and Reply options arrives at the finish.
+      for (const calm of [false, true]) {
       const page = await open("dark");
+      if (calm) {
+        await setCalm(page, true);
+        await page.sleep(300);
+      }
       const res = await sendFixtureStream(page);
       const tall = await page.evaluate(`(async () => {
         const ids = ${JSON.stringify(res.finishedIds)};
@@ -775,9 +820,18 @@ async function runBrowser(chromeBin) {
           summary = `${out.seconds} s scrolled up: first line moved ${out.maxShift} px (${out.samples} samples, content above it grew ${out.aboveGrewPx} px); ${fin.maxShift ?? "?"} px when the turn finished (above it ${fin.aboveGrewPx ?? "?"} px); pill ${det.pillMs} ms after a 1 px wheel`;
         }
       }
-      record("stream-shift", problems.length === 0, summary || `${problems.length} problem(s)`, problems.length ? problems.slice(0, 10) : undefined);
+      if (calm && !problems.length) {
+        const footer = await page.evaluate(`(() => { const all = [...document.querySelectorAll("article[data-message-id]")]; const a = all.findLast((el) => !${JSON.stringify(res.finishedIds)}.includes(el.dataset.messageId) && el.querySelector(".md")); return { actions: a?.querySelectorAll("[data-reply-actions] button").length ?? 0, stamp: a?.querySelector("[data-finished-stamp]")?.textContent ?? "" }; })()`);
+        if (footer.actions !== 2) problems.push(`the stopped turn shows ${footer.actions} reply actions (2 expected)`);
+        if (!/Stopped/.test(footer.stamp)) problems.push(`the stopped turn's footer reads "${footer.stamp}"`);
+      }
+      allProblems.push(...problems.map((p) => (calm ? `Calm UI: ${p}` : p)));
+      if (summary) summaries.push(calm ? `Calm UI: ${summary}` : summary);
       await stopRun(page);
+      if (calm) await setCalm(page, false);
       await page.close();
+      }
+      record("stream-shift", allProblems.length === 0, allProblems.length ? `${allProblems.length} problem(s)` : summaries.join(" · "), allProblems.length ? allProblems.slice(0, 10) : undefined);
     }
     if (CHECKS["composer"].mode !== "skip") {
       writeLongStream(agyReplay, { seconds: 60, wordsPerSecond: 20 });
@@ -992,6 +1046,10 @@ async function runBrowser(chromeBin) {
     if (CHECKS["calm-message-bar"].mode !== "skip") {
       const notes = await messageBar(browser, path.join(scratch, "message-bar"), proof);
       record("calm-message-bar", true, "5 controls at rest in On, Quiet and Off with 0 px drift; Tidy up at 40 characters, Context at 70%; working, done, failed and needs you each said once; a failure and a question stayed with a draft typed", notes);
+    }
+    if (CHECKS["calm-replies"].mode !== "skip") {
+      const notes = await replies(browser, path.join(scratch, "replies"), proof);
+      record("calm-replies", true, "model and duration in plain text, Copy and Reply options on the newest reply, older actions on hover and Tab, every old action a row of the menu or the phone's sheet, 44 pt on iPhone, prose and selection untouched", notes);
     }
     if (CHECKS["calm-audit"].mode !== "skip") {
       const samples = await auditCalm(browser, scratch, proof);

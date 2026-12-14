@@ -104,6 +104,8 @@ export interface CommandActions {
   openAutoRuns?: () => void;
   /** "This got in my way": the flag dialog. */
   logFriction?: () => void;
+  /** Calm UI: opens the latest reply's options on Hand off (ADR 0066 slice 06). */
+  handOffLatest?: () => void;
 }
 
 const cmd = (code: string, mods: Omit<Shortcut, "code" | "cmd"> = {}): Shortcut => ({ code, cmd: true, ...mods });
@@ -133,6 +135,10 @@ export function buildCommands(s: CommandState, actions: () => CommandActions): A
 
     { id: "agent-claude", group: "Agents", label: "Switch to Claude", menu: "agent", section: 0, run: () => actions().selectAgent("claude") },
     { id: "agent-agy", group: "Agents", label: "Switch to Antigravity", menu: "agent", section: 0, run: () => actions().selectAgent("antigravity") },
+    // With Calm UI the reply's Hand off button is a row of its ⋯ menu; ⇧⌘H goes straight to it.
+    ...(s.calmUi && s.inThread
+      ? [{ id: "hand-off", group: "Agents", label: "Hand off the latest reply", hint: "Pick who continues", menuTitle: "Hand Off Latest Reply…", menu: "agent", section: 0, shortcut: cmd("KeyH", { shift: true }), run: () => actions().handOffLatest?.() } satisfies AppCommand]
+      : []),
     ...s.personas.map((p): AppCommand => ({ id: `persona-${p.id}`, group: "Agents", label: `Ask ${p.handle}`, hint: p.role, menu: "agent", section: 1, run: () => actions().selectAgent("persona", p.id) })),
 
     { id: "cap-idea", group: "Capture", label: "Capture idea", menuTitle: "Capture Idea…", menu: "file", section: 1, run: () => actions().capture("idea") },

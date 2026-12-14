@@ -1,6 +1,6 @@
 # Calm and fun execution plan
 
-Codex with Luka, 2026-12-13. Design accepted in [ADR 0066](../adr/0066-calm-and-fun.md). Slices 01 and 04 implemented. Next is 05, then 06, then 02.
+Codex with Luka, 2026-12-13. Design accepted in [ADR 0066](../adr/0066-calm-and-fun.md). Slices 01, 04, 05 and 06 implemented. Next is 02, then 03, then 07.
 
 **Home refinement, 2026-12-14.** [ADR 0067](../adr/0067-home-workspace.md) and [Workspace B](2026-12-14-home-workspace/README.md) refine the Home portions of this plan. For 10 through 13, 16 and 20 use the [scoped kickoffs](2026-12-14-home-workspace/sessions/README.md) in place of the broad prompts below. Retain their checks, ledger rows and stop gates. Complete every sub-slice before advancing. No change to the 05 review gate, intervening work or 21.
 
@@ -158,6 +158,31 @@ Stop here if a typed correction hides an approval, the model changes silently or
 ```
 
 ### 06. Finished replies
+
+Implemented 2026-12-14, behind `calmUi`, on the Mac and the iPhone. A finished reply ends in one quiet line: the model, the duration and the time as plain text ("Sonnet 5.5 · 18s · 14:22"), then the edited-file count, Review changes when the turn changed files, Copy and Reply options. The newest reply shows Copy and Reply options at rest. An older reply shows them on hover or focus on the Mac (opacity only, never `display: none`, so Tab reaches them) and always on a touch screen, at 44 pt. The agent avatar and the model chip above the prose are gone; a persona, a chain step, a baton or a request path still gets its line. Prose, edited-file chips, diff review and file outputs are untouched.
+
+Reply options is a menu on the Mac and a sheet on the iPhone, with the same rows: Hand off (opens the list of agents and personas, ⇧⌘H on the newest reply), Save what we learned (when offered), Save as idea, Draft ADR, Update STATE.md, Queue as auto run and Copy for Grok (when it applies).
+
+| Action | Before | With Calm UI | Shortcut |
+|---|---|---|---|
+| Copy reply | Copy button under the reply | Copy button in the footer line | Tab, Return |
+| Hand off to an agent or persona | Hand off button and its menu | Reply options, Hand off, then the list | ⇧⌘H on the newest reply; Tab, Return, arrows |
+| Save as idea, Draft ADR, Update STATE.md | More menu | Reply options | Tab, Return, arrows; right-click still works |
+| Queue as auto run, Copy for Grok | More menu | Reply options | Same |
+| Save what we learned | Link in the footer line | Reply options, and the Done line in the status slot | Same |
+| Review changes, edited-file chips | On the reply | On the reply, same place | Unchanged |
+| Model and effort | Chip above the prose | Plain text in the footer; effort and branch in its tooltip | None needed |
+
+Three rows of the mock's menu are not built, on purpose. Copy Markdown: Copy already copies Markdown. Fork thread: the hub has no fork. Log friction: it is "This got in my way" in the title menu since slice 04.
+
+| Mac Thread, web, 1440×900 | Sidebar | Title bar | Reply | Footer | Message bar | Total |
+|---|---:|---:|---:|---:|---:|---:|
+| Idle after 05 | 18 | 2 | 3 | 0 | 5 | 28 |
+| Idle after 06 | 18 | 2 | 2 | 0 | 5 | 27 |
+| Active after 05 | 20 | 4 | 11 | 3 | 5 | 43 |
+| Active after 06 | 20 | 4 | 10 | 3 | 5 | 42 |
+
+Title bar 2, message bar 5 and latest reply 2 are met. The total of 18 needs slice 11's sidebar. The Mac app reads the same 27 and 42. The iPhone simulator reads 17 at idle and 25 active (18 and 26 before): Hand off moved into the sheet, nothing else changed. `npm run craft -- --only calm-replies` runs the new check; `focus-ring`, `changes-review` and `stream-shift` each repeat with Calm UI on. Not verified: VoiceOver by ear, a real iPhone.
 
 ```text
 Run slice 06 of docs/ideas/2026-12-13-calm-and-fun-execution-plan.md only. Fable 5.2, high effort.
