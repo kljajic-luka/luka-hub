@@ -3,14 +3,14 @@
 Updated: 2026-12-14T08:40:00.000Z
 
 ## Done
-- **Calm 04 (2026-12-14, `feat/calm-title-bar`)** Calm Mac title bar: thread menu plus inspector; usage from 80%. Mocks in `docs/ideas/2026-12-13-calm-and-fun/`.
+- **Calm 04 (2026-12-14, `feat/calm-title-bar`)** Calm Mac title bar: thread menu plus inspector; usage from 80%. Mocks in the repo.
 - **Auto-runs slices 1-2 (2026-12-13, `feat/auto-run-dispatcher`)** ADR 0065. Honest endings (#263), self-starting dispatcher, per-job picks, QA separation, retries, 7d cleanup, F1-F5 pack.
 - **Calm 01 (2026-12-13, `feat/calm-measurement`)** Off by default. ⌘K keeps selected text. Craft measures three fixtures and tests rollback.
 
 Older entries and full text: `docs/archive/state-log.md`
 
 ## In flight
-- Calm 05 (message bar, Soot status), then 06 (replies). 05 waits for Luka's look.
+- Calm 05 (message bar, Soot status), then 06 (replies). 05 waits for Luka.
 
 ## Next
 - Calm after 06: slice 02 (Opus 5.5 high), then 03, 07, in `docs/ideas/2026-12-13-calm-and-fun-execution-plan.md`. Luka: Calm UI with VoiceOver.
