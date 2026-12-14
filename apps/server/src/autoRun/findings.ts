@@ -498,6 +498,12 @@ export function findingOutcomeFor(run: FindingRunView): FindingOutcome | null {
 }
 
 /** The title the card shows: the short one, or the long one shortened at a word. */
+/** A title cut at 40 characters can end on a word that leads nowhere: "Title shows marks and". */
+export function dropLooseEnd(title: string): string {
+  const bare = title.replace(/(?:[\s,;:(-]+(?:and|or|but|the|a|an|of|with|that|when))+$/iu, "");
+  return bare.length >= 3 ? bare : title;
+}
+
 export function jobTitle(f: Pick<Finding, "title" | "shortTitle">): string {
   return f.shortTitle?.trim() || clipWords(f.title, SHORT_TITLE_MAX);
 }

@@ -5168,7 +5168,8 @@ export function App() {
   const uncommittedCount = threadChanges.changes?.uncommitted?.files.length ?? 0;
   const changesHeadline = selectedChanges.status === "stale" ? "Stale" : selectedChanges.status === "held" ? "Base changed"
     : selectedChanges.status === "unavailable" ? "Unavailable" : null;
-  const showChangesBadge = viewMode === "thread" && activeWorkspace.kind === "repo" &&
+  // A job's diff is in its Details, and only the gate may merge it.
+  const showChangesBadge = viewMode === "thread" && !jobPage && activeWorkspace.kind === "repo" &&
     (changedCount > 0 || stagedCount > 0 || selectedChanges.status === "held" || selectedChanges.status === "stale" ||
       (selectedChanges.status === "unavailable" && (changesScope !== "thread" || Boolean(shownChanges.error) || uncommittedCount > 0)));
 
@@ -7131,7 +7132,7 @@ export function App() {
                   </>}
                 </button>
               )}
-              {viewMode === "thread" && gitStatus?.clean && !gitError && aheadCommits > 0 && (
+              {viewMode === "thread" && !jobPage && gitStatus?.clean && !gitError && aheadCommits > 0 && (
                 <button
                   type="button"
                   onClick={() => openChanges(null, "branch")}

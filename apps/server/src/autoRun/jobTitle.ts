@@ -1,5 +1,5 @@
 import type { AgentAdapter, AgentResponse, EffortLevel } from "@luka-ai-hub/core";
-import { SHORT_TITLE_MAX } from "./findings.js";
+import { dropLooseEnd, SHORT_TITLE_MAX } from "./findings.js";
 
 /**
  * A job's short title (ADR 0065): Luka's note can be 4,000 characters, the card has room for
@@ -57,6 +57,7 @@ export function parseJobTitle(raw: string): string | null {
     const cut = title.slice(0, SHORT_TITLE_MAX + 1);
     const space = cut.lastIndexOf(" ");
     title = (space >= 12 ? cut.slice(0, space) : title.slice(0, SHORT_TITLE_MAX)).replace(/[\s,;:(-]+$/u, "");
+    title = dropLooseEnd(title);
   }
   return title.charAt(0).toUpperCase() + title.slice(1);
 }
