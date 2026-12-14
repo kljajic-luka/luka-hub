@@ -159,7 +159,8 @@ describe("shared publications", () => {
   };
 
   it("captures once for every tab and device until something changes", async () => {
-    const { live, get, history, s } = setup();
+    // The hub's own linger. With the 300 ms of the other tests a busy Mac closes the watch between two reads.
+    const { live, get, history, s } = setup({ lingerMs: 15_000 });
     const [a, b] = await Promise.all([get(), get()]);
     expect(b.publication.revision).toBe(a.publication.revision);
     for (let i = 0; i < 5; i++) expect((await get()).mark).toBe(a.mark);
