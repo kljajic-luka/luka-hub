@@ -2,6 +2,10 @@
 
 Done entries that left the active `STATE.md`, newest first (ADR 0042 decision 7). The hub moves entries here when it writes the state; agents editing `STATE.md` by hand move the oldest Done entry here too.
 
+## 2026-12-14 (moved by calm 11 match)
+
+- **Calm 06 (2026-12-14, `feat/calm-finished-replies`)** Calm replies: plain model and duration, Copy and Reply options; Hand off inside. Mac thread 27 controls.
+
 ## 2026-12-14 (moved by calm 11)
 
 - **Auto-runs slice 4 (2026-12-14, `feat/auto-run-job-page`)** ADR 0065. A job opens on its result, with one action. Three real runs merged, one Undo.
