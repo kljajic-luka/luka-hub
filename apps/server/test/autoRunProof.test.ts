@@ -224,6 +224,41 @@ describe("verifyProof", () => {
   });
 });
 
+describe("before and after (ADR 0065, slice 4)", () => {
+  const withPictures = { ...pair, webAffected: true, auditRoutes: ["/"], pictures: {} };
+
+  it("takes main's screenshots next to the change's, and says when nothing shows", async () => {
+    const { env: e, calls } = env({});
+    const v = await verifyProof(e, withPictures);
+    expect(v).toMatchObject({ status: "proved", pictures: null });
+    // Nothing differs, so no second set is taken.
+    expect(calls.filter((c) => c.startsWith("shots"))).toEqual(["shots head", "shots base"]);
+  });
+
+  it("a hub on main that does not start, or a throw, never touches the verdict", async () => {
+    const dead = await verifyProof(env({ shots: (tree) => (tree === "base" ? null : defaultQaShots(tree, goodQaProof.script, goodQaProof.routes)) }).env, withPictures);
+    expect(dead.status).toBe("proved");
+    expect(dead).not.toHaveProperty("pictures");
+    const boom = await verifyProof(
+      env({
+        shots: (tree) => {
+          if (tree === "base") throw new Error("no chrome");
+          return defaultQaShots(tree, goodQaProof.script, goodQaProof.routes);
+        }
+      }).env,
+      withPictures
+    );
+    expect(boom.status).toBe("proved");
+    expect(boom).not.toHaveProperty("pictures");
+  });
+
+  it("nobody asked: nothing is taken", async () => {
+    const { env: e, calls } = env({});
+    expect(await verifyProof(e, { ...pair, webAffected: true, auditRoutes: ["/"] })).not.toHaveProperty("pictures");
+    expect(calls.filter((c) => c.startsWith("shots"))).toEqual(["shots head"]);
+  });
+});
+
 const qaPair = { spec: goodQaProof, base: "base000", head: "head000", redCommit: "red0000" };
 const qaRed = `A\t${goodQaProof.script}\n`;
 

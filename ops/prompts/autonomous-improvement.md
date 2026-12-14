@@ -118,7 +118,7 @@ When you are done, write this JSON to the result file (outside the repo, don't c
 If you changed nothing, say which of these it is. Each one is a different ending for Luka, so pick the true one and never a vaguer one:
 
 ```json
-{ "outcome": "already-fixed", "fixedBy": "the full commit id on main that fixed it", "body": "what you checked and what your test shows", "notice": "one or two sentences" }
+{ "outcome": "already-fixed", "fixedBy": "the full commit id on main that fixed it", "line": "what works now, as Luka would say it, at most 60 characters", "body": "what you checked and what your test shows", "notice": "one or two sentences" }
 { "outcome": "cant-reproduce", "body": "exactly what you tried, on which route and width, and what you saw", "notice": "one or two sentences" }
 { "outcome": "protected", "paths": ["the protected files the fix has to change"], "body": "your diagnosis: the cause, with file and line, and the fix you would make", "notice": "one or two sentences" }
 { "outcome": "decision", "question": "the one decision Luka has to make, as a question", "body": "why it is his call, and the options you see", "notice": "one or two sentences" }

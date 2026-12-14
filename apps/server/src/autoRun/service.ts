@@ -29,7 +29,8 @@ import { STAGE_BUDGETS } from "./budget.js";
 import { MIN_QUOTA_HEADROOM, claudeRoom, quotaRoom, readingFromAgyGroups, readingFromClaudeSnapshot, readingFromCodexSnapshot, type QuotaDeltaStatus, type QuotaReading } from "./quota.js";
 import { DEFAULT_DAILY_CAP, FINAL_STATUSES, isValidCap, localDay, type AutoRunRecord } from "./ledger.js";
 import { END_RULES, endOf, endView, runAgent, type AutoRunEndKind, type AutoRunEndView, type RunAgentView } from "./endings.js";
-import { findingLabel, jobTitle, SHORT_TITLE_MAX, type Finding, type FindingStatus, type JobPick } from "./findings.js";
+import { buildPage, fixDraft, type AutoRunPage } from "./page.js";
+import { findingLabel, jobTitle, MAX_NOTE, SHORT_TITLE_MAX, type Finding, type FindingStatus, type JobPick } from "./findings.js";
 import { buildGlance, type AutoRunGlance } from "./glance.js";
 import {
   VERDICT_LABELS,
@@ -173,6 +174,8 @@ export interface AutoRunView extends Omit<AutoRunRecord, "owner" | "agentPid" | 
   repairing?: string;
   /** Screenshots in the run folder, served by `/api/auto-runs/:id/shots/:file`. */
   shots?: AutoRunShot[];
+  /** The job page, line by line (ADR 0065, slice 4). */
+  page?: AutoRunPage;
   /** Joined outcome, exposures, active owner time and quota deltas (ADR 0032 slice 5). */
   outcome?: AutoRunOutcomeView;
   /** A run that stopped at a quota wall with no seat to move to: the restart that waits, or why none does. */
@@ -747,10 +750,10 @@ export class AutoRunService {
       };
     });
     const { cap, source } = this.cap();
-    const runs = shown.map((r) => this.view(r, today, yesterday, now));
     // One switch in the app (ADR 0065): the old kill switch reads as Pause, and Resume lifts both.
     const paused = ledger.paused() || this.runner.killSwitchOn;
     const waiting = this.dispatcher.waiting();
+    const runs = shown.map((r) => this.withPage(this.view(r, today, yesterday, now), waiting));
     return {
       enabled: true,
       at: now.toISOString(),
@@ -794,6 +797,28 @@ export class AutoRunService {
         return day === today ? "today" : day === yesterday ? "yesterday" : "earlier";
       }
     });
+  }
+
+  /** One run with its page, also when it is older than the two days the state holds. Null when unknown. */
+  runView(id: string): AutoRunView | null {
+    const rec = this.runner.ledger.get(id);
+    if (!rec) return null;
+    const now = this.now();
+    return this.withPage(this.view(rec, localDay(now), localDay(yesterdayOf(now)), now), this.dispatcher.waiting());
+  }
+
+  private withPage(view: AutoRunView, waiting: AutoRunWaitingView | null): AutoRunView {
+    const store = this.opts.db.findings;
+    const job = view.finding ? store.get(view.finding.id) : null;
+    return { ...view, page: buildPage({ run: view, job, note: job ? store.noteOf(job.id) : null, newer: this.newerRun(view.id, job), waiting }) };
+  }
+
+  /** The run that has the job now, when it is not this one: the live claim, else the last one that ended. */
+  private newerRun(id: string, job: Finding | null): { threadId?: string } | null {
+    const other = [job?.claimRunId, job?.claimRunId ? null : job?.lastRunId].find((x) => x && x !== id);
+    if (!other || (job?.claimRunId ?? job?.lastRunId) === id) return null;
+    const threadId = this.runner.ledger.get(other)?.threadId;
+    return threadId ? { threadId } : {};
   }
 
   /** Claude's, Codex's and cached Google readings are available so seats show quota before the first Start too. */
@@ -938,8 +963,7 @@ export class AutoRunService {
       ...(r.stranded && !running ? { restart: this.restartOf(r) } : {}),
       canStop: live && r.phase !== "merging",
       canSteer:
-        (live && (r.phase === "preparing" || r.phase === "building" || r.phase === "checking")) ||
-        (!running && ["held", "stopped", "failed"].includes(r.status) && hasWorktree && Boolean(r.conversationId) && AUTO_RUN_SLOTS.includes(r.slot)),
+        (live && (r.phase === "preparing" || r.phase === "building" || r.phase === "checking")) || (!running && this.runner.canResume(r)),
       canDiscard: !running && hasWorktree && r.status !== "merged",
       canRevert: r.status === "merged" && Boolean(r.mergeCommit) && (!r.revert || r.revert.status === "failed"),
       // The ending says whether Luka has to act; a failed run still counts until the hub retries by itself.
@@ -968,6 +992,17 @@ export class AutoRunService {
       // A symlink out of the run's own shots folder is never served.
       const real = fs.realpathSync(full);
       return path.dirname(real) === fs.realpathSync(dir) && fs.statSync(real).isFile() ? real : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** The absolute path of a run's before or after picture, or null when there is none. */
+  picturePath(id: string, side: string): string | null {
+    if ((side !== "before" && side !== "after") || !this.runner.ledger.get(id)?.pictures) return null;
+    const full = path.join(this.runner.autoRunDir, "runs", id, "pictures", `${side}.png`);
+    try {
+      return fs.lstatSync(full).isFile() ? full : null;
     } catch {
       return null;
     }
@@ -1145,6 +1180,10 @@ export class AutoRunService {
     }
     if (activeMs) this.opts.db.outcomes.recordAttention(id, activeMs, this.now());
     const { mode, done } = this.runner.steer(id, message);
+    // A folder that was cleaned up comes back at the same path, and the thread shows it again.
+    const now = this.runner.ledger.get(id);
+    const thread = now?.threadId ? this.opts.db.getThread(now.threadId) : null;
+    if (thread && now?.worktree && thread.worktreePath !== now.worktree) this.opts.db.updateThread(thread.id, { worktreePath: now.worktree });
     void done?.catch(() => undefined);
     this.changed(true);
     return { mode };
@@ -1155,6 +1194,75 @@ export class AutoRunService {
     const rec = await this.runner.discard(id);
     this.changed(true);
     return rec;
+  }
+
+  // ---- The job page's actions (ADR 0065, slice 4) ----
+
+  /** Luka merges or closes a pull request a run left for him. */
+  async decide(id: string, what: "merge" | "close"): Promise<AutoRunRecord> {
+    const rec = what === "merge" ? await this.runner.mergeWaiting(id) : await this.runner.closeWaiting(id);
+    this.clearThreadWorktree(rec);
+    if (rec.threadId && this.opts.db.getThread(rec.threadId)) this.addReceipt(rec);
+    this.syncOutcomeRetro(rec.finding?.id, rec.id);
+    this.changed(true);
+    return rec;
+  }
+
+  /** The text "Fix it in a thread" starts from: Luka's words and the diagnosis. Nothing is sent. */
+  fixThread(id: string): { workspaceId: string; title: string; draft: string; threadId?: string } {
+    const rec = this.runner.ledger.get(id);
+    if (!rec) throw new RunnerError(404, "Unknown run.");
+    const end = endOf(rec);
+    const ws = this.opts.ensureWorkspace();
+    if (!end || !ws) throw new RunnerError(409, "There is nothing to take into a thread yet.");
+    const job = rec.finding ? this.opts.db.findings.get(rec.finding.id) : null;
+    const title = job?.shortTitle ?? job?.title ?? rec.finding?.title ?? rec.title ?? "A job";
+    const open = rec.handoff && this.opts.db.getThread(rec.handoff.threadId) ? rec.handoff.threadId : undefined;
+    return {
+      workspaceId: ws.id,
+      title,
+      draft: fixDraft({ title, note: job ? this.opts.db.findings.noteOf(job.id) : null, end, agent: runAgent(rec), ...(rec.notice ? { notice: rec.notice } : {}) }),
+      ...(open ? { threadId: open } : {})
+    };
+  }
+
+  /** The thread exists: the job leaves "Needs you", and its page leads to the thread. */
+  handOver(id: string, threadId: string): void {
+    const thread = this.opts.db.getThread(threadId);
+    if (!thread || thread.autoRunId) throw new RunnerError(400, "That thread can't take the job.");
+    this.runner.handOver(id, threadId);
+    this.changed(true);
+  }
+
+  /**
+   * Luka says more about a job, or that it still happens: the job runs again by itself and
+   * every later run reads it. Refused while a run works on it, which takes a steer instead.
+   */
+  addDetail(findingId: number, input: { text?: string; runId?: string }): Finding {
+    const store = this.opts.db.findings;
+    const job = store.get(findingId);
+    if (!job) throw new RunnerError(404, "Unknown job.");
+    const text = (input.text ?? "").trim().slice(0, MAX_NOTE);
+    const fixed = job.status === "resolved" ? (input.runId ? this.runner.ledger.get(input.runId)?.end : undefined) : undefined;
+    if (!text && job.status !== "resolved") throw new RunnerError(400, "Say what the next try should know.");
+    const lines = [
+      `Luka: ${text || "It still happens."}`,
+      ...(job.status === "resolved" ? [`An earlier run said this was already fixed${fixed?.fixedBy ? ` in ${fixed.fixedBy}` : ""}. For Luka it still happens, so that claim was wrong or only part of it.`] : [])
+    ];
+    const next = store.addDetail(findingId, lines.join("\n"), this.now());
+    if (!next) throw new RunnerError(409, "A run is working on it now. Write to that run instead.");
+    this.findingsChanged({ wake: "job_added" });
+    return next;
+  }
+
+  /** What a follow-up job has to know about the finished run it follows. Null when the run is unknown. */
+  followUp(runId: string): { runId: string; text: string; route: string } | null {
+    const rec = this.runner.ledger.get(runId);
+    if (!rec) return null;
+    const what = rec.line ?? rec.title ?? rec.finding?.title ?? "a finished job";
+    const where = rec.mergeCommit ? `, merged as ${rec.mergeCommit.slice(0, 12)}${rec.prUrl ? ` (${rec.prUrl})` : ""}` : rec.prUrl ? ` (${rec.prUrl})` : "";
+    const about = rec.finding && rec.finding.title !== what ? ` It came from this note: ${rec.finding.title}` : "";
+    return { runId, text: `"${what}"${where}.${about}`, route: rec.finding?.route ?? "/" };
   }
 
   revert(id: string, activeMs?: number): { status: "running" } {
@@ -1378,7 +1486,7 @@ export class AutoRunService {
     try {
       const thread = this.opts.db.getThread(rec.threadId);
       if (thread && thread.title === firstTitle(rec)) {
-        this.opts.db.updateThread(rec.threadId, { title: clipWords(`${laneLabel(rec.slot)} · ${rec.claim.topic}`, 120) });
+        this.opts.db.updateThread(rec.threadId, { title: clipWords(rec.claim.topic, 120) });
       }
     } catch {
       // The thread was deleted; the run goes on.
@@ -1625,10 +1733,8 @@ export class AutoRunService {
     for (const why of rec.reasons ?? []) if (why !== end?.sentence && why !== end?.detail) lines.push(`- ${why}`);
     if (rec.repairs?.length) lines.push(`- Repaired ${rec.repairs.length === 1 ? "once" : `${rec.repairs.length} times`}: ${rec.repairs.map((x) => x.summary).join("; ")}.`);
     const shots = this.shotsOf(rec.id).shots?.length ?? 0;
-    if (shots) lines.push("", `${shots} screenshot${shots === 1 ? "" : "s"} of the change are in the receipt in the supervisor.`);
-    if (["held", "stopped", "failed"].includes(rec.status) && rec.worktree && fs.existsSync(rec.worktree)) {
-      lines.push("", rec.conversationId ? "The worktree is kept: write below to steer it, or discard it from the supervisor." : "The worktree is kept: discard it from the supervisor.");
-    }
+    if (shots) lines.push("", `${shots} screenshot${shots === 1 ? "" : "s"} of the change ${shots === 1 ? "is" : "are"} in the run's folder.`);
+    if (this.runner.canResume(rec)) lines.push("", "Write below and the agent picks it up where it left off.");
     this.opts.db.addMessage({
       threadId: rec.threadId,
       role: "assistant",
@@ -1763,10 +1869,9 @@ export class AutoRunService {
   }
 }
 
-/** A run's thread title before the agent claims a topic: the slot and its finding. */
+/** A run's thread title before the agent claims a topic: the job in Luka's words, never a seat or a number. */
 function firstTitle(rec: AutoRunRecord): string {
-  const what = rec.finding ? `${findingLabel(rec.finding.id)} ${rec.finding.title}` : rec.id;
-  return clipWords(`${laneLabel(rec.slot)} · ${what}${rec.dryRun ? " (dry run)" : ""}`, 120);
+  return clipWords(`${rec.finding?.title ?? rec.title ?? "A job"}${rec.dryRun ? " (dry run)" : ""}`, 120);
 }
 
 function ordinal(n: number): string {

@@ -242,6 +242,8 @@ export interface FrictionInput {
   messageId?: string;
   /** Explicit agent/model/effort pick for this job (ADR 0065). */
   pick?: JobPick | null;
+  /** Luka wrote it on the page of a finished job: which run, and what that run did. */
+  follows?: { runId: string; text: string };
 }
 
 /** A hub id as it may appear in evidence: no spaces, no control characters, short. */
@@ -255,8 +257,11 @@ export function frictionFinding(input: FrictionInput): FindingInput | { error: s
   if (note.length > MAX_NOTE) return { error: `Keep it under ${MAX_NOTE.toLocaleString("en-US")} characters.` };
   const journey = normalizePath(input.route || "/");
   const view = input.view?.replace(/\s+/g, " ").trim().slice(0, 120);
-  const action = normalizeText(note);
-  if (!action) return { error: "Say in a few words what got in your way." };
+  const words = normalizeText(note);
+  if (!words) return { error: "Say in a few words what got in your way." };
+  // "Make it bigger" after two different fixes is two problems.
+  const follows = input.follows ? evidenceId(input.follows.runId) : "";
+  const action = follows ? `${words} after ${follows}` : words;
   const threadId = evidenceId(input.threadId);
   const messageId = evidenceId(input.messageId);
   const origin = threadId ? `From thread ${threadId}${messageId ? `, message ${messageId}` : ""}` : "";
@@ -270,7 +275,7 @@ export function frictionFinding(input: FrictionInput): FindingInput | { error: s
     invariant: "friction",
     title: clipWords(note, 120),
     route: (input.route || "/").slice(0, 300),
-    evidence: [`Luka: ${note}`, view ? `On screen: ${view}` : "", `Route: ${input.route || "/"}`, input.width ? `Width: ${input.width}px${input.theme ? `, ${input.theme}` : ""}` : "", origin]
+    evidence: [`Luka: ${note}`, input.follows ? `Follow-up to a finished job: ${clipWords(input.follows.text.replace(/\s+/g, " "), 500)}` : "", view ? `On screen: ${view}` : "", `Route: ${input.route || "/"}`, input.width ? `Width: ${input.width}px${input.theme ? `, ${input.theme}` : ""}` : "", origin]
       .filter(Boolean)
       .join("\n"),
     // Luka hit it himself: high impact and confidence; effort unknown.
@@ -1040,6 +1045,20 @@ export class FindingStore {
   /** Luka puts it back in the queue (also from a tombstone: his call overrides it). */
   requeue(id: number, now: Date): Finding | null {
     return this.setByLuka(id, "queued", "Queued again by Luka.", now, { resetAttempts: true });
+  }
+
+  /**
+   * Luka told more about a job: every run after this one reads it next to his first words. A
+   * job that waits for him, or that he says is not fixed after all, goes back in the queue
+   * with a fresh count. Null when the job is unknown or a run works on it now.
+   */
+  addDetail(id: number, evidence: string, now: Date): Finding | null {
+    return this.tx(() => {
+      const f = this.get(id);
+      if (!f || f.status === "claimed" || f.status === "building") return null;
+      this.addObservation(id, "luka", f.route, now.toISOString(), evidence.slice(0, MAX_EVIDENCE));
+      return f;
+    }) && this.requeue(id, now);
   }
 
   private setByLuka(id: number, status: FindingStatus, outcome: string, now: Date, o: { resetAttempts?: boolean } = {}): Finding | null {

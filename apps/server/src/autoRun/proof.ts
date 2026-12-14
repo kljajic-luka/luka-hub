@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { classifyPath, parseNumstat } from "./guardrails.js";
+import { pickPictures, type PictureHint, type PicturePair } from "./pictures.js";
 import type { ShellResult } from "./runner.js";
 
 /**
@@ -319,7 +320,8 @@ export type ProofStatus =
   /** Stopped while it ran. */
   | "aborted";
 
-export type ProofVerdict = { status: "proved"; receipt: ProofReceipt } | { status: Exclude<ProofStatus, "proved">; reason: string; details?: string };
+/** `pictures`: before and after, null when the change shows nowhere, absent when nobody looked. */
+export type ProofVerdict = { status: "proved"; receipt: ProofReceipt; pictures?: PicturePair | null } | { status: Exclude<ProofStatus, "proved">; reason: string; details?: string };
 
 export interface ProofEnv {
   repoDir: string;
@@ -521,13 +523,41 @@ function qaHeadIssue(spec: QaScriptProofSpec, report: QaShotsReport, shortHead: 
   return null;
 }
 
+/** Runs something that may fail without changing the verdict; undefined when it did. */
+async function courtesy<T>(fn: () => Promise<T | undefined>): Promise<T | undefined> {
+  try {
+    return await fn();
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The screens of main next to the change's. Only when they differ is each side shot once
+ * more, to tell the change from what moves by itself. Undefined when the kit did not run.
+ */
+async function beforeAndAfter(env: ProofEnv, o: { baseDir: string; headDir: string; routes: string[]; after: QaShotsReport; hint: PictureHint }): Promise<PicturePair | null | undefined> {
+  const set = (label: string, r: QaShotsReport) => ({ dir: path.join(env.outDir, label), shots: r.shots ?? [] });
+  const after = [set("head-shots", o.after)];
+  const base = await runQaShots(env, o.baseDir, o.routes, "base-shots");
+  if (!base.report) return undefined;
+  const before = [set("base-shots", base.report)];
+  if (!pickPictures(before, after, o.hint)) return null;
+  for (const [tree, label, side] of [[o.baseDir, "base-shots-2", before], [o.headDir, "head-shots-2", after]] as const) {
+    const again = await runQaShots(env, tree, o.routes, label);
+    if (!again.report) return undefined;
+    side.push(set(label, again.report));
+  }
+  return pickPictures(before, after, o.hint);
+}
+
 /**
  * Runs the proof pair. `base` is the main the change will merge into, `redCommit` the
  * run's first commit (tests only), `head` the change. Never touches the run's worktree.
  */
 export async function verifyProof(
   env: ProofEnv,
-  o: { spec: ProofSpec; base: string; head: string; redCommit: string; auditRoutes?: string[]; webAffected?: boolean }
+  o: { spec: ProofSpec; base: string; head: string; redCommit: string; auditRoutes?: string[]; webAffected?: boolean; /** Also look for a before and after (ADR 0065); never part of the verdict. */ pictures?: PictureHint }
 ): Promise<ProofVerdict> {
   const started = Date.now();
   const { spec, base, head, redCommit } = o;
@@ -670,7 +700,10 @@ export async function verifyProof(
         at: (env.now?.() ?? new Date()).toISOString()
       };
       fs.writeFileSync(path.join(env.outDir, "proof-receipt.json"), `${JSON.stringify(receipt, null, 2)}\n`, { mode: 0o600 });
-      return { status: "proved", receipt };
+      // The four runs of the proof already hold both sides twice.
+      const set = (side: string, reports: QaShotsReport[]) => reports.map((r, i) => ({ dir: path.join(env.outDir, `${side}-${i + 1}`), shots: r.shots ?? [] }));
+      const pictures = o.pictures ? await courtesy(async () => pickPictures(set("base", baseRuns), set("head", headRuns), o.pictures)) : undefined;
+      return { status: "proved", receipt, ...(pictures !== undefined ? { pictures } : {}) };
     }
 
     // ---- Vitest proof ----
@@ -723,6 +756,8 @@ export async function verifyProof(
     }
 
     let audit: AuditSummary | undefined;
+    // A change outside the web app shows nowhere on screen.
+    let pictures: PicturePair | null | undefined = o.pictures ? null : undefined;
     if (await isWebAffected()) {
       const routes = o.auditRoutes?.length ? o.auditRoutes : ["/"];
       const shots = await runQaShots(env, headDir, routes, "head-shots");
@@ -732,6 +767,7 @@ export async function verifyProof(
       if (!audit.ok) {
         return { status: "audit-failed", reason: `The screenshot audit failed on head (${short(head)}): ${audit.issues?.join("; ") || "audit failed"}.` };
       }
+      if (o.pictures) pictures = await courtesy(() => beforeAndAfter(env, { baseDir, headDir, routes, after: shots.report as QaShotsReport, hint: o.pictures as PictureHint }));
     }
 
     const receipt: ProofReceipt = {
@@ -752,7 +788,7 @@ export async function verifyProof(
       at: (env.now?.() ?? new Date()).toISOString()
     };
     fs.writeFileSync(path.join(env.outDir, "proof-receipt.json"), `${JSON.stringify(receipt, null, 2)}\n`, { mode: 0o600 });
-    return { status: "proved", receipt };
+    return { status: "proved", receipt, ...(pictures !== undefined ? { pictures } : {}) };
   } finally {
     await env.sweep?.([baseDir, headDir]);
     await removeTree(env, baseDir);

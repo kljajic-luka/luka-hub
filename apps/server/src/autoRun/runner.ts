@@ -53,6 +53,7 @@ import { MIN_QUOTA_HEADROOM, claudeRoom, quotaRoom, readingFromUsage, type Quota
 import { STAGE_BUDGETS, breachOf, canRepair, describeBreach, triageBreach, turnCeilings, type BudgetBreach } from "./budget.js";
 import { NO_TOKENS, compactCount, type TokenCounts } from "./usage.js";
 import type { BreachFacts } from "./budget.js";
+import type { PictureHint, PicturePair } from "./pictures.js";
 import { parseProofSpec, proofSection, verifyProof, type ProofEnv, type ProofReceipt, type ProofVerdict } from "./proof.js";
 import { formatFindings, runReview, type Reviewer, type ReviewOutcome } from "./review.js";
 import { runCoverageReview } from "./coverage.js";
@@ -595,6 +596,24 @@ interface RunPaths {
   promptFile: string;
   logFile: string;
   worktree: string;
+}
+
+/** Finished runs a message from Luka can wake, when their ending allows it (`canResumeEnd`). */
+const RESUMABLE: readonly AutoRunRecord["status"][] = ["held", "stopped", "failed", "ready"];
+
+/** An ending that closed the job, or that another run took over, leaves nothing to pick up. */
+function canResumeEnd(rec: AutoRunRecord): boolean {
+  const kind = endOf(rec)?.kind;
+  return kind !== undefined && !["merged", "already-fixed", "undone", "closed", "superseded", "dry-run"].includes(kind);
+}
+
+/** Why GitHub or the gate will not take it, in words that say what to do. */
+function mergeRefusal(pr: PullRequestSnapshot, reasons: readonly string[]): string {
+  const check = requiredCheckState(pr);
+  if (pr.mergeable === "CONFLICTING") return "It clashes with a newer change. Write below to have the agent bring it up to date.";
+  if (check === "failed") return "The checks on GitHub are red, so it can't merge. Write below what to change, or close it.";
+  if (check !== "passed") return "The checks on GitHub are not done yet. Try again in a few minutes.";
+  return `It can't merge: ${reasons[0] ?? "the merge gate said no."}`;
 }
 
 export class RunnerError extends Error {
@@ -1364,7 +1383,10 @@ export class AutoRunner {
         this.log(`${laneLabel(slot)} ${id}: started (${label}, ${laneEngine(slot).model} ${laneEngine(slot).effort}, dependencies ${deps.how}).`);
         turn = { prompt };
       } else {
-        turn = this.steerTurn(rec, p, start.steer);
+        const gone = await this.bringBack(id, p, control);
+        if (control.stopRequested) return (result = stopped("before the agent started"));
+        if (gone) return (result = broke("setup", gone, { worktree: undefined }));
+        turn = this.steerTurn(this.ledger.get(id) ?? rec, p, start.steer);
       }
 
       for (;;) {
@@ -1436,6 +1458,12 @@ export class AutoRunner {
         }
         if (file.kind === "no-change") {
           // Nothing changed: each reason is its own ending (ADR 0065), never one "No change".
+          const open = this.ledger.get(id);
+          if (open?.prUrl) {
+            // Luka asked something about a change that waits as a pull request: it still waits.
+            this.patch(id, { notice: file.noChange.notice });
+            return (result = this.finish(id, { status: "ready", reasons: [file.noChange.notice] }, { cause: "pr-open", why: "answered", text: file.noChange.body }));
+          }
           const ended = await this.noChange(id, p, control, file.noChange);
           control.abort = null;
           return (result = ended);
@@ -1977,11 +2005,13 @@ export class AutoRunner {
           const env = this.proofEnv(id, p, signal);
           const findingRoute = this.ledger.get(id)?.finding?.route;
           const auditRoutes = findingRoute && findingRoute.startsWith("/") ? [...new Set(["/", findingRoute])] : ["/"];
+          const pictures = this.pictureHint(id);
           this.log(`${id}: waiting for the proof lock.`);
           const proofStarted = this.now().getTime();
-          verdict = await this.withProofLock(() => verifyProof(env, { spec, base, head, redCommit: commits[0], auditRoutes }));
+          verdict = await this.withProofLock(() => verifyProof(env, { spec, base, head, redCommit: commits[0], auditRoutes, pictures }));
           const proofElapsed = Math.max(0, verdict.status === "proved" ? verdict.receipt.durationMs || this.now().getTime() - proofStarted : this.now().getTime() - proofStarted);
           this.recordTiming(id, (t) => ({ ...t, proofMs: t.proofMs + proofElapsed, proofRuns: t.proofRuns + 1 }));
+          if (verdict.status === "proved") this.keepPictures(id, p, verdict.pictures);
           if (verdict.status === "proved" && verdict.receipt.audit?.screenshots.length) {
             const shotSrcDir = path.join(outDir, verdict.receipt.kind === "qa-script" ? "head-1" : "head-shots");
             const shotDestDir = path.join(p.runDir, "shots");
@@ -2017,6 +2047,33 @@ export class AutoRunner {
     this.patch(id, { proof: record });
     this.log(`${id}: proof ${verdict.status}${"reason" in verdict ? `: ${verdict.reason}` : ""}`);
     return verdict;
+  }
+
+  /** Where Luka saw the problem: the route, and the width and theme his note was written at. */
+  private pictureHint(id: string): PictureHint {
+    const ref = this.ledger.get(id)?.finding;
+    if (!ref) return {};
+    const seen = this.opts.findings.observations(ref.id, 5).map((o) => /^Width: (\d+)px(?:, (light|dark))?$/m.exec(o.evidence)).find(Boolean);
+    return {
+      ...(ref.route?.startsWith("/") ? { route: ref.route } : {}),
+      ...(seen ? { width: Number(seen[1]) } : {}),
+      ...(seen?.[2] ? { theme: seen[2] as "light" | "dark" } : {})
+    };
+  }
+
+  /** Saves before and after next to the run. Pictures that cannot be written are only missing. */
+  private keepPictures(id: string, p: RunPaths, pictures: PicturePair | null | undefined): void {
+    const dir = path.join(p.runDir, "pictures");
+    try {
+      fs.rmSync(dir, { recursive: true, force: true });
+      if (pictures) {
+        fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+        for (const side of ["before", "after"] as const) fs.writeFileSync(path.join(dir, `${side}.png`), pictures[side], { mode: 0o600 });
+      }
+      this.patch(id, { pictures: pictures ? { ...pictures.info, at: this.now().toISOString() } : pictures });
+    } catch (err) {
+      this.log(`${id}: could not keep the pictures: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
 
   /** What the merge gate needs from this run: its receipt and its review approval. */
@@ -2164,7 +2221,7 @@ export class AutoRunner {
    * agent found.
    */
   private async noChange(id: string, p: RunPaths, control: RunControl, nc: AutoRunNoChange): Promise<AutoRunRecord> {
-    this.patch(id, { notice: nc.notice });
+    this.patch(id, { notice: nc.notice, ...(nc.line ? { line: nc.line } : {}) });
     const held = async (cause: EndCause, forceClean = false) => {
       const clean = forceClean || (await this.isWorktreeClean(p.worktree));
       if (clean) await this.cleanup(p.worktree, `auto/${id}`);
@@ -2959,12 +3016,11 @@ export class AutoRunner {
       control.requestSteer(text);
       return { mode: "live" };
     }
-    if (!["held", "stopped", "failed"].includes(rec.status)) {
-      throw new RunnerError(409, rec.status === "running" ? "Another process drives this run; steer it there." : `A ${rec.status} run can't be steered.`);
+    if (!RESUMABLE.includes(rec.status) || !canResumeEnd(rec)) {
+      throw new RunnerError(409, rec.status === "running" ? "Another process drives this run; steer it there." : "This job is finished, so it can't pick up where it left off.");
     }
     if (!AUTO_RUN_SLOTS.includes(rec.slot)) throw new RunnerError(409, `${laneLabel(rec.slot)} is retired. Discard this run and start a new one.`);
     if (!rec.conversationId) throw new RunnerError(409, "This run never reached the agent, so there is no conversation to resume. Start a new run instead.");
-    if (!rec.worktree || !fs.existsSync(rec.worktree)) throw new RunnerError(409, "Its worktree is gone. Start a new run instead.");
     if (this.killSwitchOn) throw new RunnerError(409, "The kill switch is on.");
     let finding = rec.finding;
     if (finding) {
@@ -2975,9 +3031,104 @@ export class AutoRunner {
     const fresh = new RunControl();
     this.controls.set(id, fresh);
     const resumed =
-      this.patch(id, { status: "running", phase: "building", reasons: undefined, seenAt: undefined, stranded: undefined, owner: { pid: process.pid, kind: this.opts.owner ?? "cli" }, ...(finding ? { finding } : {}) }) ?? rec;
+      // Its folder may be cleaned up already: the same path comes back, so the agent finds its conversation.
+      this.patch(id, { status: "running", phase: "building", worktree: this.paths(rec).worktree, handoff: undefined, reasons: undefined, seenAt: undefined, stranded: undefined, owner: { pid: process.pid, kind: this.opts.owner ?? "cli" }, ...(finding ? { finding } : {}) }) ?? rec;
     fresh.done = this.drive(resumed, fresh, { steer: text });
     return { mode: "resumed", done: fresh.done };
+  }
+
+  /**
+   * Whether a message from Luka can wake this finished run: it has a conversation, its ending
+   * left something to do, and its job still waits (no later run took it, nothing closed it).
+   */
+  canResume(rec: AutoRunRecord): boolean {
+    if (this.controls.has(rec.id) || !RESUMABLE.includes(rec.status) || !canResumeEnd(rec)) return false;
+    if (!rec.conversationId || !AUTO_RUN_SLOTS.includes(rec.slot)) return false;
+    if (!rec.finding) return true;
+    const f = this.opts.findings.get(rec.finding.id);
+    return Boolean(f && (f.status === "needs-luka" || f.status === "queued") && (f.lastRunId === null || f.lastRunId === rec.id));
+  }
+
+  /** The folder and branch of a run whose worktree was cleaned up, again. Returns why it could not. */
+  private async bringBack(id: string, p: RunPaths, control: RunControl): Promise<string | null> {
+    if (fs.existsSync(p.worktree)) return null;
+    const branch = this.ledger.get(id)?.branch ?? `auto/${id}`;
+    await this.refreshMain();
+    await this.git(["worktree", "prune"]);
+    const kept = (await this.git(["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`])).code === 0;
+    const add = await this.git(["worktree", "add", "--quiet", ...(kept ? [p.worktree, branch] : ["--no-track", "-b", branch, p.worktree, "origin/main"])]);
+    if (add.code !== 0) return `git worktree add failed: ${add.stderr.trim()}`;
+    const deps = await this.prepareDeps(p.worktree, p.runDir, control.step(false));
+    control.abort = null;
+    return deps.ok || deps.aborted ? null : (deps.reason ?? "Could not install the dependencies.");
+  }
+
+  // ---- A pull request that waits for Luka (ADR 0065, row 7) ----
+
+  private readonly deciding = new Set<string>();
+
+  /** Runs one decision on a waiting pull request; a second press meanwhile is refused. */
+  private async decide(id: string, act: (rec: AutoRunRecord & { prUrl: string }) => Promise<AutoRunRecord>): Promise<AutoRunRecord> {
+    const rec = this.ledger.get(id);
+    if (!rec) throw new RunnerError(404, "Unknown run.");
+    if (rec.status !== "ready" || !rec.prUrl || rec.dryRun || this.controls.has(id)) throw new RunnerError(409, "Nothing waits for you here any more.");
+    if (this.deciding.has(id)) throw new RunnerError(409, "It is already on its way.");
+    this.deciding.add(id);
+    try {
+      return await act({ ...rec, prUrl: rec.prUrl });
+    } finally {
+      this.deciding.delete(id);
+    }
+  }
+
+  /**
+   * Luka pressed Merge. His look stands in for the proof and the review; the required check,
+   * the size limits and the protected paths hold as for every merge (`checkMergeReady`).
+   */
+  async mergeWaiting(id: string): Promise<AutoRunRecord> {
+    return this.decide(id, async (rec) => {
+      let pr = await this.readPr(rec.prUrl);
+      // GitHub works out whether it can merge only when asked.
+      for (let i = 0; i < 3 && pr?.state === "OPEN" && pr.mergeable === "UNKNOWN"; i += 1) {
+        await this.sleep(2_000);
+        pr = await this.readPr(rec.prUrl);
+      }
+      if (!pr) throw new RunnerError(409, "GitHub did not answer. Try again in a moment.");
+      if (pr.state === "OPEN") {
+        const gate = checkMergeReady(pr, { kind: "luka" });
+        if (!gate.ok) throw new RunnerError(409, mergeRefusal(pr, gate.reasons));
+        const merge = await this.gh(["pr", "merge", rec.prUrl, "--squash", "--delete-branch", "--match-head-commit", pr.headRefOid]);
+        if (merge.code !== 0) throw new RunnerError(409, `GitHub did not merge it: ${merge.stderr.trim().split("\n")[0].slice(0, 200)}`);
+      }
+      return this.settleDecided(rec, "You merged it.");
+    });
+  }
+
+  /** Luka pressed Close: the pull request closes, and its job is parked like a Stop. */
+  async closeWaiting(id: string): Promise<AutoRunRecord> {
+    return this.decide(id, async (rec) => {
+      const close = await this.gh(["pr", "close", rec.prUrl, "--delete-branch"]);
+      const state = close.code === 0 ? null : await this.prState(rec.prUrl);
+      if (close.code !== 0 && state?.state === "OPEN") throw new RunnerError(409, `GitHub did not close it: ${close.stderr.trim().split("\n")[0].slice(0, 200)}`);
+      return this.settleDecided(rec, "You closed it.");
+    });
+  }
+
+  private async settleDecided(rec: AutoRunRecord & { prUrl: string }, why: string): Promise<AutoRunRecord> {
+    const state = await this.prState(rec.prUrl);
+    if (state?.state !== "MERGED" && state?.state !== "CLOSED") throw new RunnerError(409, "GitHub has not caught up yet. Try again in a moment.");
+    const settled = await this.settlePr(rec, { state: state.state, ...(state.mergeCommit ? { mergeCommit: state.mergeCommit } : {}) }, why);
+    await this.git(["worktree", "prune"]);
+    return settled;
+  }
+
+  /** Luka took the job into a normal thread ("Fix it in a thread"): that thread carries it now. */
+  handOver(id: string, threadId: string): AutoRunRecord {
+    const rec = this.ledger.get(id);
+    if (!rec) throw new RunnerError(404, "Unknown run.");
+    const end = endOf(rec);
+    if (!end || this.controls.has(id) || !["protected", "too-large", "handed-over"].includes(end.kind)) throw new RunnerError(409, "This job does not need a thread.");
+    return (this.patch(id, { status: rec.status, handoff: { threadId, at: this.now().toISOString() }, end: { ...end, kind: "handed-over", sentence: "You took it into a thread" } }) ?? rec) as AutoRunRecord;
   }
 
   /** Removes a finished run's worktree and local branch (held, stopped, failed or ready). */
@@ -3198,28 +3349,30 @@ export class AutoRunner {
     const settled: AutoRunRecord[] = [];
     for (const rec of this.ledger.runs()) {
       if (rec.status !== "ready" || !rec.prUrl || rec.dryRun || this.controls.has(rec.id)) continue;
+      if (this.deciding.has(rec.id)) continue;
       const state = await this.prState(rec.prUrl);
       if (state?.state !== "MERGED" && state?.state !== "CLOSED") continue;
-      this.patch(
-        rec.id,
-        state.state === "MERGED"
-          ? {
-              status: "merged",
-              ...(state.mergeCommit ? { mergeCommit: state.mergeCommit } : {}),
-              reasons: ["Merged on GitHub after the run left it for you."],
-              end: this.endFor(rec.id, { cause: "merged", line: rec.line ?? rec.title })
-            }
-          : { status: "stopped", reasons: ["The PR was closed on GitHub; nothing was merged."], end: this.endFor(rec.id, { cause: "closed" }) }
-      );
-      if (rec.worktree) {
-        await this.git(["worktree", "remove", "--force", rec.worktree]);
-        fs.rmSync(rec.worktree, { recursive: true, force: true });
-      }
-      for (const branch of new Set([rec.branch, `auto/${rec.id}`])) if (branch) await this.git(["branch", "-D", branch]);
-      settled.push(this.patch(rec.id, { worktree: undefined }) as AutoRunRecord);
+      const why = state.state === "MERGED" ? "Merged on GitHub after the run left it for you." : "The PR was closed on GitHub; nothing was merged.";
+      settled.push(await this.settlePr(rec, { ...state, state: state.state }, why));
     }
     if (settled.length) await this.git(["worktree", "prune"]);
     return settled;
+  }
+
+  /** A waiting pull request was merged or closed: the run ends that way and its folder and branch go. */
+  private async settlePr(rec: AutoRunRecord, state: { state: "MERGED" | "CLOSED"; mergeCommit?: string }, why: string): Promise<AutoRunRecord> {
+    this.patch(
+      rec.id,
+      state.state === "MERGED"
+        ? { status: "merged", ...(state.mergeCommit ? { mergeCommit: state.mergeCommit } : {}), reasons: [why], end: this.endFor(rec.id, { cause: "merged", line: rec.line ?? rec.title }) }
+        : { status: "stopped", reasons: [why], end: this.endFor(rec.id, { cause: "closed" }) }
+    );
+    if (rec.worktree) {
+      await this.git(["worktree", "remove", "--force", rec.worktree]);
+      fs.rmSync(rec.worktree, { recursive: true, force: true });
+    }
+    for (const branch of new Set([rec.branch, `auto/${rec.id}`])) if (branch) await this.git(["branch", "-D", branch]);
+    return this.patch(rec.id, { worktree: undefined }) as AutoRunRecord;
   }
 
   private async isOrphanAgentProcess(rec: AutoRunRecord, runDir: string, psCmd: string): Promise<boolean> {

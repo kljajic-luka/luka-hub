@@ -480,7 +480,7 @@ const ROWS: Row[] = [
     name: "the agent used up its budget before it had a test",
     hub: { agent: () => ({ ...overTools, usage: { input: 700_000, output: 90_000, thinking: 0, cacheRead: 0 } }) },
     run: once(),
-    want: { status: "held", kind: "retry", sentence: "The agent used up its budget. Another try starts by itself.", group: "again", job: "queued", tries: 1, pushed: false }
+    want: { status: "held", kind: "retry", sentence: "The job needed more than one run may use. Another try starts by itself.", group: "again", job: "queued", tries: 1, pushed: false }
   },
   {
     row: 9,
@@ -699,6 +699,106 @@ describe("every way a run can end (ADR 0065)", () => {
     expect(h.findings.get(1)).toMatchObject({ status: "resolved", end: "merged" });
   });
 
+  // ---- What Luka can do on the job page (slice 4) ----
+
+  const ciRed = (state: { ci: string; mergeable?: string }): Partial<ShellOpts> => ({
+    ci: "failed",
+    on: (cmd, args) =>
+      cmd === "gh" && args[1] === "view" && !args.includes("--jq") && state.ci === "SUCCESS"
+        ? { code: 0, stdout: JSON.stringify(pr({ mergeable: state.mergeable ?? "MERGEABLE" })) }
+        : undefined
+  });
+
+  it("Merge on the page: refused while the checks are red or it clashes, then merged, and the job is fixed", async () => {
+    const state = { ci: "FAILURE" } as { ci: string; mergeable?: string };
+    const h = hub({ shell: ciRed(state) });
+    const rec = await h.runner.runOne(1, "");
+    expect(rec).toMatchObject({ status: "ready", end: { kind: "pr-open" } });
+    await expect(h.runner.mergeWaiting(rec.id)).rejects.toThrow("The checks on GitHub are red, so it can't merge. Write below what to change, or close it.");
+    state.ci = "SUCCESS";
+    state.mergeable = "CONFLICTING";
+    await expect(h.runner.mergeWaiting(rec.id)).rejects.toThrow("It clashes with a newer change.");
+    expect(h.m.calls.some((c) => c.cmd === "gh" && c.args[1] === "merge")).toBe(false);
+    state.mergeable = "MERGEABLE";
+    const [merged, second] = await Promise.allSettled([h.runner.mergeWaiting(rec.id), h.runner.mergeWaiting(rec.id)]);
+    expect(merged).toMatchObject({ status: "fulfilled", value: { status: "merged", mergeCommit: "feedc0de", end: { kind: "merged" } } });
+    expect(second).toMatchObject({ status: "rejected", reason: { message: "It is already on its way." } });
+    // Never past a head nobody looked at.
+    expect(h.m.calls.find((c) => c.cmd === "gh" && c.args[1] === "merge")?.args).toEqual(expect.arrayContaining(["--squash", "--match-head-commit", "abc"]));
+    expect(h.findings.get(1)).toMatchObject({ status: "resolved", end: "merged" });
+    await expect(h.runner.mergeWaiting(rec.id)).rejects.toThrow("Nothing waits for you here any more.");
+  });
+
+  it("Close on the page: the pull request closes and the job is parked", async () => {
+    let closed = false;
+    const h = hub({
+      shell: {
+        ci: "failed",
+        on: (cmd, args) => {
+          if (cmd === "gh" && args[1] === "close") return ((closed = true), { code: 0 });
+          return closed && cmd === "gh" && args[1] === "view" && args.includes("--jq") ? { code: 0, stdout: "CLOSED\t\n" } : undefined;
+        }
+      }
+    });
+    const rec = await h.runner.runOne(1, "");
+    expect(await h.runner.closeWaiting(rec.id)).toMatchObject({ status: "stopped", end: { kind: "closed" } });
+    expect(h.findings.get(1)).toMatchObject({ status: "needs-luka", end: "closed" });
+    expect(h.findings.claim("next-run", 1, new Date())).toBeNull();
+  });
+
+  it("Fix in a thread: the job leaves the list of what needs Luka and nothing starts it again", async () => {
+    const h = hub({ agent: writes(said.protected) });
+    const rec = await h.runner.runOne(1, "");
+    expect(rec.end?.kind).toBe("protected");
+    expect(h.runner.handOver(rec.id, "thread-9")).toMatchObject({ status: "held", handoff: { threadId: "thread-9" }, end: { kind: "handed-over", sentence: "You took it into a thread" } });
+    expect(h.findings.get(1)).toMatchObject({ status: "needs-luka", end: "handed-over" });
+    expect(h.findings.claim("next-run", 1, new Date())).toBeNull();
+    // The diagnosis stays with the job.
+    expect(h.runner.ledger.get(rec.id)?.end?.detail).toContain("marked stopped");
+    const merged = await hub().runner.runOne(1, "");
+    expect(() => h.runner.handOver(merged.id, "t")).toThrow("Unknown run.");
+  });
+
+  it("Answer: the same conversation goes on, in the same folder, after the folder was cleaned up", async () => {
+    let commits = 0;
+    const h = hub({
+      agent: (input, n) => {
+        if (n > 1) commits = 1;
+        return writes(n === 1 ? said.decision : goodResult)(input);
+      },
+      // It changed nothing at first, so its folder and branch go right away.
+      shell: { on: (cmd, args) => (cmd === "git" && args[0] === "rev-list" && args.includes("--count") && commits === 0 ? { code: 0, stdout: "0\n" } : undefined) }
+    });
+    const rec = await h.runner.runOne(1, "");
+    expect(rec).toMatchObject({ status: "held", end: { kind: "decision" } });
+    const first = h.m.calls.find((c) => c.cmd === "git" && c.args[0] === "worktree" && c.args[1] === "add")!;
+    const folder = first.args.at(-2)!;
+    expect(h.runner.ledger.get(rec.id)?.worktree).toBeUndefined();
+    fs.rmSync(folder, { recursive: true, force: true });
+    expect(h.runner.canResume(h.runner.ledger.get(rec.id)!)).toBe(true);
+    const { mode, done } = h.runner.steer(rec.id, "The last one.");
+    expect(mode).toBe("resumed");
+    const after = await done!;
+    expect(after).toMatchObject({ id: rec.id, status: "merged", end: { kind: "merged" } });
+    expect(h.agent.inputs[1]).toMatchObject({ cwd: folder, conversationId: "conv-1" });
+    expect(h.agent.inputs[1].prompt).toContain("The last one.");
+    expect(h.findings.get(1)).toMatchObject({ status: "resolved" });
+    // A finished job is not picked up again: what Luka writes now is a follow-up.
+    expect(h.runner.canResume(after)).toBe(false);
+    expect(() => h.runner.steer(rec.id, "And bigger.")).toThrow("This job is finished");
+  });
+
+  it("a question about a waiting change leaves the change waiting", async () => {
+    const h = hub({ shell: { ci: "failed" }, agent: (input, n) => writes(n === 1 ? goodResult : said.decision, n === 1 ? goodProof : null)(input) });
+    const rec = await h.runner.runOne(1, "");
+    expect(rec).toMatchObject({ status: "ready", end: { kind: "pr-open" } });
+    const n = h.agent.inputs.length;
+    const last = await h.runner.steer(rec.id, "Why this way?").done!;
+    expect(h.agent.inputs.length).toBeGreaterThan(n);
+    expect(last).toMatchObject({ status: "ready", prUrl: rec.prUrl, end: { kind: "pr-open" } });
+    expect(h.findings.get(1)).toMatchObject({ status: "needs-luka", end: "pr-open" });
+  });
+
   it("asking for another try after the tries ran out starts the count again", async () => {
     const h = hub({ agent: () => ({ errors: ["spawn agy EPIPE"] }) });
     await tries(1, 1, 1)(h);
@@ -720,7 +820,7 @@ describe("every way a run can end (ADR 0065)", () => {
     const rowsWithRule = END_KINDS.map((k) => END_RULES[k].row).filter((n): n is number => n !== null);
     for (const row of rowsWithRule) expect(tested.has(row)).toBe(true);
     const reached = new Set<AutoRunEndKind>([...ROWS.map((r) => r.want.kind), "interrupted", "undone", "closed"]);
-    expect(END_KINDS.filter((k) => !reached.has(k))).toEqual(["superseded"]);
+    expect(END_KINDS.filter((k) => !reached.has(k))).toEqual(["handed-over", "superseded"]);
   });
 });
 

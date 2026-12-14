@@ -46,6 +46,8 @@ export interface GlanceNeed extends GlanceJob {
   label: string;
   /** The job, for Try again. */
   jobId?: number;
+  /** Its last run, for Fix. */
+  runId?: string;
 }
 
 export interface GlanceDone extends GlanceJob {
@@ -137,7 +139,7 @@ export const GLANCE_MAX_PRESS = 8;
 const LINE_CHARS = 56;
 const LINE_WORDS = 12;
 
-const STEP_OF: Record<AutoRunPhase, GlanceStep> = {
+export const STEP_OF: Record<AutoRunPhase, GlanceStep> = {
   preparing: 0,
   building: 0,
   checking: 1,
@@ -147,7 +149,7 @@ const STEP_OF: Record<AutoRunPhase, GlanceStep> = {
   merging: 2
 };
 
-const STEP_WORDS: Record<GlanceStep, [string, string, string]> = {
+export const STEP_WORDS: Record<GlanceStep, [string, string, string]> = {
   0: ["Building", "Check", "Merge"],
   1: ["Built", "Checking", "Merge"],
   2: ["Built", "Checked", "Merging"]
@@ -164,7 +166,7 @@ const PHASE_NOW: Record<AutoRunPhase, string> = {
   merging: "Merging"
 };
 
-const ACTION_LABEL: Record<GlanceAction, string> = {
+export const ACTION_LABEL: Record<GlanceAction, string> = {
   fix: "Fix",
   answer: "Answer",
   look: "Look",
@@ -176,6 +178,7 @@ const ACTION_LABEL: Record<GlanceAction, string> = {
 const QUIET_WORD: Partial<Record<AutoRunEndKind, string>> = {
   stopped: "Stopped",
   closed: "Closed",
+  "handed-over": "In a thread",
   undone: "Undone",
   "dry-run": "Dry run"
 };
@@ -238,11 +241,11 @@ function plainTitle(raw: string): string {
   return cut.charAt(0).toUpperCase() + cut.slice(1);
 }
 
-function runTitle(run: GlanceRun): string {
+export function runTitle(run: GlanceRun): string {
   return plainTitle(run.jobTitle ?? run.finding?.title ?? run.title ?? "A job");
 }
 
-function nowLine(run: GlanceRun): string {
+export function nowLine(run: GlanceRun): string {
   const phase = run.phase ?? "preparing";
   if (phase === "publishing" && run.queuePosition && run.queuePosition > 1) return "Next in line to merge";
   if (run.now && run.now.source !== "phase" && run.now.text.trim()) return line(run.now.text) || PHASE_NOW[phase];
@@ -300,8 +303,9 @@ export function buildGlance(input: GlanceInput): AutoRunGlance {
     const rule = f.end ? END_RULES[f.end] : null;
     if (rule && rule.group !== "needs-you") continue; // Stopped and closed are his own calls: a quiet line.
     if (liveJobs.has(`job-${f.id}`)) continue;
-    const action = (rule?.action ?? "look") as GlanceAction;
     const threadId = input.threadOf(f);
+    // A job that waits before it ever ran has no page to look at: its one answer is to let it start.
+    const action = (rule?.action ?? (threadId ? "look" : "try-again")) as GlanceAction;
     needs.push({
       key: `job-${f.id}`,
       jobId: f.id,
@@ -309,14 +313,15 @@ export function buildGlance(input: GlanceInput): AutoRunGlance {
       ...(threadId ? { threadId } : {}),
       why: line(f.outcome ?? "") || "It waits for you",
       action,
-      label: ACTION_LABEL[action]
+      label: rule || threadId ? ACTION_LABEL[action] : "Start",
+      ...(f.lastRunId ? { runId: f.lastRunId } : {})
     });
   }
   // A run from before jobs existed that still waits for a look.
   for (const r of input.runs) {
     if (r.finding || r.dryRun || r.status === "running" || r.end?.group !== "needs-you") continue;
     const action = (r.end.action ?? "look") as GlanceAction;
-    needs.push({ key: jobKey(r), title: runTitle(r), ...(r.threadId ? { threadId: r.threadId } : {}), why: line(r.end.sentence), action, label: ACTION_LABEL[action] });
+    needs.push({ key: jobKey(r), title: runTitle(r), ...(r.threadId ? { threadId: r.threadId } : {}), why: line(r.end.sentence), action, label: ACTION_LABEL[action], runId: r.id });
   }
   const needsJobs = new Set(needs.map((n) => n.key));
 
