@@ -3,6 +3,7 @@ import path from "node:path";
 import { bootHub } from "../hub.mjs";
 import { openSampleThread } from "../openThread.mjs";
 import { measure, settleSurface, visibleControls } from "./calm.mjs";
+import { closeCalmPage, openCalmPage } from "./calmPage.mjs";
 
 export const CALM_FIXTURES = ["legacy", "idle", "active"];
 export const CALM_THEMES = ["dark", "light"];
@@ -245,28 +246,14 @@ export async function auditCalm(browser, scratch, out) {
           const mobile = width === 390;
           let page;
           try {
-            page = await browser.page();
-            await page.setViewport({ width, height: mobile ? 844 : 900, mobile, scale: mobile ? 2 : 1 });
-            await page.setMedia({ theme, reducedMotion: false });
-            await page.addInitScript(`localStorage.clear(); sessionStorage.clear();
-              localStorage.setItem("luka_hub_theme_v2","1");
-              localStorage.setItem("luka_hub_theme", "${theme}");
-              localStorage.setItem("luka_hub_sidebar_open_projects",'["qa-rhythm","qa-studio"]');
-              ${!legacy ? 'localStorage.setItem("calmUi","1");' : ""}`);
-            await page.goto(hub.base);
-            await page.waitFor(`[data-calm-ui="${!legacy}"] [data-craft="home"]`);
-            if (!legacy) {
-              await page.waitFor(`[data-usage-pill][title*="${fixture === "idle" ? 22 : 95}%"]`);
-              if (!mobile) await page.waitFor('aside [data-project-row="qa-studio"]');
-            }
+            page = await openCalmPage(browser, hub.base, {
+              theme, width, scale: mobile ? 2 : 1, calm: !legacy, thread: false,
+              ready: legacy ? [] : [`[data-usage-pill][title*="${fixture === "idle" ? 22 : 95}%"]`, ...(mobile ? [] : ['aside [data-project-row="qa-studio"]'])]
+            });
           } catch (err) {
             const msg = errorText(err);
             for (const surface of CALM_SURFACES) {
               errors.push({ name: [fixture, surface, width, theme].join("-"), fixture, surface, width, theme, error: msg });
-            }
-            if (page) {
-              await page.evaluate("localStorage.clear(); sessionStorage.clear()").catch(() => undefined);
-              await page.close().catch(() => undefined);
             }
             continue;
           }
@@ -308,8 +295,7 @@ export async function auditCalm(browser, scratch, out) {
               }
             }
           } finally {
-            await page.evaluate("localStorage.clear(); sessionStorage.clear()").catch(() => undefined);
-            await page.close().catch(() => undefined);
+            await closeCalmPage(page);
           }
         }
       }

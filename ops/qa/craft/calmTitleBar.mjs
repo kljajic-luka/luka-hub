@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { accessibilityIssues, settleSurface, visibleControls } from "./calm.mjs";
-import { bootHub } from "../hub.mjs";
-import { openSampleThread, setDraft } from "../openThread.mjs";
+import { accessibilityIssues, settleSurface } from "./calm.mjs";
+import { clickDrawn, labelsIn, setCalm, shots, textOf, withCalmPage, withHub } from "./calmPage.mjs";
+import { setDraft } from "../openThread.mjs";
+import { waitInPage } from "../wait.mjs";
 
 // ADR 0066 slice 04: the calm Mac title bar. Two controls at rest; what left the bar is in the
 // title menu; a diff and a usage warning still show when there is one, and never stop a send.
@@ -24,54 +25,32 @@ const USAGE = [
   ["stale", { ...usage(0.2, 0.3), observedAt: hours(-25), windows: [{ window: "5h", usedFraction: 0.2, resetsAt: hours(-20) }, { window: "week", usedFraction: 0.3, resetsAt: hours(72) }] }, "stale"]
 ];
 
-async function openCalm(browser, base, theme = "dark") {
-  const page = await browser.page();
-  await page.setViewport({ width: 1440, height: 900, mobile: false, scale: 1 });
-  await page.setMedia({ theme, reducedMotion: false });
-  await page.addInitScript(`localStorage.clear(); sessionStorage.clear();
-    localStorage.setItem("luka_hub_theme_v2","1");
-    localStorage.setItem("luka_hub_theme", "${theme}");
-    localStorage.setItem("luka_hub_sidebar_open_projects",'["qa-rhythm","qa-studio"]');
-    localStorage.setItem("calmUi","1");`);
-  await page.goto(base);
-  await page.waitFor('[data-calm-ui="true"] [data-craft="home"]');
-  await openSampleThread(page, 1440);
-  await page.waitFor('[data-craft="title-menu"]');
-  await page.waitFor('header [data-usage-anchor], header [data-usage-pill]');
-  await page.sleep(500);
-  await settleSurface(page);
-  const centre = (selector) => page.evaluate(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
-  // A real press and release where the control is drawn: what is hit, not what is in the DOM.
-  const click = async (selector) => {
-    await page.waitFor(selector);
-    const p = await centre(selector);
-    await page.mouseDown(p.x, p.y);
-    await page.mouseUp(p.x, p.y);
-    await page.sleep(120);
-  };
-  const header = () => page.evaluate(`(${visibleControls})().filter((c) => c.region === "header").map((c) => c.label)`);
-  const item = (name) => `[role="menu"][aria-label="Thread menu"] [data-menu-item="${name}"]`;
-  const openMenu = async () => {
-    if (!(await page.evaluate(`Boolean(document.querySelector('[role="menu"][aria-label="Thread menu"]'))`))) await click('[data-craft="title-menu"]');
-    await page.waitFor('[role="menu"][aria-label="Thread menu"]');
+const READY = ['[data-craft="title-menu"]', "header [data-usage-anchor], header [data-usage-pill]"];
+const MENU = '[role="menu"][aria-label="Thread menu"]';
+const item = (name) => `${MENU} [data-menu-item="${name}"]`;
+
+/** This check's own words for the shared actions. */
+const on = (page) => ({
+  click: (selector) => clickDrawn(page, selector),
+  header: () => labelsIn(page, "header"),
+  text: (selector) => textOf(page, selector),
+  openMenu: async () => {
+    if (!(await page.evaluate(`Boolean(document.querySelector('${MENU}'))`))) await clickDrawn(page, '[data-craft="title-menu"]');
+    await page.waitFor(MENU);
     await page.sleep(180);
-  };
-  const text = (selector) => page.evaluate(`document.querySelector(${JSON.stringify(selector)})?.innerText ?? null`);
-  return { page, click, header, item, openMenu, text };
-}
+  }
+});
 
 export async function titleBar(browser, scratch, out) {
   fs.mkdirSync(scratch, { recursive: true });
-  if (out) fs.mkdirSync(out, { recursive: true });
-  const shot = async (page, name) => { if (out) await page.screenshot(path.join(out, `title-bar-${name}.png`)); };
+  const shot = shots(out, "title-bar");
   const notes = [];
 
   // ---- at rest, and every moved action ----
-  let hub = await bootHub(path.join(scratch, "idle"), { calmFixture: "idle" });
-  try {
+  await withHub(path.join(scratch, "idle"), { calmFixture: "idle" }, async (hub) => {
     for (const theme of ["dark", "light"]) {
-      const { page, click, header, item, openMenu, text } = await openCalm(browser, hub.base, theme);
-      try {
+      await withCalmPage(browser, hub.base, { name: theme, shot, theme, ready: READY }, async (page) => {
+        const { click, header, openMenu, text } = on(page);
         const title = "Rhythm / Practice streaks on the home screen. Thread menu";
         assert.deepEqual(await header(), [title, "Show inspector"], `${theme}: the title bar at rest`);
         assert.deepEqual(await accessibilityIssues(page), [], `${theme}: at rest`);
@@ -90,7 +69,7 @@ export async function titleBar(browser, scratch, out) {
         assert.deepEqual(rows, ["rename", "pin", "density", "sound", "search", "usage", "auto-runs", "friction"], `${theme}: menu rows`);
         assert.deepEqual(await accessibilityIssues(page), [], `${theme}: menu open`);
         await shot(page, `menu-${theme}`);
-        if (theme === "light") continue;
+        if (theme === "light") return;
 
         // Keyboard: arrows and End move, a letter jumps, Esc gives the focus back.
         const focused = () => page.evaluate("document.activeElement?.dataset.menuItem ?? document.activeElement?.dataset.craft ?? document.activeElement?.tagName");
@@ -215,27 +194,18 @@ export async function titleBar(browser, scratch, out) {
         assert.match(await text('[data-craft="title-menu"]'), /Practice streaks on the home screen/);
 
         // Calm off: the old bar is back, with the same thread.
-        await page.evaluate(`(localStorage.setItem("calmUi", "0"), window.dispatchEvent(new Event("luka:calmUi")), true)`);
+        await setCalm(page, false);
         await page.waitFor('header button[aria-label^="Turn sounds"]');
         assert((await header()).length > 5, "the legacy title bar");
         notes.push(`rest ${JSON.stringify(await header())}`);
-      } catch (err) {
-        await shot(page, `failure-${theme}`);
-        throw err;
-      } finally {
-        await page.evaluate("localStorage.clear(); sessionStorage.clear()").catch(() => undefined);
-        await page.close();
-      }
+      });
     }
-  } finally {
-    hub.child.kill("SIGKILL");
-  }
+  });
 
   // ---- usage: 79 and 80% of each window, out of usage, an old reading ----
   for (const [name, reading, want] of USAGE) {
-    hub = await bootHub(path.join(scratch, name), { calmFixture: "idle", claudeUsage: reading });
-    const { page, click, header, text } = await openCalm(browser, hub.base);
-    try {
+    await withHub(path.join(scratch, name), { calmFixture: "idle", claudeUsage: reading }, (hub) => withCalmPage(browser, hub.base, { name: `usage-${name}`, shot, ready: READY }, async (page) => {
+      const { click, header } = on(page);
       const got = await page.evaluate(`(() => { const p = document.querySelector("header [data-usage-pill]"); return p ? p.dataset.usageSignal ?? "shown" : null; })()`);
       assert.equal(got, want, `usage ${name}`);
       assert.equal((await header()).length, want ? 3 : 2, `usage ${name}: title bar controls`);
@@ -251,30 +221,15 @@ export async function titleBar(browser, scratch, out) {
       await setDraft(page, "Does a rest day break the streak?");
       assert.equal(await page.evaluate(`document.querySelector('button[aria-label="Send"], button[aria-label="Send message"], form button[type="submit"]')?.disabled ?? false`), false, `usage ${name}: send is enabled`);
       await page.press("Enter");
-      const end = Date.now() + 6000;
-      let now = sent;
-      while (Date.now() < end && now <= sent) {
-        await page.sleep(100);
-        now = await page.evaluate(`document.querySelectorAll('[data-message-id]').length`);
-      }
-      assert(now > sent, `usage ${name}: the message was not sent`);
+      assert(await waitInPage(page, `document.querySelectorAll('[data-message-id]').length > ${sent}`, 6000), `usage ${name}: the message was not sent`);
       notes.push(`usage ${name}: ${want ?? "quiet"}, sent`);
-      void text;
-    } catch (err) {
-      await shot(page, `failure-usage-${name}`);
-      throw err;
-    } finally {
-      await page.evaluate("localStorage.clear(); sessionStorage.clear()").catch(() => undefined);
-      await page.close();
-      hub.child.kill("SIGKILL");
-    }
+    }));
   }
 
   // ---- changes: dirty shows the badge, a failed refresh says Stale, a click opens the review ----
-  hub = await bootHub(path.join(scratch, "active"), { calmFixture: "active" });
-  try {
-    const { page, click, header } = await openCalm(browser, hub.base);
-    try {
+  await withHub(path.join(scratch, "active"), { calmFixture: "active" }, (hub) =>
+    withCalmPage(browser, hub.base, { name: "changes", shot, ready: READY }, async (page) => {
+      const { click, header } = on(page);
       await page.waitFor('[data-review-badge][title*="1 changed file (+2 −0)"]');
       await page.waitFor('header [data-usage-pill][data-usage-signal="warn"]');
       await settleSurface(page);
@@ -300,15 +255,6 @@ export async function titleBar(browser, scratch, out) {
       await page.waitFor('[data-craft="inspector-shell"][data-open="false"]');
       await page.press("Meta+Shift+d");
       await page.waitFor('[data-craft="changes-review"]');
-    } catch (err) {
-      await shot(page, "failure-changes");
-      throw err;
-    } finally {
-      await page.evaluate("localStorage.clear(); sessionStorage.clear()").catch(() => undefined);
-      await page.close();
-    }
-  } finally {
-    hub.child.kill("SIGKILL");
-  }
+    }));
   return notes;
 }

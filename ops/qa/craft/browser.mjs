@@ -551,3 +551,54 @@ export function backdropFiltersInPage() {
     })
     .map((e) => `${e.tagName.toLowerCase()}.${String(e.className).split(" ").slice(0, 3).join(".")}`);
 }
+
+/**
+ * Follows one press of `[data-press-probe]` on the animation's own timeline, so a slow machine
+ * cannot miss the spring. A real press or release starts each transition; it is held at once,
+ * read at eleven points, then played to its end. Results land in `window.__press.down` and
+ * `.up`: { ms, path, rest } or { error }.
+ */
+export function armPressInPage() {
+  const el = document.querySelector("[data-press-probe]");
+  const seen = (window.__press = { down: null, up: null });
+  const scale = () => { const s = getComputedStyle(el).scale; return s === "none" ? 1 : Number(s.split(" ")[0]); };
+  const follow = (name) => {
+    let found = false;
+    const giveUp = performance.now() + 2000;
+    const look = () => {
+      if (found) return;
+      const move = el.getAnimations().find((a) => a.transitionProperty === "scale");
+      if (!move) {
+        if (performance.now() > giveUp) seen[name] = { error: "no transition of the scale started" };
+        else requestAnimationFrame(look);
+        return;
+      }
+      found = true;
+      move.pause();
+      const ms = Number(move.effect.getComputedTiming().endTime);
+      const path = Array.from({ length: 11 }, (_, i) => { move.currentTime = (ms * i) / 10; return scale(); });
+      move.currentTime = 0;
+      move.play();
+      move.finished.then(() => { seen[name] = { ms, path, rest: scale() }; }, (err) => { seen[name] = { error: `the transition was cancelled (${err.message})` }; });
+    };
+    look();
+  };
+  window.addEventListener("mousedown", () => follow("down"), { once: true, capture: true });
+  window.addEventListener("mouseup", () => follow("up"), { once: true, capture: true });
+  return true;
+}
+
+/**
+ * `[data-press-probe]` while a key is held. Reading the style starts a transition without a frame,
+ * so no frame has to be caught.
+ * `active` says the key really pressed the button, so "no scaling" means something.
+ */
+export function heldPressInPage() {
+  const el = document.querySelector("[data-press-probe]");
+  const s = getComputedStyle(el).scale;
+  return {
+    active: el.matches(":active"),
+    moves: el.getAnimations().filter((a) => a.transitionProperty === "scale").length,
+    scale: s === "none" ? 1 : Number(s.split(" ")[0])
+  };
+}

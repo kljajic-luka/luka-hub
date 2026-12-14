@@ -165,14 +165,19 @@ node ops/qa/shots.mjs --route "/?autoRuns=1" --auto-runs   # the Auto-runs card 
 node ops/qa/rehearsals/auto-run-card-pictures.mjs           # the card in the approved pictures' states, with its limits measured
 node ops/qa/shots.mjs --click-text "Rhythm" --reduced-motion --widths 390
 node ops/qa/shots.mjs --help                                # every option, incl. --script and --serve
-node ops/qa/checks.mjs                                      # typecheck, lint, test, build: one line each
+node ops/qa/checks.mjs                                      # all six checks, one line each
+node ops/qa/checks.mjs --plan                               # what this change can affect, as commands; runs nothing
 ```
 
 `shots.mjs` builds the checkout if a source is newer than its build, boots a throwaway hub on a free port with its own temp state and sample data (a project repo with `STATE.md`, two threads, optionally three auto-runs), and drives headless Chrome over the DevTools protocol (opening a fresh tab per view so multi-route sweeps never stall). It never touches the real `.hub` or port 3001. Each error in `shots.json` carries its `route`, `width` and `theme`. Pass `--agy-replay <jsonl>` to replay a sanitized `agy` stream-json fixture through the existing `AGY_BIN` seam (`ops/qa/agy-replay.mjs`) without a real agent (used by `ops/qa/scripts/interrupted-stream.mjs` with `ops/qa/fixtures/agy-interrupted-stream.jsonl`).
 
 Agent turns have no macOS keychain (their `HOME` is a Google account folder, ADR 0013), so every browser must start through `launchChrome` in `ops/qa/cdp.mjs`, which passes `--use-mock-keychain`. A plain Chrome launch there shows a "Keychain Not Found" dialog. agy starts each command in its own process group, so after every turn (and in crash recovery) the runner also stops orphaned processes still working in the run's worktree or run folder, and notes them in `agy.log`.
 
-`checks.mjs` writes the full output to a log file and prints only the failing tail.
+`checks.mjs` writes the full output to a log file. A failure prints as file, line, test or check name and the first line of the reason; only output it cannot read falls back to the last 40 lines. `--json FILE` writes the same as data, `--keep-going` runs the later checks too.
+
+**Affected checks, observing only** (engineering audit slice 2, `docs/research/2026-12-14-engineering-audit.md`). Every run also works out which checks the change can affect (`ops/qa/affected.mjs`) and says whether that smaller run would have caught each failure. Nothing is skipped because of it. Full runs add a line to `luka-qa/affected.jsonl` in the repository's shared Git folder, with counts and check names only. `would have MISSED` names a failure outside the selection: correct the mapping, or find out why the check is flaky, before anything relies on it. Shared configuration, the checks themselves, protected areas and unknown paths always select everything.
+
+How checks wait and when they may retry is written at the top of `ops/qa/wait.mjs`. Where things live in the repository: `docs/MAP.md`.
 
 ## Branch protection
 

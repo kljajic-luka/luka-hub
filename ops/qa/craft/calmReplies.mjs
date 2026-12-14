@@ -3,42 +3,24 @@ import fs from "node:fs";
 import path from "node:path";
 import { focusStopInPage } from "./browser.mjs";
 import { accessibilityIssues, settleSurface } from "./calm.mjs";
-import { bootHub } from "../hub.mjs";
-import { openSampleThread, setDraft } from "../openThread.mjs";
+import { conversation, RUNNING, setCalm, shots, withCalmPage, withHub, writeReplay } from "./calmPage.mjs";
+import { setDraft } from "../openThread.mjs";
+import { until } from "../wait.mjs";
 
 // ADR 0066 slice 06: finished replies with Calm UI on. The model and the duration are plain
 // text, the newest reply shows Copy and Reply options, an older one shows them on hover or
 // focus, and every action the reply had is a row of Reply options: a menu on the Mac, a sheet
 // with 44 pt targets on a phone. Edited files and Review changes stay where they were.
 
-const conv = "conv-calm-replies";
 const REPLY = "Done. The streak now counts days in the device's time zone.";
-const lines = [
-  { replay: { everyTurn: true } },
-  { event: "init", conversation_id: conv, init: { model: "gemini-4-hydrogen", permission_mode: "plan" } },
-  { event: "step_update", step_update: { conversation_id: conv, step_index: 0, state: "DONE", step_type: "user_input" } },
-  { replay: { sleep: 700 } },
-  { event: "step_update", step_update: { conversation_id: conv, step_index: 1, state: "ACTIVE", step_type: "agent_response", text_delta: REPLY } },
-  // The prose is on screen for a while before the turn ends, so its place can be compared.
-  { replay: { sleep: 2600 } },
-  { event: "result", result: { conversation_id: conv, status: "SUCCESS", response: REPLY, duration_seconds: 18, num_turns: 1, usage: { input_tokens: 10, output_tokens: 10, total_tokens: 20 } } }
-];
+const { start, pause, say, result } = conversation("conv-calm-replies");
+// The prose is on screen for a while before the turn ends, so its place can be compared.
+const TURN = [...start, ...pause(700), ...say(1, REPLY), ...pause(2600), ...result(REPLY, 18)];
 
-const RUNNING = `Boolean(document.querySelector('button[aria-label^="Stop"]'))`;
 /** Finished replies, oldest first. */
 const REPLIES = `[...document.querySelectorAll("article[data-message-id]")].filter((a) => a.querySelector("[data-run-footer]"))`;
-const setCalm = (page, on) => page.evaluate(`(localStorage.setItem("calmUi", "${on ? 1 : 0}"), window.dispatchEvent(new Event("luka:calmUi")), true)`);
 const hover = (page, x, y) => page.cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x, y, button: "none", buttons: 0 });
 const labels = (list) => list.map((l) => l.trim().toLowerCase()).sort();
-
-async function until(page, expression, ms, what) {
-  const end = Date.now() + ms;
-  while (Date.now() < end) {
-    if (await page.evaluate(expression)) return;
-    await page.sleep(50);
-  }
-  assert.fail(`timed out: ${what}`);
-}
 
 /** What the reply's two original menus and its footer offer, with Calm UI off. */
 async function legacyActions(page) {
@@ -73,25 +55,13 @@ async function calmActions(page, scope) {
 
 export async function replies(browser, scratch, out) {
   fs.mkdirSync(scratch, { recursive: true });
-  if (out) fs.mkdirSync(out, { recursive: true });
-  const shot = async (page, name) => { if (out) await page.screenshot(path.join(out, `replies-${name}.png`)); };
+  const shot = shots(out, "replies");
   const notes = [];
   const agyReplay = path.join(scratch, "replay.jsonl");
-  fs.writeFileSync(agyReplay, lines.map((l) => JSON.stringify(l)).join("\n") + "\n");
+  writeReplay(agyReplay, TURN);
 
   // ---- Mac, 1440 x 900 ----
-  let hub = await bootHub(path.join(scratch, "mac"), { agyReplay });
-  try {
-    const page = await browser.page();
-    await page.setViewport({ width: 1440, height: 900, mobile: false, scale: 1 });
-    await page.setMedia({ theme: "dark", reducedMotion: false });
-    await page.cdp("Emulation.setFocusEmulationEnabled", { enabled: true });
-    await page.goto(hub.base);
-    await page.waitFor("#root > *", 15_000);
-    await openSampleThread(page, 1440);
-    await until(page, `!${RUNNING}`, 15_000, "the sample thread is idle");
-    await page.sleep(600);
-
+  await withHub(path.join(scratch, "mac"), { agyReplay }, (hub) => withCalmPage(browser, hub.base, { name: "mac", shot, calm: false }, async (page) => {
     // Nothing is lost: the calm rows are the original menus' rows.
     const legacy = await legacyActions(page);
     const legacyProse = await page.evaluate(`${REPLIES}.at(-1).querySelector(".md").innerText`);
@@ -263,23 +233,10 @@ export async function replies(browser, scratch, out) {
     // Off again: the original reply is back at once.
     await setCalm(page, false);
     await until(page, `!document.querySelector("[data-reply-actions]") && Boolean(${REPLIES}.at(-1).querySelector('button[aria-label="Hand off to another agent"]'))`, 5000, "Calm UI off restores the original reply actions");
-    await page.close();
-  } finally {
-    hub.child.kill("SIGKILL");
-  }
+  }));
 
   // ---- iPhone, 390 x 844 ----
-  hub = await bootHub(path.join(scratch, "phone"), { agyReplay });
-  try {
-    const page = await browser.page();
-    await page.setViewport({ width: 390, height: 844, mobile: true, scale: 1 });
-    await page.setMedia({ theme: "dark", reducedMotion: false });
-    await page.cdp("Emulation.setFocusEmulationEnabled", { enabled: true });
-    await page.goto(hub.base);
-    await page.waitFor("#root > *", 15_000);
-    await openSampleThread(page, 390);
-    await until(page, `!${RUNNING}`, 15_000, "the sample thread is idle on the phone");
-    await page.sleep(600);
+  await withHub(path.join(scratch, "phone"), { agyReplay }, (hub) => withCalmPage(browser, hub.base, { name: "phone", shot, width: 390, calm: false }, async (page) => {
     const legacy = await legacyActions(page);
     await setCalm(page, true);
     await page.waitFor("[data-reply-actions]", 10_000);
@@ -325,9 +282,6 @@ export async function replies(browser, scratch, out) {
     assert.equal(await page.evaluate(`document.activeElement?.hasAttribute("data-reply-more") ?? false`), true, "Done gives the focus back to Reply options");
     notes.push(`iPhone 390: Copy ${copy.width} x ${copy.height} pt, Reply options ${more.width} x ${more.height} pt; the sheet's rows are ${Math.min(...calm.root.map((r) => r.height))} pt or more and match the Mac's`);
     await setCalm(page, false);
-    await page.close();
-  } finally {
-    hub.child.kill("SIGKILL");
-  }
+  }));
   return notes;
 }
