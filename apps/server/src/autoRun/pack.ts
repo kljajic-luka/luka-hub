@@ -40,7 +40,7 @@ const RANGE = 110;
 
 /** Maps known hub UI journeys to the main components that render them. */
 const ROUTE_COMPONENTS: readonly { match: (route: string, keys: readonly string[]) => boolean; paths: readonly string[] }[] = [
-  { match: (r, keys) => keys.includes("autoRuns") || r.includes("autoRuns="), paths: ["apps/web/src/components/AutoRunSupervisor.tsx", "apps/web/src/utils/autoRunSupervisor.ts", "apps/server/src/autoRun/runner.ts"] },
+  { match: (r, keys) => keys.includes("autoRuns") || r.includes("autoRuns="), paths: ["apps/web/src/components/AutoRunCard.tsx", "apps/web/src/utils/autoRun.ts", "apps/server/src/autoRun/glance.ts", "apps/server/src/autoRun/runner.ts"] },
   { match: (r, keys) => keys.includes("brief") || r.startsWith("/brief"), paths: ["apps/web/src/components/MorningBriefCard.tsx"] },
   { match: (r) => r === "/thread" || r.startsWith("/thread/"), paths: ["apps/web/src/components/MessageList.tsx", "apps/web/src/App.tsx", "apps/server/src/server.ts"] },
   { match: (r) => r === "/", paths: ["apps/web/src/components/CompanyHub.tsx", "apps/web/src/App.tsx"] }

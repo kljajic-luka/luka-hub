@@ -26,6 +26,7 @@ export const CHECKS = {
   "a11y-modes": { mode: "enforce", title: "Accessibility flags: media queries and the native bridge set data-* on <html> without a reload; Reduce Transparency leaves no backdrop-filter; Reduce Motion runs no transform animation; Increase Contrast rings ≥ 3:1" },
   "focus-ring": { mode: "enforce", title: "Focus ring: Tab through Home, a thread and the inspector, dark and light: every stop shows a 2 px ring at a 2 px offset, ≥ 3:1 against its surroundings, and no stop is fully hidden by sticky UI" },
   "sidebar-row-height": { mode: "enforce", title: "Sidebar thread and project rows are 28 px" },
+  "auto-run-card": { mode: "enforce", title: "The Auto-runs card at rest (ADR 0065): at most 60 words and 8 things to press, no scrolling at 1440x900 and 390x844, nothing banned on it, no colour but the amber of Needs you" },
   "stream-perf": { mode: "enforce", title: "While a fixture streams: no main-thread task over 50 ms, finished turns never re-render" },
   "thread-open": { mode: "enforce", title: "A 500-turn thread shows its newest turn within 500 ms of the click" },
   "composer": { mode: "enforce", title: "Composer: every control keeps its x-position idle, running and dictating, in the original bar and the calm one; ⏎ queues an editable chip; Esc stops the agent within 300 ms" },

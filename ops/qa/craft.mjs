@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { connect, findChrome, launchChrome } from "./cdp.mjs";
+import { BANNED_ON_CARD, cardLimitsInPage, glanceInitScript, glanceStates, stateWith } from "./autoRunCard.mjs";
 import { armEscTimerInPage, backdropFiltersInPage, composerControlsInPage, focusStopInPage, detachedAfterWheelInPage, idleChromaInPage, pillTimerInPage, pointerCursorsInPage, ringOnCanvasInPage, runningAnimationsInPage, selectAllTextInPage, sidebarRowHeightsInPage, streamPerfInPage, streamShiftInPage, threadOpenInPage, webfontsInPage } from "./craft/browser.mjs";
 import { writeLongStream } from "./fixtures/longStream.mjs";
 import { auditCalm } from "./craft/calmAudit.mjs";
@@ -91,7 +92,7 @@ if (CHECKS["motion-ceiling"].mode !== "skip") {
 }
 
 // ---- browser checks ----
-const browserIds = ["idle-chroma", "webfonts", "mac-conventions", "keyboard-motion", "press", "inspector", "inspector-overview", "changes-review", "review-comments", "files-context", "a11y-modes", "focus-ring", "sidebar-row-height", "stream-perf", "stream-shift", "composer", "tidy-stream", "thread-open", "calm-rollback", "calm-title-bar", "calm-message-bar", "calm-audit"];
+const browserIds = ["idle-chroma", "webfonts", "mac-conventions", "keyboard-motion", "press", "inspector", "inspector-overview", "changes-review", "review-comments", "files-context", "a11y-modes", "focus-ring", "sidebar-row-height", "auto-run-card", "stream-perf", "stream-shift", "composer", "tidy-stream", "thread-open", "calm-rollback", "calm-title-bar", "calm-message-bar", "calm-audit"];
 const streamSeconds = Number(valueOf("--stream-seconds") ?? 20);
 const wantBrowser = !has("--static") && browserIds.some((id) => CHECKS[id].mode !== "skip");
 if (wantBrowser) {
@@ -646,6 +647,40 @@ async function runBrowser(chromeBin) {
       const off = heights.filter((h) => Math.abs(h - 28) > 0.5);
       record("sidebar-row-height", heights.length > 0 && off.length === 0, heights.length ? `${heights.length} row(s), ${off.length} not 28 px` : "no [data-craft=sidebar-row] rows found", off.length ? [`heights: ${[...new Set(off)].join(", ")}`] : undefined);
       await page.close();
+    }
+
+    if (CHECKS["auto-run-card"].mode !== "skip") {
+      // The approved pictures' busiest states, fed to the app in place of the hub's state stream.
+      const states = glanceStates();
+      const problems = [];
+      let seen = 0;
+      for (const view of [{ name: "mac", width: 1440, height: 900, mobile: false }, { name: "iphone", width: 390, height: 844, mobile: true }]) {
+        for (const name of ["picture", "two-jobs", "paused"]) {
+          const page = await browser.page();
+          await page.setViewport({ width: view.width, height: view.height, mobile: view.mobile, scale: 1 });
+          await page.setMedia({ theme: "dark", reducedMotion: true });
+          await page.addInitScript(glanceInitScript(stateWith(states[name])));
+          await page.goto(`${hub.base}/?autoRuns=1`);
+          const m = await page
+            .waitFor(".glance-card, .glance-sheet", 15_000)
+            .then(() => page.sleep(600))
+            .then(() => page.evaluate(fn(cardLimitsInPage)))
+            .catch(() => null);
+          const at = `${name} ${view.name}`;
+          if (!m) problems.push(`${at}: the card did not open`);
+          else {
+            seen += 1;
+            if (m.words > 60) problems.push(`${at}: ${m.words} words`);
+            if (m.pressables.length > 8) problems.push(`${at}: ${m.pressables.length} things to press: ${m.pressables.join(" | ")}`);
+            if (m.scrolls || m.pageScrolls || !m.inside) problems.push(`${at}: the card scrolls or leaves the window`);
+            if (!view.mobile && m.width !== 372) problems.push(`${at}: ${m.width} px wide, not 372`);
+            for (const re of BANNED_ON_CARD) if (re.test(m.text)) problems.push(`${at}: banned on the card: ${re}`);
+            for (const c of m.coloured) problems.push(`${at}: colour that is not "needs you": ${c}`);
+          }
+          await page.close();
+        }
+      }
+      record("auto-run-card", problems.length === 0, problems.length ? `${problems.length} problem(s)` : `${seen} cards inside their limits`, problems.length ? problems.slice(0, 12) : undefined);
     }
 
     if (CHECKS["stream-perf"].mode !== "skip") {

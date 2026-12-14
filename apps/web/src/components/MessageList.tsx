@@ -49,10 +49,9 @@ import { isPartial, isUnread } from "../utils/reviewRows.ts";
 import { LineTotals } from "./LineTotals.tsx";
 import { summarizeActivity, DEFAULT_DENSITY, stepPhrase, type Density } from "../utils/turnAnatomy.ts";
 import { keepsWebKitMenu, macMenus, showNativeMenu, showNativeMenuFrom, type MenuEntry } from "../commands/nativeMenus.ts";
-import { queueNoteFrom } from "../utils/autoRunStart.ts";
+import { queueNoteFrom } from "../utils/autoRun.ts";
 import { seamLine, type SendTarget } from "../utils/sendTargets.ts";
 import { HandoffBriefSheet, type HandoffBriefTarget } from "./HandoffBriefSheet.tsx";
-import { FrictionDialog } from "./FrictionButton.tsx";
 import { AgentIcon } from "./AgentIcon.tsx";
 import { InteractiveQuestionCard } from "./InteractiveQuestionCard.tsx";
 import { RepoGuardCard } from "./RepoGuardCard.tsx";
@@ -79,6 +78,8 @@ interface MessageListProps {
   density?: Density;
   /** The last reply's footer was on screen for a second (ADR 0048 A5: clears Done–unreviewed). */
   onRunFooterSeen?: (threadId: string) => void;
+  /** "Queue as Auto Run" on a message: opens the Auto-runs card on its input, filled from that message. */
+  onQueueAsAutoRun?: (job: { note: string; origin: { threadId: string; messageId: string } }) => void;
   pendingGrokRequests: GrokRequestRecord[];
   personas: PersonaInfo[];
   busy: boolean;
@@ -181,7 +182,7 @@ interface MessageRowProps {
   onContinueInterrupted?: (promptText?: string) => Promise<void>;
   onHandoff: (msg: ThreadMessage, targetAgent: string, targetPersona?: string) => Promise<void>;
   onCapture: (msg: ThreadMessage, kind: "idea" | "adr" | "state") => Promise<void>;
-  /** "Queue as Auto Run": opens the flag dialog, filled from this message. */
+  /** "Queue as Auto Run": opens the Auto-runs card on its input, filled from this message. */
   onQueueAutoRun: (msg: ThreadMessage) => void;
   onCopyForGrok?: (msg: ThreadMessage) => Promise<void>;
   onCopyText: (key: string, text: string) => Promise<void>;
@@ -997,6 +998,7 @@ export function MessageList({
   messages,
   density = DEFAULT_DENSITY,
   onRunFooterSeen,
+  onQueueAsAutoRun,
   pendingGrokRequests,
   personas,
   busy,
@@ -1125,11 +1127,13 @@ export function MessageList({
     }
   }, []);
 
-  // "Queue as Auto Run": the flag dialog, filled with the selection or the message's first lines.
-  const [queueDraft, setQueueDraft] = useState<{ note: string; threadId: string; messageId: string } | null>(null);
-  const handleQueueAutoRun = useCallback((msg: ThreadMessage) => {
-    setQueueDraft({ note: queueNoteFrom(selectionInside(msg.id), msg.content), threadId: msg.threadId, messageId: msg.id });
-  }, []);
+  // "Queue as Auto Run": the Auto-runs input, filled with the selection or the message's first lines.
+  const handleQueueAutoRun = useCallback(
+    (msg: ThreadMessage) => {
+      onQueueAsAutoRun?.({ note: queueNoteFrom(selectionInside(msg.id), msg.content), origin: { threadId: msg.threadId, messageId: msg.id } });
+    },
+    [onQueueAsAutoRun]
+  );
 
   const handleCapture = useCallback(
     async (msg: ThreadMessage, kind: "idea" | "adr" | "state") => {
@@ -1289,15 +1293,6 @@ export function MessageList({
       ))}
       <RunFooterSentinel messages={messages} busy={busy} onSeen={onRunFooterSeen} />
       {briefTarget && <HandoffBriefSheet target={briefTarget} onClose={() => setBriefTarget(null)} />}
-      <FrictionDialog
-        open={queueDraft !== null}
-        onOpenChange={(next) => !next && setQueueDraft(null)}
-        route="/thread"
-        view={workspaceName ?? "Thread"}
-        title="Queue as Auto Run"
-        initialNote={queueDraft?.note ?? ""}
-        {...(queueDraft ? { origin: { threadId: queueDraft.threadId, messageId: queueDraft.messageId } } : {})}
-      />
     </div>
   );
 }

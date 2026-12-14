@@ -654,28 +654,6 @@ export interface AutoRunDiffSize {
   productionFiles?: number;
 }
 
-/** Older servers send only `lines` and `files`. */
-export interface AutoRunLimits {
-  lines: number;
-  files: number;
-  productionLines?: number;
-  productionFiles?: number;
-}
-
-export interface AutoRunAccountView {
-  slot: number;
-  label: string;
-  email: string | null;
-  signedIn: boolean;
-  /** The finding the account's live run claimed. */
-  finding: { id: number; label: string; title: string } | null;
-  pausedUntil: string | null;
-  pauseReason: "quota" | "luka" | null;
-  liveRunId: string | null;
-  /** The newest quota reading for the auto-run model: what is left in the limiting window. */
-  quota: { at: string; headroomPercent: number; limiting: "5h" | "week" | null; resetsAt: string | null; belowMinimum: boolean; neededPercent?: number } | null;
-}
-
 export type FindingStatus = "queued" | "claimed" | "building" | "resolved" | "declined" | "reverted" | "needs-luka";
 
 /** One finding in the auto-run queue (ADR 0032, slice 2). */
@@ -690,6 +668,66 @@ export interface AutoRunWaitingView {
   sentence: string;
   until?: string;
   agent?: string;
+}
+
+// ---- The card under the pill (ADR 0065, look B). The server decides every line of it. ----
+
+export interface AutoRunGlanceJob {
+  key: string;
+  title: string;
+  threadId?: string;
+  agent?: AutoRunAgentView;
+}
+
+export interface AutoRunGlanceRunning extends AutoRunGlanceJob {
+  runId: string;
+  startedAt: string;
+  now: string;
+  step: 0 | 1 | 2;
+  steps: [string, string, string];
+}
+
+export interface AutoRunGlanceNeed extends AutoRunGlanceJob {
+  why: string;
+  action: "fix" | "answer" | "look" | "add-detail" | "try-again" | "still-happens";
+  label: string;
+  jobId?: number;
+}
+
+export interface AutoRunGlanceDone extends AutoRunGlanceJob {
+  at: string;
+  /** "Stopped", "Undone": how a job that was not fixed ended. */
+  word?: string;
+}
+
+export interface AutoRunGlanceDay {
+  day: "today" | "yesterday";
+  label: string;
+  jobs: AutoRunGlanceDone[];
+}
+
+export interface AutoRunPickOption {
+  agent: AutoRunJobPick["agent"];
+  name: string;
+  models: { id: string; label: string }[];
+  defaultModel: string;
+  defaultEffort: NonNullable<AutoRunJobPick["effort"]>;
+}
+
+export interface AutoRunGlance {
+  pill: { state: "needs-you" | "building" | "paused" | "fixed" | "idle"; label: string; short: string };
+  calm: { title: string; sub: string; button?: "resume" | "sign-in" } | null;
+  paused: boolean;
+  running: AutoRunGlanceRunning[];
+  moreRunning?: number;
+  waiting: AutoRunGlanceJob[];
+  moreWaiting: number;
+  needsYou: AutoRunGlanceNeed[];
+  moreNeedYou: number;
+  otherNeeds?: AutoRunGlanceNeed[];
+  found: number;
+  days: AutoRunGlanceDay[];
+  picks: AutoRunPickOption[];
 }
 
 export interface AutoRunFindingView {
@@ -725,50 +763,6 @@ export interface AutoRunFindingsView {
   qaFound?: AutoRunFindingView[];
 }
 
-/** The QA kit's last sweep of main. */
-export interface AutoRunSweep {
-  status: "running" | "done" | "failed";
-  at: string;
-  sha?: string;
-  issues?: number;
-  created?: number;
-  reason?: string;
-}
-
-export type AutoRunStartReasonCode = "not_signed_in" | "paused_by_luka" | "paused_for_quota" | "working" | "low_quota" | "cap" | "empty_queue";
-
-/** Why a seat did not start (agents plan, slice a): a code the sheet can act on, and the server's sentence. */
-export interface AutoRunStartReason {
-  slot: number;
-  code: AutoRunStartReasonCode;
-  text: string;
-  /** When it ends: the pause, or the reset of the window that is low. */
-  until?: string;
-  quota?: { leftPercent: number; neededPercent: number; window: "5h" | "week" | null };
-}
-
-export type AutoRunStartStepId = "kill_switch" | "identity" | "seats" | "quota" | "main" | "claim";
-
-export interface AutoRunStartStep {
-  id: AutoRunStartStepId;
-  status: "pending" | "ok" | "failed";
-  detail?: string;
-}
-
-/** The last Start click: its checklist, then the runs it started or the reason each seat did not. */
-export interface AutoRunStartView {
-  at: string;
-  status: "checking" | "done";
-  /** Set when Run was tapped on one finding. */
-  findingId?: number;
-  steps: AutoRunStartStep[];
-  reasons: AutoRunStartReason[];
-  runIds: string[];
-}
-
-/** Where "Run next" would go, or why no seat can take it. */
-export type AutoRunNextSeat = { slot: number } | { slot: null; reason: string };
-
 /** The reset clock's restart of a stopped queue. `missed` and `unknown` are never tried again. */
 export interface AutoRunRestartView {
   state: "waiting" | "running" | "done" | "failed" | "missed" | "cancelled" | "unknown" | "none";
@@ -777,29 +771,20 @@ export interface AutoRunRestartView {
   text: string;
 }
 
+/**
+ * The hub's Auto-runs state as the app uses it. The server still sends the old window's
+ * fields (seats, cap, kill switch, the last Start) until ADR 0065 slice 5 removes them there.
+ */
 export interface AutoRunState {
   enabled: true;
   at: string;
-  killSwitch: boolean;
-  cap: number;
-  capSource: "app" | "env" | "default";
-  usedToday: number;
-  /** The size policy's limits (ADR 0032), for the budget meter. */
-  limits?: AutoRunLimits;
-  accounts: AutoRunAccountView[];
   runs: AutoRunView[];
   /** The finding queue (ADR 0032, slice 2); older servers don't send it. */
   findings?: AutoRunFindingsView;
-  sweep?: AutoRunSweep | null;
-  /** The last Start click (agents plan, slice a); older servers don't send it. */
-  start?: AutoRunStartView | null;
-  nextSeat?: AutoRunNextSeat;
-  /** The Codex seat's switch (ADR 0057, slice e); older servers don't send it. */
-  codexSeat?: { available: boolean; on: boolean };
-  /** Every start on this hub is a dry run (a scratch hub that rehearses the supervisor). */
-  dryRunOnly?: boolean;
   paused?: boolean;
   waiting?: AutoRunWaitingView | null;
+  /** The card under the pill; a hub from before it does not send it. */
+  glance?: AutoRunGlance;
   /** Cohort K14 yield, quota/attention denominators and pending verdicts (ADR 0032 slice 5). */
   outcomes?: AutoRunCohortView;
 }
