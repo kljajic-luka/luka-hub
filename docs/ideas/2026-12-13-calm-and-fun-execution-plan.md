@@ -1,6 +1,6 @@
 # Calm and fun execution plan
 
-Codex with Luka, 2026-12-13. Design accepted in [ADR 0066](../adr/0066-calm-and-fun.md). Slices 01, 02, 04, 05, 06 and 11 implemented. Next is 03, then 07.
+Codex with Luka, 2026-12-13. Design accepted in [ADR 0066](../adr/0066-calm-and-fun.md). Slices 01 to 06 and 11 implemented. Next is 07.
 
 **Home refinement, 2026-12-14.** [ADR 0067](../adr/0067-home-workspace.md) and [Workspace B](2026-12-14-home-workspace/README.md) refine the Home portions of this plan. For 10 through 13, 16 and 20 use the [scoped kickoffs](2026-12-14-home-workspace/sessions/README.md) in place of the broad prompts below. Retain their checks, ledger rows and stop gates. Complete every sub-slice before advancing. No change to the 05 review gate, intervening work or 21.
 
@@ -96,7 +96,7 @@ Visuals and the done tap keep still while Luka types and 1.5 s after, 3 s after 
 
 "That effect was annoying" (⌘K, the Mac's File menu, ⌥⌘X) counts the last effect from the past 10 minutes, once. It changes no setting and no limit. Fires, holds by reason and marks are kept per effect in `localStorage`, for slice 14 to read.
 
-For the next slices: slice 03 calls `setPowerSaving` from the native shells (nothing sends it yet, so low power is only proven in the replay) and feeds `decorationFrozen` to the renderer. Until then Soot's blinks and glances keep their old timing, also while Luka types. Slices 07, 09 and 18 add their effects as rows in `FLOURISHES`, with `variants` for the eight fidgets. The cap is per device, not across the Mac and the iPhone.
+For the next slices: slices 07, 09 and 18 add their effects as rows in `FLOURISHES`, with `variants` for the eight fidgets. The cap is per device, not across the Mac and the iPhone.
 
 Proof: `apps/web/test/flourish.test.ts` replays eight seeded eight-hour days (typing, scrolling, selections, breaks, low power, four agents finishing at once, redelivered events, merges and fidgets at ADR 0066's numbers) and breaks if any cap, freeze, variant or alert rule is taken out. `npm run craft -- --only keyboard-motion` does the live half with real keys and real runs.
 
@@ -109,6 +109,14 @@ Stop here if any action waits for the governor or a suppressed effect also hides
 ```
 
 ### 03. Power-aware scheduler
+
+Implemented 2026-12-14, behind `calmUi`. With Calm UI off Soot's renderer works as before.
+
+Every Soot on the page shares one 125 ms alarm (`apps/web/src/mascot/rig/scheduler.ts`): each one names the tick where its pose changes next, and with nothing to change there is no timer. At rest he no longer breathes; he blinks once every 7 to 12 s. A question, a finish or a failure plays one burst of at most 5 s and then rests. Loops run on only while an agent works.
+
+`watchDecorationHold` (`apps/web/src/motion/governor.ts`) is the one decision: hidden, unfocused, Low Power Mode, heat from "serious" up, typing, reading or selecting. Held but visible, only news draws, once, as a still pose. Hidden or scrolled away, nothing draws until he can be seen. The Mac and iPhone apps send power and heat (`apps/web/src/utils/powerState.ts`).
+
+For slice 07: use `watchDecorationHold` and the shared clock; keep clips on the grid with `snapKeys`. ADR 0066's blink every 3 to 7 s needs about 0.4 draws a second on its own, above this slice's limit of 0.3 at rest. Settle that with Luka before building it.
 
 ```text
 Run slice 03 of docs/ideas/2026-12-13-calm-and-fun-execution-plan.md only. Opus 5.5, high effort.
