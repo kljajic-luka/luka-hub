@@ -111,6 +111,7 @@
   --inspector-w-min: 260px;
   --inspector-w-max: 480px;
   --row-h: 28px;
+  --calm-row-h: 34px; /* the calm sidebar's rows (ADR 0066, the approved mock) */
   /* Sidebar rows v2 (ADR 0048 B1, report 5.2). */
   --status-slot: 12px;
   --status-spinner: 10px;
@@ -441,6 +442,13 @@
 :root[data-surface="sidebar"] :is(body, #root) {
   height: 100%;
 }
+/* Calm UI: the sidebar's rows are taller than the shared row, in the page and in the Mac pane. */
+[data-calm-sidebar] {
+  --row-h: var(--calm-row-h);
+}
+:root[data-surface="sidebar"] [data-calm-sidebar] {
+  --tap-min: var(--calm-row-h);
+}
 /* Rows tint the material instead of covering it. */
 :root[data-surface="sidebar"] {
   --color-surface-hover: color-mix(in srgb, var(--color-fg) 6%, transparent);
@@ -645,7 +653,7 @@
     min-height: 58px;
     padding: 10px 12px 10px;
     border-color: var(--color-hairline-strong);
-    border-radius: var(--radius-2xl);
+    border-radius: var(--radius-xl);
   }
   .composer-card[data-calm="true"]:focus-within {
     border-color: color-mix(in srgb, var(--color-accent) 56%, var(--color-hairline-strong));

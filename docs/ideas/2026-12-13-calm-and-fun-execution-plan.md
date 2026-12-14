@@ -136,7 +136,7 @@ Where each running indicator went:
 | "Worked for…" under the reply | Stays until slice 06 |
 | The agent chip's health dot and "N waiting" | Inside the engine pill; the dot only when the agent is not ready |
 | The Auto-runs pill in the title bar | Stays while a run is active; its card hangs under it (ADR 0065) |
-| The sidebar's Running group and row spinner | Gone on the Mac since slice 11: a mini Soot and one word per row. The phone drawer keeps them until slice 12a |
+| The sidebar's Running group and row spinner | Gone on the Mac since slice 11: a mini Soot per row and the state in its accessible name. The phone drawer keeps them until slice 12a |
 
 Two things differ from the mock on purpose. Stop stays in place while a run works even when text is typed (the mock shows Queue there; ⏎ still queues and ⌘⏎ still steers). Soot is a picture at idle and opens What's happening only while a status shows; On, Quiet and Off stay on its right-click menu and in Settings.
 
@@ -236,7 +236,7 @@ Stop here if a new prompt targets the wrong project or any unresolved item is hi
 
 Implemented 2026-12-14, behind `calmUi`, on the Mac (web and the Mac app's native sidebar pane), ahead of the Home slices at Luka's request. It reads no Home state: row status comes from the hub's thread status store, as before. The same PR cleans up the failed run.
 
-The sidebar keeps Collapse, New thread and Inbox, then a Projects list. Each project is one fold row and each thread is one row under it: pinned first, then by urgency, then newest. The Needs you, Pinned and Running groups are gone, so no thread shows twice. An active row shows a 16 px mini Soot and its state in words (a clock while working, "Needs you", "Done", "Failed" in red); a resting row shows only its age. A closed project shows its most urgent pose and word. A pinned, open or active thread is never folded behind "Show older". Global Brain and Scratch are listed once they hold a thread or are open; empty, they stay in ⌘K and the Go menu. The collapsed rail gets New thread and Inbox and the same poses.
+The sidebar keeps Collapse, New thread and Inbox, then a Projects list. Each project is one fold row and each thread is one row under it: pinned first, then by urgency, then newest. The Needs you, Pinned and Running groups are gone, so no thread shows twice. An active row shows a 16 px mini Soot; every row shows only its age, or a clock while working, and says its state in its accessible name. A closed project shows its most urgent pose, with the failed pose beside it when a failure is not the most urgent. Row sizes, type, icons and the message bar's 16 px corners follow the mock's `.mac aside` and `.bar` (the match pass of 2026-12-14: 34 px rows, which replaced the first build's 28 px rows and state words). A pinned, open or active thread is never folded behind "Show older". Global Brain and Scratch are listed once they hold a thread or are open; empty, they stay in ⌘K and the Go menu. The collapsed rail gets New thread and Inbox and the same poses.
 
 | Action | Before | With Calm UI | Keyboard |
 |---|---|---|---|
@@ -255,7 +255,7 @@ A failed run now shows in two places: the recovery card in the thread (Continue,
 | Idle after 11 | 9 | 2 | 2 | 0 | 5 | 18 |
 | Active after 11 | 9 | 4 | 10 | 3 | 5 | 31 |
 
-The idle total meets ADR 0066's 18. The Mac app (`node ops/qa/calm-mac.mjs`) reads the same 18 and 31. `npm run craft -- --only sidebar-row-height` now also runs with Calm UI on (one row per thread, a crisp 16 px pose, the state in words); the Calm audit fails when the idle sidebar is not nine controls or a row repeats. Left for the Home batch: the Mac Inbox page behind the Inbox row, and ADR 0067's draft-destination tint on a folder. Not verified: VoiceOver by ear, the phone drawer (unchanged until 12a).
+The idle total meets ADR 0066's 18. The Mac app (`node ops/qa/calm-mac.mjs`) reads the same 18 and 31. `npm run craft -- --only sidebar-row-height` now also runs with Calm UI on (34 px rows, one row per thread, a crisp 16 px pose, titles on one line, the state in the accessible name); the Calm audit fails when the idle sidebar is not nine controls or a row repeats. Left for the Home batch: the Mac Inbox page behind the Inbox row, and ADR 0067's draft-destination tint on a folder. Not verified: VoiceOver by ear, the phone drawer (unchanged until 12a).
 
 ```text
 Run slice 11 of docs/ideas/2026-12-13-calm-and-fun-execution-plan.md only. Fable 5.2, high effort.

@@ -7,7 +7,7 @@ export async function openSampleThread(page, width) {
     await page.click('button[aria-label="Open projects and threads"]');
   }
   await page.waitFor(`${scope} [data-craft="sidebar-row"]`, 10_000);
-  await page.evaluate(`(() => { document.querySelector(${JSON.stringify(`${scope} button[aria-label="Open Rhythm"]`)})?.click(); return true; })()`);
+  await page.evaluate(`(() => { document.querySelector(${JSON.stringify(`${scope} button[aria-label^="Open Rhythm"]`)})?.click(); return true; })()`);
   await page.sleep(300);
   await page.evaluate(`(() => {
     [...document.querySelectorAll(${JSON.stringify(`${scope} [data-craft="sidebar-row"] button`)})]
