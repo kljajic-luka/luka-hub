@@ -1,3 +1,8 @@
+import {
+  base64EncodedBytes,
+  CODEX_IMAGE_PROFILE,
+  type PreparedAttachmentImage
+} from "../attachments.js";
 import type {
   AgentAdapter,
   AgentCapability,
@@ -59,6 +64,74 @@ import { classifyUsageSignal, formatCooldownLabel, scrubPersonalEnv } from "./us
 /** Luka's picks (2026-12-12): the default model and effort for hub threads. */
 export const CODEX_DEFAULT_MODEL = "gpt-6.2-sol";
 export const CODEX_DEFAULT_EFFORT = "medium";
+
+export interface CodexTurnImageItem {
+  type: "image";
+  url: string;
+}
+
+export type CodexTurnInputItem =
+  | { type: "text"; text: string; text_elements: unknown[] }
+  | CodexTurnImageItem;
+
+/**
+ * Turns prepared pictures into Codex app-server `UserInput` image data-URL items.
+ * Leaves zero temporary files on disk, matches Claude's in-memory base64 transport, and
+ * validates Codex's count, media-type, byte, dimension, and turn-total caps fail-closed.
+ */
+export function codexImageItems(
+  images: readonly PreparedAttachmentImage[] | undefined
+): CodexTurnImageItem[] {
+  if (!images || images.length === 0) return [];
+  const profile = CODEX_IMAGE_PROFILE;
+  if (images.length > profile.maxPerRequest) {
+    throw new Error(
+      `${profile.displayName} allows at most ${profile.maxPerRequest} pictures per turn (${images.length} attached).`
+    );
+  }
+  const items: CodexTurnImageItem[] = [];
+  let totalBase64Bytes = 0;
+  for (let i = 0; i < images.length; i += 1) {
+    const img = images[i]!;
+    if (img.mimeType !== "image/png" && img.mimeType !== "image/jpeg") {
+      throw new Error(`Picture ${i + 1} has unsupported media type "${String(img.mimeType)}".`);
+    }
+    if (img.bytes.byteLength <= 0) {
+      throw new Error(`Picture ${i + 1} is empty.`);
+    }
+    if (img.bytes.byteLength > profile.maxRawBytes) {
+      throw new Error(`Picture ${i + 1} exceeds ${profile.displayName}'s ${profile.maxRawBytesLabel} raw limit.`);
+    }
+    if (
+      img.width <= 0 ||
+      img.height <= 0 ||
+      img.width > profile.maxEdgePx ||
+      img.height > profile.maxEdgePx
+    ) {
+      throw new Error(
+        `Picture ${i + 1} exceeds ${profile.displayName}'s ${profile.maxEdgePx}px edge limit (${img.width}x${img.height}).`
+      );
+    }
+    totalBase64Bytes += base64EncodedBytes(img.bytes.byteLength);
+    if (totalBase64Bytes > profile.totalMaxBase64Bytes) {
+      throw new Error(`Pictures exceed ${profile.displayName}'s ${profile.totalMaxBase64Label} turn limit.`);
+    }
+    const data = Buffer.from(img.bytes.buffer, img.bytes.byteOffset, img.bytes.byteLength).toString("base64");
+    items.push({
+      type: "image",
+      url: `data:${img.mimeType};base64,${data}`
+    });
+  }
+  return items;
+}
+
+/** Text first, then pictures in exact tile order, for Codex `turn/start`. */
+export function codexTurnInputItems(
+  promptText: string,
+  images?: readonly PreparedAttachmentImage[]
+): CodexTurnInputItem[] {
+  return [{ type: "text", text: promptText, text_elements: [] }, ...codexImageItems(images)];
+}
 
 /** One reading of Codex's own limits, from `account/rateLimits/*`. */
 export interface CodexRateLimitSnapshot {
@@ -280,6 +353,13 @@ export class CodexAdapter implements AgentAdapter {
   stream(req: AgentRequest): AsyncIterable<AgentEvent> {
     const refusal = editModeIdentityError(req.executionMode, req.gitIdentity);
     if (refusal) return refusedStream(this.id, refusal);
+    if (req.images?.length) {
+      try {
+        codexImageItems(req.images);
+      } catch (err) {
+        return refusedStream(this.id, err instanceof Error ? err.message : String(err));
+      }
+    }
     return this.runTurn(req);
   }
 
@@ -406,7 +486,7 @@ export class CodexAdapter implements AgentAdapter {
 
       const turn = (await server.request("turn/start", {
         threadId,
-        input: [{ type: "text", text: formatPromptWithContext(req.prompt, context), text_elements: [] }],
+        input: codexTurnInputItems(formatPromptWithContext(req.prompt, context), req.images),
         cwd: cwd ?? null,
         model,
         ...(effort ? { effort } : {}),

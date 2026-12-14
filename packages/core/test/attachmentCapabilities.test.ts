@@ -271,13 +271,13 @@ describe("fake transport boundaries, sanitization, and fault modes", () => {
     expect(abortRes.error).toBe("Aborted");
   });
 
-  it("handles Codex faults: localImage order, schema rejection, API-key refusal, malformed JSON-RPC, partial crash, interrupt", async () => {
+  it("handles Codex faults: image data-URL order, schema rejection, API-key refusal, malformed JSON-RPC, partial crash, interrupt", async () => {
     const recorder = new FakeTransportRecorder();
     const normal = await probeCodexCapabilities({
       spawnFn: createFakeCodexTransport({ recorder })
     });
     expect(normal.visionDelivery).toBe("verified");
-    expect(normal.visionTransport).toBe("codex_local_image");
+    expect(normal.visionTransport).toBe("codex_app_server_image");
     expect(normal.resumeWithAttachment).toBe("verified");
     expect(normal.scopedFileRead).toBe("verified");
     expect(normal.deniedIsolation).toBe("verified");
@@ -286,10 +286,10 @@ describe("fake transport boundaries, sanitization, and fault modes", () => {
       .flatMap((c) => c.rpcRequests ?? [])
       .find((r) => r.method === "turn/start");
     const input = (turnStartReq?.params as { input?: Array<{ type: string }> })?.input ?? [];
-    expect(input.map((i) => i.type)).toEqual(["localImage", "localImage", "text"]);
+    expect(input.map((i) => i.type)).toEqual(["text", "image", "image"]);
 
     const schemaReject = await probeCodexCapabilities({
-      spawnFn: createFakeCodexTransport({ fault: "schema_reject_local_image" })
+      spawnFn: createFakeCodexTransport({ fault: "schema_reject_image" })
     });
     expect(schemaReject.visionDelivery).toBe("unsupported");
     expect(schemaReject.visionTransport).toBeNull();

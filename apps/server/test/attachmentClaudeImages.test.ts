@@ -202,8 +202,8 @@ describe("Claude native picture delivery (PR 13)", () => {
     const offlineOnly = await previewOf(s, items);
     expect(offlineOnly.blocks[0]!.imageDelivery).toBe("none");
 
-    // 3. Explicit probe endpoint refuses non-claude and saves claude live_probe
-    expect((await s.request("/api/attachments/capabilities/probe", { agent: "codex" })).status).toBe(400);
+    // 3. Explicit probe endpoint refuses unsupported engine (antigravity) and saves claude live_probe
+    expect((await s.request("/api/attachments/capabilities/probe", { agent: "antigravity" })).status).toBe(400);
     const probed = await s.request("/api/attachments/capabilities/probe", {
       agent: "claude",
       executionMode: "ask",
@@ -324,9 +324,9 @@ describe("Claude native picture delivery (PR 13)", () => {
     expect((await s.stream({ agent: "claude", prompt: "Look closely", attachments: retryItems })).status).toBe(200);
     expect(s.claude.requests.at(-1)!.images?.map((i) => i.attachmentId)).toEqual([fileB.id, fileA.id]);
 
-    // 5. Continue on Codex keeps PR 12 text-only fallback honestly
+    // 5. Continue on unverified Codex keeps text-only fallback honestly
     const codexPreview = await previewOf(s, items, { agent: "codex" });
-    expect(codexPreview.blocks[0]!.imageDelivery).toBeUndefined();
+    expect(codexPreview.blocks[0]!.imageDelivery).toBe("none");
     expect(codexPreview.prompt).toContain("[Only the text in this picture was sent, not the picture itself");
     expect((await s.stream({ agent: "codex", switchAgent: true, prompt: "Look closely", attachments: items })).status).toBe(200);
     const reqCodex = s.codex.requests.at(-1)!;

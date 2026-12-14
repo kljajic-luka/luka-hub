@@ -7663,9 +7663,9 @@ export function App() {
                     canSend={!awaitingHistory && !blockedClaude}
                     hasAttachments={hasFiles}
                     menu={{
-                      agents: (["claude", "antigravity", "grok"] as const)
+                      agents: (["claude", "codex", "antigravity", "grok"] as const)
                         .map((id) => ({ id, telemetry: telemetry?.agents.find((a) => a.id === id) }))
-                        .filter((row) => row.id !== "grok" || row.telemetry)
+                        .filter((row) => (row.id !== "grok" && row.id !== "codex") || row.telemetry)
                         .map((row) => ({ id: row.id, name: getAgentVisual(row.id).shortName, available: row.telemetry?.available ?? true })),
                       selectedAgent,
                       account: accountsState.accounts?.find((a) => a.agent === selectedAgent) ?? null,

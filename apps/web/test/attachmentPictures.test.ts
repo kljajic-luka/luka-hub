@@ -520,13 +520,55 @@ describe("native picture delivery, token estimates, and secret hold (PR 13)", ()
         block: block({ deliveryMode: "inline_text", imageDelivery: "none" }),
         selection: null,
         scope: null,
-        engineLabel: "Codex",
+        engineLabel: "Antigravity",
         canToggleMode: false,
         onSize: nothing
       })
     );
     expect(preparedLegacyHtml).toContain("Prepared copy, not sent");
-    expect(preparedLegacyHtml).toContain("Agents cannot get pictures from the hub yet.");
+    expect(preparedLegacyHtml).toContain("Antigravity cannot get pictures from the hub yet.");
     expect(preparedLegacyHtml).not.toContain('data-picture-mode="vision"');
+
+    const codexBlock = block({
+      deliveryMode: "inline_text",
+      imageDelivery: "native",
+      image: {
+        engine: "codex",
+        width: 2400,
+        height: 1600,
+        copyWidth: 1800,
+        copyHeight: 1200,
+        imageTokensUnknown: true,
+        imageIndex: 1
+      }
+    });
+    const preparedCodexHtml = renderToStaticMarkup(
+      createElement(PreparedPicture, {
+        block: codexBlock,
+        selection: null,
+        scope: null,
+        engineLabel: "Codex",
+        canToggleMode: true,
+        onSize: nothing,
+        onSelectMode: nothing
+      })
+    );
+    expect(preparedCodexHtml).toContain("Copy sent to Codex");
+    expect(preparedCodexHtml).toContain("Picture token cost is not known for this model.");
+    expect(preparedCodexHtml).not.toContain("~");
+    expect(
+      pictureSizeChoices({ width: 2400, height: 1600 }, "balanced", { engine: "codex", showTokens: true }).every(
+        (c) => c.estimatedTokens === undefined
+      )
+    ).toBe(true);
+    expect(
+      pictureNotes(
+        block({
+          deliveryMode: "inline_text",
+          imageDelivery: "native",
+          image: { engine: "codex", width: 2400, height: 1600, downscaledByModel: { width: 1024, height: 682 } }
+        })
+      ).some((n) => n.text.includes("Codex reads this copy at 1024 × 682 px"))
+    ).toBe(true);
   });
 });

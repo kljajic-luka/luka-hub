@@ -4,6 +4,16 @@ import { deflateSync, inflateSync } from "node:zlib";
 export const SYNTHETIC_SHAPES = ["circle", "triangle", "square", "diamond"] as const;
 export type SyntheticShape = (typeof SYNTHETIC_SHAPES)[number];
 
+export const SYNTHETIC_COLORS = ["red", "green", "blue", "orange"] as const;
+export type SyntheticColor = (typeof SYNTHETIC_COLORS)[number];
+
+const SYNTHETIC_COLOR_RGB: Record<SyntheticColor, readonly [number, number, number]> = {
+  red: [214, 48, 49],
+  green: [39, 154, 74],
+  blue: [38, 92, 214],
+  orange: [240, 138, 24]
+};
+
 const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 
 const CRC_TABLE = (() => {
@@ -213,6 +223,85 @@ export function detectSyntheticShapeFromPng(pngBuf: Buffer): {
   return { width, height, shape };
 }
 
+/**
+ * Decodes an RGB PNG buffer and classifies the centered synthetic shape's color from foreground RGB.
+ */
+export function detectSyntheticColorFromPng(pngBuf: Buffer): SyntheticColor | null {
+  if (pngBuf.length < 8 || !pngBuf.subarray(0, 8).equals(PNG_SIGNATURE)) {
+    return null;
+  }
+  let offset = 8;
+  let width = 0;
+  let height = 0;
+  let colorType = 0;
+  const idatParts: Buffer[] = [];
+  while (offset + 8 <= pngBuf.length) {
+    const len = pngBuf.readUInt32BE(offset);
+    const type = pngBuf.subarray(offset + 4, offset + 8).toString("ascii");
+    const dataStart = offset + 8;
+    const dataEnd = dataStart + len;
+    if (dataEnd + 4 > pngBuf.length) break;
+    const data = pngBuf.subarray(dataStart, dataEnd);
+    if (type === "IHDR" && data.length >= 13) {
+      width = data.readUInt32BE(0);
+      height = data.readUInt32BE(4);
+      colorType = data[9]!;
+    } else if (type === "IDAT") {
+      idatParts.push(data);
+    } else if (type === "IEND") {
+      break;
+    }
+    offset = dataEnd + 4;
+  }
+  if (!width || !height || idatParts.length === 0 || (colorType !== 2 && colorType !== 6)) {
+    return null;
+  }
+  const channels = colorType === 6 ? 4 : 3;
+  const raw = inflateSync(Buffer.concat(idatParts));
+  const stride = 1 + width * channels;
+  if (raw.length < stride * height) return null;
+
+  const bgR = raw[1]!;
+  const bgG = raw[2]!;
+  const bgB = raw[3]!;
+  let sumR = 0;
+  let sumG = 0;
+  let sumB = 0;
+  let count = 0;
+  for (let y = 0; y < height; y += 1) {
+    const rowStart = y * stride;
+    if (raw[rowStart] !== 0) return null;
+    for (let x = 0; x < width; x += 1) {
+      const idx = rowStart + 1 + x * channels;
+      const r = raw[idx]!;
+      const g = raw[idx + 1]!;
+      const b = raw[idx + 2]!;
+      if (Math.abs(r - bgR) + Math.abs(g - bgG) + Math.abs(b - bgB) > 24) {
+        sumR += r;
+        sumG += g;
+        sumB += b;
+        count += 1;
+      }
+    }
+  }
+  if (count === 0) return null;
+  const avgR = sumR / count;
+  const avgG = sumG / count;
+  const avgB = sumB / count;
+
+  let best: SyntheticColor | null = null;
+  let bestDist = Infinity;
+  for (const name of SYNTHETIC_COLORS) {
+    const [tr, tg, tb] = SYNTHETIC_COLOR_RGB[name];
+    const dist = Math.abs(avgR - tr) + Math.abs(avgG - tg) + Math.abs(avgB - tb);
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = name;
+    }
+  }
+  return bestDist < 180 ? best : null;
+}
+
 export interface ShapePairFixture {
   filenameA: string;
   filenameB: string;
@@ -220,6 +309,8 @@ export interface ShapePairFixture {
   imageB: Buffer;
   shapeA: SyntheticShape;
   shapeB: SyntheticShape;
+  colorA: SyntheticColor;
+  colorB: SyntheticColor;
   sha256A: string;
   sha256B: string;
   sharedLabelText: string;
@@ -228,7 +319,7 @@ export interface ShapePairFixture {
 
 /**
  * Generates two PNG images with neutral filenames, identical embedded label text,
- * and two distinct geometric shapes chosen from the seed (or random bytes).
+ * two distinct geometric shapes, and two distinct colors chosen from the seed (or random bytes).
  */
 export function createShapePairFixture(seed?: string): ShapePairFixture {
   const digest = seed
@@ -239,6 +330,11 @@ export function createShapePairFixture(seed?: string): ShapePairFixture {
   const idxB = (idxA + offset) % SYNTHETIC_SHAPES.length;
   const shapeA = SYNTHETIC_SHAPES[idxA]!;
   const shapeB = SYNTHETIC_SHAPES[idxB]!;
+  const colorIdxA = digest[2]! % SYNTHETIC_COLORS.length;
+  const colorOffset = 1 + (digest[3]! % (SYNTHETIC_COLORS.length - 1));
+  const colorIdxB = (colorIdxA + colorOffset) % SYNTHETIC_COLORS.length;
+  const colorA = SYNTHETIC_COLORS[colorIdxA]!;
+  const colorB = SYNTHETIC_COLORS[colorIdxB]!;
   const sharedLabelText = "Attachment Vision Fixture Sample";
 
   const imageA = renderSolidShapePng({
@@ -246,7 +342,7 @@ export function createShapePairFixture(seed?: string): ShapePairFixture {
     height: 96,
     bg: [242, 244, 248],
     shape: shapeA,
-    shapeColor: [42, 92, 196],
+    shapeColor: SYNTHETIC_COLOR_RGB[colorA],
     headerTextComment: sharedLabelText
   });
   const imageB = renderSolidShapePng({
@@ -254,7 +350,7 @@ export function createShapePairFixture(seed?: string): ShapePairFixture {
     height: 96,
     bg: [242, 244, 248],
     shape: shapeB,
-    shapeColor: [42, 92, 196],
+    shapeColor: SYNTHETIC_COLOR_RGB[colorB],
     headerTextComment: sharedLabelText
   });
 
@@ -265,6 +361,8 @@ export function createShapePairFixture(seed?: string): ShapePairFixture {
     imageB,
     shapeA,
     shapeB,
+    colorA,
+    colorB,
     sha256A: createHash("sha256").update(imageA).digest("hex"),
     sha256B: createHash("sha256").update(imageB).digest("hex"),
     sharedLabelText,
