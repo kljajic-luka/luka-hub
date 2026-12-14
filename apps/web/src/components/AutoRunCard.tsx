@@ -94,7 +94,7 @@ export function AutoRunGlanceControl({
   const pillProps = {
     type: "button" as const,
     className: "glance-pill hit-44",
-    "aria-label": `Auto-runs: ${glance.pill.label}`,
+    "aria-label": glance.pill.state === "idle" ? "Auto-runs" : `Auto-runs: ${glance.pill.label}`,
     title: glance.pill.label
   };
   const card = <AutoRunCard glance={glance} phone={phone} seed={seed} route={route} view={view} onState={onState} onOpenThread={onOpenThread} {...(onOpenUsage ? { onOpenUsage } : {})} />;

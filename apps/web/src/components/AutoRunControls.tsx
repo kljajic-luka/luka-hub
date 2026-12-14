@@ -115,7 +115,7 @@ export function AutoRunThreadBar({ run, onOpenCard, onState }: { run: AutoRunVie
   const needsYou = run.end?.group === "needs-you";
   const jobId = run.finding?.id;
   return (
-    <div className="mx-auto w-full max-w-3xl px-4 sm:px-6">
+    <div className="mx-auto w-full max-w-3xl px-4 sm:px-6" data-auto-run-bar={run.id}>
       <div className="flex items-center gap-2.5 rounded-lg bg-surface-raised py-1.5 pl-3 pr-1.5">
         <span className={`dot ${live ? "auto-breathe bg-fg-2" : needsYou ? "bg-attention" : "bg-fg-3"}`} aria-hidden />
         <button type="button" onClick={onOpenCard} className="min-w-0 flex-1 truncate py-1.5 text-left text-meta text-fg-2" title="Open Auto-runs">

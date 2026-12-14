@@ -147,6 +147,15 @@ describe("the Auto-runs card (ADR 0065, look B)", () => {
     for (const banned of BANNED) expect(text).not.toMatch(banned);
   });
 
+  it("a reason that is too long keeps its first whole clause; a question is cut at a word", () => {
+    const need = (outcome: string, end: "protected" | "decision") => buildGlance(input({ needsLuka: [job({ title: "A job", status: "needs-luka", end, outcome })] })).needsYou[0].why;
+    // The ending's own sentence, as the picture shows it.
+    expect(need("The fix is in the auto-runner itself, which a run may not change.", "protected")).toBe("The fix is in the auto-runner itself");
+    expect(need("Should the input shrink at once, or after a short pause?", "decision")).toBe("Should the input shrink at once, or after a short pause?");
+    expect(need("Should the input shrink back to one line at once, or only after a short pause of a second?", "decision")).toBe("Should the input shrink back to one line at once, or…");
+    expect(need("Gemini couldn't make it happen in two tries.", "decision")).toBe("Gemini couldn't make it happen in two tries");
+  });
+
   it("a busy moment sheds its least important lines first, so the limits hold in code", () => {
     const need = (t: string) => job({ title: t, status: "needs-luka", end: "decision", outcome: "Two ways to fix it, and both of them change how the picker reads on the phone." });
     const done = (id: string, ago: number, t: string) => run({ id, end: "merged", started: ago + 5, finished: ago, job: job({ title: t, status: "resolved" }) });
@@ -176,6 +185,19 @@ describe("the Auto-runs card (ADR 0065, look B)", () => {
     expect(busy.running.length + busy.moreRunning).toBe(3);
     // The pill still counts everything.
     expect(busy.pill).toMatchObject({ state: "needs-you", short: "3" });
+
+    // The worst case: every line as long as it may be, and every "N more" line present.
+    const long = (n: number) => Array.from({ length: n }, () => "to").join(" ");
+    const worst = buildGlance(
+      input({
+        runs: [0, 1, 2].map((k) => run({ id: `w${k}`, phase: "building", started: 9 - k, title: long(14), now: { text: long(30), source: "narrator" } })),
+        needsLuka: [0, 1, 2].map(() => job({ title: long(14), status: "needs-luka", end: "decision", outcome: `${long(30)}?` })),
+        queued: [job({ title: long(14) }), job({ title: long(14) })],
+        found: 2
+      })
+    );
+    expect(glanceWords(worst).length).toBeLessThanOrEqual(GLANCE_MAX_WORDS);
+    expect(worst.running[0].now.endsWith("…") && worst.needsYou[0].why.endsWith("…")).toBe(true);
 
     // Any mix of jobs: the limits hold, also with the longest lines the card accepts.
     let seed = 7;

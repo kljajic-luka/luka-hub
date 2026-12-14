@@ -182,7 +182,7 @@ interface MessageRowProps {
   onContinueInterrupted?: (promptText?: string) => Promise<void>;
   onHandoff: (msg: ThreadMessage, targetAgent: string, targetPersona?: string) => Promise<void>;
   onCapture: (msg: ThreadMessage, kind: "idea" | "adr" | "state") => Promise<void>;
-  /** "Queue as Auto Run": opens the flag dialog, filled from this message. */
+  /** "Queue as Auto Run": opens the Auto-runs card on its input, filled from this message. */
   onQueueAutoRun: (msg: ThreadMessage) => void;
   onCopyForGrok?: (msg: ThreadMessage) => Promise<void>;
   onCopyText: (key: string, text: string) => Promise<void>;

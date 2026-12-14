@@ -135,8 +135,7 @@ export const GLANCE_MAX_WORDS = 60;
 export const GLANCE_MAX_PRESS = 8;
 /** What one line of the card holds before it would be cut on screen. */
 const LINE_CHARS = 56;
-const LINE_WORDS = 10;
-const TITLE_WORDS = 8;
+const LINE_WORDS = 12;
 
 const STEP_OF: Record<AutoRunPhase, GlanceStep> = {
   preparing: 0,
@@ -204,22 +203,38 @@ export function cardText(raw: string): string {
     .trim();
 }
 
-/** One line without the full stop the pictures do not have, cut at a word when it would not fit. */
+/** Cuts at a whole word and says so with "…". */
+function cutWords(text: string, words: number, chars = LINE_CHARS): string {
+  const kept: string[] = [];
+  for (const w of text.split(" ")) {
+    if (kept.length >= words || [...kept, w].join(" ").length > chars - 1) break;
+    kept.push(w);
+  }
+  const cut = kept.join(" ").replace(/[\s,;:.(-]+$/u, "");
+  return cut.length < text.length ? `${cut || text.slice(0, chars - 1)}…` : text;
+}
+
+/**
+ * One line without the full stop the pictures do not have. A line that would not fit keeps
+ * its first whole sentence or clause when that says enough ("The fix is in the auto-runner
+ * itself"); a question, or a line with no such break, is cut at a word.
+ */
 function line(raw: string, max = LINE_CHARS): string {
-  const all = cardText(raw).replace(/[.…]+$/u, "").trim();
-  const words = all.split(" ");
-  const text = words.length > LINE_WORDS ? `${words.slice(0, LINE_WORDS).join(" ")}…` : all;
-  if (text.length <= max) return text;
-  const room = text.slice(0, max - 1);
-  const cut = room.lastIndexOf(" ");
-  return `${(cut >= max * 0.5 ? room.slice(0, cut) : room).replace(/[\s,;:.(-]+$/u, "")}…`;
+  const bare = cardText(raw).replace(/[.…]+$/u, "").trim();
+  const fits = (t: string) => t.length <= max && t.split(" ").length <= LINE_WORDS;
+  if (fits(bare)) return bare;
+  if (!bare.endsWith("?")) {
+    const sentence = bare.split(/(?<=[.!?])\s+/u)[0].replace(/[.…]+$/u, "");
+    const clause = sentence.split(/[,;:]\s+/u)[0];
+    for (const part of [sentence, clause]) if (fits(part) && part.split(" ").length >= 3) return part;
+  }
+  return cutWords(bare, LINE_WORDS, max);
 }
 
 /** "fix(web): keep the draft" as "Keep the draft", at most 40 characters at a word. */
 function plainTitle(raw: string): string {
   const text = cardText(raw.replace(/^[a-z]+(?:\([^)]*\))?!?:\s*/i, ""));
-  const fits = text.length > SHORT_TITLE_MAX ? text.slice(0, SHORT_TITLE_MAX + 1).replace(/\s+\S*$/u, "") || text.slice(0, SHORT_TITLE_MAX) : text;
-  const cut = fits.split(" ").slice(0, TITLE_WORDS).join(" ");
+  const cut = text.length > SHORT_TITLE_MAX ? text.slice(0, SHORT_TITLE_MAX + 1).replace(/\s+\S*$/u, "") || text.slice(0, SHORT_TITLE_MAX) : text;
   return cut.charAt(0).toUpperCase() + cut.slice(1);
 }
 
@@ -415,10 +430,19 @@ function fit(g: AutoRunGlance): AutoRunGlance {
     },
     () => g.days.length > 0 && Boolean(g.days.pop())
   ];
+  const over = () => glanceWords(g).length > GLANCE_MAX_WORDS || glancePressables(g) > GLANCE_MAX_PRESS;
   for (const step of shed) {
-    while ((glanceWords(g).length > GLANCE_MAX_WORDS || glancePressables(g) > GLANCE_MAX_PRESS) && step()) {
+    while (over() && step()) {
       // One line at a time, the least important first.
     }
+  }
+  // Still too many words: the two sentences that are left get shorter, never the titles.
+  for (let words = LINE_WORDS - 1; over() && words >= 2; words -= 1) {
+    const [first] = g.running;
+    if (first) first.now = cutWords(first.now, words);
+    const [need] = g.needsYou;
+    if (need) need.why = cutWords(need.why, words);
+    if (g.calm) g.calm.sub = cutWords(g.calm.sub, words);
   }
   return g;
 }
