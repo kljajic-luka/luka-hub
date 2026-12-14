@@ -11,6 +11,7 @@ import { AgentIcon } from "./AgentIcon.tsx";
 import { ActionError, useActions } from "./AutoRunControls.tsx";
 import { SegmentBar } from "./SegmentBar.tsx";
 import { SheetGrabber } from "./SheetGrabber.tsx";
+import { VoiceButton } from "./VoiceButton.tsx";
 
 /**
  * Auto-runs in one small card (ADR 0065, look B): the pill in the header, and under it a
@@ -295,6 +296,24 @@ function AutoRunCard({ glance, phone, seed, route, view, onState, onOpenThread, 
     setMenu(null);
   };
 
+  const handleVoiceTranscript = useCallback(
+    (text: string) => {
+      setHint(null);
+      setNote((cur) => (cur.trim() ? `${cur.replace(/\s+$/, "")} ${text}` : text));
+      requestAnimationFrame(() => {
+        const el = input.current;
+        if (!el) return;
+        el.focus({ preventScroll: true });
+        el.setSelectionRange(el.value.length, el.value.length);
+      });
+    },
+    [setNote]
+  );
+
+  const handleVoiceBusyChange = useCallback((busy: boolean) => {
+    if (busy) setHint(null);
+  }, []);
+
   const pauseKey = "pause";
   const togglePause = () => actions.run(pauseKey, () => setAutoRunsPaused(!glance.paused));
   const pauseButton = (
@@ -547,10 +566,18 @@ function AutoRunCard({ glance, phone, seed, route, view, onState, onOpenThread, 
             }
           }}
         />
-        <button type="button" className="glance-chip hit-44" aria-haspopup="menu" aria-expanded={menu !== null} aria-label={`Agent for this job: ${pickChip(pick, glance.picks)}`} onClick={() => setMenu(menu ? null : "agents")}>
-          {pickChip(pick, glance.picks)}
-          <ChevronDown className="h-3 w-3" aria-hidden />
-        </button>
+        <span className="flex shrink-0 items-center gap-1">
+          <button type="button" className="glance-chip hit-44" aria-haspopup="menu" aria-expanded={menu !== null} aria-label={`Agent for this job: ${pickChip(pick, glance.picks)}`} onClick={() => setMenu(menu ? null : "agents")}>
+            {pickChip(pick, glance.picks)}
+            <ChevronDown className="h-3 w-3" aria-hidden />
+          </button>
+          <VoiceButton
+            plain
+            onTranscript={handleVoiceTranscript}
+            onError={setHint}
+            onBusyChange={handleVoiceBusyChange}
+          />
+        </span>
       </form>
       {hint && (
         <p id="glance-add-hint" role="alert" className="px-3 pb-1 pt-1.5 text-meta text-fg-3">

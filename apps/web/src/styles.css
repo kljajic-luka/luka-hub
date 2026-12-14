@@ -2806,6 +2806,35 @@ button.calm-status-line:hover {
   .glance-chip[aria-expanded="true"] {
     background: var(--color-surface-selected);
   }
+  .glance-mic {
+    display: inline-flex;
+    width: 28px;
+    height: 28px;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    margin-bottom: 7px;
+    border-radius: var(--radius-md);
+    color: var(--color-fg-2);
+    transition:
+      background-color var(--dur-hover) ease,
+      color var(--dur-hover) ease;
+  }
+  @media (hover: hover) {
+    .glance-mic:hover:not(:disabled) {
+      background: var(--color-surface-hover);
+      color: var(--color-fg);
+    }
+  }
+  .glance-mic:disabled {
+    opacity: 0.35;
+    cursor: not-allowed;
+  }
+  .glance-mic-rec {
+    border-radius: 9999px;
+    background: var(--color-surface-selected);
+    color: var(--color-fg);
+  }
   .glance-label {
     padding: 10px 10px 3px;
     font-size: var(--text-caption);
@@ -2857,6 +2886,12 @@ button.calm-status-line:hover {
     .glance-chip {
       height: 36px;
       margin-bottom: 8px;
+    }
+    .glance-mic {
+      width: 36px;
+      height: 36px;
+      margin-bottom: 8px;
+      border-radius: calc(var(--radius-md) + 2px);
     }
   }
 }

@@ -126,7 +126,8 @@ export function VoiceButton({
   onBusyChange,
   workspaceId,
   threadId,
-  remote
+  remote,
+  plain = false
 }: {
   onTranscript: (text: string) => void;
   onError: (message: string) => void;
@@ -138,6 +139,8 @@ export function VoiceButton({
    * with the calls its button needs. The web button stays mounted, out of sight.
    */
   remote?: (state: VoiceRemoteState, api: VoiceRemoteApi) => void;
+  /** Plain tap-to-transcribe mode (e.g. Auto-runs input): no Recent recordings, Pocket mode or ⌘⇧Space. */
+  plain?: boolean;
 }) {
   const [status, setStatus] = useState<VoiceStatus | null>(null);
   const [phase, setPhase] = useState<Phase>("idle");
@@ -215,12 +218,14 @@ export function VoiceButton({
     fetchVoiceStatus()
       .then((s) => !cancelled && setStatus(s))
       .catch(() => !cancelled && setStatus({ available: false, running: false, reason: "Hub unreachable" }));
-    void refreshPending();
-    void refreshRecent();
+    if (!plain) {
+      void refreshPending();
+      void refreshRecent();
+    }
     return () => {
       cancelled = true;
     };
-  }, [refreshPending, refreshRecent]);
+  }, [plain, refreshPending, refreshRecent]);
 
   // ---- wake lock: keep the screen (and so the mic) on while recording ----
   const acquireWakeLock = useCallback(async () => {
@@ -275,12 +280,12 @@ export function VoiceButton({
       setProgress(null);
       let hubRec = opts?.hubRec ?? null;
       try {
-        if (!hubRec) {
-          if (blob.size === 0) {
-            if (stored) await deleteRecording(stored.id).catch(() => undefined);
-            onError("Didn't catch anything. Check the microphone and try again.");
-            return true;
-          }
+        if (blob.size === 0) {
+          if (stored) await deleteRecording(stored.id).catch(() => undefined);
+          onError("Didn't catch anything. Check the microphone and try again.");
+          return true;
+        }
+        if (!plain && !hubRec) {
           try {
             hubRec = await saveVoiceRecording(blob, {
               mimeType: blob.type || stored?.mimeType || "audio/webm",
@@ -307,19 +312,21 @@ export function VoiceButton({
           decoded = await recordingToWavSegments(blob, opts?.preRoll);
         } catch (err) {
           const message = err instanceof Error ? err.message : "Could not decode the recording";
-          await updateVoiceRecording(hubRec.id, { status: "error", lastError: message }).catch(() => undefined);
-          onError(`Voice: ${message}. Audio is saved in Recent recordings.`);
+          if (hubRec) await updateVoiceRecording(hubRec.id, { status: "error", lastError: message }).catch(() => undefined);
+          onError(hubRec ? `Voice: ${message}. Audio is saved in Recent recordings.` : `Voice: ${message}`);
           return false;
         }
 
         const { segments, seconds, peak } = decoded;
         if (!opts?.ignoreSilence && (seconds < 0.3 || peak < SILENCE_PEAK)) {
-          await updateVoiceRecording(hubRec.id, {
-            status: "silent",
-            seconds,
-            lastError: "Didn't catch anything (sound was very quiet)"
-          }).catch(() => undefined);
-          onError("Didn't catch anything — audio is saved in Recent recordings.");
+          if (hubRec) {
+            await updateVoiceRecording(hubRec.id, {
+              status: "silent",
+              seconds,
+              lastError: "Didn't catch anything (sound was very quiet)"
+            }).catch(() => undefined);
+          }
+          onError(hubRec ? "Didn't catch anything — audio is saved in Recent recordings." : "Didn't catch anything. Check the microphone and try again.");
           return true;
         }
 
@@ -336,47 +343,59 @@ export function VoiceButton({
         } catch (err) {
           const message = err instanceof Error ? err.message : "Transcription failed";
           const partial = joinTranscripts(parts);
-          await updateVoiceRecording(hubRec.id, {
-            status: "error",
-            seconds,
-            lastError: message,
-            ...(partial ? { transcript: partial } : {})
-          }).catch(() => undefined);
-          onError(`Voice: ${message}. Audio is saved in Recent recordings — tap Transcribe to retry.`);
+          if (hubRec) {
+            await updateVoiceRecording(hubRec.id, {
+              status: "error",
+              seconds,
+              lastError: message,
+              ...(partial ? { transcript: partial } : {})
+            }).catch(() => undefined);
+          }
+          onError(hubRec ? `Voice: ${message}. Audio is saved in Recent recordings — tap Transcribe to retry.` : `Voice: ${message}`);
           return false;
         }
 
         const text = joinTranscripts(parts);
         if (!text) {
-          await updateVoiceRecording(hubRec.id, {
-            status: "silent",
-            seconds,
-            lastError: "No speech recognised"
-          }).catch(() => undefined);
-          onError("No speech recognised — audio is saved in Recent recordings.");
+          if (hubRec) {
+            await updateVoiceRecording(hubRec.id, {
+              status: "silent",
+              seconds,
+              lastError: "No speech recognised"
+            }).catch(() => undefined);
+          }
+          onError(hubRec ? "No speech recognised — audio is saved in Recent recordings." : "No speech recognised.");
           return false;
         }
 
-        await updateVoiceRecording(hubRec.id, {
-          status: "transcribed",
-          seconds,
-          transcript: text,
-          lastError: null,
-          transcribedAt: new Date().toISOString()
-        }).catch(() => undefined);
+        if (hubRec) {
+          await updateVoiceRecording(hubRec.id, {
+            status: "transcribed",
+            seconds,
+            transcript: text,
+            lastError: null,
+            transcribedAt: new Date().toISOString()
+          }).catch(() => undefined);
+        }
         onTranscript(text);
         if (missed > 0) {
-          onError(`About ${Math.round(missed)} s of speech may be missing from this text. The audio is in Recent recordings.`);
+          onError(
+            hubRec
+              ? `About ${Math.round(missed)} s of speech may be missing from this text. The audio is in Recent recordings.`
+              : `About ${Math.round(missed)} s of speech may be missing from this text.`
+          );
         }
         return true;
       } finally {
         setPhase("idle");
         setProgress(null);
-        void refreshPending();
-        void refreshRecent();
+        if (!plain) {
+          void refreshPending();
+          void refreshRecent();
+        }
       }
     },
-    [onError, onTranscript, refreshPending, refreshRecent, threadId, workspaceId]
+    [onError, onTranscript, plain, refreshPending, refreshRecent, threadId, workspaceId]
   );
 
   // ---- iPhone app: native recorder (ADR 0022) ----
@@ -403,6 +422,12 @@ export function VoiceButton({
       phaseRef.current = "transcribing"; // before the next render, so a racing sync doesn't finish it twice
       setPhase("transcribing");
       try {
+        if (plain) {
+          const blob = await native.load(rec);
+          const finished = await transcribeStored(blob, null, { createdAt: rec.createdAt });
+          if (finished) await native.remove(rec.id).catch(() => undefined);
+          return;
+        }
         const imported = await importNativeRecording(native, rec, idbStore);
         if (!imported) {
           setPhase("idle");
@@ -418,7 +443,7 @@ export function VoiceButton({
         );
       }
     },
-    [native, onError, stopNativePolling, transcribeStored]
+    [native, onError, plain, stopNativePolling, transcribeStored]
   );
 
   /** Saved-in-the-app recordings (e.g. the page was reloaded) go to the saved list. */
@@ -463,15 +488,15 @@ export function VoiceButton({
       const newest = [...s.pending].sort((a, b) => b.createdAt - a.createdAt)[0];
       if (newest) {
         void finishNative(newest);
-        await importNativePending(s.pending.filter((r) => r.id !== newest.id));
+        if (!plain) await importNativePending(s.pending.filter((r) => r.id !== newest.id));
       } else {
         stopNativePolling();
         setPhase("idle");
       }
       return;
     }
-    if (phaseRef.current === "idle" && s.pending.length > 0) await importNativePending(s.pending);
-  }, [finishNative, importNativePending, native, startNativePolling, stopNativePolling]);
+    if (!plain && phaseRef.current === "idle" && s.pending.length > 0) await importNativePending(s.pending);
+  }, [finishNative, importNativePending, native, plain, startNativePolling, stopNativePolling]);
   syncNativeRef.current = syncNative;
 
   useEffect(() => {
@@ -546,9 +571,10 @@ export function VoiceButton({
       chunksRef.current = [];
       storedRef.current = null;
       // Record first, create the IndexedDB entry alongside: chunks wait for it in order.
-      const storedReady: Promise<StoredRecording | null> = voiceStoreAvailable()
-        ? createRecording(rec.mimeType || mimeType || "audio/mp4").catch(() => null)
-        : Promise.resolve(null);
+      const storedReady: Promise<StoredRecording | null> =
+        !plain && voiceStoreAvailable()
+          ? createRecording(rec.mimeType || mimeType || "audio/mp4").catch(() => null)
+          : Promise.resolve(null);
       void storedReady.then((stored) => {
         if (recorderRef.current === rec) storedRef.current = stored;
       });
@@ -557,6 +583,7 @@ export function VoiceButton({
       rec.ondataavailable = (e) => {
         if (e.data.size === 0) return;
         chunksRef.current.push(e.data);
+        if (plain) return;
         const n = seq;
         seq += 1;
         saveChainRef.current = saveChainRef.current
@@ -736,7 +763,7 @@ export function VoiceButton({
 
   // ⌘⇧Space / Ctrl⇧Space toggles dictation while the hub is focused.
   useEffect(() => {
-    if (!usable) return;
+    if (!usable || plain) return;
     function onKeyDown(e: KeyboardEvent) {
       if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.code === "Space") {
         e.preventDefault();
@@ -745,7 +772,7 @@ export function VoiceButton({
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [toggle, usable]);
+  }, [plain, toggle, usable]);
 
   const savedCount = pending.length + recent.length;
   useEffect(() => {
@@ -770,11 +797,11 @@ export function VoiceButton({
   let micSlot: ReactNode = null;
   if (phase === "recording") {
     micSlot = (
-      <span className="relative mr-1 inline-flex">
+      <span className={plain ? "relative inline-flex" : "relative mr-1 inline-flex"}>
         <span className="absolute bottom-full right-0 mb-2 inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-full bg-surface-overlay pl-2.5 pr-1 text-meta tabular-nums text-fg shadow-[var(--shadow-elevated)]">
           <span className="voice-dot h-2 w-2 rounded-full bg-danger" aria-hidden />
           <span>{formatVoiceElapsed(elapsed)}</span>
-          {isTouchDevice() && !native ? (
+          {!plain && isTouchDevice() && !native ? (
             <button
               type="button"
               onClick={() => setPocket(true)}
@@ -793,12 +820,16 @@ export function VoiceButton({
           type="button"
           onClick={stop}
           aria-label="Stop dictation"
-          title="Stop and transcribe (⌘⇧Space)"
-          className="hit-44 inline-flex h-8 w-8 items-center justify-center rounded-full bg-surface-selected text-fg transition-opacity hover:opacity-85"
+          title={plain ? "Stop and transcribe" : "Stop and transcribe (⌘⇧Space)"}
+          className={
+            plain
+              ? "glance-mic glance-mic-rec hit-44"
+              : "hit-44 inline-flex h-8 w-8 items-center justify-center rounded-full bg-surface-selected text-fg transition-opacity hover:opacity-85"
+          }
         >
           <Square className="h-3 w-3 fill-current" />
         </button>
-        {pocket && (
+        {!plain && pocket && (
           <PocketMode
             elapsed={elapsed}
             maxSeconds={MAX_SECONDS}
@@ -812,7 +843,8 @@ export function VoiceButton({
 
   const busy = phase === "starting" || phase === "transcribing";
   const attentionCount = pending.length + recent.filter((r) => r.status !== "transcribed").length;
-  const hasSaved = pending.length > 0 || recent.length > 0;
+  const hasSaved = !plain && (pending.length > 0 || recent.length > 0);
+  const iconSize = plain ? "h-4 w-4" : "h-[18px] w-[18px]";
 
   const micButton = (
     <button
@@ -823,16 +855,16 @@ export function VoiceButton({
       onFocus={() => void mic?.armIfAllowed()}
       disabled={!usable || busy}
       aria-label={phase === "transcribing" ? "Transcribing" : "Dictate"}
-      title={disabledReason ?? (phase === "transcribing" ? "Transcribing…" : "Dictate (⌘⇧Space)")}
-      className="btn-icon btn-icon-sm hit-44 relative !h-8 !w-8"
+      title={disabledReason ?? (phase === "transcribing" ? "Transcribing…" : plain ? "Dictate" : "Dictate (⌘⇧Space)")}
+      className={plain ? "glance-mic hit-44 relative" : "btn-icon btn-icon-sm hit-44 relative !h-8 !w-8"}
     >
-      {busy ? <Loader2 className="h-[18px] w-[18px] animate-spin" /> : <Mic className="h-[18px] w-[18px]" />}
+      {busy ? <Loader2 className={`${iconSize} animate-spin`} /> : <Mic className={iconSize} />}
     </button>
   );
 
   if (!micSlot) {
     micSlot = phase === "transcribing" && progress && progress.total > 1 ? (
-      <span className="relative mr-1 inline-flex">
+      <span className={plain ? "relative inline-flex" : "relative mr-1 inline-flex"}>
         <span
           className="absolute bottom-full right-0 mb-2 inline-flex h-7 items-center whitespace-nowrap rounded-full bg-surface-overlay px-2.5 text-meta tabular-nums text-fg-2 shadow-[var(--shadow-elevated)]"
           aria-live="polite"
@@ -842,7 +874,7 @@ export function VoiceButton({
         {micButton}
       </span>
     ) : (
-      <span className="mr-1 inline-flex">{micButton}</span>
+      <span className={plain ? "inline-flex" : "mr-1 inline-flex"}>{micButton}</span>
     );
   }
 
