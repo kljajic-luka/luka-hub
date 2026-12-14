@@ -145,18 +145,30 @@ function text(o) {
   return { ok: true, width: file.width, height: file.height, animated: file.animated, found };
 }
 
-/** Reads an empty picture of its own, so the system loads its text models before he waits for them. */
-function wake() {
+/**
+ * Reads a small picture of its own. macOS builds its text models the first time they are used,
+ * about half a minute, once for each version of macOS. The part that reads letters is only built
+ * when there are letters, so the picture holds words.
+ */
+function wake(o) {
+  ObjC.import("CoreText");
   const space = $.CGColorSpaceCreateWithName($.kCGColorSpaceSRGB);
-  const blank = $.CGBitmapContextCreateImage($.CGBitmapContextCreate($(), 64, 64, 8, 0, space, 5));
-  readPiece(blank);
-  return { ok: true };
+  const context = $.CGBitmapContextCreate($(), 900, 80 * (o.words.length + 1), 8, 0, space, 5);
+  $.CGContextSetRGBFillColor(context, 1, 1, 1, 1);
+  $.CGContextFillRect(context, $.CGRectMake(0, 0, 900, 80 * (o.words.length + 1)));
+  const style = $.NSMutableDictionary.dictionary;
+  style.setObjectForKey($.CTFontCreateWithName($("Helvetica"), 40, null), $("NSFont"));
+  o.words.forEach((words, i) => {
+    $.CGContextSetTextPosition(context, 40, 80 * (i + 1));
+    $.CTLineDraw($.CTLineCreateWithAttributedString($.CFAttributedStringCreate(null, $(words), style)), context);
+  });
+  return { ok: readPiece($.CGBitmapContextCreateImage(context)).length > 0, reason: "unavailable" };
 }
 
 function run(argv) {
   const o = JSON.parse(argv[0]);
   try {
-    return JSON.stringify(o.job === "wake" ? wake() : o.job === "text" ? text(o) : prepare(o));
+    return JSON.stringify(o.job === "wake" ? wake(o) : o.job === "text" ? text(o) : prepare(o));
   } catch (error) {
     return JSON.stringify({ ok: false, reason: error.reason || "malformed" });
   }

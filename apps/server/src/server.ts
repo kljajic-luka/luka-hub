@@ -10408,6 +10408,7 @@ export function createAppServer(deps: AppServerDeps) {
     stopRetroScheduler,
     grokDropPoller,
     researchService,
-    resumeAfterReset
+    resumeAfterReset,
+    pictures
   };
 }

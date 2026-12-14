@@ -10,11 +10,32 @@ import os from "node:os";
 
 const SANDBOX_EXEC = "/usr/bin/sandbox-exec";
 /** macOS: whatever runs in the child, it cannot connect, write a file or start a program. */
-const SANDBOX_PROFILE = "(version 1)(allow default)(deny network*)(deny file-write*)(deny process-fork)";
+const SANDBOX_PROFILE = "(version 1)(allow default)(deny network*)(deny process-fork)(deny file-write*)";
+
+/** What a child may touch in his home folder. Without this, reading there is not limited. */
+export interface HomeAccess {
+  /** The only folders in his home folder it may read. */
+  folders: string[];
+  /** It may write in them too. Only for work that opens none of his files. */
+  write?: boolean;
+}
 
 /** The same command, without a network, writing or child processes where the system can refuse them. */
-export function sandboxed(command: string, args: string[]): [string, string[]] {
-  return process.platform === "darwin" ? [SANDBOX_EXEC, ["-p", SANDBOX_PROFILE, command, ...args]] : [command, args];
+export function sandboxed(command: string, args: string[], home?: HomeAccess): [string, string[]] {
+  if (process.platform !== "darwin") return [command, args];
+  let profile = SANDBOX_PROFILE;
+  const params: string[] = [];
+  if (home) {
+    const folders = home.folders.map((folder, i) => {
+      params.push("-D", `FOLDER${i}=${folder}`);
+      return `(subpath (param "FOLDER${i}"))`;
+    });
+    params.push("-D", `HOME=${os.userInfo().homedir}`);
+    // Names stay visible, contents do not: the system looks at folders on the way to its own files.
+    profile += `(deny file-read-data (subpath (param "HOME")))(allow file-read-data ${folders.join(" ")})`;
+    if (home.write) profile += `(allow file-write* ${folders.join(" ")})`;
+  }
+  return [SANDBOX_EXEC, [...params, "-p", profile, command, ...args]];
 }
 
 /**

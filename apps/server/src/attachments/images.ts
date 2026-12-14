@@ -1,4 +1,6 @@
 import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import {
   ATTACHMENT_IMAGE_MAX_PIXELS,
   formatPageRange,
@@ -65,15 +67,16 @@ export interface ImageTools {
   names: { ocr: string; decode: string };
   prepare(file: string, job: CopyJob, signal: AbortSignal): Promise<CopyAnswer | ImageRefusal>;
   readText(file: string, signal: AbortSignal): Promise<TextAnswer | ImageRefusal>;
-  /** Loads the text models early. The first read after a long pause can take half a minute. */
+  /** Makes the system build its text models, if they are not there. That takes half a minute. */
   wake(): Promise<void>;
 }
 
 const MiB = 1024 * 1024;
-/** Reading text gets more time than anything else here: a cold start alone took 31 seconds. */
 const JOB_LIMITS = {
   prepare: { timeoutMs: 20_000, maxRssBytes: 1024 * MiB, maxOutputBytes: 32 * MiB },
-  text: { timeoutMs: 90_000, maxRssBytes: 1536 * MiB, maxOutputBytes: 8 * MiB }
+  text: { timeoutMs: 90_000, maxRssBytes: 1536 * MiB, maxOutputBytes: 8 * MiB },
+  // Building the text models alone took 20 to 40 seconds.
+  wake: { timeoutMs: 180_000, maxRssBytes: 1536 * MiB, maxOutputBytes: MiB }
 };
 /** Above this a PNG becomes a JPEG: 5 MB is what one picture may weigh in a request, encoded. */
 const COPY_BYTES = 3.75 * MiB;
@@ -82,16 +85,24 @@ const THUMB = { thumbShort: 176, thumbEdge: 2400 };
 const TEXT_PIXELS = 24_000_000;
 
 const OSASCRIPT = "/usr/bin/osascript";
+/**
+ * Where macOS keeps the text models it built for `osascript`. Without them it reads no text, and
+ * it builds them again for each version of macOS. Nothing else in his home folder is open to the
+ * reader, and only `wake`, which opens none of his files, may write here.
+ */
+const MODEL_FOLDERS = ["com.apple.osascript", "osascript"].map((name) => path.join(os.userInfo().homedir, "Library", "Caches", name));
+/** What `wake` draws and reads. Any letters will do: the models are the same for every script. */
+const WAKE_WORDS = ["Luka Hub reads 42 words"];
 
 /** ImageIO and Vision of this Mac, through `osascript` in the sandbox. Null on other systems. */
 export function macImageTools(limits: Partial<typeof JOB_LIMITS> = {}): ImageTools | null {
   if (process.platform !== "darwin" || !fs.existsSync(OSASCRIPT)) return null;
-  const run = async <T>(job: "prepare" | "text" | "wake", options: object, file: string, signal?: AbortSignal): Promise<T | ImageRefusal> => {
+  const run = async <T>(job: keyof typeof JOB_LIMITS, options: object, file: string, signal?: AbortSignal): Promise<T | ImageRefusal> => {
     const all = { job, ...options, maxPixels: ATTACHMENT_IMAGE_MAX_PIXELS, textPixels: TEXT_PIXELS, copyBytes: COPY_BYTES, ...THUMB };
     const result = await runIsolated<T | ImageRefusal>({
-      command: sandboxed(OSASCRIPT, ["-l", "JavaScript", "-e", IMAGE_SCRIPT, JSON.stringify(all)]),
+      command: sandboxed(OSASCRIPT, ["-l", "JavaScript", "-e", IMAGE_SCRIPT, JSON.stringify(all)], { folders: MODEL_FOLDERS, write: job === "wake" }),
       file,
-      limits: { ...JOB_LIMITS, ...limits }[job === "prepare" ? "prepare" : "text"],
+      limits: { ...JOB_LIMITS, ...limits }[job],
       onLine: (line) => line as T | ImageRefusal,
       signal
     });
@@ -106,7 +117,7 @@ export function macImageTools(limits: Partial<typeof JOB_LIMITS> = {}): ImageToo
     names: { ocr: "Apple Vision", decode: "ImageIO" },
     prepare: (file, job, signal) => run<CopyAnswer>("prepare", job, file, signal),
     readText: (file, signal) => run<TextAnswer>("text", {}, file, signal),
-    wake: async () => void (await run("wake", {}, "/dev/null"))
+    wake: async () => void (await run("wake", { words: WAKE_WORDS }, "/dev/null"))
   };
 }
 
@@ -213,6 +224,7 @@ export class PictureReader {
   private readonly textSlot = createSlots(2);
   private readonly working = new Map<string, Set<AbortController>>();
   private awakeUntil = 0;
+  private waking: Promise<void> | null = null;
 
   constructor(
     private readonly storage: AttachmentStorage,
@@ -230,11 +242,21 @@ export class PictureReader {
     void this.readText(blob, scope).catch(() => undefined);
   }
 
-  /** A picture is on its way. After a pause the system needs its time before it can read text. */
+  /** A picture is on its way, or may come. The system's reader gets ready meanwhile. */
   wake(): void {
-    if (!this.tools || this.now() < this.awakeUntil) return;
+    if (this.now() < this.awakeUntil) return;
     this.awakeUntil = this.now() + WAKE_AFTER_MS;
-    void this.tools.wake().catch(() => undefined);
+    void this.wakeNow();
+  }
+
+  /** Those who wait at the same time wait for the same start. */
+  private wakeNow(): Promise<void> {
+    if (!this.tools) return Promise.resolve();
+    this.waking ??= this.tools
+      .wake()
+      .catch(() => undefined)
+      .finally(() => (this.waking = null));
+    return this.waking;
   }
 
   /** The model's copy in this size. */
@@ -318,7 +340,13 @@ export class PictureReader {
         const none = (failure: ImageFailure): PictureText => ({ failure, text: "", unsure: [], masked: 0 });
         const header = await this.inspect(blob, scope);
         if ("failure" in header) return none(header.failure);
-        const answer = await this.run(blob, scope, (tools, file, signal) => tools.readText(file, signal));
+        const read = () => this.run(blob, scope, (tools, file, signal) => tools.readText(file, signal));
+        let answer = await read();
+        // After an update of macOS its text models are gone, and a reader that may not write cannot build them.
+        if (!answer.ok && answer.reason === "unavailable") {
+          await this.wakeNow();
+          answer = await read();
+        }
         return answer.ok ? pictureText(answer) : none(answer.reason);
       })
     );

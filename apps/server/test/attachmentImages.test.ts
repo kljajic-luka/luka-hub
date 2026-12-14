@@ -3,6 +3,7 @@ import { execFile } from "node:child_process";
 import { once } from "node:events";
 import fs from "node:fs/promises";
 import net from "node:net";
+import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { formatPreparedAttachmentBody, imageCopySize, type AttachmentSendPreview } from "@luka-ai-hub/core";
@@ -13,7 +14,7 @@ import {
 } from "../../../ops/qa/imageFixtures.mjs";
 import { readImageHeader, withoutMetadata } from "../src/attachments/imageHeader.js";
 import { layOutPictureText, macImageTools, PictureReader, type FoundText, type ImageTools } from "../src/attachments/images.js";
-import { sandboxed } from "../src/attachments/isolated.js";
+import { sandboxed, type HomeAccess } from "../src/attachments/isolated.js";
 import { maskSecretsInPictureText } from "../src/attachments/safety.js";
 import { layOutPicture } from "../src/attachments/send.js";
 import { receiptsOf, startServer, until } from "./helpers/attachmentHub.js";
@@ -26,7 +27,7 @@ const line = (text: string, row: number, over: Partial<FoundText> = {}): FoundTe
 function fakeTools(found: FoundText[] = [line("TypeError: total is not a function", 0), line("at cart.ts:42", 1)]) {
   const calls: string[] = [];
   const signals: AbortSignal[] = [];
-  const state = { found, gate: null as Promise<void> | null, fails: null as "too_heavy" | "malformed" | null };
+  const state = { found, gate: null as Promise<void> | null, fails: null as "too_heavy" | "malformed" | null, asleep: false, mend: true };
   const upright = { ok: true as const, width: 1170, height: 2532, animated: false };
   const wait = async (signal: AbortSignal) => {
     signals.push(signal);
@@ -43,9 +44,13 @@ function fakeTools(found: FoundText[] = [line("TypeError: total is not a functio
     async readText(_file, signal) {
       calls.push("text");
       if (state.gate) await wait(signal);
+      if (state.asleep) return { ok: false, reason: "unavailable" };
       return state.fails ? { ok: false, reason: state.fails } : { ...upright, found: state.found };
     },
-    wake: async () => void calls.push("wake")
+    wake: async () => {
+      calls.push("wake");
+      if (state.mend) state.asleep = false;
+    }
   };
   return { tools, calls, signals, state };
 }
@@ -255,6 +260,27 @@ describe("a picture in a message", () => {
     await until2(async () => (await previewOf(s, [{ attachmentId: file.id }])).blocks[0]!.deliveryMode === "inline_text");
     expect(calls.filter((call) => call === "text")).toHaveLength(1);
   }, 15_000);
+
+  it("gets the system's text models built when they are gone, and reads again by itself", async () => {
+    const { tools, state, calls } = fakeTools();
+    const s = await hubWith(tools);
+    const first = await s.upload("first.png", pngClaiming(40, 30), PNG);
+    await settled(s);
+    // The upload woke the reader a moment ago, and then an update of macOS took its models.
+    state.asleep = true;
+    calls.length = 0;
+    const file = await s.upload("crash.png", pngClaiming(41, 30), PNG);
+    await until2(async () => (await previewOf(s, [{ attachmentId: file.id }])).blocks[0]!.deliveryMode === "inline_text");
+    expect(calls.filter((call) => !call.startsWith("prepare"))).toEqual(["text", "wake", "text"]);
+    // When that does not help, it is tried once, and the reason is said.
+    Object.assign(state, { asleep: true, mend: false });
+    calls.length = 0;
+    const lost = await s.upload("lost.png", pngClaiming(42, 30), PNG);
+    const blocks = (await previewOf(s, [{ attachmentId: lost.id }, { attachmentId: first.id }])).blocks;
+    expect(blocks.map((block) => block.deliveryMode)).toEqual(["metadata_only", "inline_text"]);
+    expect(blocks[0]!.metadataOnlyReason).toBe("The hub could not start its picture reader. Try again in a moment.");
+    expect(calls.filter((call) => !call.startsWith("prepare"))).toEqual(["text", "wake", "text"]);
+  });
 
   it("shares the text limit of the turn, and counts only the text that is sent", async () => {
     const long = Array.from({ length: 1200 }, (_, row) => line(`row ${row} of a long log with plain words in it`, row));
@@ -534,6 +560,33 @@ describe.skipIf(!canDrawPictures)("real pictures, on macOS only (skipped elsewhe
       await fs.rm(dir, { recursive: true, force: true });
     }
   }, 30_000);
+});
+
+describe.skipIf(process.platform !== "darwin")("the sandbox of macOS (skipped elsewhere)", () => {
+  const works = async (command: string, args: string[], home?: HomeAccess) => {
+    const [file, all] = sandboxed(command, args, home);
+    return promisify(execFile)(file, all, { env: {} }).then(() => true, () => false);
+  };
+
+  it("keeps his home folder closed but for the folders named, and lets nobody write who did not ask", async () => {
+    const homeDir = os.userInfo().homedir;
+    const library = path.join(homeDir, "Library");
+    const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "luka-home-")));
+    try {
+      expect(await works("/bin/ls", [homeDir])).toBe(true);
+      expect(await works("/bin/ls", [homeDir], { folders: [library] })).toBe(false);
+      expect(await works("/bin/ls", [library], { folders: [library] })).toBe(true);
+      // Even a writer stays inside its folder.
+      const inside = path.join(dir, "models");
+      await fs.mkdir(inside);
+      const touch = (file: string, write: boolean) => works("/usr/bin/touch", [file], { folders: [inside], write });
+      expect(await touch(path.join(inside, "a"), false)).toBe(false);
+      expect(await touch(path.join(inside, "a"), true)).toBe(true);
+      expect(await touch(path.join(dir, "b"), true)).toBe(false);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("documents next to pictures", () => {
