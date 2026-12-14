@@ -1048,6 +1048,8 @@ This is where I expect the largest direct savings.
 
 ## Slice 4. Optimize model allocation and CI
 
+> Built 2026-12-14. Measurements and decisions: [ADR 0069](../adr/0069-docs-only-ci-and-effort.md). The affected-check selector is still in observation.
+
 - Benchmark lower effort on comparable routine work.
 - Introduce the documentation-only CI path.
 - Preserve full product verification.
