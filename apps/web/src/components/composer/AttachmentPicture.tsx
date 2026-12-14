@@ -160,6 +160,7 @@ export function PreparedPicture({
   const isNative = block.imageDelivery === "native";
   const { picture, error, loading } = useHubPicture(block.attachmentId, chosen, scope);
   const choices = pictureSizeChoices(block.image, chosen, {
+    engine: block.image?.engine,
     visionTier: block.image?.visionTier,
     showTokens: isNative
   });
@@ -245,8 +246,10 @@ export function PreparedPicture({
         {isNative
           ? block.image?.imageTokens
             ? `Sent upright without metadata (~${formatTokensShort(block.image.imageTokens)} tokens, est.).`
-            : "Sent upright without location or camera metadata."
-          : block.image?.pictureOmittedReason || "Agents cannot get pictures from the hub yet."}
+            : block.image?.imageTokensUnknown
+              ? "Sent upright without location or camera metadata. Picture token cost is not known for this model."
+              : "Sent upright without location or camera metadata."
+          : block.image?.pictureOmittedReason || `${engineLabel} cannot get pictures from the hub yet.`}
       </p>
     </section>
   );
