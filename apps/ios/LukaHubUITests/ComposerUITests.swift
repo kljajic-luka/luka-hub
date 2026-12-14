@@ -604,6 +604,7 @@ extension ComposerUITests {
     wait("the pinch to zoom the picture") { picture.frame.width > before * 1.3 }
     RunLoop.current.run(until: Date().addingTimeInterval(1))
     XCTAssertFalse(pageElement("Craft note").exists, "the pinch counted as a two-finger hold and opened a note")
+    print("PR12-PROOF zoom \(before) to \(picture.frame.width) in \(app.frame.width)")
     shot("photo-original-zoomed")
 
     app.webViews.buttons["Close attachment preview"].firstMatch.tap()
@@ -626,6 +627,11 @@ extension ComposerUITests {
       context.cgContext.rotate(by: -.pi / 2)
       for (index, line) in lines.enumerated() {
         (line as NSString).draw(at: CGPoint(x: 80, y: 160 + index * 110), withAttributes: [.font: UIFont.systemFont(ofSize: 56), .foregroundColor: UIColor.black])
+      }
+      // Colors all the way down, so a zoomed picture that is not drawn cannot pass for a white one.
+      for step in 0..<9 {
+        [UIColor.systemTeal, .systemOrange, .systemIndigo][step % 3].setFill()
+        context.cgContext.fill(CGRect(x: 80 + step * 60, y: 720 + step * 90, width: 560, height: 60))
       }
     }
     let data = NSMutableData()

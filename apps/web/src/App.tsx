@@ -539,6 +539,10 @@ function deriveThreadTitle(prompt: string): string {
 /** Before the first poll: not the same as "no thread has a status". */
 const NO_STATUSES: ReadonlyMap<string, ThreadStatusView> = new Map();
 
+/** `?attachmentFixtures=1` shows sample files on the strip, for screenshots. */
+const showsAttachmentFixtures = () =>
+  typeof window !== "undefined" && new URLSearchParams(window.location.search).get("attachmentFixtures") === "1";
+
 export function App() {
   useMobileViewport();
   const canAutoReloadRef = useRef(true);
@@ -912,10 +916,7 @@ export function App() {
 
   useEffect(() => {
     if (!attachmentsEnabled) return;
-    const useFixtures =
-      typeof window !== "undefined" &&
-      new URLSearchParams(window.location.search).get("attachmentFixtures") === "1";
-    if (useFixtures) {
+    if (showsAttachmentFixtures()) {
       if (!seededAttachmentFixtureKeysRef.current.has(attachmentStripKey)) {
         seededAttachmentFixtureKeysRef.current.add(attachmentStripKey);
         if (!attachmentStripsRef.current[attachmentStripKey]) {
@@ -5671,10 +5672,7 @@ export function App() {
   }, [attachmentStripKey, readyPreviewSig, selectedAgent, selectedPersona]);
 
   useEffect(() => {
-    const useFixtures =
-      typeof window !== "undefined" &&
-      new URLSearchParams(window.location.search).get("attachmentFixtures") === "1";
-    if (!attachmentsEnabled || useFixtures || !activeWorkspaceId || readyPreviewItems.length === 0) {
+    if (!attachmentsEnabled || showsAttachmentFixtures() || !activeWorkspaceId || readyPreviewItems.length === 0) {
       setAttachmentPreview(null);
       setAttachmentPreviewLoading(false);
       return;
@@ -5731,6 +5729,8 @@ export function App() {
     const here = new Set(readyPreviewItems.map((item) => item.attachmentId));
     return attachmentPreview?.supported ? attachmentPreview.blocks.filter((block) => here.has(block.attachmentId)) : [];
   }, [attachmentPreview, readyPreviewItems]);
+  // Sample files have no bytes in the hub, so nothing is asked of it for them.
+  const attachmentScope = activeWorkspaceId && !showsAttachmentFixtures() ? { workspaceId: activeWorkspaceId, threadId: activeThreadId } : null;
   const chipsHere = useMemo(() => (tidyRunning ? [] : screenshotChips(chipBlocks, prompt)), [tidyRunning, chipBlocks, prompt]);
   const handleScreenshotChip = (chip: ScreenshotChip) => {
     const { text, caret } = appendWords(prompt, chip.words);
@@ -5780,12 +5780,7 @@ export function App() {
 
   const scheduleAttachmentDraftSync = useCallback((key: string, delayMs = 250) => {
     if (!attachmentsEnabled) return;
-    if (
-      typeof window !== "undefined" &&
-      new URLSearchParams(window.location.search).get("attachmentFixtures") === "1"
-    ) {
-      return;
-    }
+    if (showsAttachmentFixtures()) return;
     const prevTimer = attachmentSyncTimersRef.current[key];
     if (prevTimer !== undefined) window.clearTimeout(prevTimer);
     attachmentSyncTimersRef.current[key] = window.setTimeout(() => {
@@ -7308,7 +7303,7 @@ export function App() {
                     placement="dock"
                     preview={attachmentPreview}
                     previewLoading={attachmentPreviewLoading}
-                    scope={activeWorkspaceId ? { workspaceId: activeWorkspaceId, threadId: activeThreadId } : null}
+                    scope={attachmentScope}
                     engineLabel={agentDisplayName}
                     chips={chipsHere}
                     onChip={handleScreenshotChip}
@@ -7372,7 +7367,7 @@ export function App() {
                       placement="card"
                       preview={attachmentPreview}
                       previewLoading={attachmentPreviewLoading}
-                      scope={activeWorkspaceId ? { workspaceId: activeWorkspaceId, threadId: activeThreadId } : null}
+                      scope={attachmentScope}
                       engineLabel={agentDisplayName}
                       chips={chipsHere}
                       onChip={handleScreenshotChip}
