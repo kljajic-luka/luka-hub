@@ -1,11 +1,11 @@
 # State
 
-Updated: 2026-12-14T15:25:00.000Z
+Updated: 2026-12-14T16:15:00.000Z
 
 ## Done
 - **Audit slice 1 (2026-12-14, `fix/trustworthy-verification`)** Saved engineering audit; split Calm audit results, strict `--only`, gallery manifest, fast preflight, recovery teardown fix.
 - **Calm 06 (2026-12-14, `feat/calm-finished-replies`)** Calm replies: plain model and duration, Copy and Reply options; Hand off inside. Mac thread 27 controls.
-- **Auto-runs slice 4 (2026-12-14, `feat/auto-run-job-page`)** ADR 0065. A job opens on its result: one sentence, before and after, one action, Details.
+- **Auto-runs slice 4 (2026-12-14, `feat/auto-run-job-page`)** ADR 0065. A job opens on its result, with one action. Three real runs merged, one Undo.
 
 Older entries and full text: `docs/archive/state-log.md`
 
@@ -14,7 +14,7 @@ Older entries and full text: `docs/archive/state-log.md`
 
 ## Next
 - Calm: slice 02 next (Opus 5.5 high), then 03, then 07, in `docs/ideas/2026-12-13-calm-and-fun-execution-plan.md`. Luka: Calm UI with VoiceOver.
-- Auto-runs (ADR 0065), Opus 5.5 high: slice 5 kickoff (remove and prove) at the end of `docs/ideas/2026-12-13-auto-runs-glance-plan.md`.
+- Auto-runs (ADR 0065), Opus 5.5 high: slice 5 kickoff (remove and prove, from 2026-12-21) at the end of `docs/ideas/2026-12-13-auto-runs-glance-plan.md`.
 - Luka, iPhone over Tailscale: Changes after 10 s, 60 s, 10 min in the background; VoiceOver; touch.
 - Luka: on the next genuine Claude sign-in, approve in Anthropic and confirm the personal account. Check phone return. Never force a logout.
 - From 2026-12-26: the rest of agents plan slice f (gate, terms, cards), Opus 5.5 high; kickoff under "Slice f" at the end of `docs/ideas/2026-12-12-agents-usage-auto-runs-plan.md`.
