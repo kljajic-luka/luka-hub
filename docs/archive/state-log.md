@@ -2,6 +2,10 @@
 
 Done entries that left the active `STATE.md`, newest first (ADR 0042 decision 7). The hub moves entries here when it writes the state; agents editing `STATE.md` by hand move the oldest Done entry here too.
 
+## 2026-12-14 (moved by calm 04)
+
+- **Calm and fun (2026-12-13)** ADR 0066. Two mock boards, 18 choices and 21 build kickoffs. No app code.
+
 ## 2026-12-13 (moved by auto-runs slices 1-2)
 
 - **Answers record (2026-12-13, `feat/answers-record`)** An answered card becomes question-over-answer pairs; the answer turn draws no bubble.
