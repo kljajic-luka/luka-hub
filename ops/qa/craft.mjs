@@ -9,13 +9,14 @@ import process from "node:process";
 import { connect, findChrome, launchChrome, MOUSE_ARGS } from "./cdp.mjs";
 import { BANNED_ON_CARD, cardLimitsInPage, glanceInitScript, glanceStates, stateWith } from "./autoRunCard.mjs";
 import { anyWorkspace, jobPageProblems, openJobPage, pageStates } from "./autoRunPage.mjs";
-import { armEscTimerInPage, backdropFiltersInPage, composerControlsInPage, focusStopInPage, detachedAfterWheelInPage, idleChromaInPage, pillTimerInPage, pointerCursorsInPage, ringOnCanvasInPage, runningAnimationsInPage, selectAllTextInPage, sidebarRowHeightsInPage, calmSidebarRowsInPage, streamPerfInPage, streamShiftInPage, threadOpenInPage, webfontsInPage } from "./craft/browser.mjs";
+import { armEscTimerInPage, armPressInPage, backdropFiltersInPage, composerControlsInPage, focusStopInPage, heldPressInPage, detachedAfterWheelInPage, idleChromaInPage, pillTimerInPage, pointerCursorsInPage, ringOnCanvasInPage, runningAnimationsInPage, selectAllTextInPage, sidebarRowHeightsInPage, calmSidebarRowsInPage, streamPerfInPage, streamShiftInPage, threadOpenInPage, webfontsInPage } from "./craft/browser.mjs";
 import { writeLongStream } from "./fixtures/longStream.mjs";
 import { auditCalm } from "./craft/calmAudit.mjs";
 import { rollback } from "./craft/calmRollback.mjs";
 import { titleBar } from "./craft/calmTitleBar.mjs";
 import { messageBar } from "./craft/calmMessageBar.mjs";
 import { replies } from "./craft/calmReplies.mjs";
+import { setCalm } from "./craft/calmPage.mjs";
 import { CHECK_GROUPS, CHECKS } from "./craft/config.mjs";
 import { classifyCraftError, infraError, parseCraftArgs, summarizeCraftResults } from "./craft/runner.mjs";
 import { BASELINE, compareToBaseline, countByKey, lintTokens, readBaseline } from "./craft/lint.mjs";
@@ -23,6 +24,7 @@ import { CEILING_MS, motionCeiling } from "./craft/motion.mjs";
 import { contrastMatrix, matrixMarkdown } from "./craft/tokens.mjs";
 import { bootHub, ensureBuild, ROOT } from "./hub.mjs";
 import { TIDY_QA } from "./scripts/prompt-tidy.mjs";
+import { startWithRetry, waitInPage } from "./wait.mjs";
 
 process.removeAllListeners("warning");
 
@@ -165,7 +167,7 @@ async function runBrowser(chromeBin) {
     }
     let wsUrl;
     try {
-      ({ wsUrl } = await launchChrome(chromeBin, path.join(scratch, "chrome"), { onSpawn: (c) => (chrome = c), args: MOUSE_ARGS }));
+      ({ wsUrl } = await startWithRetry("Chrome", (n) => launchChrome(chromeBin, path.join(scratch, `chrome-${n}`), { onSpawn: (c) => (chrome = c), args: MOUSE_ARGS }), { note: (text) => console.log(`craft: ${text}`) }));
     } catch (err) {
       throw infraError(`Chrome failed to start: ${err instanceof Error ? err.message : String(err)}`, err);
     }
@@ -184,8 +186,6 @@ async function runBrowser(chromeBin) {
       return page;
     };
     const fn = (f) => `(${f.toString()})()`;
-    // The calm layout's switch (utils/calmUi.ts), as the palette command flips it.
-    const setCalm = (page, on) => page.evaluate(`(localStorage.setItem("calmUi", "${on ? 1 : 0}"), window.dispatchEvent(new Event("luka:calmUi")), true)`);
     // Uncommitted sits beside This thread, the default since ADR 0058 slice 3.
     const openUncommitted = async (page) => {
       await page.waitFor('[data-craft="changes-review"] [role=tab]', 10_000);
@@ -272,28 +272,38 @@ async function runBrowser(chromeBin) {
       const page = await open("dark");
       const problems = [];
       const target = await page.evaluate(`(() => { const b = [...document.querySelectorAll(".btn, .btn-icon")].find((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.top > 0 && !el.disabled; }); if (!b) return null; b.setAttribute("data-press-probe", ""); const r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, want: Number(getComputedStyle(document.documentElement).getPropertyValue("--press-scale")) }; })()`);
-      const scale = () => page.evaluate(`(() => { const s = getComputedStyle(document.querySelector("[data-press-probe]")).scale; return s === "none" ? 1 : Number(s.split(" ")[0]); })()`);
       if (!target) problems.push("no button to press");
       else {
+        const follow = async (name) => {
+          await waitInPage(page, `window.__press.${name} !== null`, 5000);
+          const seen = (await page.evaluate(`window.__press.${name}`)) ?? { error: "the transition never ended" };
+          if (seen.error) problems.push(`${name === "down" ? "mouse down" : "release"}: ${seen.error}`);
+          return seen.error ? null : seen;
+        };
         if (target.want !== 0.97) problems.push(`--press-scale is ${target.want}, not 0.97`);
+        await page.evaluate(fn(armPressInPage));
         await page.mouseDown(target.x, target.y);
-        await page.sleep(160);
-        const down = await scale();
-        if (Math.abs(down - target.want) > 0.004) problems.push(`160 ms after mouse down the scale is ${down}, not ${target.want}`);
+        const down = await follow("down");
+        if (down && down.ms > 100) problems.push(`mouse down takes ${down.ms} ms to reach its scale (max 100)`);
+        if (down && Math.abs(down.rest - target.want) > 0.004) problems.push(`held down the scale is ${down.rest}, not ${target.want}`);
         await page.mouseUp(target.x + 400, target.y + 300);
-        await page.sleep(40);
-        const mid = await scale();
-        if (!(mid > target.want && mid < 1)) problems.push(`40 ms after release the scale is ${mid}: no release spring`);
-        await page.sleep(400);
-        const rest = await scale();
-        if (rest !== 1) problems.push(`at rest the scale is ${rest}`);
+        const up = await follow("up");
+        if (up && !(Math.abs(up.path[0] - target.want) <= 0.004 && up.path.slice(1, -1).some((v) => v > target.want + 0.002 && v < 0.998))) problems.push(`the release jumps instead of springing back: ${up.path.join(", ")}`);
+        if (up && up.rest !== 1) problems.push(`at rest the scale is ${up.rest}`);
+        // Without this a real key press hides and blurs the headless page, and the button is never pressed.
+        await page.cdp("Emulation.setFocusEmulationEnabled", { enabled: true });
         await page.evaluate(`(document.querySelector("[data-press-probe]").focus(), true)`);
         await page.keyDown("Space");
-        await page.sleep(160);
-        const key = await scale();
+        // Twice as long as a press takes: this shows that nothing happens.
+        const held = [];
+        for (let i = 0; i < 10; i += 1) {
+          held.push(await page.evaluate(fn(heldPressInPage)));
+          await page.sleep(20);
+        }
         await page.evaluate(`(document.querySelector("[data-press-probe]").blur(), true)`);
         await page.keyUp("Space");
-        if (key !== 1) problems.push(`holding Space scaled the button to ${key}`);
+        if (!held.some((h) => h.active)) problems.push("holding Space did not press the button, so nothing was shown");
+        if (held.some((h) => h.scale !== 1 || h.moves)) problems.push(`holding Space scaled the button: ${held.map((h) => h.scale).join(", ")}`);
       }
       record("press", problems.length === 0, problems.length ? `${problems.length} problem(s)` : "mouse press 0.97 in 100 ms with a release spring; Space never scales", problems.length ? problems : undefined);
       await page.close();
@@ -1203,15 +1213,6 @@ async function setDraft(page, text) {
     document.execCommand(${text ? `"insertText", false, ${JSON.stringify(text)}` : `"delete"`});
     return t.value;
   })()`);
-}
-
-async function waitInPage(page, expression, ms) {
-  const end = Date.now() + ms;
-  while (Date.now() < end) {
-    if (await page.evaluate(expression)) return true;
-    await page.sleep(50);
-  }
-  return false;
 }
 
 // ---- summary ----

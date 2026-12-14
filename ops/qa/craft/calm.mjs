@@ -58,7 +58,9 @@ export async function settleSurface(page) {
   })()`);
 }
 
+/** Settles first: text halfway through a fade has a contrast nobody is shown. */
 export async function accessibilityIssues(page) {
+  await settleSurface(page);
   await page.evaluate(axe.source);
   return page.evaluate(`axe.run(document, {
     runOnly: { type: "tag", values: ["wcag2a","wcag2aa","wcag21a","wcag21aa","wcag22aa"] },
