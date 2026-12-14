@@ -1,7 +1,7 @@
 import { CODEX_DEFAULT_MODEL } from "@luka-ai-hub/core";
 import type { AutoRunWaitingView } from "./dispatcher.js";
 import { END_RULES, modelLabel, type AutoRunEndKind, type RunAgentView } from "./endings.js";
-import { jobTitle, SHORT_TITLE_MAX, type Finding, type JobPick } from "./findings.js";
+import { dropLooseEnd, jobTitle, SHORT_TITLE_MAX, type Finding, type JobPick } from "./findings.js";
 import { AUTO_RUN_EFFORT, AUTO_RUN_MODEL } from "./guardrails.js";
 import type { AutoRunPhase } from "./ledger.js";
 
@@ -201,6 +201,7 @@ export function cardText(raw: string): string {
     .replace(/\bF\d+\b:?\s*/g, "")
     .replace(/\bA[1-3]\b/g, "Gemini")
     .replace(/\b[0-9a-f]{7,40}\b/g, (m) => (/[a-f]/.test(m) && /\d/.test(m) ? "" : m))
+    .replace(/\s*\([\s#,;]*\)/g, "")
     .replace(/\s+([.,;:])/g, "$1")
     .replace(/\s{2,}/g, " ")
     .trim();
@@ -238,17 +239,35 @@ function line(raw: string, max = LINE_CHARS): string {
 function plainTitle(raw: string): string {
   const text = cardText(raw.replace(/^[a-z]+(?:\([^)]*\))?!?:\s*/i, ""));
   const cut = text.length > SHORT_TITLE_MAX ? text.slice(0, SHORT_TITLE_MAX + 1).replace(/\s+\S*$/u, "") || text.slice(0, SHORT_TITLE_MAX) : text;
-  return cut.charAt(0).toUpperCase() + cut.slice(1);
+  const whole = dropLooseEnd(cut);
+  return whole.charAt(0).toUpperCase() + whole.slice(1);
 }
 
 export function runTitle(run: GlanceRun): string {
   return plainTitle(run.jobTitle ?? run.finding?.title ?? run.title ?? "A job");
 }
 
+/**
+ * A shell command in plain words. The raw one opens with a folder or a shell wrapper and is cut
+ * before it says anything ("Running cd…"); the command itself is in the conversation.
+ */
+function plainStep(text: string): string {
+  const ran = /^Running\s+([\s\S]+)$/.exec(text.trim());
+  if (!ran) return text;
+  const command = ran[1]
+    .replace(/^\S*\b(?:zsh|bash|sh)\s+-l?c\s+["']?/, "")
+    .replace(/^(?:cd\s+\S+\s*(?:&&|;)\s*)+/, "");
+  if (/\bvitest\b|\bnpm (?:run )?test\b/.test(command)) return "Running the tests";
+  if (/\btsc\b|\beslint\b|\bnpm run (?:typecheck|lint|build)\b/.test(command)) return "Checking that it builds";
+  if (/^git (?:add|commit)\b/.test(command)) return "Saving the change";
+  if (/^(?:rg|grep|sed -n|cat|head|tail|ls|find|wc|git (?:log|show|grep|diff|status|blame))\b/.test(command)) return "Reading the code";
+  return "Running a command";
+}
+
 export function nowLine(run: GlanceRun): string {
   const phase = run.phase ?? "preparing";
   if (phase === "publishing" && run.queuePosition && run.queuePosition > 1) return "Next in line to merge";
-  if (run.now && run.now.source !== "phase" && run.now.text.trim()) return line(run.now.text) || PHASE_NOW[phase];
+  if (run.now && run.now.source !== "phase" && run.now.text.trim()) return line(plainStep(run.now.text)) || PHASE_NOW[phase];
   return PHASE_NOW[phase];
 }
 

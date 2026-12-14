@@ -224,6 +224,7 @@ describe("the Auto-runs card (ADR 0065, look B)", () => {
   it("an agent's own words are scrubbed before they reach the card", () => {
     expect(cardText("Waiting for CI on PR #264.")).toBe("Waiting for CI on the pull request.");
     expect(cardText("F4: Fixed in #262 (PR #263), see 3226339c")).toBe("Fixed, see");
+    expect(cardText("Already fixed by the pull request (#) and (#12, #13) on main")).toBe("Already fixed by the pull request and on main");
     expect(cardText("Mail luka@example.com about it")).toBe("Mail about it");
     expect(cardText("A1 is out of usage, moved to A3")).toBe("Gemini is out of usage, moved to Gemini");
     expect(cardText("It took 1234567 steps on the decade bus")).toBe("It took 1234567 steps on the decade bus");
@@ -250,6 +251,19 @@ describe("the Auto-runs card (ADR 0065, look B)", () => {
     expect(buildGlance(input({ runs: [done], paused: true })).pill).toMatchObject({ state: "paused", label: "Paused" });
     expect(buildGlance(input({ runs: [done] })).pill).toMatchObject({ state: "fixed", label: "1 fixed today" });
     expect(buildGlance(input({})).pill).toMatchObject({ state: "idle" });
+  });
+
+  it("a shell command is said in plain words, and a cut title does not end on a loose word", () => {
+    const now = (text: string) => buildGlance(input({ runs: [run({ id: "r1", phase: "building", started: 3, now: { text, source: "step" } })] })).running[0].now;
+    expect(now("Running cd /Users/luka/projects/luka-ai-hub/.hub/auto-run/workt….")).toBe("Running a command");
+    expect(now("Running cd apps/web && npx vitest run test/format.test.ts.")).toBe("Running the tests");
+    expect(now(`Running /bin/zsh -lc "sed -n '94,193p' ops/qa/hub.mjs.`)).toBe("Reading the code");
+    expect(now("Running npm run typecheck.")).toBe("Checking that it builds");
+    expect(now("Running git commit -m x.")).toBe("Saving the change");
+    expect(now("Reading src/App.tsx.")).toBe("Reading src/App.tsx");
+    const title = (t: string) => buildGlance(input({ queued: [job({ title: t, shortTitle: t })] })).waiting[0].title;
+    expect(title("Thread title shows Markdown marks and")).toBe("Thread title shows Markdown marks");
+    expect(title("Turn the sounds on")).toBe("Turn the sounds on");
   });
 
   it("with nothing running the top says why, in one calm line", () => {

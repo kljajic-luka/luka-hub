@@ -23,6 +23,7 @@ describe("job titles", () => {
     const long = parseJobTitle('{"title": "The input box in the composer stays tall after I clear everything in it"}');
     expect(long).toBe("The input box in the composer stays tall");
     expect(long!.length).toBeLessThanOrEqual(40);
+    expect(parseJobTitle('{"title": "Thread title shows Markdown marks and cuts words"}')).toBe("Thread title shows Markdown marks");
     expect(parseJobTitle("no json")).toBeNull();
     expect(parseJobTitle('{"title": 3}')).toBeNull();
     expect(parseJobTitle('{"title": "…"}')).toBeNull();
