@@ -65,6 +65,11 @@ export function useCompanionPrefs(): CompanionPrefs {
   return { mode: parseCompanionMode(mode), hiddenThisSession: hid === "1" };
 }
 
+/** Outside React: what Soot may do right now. Hidden for the session counts as Off. */
+export function companionModeNow(): CompanionMode {
+  return hidden ? "off" : (fallback ?? readCompanionMode());
+}
+
 /** For tests. */
 export function resetCompanionPrefs(): void {
   hidden = false;

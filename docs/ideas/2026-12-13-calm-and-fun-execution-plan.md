@@ -1,6 +1,6 @@
 # Calm and fun execution plan
 
-Codex with Luka, 2026-12-13. Design accepted in [ADR 0066](../adr/0066-calm-and-fun.md). Slices 01, 04, 05 and 06 implemented. Next is 02, then 03, then 07.
+Codex with Luka, 2026-12-13. Design accepted in [ADR 0066](../adr/0066-calm-and-fun.md). Slices 01, 02, 04, 05, 06 and 11 implemented. Next is 03, then 07.
 
 **Home refinement, 2026-12-14.** [ADR 0067](../adr/0067-home-workspace.md) and [Workspace B](2026-12-14-home-workspace/README.md) refine the Home portions of this plan. For 10 through 13, 16 and 20 use the [scoped kickoffs](2026-12-14-home-workspace/sessions/README.md) in place of the broad prompts below. Retain their checks, ledger rows and stop gates. Complete every sub-slice before advancing. No change to the 05 review gate, intervening work or 21.
 
@@ -75,6 +75,30 @@ Stop here if a draft, selection or in-flight event is lost, or the audit cannot 
 ```
 
 ### 02. Flourish limits
+
+Implemented 2026-12-14, behind `calmUi`. Nothing on screen moves place or changes size: this slice decides when the optional effects that exist today may play. With Calm UI off they play as before and nothing is remembered.
+
+The rules are pure functions at the end of `apps/web/src/utils/companionPolicy.ts` (`FLOURISHES`, `decideFlourish`). `apps/web/src/motion/governor.ts` adds the live picture and the memory on this device (`askFlourish`). Every caller sets the status first and asks after; the answer comes at once, and a held effect is dropped, never queued.
+
+| Effect | Kind | Limit |
+|---|---|---|
+| Soot's hop (run over 60 s until slice 09) | big | 6 in 24 hours and one per 30 minutes, shared by every big moment; once per run |
+| Soot's nod (shorter run, or the hop is used up) | small | 30 s after any finish celebration |
+| Soot's wave at a question | small | 3 per question, 15 s apart; the raised hand and the line stay |
+| Soot's walk (phone layout) | small | Freezes only |
+| Done tap (iPhone) | small | 30 s |
+| Done sound | small | 10 s, so finishes that overlap ring once |
+| Sent sound | small | None beyond the 100 ms all sounds share |
+| Needs-you sound | alert | Only a repeat of the same question is held |
+| Failed tap (iPhone) | alert | Never held |
+
+Visuals and the done tap keep still while Luka types and 1.5 s after, 3 s after he scrolls by hand (the page following a reply is not scrolling), while text is selected, while the window is hidden or unfocused, and on low power. Visuals also ask for Companion On, no Reduce Motion and no key press as the cause. Sounds skip the freezes: ADR 0066 keeps them for the unfocused window, which slice 19 turns on. Taps that answer a finger (send, copy, stop) never ask.
+
+"That effect was annoying" (⌘K, the Mac's File menu, ⌥⌘X) counts the last effect from the past 10 minutes, once. It changes no setting and no limit. Fires, holds by reason and marks are kept per effect in `localStorage`, for slice 14 to read.
+
+For the next slices: slice 03 calls `setPowerSaving` from the native shells (nothing sends it yet, so low power is only proven in the replay) and feeds `decorationFrozen` to the renderer. Until then Soot's blinks and glances keep their old timing, also while Luka types. Slices 07, 09 and 18 add their effects as rows in `FLOURISHES`, with `variants` for the eight fidgets. The cap is per device, not across the Mac and the iPhone.
+
+Proof: `apps/web/test/flourish.test.ts` replays eight seeded eight-hour days (typing, scrolling, selections, breaks, low power, four agents finishing at once, redelivered events, merges and fidgets at ADR 0066's numbers) and breaks if any cap, freeze, variant or alert rule is taken out. `npm run craft -- --only keyboard-motion` does the live half with real keys and real runs.
 
 ```text
 Run slice 02 of docs/ideas/2026-12-13-calm-and-fun-execution-plan.md only. Opus 5.5, high effort.

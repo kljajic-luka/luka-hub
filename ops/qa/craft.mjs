@@ -17,6 +17,7 @@ import { titleBar } from "./craft/calmTitleBar.mjs";
 import { messageBar } from "./craft/calmMessageBar.mjs";
 import { replies } from "./craft/calmReplies.mjs";
 import { setCalm } from "./craft/calmPage.mjs";
+import { flourishes } from "./craft/flourishes.mjs";
 import { CHECK_GROUPS, CHECKS } from "./craft/config.mjs";
 import { classifyCraftError, infraError, parseCraftArgs, summarizeCraftResults } from "./craft/runner.mjs";
 import { BASELINE, compareToBaseline, countByKey, lintTokens, readBaseline } from "./craft/lint.mjs";
@@ -262,8 +263,16 @@ async function runBrowser(chromeBin) {
       await after("⏎ on a thread", ["Enter"]);
       // The page must still be drawing, or "nothing is animating" would prove nothing.
       if ((await frames()) < 5) found.push("the page stopped producing frames during the check");
-      record("keyboard-motion", found.length === 0, `${found.length} running animation(s) after keyboard actions`, found.length ? found.slice(0, 10) : undefined);
       await page.close();
+      // The flourish limits (ADR 0066 slice 02): real keys against real finishes, with Calm UI on.
+      let notes = [];
+      try {
+        notes = await flourishes(browser, path.join(scratch, "flourishes"), { running: fn(runningAnimationsInPage), out: opts.calmOut });
+      } catch (err) {
+        if (classifyCraftError(err) === "infra") throw err;
+        found.push(`flourishes: ${err instanceof Error ? err.message : String(err)}`);
+      }
+      record("keyboard-motion", found.length === 0, found.length ? `${found.length} problem(s)` : `0 running animations after keyboard actions; ${notes.join("; ")}`, found.length ? found.slice(0, 10) : undefined);
     }
 
     if (CHECKS.press.mode !== "skip") {

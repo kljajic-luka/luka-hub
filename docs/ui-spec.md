@@ -242,6 +242,14 @@ Motion tokens v2 (ADR 0048 E1, report 4.6; replaces the ADR 0023 tokens). The to
 - **Reduce Motion** (`data-reduce-motion`, see Accessibility modes): springs lose their bounce and script springs arrive at once, slides and list rows become 160 ms cross-fades, a press changes fill instead of size, the hop is skipped. Haptics stay.
 - **Proof:** craft checks `keyboard-motion` (no running animation or script spring after ⌘K, ↑/↓, ⏎ and ⌥⌘I), `press` (0.97 on mouse down with a release spring, nothing from Space), `motion-ceiling` and `inspector` (toolbar click springs, ⌥⌘I is instant), all enforced; `apps/web/test/motion.test.ts`.
 
+### Flourish limits (ADR 0066 slice 02, Calm UI only)
+- **What asks:** every effect nobody would miss: Soot's hop, nod, wave and walk, the done tap, the sent and done sounds. One table lists them (`FLOURISHES` in `apps/web/src/utils/companionPolicy.ts`); a new optional effect is a new row there and an `askFlourish` call (`apps/web/src/motion/governor.ts`) right before it plays.
+- **What never asks:** the status line, Soot's pose, VoiceOver, notifications, and feedback to a finger (send, copy, stop). Needs you asks only so one question can't ring twice; a failure is never held.
+- **Order:** show the status, then ask, then play. The answer is immediate; a held effect is dropped, never queued.
+- **Limits:** at most 6 big moments in 24 hours and one per 30 minutes, one celebration per batch of finishes, never the same variant twice in a row. Decoration keeps still while Luka types (and 1.5 s after), 3 s after a scroll by hand, while text is selected, and when the window is hidden, unfocused or on low power.
+- **The mark:** "That effect was annoying" (⌘K, File menu, ⌥⌘X) counts the last effect once, on this device. It changes nothing else.
+- **Proof:** `apps/web/test/flourish.test.ts` (eight synthetic eight-hour days) and the craft check `keyboard-motion`.
+
 ### Haptics
 Haptic map v2 (ADR 0048 E3, report 4.8). iPhone app only, through the `lukaApp` bridge; the Haptics switch in the app's Settings turns all of it off. The Mac gets none: clicks and sends have no trackpad haptic, and there is no drag-reorder yet for the one documented Mac case (`.alignment` on a snap).
 

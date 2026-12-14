@@ -21,7 +21,7 @@ export const CHECKS = {
   "webfonts": { mode: "enforce", title: "0 webfont requests" },
   "mac-conventions": { mode: "enforce", title: "Arrow cursor on controls, no beep on stray keys, ⌘A selects message text only" },
   "motion-ceiling": { mode: "enforce", title: "No motion token or literal duration above 300 ms except sheets, toasts, the two moments and loops" },
-  "keyboard-motion": { mode: "enforce", title: "No running animations or script springs after ⌘K, ↑/↓, ⏎ and ⌥⌘I" },
+  "keyboard-motion": { mode: "enforce", title: "No running animations or script springs after ⌘K, ↑/↓, ⏎ and ⌥⌘I; Calm UI's optional effects stay still under typing, keep their caps and never take the status with them" },
   "press": { mode: "enforce", title: "Press: a mouse press scales to 0.97 and springs back; Space never scales" },
   "inspector": { mode: "enforce", title: "Inspector: ⌥⌘I opens and closes it with no animation, the toolbar button animates, width and open state survive a reload per project" },
   "inspector-overview": { mode: "enforce", title: "Session overview: Changes equals git diff --numstat on the fixture repo, Health is one line when OK, all four cards fit in 600 px" },

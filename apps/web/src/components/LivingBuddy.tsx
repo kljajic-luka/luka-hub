@@ -10,6 +10,7 @@ import {
   type RefObject
 } from "react";
 import { usePrefersReducedMotion } from "../mascot/PixelBuddyCanvas.tsx";
+import { askFlourish, decorationFrozen } from "../motion/governor.ts";
 import { durationToken, hopsForRun } from "../motion/tokens.ts";
 import type { PixelBuddyControls } from "../mascot/rig/renderer.ts";
 import type {
@@ -45,7 +46,8 @@ import {
   setCompanionMode,
   type CompanionPill
 } from "../utils/companionPolicy.ts";
-import { haptic, hapticFor, runEndHaptic } from "../utils/haptics.ts";
+import { useCalmUi } from "../utils/calmUi.ts";
+import { haptic, hapticFor, hasNativeApp, runEndHaptic } from "../utils/haptics.ts";
 import { playSound, runEndSound } from "../utils/sounds.ts";
 import { deriveMascotMood } from "../utils/mascot.ts";
 import { createNarratorHoldState, stepNarratorHold } from "../utils/narrator.ts";
@@ -196,6 +198,14 @@ export function LivingBuddy({
   calmActive = false
 }: LivingBuddyProps) {
   const reducedMotion = usePrefersReducedMotion();
+  // Calm UI limits every optional effect here (ADR 0066 slice 02); without it they play as before.
+  const limited = useCalmUi();
+  const limitedRef = useRef(limited);
+  limitedRef.current = limited;
+  // One run, one question: what an effect is about, so it never plays twice for the same news.
+  const about = threadId && startedAt ? `${threadId}:${startedAt}` : undefined;
+  const aboutRef = useRef(about);
+  aboutRef.current = about;
   const laneRef = useRef<HTMLDivElement | null>(null);
   const walkerRef = useRef<HTMLDivElement | null>(null);
   const buddyBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -272,8 +282,13 @@ export function LivingBuddy({
 
   useEffect(() => {
     if (!needsAnswer) return;
-    rigControlsRef.current?.triggerMoment("wave");
-    const t = window.setInterval(() => rigControlsRef.current?.triggerMoment("wave"), WAVE_REPEAT_MS);
+    // Only the wave is optional: the raised hand, the amber eyes and the line stay.
+    const wave = () => {
+      const soot = rigControlsRef.current;
+      if (soot && askFlourish("needs-you-wave", { event: aboutRef.current }).granted) soot.triggerMoment("wave");
+    };
+    wave();
+    const t = window.setInterval(wave, WAVE_REPEAT_MS);
     return () => window.clearInterval(t);
   }, [needsAnswer]);
 
@@ -343,7 +358,8 @@ export function LivingBuddy({
   const present = useCallback((next: CompanionPill | null) => {
     if (!next) return;
     setLastStatus(next.text);
-    if (next.kind === "done") rigControlsRef.current?.boop();
+    // With the limits on, the run's one celebration is picked when it ends, not when a pill shows.
+    if (next.kind === "done" && !limitedRef.current) rigControlsRef.current?.boop();
     // Calm UI: the slot's own line says it, once. No pill and no second announcement.
     if (calmRef.current) return;
     setPill({ ...next, offer: next.kind === "done" ? (offerRef.current ?? undefined) : undefined });
@@ -353,6 +369,9 @@ export function LivingBuddy({
   useEffect(() => {
     if (calm) setPill(null);
   }, [calm]);
+
+  /** Filled in below, next to the hop it plays. */
+  const celebrateRef = useRef<(runMs: number) => void>(() => undefined);
 
   /** One timer for whatever the policy holds back (the rate limit); typing re-arms it. */
   const scheduleWake = useCallback(() => {
@@ -410,7 +429,11 @@ export function LivingBuddy({
           foreground: document.visibilityState === "visible" && document.hasFocus(),
           recoverable: errorRecoverable
         });
-        if (ended) hapticFor(ended);
+        // Two sends that fail before a reply exists both point at the older reply, so a failure
+        // goes without a name: better felt twice than taken for a repeat.
+        const tap = () => (event.kind === "done" ? askFlourish("finish-tap", { event: aboutRef.current }) : askFlourish("failed-tap"));
+        if (ended && hasNativeApp() && tap().granted) hapticFor(ended);
+        if (event.kind === "done") celebrateRef.current(started === null ? 0 : now - started);
       }
       if (event.kind === "done" || event.kind === "failed" || event.kind === "needs-you") {
         // The optional sounds follow the haptics: same moments, same rule (ADR 0048 E4).
@@ -420,7 +443,7 @@ export function LivingBuddy({
           runMs: started === null ? 0 : now - started,
           foreground: document.visibilityState === "visible" && document.hasFocus()
         });
-        if (sound) playSound(sound);
+        if (sound) playSound(sound, { about: aboutRef.current });
       }
       const res = offerCompanionEvent(policyRef.current, event, policyCtx());
       policyRef.current = res.policy;
@@ -527,6 +550,7 @@ export function LivingBuddy({
     };
     const stroll = () => {
       if (cancelled) return;
+      if (!askFlourish("stroll").granted) return rest();
       const from = walkRef.current.x;
       let target = Math.random() * maxX;
       if (Math.abs(target - from) < 48) target = from > maxX / 2 ? from - 72 : from + 72;
@@ -556,13 +580,19 @@ export function LivingBuddy({
     }
     if (!napping || composerTyping) return;
     let arrive = 0;
-    const t = window.setTimeout(() => {
+    let t = 0;
+    const home = () => {
+      if (decorationFrozen()) {
+        t = window.setTimeout(home, 1500);
+        return;
+      }
       const ms = walkTo(0);
       arrive = window.setTimeout(() => {
         setMoving(false);
         setWalk((w) => ({ ...w, facing: 1 }));
       }, ms);
-    }, 900);
+    };
+    t = window.setTimeout(home, 900);
     return () => {
       window.clearTimeout(t);
       window.clearTimeout(arrive);
@@ -594,14 +624,12 @@ export function LivingBuddy({
       runStartRef.current = null;
     }
   }, [streaming, startedAt]);
-  useEffect(() => {
-    if (!finishActive || reducedMotion) return;
-    if (!hopsForRun(lastRunMsRef.current)) return;
+  const hop = useCallback((): Animation | null => {
     const el = bodyRef.current;
-    if (!el || typeof el.animate !== "function") return;
+    if (!el || typeof el.animate !== "function") return null;
     const css = getComputedStyle(document.documentElement);
     const landing = css.getPropertyValue("--spring-hop").trim() || "ease-out";
-    const anim = el.animate(
+    return el.animate(
       [
         { transform: "none", offset: 0, easing: css.getPropertyValue("--ease-out").trim() || "ease-out" },
         { transform: "translateY(-9px) scale(0.97, 1.04)", offset: 0.3, easing: landing },
@@ -609,8 +637,24 @@ export function LivingBuddy({
       ],
       { duration: durationToken("--moment-hop", 400) * 1000, delay: 120 }
     );
-    return () => anim.cancel();
-  }, [finishActive, reducedMotion]);
+  }, []);
+  useEffect(() => {
+    if (limited || !finishActive || reducedMotion) return;
+    if (!hopsForRun(lastRunMsRef.current)) return;
+    const anim = hop();
+    return () => anim?.cancel();
+  }, [limited, finishActive, reducedMotion, hop]);
+  // With the limits on a finished run gets one celebration: the hop after a long run, or the
+  // nod when the run was short or the hop is used up. The status line has already said Done.
+  celebrateRef.current = (runMs) => {
+    if (!limited || !bodyRef.current) return;
+    if (hopsForRun(runMs)) {
+      const answer = askFlourish("finish-hop", { event: about });
+      if (answer.granted) hop();
+      if (answer.held !== "cap" && answer.held !== "cooldown") return;
+    }
+    if (askFlourish("finish-nod", { event: about }).granted) rigControlsRef.current?.boop();
+  };
 
   // ---- Tap and long-press -----------------------------------------------------------
 

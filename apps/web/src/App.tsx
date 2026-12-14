@@ -115,6 +115,7 @@ import { ChainStrip } from "./components/ChainStrip.tsx";
 import { CompanyHub } from "./components/CompanyHub.tsx";
 import { ContextRing } from "./components/ContextRing.tsx";
 import { InspectorShell } from "./components/inspector/InspectorShell.tsx";
+import { markLastFlourish, noteTyping } from "./motion/governor.ts";
 import { withHeaderTransition } from "./motion/viewTransition.ts";
 import { useSpringSize } from "./motion/useSpringSize.ts";
 import { useInspectorLayout, useInspectorShell } from "./components/inspector/useInspectorShell.ts";
@@ -874,6 +875,7 @@ export function App() {
   const [composerTyping, setComposerTyping] = useState(false);
   const composerTypingTimerRef = useRef<number | null>(null);
   const markComposerTyping = useCallback(() => {
+    noteTyping();
     setComposerTyping(true);
     if (composerTypingTimerRef.current !== null) window.clearTimeout(composerTypingTimerRef.current);
     composerTypingTimerRef.current = window.setTimeout(() => setComposerTyping(false), 1500);
@@ -6410,6 +6412,7 @@ export function App() {
       openUsage: () => setUsageOpenSignal((n) => n + 1),
       openAutoRuns: () => setAutoRunSheetOpen(true),
       logFriction: () => openAutoRunInput(),
+      markAnnoyingEffect: () => showToast(markLastFlourish()),
       handOffLatest: () => window.dispatchEvent(new Event(REPLY_HANDOFF_EVENT))
     }
   );
