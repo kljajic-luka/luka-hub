@@ -672,7 +672,8 @@ export class AutoRunService {
     this.ledgerUnsubscribe?.();
     this.ledgerUnsubscribe = undefined;
     if (this.changeTimer) clearTimeout(this.changeTimer);
-    this.runner.stopAll("The hub shut down");
+    // Not Luka's Stop: these jobs run again by themselves after the restart (ADR 0065, row 13).
+    this.runner.stopAll("The hub shut down", { hub: true });
     await this.runner.settle(timeoutMs);
   }
 
