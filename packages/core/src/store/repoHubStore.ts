@@ -15,7 +15,6 @@ import type {
   IdeaEntry,
   IdeaInput,
   LessonRecord,
-  ParsedStateSections,
   RepoStoreLayout,
   SessionSummary,
   TurnRecord,
@@ -28,6 +27,23 @@ import {
   serializeDecisionRecord,
   serializeLessonRecord
 } from "./frontmatter.js";
+import {
+  boundStateSummary,
+  compactStateForBundle,
+  DEFAULT_STATE_ARCHIVE_PATH,
+  generateState,
+  isGeneratedState,
+  isSameStateItem,
+  mergeStateArchive,
+  parseStateMarkdown,
+  readStateItems,
+  STATE_ITEMS_DIR,
+  STATE_SECTION_DIRS,
+  truncateText,
+  type StateItemSection
+} from "./stateMarkdown.js";
+
+export * from "./stateMarkdown.js";
 
 export class PathTraversalError extends Error {
   constructor(message: string) {
@@ -82,83 +98,8 @@ async function readOptionalFile(filePath: string): Promise<string> {
   }
 }
 
-function formatBullets(items: string[]): string {
-  if (items.length === 0) return "- None";
-  return items.map((item) => `- ${item}`).join("\n");
-}
-
 function normalizeRelativeDir(dir: string): string {
   return dir.trim().replace(/^\/+|\/+$/g, "");
-}
-
-function isPlaceholderBullet(text: string): boolean {
-  const normalized = text.trim().toLowerCase();
-  return (
-    normalized.length === 0 ||
-    normalized === "none" ||
-    normalized === "(none)" ||
-    normalized === "n/a" ||
-    normalized === "-"
-  );
-}
-
-/**
- * Parses `STATE.md` sections (`Done`, `In flight`, `Next`, `Open questions`) and `Updated:` metadata.
- */
-export function parseStateMarkdown(markdown: string): ParsedStateSections {
-  const updatedMatch = markdown.match(/^Updated:\s*(.+)$/m);
-  const updated = updatedMatch?.[1]?.trim() || null;
-
-  const done: string[] = [];
-  const inFlight: string[] = [];
-  const next: string[] = [];
-  const openQuestions: string[] = [];
-
-  let activeSection: "done" | "inFlight" | "next" | "openQuestions" | null = null;
-
-  for (const rawLine of markdown.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    const headingMatch = line.match(/^##\s+(.+)$/);
-    if (headingMatch) {
-      const heading = headingMatch[1].trim().toLowerCase();
-      if (heading === "done") activeSection = "done";
-      else if (heading === "in flight" || heading === "in-flight") activeSection = "inFlight";
-      else if (heading === "next") activeSection = "next";
-      else if (heading === "open questions" || heading === "open-questions") {
-        activeSection = "openQuestions";
-      } else {
-        activeSection = null;
-      }
-      continue;
-    }
-
-    if (!activeSection) continue;
-    const bulletMatch = line.match(/^[-*]\s+(.+)$/);
-    if (!bulletMatch) continue;
-    const item = bulletMatch[1].trim();
-    if (isPlaceholderBullet(item)) continue;
-
-    if (activeSection === "done") done.push(item);
-    else if (activeSection === "inFlight") inFlight.push(item);
-    else if (activeSection === "next") next.push(item);
-    else if (activeSection === "openQuestions") openQuestions.push(item);
-  }
-
-  return { updated, done, inFlight, next, openQuestions };
-}
-
-export function truncateText(text: string, maxChars: number): { text: string; truncated: boolean } {
-  if (text.length <= maxChars) {
-    return { text, truncated: false };
-  }
-  const suffix = "\n...[truncated]";
-  if (maxChars <= suffix.length) {
-    return { text: text.slice(0, Math.max(0, maxChars)), truncated: true };
-  }
-  return {
-    text: text.slice(0, Math.max(0, maxChars - suffix.length)) + suffix,
-    truncated: true
-  };
 }
 
 function normalizeRelativePath(rel: string): string {
@@ -187,97 +128,6 @@ function parseLessonLinesFromMarkdown(markdown: string, relPath: string): Lesson
     });
   }
   return records.sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
-}
-
-/** ADR 0042 decision 7: active `STATE.md` stays at or under ~600 tokens. */
-export const STATE_MAX_CHARS = 2400;
-export const STATE_DONE_KEPT = 3;
-export const STATE_ITEM_MAX_CHARS = 280;
-export const DEFAULT_STATE_ARCHIVE_PATH = "docs/archive/state-log.md";
-
-function shortItem(item: string, max = STATE_ITEM_MAX_CHARS): string {
-  const flat = item.replace(/\s+/g, " ").trim();
-  if (flat.length <= max) return flat;
-  const cut = flat.slice(0, max - 1);
-  const space = cut.lastIndexOf(" ");
-  return `${(space > max * 0.6 ? cut.slice(0, space) : cut).replace(/[\s,.;:]+$/, "")}…`;
-}
-
-export interface BoundedState {
-  /** The active `STATE.md` text, at most `STATE_MAX_CHARS`. */
-  content: string;
-  /** Full Done entries to add to the archive, newest first. */
-  archived: string[];
-}
-
-/**
- * Renders the active state under the cap: In flight, Next and Open questions first, then the
- * newest Done entries shortened to one line. Every Done entry, in full, goes to the archive,
- * so nothing is lost when it leaves the active file.
- */
-export function boundStateSummary(summary: SessionSummary, now = new Date(), archivePath = DEFAULT_STATE_ARCHIVE_PATH): BoundedState {
-  const render = (doneKept: number, itemMax: number) =>
-    [
-      "# State",
-      "",
-      `Updated: ${now.toISOString()}`,
-      "",
-      "## Done",
-      formatBullets(summary.done.slice(0, doneKept).map((d) => shortItem(d, itemMax))),
-      // A plain line, not a bullet, so reading the state back never counts it as a Done item.
-      ...(summary.done.length > 0 ? ["", `Older entries and full text: \`${archivePath}\``] : []),
-      "",
-      "## In flight",
-      formatBullets(summary.inFlight.map((d) => shortItem(d, itemMax))),
-      "",
-      "## Next",
-      formatBullets(summary.next.map((d) => shortItem(d, itemMax))),
-      "",
-      "## Open questions",
-      formatBullets(summary.openQuestions.map((d) => shortItem(d, itemMax))),
-      ""
-    ].join("\n");
-  let content = render(STATE_DONE_KEPT, STATE_ITEM_MAX_CHARS);
-  for (const [kept, max] of [[2, 220], [1, 180], [1, 140], [0, 120], [0, 90]] as const) {
-    if (content.length <= STATE_MAX_CHARS) break;
-    content = render(kept, max);
-  }
-  if (content.length > STATE_MAX_CHARS) content = truncateText(content, STATE_MAX_CHARS).text;
-  return { content, archived: summary.done.filter((d) => d.trim()) };
-}
-
-/** Puts new archive entries at the top of the log, skipping any already there. */
-export function mergeStateArchive(existing: string, entries: string[], now = new Date()): string {
-  const header = "# State log\n\nDone entries that left the active `STATE.md`, newest first (ADR 0042 decision 7).\n";
-  const firstSection = existing.indexOf("\n## ");
-  const body = firstSection >= 0 ? existing.slice(firstSection + 1) : "";
-  const fresh = entries.filter((e) => !existing.includes(e.trim()));
-  if (fresh.length === 0) return existing.trim() ? existing : `${header}`;
-  const block = [`## ${now.toISOString().slice(0, 10)}`, "", ...fresh.map((e) => `- ${e.trim()}`), ""].join("\n");
-  return `${header}\n${block}\n${body.trim() ? `${body.trim()}\n` : ""}`;
-}
-
-export function compactStateForBundle(markdown: string, maxChars = 2200): string {
-  const trimmed = markdown.trim();
-  if (!trimmed || trimmed.length <= maxChars) return trimmed;
-  const parsed = parseStateMarkdown(trimmed);
-  const title = trimmed.match(/^#\s+.+$/m)?.[0]?.trim() || "# State";
-  const parts: string[] = [title];
-  if (parsed.updated) parts.push(`Updated: ${parsed.updated}`);
-  if (parsed.inFlight.length > 0) {
-    parts.push("## In flight", ...parsed.inFlight.slice(0, 8).map((item) => `- ${item}`));
-  }
-  if (parsed.next.length > 0) {
-    parts.push("## Next", ...parsed.next.slice(0, 8).map((item) => `- ${item}`));
-  }
-  if (parsed.openQuestions.length > 0) {
-    parts.push("## Open questions", ...parsed.openQuestions.slice(0, 8).map((item) => `- ${item}`));
-  }
-  if (parsed.done.length > 0) {
-    parts.push("## Recent Done", ...parsed.done.slice(0, 3).map((item) => `- ${item}`));
-  }
-  const compacted = parts.join("\n");
-  return compacted.length <= maxChars ? compacted : truncateText(compacted, maxChars).text;
 }
 
 export class RepoHubStore implements ContextStore {
@@ -345,7 +195,13 @@ export class RepoHubStore implements ContextStore {
   }
 
   async readState(): Promise<string> {
-    return readOptionalFile(this.resolve(this.statePath));
+    const written = await readOptionalFile(this.resolve(this.statePath));
+    return isGeneratedState(written) ? generateState(this.hubDir) : written;
+  }
+
+  /** True when this repo builds its state from item files, so nothing may write `STATE.md` (ADR 0068). */
+  async hasGeneratedState(): Promise<boolean> {
+    return isGeneratedState(await readOptionalFile(this.resolve(this.statePath)));
   }
 
   async readHandoff(): Promise<string> {
@@ -360,22 +216,54 @@ export class RepoHubStore implements ContextStore {
 
   /**
    * Writes the active state, bounded to `STATE_MAX_CHARS`, and moves every Done entry in full
-   * to the archive log so the active file never grows back (ADR 0042 decision 7).
+   * to the archive log so the active file never grows back (ADR 0042 decision 7). A repo with a
+   * generated state gets its item files updated instead.
    */
   async writeState(summary: SessionSummary): Promise<string> {
     const now = new Date();
+    if (await this.hasGeneratedState()) return this.writeStateItems(summary, now);
     const { content, archived } = boundStateSummary(summary, now, this.stateArchivePath);
-    if (archived.length > 0) {
-      const archiveAbs = this.resolve(this.stateArchivePath);
-      const existing = await readOptionalFile(archiveAbs);
-      const merged = mergeStateArchive(existing, archived, now);
-      if (merged !== existing) {
-        await fs.mkdir(path.dirname(archiveAbs), { recursive: true });
-        await atomicWriteFile(archiveAbs, merged);
-      }
-    }
+    await this.archiveDone(archived, now);
     await atomicWriteFile(this.resolve(this.statePath), content);
     return content;
+  }
+
+  private async archiveDone(entries: string[], now: Date): Promise<void> {
+    if (entries.length === 0) return;
+    const archiveAbs = this.resolve(this.stateArchivePath);
+    const existing = await readOptionalFile(archiveAbs);
+    const merged = mergeStateArchive(existing, entries, now);
+    if (merged !== existing) await atomicWriteFile(archiveAbs, merged);
+  }
+
+  /**
+   * Turns "this is the state now" into item files: a new item becomes a new file and a missing one
+   * is removed, but only if the caller could have seen it. Done is git history; a Done entry that
+   * is not there (nothing was merged for it) goes to the archive log.
+   */
+  private async writeStateItems(summary: SessionSummary, now: Date): Promise<string> {
+    const shown = parseStateMarkdown(await this.readState());
+    const items = await readStateItems(this.hubDir);
+    for (const section of Object.keys(STATE_SECTION_DIRS) as StateItemSection[]) {
+      const wanted = summary[section].map((t) => t.replace(/\s+/g, " ").trim()).filter(Boolean);
+      const existing = items.filter((i) => i.section === section);
+      for (const item of existing) {
+        const seen = shown[section].some((t) => isSameStateItem(t, item.text));
+        if (seen && !wanted.some((t) => isSameStateItem(t, item.text))) await fs.rm(this.resolve(item.file));
+      }
+      for (const text of wanted) {
+        if (existing.some((item) => isSameStateItem(text, item.text))) continue;
+        const base = `${STATE_ITEMS_DIR}/${STATE_SECTION_DIRS[section]}/${slugify(text).split("-").slice(0, 6).join("-").slice(0, 60)}`;
+        let rel = `${base}.md`;
+        for (let n = 2; await exists(this.resolve(rel)); n += 1) rel = `${base}-${n}.md`;
+        await atomicWriteFile(this.resolve(rel), `${text}\n`);
+      }
+    }
+    await this.archiveDone(
+      summary.done.filter((d) => d.trim() && !shown.done.some((s) => isSameStateItem(s, d.trim()) || isSameStateItem(d, s))),
+      now
+    );
+    return this.readState();
   }
 
   async appendIdea(idea: IdeaInput): Promise<{ path: string; filename: string }> {

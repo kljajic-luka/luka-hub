@@ -37,13 +37,13 @@ describe("diff guardrails", () => {
     expect(res).toEqual({ ok: true, reasons: [] });
   });
 
-  it("holds changes to STATE.md, ADRs, CI, env files and the guardrails themselves", () => {
-    const files = ["STATE.md", "docs/adr/0027-x.md", ".github/workflows/ci.yml", "apps/server/.env.local", "apps/server/src/autoRun/guardrails.ts", "package.json"].map(
+  it("holds changes to the session state, ADRs, CI, env files and the guardrails themselves", () => {
+    const files = ["STATE.md", "docs/state/next/calm.md", "docs/adr/0027-x.md", ".github/workflows/ci.yml", "apps/server/.env.local", "apps/server/src/autoRun/guardrails.ts", "package.json"].map(
       (p) => ({ path: p, additions: 1, deletions: 0 })
     );
     const res = checkDiffGuardrails(files, 1);
     expect(res.ok).toBe(false);
-    expect(res.reasons).toHaveLength(6);
+    expect(res.reasons).toHaveLength(7);
   });
 
   it("holds empty and oversized changes", () => {

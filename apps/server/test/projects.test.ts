@@ -467,5 +467,18 @@ ${questionsJson}
     expect(parsedAfterAnswer.openQuestions).toEqual([]);
     expect(parsedAfterAnswer.done).toContain("Decided: How should pickup orders reach you? -> Email me");
     expect((await readWsSummary()).openQuestionsCount).toBe(0);
+
+    // The same answer in a repo whose state is generated (ADR 0068) closes the item file instead.
+    const pointer = "# State\n\n<!-- state: generated from docs/state -->\n";
+    const question = path.join(created.workspace.path, "docs/state/questions/orders.md");
+    await fs.mkdir(path.dirname(question), { recursive: true });
+    await fs.writeFile(question, "How should pickup orders reach you?\n");
+    await fs.writeFile(path.join(created.workspace.path, "STATE.md"), pointer);
+    expect((await readWsSummary()).openQuestionsCount).toBe(1);
+    const card = db.addMessage({ threadId: created.thread.id, role: "assistant", agent: "antigravity", content: "One question.", metadata: { questions: questionMsg!.metadata!.questions } });
+    expect((await reqJson(`/api/messages/${card.id}/answers`, { answers: { q1: "Email me" } })).status).toBe(200);
+    expect(await fs.readFile(path.join(created.workspace.path, "STATE.md"), "utf8")).toBe(pointer);
+    await expect(fs.access(question)).rejects.toThrow();
+    expect(await fs.readFile(path.join(created.workspace.path, "docs/archive/state-log.md"), "utf8")).toContain("Decided: How should pickup orders reach you? -> Email me");
   });
 });

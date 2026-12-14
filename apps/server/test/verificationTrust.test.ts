@@ -367,6 +367,41 @@ describe("Fast preflight (ops/qa/preflight.mjs)", () => {
   });
 });
 
+describe("Generated session state (ADR 0068)", () => {
+  type Mod = { checkState: (root: string) => { pass: boolean; details?: string[] } };
+  const pointer = "# State\n\n<!-- state: generated from docs/state -->\n";
+  const check = async (files: Record<string, string>) => {
+    const tmp = makeTmp("generated-state-");
+    for (const [rel, text] of Object.entries({ "STATE.md": pointer, ...files })) {
+      fs.mkdirSync(path.dirname(path.join(tmp, rel)), { recursive: true });
+      fs.writeFileSync(path.join(tmp, rel), text);
+    }
+    return (await importMjs<Mod>("ops/qa/preflight.mjs")).checkState(tmp);
+  };
+
+  it("accepts short items, with detail below them", async () => {
+    expect(await check({ "docs/state/next/calm.md": `Calm: slice 03.\n\n${"detail ".repeat(200)}\n` })).toMatchObject({ pass: true });
+  });
+
+  it.each([
+    ["an old branch that brings the written state back", { "STATE.md": `${pointer}\n## Next\n- x\n` }, "pointer"],
+    ["an item that is too long", { "docs/state/next/a.md": "x".repeat(281) }, "limit is 280"],
+    ["an empty item", { "docs/state/next/a.md": "\n" }, "empty"],
+    ["a folder nothing reads", { "docs/state/nexts/a.md": "x" }, "not read by anything"],
+    ["a file outside the folders", { "docs/state/a.md": "x" }, "not read by anything"],
+    ["a name that is not a slug", { "docs/state/next/My Plan.md": "x" }, "not read by anything"]
+  ])("refuses %s", async (_, files, why) => {
+    const res = await check(files as Record<string, string>);
+    expect(res.pass).toBe(false);
+    expect(res.details?.join("\n")).toContain(why);
+  });
+
+  it("this repo's STATE.md is the pointer, so CI refuses a written one", async () => {
+    expect(fs.readFileSync(path.join(ROOT, "STATE.md"), "utf8")).toContain("<!-- state: generated from docs/state -->");
+    expect(await (await importMjs<Mod>("ops/qa/preflight.mjs")).checkState(ROOT)).toMatchObject({ pass: true });
+  });
+});
+
 describe("Change history recovery teardown lifecycle", () => {
   it("cancels cleanly on db.close() and cancelHistoryRecovery() without database-is-not-open warnings", async () => {
     const tmp = makeTmp("recovery-lifecycle-");
