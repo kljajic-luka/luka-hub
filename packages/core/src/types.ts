@@ -1,4 +1,5 @@
 import type { ModelRequestUsage, PromptPrefix, TurnRequestUsage } from "./adapters/requestUsage.js";
+import type { PreparedAttachmentImage } from "./attachments.js";
 
 export type AgentId = "claude" | "antigravity" | "grok" | "grok-model" | (string & {});
 
@@ -144,6 +145,8 @@ export interface AgentRequest {
    * never shows in the process list and no argument size limit cuts it. Codex always does.
    */
   promptOverStdin?: boolean;
+  /** Upright, metadata-stripped picture copies that travel next to the prompt for this turn only (never stored or logged). */
+  images?: readonly PreparedAttachmentImage[];
   /** Server-side tool evidence for non-streaming sends. */
   onToolEvent?: (event: AgentEvent) => void;
 }
