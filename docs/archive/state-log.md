@@ -2,6 +2,10 @@
 
 Done entries that left the active `STATE.md`, newest first (ADR 0042 decision 7). The hub moves entries here when it writes the state; agents editing `STATE.md` by hand move the oldest Done entry here too.
 
+## 2026-12-14 (moved by engineering audit slice 1)
+
+- **Calm 05 (2026-12-14, `feat/calm-message-bar`)** Calm Mac message bar: 5 controls, one status slot (Soot or a plain capsule), each change said once.
+
 ## 2026-12-14 (moved by calm 06)
 
 - **Home B (2026-12-14)** ADR 0067. Mock, evidence and Calm 10+ prompts in `docs/ideas/2026-12-14-home-workspace/`. Design only.
