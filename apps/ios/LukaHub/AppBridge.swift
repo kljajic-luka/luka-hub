@@ -21,6 +21,8 @@ import WebKit
 ///
 /// Native → page: `window.__lukaSetNativeA11y(flags)` whenever an accessibility setting
 /// changes (`accessibilityFlags()`, ADR 0048 E2).
+/// `window.__lukaNativePower` at load and `window.__lukaSetNativePower(power)` when Low Power Mode
+/// or the phone's heat changes (`powerSource`, ADR 0066).
 /// `window.__lukaNativeSounds` at load and `window.__lukaSetNativeSounds(on)` when the Sounds
 /// switch in Settings changes (`soundsSource`, ADR 0048 E4). The page plays the sounds.
 ///
@@ -127,6 +129,23 @@ final class AppBridge: NSObject, WKScriptMessageHandler {
   static func calmUiSource(_ on: Bool) -> String {
     "window.__lukaNativeCalmUi=\(on);window.dispatchEvent(new Event('luka:calmUi'));"
   }
+
+  /// Low Power Mode and heat (ADR 0066 slice 03): the page stops everything that moves by itself.
+  /// Read at load, pushed on every change.
+  static func powerSource() -> String {
+    let info = ProcessInfo.processInfo
+    let thermal: String
+    switch info.thermalState {
+    case .fair: thermal = "fair"
+    case .serious: thermal = "serious"
+    case .critical: thermal = "critical"
+    default: thermal = "nominal"
+    }
+    let json = "{\"lowPower\":\(info.isLowPowerModeEnabled),\"thermal\":\"\(thermal)\"}"
+    return "window.__lukaNativePower=\(json);window.__lukaSetNativePower&&window.__lukaSetNativePower(window.__lukaNativePower);"
+  }
+
+  static let powerNotifications: [Notification.Name] = [.NSProcessInfoPowerStateDidChange, ProcessInfo.thermalStateDidChangeNotification]
 
   /// The notifications that mean one of `accessibilityFlags()` changed.
   static let accessibilityNotifications: [Notification.Name] = [
