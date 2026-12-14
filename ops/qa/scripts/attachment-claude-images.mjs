@@ -101,7 +101,7 @@ export default async function ({ page, width, theme, assert, control, claudeFake
     await page.click('button[aria-label*="Open agent status"]');
     await page.waitFor('[role="dialog"] button, .menu button', 5_000);
     const clicked = await page.evaluate(`(() => {
-      const btn = [...document.querySelectorAll('button')].find((b) => b.innerText.includes(${JSON.stringify(labelPart)}));
+      const btn = [...document.querySelectorAll('[role="dialog"] button, .menu button')].find((b) => b.innerText.includes(${JSON.stringify(labelPart)}));
       btn?.click();
       return Boolean(btn);
     })()`);
@@ -177,10 +177,22 @@ export default async function ({ page, width, theme, assert, control, claudeFake
 
     // Switching engine immediately flips preview back to Text only + Prepared copy, not sent
     await switchEngine("Codex");
-    await until(`${tileText(1)}.includes("Text only")`, "switching to Codex immediately shows Text only");
+    await until(`${tileText(1)}.includes("Text only")`, "switching to unverified Codex immediately shows Text only");
     await open(1);
     await until(`${viewerText}.includes("Prepared copy, not sent")`, "Codex viewer says Prepared copy, not sent");
-    await until(`${viewerText}.includes("Agents cannot get pictures from the hub yet.")`, "Codex footer preserves PR 12 copy");
+    await until(
+      `${viewerText}.includes("Pictures for Codex need a verified live check")`,
+      "Codex footer explains that a verified live check is needed"
+    );
+    await close();
+
+    await switchEngine("Antigravity");
+    await until(`${tileText(1)}.includes("Text only")`, "switching to Antigravity shows Text only");
+    await open(1);
+    await until(
+      `${viewerText}.includes("Antigravity cannot get pictures from the hub yet.")`,
+      "Antigravity footer names the engine"
+    );
     await close();
 
     await switchEngine("Claude Code");

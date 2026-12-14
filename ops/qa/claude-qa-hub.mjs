@@ -13,6 +13,8 @@ import { crc32, deflateSync } from "node:zlib";
 import {
   CAPABILITY_PROBE_SCHEMA_VERSION,
   ClaudeCodeAdapter,
+  CodexAdapter,
+  createFakeCodexTransport,
   GrokBotAdapter,
   RepoHubStore
 } from "../../packages/core/dist/index.js";
@@ -178,6 +180,46 @@ async function main() {
     requireIsolatedConfig: false,
     cwd: hubDir
   });
+  const codexFakeLog = process.env.CODEX_FAKE_LOG || "";
+  const codexSpawn = createFakeCodexTransport({
+    cliVersion: "0.175.0",
+    ignorePromptPaths: true,
+    onTurnStart(event) {
+      if (codexFakeLog) {
+        const existing = fs.existsSync(codexFakeLog)
+          ? JSON.parse(fs.readFileSync(codexFakeLog, "utf8"))
+          : [];
+        existing.push({
+          threadId: event.threadId,
+          turnId: event.turnId,
+          model: event.model,
+          resumed: event.resumed,
+          inputTypes: event.input.map((item) => String(item.type ?? "")),
+          imageCount: event.imageCount,
+          imageMimeTypes: event.imageMimeTypes,
+          hasDataUrl: event.input.some(
+            (item) => item.type === "image" && typeof item.url === "string" && item.url.startsWith("data:")
+          ),
+          hasLocalImage: event.input.some((item) => item.type === "localImage"),
+          text: event.text
+        });
+        fs.writeFileSync(codexFakeLog, `${JSON.stringify(existing, null, 2)}\n`);
+      }
+      if (event.imageCount > 0) {
+        return `I saw ${event.imageCount} picture${event.imageCount === 1 ? "" : "s"} (${event.imageMimeTypes.join(", ")}) via Codex app-server.`;
+      }
+      if (event.resumed) {
+        return `Resumed Codex thread ${event.threadId} with 0 pictures re-sent.`;
+      }
+      return "Codex received text turn with 0 pictures.";
+    }
+  });
+  const codex = new CodexAdapter({
+    bin: "codex-fake",
+    cwd: hubDir,
+    spawnFn: codexSpawn,
+    checkBinary: async () => true
+  });
   const grok = new GrokBotAdapter({
     hubDir,
     webhookUrl: "https://example.invalid",
@@ -187,7 +229,7 @@ async function main() {
   await store.writeState({ done: [], inFlight: [], next: [], openQuestions: [] });
 
   const { server, db, autoRun } = createAppServer({
-    adapters: [claude, inertAdapter("codex", "Codex"), inertAdapter("antigravity", "Antigravity"), grok],
+    adapters: [claude, codex, inertAdapter("antigravity", "Antigravity"), grok],
     accounts,
     contextStore: store,
     grokBotAdapter: grok,
@@ -208,7 +250,14 @@ async function main() {
     personalGitName,
     personalGitEmail,
     attachmentsEnabled: process.env.HUB_ATTACHMENTS_TEST_ONLY === "on",
-    resolveAttachmentIdentities: () => ({ claude: { cliVersion: "2.1.340", model: "opus" } }),
+    resolveAttachmentIdentities: () => ({
+      claude: { cliVersion: "2.1.340", model: "opus" },
+      codex: {
+        cliVersion: "0.175.0",
+        model: "gpt-6.2-sol",
+        modelModalities: { "gpt-6.2-sol": ["text", "image"] }
+      }
+    }),
     ...(process.env.CLAUDE_QA_REAL_IMAGES === "on"
       ? {}
       : { attachmentsStorage: { imageTools: makeQaImageTools() } })
@@ -216,23 +265,43 @@ async function main() {
 
   const probedAt = new Date().toISOString();
   for (const executionMode of ["ask", "edit"]) {
-    db.attachmentCapabilities.save({
-      agent: "claude",
-      cliVersion: "2.1.340",
-      model: "claude-opus-5-5",
-      modelAliases: ["opus"],
-      executionMode,
-      probeSchemaVersion: CAPABILITY_PROBE_SCHEMA_VERSION,
-      source: "live_probe",
-      probedAt,
-      visionDelivery: "verified",
-      visionTransport: "claude_stdin_stream_json_image",
-      scopedFileRead: "verified",
-      resumeWithAttachment: "verified",
-      deniedIsolation: "verified",
-      residualHostAccess: "none",
-      cases: []
-    });
+    if (process.env.QA_CLAUDE_PROVEN !== "off") {
+      db.attachmentCapabilities.save({
+        agent: "claude",
+        cliVersion: "2.1.340",
+        model: "claude-opus-5-5",
+        modelAliases: ["opus"],
+        executionMode,
+        probeSchemaVersion: CAPABILITY_PROBE_SCHEMA_VERSION,
+        source: "live_probe",
+        probedAt,
+        visionDelivery: "verified",
+        visionTransport: "claude_stdin_stream_json_image",
+        scopedFileRead: "verified",
+        resumeWithAttachment: "verified",
+        deniedIsolation: "verified",
+        residualHostAccess: "none",
+        cases: []
+      });
+    }
+    if (process.env.QA_CODEX_PROVEN === "on") {
+      db.attachmentCapabilities.save({
+        agent: "codex",
+        cliVersion: "0.175.0",
+        model: "gpt-6.2-sol",
+        executionMode,
+        probeSchemaVersion: CAPABILITY_PROBE_SCHEMA_VERSION,
+        source: "live_probe",
+        probedAt,
+        visionDelivery: "verified",
+        visionTransport: "codex_app_server_image",
+        scopedFileRead: "verified",
+        resumeWithAttachment: "verified",
+        deniedIsolation: "verified",
+        residualHostAccess: "none",
+        cases: []
+      });
+    }
   }
 
   server.listen(port, host, () => {

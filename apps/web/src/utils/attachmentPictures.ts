@@ -1,7 +1,9 @@
 import {
-  claudeCopySize,
+  CLAUDE_IMAGE_PROFILE,
   describeAttachmentDelivery,
+  engineCopySize,
   estimateClaudeImageTokens,
+  getEngineImageProfile,
   imageCopySize,
   type AttachmentImageSize,
   type AttachmentPreviewBlock,
@@ -37,22 +39,33 @@ export const PICTURE_SIZE_LABELS: Record<AttachmentImageSize, string> = { origin
 export function pictureSizeChoices(
   picture: { width?: number; height?: number } | undefined,
   chosen: AttachmentImageSize,
-  opts?: { visionTier?: ClaudeVisionTier; showTokens?: boolean }
+  opts?: { engine?: string; visionTier?: ClaudeVisionTier; showTokens?: boolean }
 ): PictureSizeChoice[] {
   if (!picture?.width || !picture.height) return [];
   const tier = opts?.visionTier;
+  const profile = opts?.engine
+    ? getEngineImageProfile(opts.engine)
+    : tier
+      ? CLAUDE_IMAGE_PROFILE
+      : undefined;
   const all = (["original", "balanced", "compact"] as const).map((size) => {
-    const dims = tier
-      ? claudeCopySize({ width: picture.width!, height: picture.height! }, size)
+    const dims = profile
+      ? engineCopySize({ width: picture.width!, height: picture.height! }, size, profile.maxEdgePx)
       : imageCopySize({ width: picture.width!, height: picture.height! }, size);
+    let estimatedTokens: number | undefined;
+    if (opts?.showTokens) {
+      if (profile) {
+        estimatedTokens = profile.estimateTokens(dims.width, dims.height, { visionTier: tier }).tokens;
+      } else {
+        estimatedTokens = estimateClaudeImageTokens(dims.width, dims.height, tier ?? "high").tokens;
+      }
+    }
     return {
       size,
       label: PICTURE_SIZE_LABELS[size],
       width: dims.width,
       height: dims.height,
-      ...(opts?.showTokens
-        ? { estimatedTokens: estimateClaudeImageTokens(dims.width, dims.height, tier ?? "high").tokens }
-        : {})
+      ...(estimatedTokens !== undefined ? { estimatedTokens } : {})
     };
   });
   const same = (a: PictureSizeChoice, b: PictureSizeChoice) => a.width === b.width && a.height === b.height;
@@ -95,15 +108,22 @@ export function pictureTruth(block: AttachmentPreviewBlock, engineLabel: string)
 
 const plural = (lines: string) => /[,-]/.test(lines);
 
+function pictureEngineLabel(engine?: string): string {
+  if (engine === "codex") return "Codex";
+  if (engine === "antigravity") return "Antigravity";
+  return "Claude";
+}
+
 /** What to know about a picture (and its copy/text) before Send. */
-export function pictureNotes(block: AttachmentPreviewBlock): PictureNote[] {
+export function pictureNotes(block: AttachmentPreviewBlock, engineLabel?: string): PictureNote[] {
   if (!block.image || (block.deliveryMode !== "inline_text" && block.imageDelivery !== "native")) return [];
   const notes: PictureNote[] = [];
   if (block.imageDelivery === "native" && block.image.downscaledByModel) {
     const { width, height } = block.image.downscaledByModel;
+    const who = engineLabel || pictureEngineLabel(block.image.engine);
     notes.push({
       tone: "neutral",
-      text: `Claude reads this copy at ${width} × ${height} px after automatic scaling.`
+      text: `${who} reads this copy at ${width} × ${height} px after automatic scaling.`
     });
   }
   if (block.imageDelivery === "native" && block.image.secretApproved) {

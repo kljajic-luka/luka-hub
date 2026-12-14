@@ -805,6 +805,10 @@ export function AttachmentTileStrip({
                               ? "Updating…"
                               : viewerBlock.image?.reading
                                 ? "Not counted yet"
+                              : viewerBlock.imageDelivery === "native" && viewerBlock.image?.imageTokensUnknown
+                                ? viewerBlock.estimatedTokens > 0
+                                  ? `~${formatTokensShort(viewerBlock.estimatedTokens)} text tokens · picture cost unknown`
+                                  : "Picture cost unknown"
                               : viewerBlock.estimatedTokens > 0
                                 ? `~${formatTokensShort(viewerBlock.estimatedTokens)} tokens (est.)`
                                 : "Name, type and size only"}
@@ -885,7 +889,7 @@ export function AttachmentTileStrip({
                                 )}
                               </div>
                             )}
-                            {[...documentNotes(viewerBlock), ...pictureNotes(viewerBlock)].map((note) => (
+                            {[...documentNotes(viewerBlock), ...pictureNotes(viewerBlock, engineLabel)].map((note) => (
                               <div
                                 key={note.text}
                                 data-agent-sees-note={note.tone}

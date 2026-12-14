@@ -5,19 +5,14 @@ import {
   ATTACHMENT_MAX_MESSAGE_BYTES,
   base64EncodedBytes,
   buildUserPromptWithAttachments,
-  CLAUDE_IMAGE_MAX_EDGE_PX,
-  CLAUDE_IMAGE_MAX_PER_REQUEST,
-  CLAUDE_IMAGE_MAX_RAW_BYTES,
-  CLAUDE_IMAGE_TOTAL_MAX_BASE64_BYTES,
-  claudeCopySize,
-  claudeVisionTier,
   computePictureSecretApprovalKey,
+  engineCopySize,
   estimateAttachmentTokens,
-  estimateClaudeImageTokens,
   evaluateHeavySend,
   formatPreparedAttachmentAppendix,
   formatPageRange,
   formatPreparedAttachmentBlock,
+  getEngineImageProfile,
   isValidAttachmentId,
   isVideoMimeOrFilename,
   metadataOnlyReasonForBlock,
@@ -247,15 +242,26 @@ const maskedNote = (count: number) =>
 /** What a block gets from its picture: the text in it, or the reason there is none. */
 type PictureBlock = Pick<PreparedAttachmentBlock, "deliveryMode" | "image" | "text" | "includedBytes" | "truncated" | "note">;
 
+function pictureEngineDisplayName(engine?: string): string {
+  if (engine === "claude") return "Claude";
+  if (engine === "codex") return "Codex";
+  if (engine === "antigravity") return "Antigravity";
+  return "This agent";
+}
+
 /** Null: the hub is still reading the text. The picture itself is not sent in any case. */
-export function layOutPicture(found: PictureText | null, room: number): PictureBlock {
+export function layOutPicture(found: PictureText | null, room: number, engine?: string): PictureBlock {
   if (!found) {
     return { deliveryMode: "metadata_only", image: { reading: true }, note: "The hub was still reading the text in this picture." };
   }
   if (found.failure) return { deliveryMode: "metadata_only", note: imageFailureReason(found.failure) };
   const facts = { width: found.width, height: found.height, ...(found.animated ? { animated: true } : {}) };
   const nameOnly = (note: string): PictureBlock => ({ deliveryMode: "metadata_only", image: facts, note });
-  if (!found.text) return nameOnly("No readable text was found in this picture, and the picture itself is not sent to agents yet.");
+  if (!found.text) {
+    return nameOnly(
+      `No readable text was found in this picture, and ${pictureEngineDisplayName(engine)} cannot get pictures from the hub yet.`
+    );
+  }
   if (room <= 0) return nameOnly(LIMIT_USED_NOTE);
   const encoded = Buffer.from(found.text);
   const head = encoded.length > room ? decodeTextHead(encoded, room) : null;
@@ -281,7 +287,7 @@ export const PICTURE_WAIT_SEND_MS = 4_000;
 /** A preview answers sooner: it shows that the text is being read, and asks again. */
 export const PICTURE_WAIT_PREVIEW_MS = 600;
 
-export const HUB_NATIVE_IMAGE_ENGINES = new Set<string>(["claude"]);
+export const HUB_NATIVE_IMAGE_ENGINES = new Set<string>(["claude", "codex"]);
 
 export function hubSupportsNativeImages(engine: string): boolean {
   return HUB_NATIVE_IMAGE_ENGINES.has(engine);
@@ -289,7 +295,7 @@ export function hubSupportsNativeImages(engine: string): boolean {
 
 export interface PictureDeliveryPolicy {
   engine: string;
-  /** True only for engines whose native picture transport is enabled in this hub (Claude). */
+  /** True only for engines whose native picture transport is enabled in this hub (Claude, Codex). */
   hubSupportsNative: boolean;
   /** Fresh `live_probe` verified native vision for current (engine, cliVersion, model, executionMode). */
   canSendNativeImage: boolean;
@@ -392,8 +398,9 @@ export async function prepareSentAttachments(opts: {
     }
     if (kind === "image") {
       const found = pictures[index]!;
-      const laidOut = layOutPicture(found, room);
-      if (!picturePolicy?.hubSupportsNative) {
+      const laidOut = layOutPicture(found, room, picturePolicy?.engine);
+      const profile = picturePolicy?.hubSupportsNative ? getEngineImageProfile(picturePolicy.engine) : undefined;
+      if (!picturePolicy?.hubSupportsNative || !profile) {
         inlineBytes += laidOut.includedBytes ?? 0;
         blocks.push({ ...base, ...laidOut });
         continue;
@@ -401,7 +408,7 @@ export async function prepareSentAttachments(opts: {
 
       const size = selectedImageSize(items[index]!.selection);
       const mode = selectedImageMode(items[index]!.selection);
-      const tier = picturePolicy.visionTier ?? claudeVisionTier(picturePolicy.model);
+      const tier = picturePolicy.visionTier ?? profile.visionTier?.(picturePolicy.model);
 
       // Fail-closed Case A: OCR is still reading — cannot verify secrets yet.
       if (!found) {
@@ -410,9 +417,10 @@ export async function prepareSentAttachments(opts: {
           : "The hub could not finish checking this picture's text for secrets in time, so the picture was not sent.";
         const image: AttachmentImageFacts = {
           ...laidOut.image,
+          engine: picturePolicy.engine,
           reading: true,
           size,
-          visionTier: tier,
+          ...(tier ? { visionTier: tier } : {}),
           ...(picturePolicy.canSendNativeImage ? { secretCheckPending: true } : {}),
           pictureOmittedReason: omittedReason
         };
@@ -437,8 +445,9 @@ export async function prepareSentAttachments(opts: {
           imageDelivery: "none",
           image: {
             ...laidOut.image,
+            engine: picturePolicy.engine,
             size,
-            visionTier: tier,
+            ...(tier ? { visionTier: tier } : {}),
             pictureOmittedReason: laidOut.note
           }
         });
@@ -447,8 +456,9 @@ export async function prepareSentAttachments(opts: {
 
       const baseImage: AttachmentImageFacts = {
         ...laidOut.image,
+        engine: picturePolicy.engine,
         size,
-        visionTier: tier
+        ...(tier ? { visionTier: tier } : {})
       };
 
       const omittedBlock = (
@@ -477,11 +487,11 @@ export async function prepareSentAttachments(opts: {
         });
       };
 
-      // Case C1: Unverified / stale capability probe for this CLI version, model, or mode.
+      // Case C1: Unverified / stale capability probe (or model without image input).
       if (!picturePolicy.canSendNativeImage) {
         omittedBlock(
           picturePolicy.unverifiedReason ||
-            "Pictures for Claude need a fresh live check for this CLI version, model and mode."
+            `Pictures for ${profile.displayName} need a fresh live check for this CLI version, model and mode.`
         );
         continue;
       }
@@ -512,12 +522,14 @@ export async function prepareSentAttachments(opts: {
       }
 
       // Case C4: Check image count cap before decoding/copying.
-      if (images.length >= CLAUDE_IMAGE_MAX_PER_REQUEST) {
-        omittedBlock(`Claude allows at most ${CLAUDE_IMAGE_MAX_PER_REQUEST} pictures per turn; this picture was left out.`);
+      if (images.length >= profile.maxPerRequest) {
+        omittedBlock(
+          `${profile.displayName} allows at most ${profile.maxPerRequest} pictures per turn; this picture was left out.`
+        );
         continue;
       }
 
-      const copy = await opts.pictures.copy(blob, size, scope, { maxEdge: CLAUDE_IMAGE_MAX_EDGE_PX });
+      const copy = await opts.pictures.copy(blob, size, scope, { maxEdge: profile.maxEdgePx });
       if ("failure" in copy) {
         omittedBlock(imageFailureReason(copy.failure));
         continue;
@@ -525,7 +537,7 @@ export async function prepareSentAttachments(opts: {
 
       const expectedCopy =
         found.width && found.height
-          ? claudeCopySize({ width: found.width, height: found.height }, size)
+          ? engineCopySize({ width: found.width, height: found.height }, size, profile.maxEdgePx)
           : undefined;
       const copyW = copy.width ?? expectedCopy?.width ?? 0;
       const copyH = copy.height ?? expectedCopy?.height ?? 0;
@@ -535,23 +547,27 @@ export async function prepareSentAttachments(opts: {
         omittedBlock("This picture's size could not be read, so the picture was not sent.");
         continue;
       }
-      if (copy.bytes.byteLength > CLAUDE_IMAGE_MAX_RAW_BYTES) {
-        omittedBlock("This picture copy exceeds Claude's 3.75 MB limit, so the picture was not sent.");
+      if (copy.bytes.byteLength > profile.maxRawBytes) {
+        omittedBlock(
+          `This picture copy exceeds ${profile.displayName}'s ${profile.maxRawBytesLabel} limit, so the picture was not sent.`
+        );
         continue;
       }
-      if (copyW > CLAUDE_IMAGE_MAX_EDGE_PX || copyH > CLAUDE_IMAGE_MAX_EDGE_PX) {
-        omittedBlock(`This picture exceeds Claude's ${CLAUDE_IMAGE_MAX_EDGE_PX}px edge limit.`);
+      if (copyW > profile.maxEdgePx || copyH > profile.maxEdgePx) {
+        omittedBlock(`This picture exceeds ${profile.displayName}'s ${profile.maxEdgePx}px edge limit.`);
         continue;
       }
-      if (nativeBase64Bytes + copyB64 > CLAUDE_IMAGE_TOTAL_MAX_BASE64_BYTES) {
-        omittedBlock("Pictures reached Claude's 24 MB turn limit, so this picture was not sent.");
+      if (nativeBase64Bytes + copyB64 > profile.totalMaxBase64Bytes) {
+        omittedBlock(
+          `Pictures reached ${profile.displayName}'s ${profile.totalMaxBase64Label} turn limit, so this picture was not sent.`
+        );
         continue;
       }
 
       // Native picture delivery!
       const imageIndex = images.length + 1;
       nativeBase64Bytes += copyB64;
-      const estimate = estimateClaudeImageTokens(copyW, copyH, tier);
+      const estimate = profile.estimateTokens(copyW, copyH, { model: picturePolicy.model, visionTier: tier });
       images.push({
         attachmentPosition: base.position,
         imageIndex,
@@ -588,6 +604,7 @@ export async function prepareSentAttachments(opts: {
         ...(includeText && laidOut.truncated ? { truncated: true } : {}),
         ...(nativeNote ? { note: nativeNote } : {}),
         image: {
+          engine: picturePolicy.engine,
           width: found.width,
           height: found.height,
           ...(found.animated ? { animated: true } : {}),
@@ -598,11 +615,12 @@ export async function prepareSentAttachments(opts: {
           copyMimeType: copy.mime,
           copyBytes: copy.bytes.byteLength,
           size,
-          visionTier: tier,
-          imageTokens: estimate.tokens,
+          ...(tier ? { visionTier: tier } : {}),
+          ...(estimate.tokens !== undefined ? { imageTokens: estimate.tokens } : {}),
+          ...(estimate.costUnknown ? { imageTokensUnknown: true } : {}),
           imageIndex,
           ...(picturePolicy.transport ? { transport: picturePolicy.transport } : {}),
-          ...(estimate.downscaled
+          ...(estimate.downscaled && estimate.processedWidth && estimate.processedHeight
             ? { downscaledByModel: { width: estimate.processedWidth, height: estimate.processedHeight } }
             : {}),
           ...(secretKey ? { secretHeld: true, secretApproved: true, secretApprovalKey: secretKey } : {})

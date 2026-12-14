@@ -572,6 +572,7 @@ export interface AttachmentDraftConflictRecord {
 export type AttachmentTransportMethod =
   | "claude_stdin_stream_json_image"
   | "claude_scoped_read"
+  | "codex_app_server_image"
   | "codex_local_image"
   | "codex_scoped_read"
   | "agy_scoped_image_read"
@@ -876,8 +877,60 @@ export const CLAUDE_STANDARD_MAX_TOKENS = 1_568;
 export const CLAUDE_HIGH_MAX_EDGE_PX = 2_576;
 export const CLAUDE_HIGH_MAX_TOKENS = 4_784;
 
+/**
+ * Codex app-server image bounds (codex-cli 0.175.0 `UserInput` `{type:"image", url:"data:..."}`).
+ * Matches `PictureReader.copy`'s 3.75 MiB raw cap (~5 MiB base64) and 24 MiB JSON-RPC turn cap.
+ */
+export const CODEX_IMAGE_MAX_EDGE_PX = 8_000;
+export const CODEX_IMAGE_MAX_RAW_BYTES = Math.floor(3.75 * 1024 * 1024);
+export const CODEX_IMAGE_MAX_PER_REQUEST = 20;
+export const CODEX_IMAGE_TOTAL_MAX_BASE64_BYTES = 24 * 1024 * 1024;
+
+export interface EngineImageTokenEstimate {
+  /** Estimated visual input tokens, or undefined when the model has no published rule. */
+  tokens?: number;
+  processedWidth?: number;
+  processedHeight?: number;
+  downscaled?: boolean;
+  /** True when the engine/model has no published token formula so the hub reports cost as unknown. */
+  costUnknown?: boolean;
+}
+
+export interface EngineImageProfile {
+  engine: AttachmentEngineId;
+  displayName: string;
+  maxEdgePx: number;
+  maxRawBytes: number;
+  maxRawBytesLabel: string;
+  maxPerRequest: number;
+  totalMaxBase64Bytes: number;
+  totalMaxBase64Label: string;
+  visionTier?: (model?: string | null) => ClaudeVisionTier;
+  estimateTokens: (
+    width: number,
+    height: number,
+    opts?: { model?: string | null; visionTier?: ClaudeVisionTier }
+  ) => EngineImageTokenEstimate;
+}
+
 export function base64EncodedBytes(rawBytes: number): number {
   return rawBytes <= 0 ? 0 : Math.ceil(rawBytes / 3) * 4;
+}
+
+/** Upright copy dimensions bounded for an engine's max edge (<= 24 MP original). */
+export function engineCopySize(
+  picture: { width: number; height: number },
+  size: AttachmentImageSize,
+  maxEdgePx = CLAUDE_IMAGE_MAX_EDGE_PX
+): { width: number; height: number } {
+  const copy = imageCopySize(picture, size);
+  const longest = Math.max(copy.width, copy.height);
+  if (longest <= maxEdgePx) return copy;
+  const scale = maxEdgePx / longest;
+  return {
+    width: Math.max(1, Math.round(copy.width * scale)),
+    height: Math.max(1, Math.round(copy.height * scale))
+  };
 }
 
 /** Upright copy dimensions bounded for Claude (<= 8,000 px per side, <= 24 MP original). */
@@ -885,14 +938,7 @@ export function claudeCopySize(
   picture: { width: number; height: number },
   size: AttachmentImageSize
 ): { width: number; height: number } {
-  const copy = imageCopySize(picture, size);
-  const longest = Math.max(copy.width, copy.height);
-  if (longest <= CLAUDE_IMAGE_MAX_EDGE_PX) return copy;
-  const scale = CLAUDE_IMAGE_MAX_EDGE_PX / longest;
-  return {
-    width: Math.max(1, Math.round(copy.width * scale)),
-    height: Math.max(1, Math.round(copy.height * scale))
-  };
+  return engineCopySize(picture, size, CLAUDE_IMAGE_MAX_EDGE_PX);
 }
 
 /** Claude 4.7+ and 5.x models process high-resolution patches (2,576 px / 4,784 tokens). */
@@ -958,6 +1004,48 @@ export function estimateClaudeImageTokens(
     processedHeight: res.h,
     downscaled: res.w < width || res.h < height
   };
+}
+
+export const CLAUDE_IMAGE_PROFILE: EngineImageProfile = {
+  engine: "claude",
+  displayName: "Claude",
+  maxEdgePx: CLAUDE_IMAGE_MAX_EDGE_PX,
+  maxRawBytes: CLAUDE_IMAGE_MAX_RAW_BYTES,
+  maxRawBytesLabel: "3.75 MB",
+  maxPerRequest: CLAUDE_IMAGE_MAX_PER_REQUEST,
+  totalMaxBase64Bytes: CLAUDE_IMAGE_TOTAL_MAX_BASE64_BYTES,
+  totalMaxBase64Label: "24 MB",
+  visionTier: claudeVisionTier,
+  estimateTokens: (width, height, opts) => {
+    const tier = opts?.visionTier ?? claudeVisionTier(opts?.model);
+    return estimateClaudeImageTokens(width, height, tier);
+  }
+};
+
+/**
+ * Codex models (gpt-6.2-sol, gpt-6.x, gpt-5.6-luna) do not share one published OpenAI vision
+ * token multiplier on ChatGPT subscriptions, so the hub reports picture token cost as unknown
+ * instead of fabricating a Claude number.
+ */
+export const CODEX_IMAGE_PROFILE: EngineImageProfile = {
+  engine: "codex",
+  displayName: "Codex",
+  maxEdgePx: CODEX_IMAGE_MAX_EDGE_PX,
+  maxRawBytes: CODEX_IMAGE_MAX_RAW_BYTES,
+  maxRawBytesLabel: "3.75 MB",
+  maxPerRequest: CODEX_IMAGE_MAX_PER_REQUEST,
+  totalMaxBase64Bytes: CODEX_IMAGE_TOTAL_MAX_BASE64_BYTES,
+  totalMaxBase64Label: "24 MB",
+  estimateTokens: () => ({ costUnknown: true })
+};
+
+const ENGINE_IMAGE_PROFILES: Partial<Record<AttachmentEngineId, EngineImageProfile>> = {
+  claude: CLAUDE_IMAGE_PROFILE,
+  codex: CODEX_IMAGE_PROFILE
+};
+
+export function getEngineImageProfile(engine: string): EngineImageProfile | undefined {
+  return isAttachmentEngineId(engine) ? ENGINE_IMAGE_PROFILES[engine] : undefined;
 }
 
 /** Upright, metadata-stripped picture copy ready for an engine turn (never stored or logged). */
@@ -1044,8 +1132,12 @@ export interface AttachmentImageFacts {
   size?: AttachmentImageSize;
   /** Estimated visual tokens for the prepared copy under the target model tier. */
   imageTokens?: number;
+  /** True when the target engine/model has no published vision token rule. */
+  imageTokensUnknown?: boolean;
+  /** Target engine id that prepared or evaluated this picture. */
+  engine?: string;
   visionTier?: ClaudeVisionTier;
-  /** Set when Claude itself scales the prepared copy down further before reading it. */
+  /** Set when the model scales the prepared copy down further before reading it. */
   downscaledByModel?: { width: number; height: number };
   /** True when masked OCR text holds back the picture itself until Luka explicitly approves. */
   secretHeld?: boolean;
@@ -1434,7 +1526,7 @@ export function metadataOnlyReasonForBlock(
     case "image":
       return (
         block.image?.pictureOmittedReason ??
-        "Pictures are not sent to agents yet. Only its name, type and size are sent."
+        "Pictures are not sent to this agent yet. Only its name, type and size are sent."
       );
     case "pdf":
     case "ooxml":

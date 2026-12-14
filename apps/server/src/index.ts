@@ -12,7 +12,8 @@ import {
   GrokModelAdapter,
   hubProtectedFiles,
   LayeredContextStore,
-  probeClaudeCapabilities
+  probeClaudeCapabilities,
+  probeCodexCapabilities
 } from "@luka-ai-hub/core";
 import { grokDropMode, loadConfig } from "./config.js";
 import os from "node:os";
@@ -306,29 +307,44 @@ async function main() {
               claudeConfigDir: config.claudeConfigDir
             })
         : undefined,
+      ...(codexAdapter && codexInstalled ? { codexBin: config.codexBin } : {}),
       getSelection: (agent) =>
         agent === "claude" || agent === "codex" || agent === "antigravity"
           ? accounts.getSelection(agent)
           : undefined
     }),
     probeAttachmentCapabilities: async ({ agent, executionMode, model }) => {
-      if (agent !== "claude") throw new Error("Only claude live probes are supported");
-      const configErr = claudeAdapter.configError();
-      if (configErr) throw new Error(configErr);
-      if (!(await personalLogin.checkPersonalLogin())) {
-        throw new Error("Check your personal Claude sign-in in Usage.");
+      if (agent === "claude") {
+        const configErr = claudeAdapter.configError();
+        if (configErr) throw new Error(configErr);
+        if (!(await personalLogin.checkPersonalLogin())) {
+          throw new Error("Check your personal Claude sign-in in Usage.");
+        }
+        return probeClaudeCapabilities({
+          bin: config.claudeBin,
+          executionMode,
+          ...(model ? { model } : {}),
+          claudeConfigDir: config.claudeConfigDir,
+          source: "live_probe",
+          visionOnly: true,
+          baseEnv: config.personalAnthropicApiKey
+            ? { ...process.env, PERSONAL_ANTHROPIC_API_KEY: config.personalAnthropicApiKey }
+            : process.env
+        });
       }
-      return probeClaudeCapabilities({
-        bin: config.claudeBin,
-        executionMode,
-        ...(model ? { model } : {}),
-        claudeConfigDir: config.claudeConfigDir,
-        source: "live_probe",
-        visionOnly: true,
-        baseEnv: config.personalAnthropicApiKey
-          ? { ...process.env, PERSONAL_ANTHROPIC_API_KEY: config.personalAnthropicApiKey }
-          : process.env
-      });
+      if (agent === "codex") {
+        if (!codexAdapter || !codexInstalled) {
+          throw new Error("Codex CLI is not available on this hub.");
+        }
+        return probeCodexCapabilities({
+          bin: config.codexBin,
+          executionMode,
+          ...(model ? { model } : {}),
+          source: "live_probe",
+          visionOnly: true
+        });
+      }
+      throw new Error("Only claude and codex live probes are supported");
     },
     threadNaming: process.env.HUB_THREAD_NAMES !== "off",
     hubDir: config.hubDir,

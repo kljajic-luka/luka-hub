@@ -143,7 +143,13 @@ export function receiptOmission(receipt: MessageAttachmentReceipt): string | nul
       if (receipt.truncated) return "The agent got this picture and the first part of its text.";
       if (receipt.image?.secretApproved) return "You approved sending this picture even though secret-like text was found.";
       if (receipt.image?.downscaledByModel) {
-        return `Claude read this picture at ${receipt.image.downscaledByModel.width} × ${receipt.image.downscaledByModel.height} px after automatic scaling.`;
+        const who =
+          receipt.image.engine === "codex"
+            ? "Codex"
+            : receipt.image.engine === "antigravity"
+              ? "Antigravity"
+              : "Claude";
+        return `${who} read this picture at ${receipt.image.downscaledByModel.width} × ${receipt.image.downscaledByModel.height} px after automatic scaling.`;
       }
       return null;
     }

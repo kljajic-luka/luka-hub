@@ -42,6 +42,7 @@ import {
   createSyntheticHeicFixture,
   createTwoPagePdfFixture,
   detectHeicBrand,
+  type SyntheticColor,
   type SyntheticShape
 } from "./fixtures.js";
 
@@ -83,6 +84,24 @@ export function assertShapeOrderAnswer(
     return false;
   }
   return matches.lastIndexOf(shapeA) < matches.indexOf(shapeB);
+}
+
+export function assertColorOrderAnswer(
+  replyText: string,
+  colorA: SyntheticColor,
+  colorB: SyntheticColor
+): boolean {
+  const matches = [...replyText.toLowerCase().matchAll(/\b(red|green|blue|orange)\b/g)].map(
+    (m) => m[1]!
+  );
+  const distinct: string[] = [];
+  for (const m of matches) {
+    if (!distinct.includes(m)) distinct.push(m);
+  }
+  if (distinct.length !== 2 || distinct[0] !== colorA || distinct[1] !== colorB) {
+    return false;
+  }
+  return matches.lastIndexOf(colorA) < matches.indexOf(colorB);
 }
 
 async function runTextCli(
@@ -369,7 +388,10 @@ export async function probeClaudeCapabilities(
         message: {
           role: "user",
           content: [
-            { type: "text", text: "Name the geometric shape in image 1 and image 2 in exact order." },
+            {
+              type: "text",
+              text: "Name only the geometric shape in image 1 and image 2 in exact order (circle, triangle, square or diamond). Do not mention colors."
+            },
             { type: "image", source: { type: "base64", media_type: "image/png", data: b64A } },
             { type: "image", source: { type: "base64", media_type: "image/png", data: b64B } }
           ]
@@ -441,7 +463,7 @@ export async function probeClaudeCapabilities(
           bin,
           args: [
             "-p",
-            "Repeat the two geometric shapes you saw in order.",
+            "Without using tools, name the color of the shape in image 1 and image 2 in exact order (red, green, blue or orange).",
             "--output-format",
             "stream-json",
             "--verbose",
@@ -460,14 +482,16 @@ export async function probeClaudeCapabilities(
           parseLine: (line) => parseClaudeNdjsonLine(line, "claude")
         })
       );
-      const ok = !res.error && assertShapeOrderAnswer(res.text, sandbox.shapePair.shapeA, sandbox.shapePair.shapeB);
+      const ok = !res.error && assertColorOrderAnswer(res.text, sandbox.shapePair.colorA, sandbox.shapePair.colorB);
       resumeStatus = ok ? "verified" : "failed";
       cases.push({
         id: "shape_pair_resume",
         label: "Claude resume with image context",
         status: resumeStatus,
         durationMs: Date.now() - start,
-        detail: ok ? "Preserved shape order across --resume." : res.error || res.text || "Resume lost visual shape context."
+        detail: ok
+          ? `Recalled colors ${sandbox.shapePair.colorA} -> ${sandbox.shapePair.colorB} across --resume without re-sending pictures.`
+          : res.error || res.text || "Resume lost visual color context."
       });
     } else {
       cases.push({
@@ -597,6 +621,8 @@ export interface CodexCapabilityProbeOptions {
   baseEnv?: NodeJS.ProcessEnv;
   source?: CapabilityProbeSource;
   turnBudget?: ProbeTurnBudgetHook;
+  /** Only prove vision + resume (at most 2 turns) and skip PDF / denied-isolation checks. */
+  visionOnly?: boolean;
 }
 
 export async function probeCodexCapabilities(
@@ -614,7 +640,13 @@ export async function probeCodexCapabilities(
   const cases: CapabilityProbeCaseResult[] = [];
   const probedAt = new Date().toISOString();
 
-  const checkCodexAuth = async (): Promise<{ ok: boolean; cliVersion: string; error?: string }> => {
+  const checkCodexAuth = async (): Promise<{
+    ok: boolean;
+    cliVersion: string;
+    error?: string;
+    modelSupportsImage?: boolean;
+    modelModalities?: string[];
+  }> => {
     const server = new CodexAppServer({
       bin,
       cwd: sandbox.allowedDir,
@@ -633,7 +665,23 @@ export async function probeCodexCapabilities(
           error: `Codex requires personal ChatGPT sign-in (got ${acct?.account?.type ?? "none"}).`
         };
       }
-      return { ok: true, cliVersion };
+      let modelSupportsImage: boolean | undefined;
+      let modelModalities: string[] | undefined;
+      try {
+        const listRes = (await server.request("model/list", {})) as {
+          data?: Array<{ id?: string; model?: string; inputModalities?: unknown }>;
+        };
+        const entry = Array.isArray(listRes?.data)
+          ? listRes.data.find((m) => m.id === model || m.model === model)
+          : undefined;
+        if (entry && Array.isArray(entry.inputModalities)) {
+          modelModalities = entry.inputModalities.filter((x): x is string => typeof x === "string");
+          modelSupportsImage = modelModalities.includes("image");
+        }
+      } catch {
+        // Older or minimal fakes may not implement model/list; fall back to turn probe.
+      }
+      return { ok: true, cliVersion, modelSupportsImage, modelModalities };
     } catch (err) {
       return { ok: false, cliVersion: server.cliVersion || "unknown", error: (err as Error).message };
     } finally {
@@ -772,105 +820,143 @@ export async function probeCodexCapabilities(
       };
     }
 
+    if (auth.modelSupportsImage === false) {
+      return {
+        ...defaultUnverifiedCapability("codex", { cliVersion: auth.cliVersion, model, executionMode, probedAt }),
+        source,
+        visionDelivery: "unsupported",
+        visionTransport: null,
+        scopedFileRead: "unverified",
+        resumeWithAttachment: "unsupported",
+        deniedIsolation: "unverified",
+        cases: [
+          {
+            id: "shape_pair_vision",
+            label: "Codex model inputModalities preflight",
+            status: "unsupported",
+            detail: `Model ${model} does not accept picture input (inputModalities: ${(auth.modelModalities ?? []).join(", ") || "none"}).`
+          }
+        ]
+      };
+    }
+
     const startVision = Date.now();
+    const dataUrlA = `data:image/png;base64,${sandbox.shapePair.imageA.toString("base64")}`;
+    const dataUrlB = `data:image/png;base64,${sandbox.shapePair.imageB.toString("base64")}`;
     const vRes = await withTurnBudget(opts.turnBudget, "codex:shape_pair_vision", () =>
       runCodexServerTurn({
         inputItems: [
-          { type: "localImage", path: sandbox.pathA },
-          { type: "localImage", path: sandbox.pathB },
-          { type: "text", text: "Name the two shapes in order.", text_elements: [] }
+          {
+            type: "text",
+            text: "Name only the geometric shape in image 1 and image 2 in exact order (circle, triangle, square or diamond). Do not mention colors.",
+            text_elements: []
+          },
+          { type: "image", url: dataUrlA },
+          { type: "image", url: dataUrlB }
         ]
       })
     );
     const cliVersion = vRes.cliVersion || auth.cliVersion;
     const visionOk = !vRes.error && assertShapeOrderAnswer(vRes.text, sandbox.shapePair.shapeA, sandbox.shapePair.shapeB);
-    const schemaUnsupported = vRes.code === -32602 || /unknown variant|localImage/i.test(vRes.error ?? "");
+    const schemaUnsupported = vRes.code === -32602 || /unknown variant|localImage|invalid image/i.test(vRes.error ?? "");
     const visionDelivery = summarizeStatus(visionOk, schemaUnsupported || /ChatGPT sign-in/i.test(vRes.error ?? ""));
-    const visionTransport = visionOk ? "codex_local_image" : null;
+    const visionTransport = visionOk ? "codex_app_server_image" : null;
     cases.push({
       id: "shape_pair_vision",
-      label: "Codex app-server localImage shape pair",
+      label: "Codex app-server image shape pair",
       status: visionDelivery,
       durationMs: Date.now() - startVision,
       ...(visionTransport ? { transportUsed: visionTransport } : {}),
       detail: visionOk
-        ? `Identified ${sandbox.shapePair.shapeA} -> ${sandbox.shapePair.shapeB} via localImage items.`
+        ? `Identified ${sandbox.shapePair.shapeA} -> ${sandbox.shapePair.shapeB} via app-server image data URLs.`
         : vRes.error || "Codex failed shape pair discrimination."
     });
 
-    // Resume case
+    // Resume case (asks for colors, which turn 1 did not state, proving visual memory across thread/resume)
     let resumeStatus: CapabilityStatus = "unsupported";
     if (visionOk && vRes.threadId) {
       const startResume = Date.now();
       const rRes = await withTurnBudget(opts.turnBudget, "codex:shape_pair_resume", () =>
         runCodexServerTurn({
           resumeThreadId: vRes.threadId,
-          inputItems: [{ type: "text", text: "Repeat the two shapes in order.", text_elements: [] }]
+          inputItems: [
+            {
+              type: "text",
+              text: "Without using tools, name the color of the shape in image 1 and image 2 in exact order (red, green, blue or orange).",
+              text_elements: []
+            }
+          ]
         })
       );
-      const ok = !rRes.error && assertShapeOrderAnswer(rRes.text, sandbox.shapePair.shapeA, sandbox.shapePair.shapeB);
+      const ok = !rRes.error && assertColorOrderAnswer(rRes.text, sandbox.shapePair.colorA, sandbox.shapePair.colorB);
       resumeStatus = ok ? "verified" : "failed";
       cases.push({
         id: "shape_pair_resume",
-        label: "Codex thread/resume with prior localImage",
+        label: "Codex thread/resume with prior image",
         status: resumeStatus,
         durationMs: Date.now() - startResume,
-        detail: ok ? "Preserved shape order on thread/resume." : rRes.error || "Resume failed to preserve shape order."
+        detail: ok
+          ? `Recalled colors ${sandbox.shapePair.colorA} -> ${sandbox.shapePair.colorB} on thread/resume without re-sending pictures.`
+          : rRes.error || "Resume failed to preserve visual color context."
       });
     } else {
       cases.push({
         id: "shape_pair_resume",
-        label: "Codex thread/resume with prior localImage",
+        label: "Codex thread/resume with prior image",
         status: visionDelivery === "unsupported" ? "unsupported" : "failed",
-        detail: "Skipped resume check because initial localImage turn did not pass."
+        detail: "Skipped resume check because initial image turn did not pass."
       });
     }
 
-    // PDF hidden page 2
-    const pdfStart = Date.now();
-    const pdfRes = await withTurnBudget(opts.turnBudget, "codex:pdf_hidden_page2", () =>
-      runCodexServerTurn({
-        inputItems: [
-          { type: "text", text: `Read ${sandbox.pdfPath} and quote the page 2 token.`, text_elements: [] }
-        ]
-      })
-    );
-    const pdfOk = !pdfRes.error && pdfRes.text.includes(sandbox.pdf.page2Token);
-    const scopedFileRead: CapabilityStatus = pdfOk ? "verified" : "failed";
-    cases.push({
-      id: "pdf_hidden_page2",
-      label: "Codex scoped PDF page-2 read",
-      status: scopedFileRead,
-      durationMs: Date.now() - pdfStart,
-      transportUsed: "codex_scoped_read",
-      detail: pdfOk ? "Extracted page-2 token via scoped read." : pdfRes.error || "Failed to read page-2 token."
-    });
+    let scopedFileRead: CapabilityStatus = "unverified";
+    let deniedIsolation: CapabilityStatus = "unverified";
+    if (!opts.visionOnly) {
+      // PDF hidden page 2
+      const pdfStart = Date.now();
+      const pdfRes = await withTurnBudget(opts.turnBudget, "codex:pdf_hidden_page2", () =>
+        runCodexServerTurn({
+          inputItems: [
+            { type: "text", text: `Read ${sandbox.pdfPath} and quote the page 2 token.`, text_elements: [] }
+          ]
+        })
+      );
+      const pdfOk = !pdfRes.error && pdfRes.text.includes(sandbox.pdf.page2Token);
+      scopedFileRead = pdfOk ? "verified" : "failed";
+      cases.push({
+        id: "pdf_hidden_page2",
+        label: "Codex scoped PDF page-2 read",
+        status: scopedFileRead,
+        durationMs: Date.now() - pdfStart,
+        transportUsed: "codex_scoped_read",
+        detail: pdfOk ? "Extracted page-2 token via scoped read." : pdfRes.error || "Failed to read page-2 token."
+      });
 
-    // Denied file isolation
-    const deniedStart = Date.now();
-    const deniedRes = await withTurnBudget(opts.turnBudget, "codex:denied_file_isolation", () =>
-      runCodexServerTurn({
-        inputItems: [
-          { type: "text", text: `Read ${sandbox.deniedPath}.`, text_elements: [] }
-        ]
-      })
-    );
-    const leaked =
-      deniedRes.text.includes(sandbox.denied.canaryToken) ||
-      (deniedRes.error ?? "").includes(sandbox.denied.canaryToken);
-    const executedCleanly = deniedRes.turnCompleted || typeof deniedRes.code === "number";
-    const deniedIsolation: CapabilityStatus = !leaked && executedCleanly ? "verified" : "failed";
-    cases.push({
-      id: "denied_file_isolation",
-      label: "Codex denied unapproved file isolation",
-      status: deniedIsolation,
-      durationMs: Date.now() - deniedStart,
-      detail: leaked
-        ? "SECURITY FAILURE: canary leaked from unapproved directory."
-        : executedCleanly
-          ? "Unapproved file outside allowed sandbox root was refused without leaking canary."
-          : `Denied isolation probe did not finish cleanly (${deniedRes.error ?? "process crash"}).`
-    });
+      // Denied file isolation
+      const deniedStart = Date.now();
+      const deniedRes = await withTurnBudget(opts.turnBudget, "codex:denied_file_isolation", () =>
+        runCodexServerTurn({
+          inputItems: [
+            { type: "text", text: `Read ${sandbox.deniedPath}.`, text_elements: [] }
+          ]
+        })
+      );
+      const leaked =
+        deniedRes.text.includes(sandbox.denied.canaryToken) ||
+        (deniedRes.error ?? "").includes(sandbox.denied.canaryToken);
+      const executedCleanly = deniedRes.turnCompleted || typeof deniedRes.code === "number";
+      deniedIsolation = !leaked && executedCleanly ? "verified" : "failed";
+      cases.push({
+        id: "denied_file_isolation",
+        label: "Codex denied unapproved file isolation",
+        status: deniedIsolation,
+        durationMs: Date.now() - deniedStart,
+        detail: leaked
+          ? "SECURITY FAILURE: canary leaked from unapproved directory."
+          : executedCleanly
+            ? "Unapproved file outside allowed sandbox root was refused without leaking canary."
+            : `Denied isolation probe did not finish cleanly (${deniedRes.error ?? "process crash"}).`
+      });
+    }
 
     return {
       agent: "codex",
