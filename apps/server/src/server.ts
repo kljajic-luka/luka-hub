@@ -8399,6 +8399,7 @@ export function createAppServer(deps: AppServerDeps) {
     const body = await readJsonBody<{
       workspaceId?: string;
       title?: string;
+      titlePrompt?: string;
       activeAgent?: string;
       mode?: string;
       /** "prompt": the title is the placeholder cut from the first prompt (ADR 0038). */
@@ -8414,15 +8415,18 @@ export function createAppServer(deps: AppServerDeps) {
     if (mode !== "ask" && mode !== "edit") {
       throw new HttpError(400, "mode must be 'ask' or 'edit'");
     }
+    const explicitTitle = body.title?.trim();
+    const titlePrompt = readOptionalString(body.titlePrompt, "titlePrompt");
+    const promptTitle = !explicitTitle && titlePrompt ? fallbackThreadTitle(titlePrompt) : undefined;
+    const title = explicitTitle || promptTitle || "New thread";
+    const titleSource = promptTitle || body.titleSource === "prompt" ? "prompt" : "manual";
     const thread = createExecutionThread({
       workspaceId: workspace.id,
-      title: body.title?.trim() || "New thread",
+      title,
       activeAgent: body.activeAgent?.trim() || workspace.defaultAgent,
       mode,
       personaEngine: readPersonaEngine(body.personaEngine) ?? null,
-      ...(body.title?.trim() && !isPlaceholderText(body.title)
-        ? { titleSource: body.titleSource === "prompt" ? ("prompt" as const) : ("manual" as const) }
-        : {})
+      titleSource: promptTitle || !isPlaceholderText(title) ? titleSource : undefined
     });
     return c.json({ thread }, 201);
   });
@@ -8840,6 +8844,7 @@ export function createAppServer(deps: AppServerDeps) {
     const id = c.req.param("id");
     const body = await readJsonBody<{
       title?: string;
+      titlePrompt?: string;
       activeAgent?: string;
       mode?: string;
       titleSource?: string;
@@ -8860,6 +8865,7 @@ export function createAppServer(deps: AppServerDeps) {
     if (body.mode !== undefined && body.mode !== "ask" && body.mode !== "edit") {
       throw new HttpError(400, "mode must be 'ask' or 'edit'");
     }
+    const titlePrompt = readOptionalString(body.titlePrompt, "titlePrompt");
     const current = db.getThread(id);
     if (!current) throw new HttpError(404, `Unknown thread: ${id}`);
     if (body.workspaceId !== undefined && body.workspaceId !== current.workspaceId) {
@@ -8877,13 +8883,18 @@ export function createAppServer(deps: AppServerDeps) {
     if (typeof body.archived === "boolean") db.setThreadArchived(id, body.archived);
     if (typeof body.preferenceCorrection === "boolean") db.setThreadPreferenceCorrection(id, body.preferenceCorrection);
     if (typeof body.pinned === "boolean") db.setThreadPinned(id, body.pinned);
-    const newTitle = body.title?.trim().replace(/\s+/g, " ").slice(0, 120) || undefined;
+    const explicitTitle = body.title?.trim().replace(/\s+/g, " ").slice(0, 120);
+    const promptTitle = !explicitTitle && titlePrompt && current.title === "New thread" && current.titleSource !== "manual"
+      ? fallbackThreadTitle(titlePrompt)
+      : undefined;
+    const newTitle = explicitTitle || promptTitle;
+    const titleSource = promptTitle || body.titleSource === "prompt" ? "prompt" : "manual";
     const touchesThread =
       newTitle !== undefined || Boolean(body.activeAgent?.trim()) || body.mode !== undefined || body.personaEngine !== undefined;
     const thread = !touchesThread ? db.getThread(id) : db.updateThread(id, {
       title: newTitle,
       // A title typed by Luka is never replaced by a model name (ADR 0038).
-      ...(newTitle ? { titleSource: body.titleSource === "prompt" ? ("prompt" as const) : ("manual" as const) } : {}),
+      titleSource: newTitle ? titleSource : undefined,
       activeAgent: body.activeAgent?.trim() || undefined,
       mode: (deps.alwaysEdit && body.mode !== undefined ? "edit" : body.mode) as ThreadMode | undefined,
       personaEngine: readPersonaEngine(body.personaEngine)

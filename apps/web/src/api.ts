@@ -277,6 +277,8 @@ export async function fetchThreads(workspaceId?: string): Promise<ThreadRecord[]
 export async function createThread(payload: {
   workspaceId: string;
   title?: string;
+  /** The server uses these words to make a temporary title. */
+  titlePrompt?: string;
   activeAgent?: string;
   mode?: ThreadMode;
   /** "prompt": the title is the placeholder cut from the first prompt (ADR 0038). */
@@ -349,6 +351,8 @@ export async function updateThread(
   id: string,
   patch: {
     title?: string;
+    /** The server uses these words to name a thread that is still untitled. */
+    titlePrompt?: string;
     activeAgent?: string;
     mode?: ThreadMode;
     titleSource?: "prompt";

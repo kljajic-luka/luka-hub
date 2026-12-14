@@ -188,6 +188,25 @@ export interface FooterFile {
   label?: string | null;
 }
 
+/**
+ * The calm reply footer's lead (ADR 0066 slice 06): who answered and for how long, as plain
+ * text. "Sonnet 5.5 · 18s", "Sonnet 5.5 · Stopped after 4s", "Sonnet 5.5" under a second.
+ */
+export function calmFooterLead(opts: {
+  who: string | null | undefined;
+  kind: "finished" | "stopped" | "failed";
+  workedMs: number | null | undefined;
+}): string[] {
+  const span = typeof opts.workedMs === "number" && opts.workedMs >= 1000 ? formatSpan(opts.workedMs) : null;
+  const how = opts.kind === "stopped"
+    ? span ? `Stopped after ${span}` : "Stopped"
+    : opts.kind === "failed"
+      ? span ? `Failed after ${span}` : "Failed"
+      : span;
+  const parts = [opts.who?.trim() || null, how].filter((part): part is string => Boolean(part));
+  return parts.length ? parts : ["Finished"];
+}
+
 /** The run footer: "Worked for 4m 12s · 11:42 · 2 files +52 −11 · tests ✓". */
 export function runFooterParts(opts: {
   kind: "finished" | "stopped" | "failed";

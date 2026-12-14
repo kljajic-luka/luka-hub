@@ -61,7 +61,12 @@ export function findChrome() {
  * Chrome stays in the caller's process group, so a kill of that group takes it too.
  * `onSpawn` hands over the child before startup finishes, for signal cleanup.
  */
-export async function launchChrome(bin, profileDir, { onSpawn, startTimeoutMs = 20_000 } = {}) {
+/** A desktop with a mouse. A CI runner has none, so Chrome there answers `(hover: none)` and
+ *  hover-only rules never apply; pass this in `args` to measure what a Mac shows. Phone pages
+ *  still get a coarse pointer from touch emulation. Values are Blink's HoverType and PointerType. */
+export const MOUSE_ARGS = ["--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4"];
+
+export async function launchChrome(bin, profileDir, { onSpawn, startTimeoutMs = 20_000, args = [] } = {}) {
   const child = spawn(
     bin,
     [
@@ -82,6 +87,7 @@ export async function launchChrome(bin, profileDir, { onSpawn, startTimeoutMs = 
       ...(process.env.CI === "true" ? ["--no-sandbox"] : []),
       "--disable-extensions",
       "--disable-background-networking",
+      ...args,
       "about:blank"
     ],
     { stdio: ["ignore", "ignore", "pipe"] }

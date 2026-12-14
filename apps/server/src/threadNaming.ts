@@ -1,8 +1,7 @@
 /**
  * Thread names (ADR 0038, decision 5). The first prompt gives an instant placeholder
- * title (the old 45-character rule, kept as the fallback). A cheap fast model then
- * writes a short, specific title and a matching `<type>/<slug>` branch in the
- * background, so the agent's turn never waits for it.
+ * title. A cheap fast model then writes a short, specific title and a matching
+ * `<type>/<slug>` branch in the background, so the agent's turn never waits for it.
  *
  * Never renamed automatically: a title Luka typed, a branch he named, a branch that
  * has been pushed, and auto-run threads (they keep their own naming).
@@ -18,11 +17,24 @@ export const THREAD_NAME_PROMPT_CHARS = 4_000;
 export const THREAD_TITLE_MAX = 48;
 const SLUG_MAX = 42;
 
-/** The instant placeholder: the rule from before ADR 0038, kept as the fallback. */
+/** The temporary title shown while the first message is being named. */
 export function fallbackThreadTitle(prompt: string): string {
-  const clean = prompt.trim().replace(/\s+/g, " ");
+  const clean = prompt.trim()
+    .replace(/^#{1,6}(?:[ \t]+|(?=\r?\n|$))([^\r\n]*)/, (_, heading: string) =>
+      heading.replace(/(?:^|[ \t]+)#+[ \t]*$/, "")
+    )
+    .replace(/\s+/g, " ")
+    .trim();
   if (!clean) return "New thread";
-  return clean.length > THREAD_TITLE_MAX ? `${clean.slice(0, 45)}...` : clean;
+  if (clean.length <= THREAD_TITLE_MAX) return clean;
+
+  const limit = THREAD_TITLE_MAX - 1;
+  const wordEnd = clean.lastIndexOf(" ", limit);
+  // An unbroken first word may exceed the budget. Keep its last visible character intact.
+  const end = wordEnd < 0
+    ? new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(clean).containing(limit)!.index
+    : wordEnd;
+  return `${clean.slice(0, end).replace(/[ .…]+$/u, "")}…`;
 }
 
 export function buildThreadNamePrompt(firstPrompt: string, workspaceName?: string): string {

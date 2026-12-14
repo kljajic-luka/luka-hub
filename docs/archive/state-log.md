@@ -2,6 +2,10 @@
 
 Done entries that left the active `STATE.md`, newest first (ADR 0042 decision 7). The hub moves entries here when it writes the state; agents editing `STATE.md` by hand move the oldest Done entry here too.
 
+## 2026-12-14 (moved by calm 06)
+
+- **Home B (2026-12-14)** ADR 0067. Mock, evidence and Calm 10+ prompts in `docs/ideas/2026-12-14-home-workspace/`. Design only.
+
 ## 2026-12-14 (moved by auto-runs slice 4)
 
 - **Auto-runs slice 3 (2026-12-14, `feat/auto-run-card`)** ADR 0065. One card under the pill (sheet on iPhone) replaces the old window: 60 words, 8 presses.
