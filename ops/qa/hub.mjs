@@ -129,19 +129,22 @@ export async function bootHub(scratch, o) {
     ...(process.env.HUB_ATTACHMENTS_TEST_ONLY ? { HUB_ATTACHMENTS_TEST_ONLY: process.env.HUB_ATTACHMENTS_TEST_ONLY } : {}),
     PERSONAL_GIT_NAME: "QA Kit",
     PERSONAL_GIT_EMAIL: "qa@example.invalid",
-    ...(o.claudeFake || o.codexFake
+    ...(o.claudeFake || o.codexFake || o.agyFake
       ? {
           CLAUDE_BIN: path.join(ROOT, "ops", "qa", "claude-fake.mjs"),
           CLAUDE_FAKE_LOG: path.join(scratch, "claude-fake-calls.json"),
           CODEX_FAKE_LOG: path.join(scratch, "codex-fake-calls.json"),
+          AGY_FAKE_LOG: path.join(scratch, "agy-fake-calls.json"),
           ...(o.codexFake ? { QA_CODEX_PROVEN: "on" } : {}),
+          ...(o.agyFake ? { QA_AGY_PROVEN: "on" } : {}),
           ...(o.realImages ? { CLAUDE_QA_REAL_IMAGES: "on" } : {})
         }
       : {})
   };
-  const fakePictures = Boolean(o.claudeFake || o.codexFake);
+  const fakePictures = Boolean(o.claudeFake || o.codexFake || o.agyFake);
   const claudeFakeLog = fakePictures ? path.join(scratch, "claude-fake-calls.json") : undefined;
   const codexFakeLog = fakePictures ? path.join(scratch, "codex-fake-calls.json") : undefined;
+  const agyFakeLog = fakePictures ? path.join(scratch, "agy-fake-calls.json") : undefined;
   const entry = fakePictures
     ? path.join(ROOT, "ops", "qa", "claude-qa-hub.mjs")
     : path.join(ROOT, "apps", "server", "dist", "index.js");
@@ -162,7 +165,8 @@ export async function bootHub(scratch, o) {
     base,
     logFile,
     ...(claudeFakeLog ? { claudeFakeLog } : {}),
-    ...(codexFakeLog ? { codexFakeLog } : {})
+    ...(codexFakeLog ? { codexFakeLog } : {}),
+    ...(agyFakeLog ? { agyFakeLog } : {})
   };
 }
 

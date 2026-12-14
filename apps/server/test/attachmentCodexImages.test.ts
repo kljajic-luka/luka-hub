@@ -370,11 +370,11 @@ describe("Codex native picture delivery on server (PR 14)", () => {
     const stored = s.db.attachmentCapabilities.getForModel("codex", "edit", CODEX_DEFAULT_MODEL);
     expect(stored?.visionDelivery).toBe("verified");
 
-    // Antigravity is still rejected cleanly (PR 15).
-    const agyRes = await s.request("/api/attachments/capabilities/probe", {
-      agent: "antigravity",
+    // Unsupported engine (e.g. grok) is still rejected cleanly.
+    const grokRes = await s.request("/api/attachments/capabilities/probe", {
+      agent: "grok",
       executionMode: "ask"
     });
-    expect(agyRes.status).toBe(400);
+    expect(grokRes.status).toBe(400);
   });
 });

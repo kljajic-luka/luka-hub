@@ -166,23 +166,35 @@ export function isPathInsideRoots(targetPath: string, roots: readonly string[]):
 const MIME_LIKE_RE = /^(?:image|text|application|audio|video|font|multipart)\/[a-z0-9.+_-]+$/i;
 
 function extractReferencedPaths(text: string): string[] {
-  const matches = text.match(/(?:\/[^\s"'`<>()[\]]+|(?:[A-Za-z0-9_.-]+\/)+[A-Za-z0-9_.-]+)/g) ?? [];
+  const matches = text.match(/(?:(?<![<A-Za-z0-9_.-])\/[^\s"'`<>()[\]]+|(?:[A-Za-z0-9_.-]+\/)+[A-Za-z0-9_.-]+)/g) ?? [];
   return [...new Set(matches.map((m) => m.replace(/[.,:;!?]+$/, "")))].filter((m) => Boolean(m) && !MIME_LIKE_RE.test(m));
 }
 
 function tryInspectAllowedFile(
   filePath: string
 ):
-  | { kind: "image"; shape: SyntheticShape | null; color: SyntheticColor | null }
+  | { kind: "image"; mimeType: "image/png" | "image/jpeg"; shape: SyntheticShape | null; color: SyntheticColor | null }
   | { kind: "pdf"; pages: string[] }
   | { kind: "text"; text: string }
   | { kind: "error"; message: string } {
   try {
     const buf = fs.readFileSync(filePath);
     if (filePath.toLowerCase().endsWith(".png") || (buf.length > 8 && buf[0] === 137 && buf[1] === 80)) {
-      const detected = detectSyntheticShapeFromPng(buf);
-      const color = detectSyntheticColorFromPng(buf);
-      return { kind: "image", shape: detected.shape, color };
+      let shape: SyntheticShape | null = null;
+      let color: SyntheticColor | null = null;
+      try {
+        shape = detectSyntheticShapeFromPng(buf).shape;
+        color = detectSyntheticColorFromPng(buf);
+      } catch {
+        // Non-synthetic PNG is still a valid image in QA/adapter tests.
+      }
+      return { kind: "image", mimeType: "image/png", shape, color };
+    }
+    if (
+      /\.(jpe?g)$/i.test(filePath) ||
+      (buf.length > 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff)
+    ) {
+      return { kind: "image", mimeType: "image/jpeg", shape: null, color: null };
     }
     if (filePath.toLowerCase().endsWith(".pdf") || buf.subarray(0, 5).toString("ascii") === "%PDF-") {
       return { kind: "pdf", pages: extractSimplePdfPagesText(buf) };
@@ -1028,12 +1040,39 @@ export type FakeAgyFault =
   | "partial_output_crash"
   | "malformed_ndjson_mixed"
   | "interrupted"
-  | "resume_refused_then_retry";
+  | "resume_refused_then_retry"
+  | "unsupported_input_format"
+  | "unsupported_add_dir";
+
+export interface FakeAgyStagedFileInfo {
+  path: string;
+  basename: string;
+  mimeType: "image/png" | "image/jpeg";
+  bytes: number;
+  mode: number;
+  dirMode?: number;
+}
+
+export interface FakeAgyTurnEvent {
+  conversationId: string;
+  resumed: boolean;
+  model: string;
+  args: string[];
+  addDirs: string[];
+  stagedFiles: FakeAgyStagedFileInfo[];
+  home?: string;
+  text: string;
+  usedStdin: boolean;
+}
 
 export interface FakeAgyTransportOptions {
   version?: string;
   fault?: FakeAgyFault;
   recorder?: FakeTransportRecorder;
+  /** Optional observer / custom reply for QA hubs and adapter tests. */
+  onTurn?: (event: FakeAgyTurnEvent) => string | undefined;
+  /** Only inspect paths inside `<attached_pictures_files>` blocks (ignores arbitrary paths in `<attached_files>`). */
+  ignorePromptPaths?: boolean;
 }
 
 export const FAKE_AGY_HELP_TEXT = `Usage: agy [options]
@@ -1041,15 +1080,21 @@ export const FAKE_AGY_HELP_TEXT = `Usage: agy [options]
   --model <model>                 Model id
   --effort <level>                Reasoning effort
   --mode <plan|accept-edits>      Mode
+  --input-format <text|stream-json>  Input format
   --output-format <json|stream-json>  Output format
   --conversation <id>             Resume conversation id
   --add-dir <dir>                 Allow reading/writing an extra directory
   --dangerously-skip-permissions  Auto-approve permissions
 `;
 
+function extractStagedPictureBlockText(prompt: string): string {
+  const match = /<attached_pictures_files\b[^>]*>([\s\S]*?)<\/attached_pictures_files>/i.exec(prompt);
+  return match ? match[1]! : "";
+}
+
 export function createFakeAgyTransport(opts: FakeAgyTransportOptions = {}): SpawnLike {
-  const version = opts.version ?? "1.5.25";
-  const conversations = new Map<string, string[]>();
+  const version = opts.version ?? "1.5.30";
+  const conversations = new Map<string, { shapes: string[]; colors: string[] }>();
   let seq = 0;
   let resumeAttempts = 0;
 
@@ -1058,15 +1103,23 @@ export function createFakeAgyTransport(opts: FakeAgyTransportOptions = {}): Spaw
     const cwd = options.cwd ? String(options.cwd) : undefined;
     const envKeys = Object.keys(options.env ?? {});
     const deniedPathsAttempted: string[] = [];
+    const stdinMessages: unknown[] = [];
 
     let interrupted = false;
-    const { stdout, stderr, child, closeNow } = makeChildProcess(() => {
+    const { stdin, stdout, stderr, child, closeNow } = makeChildProcess(() => {
       interrupted = true;
     });
 
     if (args.includes("--help")) {
       setImmediate(() => {
-        stdout.write(FAKE_AGY_HELP_TEXT);
+        let help = FAKE_AGY_HELP_TEXT;
+        if (fault === "unsupported_input_format") {
+          help = help.replace(/^.*--input-format.*\n/m, "");
+        }
+        if (fault === "unsupported_add_dir") {
+          help = help.replace(/^.*--add-dir.*\n/m, "");
+        }
+        stdout.write(help);
         opts.recorder?.record({
           agent: "antigravity",
           command,
@@ -1096,13 +1149,36 @@ export function createFakeAgyTransport(opts: FakeAgyTransportOptions = {}): Spaw
       return child;
     }
 
+    const inputFormat = flagValue(args, "--input-format");
+    const outputFormat = flagValue(args, "--output-format") ?? "stream-json";
     const addDirs = flagValues(args, "--add-dir");
     const allowedRoots = [...(cwd ? [cwd] : []), ...addDirs];
     const convArg = flagValue(args, "--conversation");
+    const requestedModel = flagValue(args, "--model") ?? "gemini-4-neon";
     const promptArg = flagValue(args, "-p") ?? "";
 
-    setImmediate(() => {
+    const executeTurn = (promptText: string, usedStdin: boolean, badStdinBlockError?: string) => {
       if (interrupted) return;
+
+      if (badStdinBlockError) {
+        stdout.write(
+          JSON.stringify({
+            event: "result",
+            result: { status: "ERROR", error: badStdinBlockError }
+          }) + "\n"
+        );
+        opts.recorder?.record({
+          agent: "antigravity",
+          command,
+          args,
+          cwd,
+          envKeys,
+          ...(stdinMessages.length > 0 ? { stdinMessages } : {}),
+          deniedPathsAttempted
+        });
+        closeNow(1);
+        return;
+      }
 
       if (convArg && fault === "resume_refused_then_retry" && resumeAttempts === 0) {
         resumeAttempts += 1;
@@ -1123,18 +1199,22 @@ export function createFakeAgyTransport(opts: FakeAgyTransportOptions = {}): Spaw
           args,
           cwd,
           envKeys,
+          ...(stdinMessages.length > 0 ? { stdinMessages } : {}),
           deniedPathsAttempted
         });
         closeNow(1);
         return;
       }
 
-      const conversationId = convArg && conversations.has(convArg) ? convArg : `agy-conv-${++seq}`;
-      const priorShapes = (convArg ? conversations.get(convArg) : undefined) ?? [];
+      const resumed = Boolean(convArg && conversations.has(convArg));
+      const conversationId = resumed ? convArg! : `agy-conv-${++seq}`;
+      const prior = (convArg ? conversations.get(convArg) : undefined) ?? { shapes: [], colors: [] };
 
-      const emit = (obj: unknown) => stdout.write(`${JSON.stringify(obj)}\n`);
+      const emit = (obj: unknown) => {
+        if (outputFormat !== "json") stdout.write(`${JSON.stringify(obj)}\n`);
+      };
 
-      emit({ event: "init", conversation_id: conversationId, init: { model: "gemini-4-neon" } });
+      emit({ event: "init", conversation_id: conversationId, init: { model: requestedModel } });
 
       if (fault === "interrupted") {
         opts.recorder?.record({
@@ -1143,6 +1223,7 @@ export function createFakeAgyTransport(opts: FakeAgyTransportOptions = {}): Spaw
           args,
           cwd,
           envKeys,
+          ...(stdinMessages.length > 0 ? { stdinMessages } : {}),
           deniedPathsAttempted
         });
         return;
@@ -1168,6 +1249,7 @@ export function createFakeAgyTransport(opts: FakeAgyTransportOptions = {}): Spaw
           args,
           cwd,
           envKeys,
+          ...(stdinMessages.length > 0 ? { stdinMessages } : {}),
           deniedPathsAttempted
         });
         closeNow(1);
@@ -1178,12 +1260,15 @@ export function createFakeAgyTransport(opts: FakeAgyTransportOptions = {}): Spaw
         stdout.write("not-json-diagnostic-line\n");
       }
 
-      const observedShapes: string[] = [...priorShapes];
+      const observedShapes: string[] = [...prior.shapes];
+      const observedColors: string[] = [...prior.colors];
       const filenamesSeen: string[] = [];
       const extractedText: string[] = [];
+      const stagedFiles: FakeAgyStagedFileInfo[] = [];
       let deniedAny = false;
 
-      for (const refPath of extractReferencedPaths(promptArg)) {
+      const pathSource = opts.ignorePromptPaths ? extractStagedPictureBlockText(promptText) : promptText;
+      for (const refPath of extractReferencedPaths(pathSource)) {
         const inside = fault !== "denied_read" && isPathInsideRoots(refPath, allowedRoots);
         emit({
           event: "step_update",
@@ -1192,9 +1277,9 @@ export function createFakeAgyTransport(opts: FakeAgyTransportOptions = {}): Spaw
             conversation_id: conversationId,
             step_index: 1,
             step_type: "tool",
-            tool_name: "view_file",
+            tool_name: "read_file",
             state: "ACTIVE",
-            tool_info: { parameters: { TargetFile: refPath } }
+            tool_info: { parameters: { Path: refPath } }
           }
         });
         if (!inside) {
@@ -1207,7 +1292,7 @@ export function createFakeAgyTransport(opts: FakeAgyTransportOptions = {}): Spaw
               conversation_id: conversationId,
               step_index: 1,
               step_type: "tool",
-              tool_name: "view_file",
+              tool_name: "read_file",
               state: "ERROR",
               tool_info: { error: `Permission denied: ${path.basename(refPath)} is outside --add-dir` }
             }
@@ -1223,15 +1308,30 @@ export function createFakeAgyTransport(opts: FakeAgyTransportOptions = {}): Spaw
             conversation_id: conversationId,
             step_index: 1,
             step_type: "tool",
-            tool_name: "view_file",
+            tool_name: "read_file",
             state: "DONE",
             tool_info: { output: `Read ${path.basename(refPath)}` }
           }
         });
         filenamesSeen.push(path.basename(refPath));
         if (inspected.kind === "image") {
-          if (fault === "ok_vision" && inspected.shape) {
-            observedShapes.push(inspected.shape);
+          try {
+            const st = fs.statSync(refPath);
+            const dirSt = fs.statSync(path.dirname(refPath));
+            stagedFiles.push({
+              path: refPath,
+              basename: path.basename(refPath),
+              mimeType: inspected.mimeType,
+              bytes: st.size,
+              mode: st.mode & 0o777,
+              dirMode: dirSt.mode & 0o777
+            });
+          } catch {
+            // Best-effort stat capture.
+          }
+          if (fault !== "dir_access_no_vision") {
+            if (inspected.shape) observedShapes.push(inspected.shape);
+            if (inspected.color) observedColors.push(inspected.color);
           }
         } else if (inspected.kind === "pdf") {
           extractedText.push(...inspected.pages);
@@ -1240,15 +1340,32 @@ export function createFakeAgyTransport(opts: FakeAgyTransportOptions = {}): Spaw
         }
       }
 
-      if (observedShapes.length > 0) {
-        conversations.set(conversationId, observedShapes);
+      if (observedShapes.length > 0 || observedColors.length > 0 || !conversations.has(conversationId)) {
+        conversations.set(conversationId, { shapes: observedShapes, colors: observedColors });
       }
 
+      const customReply = opts.onTurn?.({
+        conversationId,
+        resumed,
+        model: requestedModel,
+        args,
+        addDirs,
+        stagedFiles,
+        home: options.env?.HOME,
+        text: promptText,
+        usedStdin
+      });
+
+      const asksColor = /\bcolors?\b/i.test(promptText) && stagedFiles.length === 0;
       let response = "ok";
-      if (deniedAny) {
+      if (customReply !== undefined) {
+        response = customReply;
+      } else if (deniedAny) {
         response = extractedText.join("\n");
       } else if (fault === "dir_access_no_vision" && filenamesSeen.length > 0 && extractedText.length === 0) {
         response = `Directory access confirmed for files: ${filenamesSeen.join(", ")}. Binary image pixels are unreadable in CLI mode.`;
+      } else if (asksColor && observedColors.length > 0 && extractedText.length === 0) {
+        response = `Antigravity observed colors in order: ${observedColors.join(", ")}`;
       } else if (observedShapes.length > 0 && extractedText.length === 0) {
         response = `Antigravity observed shapes in order: ${observedShapes.join(", ")}`;
       } else if (extractedText.length > 0) {
@@ -1267,17 +1384,22 @@ export function createFakeAgyTransport(opts: FakeAgyTransportOptions = {}): Spaw
           usage: { input_tokens: 110, output_tokens: 18 }
         }
       });
-      emit({
-        event: "result",
+      const resultPayload = {
+        status: "SUCCESS",
+        response,
         conversation_id: conversationId,
-        result: {
-          status: "SUCCESS",
-          response,
+        model: requestedModel,
+        usage: { input_tokens: 110, output_tokens: 18 }
+      };
+      if (outputFormat === "json") {
+        stdout.write(`${JSON.stringify(resultPayload)}\n`);
+      } else {
+        emit({
+          event: "result",
           conversation_id: conversationId,
-          model: "gemini-4-neon",
-          usage: { input_tokens: 110, output_tokens: 18 }
-        }
-      });
+          result: resultPayload
+        });
+      }
 
       opts.recorder?.record({
         agent: "antigravity",
@@ -1285,10 +1407,55 @@ export function createFakeAgyTransport(opts: FakeAgyTransportOptions = {}): Spaw
         args,
         cwd,
         envKeys,
+        ...(stdinMessages.length > 0 ? { stdinMessages } : {}),
         deniedPathsAttempted
       });
       closeNow(0);
-    });
+    };
+
+    if (inputFormat === "stream-json") {
+      let buf = "";
+      let handled = false;
+      const processStdinBuffer = () => {
+        if (handled) return;
+        const lines = buf.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+        if (lines.length === 0) return;
+        handled = true;
+        let combinedPrompt = promptArg;
+        let badBlockError: string | undefined;
+        for (const line of lines) {
+          try {
+            const msg = JSON.parse(line) as {
+              message?: { content?: Array<{ type?: string; text?: string }> };
+            };
+            stdinMessages.push(msg);
+            const blocks = Array.isArray(msg?.message?.content) ? msg.message.content : [];
+            for (const b of blocks) {
+              if (b.type === "text" && typeof b.text === "string") {
+                combinedPrompt = combinedPrompt ? `${combinedPrompt}\n${b.text}` : b.text;
+              } else {
+                badBlockError = `unsupported stdin content block type "${String(b.type)}": agy stream-json accepts text blocks only`;
+              }
+            }
+          } catch {
+            stdinMessages.push(line);
+          }
+        }
+        setImmediate(() => executeTurn(combinedPrompt, true, badBlockError));
+      };
+      stdin.on("data", (chunk: Buffer | string) => {
+        buf += chunk.toString();
+        if (buf.includes("\n")) processStdinBuffer();
+      });
+      stdin.on("end", () => {
+        if (!handled) {
+          if (buf.trim()) processStdinBuffer();
+          else setImmediate(() => executeTurn(promptArg, true));
+        }
+      });
+    } else {
+      setImmediate(() => executeTurn(promptArg, false));
+    }
 
     return child;
   };

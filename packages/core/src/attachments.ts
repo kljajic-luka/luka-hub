@@ -886,6 +886,16 @@ export const CODEX_IMAGE_MAX_RAW_BYTES = Math.floor(3.75 * 1024 * 1024);
 export const CODEX_IMAGE_MAX_PER_REQUEST = 20;
 export const CODEX_IMAGE_TOTAL_MAX_BASE64_BYTES = 24 * 1024 * 1024;
 
+/**
+ * Antigravity CLI image bounds (`agy 1.5.30` scoped `--add-dir` staging + `read_file`).
+ * Matches `PictureReader.copy`'s 3.75 MiB raw cap, 8,000 px edge cap, 20 pictures per turn,
+ * and 24 MiB total encoded turn budget.
+ */
+export const ANTIGRAVITY_IMAGE_MAX_EDGE_PX = 8_000;
+export const ANTIGRAVITY_IMAGE_MAX_RAW_BYTES = Math.floor(3.75 * 1024 * 1024);
+export const ANTIGRAVITY_IMAGE_MAX_PER_REQUEST = 20;
+export const ANTIGRAVITY_IMAGE_TOTAL_MAX_BASE64_BYTES = 24 * 1024 * 1024;
+
 export interface EngineImageTokenEstimate {
   /** Estimated visual input tokens, or undefined when the model has no published rule. */
   tokens?: number;
@@ -1039,9 +1049,27 @@ export const CODEX_IMAGE_PROFILE: EngineImageProfile = {
   estimateTokens: () => ({ costUnknown: true })
 };
 
+/**
+ * Antigravity models (`gemini-pro-orchestrator-neon`, `gemini-4-neon`, etc.) do not publish
+ * one fixed vision token multiplier on Google AI Pro subscriptions, so the hub reports picture
+ * token cost as unknown instead of fabricating a Claude number.
+ */
+export const ANTIGRAVITY_IMAGE_PROFILE: EngineImageProfile = {
+  engine: "antigravity",
+  displayName: "Antigravity",
+  maxEdgePx: ANTIGRAVITY_IMAGE_MAX_EDGE_PX,
+  maxRawBytes: ANTIGRAVITY_IMAGE_MAX_RAW_BYTES,
+  maxRawBytesLabel: "3.75 MB",
+  maxPerRequest: ANTIGRAVITY_IMAGE_MAX_PER_REQUEST,
+  totalMaxBase64Bytes: ANTIGRAVITY_IMAGE_TOTAL_MAX_BASE64_BYTES,
+  totalMaxBase64Label: "24 MB",
+  estimateTokens: () => ({ costUnknown: true })
+};
+
 const ENGINE_IMAGE_PROFILES: Partial<Record<AttachmentEngineId, EngineImageProfile>> = {
   claude: CLAUDE_IMAGE_PROFILE,
-  codex: CODEX_IMAGE_PROFILE
+  codex: CODEX_IMAGE_PROFILE,
+  antigravity: ANTIGRAVITY_IMAGE_PROFILE
 };
 
 export function getEngineImageProfile(engine: string): EngineImageProfile | undefined {
@@ -1526,7 +1554,7 @@ export function metadataOnlyReasonForBlock(
     case "image":
       return (
         block.image?.pictureOmittedReason ??
-        "Pictures are not sent to this agent yet. Only its name, type and size are sent."
+        "This agent cannot receive pictures. Only its name, type and size are sent."
       );
     case "pdf":
     case "ooxml":

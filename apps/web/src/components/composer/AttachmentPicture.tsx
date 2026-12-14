@@ -249,7 +249,7 @@ export function PreparedPicture({
             : block.image?.imageTokensUnknown
               ? "Sent upright without location or camera metadata. Picture token cost is not known for this model."
               : "Sent upright without location or camera metadata."
-          : block.image?.pictureOmittedReason || `${engineLabel} cannot get pictures from the hub yet.`}
+          : block.image?.pictureOmittedReason || `${engineLabel} cannot get pictures from the hub.`}
       </p>
     </section>
   );

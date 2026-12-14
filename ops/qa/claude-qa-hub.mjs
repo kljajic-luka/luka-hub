@@ -11,10 +11,14 @@ import process from "node:process";
 import { pathToFileURL } from "node:url";
 import { crc32, deflateSync } from "node:zlib";
 import {
+  agyImageStagingRoot,
+  AntigravityAdapter,
   CAPABILITY_PROBE_SCHEMA_VERSION,
   ClaudeCodeAdapter,
   CodexAdapter,
+  createFakeAgyTransport,
   createFakeCodexTransport,
+  FAKE_AGY_HELP_TEXT,
   GrokBotAdapter,
   RepoHubStore
 } from "../../packages/core/dist/index.js";
@@ -139,22 +143,6 @@ function makeQaImageTools() {
   };
 }
 
-function inertAdapter(id, displayName) {
-  return {
-    id,
-    displayName,
-    capabilities: ["code", "chat"],
-    stub: false,
-    mode: "cli",
-    available: async () => true,
-    send: async () => ({ agent: id, output: "" }),
-    async *stream() {
-      yield { type: "error", message: `${displayName} is inert in claude-fake QA mode.` };
-    },
-    handoff: async () => ({ agent: id, output: "" })
-  };
-}
-
 async function main() {
   const port = Number.parseInt(process.env.PORT ?? "0", 10);
   const host = process.env.HOST ?? "127.0.0.1";
@@ -220,6 +208,56 @@ async function main() {
     spawnFn: codexSpawn,
     checkBinary: async () => true
   });
+  const agyFakeLog = process.env.AGY_FAKE_LOG || "";
+  const agyStagingRoot = agyImageStagingRoot(hubDir);
+  const agySpawn = createFakeAgyTransport({
+    version: "1.5.30",
+    ignorePromptPaths: true,
+    onTurn(event) {
+      const isStreamTurn = event.args.includes("stream-json");
+      if (agyFakeLog && isStreamTurn) {
+        const existing = fs.existsSync(agyFakeLog)
+          ? JSON.parse(fs.readFileSync(agyFakeLog, "utf8"))
+          : [];
+        const stagingDirs = event.addDirs.filter((d) => d.startsWith(agyStagingRoot));
+        existing.push({
+          conversationId: event.conversationId,
+          resumed: event.resumed,
+          model: event.model,
+          addDirs: event.addDirs,
+          stagingDirs,
+          usedStdin: event.usedStdin,
+          stagedFiles: event.stagedFiles.map((f) => ({
+            basename: f.basename,
+            mimeType: f.mimeType,
+            bytes: f.bytes,
+            mode: f.mode,
+            dirMode: f.dirMode
+          })),
+          text: event.text
+        });
+        fs.writeFileSync(agyFakeLog, `${JSON.stringify(existing, null, 2)}\n`);
+      }
+      if (!isStreamTurn) return "Reading picture.";
+      if (event.stagedFiles.length > 0) {
+        const summary = event.stagedFiles.map((f) => `${f.basename} ${f.mimeType}`).join(", ");
+        return `I saw ${event.stagedFiles.length} picture${event.stagedFiles.length === 1 ? "" : "s"} (${summary}) via Antigravity scoped --add-dir.`;
+      }
+      if (event.resumed) {
+        return `Resumed Antigravity conversation ${event.conversationId} with 0 pictures re-staged.`;
+      }
+      return "Antigravity received text turn with 0 pictures.";
+    }
+  });
+  const antigravity = new AntigravityAdapter({
+    bin: "agy-fake",
+    model: "gemini-pro-orchestrator-neon",
+    workspace: hubDir,
+    spawnFn: agySpawn,
+    checkBinary: async () => true,
+    helpText: FAKE_AGY_HELP_TEXT,
+    imageStagingRoot: agyStagingRoot
+  });
   const grok = new GrokBotAdapter({
     hubDir,
     webhookUrl: "https://example.invalid",
@@ -229,7 +267,7 @@ async function main() {
   await store.writeState({ done: [], inFlight: [], next: [], openQuestions: [] });
 
   const { server, db, autoRun } = createAppServer({
-    adapters: [claude, codex, inertAdapter("antigravity", "Antigravity"), grok],
+    adapters: [claude, codex, antigravity, grok],
     accounts,
     contextStore: store,
     grokBotAdapter: grok,
@@ -256,6 +294,10 @@ async function main() {
         cliVersion: "0.175.0",
         model: "gpt-6.2-sol",
         modelModalities: { "gpt-6.2-sol": ["text", "image"] }
+      },
+      antigravity: {
+        cliVersion: "1.5.30",
+        model: "gemini-pro-orchestrator-neon"
       }
     }),
     ...(process.env.CLAUDE_QA_REAL_IMAGES === "on"
@@ -295,6 +337,24 @@ async function main() {
         probedAt,
         visionDelivery: "verified",
         visionTransport: "codex_app_server_image",
+        scopedFileRead: "verified",
+        resumeWithAttachment: "verified",
+        deniedIsolation: "verified",
+        residualHostAccess: "none",
+        cases: []
+      });
+    }
+    if (process.env.QA_AGY_PROVEN === "on") {
+      db.attachmentCapabilities.save({
+        agent: "antigravity",
+        cliVersion: "1.5.30",
+        model: "gemini-pro-orchestrator-neon",
+        executionMode,
+        probeSchemaVersion: CAPABILITY_PROBE_SCHEMA_VERSION,
+        source: "live_probe",
+        probedAt,
+        visionDelivery: "verified",
+        visionTransport: "agy_scoped_image_read",
         scopedFileRead: "verified",
         resumeWithAttachment: "verified",
         deniedIsolation: "verified",

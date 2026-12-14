@@ -202,8 +202,8 @@ describe("Claude native picture delivery (PR 13)", () => {
     const offlineOnly = await previewOf(s, items);
     expect(offlineOnly.blocks[0]!.imageDelivery).toBe("none");
 
-    // 3. Explicit probe endpoint refuses unsupported engine (antigravity) and saves claude live_probe
-    expect((await s.request("/api/attachments/capabilities/probe", { agent: "antigravity" })).status).toBe(400);
+    // 3. Explicit probe endpoint refuses unsupported engine (grok) and saves claude live_probe
+    expect((await s.request("/api/attachments/capabilities/probe", { agent: "grok" })).status).toBe(400);
     const probed = await s.request("/api/attachments/capabilities/probe", {
       agent: "claude",
       executionMode: "ask",

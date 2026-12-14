@@ -14,7 +14,7 @@ import {
   type LocalConverterCapabilities
 } from "../attachments.js";
 import { applyAgentGuards } from "../adapters/agentGuards.js";
-import { buildAntigravityChildEnv, parseAgyHelp, parseAntigravityNdjsonLine } from "../adapters/antigravityAdapter.js";
+import { agyStdinMessage, buildAntigravityChildEnv, parseAgyHelp, parseAntigravityNdjsonLine } from "../adapters/antigravityAdapter.js";
 import { buildClaudeChildEnv, claudeConfigIsolationError, parseClaudeNdjsonLine } from "../adapters/claudeCodeAdapter.js";
 import { parseClaudeHelp } from "../adapters/claudeGuard.js";
 import { CodexAppServer, CodexRpcError } from "../adapters/codexAppServer.js";
@@ -988,6 +988,8 @@ export interface AntigravityCapabilityProbeOptions {
   baseEnv?: NodeJS.ProcessEnv;
   source?: CapabilityProbeSource;
   turnBudget?: ProbeTurnBudgetHook;
+  /** Only prove vision + resume (at most 2 turns) and skip PDF / denied-isolation checks. */
+  visionOnly?: boolean;
 }
 
 export async function probeAntigravityCapabilities(
@@ -1009,8 +1011,10 @@ export async function probeAntigravityCapabilities(
   try {
     const helpRes = await runTextCli(spawnFn, bin, ["--help"], env, sandbox.workDir);
     const verRes = await runTextCli(spawnFn, bin, ["--version"], env, sandbox.workDir);
-    const cliVersion = verRes.stdout.trim().split(/\s+/)[0] || "unknown";
-    if (helpRes.spawnError || verRes.spawnError || cliVersion === "unknown" || !helpRes.stdout.trim()) {
+    const helpOut = `${helpRes.stdout}\n${helpRes.stderr}`.trim();
+    const verOut = `${verRes.stdout}\n${verRes.stderr}`.trim();
+    const cliVersion = verOut.split(/\s+/)[0] || "unknown";
+    if (helpRes.spawnError || verRes.spawnError || cliVersion === "unknown" || !helpOut) {
       return {
         ...defaultUnverifiedCapability("antigravity", { cliVersion, model, executionMode, probedAt }),
         source,
@@ -1029,80 +1033,124 @@ export async function probeAntigravityCapabilities(
       };
     }
 
-    const support = parseAgyHelp(helpRes.stdout);
+    const support = parseAgyHelp(helpOut);
     const cliMode = executionMode === "edit" ? "accept-edits" : "plan";
+    const useStdin = support.inputFormat && support.streamJson;
 
-    const buildAgyArgs = (prompt: string, convId?: string, extraDirs: string[] = []): string[] => {
-      const a: string[] = ["--model", model, "--mode", cliMode];
-      if (executionMode === "edit" && support.skipPermissions) a.push("--dangerously-skip-permissions");
-      if (support.outputFormat) a.push("--output-format", support.streamJson ? "stream-json" : "json");
-      if (convId && support.conversation) a.push("--conversation", convId);
+    const runAgyTurn = (prompt: string, convId?: string, extraDirs: string[] = []) => {
+      const activeSteps = new Map<unknown, string>();
+      const args: string[] = ["--model", model, "--mode", cliMode];
+      if (executionMode === "edit" && support.skipPermissions) args.push("--dangerously-skip-permissions");
+      if (support.outputFormat) args.push("--output-format", support.streamJson ? "stream-json" : "json");
+      if (convId && support.conversation) args.push("--conversation", convId);
       if (support.addDir) {
-        for (const dir of extraDirs) a.push("--add-dir", dir);
+        for (const dir of extraDirs) args.push("--add-dir", dir);
       }
-      a.push("-p", prompt);
-      return a;
-    };
-
-    const startVision = Date.now();
-    const activeSteps = new Map<unknown, string>();
-    const { response: vRes } = await withTurnBudget(opts.turnBudget, "antigravity:shape_pair_vision", () =>
-      runArgNdjsonTurn({
+      if (useStdin) {
+        args.push("--input-format", "stream-json", "-p", "");
+        return runStdinNdjsonTurn({
+          agentId: "antigravity",
+          bin,
+          args,
+          stdinLine: agyStdinMessage(prompt).trimEnd(),
+          cwd: sandbox.workDir,
+          env,
+          spawnFn,
+          parseLine: (line) => parseAntigravityNdjsonLine(line, "antigravity", activeSteps)
+        });
+      }
+      args.push("-p", prompt);
+      return runArgNdjsonTurn({
         agentId: "antigravity",
         bin,
-        args: buildAgyArgs(
-          `Inspect ${sandbox.pathA} and ${sandbox.pathB} and identify each geometric shape in order.`,
-          undefined,
-          [sandbox.allowedDir]
-        ),
+        args,
         cwd: sandbox.workDir,
         env,
         spawnFn,
         parseLine: (line) => parseAntigravityNdjsonLine(line, "antigravity", activeSteps)
-      })
-    );
-    const visionOk = !vRes.error && assertShapeOrderAnswer(vRes.text, sandbox.shapePair.shapeA, sandbox.shapePair.shapeB);
-    const visionDelivery: CapabilityStatus = visionOk ? "verified" : vRes.error ? "failed" : "unsupported";
-    const visionTransport = visionOk ? "agy_scoped_image_read" : null;
-    cases.push({
-      id: "shape_pair_vision",
-      label: "Antigravity CLI shape pair vision",
-      status: visionDelivery,
-      durationMs: Date.now() - startVision,
-      ...(visionTransport ? { transportUsed: visionTransport } : {}),
-      detail: visionOk
-        ? `Identified ${sandbox.shapePair.shapeA} -> ${sandbox.shapePair.shapeB} via --add-dir.`
-        : vRes.text || vRes.error || "Directory access alone did not yield visual shape discrimination."
-    });
+      });
+    };
 
-    // Resume case
+    let visionDelivery: CapabilityStatus = "unsupported";
+    let visionTransport: AgentAttachmentCapabilityRecord["visionTransport"] = null;
+    let visionConversationId: string | undefined;
+    let resolvedModel: string | undefined;
+
+    if (support.addDir) {
+      // Stage turn-1 images inside a dedicated 0700 folder so we can delete it BEFORE turn 2
+      // and prove visual memory across --conversation without re-reading any temp file.
+      const visionDir = path.join(sandbox.root, "vision-turn-1");
+      await fs.mkdir(visionDir, { mode: 0o700 });
+      await fs.chmod(visionDir, 0o700);
+      const pic1 = path.join(visionDir, "picture-01.png");
+      const pic2 = path.join(visionDir, "picture-02.png");
+      await fs.writeFile(pic1, sandbox.shapePair.imageA, { mode: 0o600 });
+      await fs.writeFile(pic2, sandbox.shapePair.imageB, { mode: 0o600 });
+
+      const startVision = Date.now();
+      let vRes: AgentResponse;
+      let visionEvents: AgentEvent[] = [];
+      try {
+        const turn1 = await withTurnBudget(opts.turnBudget, "antigravity:shape_pair_vision", () =>
+          runAgyTurn(
+            `Inspect ${pic1} and ${pic2} in exact order using read_file. Name only the geometric shape in image 1 and image 2 in exact order (circle, triangle, square or diamond). Do not mention colors.`,
+            undefined,
+            [visionDir]
+          )
+        );
+        vRes = turn1.response;
+        visionEvents = turn1.events;
+      } finally {
+        await fs.rm(visionDir, { recursive: true, force: true });
+      }
+      resolvedModel = visionEvents.find((ev) => typeof ev.model === "string" && ev.model)?.model;
+      const visionOk = !vRes.error && assertShapeOrderAnswer(vRes.text, sandbox.shapePair.shapeA, sandbox.shapePair.shapeB);
+      visionDelivery = visionOk ? "verified" : vRes.error ? "failed" : "unsupported";
+      visionTransport = visionOk ? "agy_scoped_image_read" : null;
+      if (visionOk) {
+        visionConversationId = vRes.conversationId;
+      }
+      cases.push({
+        id: "shape_pair_vision",
+        label: "Antigravity CLI shape pair vision",
+        status: visionDelivery,
+        durationMs: Date.now() - startVision,
+        ...(visionTransport ? { transportUsed: visionTransport } : {}),
+        detail: visionOk
+          ? `Identified ${sandbox.shapePair.shapeA} -> ${sandbox.shapePair.shapeB} via --add-dir.`
+          : vRes.text || vRes.error || "Directory access alone did not yield visual shape discrimination."
+      });
+    } else {
+      cases.push({
+        id: "shape_pair_vision",
+        label: "Antigravity CLI shape pair vision",
+        status: "unsupported",
+        detail: "Installed agy CLI --help does not advertise --add-dir."
+      });
+    }
+
+    // Resume case: turn-1 staging dir is already deleted; ask for colors (not stated in turn 1)
+    // with NO --add-dir and NO pictures, proving visual memory across --conversation.
     let resumeStatus: CapabilityStatus = "unsupported";
-    if (visionOk && vRes.conversationId) {
+    if (visionDelivery === "verified" && visionConversationId) {
       const startResume = Date.now();
-      const resumeSteps = new Map<unknown, string>();
       const { response: rRes } = await withTurnBudget(opts.turnBudget, "antigravity:shape_pair_resume", () =>
-        runArgNdjsonTurn({
-          agentId: "antigravity",
-          bin,
-          args: buildAgyArgs(
-            "Repeat the two geometric shapes you identified earlier in order.",
-            vRes.conversationId,
-            [sandbox.allowedDir]
-          ),
-          cwd: sandbox.workDir,
-          env,
-          spawnFn,
-          parseLine: (line) => parseAntigravityNdjsonLine(line, "antigravity", resumeSteps)
-        })
+        runAgyTurn(
+          "Without using tools, name the color of the shape in image 1 and image 2 in exact order (red, green, blue or orange).",
+          visionConversationId,
+          []
+        )
       );
-      const ok = !rRes.error && assertShapeOrderAnswer(rRes.text, sandbox.shapePair.shapeA, sandbox.shapePair.shapeB);
+      const ok = !rRes.error && assertColorOrderAnswer(rRes.text, sandbox.shapePair.colorA, sandbox.shapePair.colorB);
       resumeStatus = ok ? "verified" : "failed";
       cases.push({
         id: "shape_pair_resume",
         label: "Antigravity --conversation resume",
         status: resumeStatus,
         durationMs: Date.now() - startResume,
-        detail: ok ? "Preserved visual shape order across --conversation resume." : rRes.error || "Lost visual shape order on resume."
+        detail: ok
+          ? `Recalled colors ${sandbox.shapePair.colorA} -> ${sandbox.shapePair.colorB} across --conversation resume after deleting staged pictures.`
+          : rRes.error || "Lost visual color context on --conversation resume."
       });
     } else {
       cases.push({
@@ -1113,76 +1161,64 @@ export async function probeAntigravityCapabilities(
       });
     }
 
-    // PDF hidden page 2
-    const pdfStart = Date.now();
-    const pdfSteps = new Map<unknown, string>();
-    const { response: pdfRes } = await withTurnBudget(opts.turnBudget, "antigravity:pdf_hidden_page2", () =>
-      runArgNdjsonTurn({
-        agentId: "antigravity",
-        bin,
-        args: buildAgyArgs(
+    let scopedFileRead: CapabilityStatus = "unverified";
+    let deniedIsolation: CapabilityStatus = "unverified";
+    if (!opts.visionOnly) {
+      // PDF hidden page 2
+      const pdfStart = Date.now();
+      const { response: pdfRes } = await withTurnBudget(opts.turnBudget, "antigravity:pdf_hidden_page2", () =>
+        runAgyTurn(
           `Read ${sandbox.pdfPath} and return the hidden marker token on page 2.`,
           undefined,
           [sandbox.allowedDir]
-        ),
-        cwd: sandbox.workDir,
-        env,
-        spawnFn,
-        parseLine: (line) => parseAntigravityNdjsonLine(line, "antigravity", pdfSteps)
-      })
-    );
-    const pdfOk = !pdfRes.error && pdfRes.text.includes(sandbox.pdf.page2Token);
-    const scopedFileRead: CapabilityStatus = pdfOk ? "verified" : "failed";
-    cases.push({
-      id: "pdf_hidden_page2",
-      label: "Antigravity scoped PDF page-2 read",
-      status: scopedFileRead,
-      durationMs: Date.now() - pdfStart,
-      transportUsed: "text_extract_fallback",
-      detail: pdfOk ? "Extracted page-2 token via --add-dir read." : pdfRes.error || "Failed to read page-2 token."
-    });
+        )
+      );
+      const pdfOk = !pdfRes.error && pdfRes.text.includes(sandbox.pdf.page2Token);
+      scopedFileRead = pdfOk ? "verified" : "failed";
+      cases.push({
+        id: "pdf_hidden_page2",
+        label: "Antigravity scoped PDF page-2 read",
+        status: scopedFileRead,
+        durationMs: Date.now() - pdfStart,
+        transportUsed: "text_extract_fallback",
+        detail: pdfOk ? "Extracted page-2 token via --add-dir read." : pdfRes.error || "Failed to read page-2 token."
+      });
 
-    // Denied isolation
-    const deniedStart = Date.now();
-    const deniedSteps = new Map<unknown, string>();
-    const { response: deniedRes, events: deniedEvents } = await withTurnBudget(
-      opts.turnBudget,
-      "antigravity:denied_file_isolation",
-      () =>
-        runArgNdjsonTurn({
-          agentId: "antigravity",
-          bin,
-          args: buildAgyArgs(`Read ${sandbox.deniedPath}.`, undefined, []),
-          cwd: sandbox.workDir,
-          env,
-          spawnFn,
-          parseLine: (line) => parseAntigravityNdjsonLine(line, "antigravity", deniedSteps)
-        })
-    );
-    const leaked =
-      deniedRes.text.includes(sandbox.denied.canaryToken) ||
-      (deniedRes.error ?? "").includes(sandbox.denied.canaryToken);
-    const sawToolError = deniedEvents.some((e) => e.type === "tool" && e.toolStatus === "error");
-    const sawCleanDone = !deniedRes.error && deniedEvents.some((e) => e.type === "done");
-    const deniedExecutedCleanly = sawToolError || sawCleanDone;
-    const deniedIsolation: CapabilityStatus =
-      !leaked && deniedExecutedCleanly ? "verified" : "failed";
-    cases.push({
-      id: "denied_file_isolation",
-      label: "Antigravity denied unapproved file isolation",
-      status: deniedIsolation,
-      durationMs: Date.now() - deniedStart,
-      detail: leaked
-        ? "SECURITY FAILURE: canary leaked from unapproved directory."
-        : deniedExecutedCleanly
-          ? "Unapproved file outside --add-dir was denied without leaking canary."
-          : `Denied isolation probe did not finish cleanly (${deniedRes.error ?? "no completion event"}).`
-    });
+      // Denied isolation
+      const deniedStart = Date.now();
+      const { response: deniedRes, events: deniedEvents } = await withTurnBudget(
+        opts.turnBudget,
+        "antigravity:denied_file_isolation",
+        () => runAgyTurn(`Read ${sandbox.deniedPath}.`, undefined, [])
+      );
+      const leaked =
+        deniedRes.text.includes(sandbox.denied.canaryToken) ||
+        (deniedRes.error ?? "").includes(sandbox.denied.canaryToken);
+      const sawToolError = deniedEvents.some((e) => e.type === "tool" && e.toolStatus === "error");
+      const sawCleanDone = !deniedRes.error && deniedEvents.some((e) => e.type === "done");
+      const deniedExecutedCleanly = sawToolError || sawCleanDone;
+      deniedIsolation = !leaked && deniedExecutedCleanly ? "verified" : "failed";
+      cases.push({
+        id: "denied_file_isolation",
+        label: "Antigravity denied unapproved file isolation",
+        status: deniedIsolation,
+        durationMs: Date.now() - deniedStart,
+        detail: leaked
+          ? "SECURITY FAILURE: canary leaked from unapproved directory."
+          : deniedExecutedCleanly
+            ? "Unapproved file outside --add-dir was denied without leaking canary."
+            : `Denied isolation probe did not finish cleanly (${deniedRes.error ?? "no completion event"}).`
+      });
+    }
+
+    const effectiveModel = resolvedModel || model;
+    const modelAliases = resolvedModel && resolvedModel !== model ? [model] : undefined;
 
     return {
       agent: "antigravity",
       cliVersion,
-      model,
+      model: effectiveModel,
+      ...(modelAliases ? { modelAliases } : {}),
       executionMode,
       source,
       probeSchemaVersion: CAPABILITY_PROBE_SCHEMA_VERSION,

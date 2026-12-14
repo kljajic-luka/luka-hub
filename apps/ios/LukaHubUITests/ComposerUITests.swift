@@ -589,7 +589,7 @@ extension ComposerUITests {
     shot("photo-shortcut-used")
 
     pageElement("crash-phone.heic").tap()
-    XCTAssertTrue(pageText("gets only the text below, not the picture itself").waitForExistence(timeout: 10), "the viewer does not say what goes along")
+    XCTAssertTrue(pageText("gets only the text below").waitForExistence(timeout: 10), "the viewer does not say what goes along")
     XCTAssertTrue(pageText("TypeError: minutes is undefined").exists, "the text of the photo is missing")
     XCTAssertTrue(pageText("1200 × 1600").waitForExistence(timeout: 20), "the prepared copy is not upright")
     shot("photo-agent-view")
@@ -733,6 +733,76 @@ extension ComposerUITests {
     XCTAssertTrue(pageText("Resumed Codex thread").waitForExistence(timeout: 30), "Codex follow-up did not resume")
     XCTAssertTrue(pageText("with 0 pictures re-sent").waitForExistence(timeout: 10), "Codex follow-up repeated pictures")
     shot("codex-picture-resumed")
+  }
+
+  /// Picking Antigravity manually and sending two upright photos in reversed order: the tile, viewer
+  /// and receipt say that the pictures go along, picture token cost is honestly unknown, order is
+  /// preserved, and the follow-up resumes without re-staging them (PR 15 / ADR 0064). Run with `--agy-fake`.
+  func test16_antigravityGetsThePictureItself() throws {
+    try XCTSkipIf(ProcessInfo.processInfo.environment["QA_AGY_FAKE"] == nil, "Run with --agy-fake.")
+    let title = "Onboarding copy for the first lesson"
+    let thread = try XCTUnwrap(threads[title])
+    let firstPhoto = try sidewaysPhoto(["Agy card one", "First pattern", "Keep steady"])
+    let secondPhoto = try sidewaysPhoto(["Agy card two", "Second pattern", "Hold tempo"])
+    draftFiles(
+      thread,
+      files: [
+        ("agy-first.heic", firstPhoto, "image/heic"),
+        ("agy-second.heic", secondPhoto, "image/heic")
+      ],
+      words: "Compare these two Antigravity cards in order."
+    )
+    launch()
+    openThread(title, clear: false)
+    wait("the draft's words to load") { self.fieldText == "Compare these two Antigravity cards in order." }
+
+    // Pick Antigravity by hand from the ＋ menu's Agent submenu.
+    plus.tap()
+    let agent = app.buttons.containing(NSPredicate(format: "label BEGINSWITH %@", "Agent")).firstMatch
+    XCTAssertTrue(agent.waitForExistence(timeout: 5), "Agent menu row missing in ＋ menu")
+    agent.tap()
+    let agyChoice = app.buttons["Antigravity"]
+    XCTAssertTrue(agyChoice.waitForExistence(timeout: 5), "Antigravity option missing in Agent submenu")
+    agyChoice.tap()
+
+    let tile2 = app.webViews.descendants(matching: .any)
+      .matching(NSPredicate(format: "label CONTAINS 'agy-second.heic' AND label CONTAINS 'Picture and text'")).firstMatch
+    XCTAssertTrue(tile2.waitForExistence(timeout: 45), "the Antigravity tile does not say Picture and text")
+    shot("agy-picture-tile")
+
+    // Open the second photo, inspect Antigravity copy & honest unknown cost, and reverse order before Send.
+    tile2.tap()
+    XCTAssertTrue(pageText("Antigravity gets this picture and the text below").waitForExistence(timeout: 10), "viewer does not name Antigravity")
+    XCTAssertTrue(pageText("Picture token cost is not known for this model").waitForExistence(timeout: 10), "viewer does not state unknown Antigravity picture cost")
+    XCTAssertTrue(pageText("1200 × 1600").waitForExistence(timeout: 20), "the sent copy is not upright")
+    shot("agy-picture-viewer")
+    let copy = app.webViews.images.matching(NSPredicate(format: "label BEGINSWITH 'Copy sent to Antigravity'")).firstMatch
+    XCTAssertTrue(copy.waitForExistence(timeout: 20), "the copy Antigravity gets is not shown")
+    XCTAssertGreaterThan(copy.frame.height, copy.frame.width, "the copy lies on its side")
+    let moveEarlier = app.webViews.buttons["Move earlier"].firstMatch
+    for _ in 0..<4 where !moveEarlier.isHittable { app.webViews.firstMatch.swipeUp(velocity: .slow) }
+    XCTAssertTrue(moveEarlier.waitForExistence(timeout: 10), "Move earlier button missing")
+    moveEarlier.tap()
+
+    app.webViews.buttons["Close attachment preview"].firstMatch.tap()
+    wait("Send to be ready") { self.send.exists && self.send.isHittable }
+    send.tap()
+    XCTAssertTrue(pageText("I saw 2 pictures").waitForExistence(timeout: 30), "both pictures did not reach Antigravity")
+    let receipt2 = app.webViews.buttons
+      .matching(NSPredicate(format: "label BEGINSWITH 'Open agy-second.heic' AND label CONTAINS 'Picture and text'")).firstMatch
+    let receipt1 = app.webViews.buttons
+      .matching(NSPredicate(format: "label BEGINSWITH 'Open agy-first.heic' AND label CONTAINS 'Picture and text'")).firstMatch
+    XCTAssertTrue(receipt2.waitForExistence(timeout: 10), "second photo receipt missing Picture and text")
+    XCTAssertTrue(receipt1.waitForExistence(timeout: 10), "first photo receipt missing Picture and text")
+    wait("the turn to end", timeout: 20) { self.send.label != "Stop generation" }
+    shot("agy-picture-sent")
+
+    field.tap()
+    field.typeText("What comes next on Antigravity?")
+    send.tap()
+    XCTAssertTrue(pageText("Resumed Antigravity conversation").waitForExistence(timeout: 30), "Antigravity follow-up did not resume")
+    XCTAssertTrue(pageText("with 0 pictures re-staged").waitForExistence(timeout: 10), "Antigravity follow-up re-staged pictures")
+    shot("agy-picture-resumed")
   }
 
   /// What an iPhone stores when it is held upright: the pixels lie on their side, and a note says so.

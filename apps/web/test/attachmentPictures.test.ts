@@ -515,19 +515,52 @@ describe("native picture delivery, token estimates, and secret hold (PR 13)", ()
     expect(preparedNativeHtml).toContain('data-picture-mode="ocr"');
     expect(preparedNativeHtml).toContain("~");
 
-    const preparedLegacyHtml = renderToStaticMarkup(
+    const preparedUnsupportedHtml = renderToStaticMarkup(
       createElement(PreparedPicture, {
         block: block({ deliveryMode: "inline_text", imageDelivery: "none" }),
         selection: null,
         scope: null,
-        engineLabel: "Antigravity",
+        engineLabel: "Grok",
         canToggleMode: false,
         onSize: nothing
       })
     );
-    expect(preparedLegacyHtml).toContain("Prepared copy, not sent");
-    expect(preparedLegacyHtml).toContain("Antigravity cannot get pictures from the hub yet.");
-    expect(preparedLegacyHtml).not.toContain('data-picture-mode="vision"');
+    expect(preparedUnsupportedHtml).toContain("Prepared copy, not sent");
+    expect(preparedUnsupportedHtml).toContain("Grok cannot get pictures from the hub.");
+    expect(preparedUnsupportedHtml).not.toContain('data-picture-mode="vision"');
+
+    const agyBlock = block({
+      deliveryMode: "inline_text",
+      imageDelivery: "native",
+      image: {
+        engine: "antigravity",
+        width: 2400,
+        height: 1600,
+        copyWidth: 1800,
+        copyHeight: 1200,
+        imageTokensUnknown: true,
+        imageIndex: 1
+      }
+    });
+    const preparedAgyHtml = renderToStaticMarkup(
+      createElement(PreparedPicture, {
+        block: agyBlock,
+        selection: null,
+        scope: null,
+        engineLabel: "Antigravity",
+        canToggleMode: true,
+        onSize: nothing,
+        onSelectMode: nothing
+      })
+    );
+    expect(preparedAgyHtml).toContain("Copy sent to Antigravity");
+    expect(preparedAgyHtml).toContain("Picture token cost is not known for this model.");
+    expect(preparedAgyHtml).not.toContain("~");
+    expect(
+      pictureSizeChoices({ width: 2400, height: 1600 }, "balanced", { engine: "antigravity", showTokens: true }).every(
+        (c) => c.estimatedTokens === undefined
+      )
+    ).toBe(true);
 
     const codexBlock = block({
       deliveryMode: "inline_text",
