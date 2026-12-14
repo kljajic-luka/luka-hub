@@ -2,7 +2,7 @@
 
 - Date: 2026-12-13
 - Author: Claude Code (Opus 5.5), from a brainstorm with Luka
-- Status: agreed, not built. Decisions: [ADR 0065](../adr/0065-auto-runs-glance.md)
+- Status: being built. Slice 1 (honest endings) is done; slices 2 to 5 are open. Decisions: [ADR 0065](../adr/0065-auto-runs-glance.md)
 - Replaces: `2026-12-13-auto-run-seat-order-control.md` (seats are no longer a control)
 
 **Acceptance test.** Today, when I add something to fix, I have to press Start, read five screens and guess whether "No change" means done, wrong or stuck. After this change, I can type one line, put the phone away, and later see in one look what was fixed and what needs me.
@@ -96,9 +96,11 @@ One PR per slice, in this order. Each leaves the app working, so it can stop aft
 
 **1. Honest endings.** The ending table in the server: one `end` value and one sentence per run, short titles (at most 40 characters) and a result line, the real agent and model in every view, full notes (4,000 characters, all of it in the prompt), the prompt and the result file with separate results for already fixed, protected, needs a decision and can't reproduce. Old ledger rows still read. The sheet keeps working and shows the new sentences; the wrong header label is gone. A table-driven test with a fake agent plays every row that slice 1 can reach.
 *Stop here if:* a row cannot be told apart from another by what the runner knows. Say which one and ask.
+*Built (2026-12-13, PR #263):* `apps/server/src/autoRun/endings.ts` and `apps/server/test/autoRunEndings.test.ts`. Every row could be told apart. Rows 11, 12, 20 and 21 are about what starts next and come with slice 2; so do the two repair turns of row 15 and the growing pauses of row 16. Four endings the table does not name were added: too large for one run (like row 5), Luka closed the pull request (like Stop), a dry run, and a job another run took over.
 
 **2. It runs by itself.** Adding a job starts it. A small dispatcher wakes on: job added, run ended, usage reset, Pause lifted, hub start. One job is never started twice, also when two wake-ups come together. The pick per job, the second opinion, tries, Pause, continue after a restart, cleanup, and the hub's own finds kept apart from Luka's jobs. A better pack, measured on F1 to F5.
 *Stop here if:* 50 fake jobs with random endings and 5 hub restarts in between leave a lost job, a double start, or a folder nobody owns.
+*Built (2026-12-13):* `apps/server/src/autoRun/dispatcher.ts`, `findings.ts` (`autoStart`, `pick`, near-duplicate join), `runner.ts` (picked models/Codex/no-swap, CI repairs, transient GitHub retry, 7d worktree sweep keeping branch commits), `pack.ts` (F1-F5 benchmark), and `apps/server/test/autoRunDispatcher.test.ts` (passes 50-job + 5-restart stress gate).
 
 **3. The card.** The popover and the iPhone sheet from the pictures, the pill, the input with the pick, the flag and "Queue as Auto Run" opening that input. The old sheet, seats, cap, Start panel and kill switch leave the app. `?autoRuns=1` links open the card.
 

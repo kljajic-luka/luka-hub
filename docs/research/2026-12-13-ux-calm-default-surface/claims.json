@@ -1,0 +1,324 @@
+{
+  "claims": [
+    {
+      "id": "C01",
+      "text": "Consumers weight capability over usability before use (62.3% choose high-feature products), but usability penalties rise quadratically post-use (`D = aF + bF²`), producing feature fatigue even though experts rate usability higher than novices.",
+      "kind": "fact",
+      "confidence": "high",
+      "sources": [
+        1
+      ]
+    },
+    {
+      "id": "C02",
+      "text": "Hick's law has shallow slopes (4–32 ms/bit) in learned GUIs and weighs against splitting flat menus; unfamiliar visual search and complex choice sets drive real decision friction.",
+      "kind": "fact",
+      "confidence": "high",
+      "sources": [
+        2,
+        3,
+        4
+      ]
+    },
+    {
+      "id": "C03",
+      "text": "Visual clarity mediates the aesthetic–usability link (clarity–usability r = 0.758; partial correlation 0.299 when controlling for clarity), and post-use poor usability reverses \"what is beautiful is usable\" into \"what is usable is beautiful.\"",
+      "kind": "fact",
+      "confidence": "high",
+      "sources": [
+        5,
+        6,
+        7
+      ]
+    },
+    {
+      "id": "C04",
+      "text": "Display clutter stems from visual competition (feature congestion) rather than data volume alone, and adding interactive widgets to table rows triples exposed accessibility-tree node counts.",
+      "kind": "fact",
+      "confidence": "high",
+      "sources": [
+        8,
+        9,
+        33,
+        47
+      ]
+    },
+    {
+      "id": "C05",
+      "text": "People systematically default to additive changes (75% vs. 25%) and overlook beneficial removals, especially under higher cognitive load (N = 1,594, OR = 0.72, p = 0.004), though effect magnitude varies by task, age, and culture.",
+      "kind": "fact",
+      "confidence": "high",
+      "sources": [
+        10
+      ]
+    },
+    {
+      "id": "C06",
+      "text": "Hiding primary desktop navigation cut navigation usage nearly in half (27% vs. 48–50%), slowed tasks by ≥39% (vs. 15% on mobile), and cut discoverability by >20%; a 2025 icon re-test confirmed recognizability without measuring whether the speed penalty shrank.",
+      "kind": "fact",
+      "confidence": "high",
+      "sources": [
+        11,
+        12
+      ]
+    },
+    {
+      "id": "C07",
+      "text": "Spatial memory drives expert efficiency, so tucked controls must stay spatially stable (max 2 disclosure levels) and never use adaptive reordering menus.",
+      "kind": "fact",
+      "confidence": "high",
+      "sources": [
+        13,
+        14,
+        15
+      ]
+    },
+    {
+      "id": "C08",
+      "text": "Passive monitoring of autonomous systems induces out-of-the-loop situation-awareness loss (37.2% of aviation SA errors from missed available data) and approval fatigue unless strategic friction marks real decision boundaries.",
+      "kind": "fact",
+      "confidence": "high",
+      "sources": [
+        16,
+        17,
+        18
+      ]
+    },
+    {
+      "id": "C09",
+      "text": "Six coding tools converged on the same parallel-agent command-center layout between Feb 5 and Jul 9, 2026; per-step micromanagement chrome is shrinking, yet attention-routing, diff review, and low code-trust rates (46% distrust; 56% security pass rate) keep an irreducible supervision floor.",
+      "kind": "fact",
+      "confidence": "medium",
+      "sources": [
+        19,
+        20,
+        24,
+        25,
+        26,
+        27,
+        30,
+        31,
+        48
+      ]
+    },
+    {
+      "id": "C10",
+      "text": "Turnstone feels lightweight by pairing a compact 1-line sidebar, last-agent restore, Simple/Advanced model toggle, and removal of per-chat permission chrome (`Always Allow`), though public UI screenshots and control counts remain thin.",
+      "kind": "fact",
+      "confidence": "medium",
+      "sources": [
+        27
+      ]
+    },
+    {
+      "id": "C11",
+      "text": "Failed simplifying redesigns (Sonos 2024, Slack 2023, Figma UI3 floating panels/hidden pixel values, Antigravity 2.0, Codex Dec 2026) deleted valued workflows or lacked opt-in toggles, whereas Linear (2024) and HumanLayer (2026) succeeded using instant feature-flag toggles.",
+      "kind": "fact",
+      "confidence": "high",
+      "sources": [
+        23,
+        25,
+        30,
+        33,
+        39,
+        46
+      ]
+    },
+    {
+      "id": "C12",
+      "text": "Slice 1 (Days 1–5): Add an instant `calmUi` feature-flag toggle and wire a Playwright resting-control-count audit against a canonical 2-project, 4-thread fixture before changing any UI.",
+      "kind": "recommendation",
+      "confidence": "high",
+      "sources": [
+        30,
+        33,
+        46,
+        47
+      ]
+    },
+    {
+      "id": "C13",
+      "text": "Slice 2 (Days 1–5): Reduce the Mac thread title bar from 9 controls to 2 at rest (`Project / Thread ▾` + `Show Inspector`), making diff review (dirty > 0) and usage (≥80% quota) strictly contextual.",
+      "kind": "recommendation",
+      "confidence": "high",
+      "sources": [
+        21,
+        30,
+        31,
+        40
+      ]
+    },
+    {
+      "id": "C14",
+      "text": "Slice 3 (Days 1–5): Consolidate the Mac message bar from 8 controls to 5 at rest (one combined `Engine · Model` pill defaulting to `Auto`, contextual Context ≥70% and Tidy up ≥40 chars) and unify running status into the single Companion/Status surface with a plain-text fallback when Companion is Quiet/Off.",
+      "kind": "recommendation",
+      "confidence": "high",
+      "sources": [
+        21,
+        29,
+        31,
+        40,
+        42,
+        44
+      ]
+    },
+    {
+      "id": "C15",
+      "text": "Slice 4 (Days 1–5): Quiet finished agent reply chrome from 6 controls to 2 on the latest reply (`Copy`, `More ...`) and 0 visually at rest on older replies (`:hover` + `:focus-within`, never `display: none`), preserving the 44×44 pt quiet action footer on iPhone.",
+      "kind": "recommendation",
+      "confidence": "high",
+      "sources": [
+        43,
+        44,
+        47
+      ]
+    },
+    {
+      "id": "C16",
+      "text": "Slice 5 (Days 1–5): Replace the 13-control Mac Home dashboard with a centered New-Thread Composer (5 controls, 0 title-bar controls) and consolidate the 4-tab triage queue, Morning Brief, Weekly Digest, PRs, and CI failures into a single `Inbox` view (`⌘1`).",
+      "kind": "recommendation",
+      "confidence": "high",
+      "sources": [
+        22,
+        27,
+        33,
+        37
+      ]
+    },
+    {
+      "id": "C17",
+      "text": "Slice 6: Streamline the Mac sidebar from 21 controls to 9 on the canonical fixture (3 fixed chrome + 6 deduplicated project/thread rows), making `Needs you` and `Pinned` contextual, automating OS System theme, and gating per-project actions on `:hover`/`:focus-within`.",
+      "kind": "recommendation",
+      "confidence": "high",
+      "sources": [
+        11,
+        15,
+        28,
+        38,
+        44
+      ]
+    },
+    {
+      "id": "C18",
+      "text": "Slice 7: Slim iPhone Thread and Home top bars to ≤3 and ≤2 controls using native iOS 26 pull-down menus, `ToolbarOverflowMenu`, scroll-down bar collapse, and `.medium`/`.large` detent sheets while guarding against Liquid Glass text-over-text illegibility.",
+      "kind": "recommendation",
+      "confidence": "high",
+      "sources": [
+        36,
+        40,
+        41
+      ]
+    },
+    {
+      "id": "C19",
+      "text": "Slice 8: Upgrade the 26-command palette (`⌘K`) with prefixes, fuzzy match highlights, frecency ranking, contextual filtering, a footer hint bar, and right-aligned shortcut keycaps across all menus and tooltips.",
+      "kind": "recommendation",
+      "confidence": "high",
+      "sources": [
+        14,
+        20,
+        33,
+        34,
+        36,
+        45
+      ]
+    },
+    {
+      "id": "C20",
+      "text": "Slice 9: Add a local `node:sqlite` `ui_events` ledger tracking palette zero-result searches, tucked-action invocation rates, `calmUi` toggle-offs, and time-to-first-action to detect over-hiding empirically.",
+      "kind": "recommendation",
+      "confidence": "medium",
+      "sources": [
+        47,
+        49
+      ]
+    },
+    {
+      "id": "C21",
+      "text": "Slice 10: Promote fixed-chrome caps (`12 / 8 / 9 / 6`), fixture caps (`18 / 14 / 9 / 6`), exposed AX-tree node caps, and `axe-core` WCAG 2.2 AA checks to a mandatory CI merge gate, retiring the `calmUi` flag only after 14 rollback-free days.",
+      "kind": "recommendation",
+      "confidence": "high",
+      "sources": [
+        10,
+        44,
+        46,
+        47
+      ]
+    },
+    {
+      "id": "C22",
+      "text": "Suppressing the usage pill below 80% risks sudden quota walls during heavy Opus 5.5 Max or GPT-6 Astra bursts under merged December 2026 provider pools unless monitored for unwarned hits.",
+      "kind": "risk",
+      "confidence": "medium",
+      "sources": [
+        22,
+        23,
+        30
+      ]
+    },
+    {
+      "id": "C23",
+      "text": "Consolidating status into the Companion slot without a plain-text fallback when Companion is `Quiet`/`Off`, or using `display: none` on hover-revealed row actions, creates blind spots and WCAG 2.2 / touchscreen failures.",
+      "kind": "risk",
+      "confidence": "high",
+      "sources": [
+        16,
+        41,
+        44
+      ]
+    }
+  ],
+  "recommendations": [
+    {
+      "rank": 1,
+      "text": "**`[Days 1–5]` Add an instant `calmUi` feature-flag toggle and wire an automated Playwright resting-control-count audit before altering any UI.** **Why:** Linear's 2024 redesign and HumanLayer's 2026 Minimalist UI proved that an instant toggle lets real daily use catch missing affordances before changes harden, while locking baseline control counts into Playwright prevents regression as you iterate. **What changes & screens:** Add one persisted boolean (`calmUi`, toggled via `⌘K → Toggle Calm UI` and `Settings`) plus a deterministic Playwright fixture (2 projects, 4 idle threads, 1 finished non-editing reply) covering Mac Thread (`1440×900`), Mac Home (`1440×900`), iPhone Thread (`390×844`), and iPhone Home (`390×844`). **Verifiable checks:** Playwright logs exact baseline counts (`47 / 40 / 24 / 17`), verifies toggling `calmUi` preserves unsent composer text, and runs `axe-core` WCAG 2.2 AA clean. **Depends on:** None.",
+      "claimIds": []
+    },
+    {
+      "rank": 2,
+      "text": "**`[Days 1–5]` Strip the Mac thread title bar from 9 controls to 2 at rest (`Project / Thread ▾` and `Show Inspector`) and make diff and quota pills strictly contextual.** **Why:** Seven of your nine title-bar controls are set-once toggles, duplicates, or healthy-state telemetry; trimming the header mirrors Bloks, Things 3, and macOS 26 and removes immediate eye clutter above every thread. **What changes & screens:** On **Mac Thread**, fold Transcript Density (`⌃O`), Sound toggle, Rename, and Fork into `Project / Thread ▾` (mirrored in native macOS menus and `⌘K`), remove the duplicate title-bar `New thread` button (`⌘N` + sidebar `+` stay), move `This got in my way` to `⌘⇧.` / `Help` / reply `...`, render `Review changes (+N/-M)` only when thread diff > 0, render `Usage` only when 5-hour or weekly quota ≥80%, and drop the background-agents pill from the title bar (routed to Slice 3's unified surface). **Verifiable checks:** Mac Thread resting count drops `47 → 40` (title bar `9 → 2`); Playwright confirms `Review changes` appears on a dirty fixture and `Usage` appears at an 80% fixture; `⌃O` cycles Summary/Normal/Verbose and VoiceOver announces the title pull-down menu. **Depends on:** Slice 1.",
+      "claimIds": []
+    },
+    {
+      "rank": 3,
+      "text": "**`[Days 1–5]` Consolidate the Mac message bar from 8 controls to 5 at rest and unify running status into the single Companion/Status surface.** **Why:** You ranked the thread and message bar as most bloated, and five competing status indicators currently track one active turn; merging Agent, Model, and Effort into one compact pill preserves multi-subscription cost control before send while cutting bar chrome by 38%. **What changes & screens:** On **Mac Thread** (and shared Composer), replace separate Agent picker, Model picker, and Effort label with one `Engine · Model` pill (`Auto · Sonnet` default; opens unified popover for engine, manual Codex hand-pick, model, and effort via `⌘⇧M`/`⌘⇧E`); make `Context meter` contextual at ≥70% and `Tidy up` contextual at ≥40 chars (`⌘⇧T` and `+` menu always active); remove the separate one-line waiting status, companion speech pills, and the 3 stray \"other\" status controls measured in your baseline, routing active phase, ≥10 s timer, 60 s stall, and `+N bg` count into one top-of-bar unified status surface (0 px at calm idle; plain 1-line text capsule when Companion is `Quiet`/`Off`). Lock `+`, `Dictate`, and `Send/Stop` coordinates across idle, typing, and running states. **Verifiable checks:** Mac Thread resting count drops `40 → 34` (message bar `8 → 5`, other `3 → 0`); Playwright asserts 0 px horizontal shift of `Send/Stop` across idle → typing → running, no continuous frame animation after initial transition pulse, and single `aria-live` status updates. **Depends on:** Slice 1 (keep composer state local if editing near `App.tsx` to avoid typing lag).",
+      "claimIds": []
+    },
+    {
+      "rank": 4,
+      "text": "**`[Days 1–5]` Quiet finished agent reply chrome from 6 controls to 2 on the latest reply and 0 visually at rest on older replies.** **Why:** Repeating six interactive chips under every turn crowds prose and triples accessibility-tree overhead; only `Copy` and `More (...)` earn permanent placement on the latest reply. **What changes & screens:** On **Mac Thread** and **iPhone Thread**, demote the clickable model chip into plain muted metadata in the single footer line (`Sonnet 5.5 · 3m 4s · 14:22`); collapse edited-file chips into your settled 3-tier trace row; show `Review changes` contextually only on turns that edited files; move `Hand off to another agent` into `...` More (`⌘⇧H` / `/handoff`); on Mac, hide `Copy` and `...` on older replies with `opacity: 0` revealed on both `:hover` and `:focus-within` (never `display: none` per WCAG 2.2 1.4.13); on iPhone, keep your settled quiet 2-button (`Copy`, `...`) 44×44 pt action footer below assistant replies without hijacking iOS text selection. **Verifiable checks:** Mac Thread resting count drops `34 → 30` (last reply `6 → 2`); keyboard `Tab` through older replies reveals `Copy` and `...` visibly with focus rings; iPhone native text selection passes unchanged. **Depends on:** Slice 1.",
+      "claimIds": []
+    },
+    {
+      "rank": 5,
+      "text": "**`[Days 1–5]` Replace the 13-control Mac Home dashboard with a centered New-Thread Composer and route all triage surfaces into one unified `Inbox` view.** **Why:** Mac Home currently duplicates the sidebar's `Needs you` list and project rows while piling up Morning Brief, Weekly Digest, Brain health, and Shared Memory cards; separating starting work from triaging work mirrors Linear and Claude Desktop and cuts 14 controls in one slice. **What changes & screens:** On **Mac Home**, empty the title bar to 0 controls and replace all 13 page controls with the centered 5-control composer (plus one contextual 1-line strip above the bar *only* when threads need you, digests are unread, or Brain Weekly Lint flags an issue); restore last active thread on app reopen; move the 4-tab inbox (`All`, `Follow up`, `Reviews`, `Auto-runs`), Morning Brief, Weekly Digest, PRs, and CI failures into one `Inbox` view (`⌘1`); run shared-memory sync automatically in the background (manual Sync/Inspect/Open via `⌘⇧B` and `⌘K`). **Verifiable checks:** Mac Home resting count drops `40 → 26` (title bar `6 → 0`, page `13 → 5`); opening `Inbox` (`⌘1`) exposes all four triage tabs, Morning Brief, and Weekly Digest with zero lost capabilities. **Depends on:** Slice 1, Slice 3.",
+      "claimIds": []
+    },
+    {
+      "rank": 6,
+      "text": "**`[Reverses your current sidebar habits]` Streamline the Mac sidebar from 21 controls to 9 on the canonical fixture by removing duplication and set-once toggles.** **Why:** Preserving one visible desktop sidebar avoids NN/g's 39% desktop hidden-navigation slowdown, while deduplicating waiting rows and removing Search, Theme, and healthy Connection chrome cuts sidebar visual noise by 57%. **What changes & screens:** On **Mac Sidebar** (Thread & Home), keep 3 fixed chrome controls (`Collapse`, `+ New thread`, `Inbox` with contextual badge); remove the permanent `Search` input (`⌘K` + native menu) and `Home` link; automate `Theme` to macOS System appearance (override in `⌘,`); hide `Connection status` unless degraded/offline; make `Pinned` and `Needs you` strictly contextual (shown only when >0, hoisting waiting threads out of project rows below so no thread renders twice, with collapsed projects showing rolled-up attention counts); gate `Projects` filter and per-project `+` on `:hover`/`:focus-within` plus `⌘⇧F` and right-click menus. **Verifiable checks:** Mac Thread drops `30 → 18` (-62% vs 47) and Mac Home drops `26 → 14` (-65% vs 40); a waiting thread renders in **exactly 1** sidebar DOM row; arrow keys and VoiceOver reach every project/thread command. **Depends on:** Slice 1, Slice 5.",
+      "claimIds": []
+    },
+    {
+      "rank": 7,
+      "text": "**Slim iPhone Thread and Home top bars to ≤3 and ≤2 controls using native iOS 26 menus, overflow priority, scroll collapse, and detent sheets.** **Why:** Your native SwiftUI composer is already at 4 controls, so replacing the crowded web top bar brings one-handed 390 pt ergonomics into parity with Mac while respecting iOS 26 Liquid Glass legibility constraints. **What changes & screens:** On **iPhone Thread** and **iPhone Home** (SwiftUI shell + web bridge), adopt native SwiftUI top bars: Thread = `[<]`, `[Title ▾]` pull-down `Menu` (density, rename, fork), `[◫]` (Inspector `.medium`/`.large` detent sheet), plus contextual `Diff` via `ToolbarOverflowMenu`/`visibilityPriority`; Home = `[Projects sheet]` + `[Search/Inbox]` above the 4-control native composer (plus contextual `Needs you` strip only if >0 waiting); enable scroll-down chrome collapse on long transcripts with explicit `scrollEdgeEffectStyle` so scrolling text never collides with glass. **Verifiable checks:** iPhone Thread drops `24 → 9` (-62.5%) and iPhone Home drops `17 → 6` (-65%); all touch targets measure ≥44×44 pt; visually verified on a real iPhone with Reduce Transparency toggled on and off. **Depends on:** Slice 4, Slice 5.",
+      "claimIds": []
+    },
+    {
+      "rank": 8,
+      "text": "**Upgrade the 26-command palette (`⌘K`) with prefixes, fuzzy match highlights, frecency ranking, and printed shortcut keycaps across all menus.** **Why:** Tucked controls stay faster than visible buttons only when `⌘K` beats mouse hunting and teaches keyboard shortcuts passively on every invocation; prefixes, highlights, and recency ranking are the exact pieces already flagged as missing. **What changes & screens:** Across **Mac (global)**, add mode prefixes (`>` commands, `@` threads/projects, `/` slash actions), fuzzy match-character highlighting, decaying frecency ranking, stable group headers, contextual filtering (thread commands only when a thread is open), a 36 px footer hint bar, right-aligned keycaps across `⌘K`, native menus, context menus, and 300 ms tooltips, plus a `⌘/` shortcut sheet. **Verifiable checks:** Partial fuzzy queries (`td`, `ho`, `dn`) rank `Tidy up`, `Hand off`, and `Transcript density` in the top 2 results with highlighted characters; focus uses `aria-activedescendant` and returns strictly to the triggering element on `Esc`. **Depends on:** Slice 2, Slice 6.",
+      "claimIds": []
+    },
+    {
+      "rank": 9,
+      "text": "**Add a local `node:sqlite` UX ledger (`ui_events`) to catch over-hiding empirically across 14 days of real daily use.** **Why:** Solo dogfooding still misses subtle vocabulary mismatches or slow friction creep; five local counters tell you objectively whether any tucked control deserves promotion. **What changes & screens:** In the **Hono server (`node:sqlite`)** and **React client**, log five strictly local events (zero external egress): `palette_zero_result`, `tucked_action_invoked`, `calm_ui_toggled_off`, `time_to_first_action_ms`, and `quota_wall_without_prior_warning`; expose a 1-command summary inside your existing local friction retro. **Verifiable checks:** Zero external network calls; test script verifies all five event types persist cleanly to SQLite with <1 ms client overhead. **Depends on:** Slice 1, Slice 8.",
+      "claimIds": []
+    },
+    {
+      "rank": 10,
+      "text": "**`[Harder to undo once legacy flag removed]` Enforce fixed-chrome, fixture, exposed AX-node, and WCAG 2.2 AA budgets in CI, and delete the legacy layout branch only after 14 clean days.** **Why:** Without an automated build gate, additive bias pulls interfaces back toward 40+ controls within weeks; holding the legacy `calmUi` toggle open for 14 real days prevents Sonos- or Antigravity-style irreversible breakage. **What changes & screens:** In **CI (`playwright` + `axe-core` + CDP)**, promote Slice 1's audit into a required merge check enforcing fixed-chrome caps (`12 / 8 / 9 / 6`), canonical-fixture caps (`18 / 14 / 9 / 6`), active-state caps (`22 / 18 / 12 / 10`), exposed `Accessibility.getFullAXTree` caps (`350 / 220 / 180 / 120`), and zero WCAG 2.2 AA violations (including `:focus-within` reachability on hover-revealed controls); remove the legacy layout branch only after 14 days with zero `calmUi` rollbacks and <2% palette zero-result rate. **Verifiable checks:** Adding one stray button to the Mac thread title bar fails CI with an explicit budget violation; removing it passes CI green. **Depends on:** Slices 1–9.",
+      "claimIds": []
+    }
+  ],
+  "skipped": []
+}

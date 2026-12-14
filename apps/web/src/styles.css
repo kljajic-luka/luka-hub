@@ -2385,6 +2385,20 @@ html[data-input="keyboard"] :is(.btn, .btn-icon, .press, .buddy-button, .buddy-p
   transition: none;
 }
 
+/* A card answered just now settles into its record: a short fade up, once. */
+.answers-settle {
+  animation: answers-settle var(--dur-select) var(--ease-out);
+}
+@keyframes answers-settle {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+:root[data-reduce-motion] .answers-settle {
+  animation: none;
+}
+
 /* ---------- Turn anatomy (ADR 0048 C1, report 5.3) ----------
  * Actions are 13/16 muted one-line rows; errors are the only tinted lines; edit chips r-lg. */
 

@@ -107,11 +107,15 @@ function seedRunOutputs(db, hubDir, ids) {
 }
 
 /** Workspace and threads, written straight into the throwaway hub's database. */
-export async function seedDatabase(root, dbPath, repoDir) {
+export async function seedDatabase(root, dbPath, repoDir, calmFixture) {
   const { HubDatabase } = await import(pathToFileURL(path.join(root, "apps", "server", "dist", "db.js")).href);
   const db = new HubDatabase(dbPath);
   try {
     const ws = db.upsertWorkspace({ id: "qa-rhythm", name: "Rhythm", path: repoDir, kind: "repo" });
+    if (calmFixture === "idle" || calmFixture === "active") {
+      await seedCalm(db, path.dirname(dbPath), repoDir, ws, calmFixture === "active");
+      return;
+    }
     const t1 = db.createThread({ workspaceId: ws.id, title: "Practice streaks on the home screen", activeAgent: "antigravity", mode: "edit" });
     db.addMessage({ threadId: t1.id, role: "user", content: "Show my practice streak on the home screen, and keep it honest when I skip a day." });
     db.addMessage({
@@ -134,6 +138,12 @@ export async function seedDatabase(root, dbPath, repoDir) {
       agent: "claude",
       content: "1. Hold the sticks like you would hold a bird: firm enough that it can't fly away, loose enough not to hurt it.\n2. Start slower than feels useful.\n3. Five minutes today beats an hour on Sunday."
     });
+    // Pin the old screenshot's read state. Otherwise the assistant write may cross a
+    // millisecond boundary after thread creation and add a Review update on Home.
+    if (calmFixture === "legacy") {
+      db.markThreadReviewed(t1.id);
+      db.markThreadReviewed(t2.id);
+    }
     // A thread waiting on Luka, so the sidebar's "Needs you" group shows (ADR 0038).
     const t3 = db.createThread({ workspaceId: ws.id, title: "Metronome click sound", activeAgent: "claude", mode: "edit", titleSource: "model" });
     db.addMessage({ threadId: t3.id, role: "user", content: "Give the metronome a softer click, it sounds harsh in headphones." });
@@ -385,4 +395,51 @@ export function seedAutoRunLedger(stateDir, { receiptShotsDir } = {}) {
   ];
   write(path.join(dir, "ledger.json"), `${JSON.stringify({ runs, pausedUntil: {}, pauseReasons: {}, settings: { cap: 6 } }, null, 2)}\n`);
   console.log(`QA kit: seeded ${runs.length} auto-runs`);
+}
+
+// ADR 0066. The old --auto-runs scene remains separate from these matched samples.
+async function seedCalm(db, stateDir, repo, rhythm, active) {
+  const other = seedProjectRepo(path.join(path.dirname(repo), "studio"));
+  git(other, ["restore", "."]);
+  if (!active) git(repo, ["restore", "."]);
+  const studio = db.upsertWorkspace({ id: "qa-studio", name: "Studio", path: other, kind: "repo" });
+  for (const [workspaceId, title] of [[studio.id, "Session notes"], [studio.id, "Arrange a rehearsal"], [rhythm.id, "Tap tempo"]]) {
+    db.createThread({ workspaceId, title, activeAgent: "claude", mode: "edit" });
+  }
+  const thread = db.createThread({ workspaceId: rhythm.id, title: "Practice streaks on the home screen", activeAgent: "claude", mode: "edit" });
+  if (active) {
+    // Capture a real clean start for the edited file. Otherwise the badge reads
+    // "Unavailable" as it should for pre-history threads in the legacy fixture.
+    const { ChangeHistory } = await import("../../apps/server/dist/changeHistory.js");
+    const { Reviews } = await import("../../apps/server/dist/uncommitted.js");
+    const cwd = path.join(fs.realpathSync(path.dirname(stateDir)), "worktrees", thread.id);
+    const branch = "feat/practice-streak";
+    git(repo, ["worktree", "add", "-q", "-b", branch, cwd]);
+    db.updateThread(thread.id, { worktreePath: cwd, worktreeBranch: branch });
+    const reviews = new Reviews(60_000, 256 * 1024 ** 2, path.join(stateDir, "changes"));
+    try {
+      const history = new ChangeHistory({ store: db.changeHistory, reviews });
+      await history.track({ workspaceId: rhythm.id, threadId: thread.id, root: fs.realpathSync(repo), cwd, branch }, thread.id);
+      fs.copyFileSync(path.join(repo, "src/streaks.ts"), path.join(cwd, "src/streaks.ts"));
+    } finally {
+      await reviews.close();
+    }
+  }
+  db.addMessage({ threadId: thread.id, role: "user", content: "How should we count practice days?" });
+  db.addMessage({
+    threadId: thread.id, role: "assistant", agent: "claude",
+    content: "Count consecutive practice days. A missed day resets the streak.",
+    metadata: active ? {
+      changedFiles: [{ path: "src/streaks.ts", status: "M", staged: false, unstaged: true, untracked: false, additions: 2, deletions: 0 }],
+      questions: [{ id: "rest", question: "Allow a rest day?", options: [{ label: "No", recommended: true }, { label: "Yes" }] }]
+    } : {}
+  });
+  db.markThreadReviewed(thread.id);
+  if (active) db.threadStatus.apply(thread.id, { type: "run-finished", outcome: "done", wait: "question" }, new Date().toISOString());
+  const iso = (hours) => new Date(Date.now() + hours * 3600000).toISOString();
+  const windows = [
+    { window: "5h", usedFraction: active ? 0.95 : 0.22, resetsAt: iso(3) },
+    { window: "week", usedFraction: 0.35, resetsAt: iso(72) }
+  ];
+  write(path.join(stateDir, "claude-usage.json"), JSON.stringify({ observedAt: iso(0), status: "allowed", usingOverage: false, windows }));
 }

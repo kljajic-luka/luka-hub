@@ -1,6 +1,7 @@
 import type {
   AutoRunAccountView,
   AutoRunCohortView,
+  AutoRunEndKind,
   AutoRunFindingView,
   AutoRunLimits,
   AutoRunPhase,
@@ -92,12 +93,35 @@ export const STATUS_WORDS: Record<AutoRunStatus, { label: string; tone: "ok" | "
   stopped: { label: "Stopped", tone: "idle" }
 };
 
+/** How long a note may be (ADR 0065): the server keeps all of it and gives all of it to the agent. */
+export const FRICTION_NOTE_MAX = 4000;
+
+/** A word or two for each ending (ADR 0065). The sentence under it is the server's. */
+const END_WORDS: Record<AutoRunEndKind, string> = {
+  merged: "Merged",
+  "already-fixed": "Already fixed",
+  "second-opinion": "Second opinion",
+  "cant-reproduce": "Needs detail",
+  protected: "Needs you",
+  decision: "Needs you",
+  "too-large": "Needs you",
+  "pr-open": "PR ready",
+  retry: "Trying again",
+  interrupted: "Trying again",
+  "waiting-usage": "Waiting for usage",
+  stopped: "Stopped",
+  closed: "Closed",
+  undone: "Undone",
+  "tries-used": "Needs you",
+  "dry-run": "Dry run",
+  superseded: "Taken over"
+};
+
 export function statusWords(run: AutoRunView): { label: string; tone: "ok" | "warn" | "err" | "idle" | "live" } {
-  if (run.revert?.status === "merged") return { label: "Reverted", tone: "idle" };
   if (run.revert?.status === "running") return { label: "Reverting", tone: "live" };
-  if (run.dryRun && run.status === "held") return { label: "Dry run", tone: "idle" };
-  if (run.noChange) return { label: "No change", tone: "idle" };
-  return STATUS_WORDS[run.status];
+  if (!run.end) return STATUS_WORDS[run.status];
+  const tone = run.end.group === "fixed" ? "ok" : run.end.group === "needs-you" ? "warn" : "idle";
+  return { label: END_WORDS[run.end.kind], tone };
 }
 
 /** "now", "4 min", "1 h 12 min". */
@@ -172,32 +196,16 @@ export function timeline(state: AutoRunState | null): TimelineGroup[] {
 export function receiptLines(run: AutoRunView): string[] {
   const lines: string[] = [];
   const pr = prNumber(run.prUrl);
-  switch (run.status) {
-    case "merged":
-      lines.push(`Merged${pr ? ` as PR #${pr}` : ""}${run.mergeCommit ? `, commit ${run.mergeCommit.slice(0, 7)}` : ""}.`);
-      if (run.notice) lines.push(run.notice);
-      break;
-    case "ready":
-      lines.push(`PR${pr ? ` #${pr}` : ""} is open and waiting for you.`);
-      break;
-    case "held":
-      if (run.noChange) {
-        lines.push(run.dryRun ? "Dry run. No change. Nothing was pushed." : "No change. Nothing was pushed.");
-        if (run.notice) lines.push(run.notice);
-      } else {
-        lines.push(run.dryRun ? "Dry run: checked, nothing pushed." : "Held: nothing pushed.");
-      }
-      break;
-    case "failed":
-      lines.push("Failed: nothing pushed.");
-      break;
-    case "stopped":
-      lines.push("Stopped.");
-      break;
-    default:
-      break;
+  if (run.status === "merged") {
+    lines.push(`Merged${pr ? ` as PR #${pr}` : ""}${run.mergeCommit ? `, commit ${run.mergeCommit.slice(0, 7)}` : ""}.`);
+    if (run.notice) lines.push(run.notice);
+  } else if (run.end) {
+    // The server's sentence, then what the agent found, then the runner's own notes.
+    lines.push(run.end.sentence);
+    if (run.end.detail) lines.push(run.end.detail);
+    if (pr && run.end.kind === "pr-open") lines.push(`PR #${pr} is open.`);
+    for (const why of run.reasons ?? []) if (why !== run.end.sentence && why !== run.end.detail) lines.push(why);
   }
-  if (run.status !== "merged" && !(run.noChange && run.notice)) for (const why of run.reasons ?? []) lines.push(why);
   if (run.claim?.promise) lines.push(run.claim.promise);
   if (run.diff && run.diff.lines > 0) lines.push(`Changed ${plural(run.diff.lines, "line", "lines")} in ${plural(run.diff.files, "file", "files")}.`);
   const spend = spendLine(run);
@@ -249,9 +257,8 @@ export function receiptLines(run: AutoRunView): string[] {
 
 /** One-line reason for a timeline row. */
 export function reasonLine(run: AutoRunView): string | null {
-  if (run.status === "merged") return run.notice ?? null;
-  if (run.noChange && run.notice) return run.notice;
-  return run.reasons?.[0] ?? null;
+  if (run.status === "merged" && run.revert?.status !== "merged") return run.notice ?? null;
+  return run.end?.sentence ?? null;
 }
 
 // ---- Per-button action state: pending, failed with retry ----

@@ -1,0 +1,258 @@
+# Calm and fun execution plan
+
+Codex with Luka, 2026-12-13. Design accepted in [ADR 0066](../adr/0066-calm-and-fun.md). Slice 01 implemented. Next is 02.
+
+## References
+
+The two standalone boards are local run outputs. Open them on Luka's Mac in `~/.codex/visualizations/2026/12/13/01a27133-2857-78c3-ae51-a6d5fc5d4999/`. They have no network dependencies and their switches reset on reload. Select the choices below. A mock illustrates layout and motion. The ADR governs event timing, safety and defaults.
+
+| File | Selected scenes |
+|---|---|
+| `calm-and-fun-01.html` | Thread B, Status A including the plain fallback, Sidebar B, Idle C, Wait A, Finish A |
+| `calm-and-fun-02.html` | Mac C on launch, A for New, B for Inbox, no search icon, 80% warning. iPhone A and C. Attention with opt-in menu icon. Colour A with Engine tint and optional scarf. Motion A, B and C. Sound C. |
+
+Read [the handoff](2026-12-13-calm-and-fun-handoff.md), especially The bar and Rules for building, and both [calm](../research/2026-12-13-ux-calm-default-surface/ledger.md) and [playful](../research/2026-12-13-ux-playful-delight-motion/ledger.md) rows for your slice. Use the calm report's disposition table to track the pointer, keyboard and iPhone route for every moved action. Preserve 0048, 0049 and 0058 except where 0066 changes them. Model labels below are recommendations from the handoff. Never switch accounts or engines automatically.
+
+## Shared checks for every slice
+
+One session and one branch PR per slice in listed order. Keep layout and its new default behaviour behind `calmUi` until slice 21. Keep legacy behaviour testable. Introduce controls and their replacements together so a feature is never temporarily unreachable. Do not start the next slice on a failed stop condition.
+
+- Extend the existing craft gate and QA kit in a throwaway fixture. Follow the handoff's counting algorithm. Count the native and web layers together where needed. Never count a hidden web duplicate as proof of a native target.
+- Capture before and after at Mac 1440×900 and iPhone 390×844, dark first. Check light, text selection, keyboard, VoiceOver, Reduce Motion and contrast. Record motion. Open the images and inspect the actual frames. Report any missing real-device proof.
+- Run `node ops/qa/checks.mjs` for typecheck, lint, test, build and craft before pushing. Include checks and proof in the PR. Update ledger rows with tested references, the slice status here and STATE.md. Respect personal account and merge rules.
+
+| Surface | Fixed controls | Idle fixture | Active fixture | Exposed accessibility nodes |
+|---|---:|---:|---:|---:|
+| Mac Thread | 12 | 18 | 22 | 350 |
+| Mac Home | 8 | 14 | 18 | 220 |
+| iPhone Thread | 9 | 9 | 12 | 180 |
+| iPhone Home | 6 | 6 | 10 | 120 |
+
+Calibrate the fixed, idle and active samples separately. Active adds a dirty diff, quota warning and a working or waiting run. Preserve all urgent signals even if a cap needs review. Verify zero WCAG 2.2 AA violations with automated checks and manual navigation. Calendar time alone never ends rollback.
+
+## Copy one kickoff per session
+
+### 01. Measurement and rollback
+
+Implemented 2026-12-13. Calm UI starts off. Toggle it from Inspector → Health → Preferences, ⌘K → Toggle Calm UI, Mac View or iPhone Settings. No layout switch yet. Luka approved restoring selected reply text on that command after the first run exposed selection loss on palette focus. The rollback check covers both directions, the draft and its selected text, queue, advancing reply, selected transcript text and persistence.
+
+Run `npm run craft -- --only calm-rollback,calm-audit --calm-out <dir>` for screenshots, recordings and per-control JSON. The QA kit uses its own Chrome DevTools client and local axe-core. Budget enforcement waits for 20. The historical element-only opacity check reproduces 47/40/24/17. Mac Thread included Copy and Edit in a transparent sent-message toolbar. Ancestor opacity gives 45/40/24/17. Pinning the sample's read timestamps prevents a millisecond race adding Review update on Home.
+
+| Web surface | Fixed | Idle | Active | Exposed AX idle / active, dark |
+|---|---:|---:|---:|---:|
+| Mac Thread | 31 | 39 | 53 | 188 / 312 |
+| Mac Home | 20 | 34 | 37 | 211 / 257 |
+| Phone Thread | 21 | 21 | 29 | 75 / 162 |
+| Phone Home | 11 | 17 | 18 | 109 / 124 |
+
+Fixed excludes controls repeated per repo and thread, retaining Global Brain and Scratch. Idle opens both repos and shows one read reply. Active adds a waiting decision, 95% five-hour usage and a real one-file thread diff. Never use historical counts as the idle denominator.
+
+`node ops/qa/calm-mac.mjs` combines both WebKit views with the two hit-tested AppKit buttons. Counts matched the desktop table. Run `node ops/qa/iphone-sim.mjs --calm idle --appearance dark --device <QA-simulator>` for each of legacy, idle and active. At 390×844 the native thread totals were 21, 18 and 26 including four SwiftUI controls. Home was 17, 17 and 15. The shorter viewport between safe areas puts the last three Home actions below the fold when the question appears. Simulator evidence leaves real iPhone VoiceOver unverified.
+
+```text
+Run slice 01 of docs/ideas/2026-12-13-calm-and-fun-execution-plan.md only. Opus 5.5, high effort.
+Read ADR 0066, the plan's references and shared checks. Match the chosen boards. Update CU12, CU21.
+Add a persisted calmUi switch in Settings and ⌘K. Start off. Extend ops/qa with a count of visible, uncovered controls by region, accessibility tree counts and accessibility checks. Reproduce the old captures separately from the new fixture. Measure real native controls where a shell replaces web controls.
+Toggle twice with a draft, queued work and a selection. Capture both fixtures at both widths. A deliberately added button must increase the count by one. Run all five repo checks and attach the shared proof.
+Stop here if a draft, selection or in-flight event is lost, or the audit cannot explain a baseline difference.
+```
+
+### 02. Flourish limits
+
+```text
+Run slice 02 of docs/ideas/2026-12-13-calm-and-fun-execution-plan.md only. Opus 5.5, high effort.
+Read ADR 0066, the plan's references and shared checks. Match the chosen boards. Update D01 and D15. Respect the rejection of the D16 experiment.
+Extend motion/governor.ts and utils/companionPolicy.ts. Gate optional visuals, haptics and sounds independently of truthful status. Share cooldowns, counts and variant history. Add a local mark for the last annoying effect. Preserve keyboard behaviour.
+Replay an eight-hour synthetic day with focus, input, power and parallel completions. Verify ADR 0066 caps, no consecutive repeats and no lost alerts. Extend keyboard-motion. Run all five repo checks and attach the shared proof.
+Stop here if any action waits for the governor or a suppressed effect also hides information.
+```
+
+### 03. Power-aware scheduler
+
+```text
+Run slice 03 of docs/ideas/2026-12-13-calm-and-fun-execution-plan.md only. Opus 5.5, high effort.
+Read ADR 0066, the plan's references and shared checks. Match the chosen boards. Update D02.
+Extend mascot/rig/renderer.ts and life.ts. Share a timer at 125 ms per frame. Redraw only on a changed frame. Feed window, visibility, native power and thermal state to the same decision.
+Test pause, resume and integer scales. Measure draw p95 ≤0.5 ms, idle ≤0.3 draws/s and matched 60 s idle power within 10% of Off on Mac. Run all five repo checks and attach the shared proof.
+Stop here if there is an idle loop, hidden draw, unavailable power evidence or a power regression.
+```
+
+### 04. Mac title bar
+
+```text
+Run slice 04 of docs/ideas/2026-12-13-calm-and-fun-execution-plan.md only. Fable 5.2, high effort.
+Read ADR 0066, the plan's references and shared checks. Match the chosen boards. Update CU13, CU22.
+Match Board 1 Thread B. Keep the title menu and inspector. Move density, sound, rename and fork to the menu. Keep contextual diff and warning access. Retain the old running signal until slice 5 replaces it atomically.
+Extend inspector and changes-review. Click native and web controls. Exercise clean, dirty, stale, exhausted and 79/80% weekly and five-hour fixtures. Verify ⌃O and a usable VoiceOver menu. Run all five repo checks and attach the shared proof.
+Stop here if a warning, diff, action or drag region is lost, or the threshold prevents starting.
+```
+
+### 05. Composer and unified status
+
+```text
+Run slice 05 of docs/ideas/2026-12-13-calm-and-fun-execution-plan.md only. Fable 5.2, high effort.
+Read ADR 0066, the plan's references and shared checks. Match the chosen boards. Update CU14, CU23, D06.
+Match Board 1 Thread B and Status A. Consolidate engine, model and effort. Context appears at 70%, Tidy up at 40 characters or multiline. Preserve +, attachments, dictation, manual picks, stop, steer, queue and background supervisor. Replace duplicate active-run indicators together. Keep the same plain fallback in Quiet and Off.
+Extend composer, tidy-stream and companion-behaviour. Measure five resting controls and 0 px button drift. Exercise background work, failure and an approval with a draft. Check one announcement per event in all modes. Run all five repo checks and attach the shared proof.
+Stop here if a typed correction hides an approval, the model changes silently or a status disappears.
+```
+
+### 06. Finished replies
+
+```text
+Run slice 06 of docs/ideas/2026-12-13-calm-and-fun-execution-plan.md only. Fable 5.2, high effort.
+Read ADR 0066, the plan's references and shared checks. Match the chosen boards. Update CU15, CU23.
+Match Thread B and Board 2 iPhone C. Keep prose visible, model and duration in plain metadata, Copy and More on the latest reply and Hand off inside More. Older Mac actions reveal on hover or focus. Retain contextual diff review and file outputs.
+Extend focus-ring, changes-review and stream-shift. Tab to older actions and verify live text selection and 44 pt iPhone actions. Run all five repo checks and attach the shared proof.
+Stop here if a hidden action becomes unreachable, an edited file vanishes or reading moves.
+```
+
+### 07. Idle life
+
+```text
+Run slice 07 of docs/ideas/2026-12-13-calm-and-fun-execution-plan.md only. Fable 5.2, high effort.
+Read ADR 0066, the plan's references and shared checks. Match the chosen boards. Update D03.
+Match Board 1 Idle C with the exact schedule in ADR 0066. Implement tuft wiggle, stretch, yawn, look up, scratch, sway, hop and wave. Use the existing rig and scheduler. Include On, Quiet, Off and session hide.
+Use a seeded clock. Check both sleep boundaries, the 120 px cursor radius and every freeze. Assert a changing frame before testing zero draws under input. Extend a11y-modes. Run all five repo checks and attach the shared proof.
+Stop here if a burst exceeds five seconds or a character moves while typing, reading or selecting.
+```
+
+### 08. Waiting and first words
+
+```text
+Run slice 08 of docs/ideas/2026-12-13-calm-and-fun-execution-plan.md only. Fable 5.2, high effort.
+Read ADR 0066, the plan's references and shared checks. Match the chosen boards. Update D04.
+Match Board 1 Wait A. Extend waitingTimeline and WaitingLine through the unified slot. Reserve the reply space, use one 1.2 s ribbed cycle with a bounded burst, then a still cue. Keep the 60 s stall warning. Track new text only.
+Update waiting-timeline, stream-perf and stream-shift. Check 300 ms, 400 ms, 3 s, 10 s and 60 s with early, stalled and streaming responses. Require zero movement of a previously visible line. Run all five repo checks and attach the shared proof.
+Stop here if a short turn flashes, a step is invented or the view shifts.
+```
+
+### 09. Finish and return
+
+```text
+Run slice 09 of docs/ideas/2026-12-13-calm-and-fun-execution-plan.md only. Fable 5.2, high effort.
+Read ADR 0066, the plan's references and shared checks. Match the chosen boards. Update D05.
+Match Board 1 Finish A. Apply the 20 s or away rule and the summary card exception. Use one combined return result. Keep failed and waiting outcomes distinct from success. Preserve notification thresholds.
+Extend companion-behaviour. Replay 19.9 and 20 s runs, mixed outcomes, return within and beyond two hours and reduced motion. Check caps under a burst of completions. Run all five repo checks and attach the shared proof.
+Stop here if success is shown on failure, an approval is buried or return replays twice.
+```
+
+### 10. Mac Home and Inbox
+
+```text
+Run slice 10 of docs/ideas/2026-12-13-calm-and-fun-execution-plan.md only. Fable 5.2, high effort.
+Read ADR 0066, the plan's references and shared checks. Match the chosen boards. Update CU16.
+Match Board 2 Mac A, B and C. Restore the last active thread, retain launch targets and drafts. Centre New thread. Put triage in one Inbox with four filters, digests, PRs, CI and health. Keep existing memory controls reachable with no new sync authority.
+Test ⌘N, ⌘1, restore, deep links, waiting, failed, healthy and unread states. Count five page controls on a clean Home. Run all five repo checks and attach the shared proof.
+Stop here if a new prompt targets the wrong project or any unresolved item is hidden.
+```
+
+### 11. Sidebar and mini poses
+
+```text
+Run slice 11 of docs/ideas/2026-12-13-calm-and-fun-execution-plan.md only. Fable 5.2, high effort.
+Read ADR 0066, the plan's references and shared checks. Match the chosen boards. Update CU17, D06.
+Match Board 1 Sidebar B and Board 2 Mac. Extend StateGlyph using U05 states and the 16-grid art. Keep New, Inbox and Collapse. Deduplicate waiting and pinned rows. Retain project context, filter, system theme override and degraded connection. Keep search in ⌘K and menus.
+Extend sidebar-row-height. Count nine idle sidebar controls. Verify arrow navigation, focus actions, error visibility and one row per thread even with pinned, collapsed and urgent states. Run all five repo checks and attach the shared proof.
+Stop here if failure is only a dim pose, a thread duplicates or a project command needs a mouse.
+```
+
+### 12. iPhone root and thread
+
+```text
+Run slice 12 of docs/ideas/2026-12-13-calm-and-fun-execution-plan.md only. Fable 5.2, high effort.
+Read ADR 0066, the plan's references and shared checks. Match the chosen boards. Update CU18.
+Match Board 2 iPhone A and C. Keep the ten-minute rule, notification routing, Projects and Inbox sheets, Back, title menu and Inspector. Use native controls and the existing SwiftUI composer bridge. Guard against web duplicates and glass over text.
+Test at 390 pt, 44 pt targets, absences of 9 min 59 s and 10 min, cold restore, sheet swipes, dictation, selection and Reduce Transparency. Inspect simulator shots and verify VoiceOver on device. Run all five repo checks and attach the shared proof.
+Stop here if a control overlaps text, focus is trapped, or native and web drafts disagree.
+```
+
+### 13. Palette and shortcuts
+
+```text
+Run slice 13 of docs/ideas/2026-12-13-calm-and-fun-execution-plan.md only. Fable 5.2, high effort.
+Read ADR 0066, the plan's references and shared checks. Match the chosen boards. Update CU19.
+Extend CommandPalette.tsx with command, project and slash prefixes, highlighted fuzzy matches, stable groups, recency and shortcut hints. Mirror actions in native menus. Check shortcut collisions before binding.
+Extend keyboard-motion and focus-ring. Test search for Tidy up, Hand off and Transcript density, Escape focus return and keyboard access to each moved control. Run all five repo checks and attach the shared proof.
+Stop here if an existing command vanishes, ordering jumps while typing or a shortcut collides.
+```
+
+### 14. Local usage counters
+
+```text
+Run slice 14 of docs/ideas/2026-12-13-calm-and-fun-execution-plan.md only. Opus 5.5, high effort.
+Read ADR 0066, the plan's references and shared checks. Match the chosen boards. Update CU20 and CU22. Respect the rejection of the D16 experiment.
+Store local aggregate counts for empty searches, tucked actions, rollbacks, time to first action, unwarned quota walls and effect fires, suppressions and annoyance marks. Use the existing SQLite store and retro. No query text, prompts, daily ratings or mode switching.
+Test synthetic events, restart, no network traffic and <1 ms client overhead. Verify a known event changes the summary exactly once. Begin the observation period only after full rollout. Run all five repo checks and attach the shared proof.
+Stop here if records contain content, leave the machine or change the selected mode.
+```
+
+### 15. Identity
+
+```text
+Run slice 15 of docs/ideas/2026-12-13-calm-and-fun-execution-plan.md only. Fable 5.2, high effort.
+Read ADR 0066, the plan's references and shared checks. Match the chosen boards. Update D11, D13.
+Match Board 2 Colour A and Engine tint. Keep the body, iris, lilac and amber rules. Use a tiny engine accessory plus textual attribution. Offer Original and a manual scarf. Never infer an engine while unresolved.
+Extend rig pixel tests, contrast and token-lint. Check all engines, unknown engine, handoff, failed, waiting and 1×/2×. Restrict the idle-chroma exception to the approved art. Run all five repo checks and attach the shared proof.
+Stop here if a tint could be mistaken for status or the engine label becomes redundant and disappears.
+```
+
+### 16. Send and attach
+
+```text
+Run slice 16 of docs/ideas/2026-12-13-calm-and-fun-execution-plan.md only. Fable 5.2, high effort.
+Read ADR 0066, the plan's references and shared checks. Match the chosen boards. Update D07.
+Match Board 2 Motion A and B. Use interruptible shared-element motion, 300 ms send and 250 ms attach. Render and dispatch immediately. Catch for two frames, at most three times per ten seconds. Keep an instant fallback.
+Extend composer and keyboard-motion. Compare p95 over 50 sends per arm. Interrupt with a second send. Verify no motion from keyboard or Reduce Motion. Run all five repo checks and attach the shared proof.
+Stop here if the effect increases send-to-paint time, duplicates a bubble or moves existing text.
+```
+
+### 17. Raised hand across devices
+
+```text
+Run slice 17 of docs/ideas/2026-12-13-calm-and-fun-execution-plan.md only. Fable 5.2, high effort.
+Read ADR 0066, the plan's references and shared checks. Match the chosen boards. Update D08.
+Match Board 2 Attention. Use one question identity across both bars, RunLiveActivity, Island and optional menu icon. Keep the existing count. Reconcile on foreground and clear the waiting pose on reply. No new push service.
+Test one alert per question and hand drop within two seconds on connected surfaces. Lock a real phone through a run, test stale and resumed states and inspect redaction. Run all five repo checks and attach the shared proof.
+Stop here if a lock surface leaks content, a stale update looks current or a reply alerts twice.
+```
+
+### 18. Flag plant
+
+```text
+Run slice 18 of docs/ideas/2026-12-13-calm-and-fun-execution-plan.md only. Fable 5.2, high effort.
+Read ADR 0066, the plan's references and shared checks. Match the chosen boards. Update D09, D15.
+Match Board 2 Motion C. Trigger only on confirmed merge. Two seconds, a short hop, 5×7 pennant, up to eight local particles, at most three flags per session. Coalesce batches with finish and respect shared caps.
+Replay five merges in a minute, redelivery, failed CI and a new session. Verify one celebration, still equivalent and no repeat on reload. Run all five repo checks and attach the shared proof.
+Stop here if a pending PR earns a flag, effects cross text or duplicate the summary hop.
+```
+
+### 19. Away sounds and haptics
+
+```text
+Run slice 19 of docs/ideas/2026-12-13-calm-and-fun-execution-plan.md only. Fable 5.2, high effort.
+Read ADR 0066, the plan's references and shared checks. Match the chosen boards. Update D14.
+Match Board 2 Sound C. Keep Felt, honour saved preferences and deduplicate across shell, app and notifications. Only Needs you and Done default on while away. Make merge sound optional. Prototype two taps 90 ms apart and a rising triple at 0/90/180 ms with a 30 s cooldown.
+Check focused, away, muted, existing opt-out and concurrent events. Test custom feedback on real hardware before enabling it. No sound from typing, streaming or idle. Run all five repo checks and attach the shared proof.
+Stop here if a saved setting changes, the same event rings twice or a device cannot fall back safely.
+```
+
+### 20. Enforce budgets
+
+```text
+Run slice 20 of docs/ideas/2026-12-13-calm-and-fun-execution-plan.md only. Opus 5.5, high effort.
+Read ADR 0066, the plan's references and shared checks. Match the chosen boards. Update CU21. Keep the D16 experiment off.
+Promote the audit to required craft checks. Once green, enable calmUi by default while respecting explicit choices. Keep instant rollback available. Start the 14-day window on full use. Compare local counters after full rollout, including failures with no prior warning and frequently used tucked actions.
+Prove a stray button, an inaccessible action and an extra announcement each fail the appropriate gate. Review annoyance rates and cut or halve effects marked more than once per 50 fires. Run all five repo checks and attach the shared proof.
+Stop here if a cap encourages hiding a critical signal or the measurement fixture is unstable.
+```
+
+### 21. Retire the old layout
+
+```text
+Run slice 21 of docs/ideas/2026-12-13-calm-and-fun-execution-plan.md only. Opus 5.5, high effort.
+Read ADR 0066, the plan's references and shared checks. Match the chosen boards. Update CU11, CU21.
+Only after at least 14 clean days of full use, review counter evidence, keep user settings and remove the legacy layout and flag in a separate PR. Retain permanent checks.
+Require zero rollbacks, measured palette zero-result rate below 2%, no unresolved access loss or unwarned quota regression. Test upgrade and retained drafts. Run all five repo checks and attach the shared proof.
+Stop here if the evidence is missing, a regression remains or any rollback restarts the clock.
+```

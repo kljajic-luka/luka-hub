@@ -323,6 +323,7 @@ import {
   buildKickoffBuildPrompt,
   pickCodingTeammate
 } from "./utils/dayOne.ts";
+import { toggleCalmUi, useCalmUi } from "./utils/calmUi.ts";
 import { installSoundsBridge, playSound, setSoundsEnabled, soundsEnabled } from "./utils/sounds.ts";
 import {
   capacityBanner,
@@ -353,6 +354,7 @@ import {
   answerTidyDefaults,
   answerTidyQuestion,
   cancelTidy,
+  clearTidyOnEmpty,
   createTidyStream,
   dropTidyQuestion,
   dropTidyRef,
@@ -418,6 +420,7 @@ import { useNativeSidebar } from "./hooks/useNativeSidebar.ts";
 import { useTitlebarRow } from "./hooks/useTitlebarRow.ts";
 import { nextDensity } from "./utils/turnAnatomy.ts";
 import { CHAIN_PRESETS } from "./utils/format.ts";
+import { answersPromptKey } from "./utils/questionCard.ts";
 import { DensityToggle } from "./components/thread/DensityToggle.tsx";
 import { applyTabPresence, deriveTabPresence } from "./utils/tabPresence.ts";
 import {
@@ -753,6 +756,7 @@ export function App() {
       return false;
     }
   });
+  const calmUi = useCalmUi();
   const [soundEnabled, setSoundEnabledState] = useState<boolean>(() => soundsEnabled());
   // The iPhone app's Settings → Sounds switch, and this page's own switch, in one state.
   useEffect(() => installSoundsBridge(setSoundEnabledState), []);
@@ -2666,6 +2670,12 @@ export function App() {
 
   const tidyHere = tidy.phase !== "idle" && tidy.key === draftKey ? tidy : null;
   const tidyRunning = tidyHere?.phase === "streaming";
+  useLayoutEffect(() => {
+    const next = clearTidyOnEmpty(tidy, draftKey, prompt);
+    if (next === tidy) return;
+    setTidy(next);
+    setTidyField({ height: 0, scrollTop: 0, limit: 0 });
+  }, [tidy, draftKey, prompt, setTidy]);
   const tidyStreamHere = tidyRunning ? tidyStream : null;
   // The layer over the box goes away: the box shows the same place. Where the words landed,
   // or after Esc or a failure where his own text was scrolled to at the press.
@@ -3019,6 +3029,7 @@ export function App() {
         agent: "luka",
         content: opts.promptText,
         metadata: {
+          ...(opts.questionReply ? { questionReplyTo: opts.questionReply.messageId } : {}),
           ...(opts.tidyFrame && opts.tidyFrameShown ? { tidyFrame: { ...opts.tidyFrame, text: opts.tidyFrameShown } } : {}),
           ...(opts.files ? { attachments: opts.files.receipts, ...(opts.files.provisional ? { attachmentsPending: true } : {}) } : {})
         },
@@ -3052,7 +3063,7 @@ export function App() {
         startedAt: new Date().toISOString()
       });
       const restorePosition = opts.placeAtTop && activeThreadIdRef.current === opts.threadId && viewModeRef.current === "thread"
-        ? placePrompt(opts.threadId, userId) : undefined;
+        ? placePrompt(opts.threadId, opts.questionReply ? answersPromptKey(opts.questionReply.messageId) : userId) : undefined;
       const observed = opts.observedQuestionId;
       const clientSendId = opts.followUp?.id ?? opts.files?.clientSendId ?? (observed || opts.questionReply || opts.files ? userId : undefined);
       updateThreadMessages(opts.threadId, (prev) => [
@@ -5580,12 +5591,6 @@ export function App() {
     if (!isAccountAgent(selectedAgent)) return undefined;
     return accountsState.accounts?.find((a) => a.agent === selectedAgent)?.selection.model;
   }, [accountsState.accounts, selectedAgent]);
-  const autoRunModelLabel = useMemo(() => {
-    const agy = accountsState.accounts?.find((a) => a.agent === "antigravity");
-    const sel = agy?.selection.model;
-    const label = agy?.models.find((m) => m.id === sel)?.label;
-    return label ? `${label}${agy?.selection.effort ? ` (${agy.selection.effort})` : ""}` : null;
-  }, [accountsState.accounts]);
 
   canAutoReloadRef.current = !anyRunBusy && !voiceBusy && Object.keys(draftsByThread).length === 0;
 
@@ -6165,6 +6170,7 @@ export function App() {
       personas,
       chains: CHAIN_PRESETS,
       theme,
+      calmUi,
       soundEnabled,
       pendingReviewCount: viewMode === "hub" ? pendingReviewItems.length : reviewItems.length,
       inspectorOpen: inspectorLayoutMode === "sheet" ? mobileInspectorOpen : inspector.open,
@@ -6221,6 +6227,7 @@ export function App() {
       toggleSidebar: () => (narrow ? setMobileNavOpen((v) => !v) : handleToggleSidebarRail()),
       cycleDensity: () => setDensity(nextDensity(density)),
       toggleTheme,
+      toggleCalmUi,
       toggleSound,
       openMascotLab: () => setMascotLabOpen(true)
     }
@@ -6608,7 +6615,7 @@ export function App() {
   );
 
   return (
-    <div className="studio-shell flex w-full overflow-hidden bg-surface-canvas text-fg">
+    <div data-calm-ui={calmUi} className="studio-shell flex w-full overflow-hidden bg-surface-canvas text-fg">
       {/* Desktop sidebar: shown from 900 px, hidden (drawer) below (ADR 0048 B4); 220–360 px, remembered. */}
       <aside
         ref={sidebarRef}
@@ -6776,7 +6783,7 @@ export function App() {
                   data-checkout={shownChanges.changes?.uncommitted?.checkout}
                   data-revision={shownChanges.changes?.revision}
                   data-state={selectedChanges.status}
-                  aria-label={`Review changes. ${mainFolder ? "Main folder" : selectedChanges.label}: ${changesView ? totalsLabel(changesView) : selectedChanges.note ?? "Unavailable"}${stagedCount > 0 ? `, ${stagedCount} staged` : ""}${changesHeadline ? `. ${changesHeadline}` : ""}`}
+                  aria-description={changesView ? totalsLabel(changesView) : selectedChanges.note ?? "Unavailable"}
                   title={changesView
                     ? `Review ${selectedChanges.label}: ${changedCount} changed file${changedCount === 1 ? "" : "s"} (${totalsText(changesView.files, changesView.totalAdditions, changesView.totalDeletions)})`
                     : `${selectedChanges.label}: ${selectedChanges.note ?? "Unavailable"}`}
@@ -6784,8 +6791,9 @@ export function App() {
                 >
                   {/* "partial" needs the room of the icon and the word "files" where the title bar is narrow. */}
                   <GitBranch className={`h-3.5 w-3.5 shrink-0 ${changesView && isPartial(changesView.files) ? "titlebar-low hidden sm:block" : ""}`} />
-                  <span className="hidden lg:inline">{mainFolder ? "Main folder" : selectedChanges.label}</span>
-                  {changesHeadline && <span>{changesHeadline}</span>}
+                  <span className="sr-only">Review changes. </span>
+                  <span className="sr-only lg:not-sr-only">{mainFolder ? "Main folder" : selectedChanges.label}</span>
+                  {changesHeadline && <span> {changesHeadline}</span>}
                   {changesView && <>
                     <span>{changedCount}</span>
                     {stagedCount > 0 && <span>· {stagedCount} staged</span>}
@@ -7678,7 +7686,6 @@ export function App() {
             onOpenChange={setAutoRunSheetOpen}
             state={autoRunState}
             onState={setAutoRunState}
-            modelLabel={autoRunModelLabel}
             onOpenThread={(threadId) => void openAutoRunThread(threadId)}
             {...(showAccountControls
               ? {

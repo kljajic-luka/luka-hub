@@ -71,6 +71,7 @@ const ICONS: Record<string, typeof Home> = {
   "sync-brain": RefreshCw,
   "brain-digest": Sparkles,
   "grok-safe-pack": ShieldCheck,
+  "toggle-calm-ui": Layers,
   "toggle-sound": Volume2,
   "mascot-lab": FlaskConical,
   chain: Play,
@@ -111,6 +112,8 @@ export function CommandPalette({
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const keyboardNavigation = useRef(false);
+  const replySelection = useRef<Range | null>(null);
+  const restoreReply = useRef(false);
   const listId = useId();
 
   function changeQuery(value: string) {
@@ -137,6 +140,7 @@ export function CommandPalette({
       icon: iconFor(c),
       // A review chain asks for its goal here; everything else closes the palette first.
       run: () => {
+        restoreReply.current = c.id === "toggle-calm-ui";
         if (c.group !== "Review chains") closeAndReset();
         c.run();
       }
@@ -208,6 +212,23 @@ export function CommandPalette({
         <Dialog.Overlay className="anim-palette-overlay fixed inset-0 z-50 bg-[var(--scrim)]" />
         <Dialog.Content
           aria-describedby={undefined}
+          // Focusing the search input clears document selection. Only a layout toggle
+          // should put it back. Other commands may deliberately move to another view.
+          onOpenAutoFocus={() => {
+            const selection = window.getSelection();
+            if (!selection?.rangeCount || selection.isCollapsed) return;
+            const range = selection.getRangeAt(0);
+            const list = document.querySelector('[data-craft="message-list"]');
+            if (list?.contains(range.commonAncestorContainer)) replySelection.current = range.cloneRange();
+          }}
+          onCloseAutoFocus={(event) => {
+            const range = replySelection.current;
+            if (!restoreReply.current || !range || range.collapsed || !range.commonAncestorContainer.isConnected) return;
+            event.preventDefault();
+            const selection = window.getSelection();
+            selection?.removeAllRanges();
+            selection?.addRange(range);
+          }}
           className="anim-palette fixed inset-x-0 bottom-0 z-50 flex max-h-[85dvh] flex-col rounded-t-2xl bg-surface-overlay shadow-[var(--shadow-elevated)] sm:inset-x-auto sm:bottom-auto sm:left-[calc(50%-17.5rem)] sm:top-[14vh] sm:max-h-[68vh] sm:w-[35rem] sm:rounded-xl"
         >
           <Dialog.Title className="sr-only">Command palette</Dialog.Title>

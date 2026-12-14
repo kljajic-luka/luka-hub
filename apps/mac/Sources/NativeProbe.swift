@@ -23,6 +23,25 @@ final class NativeProbe {
       var out: [String: Any] = [:]
       out["launchFrame"] = [app.window.frame.width, app.window.frame.height]
       _ = await js("window.__side = () => (window.__lukaNativeSidebar ? window.open('', 'luka-sidebar') : window).document; 1")
+      if ProcessInfo.processInfo.environment["LUKA_HUB_PROBE_PART"] == "calm" {
+        app.window.setFrame(NSRect(x: 20, y: 40, width: 1440, height: 900), display: true)
+        for surface in ["home", "thread"] {
+          if surface == "thread" {
+            _ = await js("""
+              [...__side().querySelectorAll('[data-state] button')].find(b => b.textContent.includes("Practice streaks on the home screen"))?.click()
+              """)
+          }
+          await pause(1500)
+          out[surface] = [
+            "calm": await js("document.querySelector('[data-calm-ui]')?.dataset.calmUi") ?? "",
+            "native": app.chrome.exposedButtons(),
+            "web": await js("JSON.stringify(window.qaVisibleControls(document))") ?? "",
+            "sidebar": await js("JSON.stringify(__side() === document ? [] : window.qaVisibleControls(__side()))") ?? ""
+          ]
+        }
+        write(out)
+        exit(0)
+      }
       if ProcessInfo.processInfo.environment["LUKA_HUB_PROBE_PART"] == "sidebar" {
         write(await sidebarReport())
         exit(0)

@@ -174,7 +174,7 @@ export function AgentStatusBar({
         <Popover.Trigger asChild>
           <button
             type="button"
-            aria-label={`Agent: ${chipLabel}${pendingGrokCount ? `, ${pendingGrokCount} waiting` : ""}${modeControl && !isEditLocked ? `, ${modeLabel} mode` : ""}. Open agent status`}
+            aria-label={`Agent: ${chipLabel}${compactLabel ? `, ${compactLabel}` : ""}${pendingGrokCount ? `, ${pendingGrokCount} waiting` : ""}${modeControl && !isEditLocked ? `, ${modeLabel} mode` : ""}. Open agent status`}
             className="hit-44 inline-flex h-8 min-w-0 items-center gap-1.5 rounded-md px-2 text-ui font-medium text-fg transition-colors hover:bg-surface-hover data-[state=open]:bg-surface-hover sm:gap-2 sm:px-2.5"
           >
             <AgentIcon agentId={selectedAgent} size={18} />

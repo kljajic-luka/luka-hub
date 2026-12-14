@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { AutoRunAccountView, AutoRunState, AutoRunView } from "../src/types.ts";
+import type { AutoRunAccountView, AutoRunEndView, AutoRunState, AutoRunView } from "../src/types.ts";
 import {
   actionReducer,
   budgetUse,
@@ -50,9 +50,14 @@ function run(overrides: Partial<AutoRunView> = {}): AutoRunView {
     canDiscard: false,
     canRevert: false,
     needsYou: false,
+    end: null,
+    agent: { engine: "antigravity", family: "Gemini", model: "Gemini 4 Hydrogen", effort: "high" },
     ...overrides
   };
 }
+
+/** An ending as the server sends it. */
+const ended = (kind: AutoRunEndView["kind"], sentence: string, group: AutoRunEndView["group"], more: Partial<AutoRunEndView> = {}): AutoRunEndView => ({ kind, sentence, group, ...more });
 
 function state(runs: AutoRunView[], overrides: Partial<AutoRunState> = {}): AutoRunState {
   return {
@@ -142,22 +147,48 @@ describe("auto-run timeline and receipts", () => {
     ]);
   });
 
-  it("explains held, failed and reverted runs in plain words", () => {
-    expect(receiptLines(run({ status: "held", reasons: ["STATE.md is off limits."] }))).toEqual(["Held: nothing pushed.", "STATE.md is off limits."]);
-    expect(receiptLines(run({ status: "held", dryRun: true }))[0]).toBe("Dry run: checked, nothing pushed.");
-    expect(statusWords(run({ status: "merged", revert: { status: "merged", at: "x", mergeCommit: "1234567890" } })).label).toBe("Reverted");
-    expect(statusWords(run({ status: "ready" }))).toEqual({ label: "PR ready", tone: "warn" });
+  it("draws the ending the server decided: its sentence on the row, its detail in the receipt (ADR 0065)", () => {
+    const sentence = "The fix is in the auto-runner itself, which a run may not change.";
+    const detail = "The run is marked stopped before the push is read.";
+    const held = run({ status: "held", reasons: [sentence], end: ended("protected", sentence, "needs-you", { detail, action: "fix" }) });
+    expect(statusWords(held)).toEqual({ label: "Needs you", tone: "warn" });
+    expect(reasonLine(held)).toBe(sentence);
+    // The reason that only repeats the sentence is not shown twice.
+    expect(receiptLines(held)).toEqual([sentence, detail]);
+    const kept = run({ status: "held", reasons: ["Touches STATE.md (protected)."], end: ended("protected", sentence, "needs-you") });
+    expect(receiptLines(kept)).toEqual([sentence, "Touches STATE.md (protected)."]);
   });
 
-  it("shows why a completed no-change run finished on the row and in its receipt", () => {
-    const notice = "PR #161 fixed model selection per thread.";
-    const result = run({ status: "held", noChange: true, notice, reasons: ["The agent found nothing to change."] });
-    expect(statusWords(result).label).toBe("No change");
-    expect(reasonLine(result)).toBe(notice);
-    expect(receiptLines(result)).toEqual(["No change. Nothing was pushed.", notice]);
-    expect(reasonLine({ ...result, notice: undefined })).toBe("The agent found nothing to change.");
-    expect(reasonLine({ ...result, noChange: undefined, reasons: ["Worktree setup failed."] })).toBe("Worktree setup failed.");
-    expect(statusWords({ ...result, dryRun: true }).label).toBe("Dry run");
+  it("three truths that used to be one \"No change\" read differently", () => {
+    const fixed = run({ status: "held", end: ended("already-fixed", "Already fixed in #248", "fixed", { fixedBy: "#248", action: "still-happens" }) });
+    const second = run({ status: "held", end: ended("second-opinion", "Gemini could not make it happen. Another agent tries.", "again") });
+    const decision = run({ status: "held", end: ended("decision", "Should the brief open the last thread or the newest one?", "needs-you", { action: "answer" }) });
+    expect([fixed, second, decision].map((r) => statusWords(r))).toEqual([
+      { label: "Already fixed", tone: "ok" },
+      { label: "Second opinion", tone: "idle" },
+      { label: "Needs you", tone: "warn" }
+    ]);
+    expect([fixed, second, decision].map(reasonLine)).toEqual([
+      "Already fixed in #248",
+      "Gemini could not make it happen. Another agent tries.",
+      "Should the brief open the last thread or the newest one?"
+    ]);
+    for (const r of [fixed, second, decision]) expect(receiptLines(r).join(" ")).not.toMatch(/No change|Held/);
+  });
+
+  it("names the other endings without status words of its own", () => {
+    expect(statusWords(run({ status: "merged", end: ended("undone", "Undone", "quiet"), revert: { status: "merged", at: "x", mergeCommit: "1234567890" } })).label).toBe("Undone");
+    expect(statusWords(run({ status: "ready", end: ended("pr-open", "The checks on GitHub stayed red.", "needs-you", { action: "look" }) }))).toEqual({ label: "PR ready", tone: "warn" });
+    expect(statusWords(run({ status: "held", dryRun: true, end: ended("dry-run", "Dry run. Nothing was pushed.", "quiet") })).label).toBe("Dry run");
+    expect(statusWords(run({ status: "failed", end: ended("retry", "The agent ran out of time. Another try starts by itself.", "again") }))).toEqual({ label: "Trying again", tone: "idle" });
+    expect(statusWords(run({ status: "stopped", end: ended("stopped", "Stopped", "quiet", { action: "try-again" }) }))).toEqual({ label: "Stopped", tone: "idle" });
+    expect(receiptLines(run({ status: "ready", prUrl: "https://github.com/o/r/pull/9", end: ended("pr-open", "The checks on GitHub stayed red.", "needs-you") }))).toEqual([
+      "The checks on GitHub stayed red.",
+      "PR #9 is open."
+    ]);
+    // A run that is still going has no ending yet.
+    expect(statusWords(run())).toEqual({ label: "Running", tone: "live" });
+    expect(reasonLine(run())).toBeNull();
   });
 
   it("names the topic from the claim, then the title, then the finding", () => {

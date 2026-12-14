@@ -3,7 +3,7 @@ import type { Context, Env, Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import type { HubDatabase } from "../db.js";
 import { syncAutoRunOutcomeToRetro } from "../retro.js";
-import { FINDING_STATUSES, frictionFinding, type FindingStatus } from "./findings.js";
+import { FINDING_STATUSES, frictionFinding, parseJobPick, type FindingStatus } from "./findings.js";
 import { parseLane } from "./lanes.js";
 import { OUTCOME_VERDICTS, type OutcomeVerdict } from "./outcomes.js";
 import { RunnerError } from "./runner.js";
@@ -113,6 +113,13 @@ export function registerAutoRunRoutes<E extends Env>(app: Hono<E>, service: Auto
     const b = await body(c);
     if (typeof b.on !== "boolean") return c.json({ error: "on must be true or false" }, 400);
     return c.json({ ...service.setKillSwitch(b.on), state: service.state() });
+  });
+
+  app.put("/api/auto-runs/pause", async (c) => {
+    if (!service) return c.json(off, 404);
+    const b = await body(c);
+    if (typeof b.paused !== "boolean") return c.json({ error: "paused must be true or false" }, 400);
+    return c.json({ ...service.setPaused(b.paused), state: service.state() });
   });
 
   app.put("/api/auto-runs/cap", async (c) => {
@@ -231,7 +238,13 @@ export function registerAutoRunRoutes<E extends Env>(app: Hono<E>, service: Auto
  * The finding queue (ADR 0032, slice 2). Luka's one tap works whether or not auto-runs are
  * on in this hub: the finding waits in the queue for the next batch.
  */
-export function registerFindingRoutes<E extends Env>(app: Hono<E>, db: HubDatabase, service: AutoRunService | undefined, now: () => Date = () => new Date()): void {
+export function registerFindingRoutes<E extends Env>(
+  app: Hono<E>,
+  db: HubDatabase,
+  service: AutoRunService | undefined,
+  now: () => Date = () => new Date(),
+  opts: { /** Writes the job's short title in the background (ADR 0065). */ nameJob?: (id: number, note: string) => void } = {}
+): void {
   const id = (c: Context) => {
     const n = Number(String(c.req.param("id") ?? "").replace(/^f/i, ""));
     return Number.isInteger(n) && n > 0 ? n : null;
@@ -306,6 +319,8 @@ export function registerFindingRoutes<E extends Env>(app: Hono<E>, db: HubDataba
   // "This got in my way": one tap from anywhere in the hub.
   app.post("/api/findings/friction", async (c) => {
     const b = await body(c);
+    const pick = parseJobPick(b.pick);
+    if (pick && "error" in pick) return c.json({ error: pick.error }, 400);
     const input = frictionFinding({
       note: typeof b.note === "string" ? b.note : "",
       route: typeof b.route === "string" ? b.route.slice(0, 300) : "/",
@@ -313,12 +328,42 @@ export function registerFindingRoutes<E extends Env>(app: Hono<E>, db: HubDataba
       ...(typeof b.width === "number" && Number.isFinite(b.width) ? { width: Math.round(b.width) } : {}),
       ...(typeof b.theme === "string" ? { theme: b.theme.slice(0, 20) } : {}),
       ...(typeof b.threadId === "string" ? { threadId: b.threadId } : {}),
-      ...(typeof b.messageId === "string" ? { messageId: b.messageId } : {})
+      ...(typeof b.messageId === "string" ? { messageId: b.messageId } : {}),
+      ...(pick ? { pick } : {})
     });
     if ("error" in input) return c.json({ error: input.error }, 400);
     const { finding, created } = db.findings.observe(input, now());
-    service?.findingsChanged();
-    return c.json({ finding: findingView(finding), created }, created ? 201 : 200);
+    // The card shows the note's first words until a fast model has written a real title.
+    if (!finding.shortTitle) opts.nameJob?.(finding.id, typeof b.note === "string" ? b.note : finding.title);
+    const joined = !created && ["queued", "claimed", "building"].includes(finding.status);
+    service?.findingsChanged({ wake: created ? "job_added" : false });
+    return c.json({ finding: findingView(finding), created, ...(joined ? { joined: true, message: "Already working on it" } : {}) }, created ? 201 : 200);
+  });
+
+  /** Approves QA-kit sweep findings so they join the self-starting queue (ADR 0065 decision 13). */
+  app.post("/api/findings/approve-qa", (c) => {
+    if (!service) {
+      const approved = db.findings.approveAllQa(now());
+      return c.json({ approved: approved.map(findingView) });
+    }
+    const approved = service.approveQaFindings();
+    return c.json({ approved: approved.map(findingView), state: service.state() });
+  });
+
+  app.post("/api/findings/:id/approve", (c) => {
+    const n = id(c);
+    if (!n) return c.json({ error: "Unknown finding." }, 404);
+    try {
+      if (!service) {
+        const f = db.findings.approve(n, now());
+        if (!f) return c.json({ error: "Unknown finding." }, 404);
+        return c.json({ finding: findingView(f) });
+      }
+      const [f] = service.approveQaFindings(n);
+      return c.json({ finding: findingView(f), state: service.state() });
+    } catch (err) {
+      return fail(c, err);
+    }
   });
 
   app.post("/api/findings/:id/decline", async (c) => {

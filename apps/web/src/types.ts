@@ -350,9 +350,62 @@ export interface ThreadRecord {
 export type AutoRunStatus = "running" | "merged" | "ready" | "held" | "failed" | "stopped";
 export type AutoRunPhase = "preparing" | "building" | "checking" | "publishing" | "waiting-ci" | "reviewing" | "merging";
 
+/** How a run ended (ADR 0065). The server decides it and writes the sentence; the app only draws it. */
+export type AutoRunEndKind =
+  | "merged"
+  | "already-fixed"
+  | "second-opinion"
+  | "cant-reproduce"
+  | "protected"
+  | "decision"
+  | "too-large"
+  | "pr-open"
+  | "retry"
+  | "interrupted"
+  | "waiting-usage"
+  | "stopped"
+  | "closed"
+  | "undone"
+  | "tries-used"
+  | "dry-run"
+  | "superseded";
+
+export interface AutoRunEndView {
+  kind: AutoRunEndKind;
+  /** One plain sentence for Luka. */
+  sentence: string;
+  /** The longer text: the diagnosis, the question, what was checked. */
+  detail?: string;
+  /** "#248", for "Already fixed in #248". */
+  fixedBy?: string;
+  /** When the job can start again (out of usage). */
+  until?: string;
+  /** Where it belongs: a fixed line, Needs you, nothing (the hub goes on by itself), or a quiet line. */
+  group: "fixed" | "needs-you" | "again" | "quiet";
+  /** The one thing Luka can do about it. */
+  action?: "still-happens" | "add-detail" | "fix" | "answer" | "look" | "try-again";
+}
+
+/** The agent and model a run really ran on. */
+export interface AutoRunAgentView {
+  engine: "claude" | "antigravity" | "codex";
+  /** "Claude", "Gemini", "Codex". */
+  family: string;
+  /** "Sonnet 5.5", "Gemini 4 Hydrogen". */
+  model: string;
+  effort?: string;
+}
+
 export interface AutoRunView {
   id: string;
   slot: number;
+  /** Null while the run is going. */
+  end: AutoRunEndView | null;
+  agent: AutoRunAgentView;
+  /** The job in at most 40 characters. */
+  jobTitle?: string;
+  /** What is better now, in one line the agent wrote. */
+  line?: string;
   /** Runs from before the finding queue (ADR 0032, slice 2) had a fixed lane. */
   lane?: string;
   /** The finding the run claimed from the queue. */
@@ -360,7 +413,6 @@ export interface AutoRunView {
   startedAt: string;
   finishedAt?: string;
   status: AutoRunStatus;
-  noChange?: true;
   phase?: AutoRunPhase;
   dryRun?: boolean;
   noMerge?: boolean;
@@ -627,6 +679,19 @@ export interface AutoRunAccountView {
 export type FindingStatus = "queued" | "claimed" | "building" | "resolved" | "declined" | "reverted" | "needs-luka";
 
 /** One finding in the auto-run queue (ADR 0032, slice 2). */
+export interface AutoRunJobPick {
+  agent: "claude" | "antigravity" | "codex";
+  model?: string;
+  effort?: "low" | "medium" | "high";
+}
+
+export interface AutoRunWaitingView {
+  kind: "paused" | "cap" | "usage" | "sign-in" | "picked-wait" | "github";
+  sentence: string;
+  until?: string;
+  agent?: string;
+}
+
 export interface AutoRunFindingView {
   id: number;
   label: string;
@@ -641,6 +706,12 @@ export interface AutoRunFindingView {
   outcome: string | null;
   claimSlot: number | null;
   updatedAt: string;
+  /** At most 40 characters, for a list. */
+  shortTitle: string;
+  /** How its last run ended. */
+  end: AutoRunEndKind | null;
+  pick?: AutoRunJobPick | null;
+  autoStart?: boolean;
 }
 
 export interface AutoRunFindingsView {
@@ -651,6 +722,7 @@ export interface AutoRunFindingsView {
   resolved: number;
   next: AutoRunFindingView[];
   needsYou: AutoRunFindingView[];
+  qaFound?: AutoRunFindingView[];
 }
 
 /** The QA kit's last sweep of main. */
@@ -726,6 +798,8 @@ export interface AutoRunState {
   codexSeat?: { available: boolean; on: boolean };
   /** Every start on this hub is a dry run (a scratch hub that rehearses the supervisor). */
   dryRunOnly?: boolean;
+  paused?: boolean;
+  waiting?: AutoRunWaitingView | null;
   /** Cohort K14 yield, quota/attention denominators and pending verdicts (ADR 0032 slice 5). */
   outcomes?: AutoRunCohortView;
 }
@@ -898,6 +972,8 @@ export interface MessageMetadata {
   questionAnswers?: Record<string, string | string[]>;
   questionAnsweredAt?: string;
   questionSupersededBy?: string;
+  /** On Luka's message: it only carries the answers of this question card. */
+  questionReplyTo?: string;
   clientSendId?: string;
   /** On Luka's message: the files it carried, in order (ADR 0064). */
   attachments?: MessageAttachmentReceipt[];

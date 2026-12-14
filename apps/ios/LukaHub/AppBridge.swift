@@ -8,6 +8,7 @@ import WebKit
 /// |--------|--------------------------------------------------------------|--------------------------------|
 /// | haptic | `kind`: light, medium, rigid, soft, selection, success, warning, error; `intensity` 0–1 for impacts | plays it if Haptics is on (ADR 0048 E3) |
 /// | hapticPrepare | `kind`                                                | wakes the Taptic Engine for that kind (call at touch-down) |
+/// | calmUi | `enabled`                                                | remember Calm UI in Settings (ADR 0066) |
 /// | sounds | `enabled`                                                 | the page's Sounds switch changed: remember it (ADR 0048 E4) |
 /// | theme  | `theme`: light, dark or system (no saved choice)             | status bar and app background  |
 /// | firstPaint | —                                                        | reveals the web view (ADR 0048 A4) |
@@ -123,6 +124,10 @@ final class AppBridge: NSObject, WKScriptMessageHandler {
     "window.__lukaNativeSounds=\(on);window.__lukaSetNativeSounds&&window.__lukaSetNativeSounds(\(on));"
   }
 
+  static func calmUiSource(_ on: Bool) -> String {
+    "window.__lukaNativeCalmUi=\(on);window.dispatchEvent(new Event('luka:calmUi'));"
+  }
+
   /// The notifications that mean one of `accessibilityFlags()` changed.
   static let accessibilityNotifications: [Notification.Name] = [
     UIAccessibility.reduceMotionStatusDidChangeNotification,
@@ -142,6 +147,8 @@ final class AppBridge: NSObject, WKScriptMessageHandler {
       play(body["kind"] as? String ?? "light", intensity: (body["intensity"] as? NSNumber)?.doubleValue)
     case "hapticPrepare":
       prepare(body["kind"] as? String ?? "light")
+    case "calmUi":
+      if let enabled = body["enabled"] as? Bool, enabled != HubSettings.calmUi { HubSettings.calmUi = enabled }
     case "sounds":
       if let enabled = body["enabled"] as? Bool, enabled != HubSettings.soundsEnabled { HubSettings.soundsEnabled = enabled }
     case "firstPaint":

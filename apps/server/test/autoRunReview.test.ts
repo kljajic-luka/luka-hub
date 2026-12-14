@@ -82,6 +82,7 @@ describe("runReview", () => {
     expect(prompt).toContain("it('resumes in one tap'");
     expect(prompt).toMatch(/1\. First name one plausible user-visible counterexample/);
     expect(prompt).toMatch(/judge whether the red test captures the claimed problem/);
+    expect(prompt).toMatch(/ONLY the exact paths listed in the Manifest/i);
 
     const qaOut = await runReview(
       input({
@@ -141,5 +142,45 @@ describe("runReview", () => {
     const out = await runReview(input({ diff: huge }), r.reviewer);
     expect(out).toMatchObject({ status: "not-run", reason: expect.stringContaining("do not fit one review") });
     expect(r.prompts).toHaveLength(0);
+  });
+
+  it("accepts a single markdown code fence around a valid verdict JSON without retrying", async () => {
+    const r = fakeReviewer(() => ({ text: "```json\n" + verdict() + "\n```", usage: { input: 100, output: 20, durationMs: 500 } }));
+    const out = await runReview(input(), r.reviewer);
+    expect(out.status).toBe("approved");
+    expect(r.prompts).toHaveLength(1);
+  });
+
+  it("retries once when the reviewer wraps JSON in prose or names extra non-diff files, combines usage, and still fails closed if attempt 2 is bad", async () => {
+    let n = 0;
+    const proseThenValid = fakeReviewer(() => {
+      n += 1;
+      return n === 1
+        ? { text: `Here is my verdict:\n${verdict()}`, usage: { input: 50, output: 10, durationMs: 200 } }
+        : { text: verdict(), usage: { input: 30, output: 15, durationMs: 150 } };
+    });
+    const out1 = await runReview(input(), proseThenValid.reviewer);
+    expect(out1.status).toBe("approved");
+    expect(proseThenValid.prompts).toHaveLength(2);
+    expect(proseThenValid.prompts[1]).toContain("not a bare JSON object");
+    expect(out1.usage).toEqual({ input: 80, output: 25, durationMs: 350 });
+
+    let m = 0;
+    const extraPathThenValid = fakeReviewer(() => {
+      m += 1;
+      return m === 1
+        ? { text: verdict({ coveredFiles: [...all, "apps/web/src/hooks/useAccounts.ts"] }), usage: { input: 40, output: 12, durationMs: 100 } }
+        : { text: verdict(), usage: { input: 20, output: 8, durationMs: 90 } };
+    });
+    const out2 = await runReview(input(), extraPathThenValid.reviewer);
+    expect(out2.status).toBe("approved");
+    expect(extraPathThenValid.prompts).toHaveLength(2);
+    expect(extraPathThenValid.prompts[1]).toContain("not in the diff");
+    expect(out2.usage).toEqual({ input: 60, output: 20, durationMs: 190 });
+
+    const alwaysBad = fakeReviewer(() => ({ text: "Still not JSON" }));
+    const out3 = await runReview(input(), alwaysBad.reviewer);
+    expect(out3.status).toBe("not-run");
+    expect(alwaysBad.prompts).toHaveLength(2);
   });
 });

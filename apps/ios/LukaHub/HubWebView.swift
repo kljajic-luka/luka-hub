@@ -131,25 +131,31 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
       forMainFrameOnly: true
     ))
     controller.addUserScript(WKUserScript(
-      source: AppBridge.soundsSource(HubSettings.soundsEnabled),
+      source: AppBridge.soundsSource(HubSettings.soundsEnabled) + AppBridge.calmUiSource(HubSettings.calmUi),
       injectionTime: .atDocumentStart,
       forMainFrameOnly: true
     ))
   }
 
-  /// The Sounds switch in Settings reaches the open page at once (ADR 0048 E4). UserDefaults
+  /// Push changed Settings switches to the open page (ADR 0048 E4, ADR 0066). UserDefaults
   /// may post from any thread, so hop to the main actor before touching the web view.
   @objc nonisolated private func defaultsChanged(_ note: Notification) {
-    Task { @MainActor [weak self] in self?.pushSounds() }
+    Task { @MainActor [weak self] in self?.pushPreferences() }
   }
 
-  private func pushSounds() {
+  private func pushPreferences() {
     let on = HubSettings.soundsEnabled
-    guard on != sentSounds else { return }
+    let calm = HubSettings.calmUi
+    var script = ""
+    if on != sentSounds { script += AppBridge.soundsSource(on) }
+    if calm != sentCalm { script += AppBridge.calmUiSource(calm) }
+    guard !script.isEmpty else { return }
+    sentCalm = calm
     sentSounds = on
     Self.installUserScripts(webView.configuration.userContentController)
-    webView.evaluateJavaScript(AppBridge.soundsSource(on), completionHandler: nil)
+    webView.evaluateJavaScript(script, completionHandler: nil)
   }
+  private var sentCalm = HubSettings.calmUi
   private var sentSounds = HubSettings.soundsEnabled
 
   /// The keyboard resizes the web view: the room the page leaves for the composer changes

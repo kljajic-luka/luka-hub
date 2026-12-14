@@ -11,11 +11,11 @@ import type { Shell } from "../src/autoRun/runner.js";
 import { HubDatabase } from "../src/db.js";
 import { RunManager } from "../src/runs.js";
 import type { PushMessage } from "../src/watch/push.js";
-import { approveJson, fakeShell, goodProof, goodResult, fakeTurn, manifestPaths, pr, seedFindings, until, untilKilled, writes } from "./helpers/autoRunFakes.js";
+import { approveJson, fakeShell, goodProof, fakeTurn, manifestPaths, pr, seedFindings, until, untilKilled, writes } from "./helpers/autoRunFakes.js";
 
-const cleanups: (() => void)[] = [];
-afterEach(() => {
-  for (const fn of cleanups.splice(0)) fn();
+const cleanups: (() => void | Promise<void>)[] = [];
+afterEach(async () => {
+  for (const fn of cleanups.splice(0)) await fn();
 });
 
 function setup(shell: Shell, agentTurn: AgentTurn) {
@@ -51,7 +51,8 @@ function setup(shell: Shell, agentTurn: AgentTurn) {
   const app = new Hono();
   registerAutoRunRoutes(app, service, { heartbeatMs: 1000 });
   registerFindingRoutes(app, db, service);
-  cleanups.push(() => {
+  cleanups.push(async () => {
+    await service.shutdown(500);
     db.close();
     fs.rmSync(repoDir, { recursive: true, force: true });
   });
@@ -122,10 +123,11 @@ describe("auto-run service and routes", () => {
     expect(pushes[0].clickUrl).toBe("https://hub.example.ts.net/?autoRuns=1");
   });
 
-  it("explains a completed no-change run in state, its thread, the queue and the batch summary", async () => {
-    const notice = "PR #161 fixed this: each thread keeps its own model.";
+  it("a run that changed nothing says which ending it is, in state, its thread, the queue and one push (ADR 0065)", async () => {
+    const question = "Should each thread keep its own model, or follow the last one you picked?";
+    const body = "Both readings fit your note. PR #161 made each thread keep its own.";
     const m = fakeShell({ numstat: "" });
-    const { service, db, call, pushes } = setup(m.shell, fakeTurn(writes({ ...goodResult, slug: "no-change", title: "No change", notice }, null)).turn);
+    const { service, db, call, pushes } = setup(m.shell, fakeTurn(writes({ outcome: "decision", question, body, notice: "It needs your call." }, null)).turn);
     const start = await call("POST", "/api/auto-runs/start", { accounts: [1] });
     expect(start.status).toBe(202);
     await until(() => pushes.length === 1);
@@ -133,12 +135,36 @@ describe("auto-run service and routes", () => {
     const response = await call("GET", "/api/auto-runs");
     expect(response.status).toBe(200);
     const run = service.state().runs[0];
-    expect(run).toMatchObject({ status: "held", noChange: true, notice, live: false });
-    expect(response.body).toMatchObject({ runs: [{ id: run.id, noChange: true, notice }] });
-    expect(db.listMessages(run.threadId!).at(-1)?.content).toContain(`**No change.** Nothing was pushed.\n\n${notice}`);
-    expect(db.findings.get(run.finding!.id)).toMatchObject({ status: "needs-luka", outcome: `No change: ${notice}` });
-    expect(pushes[0]).toMatchObject({ title: "Auto-runs done: 1 no change", body: expect.stringContaining(notice) });
+    // Nothing was pushed, and it still needs Luka: the old "held" told him nothing and sent no push.
+    expect(run).toMatchObject({
+      status: "held",
+      live: false,
+      needsYou: true,
+      end: { kind: "decision", sentence: question, detail: body, group: "needs-you", action: "answer" },
+      agent: { engine: "antigravity", family: "Gemini", model: "Gemini 4 Hydrogen", effort: "high" }
+    });
+    expect(run).not.toHaveProperty("noChange");
+    expect(response.body).toMatchObject({ runs: [{ id: run.id, end: { kind: "decision", sentence: question }, agent: { model: "Gemini 4 Hydrogen" } }] });
+    expect(db.listMessages(run.threadId!).at(-1)?.content).toContain(`**${question}**\n\n${body}`);
+    expect(db.listMessages(run.threadId!).at(-1)?.content).not.toMatch(/No change|Held/);
+    expect(db.findings.get(run.finding!.id)).toMatchObject({ status: "needs-luka", end: "decision", outcome: question });
+    expect(service.state().findings.needsYou[0]).toMatchObject({ id: run.finding!.id, end: "decision", shortTitle: expect.any(String) });
+    expect(pushes[0]).toMatchObject({ title: "Auto-run A1 needs you", body: expect.stringContaining(question) });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(pushes).toHaveLength(1);
     expect(m.pushed()).toBe(false);
+  });
+
+  it("a claim without proof is not news: the job goes back for a second opinion and the summary says so", async () => {
+    const m = fakeShell({ numstat: "" });
+    const { service, db, call, pushes } = setup(m.shell, fakeTurn(writes({ outcome: "cant-reproduce", body: "Opened it ten times; it never happened.", notice: "Could not make it happen." }, null)).turn);
+    await call("POST", "/api/auto-runs/start", { accounts: [1] });
+    await until(() => pushes.length === 1);
+    const run = service.state().runs[0];
+    expect(run).toMatchObject({ status: "held", needsYou: false, end: { kind: "second-opinion", group: "again" } });
+    expect(run.end?.action).toBeUndefined();
+    expect(db.findings.get(run.finding!.id)).toMatchObject({ status: "queued", end: "second-opinion" });
+    expect(pushes[0]).toMatchObject({ title: "Auto-runs done: 1 to try again", body: "Nothing merged this time." });
   });
 
   it("records each agent turn's own tokens on the run and in usage_events (ADR 0032, slice 3)", async () => {
@@ -365,5 +391,117 @@ describe("auto-run service and routes", () => {
       k14: { revertedOrDisliked: 1 },
       costs: { activeOwnerMinutes: 1.5 }
     });
+  });
+
+  it("gives the pre-merge Claude reviewer read-only repo tools instead of sideQuestion", async () => {
+    const m = fakeShell({ numstat });
+    const captured: Record<string, unknown>[] = [];
+    const repoDir = fs.mkdtempSync(path.join(os.tmpdir(), "auto-run-rev-tools-"));
+    fs.mkdirSync(path.join(repoDir, "ops", "prompts"), { recursive: true });
+    fs.copyFileSync(path.resolve(__dirname, "../../../ops/prompts/autonomous-improvement.md"), path.join(repoDir, "ops", "prompts", "autonomous-improvement.md"));
+    const stateDir = path.join(repoDir, ".hub");
+    for (const n of [1, 3]) fs.mkdirSync(path.join(stateDir, "agy-accounts", String(n)), { recursive: true });
+    fs.writeFileSync(path.join(stateDir, "agy-accounts.json"), JSON.stringify({ emails: { "1": "a1@example.com", "3": "a3@example.com" } }));
+    const db = new HubDatabase(path.join(repoDir, "hub.db"));
+    seedFindings(1, db.findings);
+    const service = new AutoRunService({
+      repoDir,
+      stateDir,
+      agyBin: "agy",
+      db,
+      runs: new RunManager(),
+      shell: m.shell,
+      agentTurn: fakeTurn(writes()).turn,
+      ciPollMs: 5,
+      changeThrottleMs: 0,
+      qaSweep: false,
+      ensureWorkspace: () => db.upsertWorkspace({ id: "hub", name: "Luka Hub", path: repoDir, kind: "repo" }),
+      resolveGitIdentity: async () => ({ name: "Luka", email: "luka@example.com" }),
+      claudeReviewAdapter: () =>
+        ({
+          stub: false,
+          available: async () => true,
+          send: async (req: Record<string, unknown>) => {
+            captured.push(req);
+            return { agent: "claude", text: approveJson(manifestPaths(String(req.prompt))) };
+          }
+        }) as never
+    });
+    cleanups.push(() => {
+      db.close();
+      fs.rmSync(repoDir, { recursive: true, force: true });
+    });
+    const run = await service.runner.runOne(1, "");
+    expect(run.status).toBe("merged");
+    expect(captured).toHaveLength(1);
+    expect(captured[0]).toMatchObject({ executionMode: "ask", personaTools: ["read"] });
+    expect(captured[0].sideQuestion).toBeUndefined();
+  });
+
+  it("cleans up an empty no-change worktree and clears thread worktreePath on finish and recover", async () => {
+    const m = fakeShell({
+      numstat: "",
+      on: (cmd, args) => {
+        if (cmd === "git" && args[0] === "rev-list" && args.includes("--count")) return { code: 0, stdout: "0\n" };
+        if (cmd === "git" && args[0] === "status" && args.includes("--porcelain")) return { code: 0, stdout: "" };
+        if (cmd === "gh" && args[0] === "pr" && args[1] === "view" && args[2]?.endsWith("/pull/40")) return { code: 0, stdout: "MERGED\tfeedc0de\n" };
+        return undefined;
+      }
+    });
+    const { service, db, call, pushes } = setup(m.shell, fakeTurn(writes({ outcome: "cant-reproduce", body: "Opened it ten times; it never happened.", notice: "Already fixed." }, null)).turn);
+    const start = await call("POST", "/api/auto-runs/start", { accounts: [1] });
+    expect(start.status).toBe(202);
+    await until(() => pushes.length === 1);
+
+    const run = service.state().runs[0];
+    expect(run).toMatchObject({ status: "held", end: { kind: "second-opinion" }, hasWorktree: false, canDiscard: false });
+    expect(service.runner.ledger.get(run.id)?.worktree).toBeUndefined();
+    expect(db.getThread(run.threadId!)?.worktreePath).toBeNull();
+
+    // Also test start() clearing worktreePath when settleReadyRuns() settles an open PR on restart.
+    const wt = path.join(service.runner.autoRunDir, "worktrees", "a1-20261213-ready0");
+    fs.mkdirSync(wt, { recursive: true });
+    const ws = db.upsertWorkspace({ id: "hub", name: "Luka Hub", path: service.runner.autoRunDir, kind: "repo" });
+    const readyThread = db.createThread({ workspaceId: ws.id, title: "Ready run", activeAgent: "antigravity", mode: "edit", worktreePath: wt, worktreeBranch: "auto/a1-20261213-ready0", autoRunId: "a1-20261213-ready0" });
+    service.runner.ledger.start({ id: "a1-20261213-ready0", slot: 1 });
+    service.runner.ledger.update("a1-20261213-ready0", { status: "ready", prUrl: "https://github.com/kljajic-luka/luka-hub/pull/40", branch: "fix/ready0", worktree: wt, threadId: readyThread.id });
+    await service.start();
+    expect(db.getThread(readyThread.id)?.worktreePath).toBeNull();
+  });
+
+  it("shows cached Antigravity quota in state().accounts before the first Start", () => {
+    const repoDir = fs.mkdtempSync(path.join(os.tmpdir(), "auto-run-agy-cache-"));
+    fs.mkdirSync(path.join(repoDir, "ops", "prompts"), { recursive: true });
+    fs.copyFileSync(path.resolve(__dirname, "../../../ops/prompts/autonomous-improvement.md"), path.join(repoDir, "ops", "prompts", "autonomous-improvement.md"));
+    const stateDir = path.join(repoDir, ".hub");
+    for (const n of [1, 3]) fs.mkdirSync(path.join(stateDir, "agy-accounts", String(n)), { recursive: true });
+    fs.writeFileSync(path.join(stateDir, "agy-accounts.json"), JSON.stringify({ emails: { "1": "a1@example.com", "3": "a3@example.com" } }));
+    const db = new HubDatabase(path.join(repoDir, "hub.db"));
+    const future = new Date(Date.now() + 3_600_000).toISOString();
+    const service = new AutoRunService({
+      repoDir,
+      stateDir,
+      agyBin: "agy",
+      db,
+      runs: new RunManager(),
+      shell: fakeShell({ numstat }).shell,
+      qaSweep: false,
+      accounts: {
+        claudeQuotaSnapshot: () => null,
+        codexQuotaSnapshot: () => null,
+        agyQuotaSnapshot: (slot: number) =>
+          slot === 1
+            ? { at: "2026-12-13T20:00:00Z", groups: [{ name: "Gemini Models", models: ["Gemini 4 Hydrogen"], windows: [{ window: "5h", usedFraction: 0.25, resetsAt: future }] }] }
+            : null
+      } as never,
+      ensureWorkspace: () => null,
+      resolveGitIdentity: async () => ({ name: "Luka", email: "luka@example.com" })
+    });
+    cleanups.push(() => {
+      db.close();
+      fs.rmSync(repoDir, { recursive: true, force: true });
+    });
+    const a1 = service.state().accounts.find((a) => a.slot === 1);
+    expect(a1?.quota).toMatchObject({ headroomPercent: 75, limiting: "5h", belowMinimum: false });
   });
 });

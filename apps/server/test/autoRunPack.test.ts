@@ -140,6 +140,26 @@ describe("the fixer pack", () => {
     expect(pack.info.files.join(" ")).toMatch(/autoRun/i);
     expect(pack.text.length).toBeLessThanOrEqual(TASK_CHAR_BUDGET);
   });
+
+  it("targets auto-run files (not attachments) for F4's complaint and notes protected matches as read-only", () => {
+    const pack = buildFixerPack({
+      root: repoRoot,
+      finding: finding({
+        label: "F4",
+        title: "i have another issue, no auto runs work on antigravity but work great on claude, can you diagnose and fix",
+        route: "/thread",
+        observations: [
+          "2026-12-13 18:45 (luka): Luka: i have another issue, no auto runs work on antigravity but work great on claude, can you diagnose and fix\nRoute: /thread\nWidth: 413px, dark"
+        ],
+        invariantHint: 'After the fix, Luka is no longer blocked: "i have another issue, no auto runs work on antigravity but work great on claude, can you diagnose and fix"'
+      }),
+      maxChars: TASK_CHAR_BUDGET
+    });
+    expect(pack.info.files.some((f) => /attachment/i.test(f))).toBe(false);
+    expect(pack.info.test ?? "").not.toMatch(/attachment/i);
+    expect(pack.info.files.some((f) => f.startsWith("apps/server/src/autoRun/"))).toBe(false);
+    expect(pack.text).toMatch(/Protected areas matching this finding.*apps\/server\/src\/autoRun\//);
+  });
 });
 
 describe("the prompt around the pack", () => {
@@ -234,5 +254,37 @@ describe("through the runner", () => {
     expect(agent.inputs[0].prompt).not.toMatch(/\{\{[A-Z_]+\}\}/);
     const where = agent.inputs[0].prompt.split("## Where to look")[1].split("## Already in progress")[0];
     expect(where).toContain(rec.pack!.files[0] ?? "No file matched");
+  });
+});
+
+describe("real F1-F5 benchmark (ADR 0065 slice 2)", () => {
+  const realCases = [
+    { label: "F1", title: "Picking Claude Code does not refresh its usage automatically when free read is offered", route: "/", expected: "apps/web/src/utils/capacity.ts", protectedTarget: false },
+    { label: "F2", title: "A thread stops showing the model it ran on after picking another model in a new chat", route: "/thread", expected: "apps/server/src/server.ts", protectedTarget: false },
+    { label: "F3", title: "Claude Code usage refresh fails when the /usage reader dies once", route: "/", expected: "apps/server/src/claudeKickoff.ts", protectedTarget: false },
+    { label: "F4", title: "Auto-run held when result file is malformed JSON", route: "/?autoRuns=1", expected: "apps/server/src/autoRun/runner.ts", protectedTarget: true },
+    { label: "F5", title: "The composer input box stays tall after a tidied prompt is deleted", route: "/thread", expected: "apps/web/src/utils/promptTidy.ts", protectedTarget: false }
+  ] as const;
+
+  it("locates the real target files of PRs 227, 229, 246, 248 and 256 (or names protected areas)", () => {
+    for (const c of realCases) {
+      const pack = buildFixerPack({
+        root: repoRoot,
+        finding: finding({
+          label: c.label,
+          title: c.title,
+          route: c.route,
+          observations: [`2026-12-13 10:00 (luka): Luka: ${c.title}`],
+          invariantHint: null
+        }),
+        maxChars: TASK_CHAR_BUDGET
+      });
+      if (c.protectedTarget) {
+        expect(pack.info.files.includes(c.expected), `${c.label} should not list protected file as editable`).toBe(false);
+        expect(pack.text, `${c.label} should surface ${c.expected} in protected areas`).toContain(c.expected);
+      } else {
+        expect(pack.info.files, `${c.label} should include ${c.expected}`).toContain(c.expected);
+      }
+    }
   });
 });

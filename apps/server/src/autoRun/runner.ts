@@ -2,19 +2,20 @@ import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { buildAntigravityChildEnv, classifyUsageSignal, type AgentEvent, type FileChangeSummary, type GitIdentity } from "@luka-ai-hub/core";
+import { buildAntigravityChildEnv, classifyUsageSignal, type AgentEvent, type EffortLevel, type FileChangeSummary, type GitIdentity } from "@luka-ai-hub/core";
 import { AGY_ACCOUNT_SLOTS } from "../agyAccounts.js";
 import { interruptedWork } from "../usage/quotaWall.js";
 import { createAgyTurn, readLogTail, type AgentTurn, type AgentTurnResult } from "./agentTurn.js";
 import { WIP_COMMIT_SUBJECT, buildFailoverPrompt, clipLines, noSeatSentence, seatUnfit, wipPlan } from "./failover.js";
-import { AUTO_RUN_SLOTS, CLAUDE_SLOT, CODEX_SLOT, laneEngine, laneKey, laneLabel, reviewPlan, seatOrder } from "./lanes.js";
-import { killStrays } from "./strays.js";
+import { AUTO_RUN_SLOTS, CLAUDE_SLOT, CODEX_SLOT, laneEngine, laneKey, laneLabel, reviewPlan, seatOrder, slotsForPick } from "./lanes.js";
+import { killStrays, parseLsofCwds } from "./strays.js";
 import {
   AUTO_RUN_EFFORT,
   AUTO_RUN_LABEL,
   AUTO_RUN_MODEL,
   AUTO_RUN_MODEL_LABEL,
   REQUIRED_CHECK,
+  RESULT_LINE_MAX,
   SIZE_LIMITS,
   autoRunBranchName,
   checkDiffGuardrails,
@@ -22,8 +23,11 @@ import {
   classifyPushback,
   measureDiff,
   parseNumstat,
+  classifyPath,
   parseRunResult,
+  protectedReason,
   requiredCheckState,
+  type AutoRunNoChange,
   type AutoRunResult,
   type MergeAuthorization,
   type PullRequestSnapshot
@@ -33,8 +37,8 @@ import {
   attemptSpent,
   emptyTiming,
   emptyUsage,
+  isNoChange,
   localDay,
-  NO_CHANGE_REASON,
   withTurn,
   type AutoRunBreach,
   type AutoRunPhase,
@@ -51,12 +55,15 @@ import { NO_TOKENS, compactCount, type TokenCounts } from "./usage.js";
 import type { BreachFacts } from "./budget.js";
 import { parseProofSpec, proofSection, verifyProof, type ProofEnv, type ProofReceipt, type ProofVerdict } from "./proof.js";
 import { formatFindings, runReview, type Reviewer, type ReviewOutcome } from "./review.js";
+import { runCoverageReview } from "./coverage.js";
+import { END_RULES, endOf, familyOf, resolveEnd, type AutoRunEnd, type BrokeHow, type EarlierTry, type EndCause, type PrOpenWhy } from "./endings.js";
 import { isProtectedPath } from "../protectedPaths.js";
 import {
   buildRepairPrompt,
   buildSteerFallbackContext,
   buildSteerPrompt,
   buildWrapUpPrompt,
+  clipWords,
   fillAutoRunPrompt,
   formatPrContext,
   readClaim,
@@ -69,7 +76,7 @@ import {
   type PromptFinding,
   type RepairRequest
 } from "./prompt.js";
-import { findingLabel, findingOutcomeFor, shotsFindings, type Finding, type FindingStore, type ShotsManifest } from "./findings.js";
+import { findingLabel, findingOutcomeFor, shotsFindings, type Finding, type FindingStore, type JobPick, type ShotsManifest } from "./findings.js";
 import type { OutcomeStore } from "./outcomes.js";
 
 /**
@@ -268,6 +275,18 @@ export interface AutoRunnerOptions {
   qaSweep?: boolean;
   /** The QA sweep's time limit (default 10 minutes). */
   qaSweepTimeoutMs?: number;
+  /** Backoff pauses in ms for transient GitHub/network errors during push/PR/merge (Row 16). */
+  githubRetryDelaysMs?: number[];
+}
+
+export type SlotAvailability =
+  | { ok: true; reading: QuotaReading | null }
+  | { ok: false; code: StartReasonCode; text: string; until?: string };
+
+export const WORKTREE_RETENTION_DAYS = 7;
+
+export function isTransientGitHubError(stderr: string): boolean {
+  return /(?:^|\b)(?:50[0234]|52\d)\b|rate limit|abuse|secondary rate|timeout|timed out|could not resolve host|connection (?:reset|refused|closed|timed out)|econnreset|etimedout|enotfound|eai_again|tls handshake|ssl|network is unreachable|bad gateway|service unavailable|http 5\d\d/i.test(stderr);
 }
 
 /** The last QA sweep of main, in `.hub/auto-run/sweep.json`. */
@@ -330,23 +349,55 @@ function readText(file: string): string | null {
   }
 }
 
-type RunResultFile = { kind: "missing" } | { kind: "invalid"; error: string } | { kind: "valid"; result: AutoRunResult };
+type RunResultFile =
+  | { kind: "missing" }
+  | { kind: "invalid"; error: string; details?: string }
+  | { kind: "valid"; result: AutoRunResult }
+  | { kind: "no-change"; noChange: AutoRunNoChange };
+
+function stripResultCodeFence(text: string): string {
+  const trimmed = text.replace(/^\uFEFF/, "").trim();
+  const m = /^```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n```$/i.exec(trimmed);
+  return m ? m[1].trim() : trimmed;
+}
+
+function jsonParseDetails(text: string, err: unknown): string {
+  const msg = err instanceof Error ? err.message : String(err);
+  const pos = /position\s+(\d+)/i.exec(msg);
+  if (!pos) return `Parser error: ${msg.slice(0, 200)}`;
+  const at = Number(pos[1]);
+  const start = Math.max(0, at - 60);
+  const end = Math.min(text.length, at + 60);
+  const snippet = text.slice(start, end).replace(/\s+/g, " ");
+  return `Parser error: ${msg.slice(0, 180)}\nAround position ${at}: \`${snippet}\``;
+}
 
 function readResultFile(file: string): RunResultFile {
-  let text: string;
+  let rawText: string;
   try {
-    text = fs.readFileSync(file, "utf8");
+    rawText = fs.readFileSync(file, "utf8");
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") return { kind: "missing" };
     throw err;
   }
+  const cleanText = rawText.replace(/^\uFEFF/, "").trim();
   let raw: unknown;
   try {
-    raw = JSON.parse(text);
-  } catch {
-    return { kind: "invalid", error: "The result file contains invalid JSON." };
+    raw = JSON.parse(cleanText);
+  } catch (err) {
+    const unfenced = stripResultCodeFence(cleanText);
+    if (unfenced !== cleanText) {
+      try {
+        raw = JSON.parse(unfenced);
+      } catch (innerErr) {
+        return { kind: "invalid", error: "The result file contains invalid JSON.", details: jsonParseDetails(unfenced, innerErr) };
+      }
+    } else {
+      return { kind: "invalid", error: "The result file contains invalid JSON.", details: jsonParseDetails(cleanText, err) };
+    }
   }
   const parsed = parseRunResult(raw);
+  if (parsed.noChange) return { kind: "no-change", noChange: parsed.noChange };
   return parsed.result
     ? { kind: "valid", result: parsed.result }
     : { kind: "invalid", error: parsed.error ?? "The result file does not match the required shape." };
@@ -444,6 +495,8 @@ export interface StartBatchOptions {
   noMerge?: boolean;
   /** Luka tapped Run on this finding: one run, on that finding or none. */
   findingId?: number;
+  /** Optional explicit agent/model/effort pick for this job (ADR 0065). */
+  pick?: JobPick;
   /** Start at most this many runs, on the first seats in the given order that pass their gates. */
   max?: number;
   /** Each check as it ends, for the start checklist. */
@@ -633,10 +686,10 @@ export class AutoRunner {
     return path.join(this.opts.stateDir, "agy-accounts", String(slot));
   }
 
-  /** The engine of a seat that is not a Google account. Codex has one only while its switch is on. */
-  private lane(slot: number): EngineLane | undefined {
+  /** The engine of a seat that is not a Google account. Codex runs only when its switch is on or explicitly picked for a job. */
+  private lane(slot: number, allowPickedCodex = false): EngineLane | undefined {
     if (slot === CLAUDE_SLOT) return this.opts.claude;
-    if (slot === CODEX_SLOT) return this.codexSeat().on ? this.opts.codex : undefined;
+    if (slot === CODEX_SLOT) return allowPickedCodex || this.codexSeat().on ? this.opts.codex : undefined;
     return undefined;
   }
 
@@ -815,21 +868,22 @@ export class AutoRunner {
     return problems;
   }
 
-  /** Fails loudly when Hydrogen High is not on this account, instead of using another model. */
-  async modelAvailable(slot: number, signal?: AbortSignal): Promise<boolean> {
-    if (laneEngine(slot).agent !== "antigravity") return (await this.lane(slot)?.available().catch(() => false)) ?? false;
+  /** Fails loudly when the chosen model+effort is not on this account, instead of using another model. */
+  async modelAvailable(slot: number, signal?: AbortSignal, model = AUTO_RUN_MODEL, effort: string = AUTO_RUN_EFFORT, allowPickedCodex = false): Promise<boolean> {
+    if (laneEngine(slot).agent !== "antigravity") return (await this.lane(slot, allowPickedCodex)?.available().catch(() => false)) ?? false;
     const env = buildAntigravityChildEnv(process.env, { home: this.accountHome(slot) });
     const res = await this.sh(this.opts.agyBin, ["models"], { cwd: this.opts.repoDir, env, timeoutMs: 90_000, ...(signal ? { signal } : {}) });
-    return res.code === 0 && new RegExp(`\\b${AUTO_RUN_MODEL}-${AUTO_RUN_EFFORT}\\b`).test(res.stdout);
+    const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return res.code === 0 && new RegExp(`\\b${esc(model)}-${esc(effort)}\\b`).test(res.stdout);
   }
 
   /**
    * The account's quota for the auto-run model, from `agy usage --json` run with that slot's
    * own HOME (read-only: it spends no quota). Null when agy gave nothing usable.
    */
-  async readQuota(slot: number, signal?: AbortSignal): Promise<QuotaReading | null> {
+  async readQuota(slot: number, signal?: AbortSignal, allowPickedCodex = false): Promise<QuotaReading | null> {
     if (laneEngine(slot).agent !== "antigravity") {
-      const reading = this.lane(slot)?.quota() ?? null;
+      const reading = this.lane(slot, allowPickedCodex)?.quota() ?? null;
       if (reading) this.quotaSeen.set(slot, reading);
       return reading;
     }
@@ -858,14 +912,99 @@ export class AutoRunner {
    * Per account, so a slot with room still starts while another waits. When agy cannot be
    * read the slot starts anyway (the pushback pause is the backstop), and the log says so.
    */
-  private async quotaGate(slot: number): Promise<{ reading: QuotaReading | null; skip?: StartReason }> {
-    const reading = await this.readQuota(slot);
+  private async quotaGate(slot: number, allowPickedCodex = false): Promise<{ reading: QuotaReading | null; skip?: StartReason }> {
+    const reading = await this.readQuota(slot, undefined, allowPickedCodex);
     if (!reading) {
       this.log(`${laneLabel(slot)}: could not read its quota; starting without the headroom check.`);
       return { reading };
     }
     const room = laneEngine(slot).agent === "antigravity" ? quotaRoom(reading, MIN_QUOTA_HEADROOM, this.now()) : claudeRoom(reading, this.now());
     return room.ok ? { reading } : { reading, skip: lowQuotaReason(slot, reading, room) };
+  }
+
+  /** Checks whether one slot can start a job right now (used by the self-starting dispatcher). */
+  async probeSlot(slot: number, opts?: { picked?: boolean }): Promise<SlotAvailability> {
+    const picked = opts?.picked === true;
+    const account = this.accounts().find((a) => a.slot === slot);
+    const lane = this.lane(slot, picked);
+    if (lane?.signedIn) {
+      if (!(await lane.signedIn().catch(() => false))) {
+        return {
+          ok: false,
+          code: "not_signed_in",
+          text: slot === CODEX_SLOT ? "Codex is not signed in with your ChatGPT plan. Check it in Usage." : "Claude is not signed in. Check your personal Claude sign-in in Usage."
+        };
+      }
+    } else if (!account?.signedIn && !(picked && lane?.configured())) {
+      return { ok: false, code: "not_signed_in", text: `${laneLabel(slot)} is not signed in.` };
+    }
+    const paused = this.ledger.pausedUntil(slot);
+    if (paused) {
+      const code = this.ledger.pauseReason(slot) === "luka" ? "paused_by_luka" : "paused_for_quota";
+      return { ok: false, code, text: `${laneLabel(slot)} is paused until ${paused.toISOString()}.`, until: paused.toISOString() };
+    }
+    if (this.ledger.runs().some((r) => r.slot === slot && r.status === "running")) {
+      return { ok: false, code: "working", text: `${laneLabel(slot)} is already working.` };
+    }
+    const gate = await this.quotaGate(slot, picked);
+    if (gate.skip) {
+      return { ok: false, code: gate.skip.code, text: gate.skip.text, ...(gate.skip.until ? { until: gate.skip.until } : {}) };
+    }
+    return { ok: true, reading: gate.reading };
+  }
+
+  /** Engine families that already tried `findingId` with a retryable/second-opinion ending since `triesFrom`. */
+  earlierFamilies(findingId: number): Set<string> {
+    const f = this.opts.findings.get(findingId);
+    const from = f ? Date.parse(f.triesFrom) || 0 : 0;
+    const families = new Set<string>();
+    for (const r of this.ledger.runs()) {
+      if (r.finding?.id !== findingId || r.status === "running") continue;
+      if (Date.parse(r.startedAt) < from) continue;
+      const end = endOf(r);
+      if (end && END_RULES[end.kind].finding === "release") {
+        families.add(familyOf(r.failover?.from ?? r.slot));
+      }
+    }
+    return families;
+  }
+
+  /** Claims and starts one specific finding on `slot` for the self-starting dispatcher. Returns null if already taken. */
+  async startJob(
+    slot: number,
+    findingId: number,
+    o: { pick?: JobPick; dryRun?: boolean; noMerge?: boolean; quota?: QuotaReading; skipRefreshMain?: boolean } = {}
+  ): Promise<{ rec: AutoRunRecord; done: Promise<AutoRunRecord> } | null> {
+    const dryRun = o.dryRun ?? this.opts.dryRun ?? false;
+    const noMerge = o.noMerge ?? this.opts.noMerge ?? false;
+    const problems = await this.preflight(dryRun);
+    if (problems.length) throw new RunnerError(409, problems.join("\n"));
+    if (!o.skipRefreshMain) await this.refreshMain();
+    const joined = [...this.batches.entries()].find(([, b]) => b.pending > 0)?.[0];
+    const batchId = joined ?? `b-${crypto.randomBytes(3).toString("hex")}`;
+    const run = this.createRun(slot, batchId, {
+      dryRun,
+      noMerge,
+      quota: o.quota,
+      findingId,
+      ...(o.pick ? { pick: o.pick } : {}),
+      autoOnly: true
+    });
+    if (!run) return null;
+    if (!dryRun) this.opts.outcomes?.recordSlotRequest({ batchId, slot, outcome: "started", runId: run.rec.id, at: this.now() });
+    const batch = this.batches.get(batchId) ?? { pending: 0, ids: [] };
+    this.batches.set(batchId, batch);
+    batch.pending += 1;
+    batch.ids.push(run.rec.id);
+    const context = (async () => {
+      if (!dryRun) {
+        await this.gh(["label", "create", AUTO_RUN_LABEL, "--color", "6E56CF", "--description", "Autonomous improvement run (ADR 0026)", "--force"]);
+      }
+      return dryRun ? "" : await this.prContext();
+    })();
+    const done = this.drive(run.rec, run.control, { context }).finally(() => this.settledInBatch(batchId));
+    run.control.done = done;
+    return { rec: this.ledger.get(run.rec.id) ?? run.rec, done };
   }
 
   /** Fetches `origin/main` and returns its commit ("" when git gave none). */
@@ -982,7 +1121,13 @@ export class AutoRunner {
     // One finding per slot, claimed atomically (ADR 0032, slice 2). No finding, no run.
     const created: { rec: AutoRunRecord; control: RunControl }[] = [];
     for (const slot of picked) {
-      const run = this.createRun(slot, batchId, { dryRun, noMerge, quota: readings.get(slot), ...(o.findingId !== undefined ? { findingId: o.findingId } : {}) });
+      const run = this.createRun(slot, batchId, {
+        dryRun,
+        noMerge,
+        quota: readings.get(slot),
+        ...(o.findingId !== undefined ? { findingId: o.findingId } : {}),
+        ...(o.pick ? { pick: o.pick } : {})
+      });
       if (run) {
         created.push(run);
         if (!dryRun) this.opts.outcomes?.recordSlotRequest({ batchId, slot, outcome: "started", runId: run.rec.id, at: this.now() });
@@ -1058,18 +1203,26 @@ export class AutoRunner {
   }
 
   /** Claims a finding for the slot and records the run; null when nothing is queued. */
-  private createRun(slot: number, batchId: string, o: { dryRun: boolean; noMerge: boolean; quota?: QuotaReading; findingId?: number }): { rec: AutoRunRecord; control: RunControl } | null {
+  private createRun(
+    slot: number,
+    batchId: string,
+    o: { dryRun: boolean; noMerge: boolean; quota?: QuotaReading; findingId?: number; pick?: JobPick; autoOnly?: boolean }
+  ): { rec: AutoRunRecord; control: RunControl } | null {
     const startedAt = this.now();
     const id = `${laneKey(slot)}-${localDay(startedAt).replace(/-/g, "")}-${crypto.randomBytes(3).toString("hex")}`;
-    const claimed = this.opts.findings.claim(id, slot, startedAt, undefined, o.findingId);
+    const claimed = this.opts.findings.claim(id, slot, startedAt, undefined, o.findingId, o.autoOnly ? { autoOnly: true } : undefined);
     if (!claimed) return null;
     this.renewedAt.set(id, startedAt.getTime());
+    const engine = laneEngine(slot);
+    const pick = o.pick ?? claimed.pick ?? undefined;
+    const matchPick = pick && pick.agent === engine.agent ? pick : undefined;
     const rec0 = this.ledger.start({
       id,
       slot,
       finding: { id: claimed.id, fence: claimed.claim.fence, title: claimed.title, ...(claimed.route ? { route: claimed.route } : {}) },
-      model: laneEngine(slot).model,
-      effort: laneEngine(slot).effort,
+      model: matchPick?.model ?? engine.model,
+      effort: matchPick?.effort ?? engine.effort,
+      ...(pick ? { picked: pick } : {}),
       phase: "preparing",
       batchId,
       owner: { pid: process.pid, kind: this.opts.owner ?? "cli" },
@@ -1088,8 +1241,37 @@ export class AutoRunner {
     return { rec, control };
   }
 
-  private finish(id: string, patch: Partial<AutoRunRecord>): AutoRunRecord {
-    const rec = this.patch(id, patch) ?? (this.ledger.get(id) as AutoRunRecord);
+  /** Earlier counted tries on the run's job since Luka added it or last asked for another try. */
+  private earlierTries(rec: Pick<AutoRunRecord, "id" | "finding">): EarlierTry[] {
+    const ref = rec.finding;
+    const f = ref ? this.opts.findings.get(ref.id) : null;
+    if (!ref || !f) return [];
+    const from = Date.parse(f.triesFrom) || 0;
+    const tries: EarlierTry[] = [];
+    for (const r of this.ledger.runs()) {
+      // A dry run that only rehearsed is not a try (its ending refunds it); one that ended on a claim is.
+      if (r.id === rec.id || r.finding?.id !== ref.id || r.status === "running") continue;
+      if (Date.parse(r.startedAt) < from) continue;
+      const end = endOf(r);
+      if (end && END_RULES[end.kind].finding === "release") tries.push({ agent: familyOf(r.failover?.from ?? r.slot), end });
+    }
+    return tries;
+  }
+
+  /** The ending for what happened (ADR 0065): one value and one sentence, decided here and nowhere else. */
+  private endFor(id: string, cause: EndCause): AutoRunEnd {
+    const rec = this.ledger.get(id);
+    const f = rec?.finding ? this.opts.findings.get(rec.finding.id) : null;
+    return resolveEnd(cause, {
+      agent: familyOf(rec?.slot ?? AGY_ACCOUNT_SLOTS[0]),
+      tries: f?.attempts ?? 1,
+      earlier: rec ? this.earlierTries(rec) : []
+    });
+  }
+
+  private finish(id: string, patch: Partial<AutoRunRecord>, cause: EndCause): AutoRunRecord {
+    const end = this.endFor(id, cause);
+    const rec = this.patch(id, { ...patch, end, ...(patch.reasons ? {} : { reasons: [end.sentence] }) }) ?? (this.ledger.get(id) as AutoRunRecord);
     this.log(`${laneLabel(rec.slot)} ${id}: ${rec.status}${rec.reasons?.length ? ` (${rec.reasons.join(" ")})` : ""}${rec.prUrl ? ` ${rec.prUrl}` : ""}`);
     return rec;
   }
@@ -1106,7 +1288,9 @@ export class AutoRunner {
     const p = this.paths(rec);
     const label = rec.finding ? `${findingLabel(rec.finding.id)} ${rec.finding.title}` : "no finding";
     const stopped = (where: string) =>
-      this.finish(id, { status: "stopped", reasons: [`${control.stopReason} ${where}.`] });
+      this.finish(id, { status: "stopped", reasons: [`${control.stopReason} ${where}.`] }, { cause: "stopped" });
+    const broke = (how: BrokeHow, why: string, extra: Partial<AutoRunRecord> = {}) =>
+      this.finish(id, { status: "failed", reasons: [why], ...extra }, { cause: "broke", how, text: why });
     let result: AutoRunRecord | undefined;
     let fixSegmentStartedAt: number | null = this.now().getTime();
     const flushFixMs = () => {
@@ -1119,21 +1303,21 @@ export class AutoRunner {
       let turn: TurnSpec;
       if ("context" in start) {
         this.setPhase(id, "preparing");
-        const modelOk = await this.modelAvailable(slot, control.step(false));
+        const modelOk = await this.modelAvailable(slot, control.step(false), rec.model, rec.effort, rec.picked?.agent === "codex");
         if (control.stopRequested) return (result = stopped("before the agent started"));
         if (!modelOk) {
-          return (result = this.finish(id, { status: "failed", reasons: [this.unavailableReason(slot)] }));
+          return (result = broke("no-agent", this.unavailableReason(slot, rec.model, rec.effort)));
         }
         const context = await start.context;
         const wt = await this.git(["worktree", "add", "--quiet", "--no-track", "-b", `auto/${id}`, p.worktree, "origin/main"]);
-        if (wt.code !== 0) return (result = this.finish(id, { status: "failed", worktree: undefined, reasons: [`git worktree add failed: ${wt.stderr.trim()}`] }));
+        if (wt.code !== 0) return (result = broke("setup", `git worktree add failed: ${wt.stderr.trim()}`, { worktree: undefined }));
         if (control.stopRequested) return (result = stopped("before the agent started"));
         // The worktree gets its own dependencies before the agent starts (ADR 0028), so its
         // checks never resolve packages from the live checkout.
         const deps = await this.prepareDeps(p.worktree, p.runDir, control.step(false));
         control.abort = null;
         if (control.stopRequested || deps.aborted) return (result = stopped("before the agent started"));
-        if (!deps.ok) return (result = this.finish(id, { status: "failed", reasons: [deps.reason ?? "Could not install the dependencies."] }));
+        if (!deps.ok) return (result = broke("setup", deps.reason ?? "Could not install the dependencies."));
         this.writeBoard(id);
         const template = readPromptTemplate(this.opts.repoDir);
         const vars = {
@@ -1195,7 +1379,7 @@ export class AutoRunner {
         // A usage limit ended the turn: the seat pauses, and the run moves on once if it can (slice e).
         const pushback = turnPushback(slot, agent, file.kind === "missing" ? readLogTail(p.logFile) : null);
         if (pushback) {
-          const next = await this.atWall(id, p, control, { slot, pushback, turn, agent, hasResult: file.kind === "valid" });
+          const next = await this.atWall(id, p, control, { slot, pushback, turn, agent, hasResult: file.kind === "valid" || file.kind === "no-change" });
           if (next !== "carry-on") {
             if ("record" in next) return (result = next.record);
             slot = next.slot;
@@ -1204,37 +1388,53 @@ export class AutoRunner {
           }
         }
         if (file.kind === "missing") {
+          const cur = this.ledger.get(id);
+          const hasPr = Boolean(cur?.prUrl);
+          const alreadyRepaired = Boolean(cur?.repairs?.some((repair) => repair.kind === "result"));
+          if (!turn.wrapUp && !agent.aborted && !agent.timedOut && agent.errors.length === 0 && Boolean(cur?.conversationId) && !alreadyRepaired) {
+            const next = this.repairOrHold(id, p, { kind: "result", reasons: ["The agent finished without writing the result file."] }, hasPr);
+            if ("turn" in next) {
+              turn = next.turn;
+              continue;
+            }
+          }
           const why = agent.timedOut
             ? "The agent timed out."
             : agent.errors.length
               ? `The agent stopped without a result file: ${agent.errors[agent.errors.length - 1].slice(0, 300)}`
               : "The agent finished without a result file.";
-          return (result = this.finish(id, { status: "failed", reasons: [why] }));
+          return (result = broke(agent.timedOut ? "timeout" : agent.errors.length ? "crash" : "result", why));
         }
         if (file.kind === "invalid") {
-          const hasPr = Boolean(this.ledger.get(id)?.prUrl);
+          const cur = this.ledger.get(id);
+          const hasPr = Boolean(cur?.prUrl);
           // A budget wrap-up already used its one extra turn to write the file.
-          if (turn.wrapUp || agent.aborted || agent.timedOut || agent.errors.length) {
-            return (result = this.finish(id, { status: hasPr ? "ready" : "held", reasons: [file.error] }));
+          if (turn.wrapUp || agent.aborted || agent.timedOut || (agent.errors.length > 0 && !cur?.conversationId)) {
+            return (result = this.finish(
+              id,
+              { status: hasPr ? "ready" : "held", reasons: [file.error] },
+              hasPr ? { cause: "pr-open", why: "result", text: file.error } : { cause: "broke", how: "result", text: file.error }
+            ));
           }
-          const next = this.repairOrHold(id, p, { kind: "result", reasons: [file.error] }, hasPr);
+          const next = this.repairOrHold(id, p, { kind: "result", reasons: [file.error], ...(file.details ? { details: file.details } : {}) }, hasPr);
           if ("record" in next) return (result = next.record);
           turn = next.turn;
           continue;
         }
-        const res = file.result;
-        if (res.slug === "no-change") {
-          return (result = this.finish(id, { status: "held", title: res.title, notice: res.notice, reasons: [NO_CHANGE_REASON] }));
+        if (file.kind === "no-change") {
+          // Nothing changed: each reason is its own ending (ADR 0065), never one "No change".
+          const ended = await this.noChange(id, p, control, file.noChange);
+          control.abort = null;
+          return (result = ended);
         }
-        this.patch(id, { title: res.title, notice: res.notice });
+        const res = file.result;
+        this.patch(id, { title: res.title, notice: res.notice, line: res.line ?? clipWords(res.title, RESULT_LINE_MAX) });
 
         // Rebase on the latest main first, so the one check pass runs on what will merge.
         this.setPhase(id, "checking");
         const verdict = await this.verify(id, p, control.step());
         control.abort = null;
-        if (verdict === "satisfied") {
-          return (result = this.finish(id, { status: "held", reasons: [satisfiedReason(this.ledger.get(id)?.proof)] }));
-        }
+        if (verdict === "satisfied") return (result = await this.satisfied(id, p));
         if (verdict === "aborted") {
           if (control.steer !== null) {
             turn = this.steerTurn(this.ledger.get(id) ?? rec, p, control.steer);
@@ -1253,14 +1453,14 @@ export class AutoRunner {
         const latest = this.ledger.get(id) ?? rec;
         if (latest.dryRun) {
           flushFixMs();
-          return (result = this.finish(id, { status: "held", reasons: ["Dry run: nothing pushed."] }));
+          return (result = this.finish(id, { status: "held", reasons: ["Dry run: nothing pushed."] }, { cause: "dry-run" }));
         }
         flushFixMs();
         const out = await this.enqueuePublish(
           control,
           id,
           () => this.publish({ id, slot, paths: p, startedAt: new Date(rec.startedAt), result: res, control, noMerge: Boolean(latest.noMerge) }),
-          (): PublishOutcome => ({ record: this.finish(id, { status: "stopped", reasons: [`${control.stopReason} before publishing; nothing was pushed.`] }) })
+          (): PublishOutcome => ({ record: this.finish(id, { status: "stopped", reasons: [`${control.stopReason} before publishing; nothing was pushed.`] }, { cause: "stopped" }) })
         );
         if ("record" in out) return (result = this.ledger.get(id) ?? out.record);
         fixSegmentStartedAt = this.now().getTime();
@@ -1270,7 +1470,8 @@ export class AutoRunner {
       }
     } catch (err) {
       flushFixMs();
-      return (result = this.finish(id, { status: "failed", reasons: [err instanceof Error ? err.message : String(err)] }));
+      const why = err instanceof Error ? err.message : String(err);
+      return (result = this.finish(id, { status: "failed", reasons: [why] }, { cause: "broke", how: "crash", text: why }));
     } finally {
       flushFixMs();
       this.controls.delete(id);
@@ -1283,11 +1484,11 @@ export class AutoRunner {
 
   // ---- Failover at a quota wall (ADR 0057, slice e) ----
 
-  private unavailableReason(slot: number): string {
+  private unavailableReason(slot: number, model = AUTO_RUN_MODEL, effort: string = AUTO_RUN_EFFORT): string {
     const engine = laneEngine(slot).agent;
     if (engine === "claude") return "Claude Code is not available on this Mac.";
     if (engine === "codex") return "Codex is not available on this Mac.";
-    return `${AUTO_RUN_MODEL}-${AUTO_RUN_EFFORT} is not in agy models for ${laneLabel(slot)}.`;
+    return `${model}-${effort} is not in agy models for ${laneLabel(slot)}.`;
   }
 
   /**
@@ -1306,7 +1507,8 @@ export class AutoRunner {
     if (pushback === "transient") {
       if (hasResult) return "carry-on";
       const until = this.ledger.pause(slot, 0.25);
-      return { record: this.finish(id, { status: "failed", reasons: [`Transient rate limit (429). ${laneLabel(slot)} paused until ${until.toISOString()}.`] }) };
+      const why = `Transient rate limit (429). ${laneLabel(slot)} paused until ${until.toISOString()}.`;
+      return { record: this.finish(id, { status: "failed", reasons: [why] }, { cause: "broke", how: "rate-limit", text: why }) };
     }
     const until = this.ledger.pause(slot, await this.resetHours(slot));
     const reason = `${limitSentence(slot)}.`;
@@ -1315,15 +1517,23 @@ export class AutoRunner {
     const stay = (why: string): { record: AutoRunRecord } | "carry-on" => {
       this.log(`${laneLabel(slot)} ${id}: ${paused} ${why}`);
       if (hasResult) return "carry-on";
-      return { record: this.finish(id, { status: "failed", reasons: [paused, why], stranded: { at: this.now().toISOString(), why } }) };
+      return {
+        record: this.finish(id, { status: "failed", reasons: [paused, why], stranded: { at: this.now().toISOString(), why } }, { cause: "usage", until: until.toISOString(), text: `${reason} ${why}` })
+      };
     };
     if (rec.failover) {
       return stay(`This run already moved once, from ${laneLabel(rec.failover.from)} to ${laneLabel(rec.failover.to)}, so it stopped here.`);
     }
+    if (rec.picked) {
+      const sameEngine = slotsForPick(rec.picked).filter((s) => s !== slot);
+      if (sameEngine.length === 0) {
+        return stay(`${laneLabel(slot)} was picked for this job, so another engine did not take over.`);
+      }
+    }
     this.setPhase(id, "preparing");
-    const seat = await this.nextSeatFor(id, slot, control.step(false));
+    const seat = await this.nextSeatFor(id, slot, control.step(false), rec.picked ? slotsForPick(rec.picked) : undefined);
     control.abort = null;
-    if (control.stopRequested) return { record: this.finish(id, { status: "stopped", reasons: [`${control.stopReason} while the run looked for another seat.`] }) };
+    if (control.stopRequested) return { record: this.finish(id, { status: "stopped", reasons: [`${control.stopReason} while the run looked for another seat.`] }, { cause: "stopped" }) };
     if (seat.slot === null) return stay(seat.why);
 
     // Work in progress is committed on the run's branch, never pushed (`wipPlan` says when).
@@ -1375,8 +1585,8 @@ export class AutoRunner {
     // Same run id, same claim and fencing token, same usage: only the seat and its conversation change.
     this.patch(id, {
       slot: to,
-      model: engine.model,
-      effort: engine.effort,
+      model: rec.picked?.model ?? engine.model,
+      effort: rec.picked?.effort ?? engine.effort,
       conversationId: undefined,
       failover: { at: this.now().toISOString(), from: slot, to, reason, wip, ...(commit ? { commit } : {}) },
       quota: seat.reading ? { before: seat.reading } : undefined
@@ -1390,8 +1600,8 @@ export class AutoRunner {
    * not working, its engine there and its quota gate passed. The gate is the same one a start
    * goes through; nothing is relaxed for a run that is already under way.
    */
-  private async nextSeatFor(id: string, from: number, signal: AbortSignal): Promise<{ slot: number; reading: QuotaReading | null } | { slot: null; why: string }> {
-    const accounts = this.accounts();
+  private async nextSeatFor(id: string, from: number, signal: AbortSignal, allowedSlots?: readonly number[]): Promise<{ slot: number; reading: QuotaReading | null } | { slot: null; why: string }> {
+    const accounts = this.accounts().filter((a) => !allowedSlots || allowedSlots.includes(a.slot));
     const unfit: { slot: number; why: string }[] = [];
     for (const account of accounts) {
       const slot = account.slot;
@@ -1434,16 +1644,20 @@ export class AutoRunner {
     const google = laneEngine(slot).agent === "antigravity";
     const reading = google ? await this.readQuota(slot, AbortSignal.timeout(20_000)).catch(() => null) : (this.lane(slot)?.quota() ?? null);
     const now = this.now().getTime();
-    const full = (reading?.windows ?? []).filter((w) => w.usedFraction >= 0.99 && w.resetsAt && Date.parse(w.resetsAt) > now);
-    return full.length ? Math.max(...full.map((w) => (Date.parse(w.resetsAt!) - now) / 3_600_000)) : google ? 24 : 5;
+    const future = (reading?.windows ?? []).filter((w) => w.resetsAt && Date.parse(w.resetsAt) > now);
+    const full = future.filter((w) => w.usedFraction >= 0.99);
+    const near = full.length ? full : future.filter((w) => w.usedFraction >= 0.85);
+    return near.length ? Math.max(...near.map((w) => (Date.parse(w.resetsAt!) - now) / 3_600_000)) : google ? 24 : 5;
   }
 
   /** What the account's windows read when the run ended, next to the reading from its start. */
   private async recordQuotaAfter(id: string, slot: number): Promise<void> {
     const cur = this.ledger.get(id);
     if (!cur?.quota?.before) return;
+    const rec = this.ledger.get(id);
+    const allowPickedCodex = rec?.picked?.agent === "codex";
     try {
-      const after = await this.readQuota(slot, AbortSignal.timeout(20_000));
+      const after = await this.readQuota(slot, AbortSignal.timeout(20_000), allowPickedCodex);
       if (after) this.patch(id, { quota: { ...cur.quota, after } });
     } catch {
       // A missing "after" reading never changes a run's outcome.
@@ -1474,7 +1688,7 @@ export class AutoRunner {
     const settled = (kind: "released" | "held", why: string) => {
       this.patch(id, { breach: note(kind, why) });
       this.demoteFinding(id);
-      const tail = kind === "released" ? `${label} goes back to the queue, ranked lower.` : `${label} waits for Luka.`;
+      const tail = kind === "released" ? `${label} goes back to the queue, ranked lower.` : `${label} is tried again, and its red test is kept.`;
       return { reasons: [`${describeBreach(b)} ${sentence(why)}; ${tail}`, ...(autopsy ? [`Where it went: ${autopsy}`] : [])] };
     };
     const file = readResultFile(p.resultFile);
@@ -1484,19 +1698,20 @@ export class AutoRunner {
     }
     if (b.stage === "wrap-up") {
       const why = file.kind === "missing" ? "the wrap-up turn did not write the result file either" : "the wrap-up turn left an invalid result file";
-      return { record: this.finish(id, { status: "held", ...settled("held", why) }) };
+      const out = settled("held", why);
+      return { record: this.finish(id, { status: "held", ...out }, { cause: "broke", how: b.limit === "time" ? "timeout" : "budget", text: out.reasons[0] }) };
     }
     this.setPhase(id, "checking");
     const signal = control.step();
     const proof = await this.prove(id, p, signal);
-    const gone = () => this.finish(id, { status: "stopped", reasons: [`${control.stopReason} while the runner judged the budget stop; nothing was pushed.`] });
+    const gone = () => this.finish(id, { status: "stopped", reasons: [`${control.stopReason} while the runner judged the budget stop; nothing was pushed.`] }, { cause: "stopped" });
     if (proof.status === "aborted" || signal.aborted) {
       control.abort = null;
       return { record: gone() };
     }
     if (proof.status === "already-satisfied") {
       control.abort = null;
-      return { record: this.finish(id, { status: "held", reasons: [satisfiedReason(this.ledger.get(id)?.proof)] }) };
+      return { record: await this.satisfied(id, p) };
     }
     let gate: BreachFacts["gate"] = "unchecked";
     if (proof.status === "proved") {
@@ -1530,7 +1745,7 @@ export class AutoRunner {
       await this.cleanup(p.worktree, `auto/${id}`);
       this.patch(id, { worktree: undefined });
     }
-    return { record: this.finish(id, { status: "held", ...out }) };
+    return { record: this.finish(id, { status: "held", ...out }, { cause: "broke", how: b.limit === "time" ? "timeout" : "budget", text: out.reasons[0] }) };
   }
 
   /** A stop sinks the finding in the ranking (effort + 1); 3 stops send it to Luka (the attempts rule). */
@@ -1560,7 +1775,9 @@ export class AutoRunner {
       frequency: f.frequency,
       observations: this.opts.findings.observations(f.id, 5).map((o) => `${o.observedAt.slice(0, 16).replace("T", " ")} (${o.source}): ${o.evidence}`),
       invariantHint: f.invariantHint,
-      declined: this.opts.findings.declinedNear(f.journey).map((d) => `${findingLabel(d.id)}: ${d.title}${d.outcome ? ` (${d.outcome})` : ""}`)
+      declined: this.opts.findings.declinedNear(f.journey).map((d) => `${findingLabel(d.id)}: ${d.title}${d.outcome ? ` (${d.outcome})` : ""}`),
+      // What the tries before this one claimed, so a second opinion checks the claim instead of repeating it.
+      earlier: this.earlierTries(rec).map((t) => `${t.agent}: ${t.end.sentence}${t.end.detail ? ` ${t.end.detail}` : ""}`)
     };
   }
 
@@ -1689,6 +1906,21 @@ export class AutoRunner {
     return run;
   }
 
+  /** Where a proof runs for this run: its own temporary checkouts, its log and its dependencies. */
+  private proofEnv(id: string, p: RunPaths, signal?: AbortSignal): ProofEnv {
+    return {
+      repoDir: this.opts.repoDir,
+      treesDir: path.join(this.autoRunDir, "proof-trees", id),
+      outDir: path.join(p.runDir, "proof"),
+      git: (args, cwd) => this.git(args, cwd ?? this.opts.repoDir),
+      run: (cmd, args, cwd) =>
+        this.sh(cmd, args, { cwd, logFile: path.join(p.runDir, "proof.log"), timeoutMs: this.opts.proofTimeoutMs ?? STAGE_BUDGETS.proof.timeMs, ...(signal ? { signal } : {}) }),
+      prepareDeps: (tree) => this.prepareDeps(tree, p.runDir, signal),
+      sweep: (dirs) => killStrays(dirs),
+      now: this.now
+    };
+  }
+
   /**
    * The proof verdict for the run's committed head against the main it will merge into,
    * recorded on the ledger. A receipt for the same base and head is reused. When main
@@ -1729,17 +1961,7 @@ export class AutoRunner {
           verdict = { status: "bad-proof", reason: "The proof needs a red commit with only the tests first, then the fix in later commits." };
         } else {
           const outDir = path.join(p.runDir, "proof");
-          const env: ProofEnv = {
-            repoDir: this.opts.repoDir,
-            treesDir: path.join(this.autoRunDir, "proof-trees", id),
-            outDir,
-            git: (args, cwd) => this.git(args, cwd ?? this.opts.repoDir),
-            run: (cmd, args, cwd) =>
-              this.sh(cmd, args, { cwd, logFile: path.join(p.runDir, "proof.log"), timeoutMs: this.opts.proofTimeoutMs ?? STAGE_BUDGETS.proof.timeMs, ...(signal ? { signal } : {}) }),
-            prepareDeps: (tree) => this.prepareDeps(tree, p.runDir, signal),
-            sweep: (dirs) => killStrays(dirs),
-            now: this.now
-          };
+          const env = this.proofEnv(id, p, signal);
           const findingRoute = this.ledger.get(id)?.finding?.route;
           const auditRoutes = findingRoute && findingRoute.startsWith("/") ? [...new Set(["/", findingRoute])] : ["/"];
           this.log(`${id}: waiting for the proof lock.`);
@@ -1801,12 +2023,13 @@ export class AutoRunner {
   private reviewPair(id: string): { author: string; reviewModel: string } {
     const rec = this.ledger.get(id);
     const slot = rec?.slot ?? AGY_ACCOUNT_SLOTS[0];
-    return reviewPlan(rec?.failover ? [rec.failover.from, slot] : [slot]);
+    const authors = rec?.failover ? [{ slot: rec.failover.from }, { slot, model: rec.model }] : [{ slot, model: rec?.model }];
+    return reviewPlan(authors);
   }
 
-  private turnFor(slot: number): AgentTurn {
+  private turnFor(slot: number, allowPickedCodex = false): AgentTurn {
     if (laneEngine(slot).agent === "antigravity") return this.agentTurn;
-    const lane = this.lane(slot);
+    const lane = this.lane(slot, allowPickedCodex);
     if (!lane) throw new Error(`The ${laneLabel(slot)} seat is off on this hub.`);
     return lane.turn;
   }
@@ -1860,14 +2083,144 @@ export class AutoRunner {
   }
 
   /** Main already passes the proof: close the PR (if any), no merge, no credit. */
-  private async alreadySatisfied(id: string, worktree: string, known: AutoRunRecord | undefined): Promise<PublishOutcome> {
+  private async alreadySatisfied(id: string, p: RunPaths, known: AutoRunRecord | undefined): Promise<PublishOutcome> {
     const why = satisfiedReason(this.ledger.get(id)?.proof);
+    // The check reads the test from the worktree, so it runs before the cleanup.
+    const cause = await this.satisfiedCause(id, p);
     if (known?.prUrl) {
       await this.gh(["pr", "close", known.prUrl, "--delete-branch", "--comment", `Auto-run closed this PR. ${why}`]);
-      if (known.branch) await this.cleanup(worktree, known.branch);
-      return { record: this.finish(id, { status: "held", worktree: undefined, reasons: [why] }) };
+      if (known.branch) await this.cleanup(p.worktree, known.branch);
+      return { record: this.finish(id, { status: "held", worktree: undefined, reasons: [why] }, cause) };
     }
-    return { record: this.finish(id, { status: "held", reasons: [why] }) };
+    return { record: this.finish(id, { status: "held", reasons: [why] }, cause) };
+  }
+
+  /** Main passes the run's own proof now (it failed on an earlier main): the ending for that. */
+  private async satisfied(id: string, p: RunPaths): Promise<AutoRunRecord> {
+    const cause = await this.satisfiedCause(id, p);
+    return this.finish(id, { status: "held", reasons: [satisfiedReason(this.ledger.get(id)?.proof)] }, cause);
+  }
+
+  /**
+   * The runner itself saw the test fail on an earlier main and pass on today's. That is half
+   * of the proof for "already fixed" (ADR 0065); the other half is a model that did not
+   * write the test agreeing that it covers Luka's words. Without it another agent tries.
+   */
+  private async satisfiedCause(id: string, p: RunPaths): Promise<EndCause> {
+    const why = satisfiedReason(this.ledger.get(id)?.proof);
+    const coverage = await this.coverage(id, p, { failedWith: why });
+    if (coverage.status === "covers") return { cause: "already-fixed", detail: "Its test failed on an earlier main and passes on today's, so nothing was changed." };
+    return { cause: "unproven", claim: "already-fixed", why: coverage.status === "partial" ? coverageGap(coverage) : `the check of the test did not run (${coverage.reason})`, detail: why };
+  }
+
+  /** Luka's words for a finding: the newest sightings, as the prompt gives them to the agent. */
+  private wordsOf(rec: AutoRunRecord | undefined): string {
+    const ref = rec?.finding;
+    if (!ref) return "";
+    const seen = this.opts.findings.observations(ref.id, 3).map((o) => o.evidence);
+    return [ref.title, ...seen].join("\n\n");
+  }
+
+  /** Asks a model that did not write the test whether it covers everything Luka wrote (`coverage.ts`). */
+  private async coverage(id: string, p: RunPaths, o: { failedWith: string; fixedBy?: { sha: string; subject: string } }) {
+    const rec = this.ledger.get(id);
+    const raw = readText(p.proofFile);
+    let spec: ReturnType<typeof parseProofSpec>["spec"];
+    try {
+      spec = raw ? parseProofSpec(JSON.parse(raw)).spec : undefined;
+    } catch {
+      spec = undefined;
+    }
+    if (!spec) return { status: "not-run" as const, reason: "the proof file could not be read" };
+    const files = spec.kind === "qa-script" ? [spec.script] : spec.files;
+    const tests: { path: string; content: string }[] = [];
+    for (const f of files) tests.push({ path: f, content: (await this.git(["show", `HEAD:${f}`], p.worktree)).stdout });
+    const pair = this.reviewPair(id);
+    const outcome = await runCoverageReview(
+      { id, worktree: p.worktree, words: this.wordsOf(rec), invariant: spec.invariant, tests, failedWith: o.failedWith, ...(o.fixedBy ? { fixedBy: o.fixedBy } : {}), author: pair.author, reviewModel: pair.reviewModel },
+      this.opts.reviewer
+    );
+    this.log(`${id}: coverage check ${outcome.status}${outcome.status === "not-run" ? `: ${outcome.reason}` : outcome.status === "partial" ? `: ${outcome.why}` : ""}`);
+    return outcome;
+  }
+
+  /**
+   * The agent changed nothing and said why (ADR 0065). "Already fixed" is the only claim that
+   * can be proven, and it closes the job only when it is; "could not reproduce" and an unproven
+   * "already fixed" send the job to a different agent; the rest wait for Luka with what the
+   * agent found.
+   */
+  private async noChange(id: string, p: RunPaths, control: RunControl, nc: AutoRunNoChange): Promise<AutoRunRecord> {
+    this.patch(id, { notice: nc.notice });
+    const held = async (cause: EndCause, forceClean = false) => {
+      const clean = forceClean || (await this.isWorktreeClean(p.worktree));
+      if (clean) await this.cleanup(p.worktree, `auto/${id}`);
+      return this.finish(id, { status: "held", ...(clean ? { worktree: undefined } : {}) }, cause);
+    };
+    if (nc.outcome === "protected") return held({ cause: "protected", paths: nc.paths ?? [], detail: nc.body });
+    if (nc.outcome === "decision") return held({ cause: "decision", question: nc.question ?? nc.notice, detail: nc.body });
+    if (nc.outcome === "too-large") return held({ cause: "too-large", detail: nc.body });
+    if (nc.outcome === "cant-reproduce") return held({ cause: "unproven", claim: "cant-reproduce", detail: nc.body });
+    this.setPhase(id, "checking");
+    const proven = await this.proveAlreadyFixed(id, p, nc.fixedBy ?? "", control.step());
+    if (control.stopRequested) return this.finish(id, { status: "stopped", reasons: [`${control.stopReason} while the runner checked the claim; nothing was pushed.`] }, { cause: "stopped" });
+    if ("fixedBy" in proven) return held({ cause: "already-fixed", fixedBy: proven.fixedBy }, true);
+    return held({ cause: "unproven", claim: "already-fixed", why: proven.why, detail: nc.body });
+  }
+
+  /**
+   * The proof for "already fixed" (ADR 0065, decision 4): the commit the agent names is on
+   * main, the run's commits add only tests, the test fails on that commit's parent and passes
+   * on today's main (the same verifier as every proof, with other base and head commits), and
+   * the coverage check agrees that the test covers Luka's words.
+   */
+  private async proveAlreadyFixed(id: string, p: RunPaths, fixedBy: string, signal: AbortSignal): Promise<{ fixedBy: string } | { why: string }> {
+    const worktree = p.worktree;
+    const not = (why: string) => {
+      this.log(`${id}: "already fixed" not proven: ${why}`);
+      return { why };
+    };
+    if (!fixedBy) return not("it named no commit");
+    const sync = await this.syncWithMain(worktree);
+    if (sync.conflict) return not("its test no longer applies to today's main");
+    const sha = (await this.git(["rev-parse", "--verify", "--quiet", `${fixedBy}^{commit}`], worktree)).stdout.trim();
+    if (!sha) return not(`the commit it names (${fixedBy.slice(0, 12)}) does not exist`);
+    if ((await this.git(["merge-base", "--is-ancestor", sha, "origin/main"], worktree)).code !== 0) return not(`the commit it names (${fixedBy.slice(0, 12)}) is not on main`);
+    const parent = (await this.git(["rev-parse", "--verify", "--quiet", `${sha}^`], worktree)).stdout.trim();
+    if (!parent) return not("the commit it names has no parent to test against");
+    const raw = readText(p.proofFile);
+    let parsed: ReturnType<typeof parseProofSpec> | null = null;
+    try {
+      parsed = raw ? parseProofSpec(JSON.parse(raw)) : null;
+    } catch {
+      parsed = null;
+    }
+    if (!parsed?.spec) return not(raw === null ? "it wrote no test" : (parsed?.error ?? "its proof file is not valid"));
+    const head = await this.head(worktree);
+    const commits = (await this.git(["rev-list", "--reverse", "origin/main..HEAD"], worktree)).stdout
+      .split("\n")
+      .map((l) => l.trim())
+      .filter(Boolean);
+    if (commits.length === 0) return not("it committed no test");
+    // Only tests on top of main: then "passes on head" means "passes on today's main".
+    const stat = await this.git(["diff", "--numstat", "origin/main...HEAD"], worktree);
+    const other = parseNumstat(stat.stdout).filter((f) => classifyPath(f.path) !== "test");
+    if (stat.code !== 0 || other.length) return not(other.length ? `it changed more than tests (${other.slice(0, 3).map((f) => f.path).join(", ")})` : "its commits could not be read");
+    const spec = parsed.spec;
+    const proofStarted = this.now().getTime();
+    this.log(`${id}: waiting for the proof lock.`);
+    const verdict = await this.withProofLock(() => verifyProof(this.proofEnv(id, p, signal), { spec, base: parent, head, redCommit: commits[0], webAffected: false }));
+    this.recordTiming(id, (t) => ({ ...t, proofMs: t.proofMs + Math.max(0, this.now().getTime() - proofStarted), proofRuns: t.proofRuns + 1 }));
+    this.patch(id, { proof: { status: verdict.status, at: this.now().toISOString(), base: parent, head, ...("reason" in verdict ? { reason: verdict.reason } : { receipt: verdict.receipt }) } });
+    if (verdict.status === "aborted") return not("the check was stopped");
+    if (verdict.status !== "proved") return not(verdict.reason);
+    const subject = (await this.git(["log", "-1", "--format=%s", sha], worktree)).stdout.trim();
+    const failedWith = verdict.receipt.baseResult.map((t) => `"${t.name}": ${(t.message ?? "").split("\n")[0]}`).join("; ");
+    const coverage = await this.coverage(id, p, { failedWith, fixedBy: { sha, subject } });
+    if (coverage.status === "partial") return not(coverageGap(coverage));
+    if (coverage.status !== "covers") return not(`the check of the test did not run (${coverage.reason})`);
+    const pr = /\(#(\d+)\)\s*$/.exec(subject);
+    return { fixedBy: pr ? `#${pr[1]}` : sha.slice(0, 7) };
   }
 
   /**
@@ -1877,7 +2230,14 @@ export class AutoRunner {
   private repairOrHold(id: string, p: RunPaths, request: RepairRequest, hasPr: boolean): { record: AutoRunRecord } | { turn: TurnSpec } {
     const rec = this.ledger.get(id) as AutoRunRecord;
     if (request.kind === "result" && rec.repairs?.some((repair) => repair.kind === "result")) {
-      return { record: this.finish(id, { status: hasPr ? "ready" : "held", reasons: [...request.reasons, "The result file was still invalid after one repair."] }) };
+      const text = request.reasons.join(" ");
+      return {
+        record: this.finish(
+          id,
+          { status: hasPr ? "ready" : "held", reasons: [...request.reasons, "The result file was still invalid after one repair."] },
+          hasPr ? { cause: "pr-open", why: "result", text } : { cause: "broke", how: "result", text }
+        )
+      };
     }
     const used = rec.repairs?.length ?? 0;
     const spent = attemptSpent(rec.usage);
@@ -1889,7 +2249,7 @@ export class AutoRunner {
           ? [`(Still failing after ${used} repair turn${used === 1 ? "" : "s"}.)`]
           : [];
       const reasons = request.kind === "conflict" && used === 0 && !hasPr ? ["Conflicts with what merged meanwhile; rebase aborted."] : request.reasons;
-      return { record: this.finish(id, { status: hasPr ? "ready" : "held", reasons: [...reasons, ...after] }) };
+      return { record: this.finish(id, { status: hasPr ? "ready" : "held", reasons: [...reasons, ...after] }, unrepaired(request, hasPr)) };
     }
     const summary = repairSummary(request);
     this.patch(id, { repairs: [...(rec.repairs ?? []), { at: this.now().toISOString(), kind: request.kind, summary }] });
@@ -1973,7 +2333,7 @@ export class AutoRunner {
       this.log(`${laneLabel(rec.slot)} ${id}: turn start not captured: ${err instanceof Error ? err.message : String(err)}`);
     }
     try {
-    const res = await this.turnFor(rec.slot)({
+    const res = await this.turnFor(rec.slot, rec.picked?.agent === "codex")({
       ...(engine.agent === "antigravity" ? { home: this.accountHome(rec.slot) } : {}),
       cwd: p.worktree,
       prompt: turn.prompt,
@@ -1983,8 +2343,8 @@ export class AutoRunner {
       addDirs: [p.runDir],
       logFile: p.logFile,
       gitIdentity: this.opts.gitIdentity,
-      model: engine.model,
-      effort: engine.effort,
+      model: rec.model ?? engine.model,
+      effort: (rec.effort as EffortLevel | undefined) ?? engine.effort,
       ...(this.opts.agyMode ? { mode: this.opts.agyMode } : {}),
       timeoutMs,
       ceilings: { inputTokens: ceilings.inputTokens, outputTokens: ceilings.outputTokens, toolCalls: ceilings.toolCalls },
@@ -2266,6 +2626,19 @@ export class AutoRunner {
     return { ok: true, reasons: [] };
   }
 
+  /** Retries transient GitHub/network failures with growing pauses while keeping commits and worktree intact (Row 16). */
+  private async retryGitHub<T extends { code: number; stderr: string }>(control: RunControl, fn: () => Promise<T>): Promise<T> {
+    const delays = this.opts.githubRetryDelaysMs ?? [10_000, 30_000, 90_000];
+    let res = await fn();
+    for (const waitMs of delays) {
+      if (res.code === 0 || control.stopRequested || !isTransientGitHubError(res.stderr)) return res;
+      await Promise.race([this.sleep(waitMs), control.stopSignal]);
+      if (control.stopRequested) return res;
+      res = await fn();
+    }
+    return res;
+  }
+
   private async publish(p: {
     id: string;
     slot: number;
@@ -2277,14 +2650,15 @@ export class AutoRunner {
   }): Promise<PublishOutcome> {
     const { id, result, control } = p;
     const worktree = p.paths.worktree;
-    const finish = (patch: Partial<AutoRunRecord>): PublishOutcome => ({ record: this.finish(id, patch) });
-    const leftForLuka = (why: string) => finish({ status: "ready", reasons: [why] });
+    const finish = (patch: Partial<AutoRunRecord>, cause: EndCause): PublishOutcome => ({ record: this.finish(id, patch, cause) });
+    const leftForLuka = (why: string, kind: PrOpenWhy) => finish({ status: "ready", reasons: [why] }, { cause: "pr-open", why: kind, text: why });
+    const stoppedBeforeMerge = () => leftForLuka(`${control.stopReason} before merging; the PR stays open for you.`, "stopped");
 
     for (let attempt = 1; ; attempt += 1) {
       const known = this.ledger.get(id);
       const hasPr = Boolean(known?.prUrl);
       const stoppedHere = () =>
-        hasPr ? leftForLuka(`${control.stopReason} before merging; the PR stays open for you.`) : finish({ status: "stopped", reasons: [`${control.stopReason} before publishing; nothing was pushed.`] });
+        hasPr ? stoppedBeforeMerge() : finish({ status: "stopped", reasons: [`${control.stopReason} before publishing; nothing was pushed.`] }, { cause: "stopped" });
 
       // The `verify` rule is strict: the branch has to contain main before it can merge.
       const sync = await this.syncWithMain(worktree);
@@ -2306,13 +2680,13 @@ export class AutoRunner {
       if (proof.status === "aborted" || control.stopRequested) return stoppedHere();
       const proofFix = proofRepair(proof);
       if (proofFix) return { repair: proofFix, hasPr };
-      if (proof.status === "already-satisfied") return this.alreadySatisfied(id, worktree, known);
+      if (proof.status === "already-satisfied") return this.alreadySatisfied(id, p.paths, known);
       this.setPhase(id, "publishing");
       // The fencing token (ADR 0032, slice 2): a run whose lease expired and whose finding
       // another run claimed since must not publish over that claim.
       if (!this.holdsFinding(id)) {
         const why = `${this.findingLost(id)} Nothing more was pushed.`;
-        return hasPr ? leftForLuka(why) : finish({ status: "held", reasons: [why] });
+        return hasPr ? leftForLuka(why, "lost") : finish({ status: "held", reasons: [why] }, { cause: "superseded" });
       }
 
       let branch = known?.branch;
@@ -2324,12 +2698,17 @@ export class AutoRunner {
         this.patch(id, { branch });
       }
       // A branch that was pushed before (a retry or a repair) is replaced, never merged into.
-      const push = await this.git(["push", "--quiet", ...(hasPr || attempt > 1 ? ["--force-with-lease"] : []), "-u", "origin", branch], worktree);
-      if (push.code !== 0) return hasPr ? leftForLuka(`git push failed: ${push.stderr.trim()}`) : finish({ status: "held", reasons: [`git push failed: ${push.stderr.trim()}`] });
+      const push = await this.retryGitHub(control, () =>
+        this.git(["push", "--quiet", ...(hasPr || attempt > 1 ? ["--force-with-lease"] : []), "-u", "origin", branch], worktree)
+      );
+      if (push.code !== 0) {
+        const why = `git push failed: ${push.stderr.trim()}`;
+        return hasPr ? leftForLuka(why, "github") : finish({ status: "held", reasons: [why] }, { cause: "broke", how: "github", text: why });
+      }
       const pushedHead = await this.head(worktree);
       if (control.stopRequested && !hasPr) {
         await this.git(["push", "--quiet", "origin", "--delete", branch], worktree);
-        return finish({ status: "stopped", reasons: [`${control.stopReason} right after the push; the branch was deleted again and no PR was opened.`] });
+        return finish({ status: "stopped", reasons: [`${control.stopReason} right after the push; the branch was deleted again and no PR was opened.`] }, { cause: "stopped" });
       }
 
       let prUrl = known?.prUrl;
@@ -2347,12 +2726,17 @@ export class AutoRunner {
         const footer = [
           "",
           "---",
-          `Autonomous improvement run (ADR 0026): ${laneLabel(p.slot)}${f ? `, ${findingLabel(f.id)}` : ""}, ${laneEngine(p.slot).model} (${laneEngine(p.slot).effort}).${known?.failover ? ` It started on ${laneLabel(known.failover.from)} and moved to ${laneLabel(known.failover.to)} at a usage limit, so both engines wrote parts of it.` : ""} The runner checked the size policy and protected paths, ran typecheck, lint, test and build on the rebased branch, and ran the frozen proof on main and on the change before pushing (ADR 0032). It merges only with a valid proof receipt and a complete review approval for the PR's head.${shots ? ` ${shots} screenshot${shots === 1 ? "" : "s"} of the change are in the hub's auto-run supervisor, with the receipt.` : ""}`
+          `Autonomous improvement run (ADR 0026): ${laneLabel(p.slot)}${f ? `, ${findingLabel(f.id)}` : ""}, ${known?.model ?? laneEngine(p.slot).model} (${known?.effort ?? laneEngine(p.slot).effort}).${known?.failover ? ` It started on ${laneLabel(known.failover.from)} and moved to ${laneLabel(known.failover.to)} at a usage limit, so both engines wrote parts of it.` : ""} The runner checked the size policy and protected paths, ran typecheck, lint, test and build on the rebased branch, and ran the frozen proof on main and on the change before pushing (ADR 0032). It merges only with a valid proof receipt and a complete review approval for the PR's head.${shots ? ` ${shots} screenshot${shots === 1 ? "" : "s"} of the change are in the hub's auto-run supervisor, with the receipt.` : ""}`
         ].join("\n");
         const bodyFile = path.join(p.paths.runDir, "pr-body.md");
         fs.writeFileSync(bodyFile, `${result.body}${findingSection}\n\n${proofSection(this.ledger.get(id)?.proof ?? { status: "none", reason: "The runner has no proof verdict." })}${footer}\n`, { mode: 0o600 });
-        const create = await this.gh(["pr", "create", "--base", "main", "--head", branch, "--title", result.title, "--body-file", bodyFile, "--label", AUTO_RUN_LABEL]);
-        if (create.code !== 0) return finish({ status: "held", reasons: [`gh pr create failed: ${create.stderr.trim()}`] });
+        const create = await this.retryGitHub(control, () =>
+          this.gh(["pr", "create", "--base", "main", "--head", branch, "--title", result.title, "--body-file", bodyFile, "--label", AUTO_RUN_LABEL])
+        );
+        if (create.code !== 0) {
+          const why = `gh pr create failed: ${create.stderr.trim()}`;
+          return finish({ status: "held", reasons: [why] }, { cause: "broke", how: "github", text: why });
+        }
         prUrl = create.stdout.trim().split("\n").pop() ?? "";
         this.patch(id, { prUrl });
       } else {
@@ -2360,11 +2744,11 @@ export class AutoRunner {
         await this.comment(prUrl, `Pushed ${pushedHead.slice(0, 7)}.\n\n${proofSection(this.ledger.get(id)?.proof ?? { status: "none" })}`);
       }
 
-      if (control.stopRequested) return leftForLuka(`${control.stopReason} before merging; the PR stays open for you.`);
-      if (p.noMerge) return leftForLuka("Merging is off for this run (--no-merge).");
+      if (control.stopRequested) return stoppedBeforeMerge();
+      if (p.noMerge) return leftForLuka("Merging is off for this run (--no-merge).", "no-merge");
       const proofNow = this.ledger.get(id)?.proof;
       if (proofNow?.status !== "proved" || proofNow.receipt?.head !== pushedHead) {
-        return leftForLuka(`No valid proof, so it does not merge on its own: ${proofNow?.reason ?? "the runner has no receipt for this head."}`);
+        return leftForLuka(`No valid proof, so it does not merge on its own: ${proofNow?.reason ?? "the runner has no receipt for this head."}`, "no-proof");
       }
 
       this.setPhase(id, "waiting-ci");
@@ -2373,21 +2757,21 @@ export class AutoRunner {
       const ciElapsed = Math.max(0, this.now().getTime() - ciStarted);
       const ciExecs = extractCiExecutions(pr, pushedHead, ciElapsed, REQUIRED_CHECK);
       this.recordTiming(id, (t) => mergeCiExecutions(t, ciExecs, ciElapsed));
-      if (control.stopRequested) return leftForLuka(`${control.stopReason} before merging; the PR stays open for you.`);
-      if (!pr) return leftForLuka("Could not read the PR from GitHub.");
+      if (control.stopRequested) return stoppedBeforeMerge();
+      if (!pr) return leftForLuka("Could not read the PR from GitHub.", "github");
       let gate = checkMergeReady(pr, this.mergeAuth(id));
       if (!gate.ok && gate.reviewPending) {
         // Everything else holds: now the fail-closed review of this exact head (ADR 0032).
         this.setPhase(id, "reviewing");
         const review = await this.review(id, worktree, pr.headRefOid, result);
-        if (control.stopRequested) return leftForLuka(`${control.stopReason} before merging; the PR stays open for you.`);
+        if (control.stopRequested) return stoppedBeforeMerge();
         if (review.status === "blocked") {
           return { repair: { kind: "review", reasons: [`The pre-merge review blocked it: ${review.findings[0].consequence}`], details: formatFindings(review.findings) }, hasPr: true };
         }
         if (review.status === "not-run") {
           const why = `Review did not run: ${review.reason}.`;
           await this.comment(prUrl, `Auto-run left this PR for Luka:\n\n- ${why}`);
-          return leftForLuka(why);
+          return leftForLuka(why, "review-missing");
         }
         gate = checkMergeReady(pr, this.mergeAuth(id));
       }
@@ -2397,32 +2781,47 @@ export class AutoRunner {
           this.setPhase(id, "publishing");
           continue;
         }
+        const ciState = requiredCheckState(pr);
+        const ciRed = ciState !== "passed";
+        const cur = this.ledger.get(id);
+        const ciUsed = (cur?.repairs ?? []).filter((r) => r.kind === "ci").length;
+        if (ciState === "failed" && ciUsed < 2 && Boolean(cur?.conversationId) && !control.stopRequested) {
+          const checksOut = await this.gh(["pr", "checks", prUrl]);
+          const failingChecks = (pr.statusCheckRollup ?? [])
+            .filter((c) => ["FAILURE", "TIMED_OUT", "ACTION_REQUIRED", "CANCELLED"].includes(c.conclusion ?? ""))
+            .map((c) => `${c.name ?? "check"}: ${c.conclusion}`)
+            .join("\n");
+          const details = clipLines(checksOut.stdout.trim() || checksOut.stderr.trim() || failingChecks, 40, 2000);
+          return { repair: { kind: "ci", reasons: ["The checks on GitHub failed."], ...(details ? { details } : {}) }, hasPr: true };
+        }
         await this.comment(prUrl, `Auto-run left this PR for Luka:\n\n${gate.reasons.map((r) => `- ${r}`).join("\n")}`);
-        return finish({ status: "ready", reasons: gate.reasons });
+        return finish({ status: "ready", reasons: gate.reasons }, { cause: "pr-open", why: ciRed ? "ci" : "gate", text: gate.reasons.join(" ") });
       }
-      if (control.stopRequested) return leftForLuka(`${control.stopReason} before merging; the PR stays open for you.`);
+      if (control.stopRequested) return stoppedBeforeMerge();
 
-      if (!this.holdsFinding(id)) return leftForLuka(this.findingLost(id));
+      if (!this.holdsFinding(id)) return leftForLuka(this.findingLost(id), "lost");
 
       // From here Stop waits: the merge call is never interrupted.
       this.setPhase(id, "merging");
-      const merge = await this.gh(["pr", "merge", prUrl, "--squash", "--delete-branch", "--match-head-commit", pr.headRefOid]);
+      const merge = await this.retryGitHub(control, () =>
+        this.gh(["pr", "merge", prUrl, "--squash", "--delete-branch", "--match-head-commit", pr.headRefOid])
+      );
       if (merge.code !== 0) {
         if (isBehindMain(merge.stderr) && attempt < MAX_PUBLISH_ATTEMPTS && !control.stopRequested) {
           this.log(`${laneLabel(p.slot)} ${id}: main moved before the merge; rebasing and trying again (${attempt + 1} of ${MAX_PUBLISH_ATTEMPTS}).`);
           this.setPhase(id, "publishing");
           continue;
         }
-        return leftForLuka(`gh pr merge failed: ${merge.stderr.trim()}`);
+        return leftForLuka(`gh pr merge failed: ${merge.stderr.trim()}`, "github");
       }
       const view = await this.gh(["pr", "view", prUrl, "--json", "state,mergeCommit", "--jq", "[.state, .mergeCommit.oid] | @tsv"]);
       const [state, mergeCommit] = view.stdout.trim().split("\t");
-      if (state !== "MERGED") return leftForLuka(`GitHub reports the PR as ${state || "unknown"} after the merge call.`);
+      if (state !== "MERGED") return leftForLuka(`GitHub reports the PR as ${state || "unknown"} after the merge call.`, "github");
       const done = this.ledger.get(id)?.finding;
       await this.comment(prUrl, `**Receipt (${laneLabel(p.slot)}${done ? `, ${findingLabel(done.id)}` : ""})**\n\n${result.notice}\n\nMerged into main as ${mergeCommit}. Revert with \`git revert ${mergeCommit}\` or GitHub's Revert button.`);
       await this.cleanup(worktree, branch);
       this.recordTiming(id, (t) => ({ ...t, mainCiExecutions: t.mainCiExecutions + 1 }));
-      return finish({ status: "merged", mergeCommit, worktree: undefined });
+      return finish({ status: "merged", mergeCommit, worktree: undefined, reasons: undefined }, { cause: "merged", line: result.line ?? clipWords(result.title, RESULT_LINE_MAX) });
     }
   }
 
@@ -2468,6 +2867,35 @@ export class AutoRunner {
   private async cleanup(worktree: string, branch: string) {
     await this.git(["worktree", "remove", "--force", worktree]);
     await this.git(["branch", "-D", branch]);
+  }
+
+  private async isWorktreeClean(worktree: string): Promise<boolean> {
+    if (!fs.existsSync(worktree)) return true;
+    const [commits, dirty] = await Promise.all([
+      this.git(["rev-list", "--count", "origin/main..HEAD"], worktree),
+      this.git(["status", "--porcelain"], worktree)
+    ]);
+    return commits.code === 0 && dirty.code === 0 && Number(commits.stdout.trim()) === 0 && dirty.stdout.trim().length === 0;
+  }
+
+  /** Removes empty worktrees left behind by completed no-change runs on earlier versions. */
+  private async sweepEmptyNoChangeWorktrees(): Promise<void> {
+    for (const rec of this.ledger.runs()) {
+      const cleanNoChange =
+        isNoChange(rec) ||
+        (!rec.prUrl &&
+          rec.end !== undefined &&
+          ["already-fixed", "second-opinion", "cant-reproduce", "protected", "decision", "too-large"].includes(rec.end.kind));
+      if (!cleanNoChange || !rec.worktree || this.controls.has(rec.id)) continue;
+      if (!fs.existsSync(rec.worktree)) {
+        this.patch(rec.id, { worktree: undefined });
+        continue;
+      }
+      if (rec.end?.kind === "already-fixed" || (await this.isWorktreeClean(rec.worktree))) {
+        await this.cleanup(rec.worktree, rec.branch ?? `auto/${rec.id}`);
+        this.patch(rec.id, { worktree: undefined });
+      }
+    }
   }
 
   // ---- Controls (ADR 0027) ----
@@ -2662,7 +3090,7 @@ export class AutoRunner {
       const p = this.paths(rec);
       if (rec.agentPid && this.pidAlive(rec.agentPid)) {
         const ps = await this.sh("ps", ["-o", "command=", "-p", String(rec.agentPid)], { cwd: this.opts.repoDir });
-        if (ps.stdout.includes(p.runDir)) {
+        if (await this.isOrphanAgentProcess(rec, p.runDir, ps.stdout)) {
           try {
             process.kill(-rec.agentPid, "SIGKILL");
           } catch {
@@ -2673,22 +3101,28 @@ export class AutoRunner {
       await killStrays(rec.worktree ? [rec.worktree, p.runDir] : [p.runDir]);
       const where = rec.phase ? ` while it was ${phaseWords(rec.phase)}` : "";
       let patch: Partial<AutoRunRecord>;
+      let cause: EndCause;
       if (rec.prUrl) {
         const state = await this.prState(rec.prUrl);
         if (state?.state === "MERGED") {
           patch = { status: "merged", ...(state.mergeCommit ? { mergeCommit: state.mergeCommit } : {}), reasons: [`The hub restarted${where}; GitHub had already merged it.`] };
+          cause = { cause: "merged", line: rec.line ?? rec.title };
         } else if (state?.state === "CLOSED") {
           patch = { status: "held", reasons: [`The hub restarted${where}; the PR was closed.`] };
+          cause = { cause: "closed" };
         } else {
           patch = { status: "ready", reasons: [`The hub restarted${where}; nothing was merged and the PR stays open for you.`] };
+          cause = { cause: "pr-open", why: "restart" };
         }
       } else if (rec.branch && !rec.dryRun) {
         await this.git(["push", "--quiet", "origin", "--delete", rec.branch], this.opts.repoDir);
         patch = { status: "stopped", reasons: [`The hub restarted${where}; the pushed branch was deleted and nothing was merged.`] };
+        cause = { cause: "restart" };
       } else {
         patch = { status: "stopped", reasons: [`The hub restarted${where}; nothing was pushed.`] };
+        cause = { cause: "restart" };
       }
-      const done = this.patch(rec.id, patch) as AutoRunRecord;
+      const done = this.patch(rec.id, { ...patch, end: this.endFor(rec.id, cause) }) as AutoRunRecord;
       if (done.status === "merged" && done.worktree) {
         await this.git(["worktree", "remove", "--force", done.worktree]);
         this.patch(rec.id, { worktree: undefined });
@@ -2697,8 +3131,27 @@ export class AutoRunner {
     }
     recovered.push(...(await this.settleReadyRuns()));
     await this.sweepProofTrees();
+    await this.sweepEmptyNoChangeWorktrees();
+    await this.sweepExpiredWorktrees();
     await this.sweepWorktrees();
     return recovered;
+  }
+
+  /** Removes unfinished worktrees older than 7 days while keeping their local branch and commits (ADR 0065 decision 8). */
+  async sweepExpiredWorktrees(maxAgeMs = WORKTREE_RETENTION_DAYS * 86_400_000): Promise<string[]> {
+    const cutoff = this.now().getTime() - maxAgeMs;
+    const removed: string[] = [];
+    for (const rec of this.ledger.runs()) {
+      if (rec.status === "running" || this.controls.has(rec.id) || !rec.worktree) continue;
+      const endedAt = Date.parse(rec.finishedAt ?? rec.startedAt);
+      if (!Number.isFinite(endedAt) || endedAt > cutoff) continue;
+      await this.git(["worktree", "remove", "--force", rec.worktree]);
+      fs.rmSync(rec.worktree, { recursive: true, force: true });
+      this.patch(rec.id, { worktree: undefined });
+      removed.push(rec.id);
+    }
+    if (removed.length) await this.git(["worktree", "prune"]);
+    return removed;
   }
 
   /** Removes proof checkouts (ADR 0032) a crash left behind; live runs keep theirs. */
@@ -2736,8 +3189,13 @@ export class AutoRunner {
       this.patch(
         rec.id,
         state.state === "MERGED"
-          ? { status: "merged", ...(state.mergeCommit ? { mergeCommit: state.mergeCommit } : {}), reasons: ["Merged on GitHub after the run left it for you."] }
-          : { status: "stopped", reasons: ["The PR was closed on GitHub; nothing was merged."] }
+          ? {
+              status: "merged",
+              ...(state.mergeCommit ? { mergeCommit: state.mergeCommit } : {}),
+              reasons: ["Merged on GitHub after the run left it for you."],
+              end: this.endFor(rec.id, { cause: "merged", line: rec.line ?? rec.title })
+            }
+          : { status: "stopped", reasons: ["The PR was closed on GitHub; nothing was merged."], end: this.endFor(rec.id, { cause: "closed" }) }
       );
       if (rec.worktree) {
         await this.git(["worktree", "remove", "--force", rec.worktree]);
@@ -2748,6 +3206,18 @@ export class AutoRunner {
     }
     if (settled.length) await this.git(["worktree", "prune"]);
     return settled;
+  }
+
+  private async isOrphanAgentProcess(rec: AutoRunRecord, runDir: string, psCmd: string): Promise<boolean> {
+    if (psCmd.includes(runDir)) return true;
+    if (laneEngine(rec.slot).agent !== "codex" || !/\bcodex\b.*\bapp-server\b/.test(psCmd)) return false;
+    if (!rec.worktree) return true;
+    const lsof = fs.existsSync("/usr/sbin/lsof") ? "/usr/sbin/lsof" : "lsof";
+    const cwdRes = await this.sh(lsof, ["-w", "-a", "-d", "cwd", "-p", String(rec.agentPid), "-Fpn"], { cwd: this.opts.repoDir });
+    const cwd = rec.agentPid ? parseLsofCwds(cwdRes.stdout).get(rec.agentPid) : undefined;
+    if (!cwd) return false;
+    const inside = (root: string) => cwd === root || cwd.startsWith(`${root}${path.sep}`);
+    return inside(rec.worktree) || inside(runDir);
   }
 
   private async prState(prUrl: string): Promise<{ state: string; mergeCommit?: string } | null> {
@@ -2785,6 +3255,24 @@ export class AutoRunner {
     await this.git(["worktree", "prune"]);
     return removed;
   }
+}
+
+/** The ending for a run whose repairs ran out (ADR 0065): what kind of problem was left decides it. */
+export function unrepaired(request: RepairRequest, hasPr: boolean): EndCause {
+  const text = request.reasons.join(" ");
+  if (request.kind === "guardrails") {
+    // "Touches <path> (<why>)." names a protected path; anything else there is the size policy.
+    const paths = request.reasons.map((r) => /^Touches (\S+) \(/.exec(r)?.[1]).filter((p): p is string => Boolean(p) && Boolean(protectedReason(p as string)));
+    if (paths.length) return { cause: "protected", paths, detail: text };
+    if (request.reasons.some((r) => /\(limit \d+\)/.test(r))) return { cause: "too-large", detail: text };
+  }
+  if (hasPr) return { cause: "pr-open", why: request.kind === "review" ? "review-blocked" : request.kind === "ci" ? "ci" : "repairs", text };
+  const how: BrokeHow = request.kind === "conflict" ? "conflict" : request.kind === "proof" ? "proof" : request.kind === "result" ? "result" : "checks";
+  return { cause: "broke", how, text };
+}
+
+function coverageGap(c: { missing: string[]; why: string }): string {
+  return c.missing.length ? `its test does not check: ${c.missing.slice(0, 3).join("; ")}` : c.why.replace(/\.$/, "");
 }
 
 export function satisfiedReason(proof: AutoRunProof | undefined): string {

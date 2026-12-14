@@ -1,0 +1,49 @@
+{
+  "id": "2026-12-13-calm-default-surface-f49a96",
+  "request_id": "2026-12-13-calm-default-surface-f49a96",
+  "title": "Calm default surface: how a feature-heavy agent workspace shows one bar and a sidebar at rest",
+  "area": "ux",
+  "topic": "calm-default-surface",
+  "depth": "max",
+  "parent": null,
+  "sent_by": "claude",
+  "thread_id": "27f0adc5-e032-4418-936c-17d6ae996f65",
+  "workspace_id": "hub",
+  "chat_url": "https://gemini.google.com/u/3/app/ac55113445771834",
+  "drop_repo": "kljajic-luka/hub-drop",
+  "request_path": "research/2026-12-13-calm-default-surface-f49a96/request.md",
+  "wakes": [
+    {
+      "kind": "research-start",
+      "at": "2026-12-13T19:15:13.824Z",
+      "ok": true
+    },
+    {
+      "kind": "research-collect",
+      "at": "2026-12-13T19:30:31.341Z",
+      "ok": true
+    },
+    {
+      "kind": "research-collect",
+      "at": "2026-12-13T19:40:59.977Z",
+      "ok": true
+    },
+    {
+      "kind": "research-collect",
+      "at": "2026-12-13T19:51:59.871Z",
+      "ok": true
+    }
+  ],
+  "brief_included": true,
+  "started_at": "2026-12-13T19:15:14.622Z",
+  "research_seen_at": "2026-12-13T19:21:30.963Z",
+  "finished_at": "2026-12-13T19:54:01.468Z",
+  "ledger_prefix": "CU",
+  "claims": {
+    "count": 23,
+    "recommendations": 10,
+    "skipped": []
+  },
+  "assets_skipped": [],
+  "secrets_removed": 0
+}

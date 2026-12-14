@@ -110,7 +110,7 @@ describe("what an over-budget run becomes", () => {
     expect(agent.inputs).toHaveLength(1);
   });
 
-  it("(b) a frozen red test that the change does not turn green: held with the worktree, the finding goes to Luka", async () => {
+  it("(b) a frozen red test that the change does not turn green: held with the worktree, and the finding is tried again", async () => {
     const m = fakeShell({ numstat, vitest: headFails });
     const agent = fakeTurn((input) => ({ ...writes(null)(input), ...tools }));
     const { runner, findings } = fixture(m.shell, agent.turn);
@@ -118,9 +118,10 @@ describe("what an over-budget run becomes", () => {
     const rec = await runner.runOne(1, "");
     expect(rec.status).toBe("held");
     expect(rec.breach).toMatchObject({ triage: "held" });
-    expect(rec.reasons?.[0]).toMatch(/The agent turn made 201 tool calls \(ceiling 200\)\. The red test was frozen and fails on main, but the change does not make it pass; F2 waits for Luka\.$/);
-    expect(findings.get(2)).toMatchObject({ status: "needs-luka", effort: before.effort + 1 });
-    expect(findings.get(2)!.outcome).toMatch(/was held: The agent turn made 201 tool calls/);
+    expect(rec.reasons?.[0]).toMatch(/The agent turn made 201 tool calls \(ceiling 200\)\. The red test was frozen and fails on main, but the change does not make it pass; F2 is tried again, and its red test is kept\.$/);
+    expect(rec.end).toMatchObject({ kind: "retry", sentence: "The agent used up its budget. Another try starts by itself." });
+    expect(findings.get(2)).toMatchObject({ status: "queued", end: "retry", effort: before.effort + 1 });
+    expect(findings.get(2)!.outcome).toBe("The agent used up its budget. Another try starts by itself.");
     expect(removed(m, rec.id)).toHaveLength(0);
     expect(rec.worktree).toBeDefined();
     expect(rec.proof?.status).toBe("head-failed");
@@ -191,7 +192,7 @@ describe("what an over-budget run becomes", () => {
     expect(rec.status).toBe("held");
     expect(rec.breach).toMatchObject({ stage: "wrap-up", triage: "held" });
     expect(rec.reasons?.[0]).toMatch(/wrap-up turn did not write the result file either/);
-    expect(findings.get(2)?.status).toBe("needs-luka");
+    expect(findings.get(2)).toMatchObject({ status: "queued", end: "retry" });
   });
 
   it("three stops on one finding send it to Luka (the attempts rule), and each stop made it rank lower", async () => {
@@ -205,8 +206,8 @@ describe("what an over-budget run becomes", () => {
       efforts.push(findings.get(1)!.effort);
     }
     expect(efforts).toEqual([4, 5, 6, 7]);
-    expect(findings.get(1)).toMatchObject({ status: "needs-luka" });
-    expect(findings.get(1)!.outcome).toMatch(/3 runs ended without a verdict/);
+    expect(findings.get(1)).toMatchObject({ status: "needs-luka", end: "tries-used" });
+    expect(findings.get(1)!.outcome).toBe("Three tries did not get it done: a used-up budget (3 times).");
   });
 });
 

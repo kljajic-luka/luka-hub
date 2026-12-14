@@ -13,7 +13,8 @@ import fs from "node:fs";
  *   - the card takes focus when it appears (1440 only: a touch screen keeps its focus)
  *   - 1 picks the first option, 3 moves to the typed answer, ⏎ reviews, a separate ⏎ sends
  *   - the second question replaces the first, leaving the first line anchored
- *   - it collapses to "You chose: Device time zone · Widget · 11:40"
+ *   - it settles into "Answered · 11:40" with each question above its answer, and the turn
+ *     that carried the answers draws no bubble
  *   - Esc and any letter go to the composer
  * At 390 every option row is at least 44 px tall.
  */
@@ -159,11 +160,19 @@ export default async function ({ page, width, theme, assert, control, record, ag
     log.stop();
     const pending = log.card.isConnected && log.card.matches(${JSON.stringify(CARD)});
     const records = [...document.querySelectorAll('[data-craft="question-record"]')];
-    return { heights: log.heights, pending, record: records.at(-1)?.textContent ?? null };
+    const record = records.at(-1);
+    return { heights: log.heights, pending, record: record?.textContent ?? null,
+      pairs: [...(record?.querySelectorAll("[data-answer]") ?? [])].map((p) => [...p.querySelectorAll("p")].map((l) => l.textContent)),
+      bubbles: [...document.querySelectorAll("[data-user-prompt]")].map((b) => b.textContent).filter((t) => t.includes("->")) };
   })()`);
   await control("keyboard only: 1, 3, typing, review and send", async () => {
     assert.equal(result.pending, false, "the card was answered");
-    assert.match(result.record ?? "", /^You chose: Device time zone · Widget\s*· \d{1,2}:\d{2}/);
+    assert.match(result.record ?? "", /^Answered\s*· \d{1,2}:\d{2}/);
+    assert.deepEqual(result.pairs, [
+      ["Which day boundary should a streak use?", "Device time zoneRecommended"],
+      ["What should the home screen show?", "Widget"]
+    ]);
+    assert.deepEqual(result.bubbles, [], "the answers show in the record, not as a bubble");
   });
   // The follow-up turn asks again: Esc and a letter both go to the composer.
   const againBy = Date.now() + 15_000;

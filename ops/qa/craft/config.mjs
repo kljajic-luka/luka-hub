@@ -6,6 +6,8 @@
  *   skip     not run; `until` names the slice that turns it on
  */
 export const CHECKS = {
+  "calm-rollback": { mode: "enforce", title: "Calm UI rollback retains the draft, selection, queue and stream" },
+  "calm-audit": { mode: "report", until: "ADR 0066 slice 20", title: "Visible controls, exposed accessibility tree and WCAG 2.2 A/AA" },
   "contrast": { mode: "enforce", title: "Contrast matrix: text ≥ 4.5:1, dots and rings ≥ 3:1, dark and light" },
   "token-lint": { mode: "enforce", title: "No raw colours or ad-hoc radii beyond the baseline" },
   "idle-chroma": { mode: "enforce", title: "No saturated colour at rest except the focus ring and Needs you" },

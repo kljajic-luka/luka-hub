@@ -7,6 +7,7 @@ import {
   findingOutcomeFor,
   findingScore,
   frictionFinding,
+  jobTitle,
   normalizePath,
   normalizeText,
   shotsFindings,
@@ -133,7 +134,7 @@ describe("finding store", () => {
     expect(s.renew(old!.claim, "a1-run", later(3))).toBe(false);
     expect(s.holds(fresh!.claim, "a2-run")).toBe(true);
     // The stale run's end changes nothing.
-    expect(s.settle(old!.claim, "a1-run", { kind: "resolved", why: "merged" }, later(4))).toBeNull();
+    expect(s.settle(old!.claim, "a1-run", { kind: "resolve", end: "merged", why: "merged" }, later(4))).toBeNull();
     expect(s.get(f.id)?.status).toBe("claimed");
   });
 
@@ -150,7 +151,7 @@ describe("finding store", () => {
     const s = store();
     const f = s.observe(input(), t0).finding;
     const c = s.claim("a1-run", 1, t0)!;
-    s.settle(c.claim, "a1-run", { kind: "resolved", why: "Merged" }, later(1));
+    s.settle(c.claim, "a1-run", { kind: "resolve", end: "merged", why: "Merged" }, later(1));
     const again = s.observe(input({ evidence: "seen again" }), later(2));
     expect(again.created).toBe(false);
     expect(again.finding.status).toBe("resolved");
@@ -200,38 +201,75 @@ describe("finding store", () => {
     for (let i = 1; i <= 3; i += 1) {
       const c = s.claim(`run-${i}`, 1, later(i))!;
       expect(c.id).toBe(f.id);
-      s.settle(c.claim, `run-${i}`, { kind: "release", why: "failed" }, later(i));
+      s.settle(c.claim, `run-${i}`, { kind: "release", end: "retry", why: "failed" }, later(i));
     }
     expect(s.get(f.id)).toMatchObject({ status: "needs-luka", attempts: 3 });
-    expect(s.get(f.id)?.outcome).toMatch(/3 runs ended without a verdict/);
-    expect(s.requeue(f.id, later(9))).toMatchObject({ status: "queued", attempts: 0 });
+    expect(s.get(f.id)).toMatchObject({ end: "tries-used", outcome: "3 tries did not get it done. Last: failed" });
+    expect(s.requeue(f.id, later(9))).toMatchObject({ status: "queued", attempts: 0, end: null });
+  });
+
+  it("a refund queues the job again without counting the try; a park waits for Luka and is never claimed", () => {
+    const s = store();
+    const f = s.observe(input(), t0).finding;
+    const c = s.claim("run-1", 1, later(1))!;
+    expect(s.settle(c.claim, "run-1", { kind: "refund", end: "waiting-usage", why: "Out of usage." }, later(2))).toMatchObject({ status: "queued", attempts: 0, end: "waiting-usage" });
+    const again = s.claim("run-2", 1, later(3))!;
+    expect(again).toMatchObject({ id: f.id, attempts: 1, end: null });
+    expect(s.settle(again.claim, "run-2", { kind: "park", end: "stopped", why: "Stopped" }, later(4))).toMatchObject({ status: "needs-luka", attempts: 1, end: "stopped" });
+    expect(s.claim("run-3", 1, later(5))).toBeNull();
+    // Luka asks again: the count starts over.
+    expect(s.requeue(f.id, later(6))).toMatchObject({ status: "queued", attempts: 0, end: null });
+  });
+
+  it("a note may be 4,000 characters, and all of it is kept", () => {
+    const note = `The input box stays tall. ${"It should shrink back when I clear it. ".repeat(100)}`.slice(0, 4000);
+    const made = frictionFinding({ note, route: "/" });
+    expect("error" in made).toBe(false);
+    if ("error" in made) return;
+    expect(made.evidence).toContain(note.replace(/\s+/g, " ").trim());
+    expect(frictionFinding({ note: "x".repeat(4001), route: "/" })).toEqual({ error: "Keep it under 4,000 characters." });
+    const s = store();
+    const f = s.observe(made, t0).finding;
+    expect(s.observations(f.id, 1)[0].evidence).toContain(note.replace(/\s+/g, " ").trim());
+    // The card shows a short title: the note's first words until a naming call writes a better one.
+    expect(jobTitle(f).length).toBeLessThanOrEqual(40);
+    expect(s.setShortTitle(f.id, "Input box stays tall after clearing")?.shortTitle).toBe("Input box stays tall after clearing");
+    expect(jobTitle(s.get(f.id)!)).toBe("Input box stays tall after clearing");
+    // A second naming call never overwrites the first.
+    expect(s.setShortTitle(f.id, "Something else")).toBeNull();
   });
 
   it("a later merge or revert of the same run still settles it after needs-luka", () => {
     const s = store();
     const f = s.observe(input(), t0).finding;
     const c = s.claim("a1-run", 1, t0)!;
-    s.settle(c.claim, "a1-run", { kind: "needs-luka", why: "PR open" }, later(1));
-    expect(s.settle(c.claim, "a1-run", { kind: "resolved", why: "Merged on GitHub" }, later(2))?.status).toBe("resolved");
-    expect(s.settle(c.claim, "a1-run", { kind: "reverted", why: "Luka reverted" }, later(3))?.status).toBe("reverted");
+    s.settle(c.claim, "a1-run", { kind: "needs-luka", end: "pr-open", why: "PR open" }, later(1));
+    expect(s.settle(c.claim, "a1-run", { kind: "resolve", end: "merged", why: "Merged on GitHub" }, later(2))?.status).toBe("resolved");
+    expect(s.settle(c.claim, "a1-run", { kind: "revert", end: "undone", why: "Undone" }, later(3))?.status).toBe("reverted");
     // Another run's end does not.
-    expect(s.settle(c.claim, "a2-run", { kind: "resolved", why: "x" }, later(4))).toBeNull();
+    expect(s.settle(c.claim, "a2-run", { kind: "resolve", end: "merged", why: "x" }, later(4))).toBeNull();
     expect(s.get(f.id)?.status).toBe("reverted");
   });
 });
 
 describe("what a run's end means for its finding", () => {
   it("maps run statuses", () => {
-    expect(findingOutcomeFor({ id: "r", status: "merged", prUrl: "u" })?.kind).toBe("resolved");
-    expect(findingOutcomeFor({ id: "r", status: "merged", revert: { status: "merged" } })?.kind).toBe("reverted");
-    expect(findingOutcomeFor({ id: "r", status: "held", proof: { status: "already-satisfied" } })?.kind).toBe("resolved");
-    expect(findingOutcomeFor({ id: "r", status: "ready", prUrl: "u", reasons: ["No valid proof"] })).toMatchObject({ kind: "needs-luka" });
-    expect(findingOutcomeFor({ id: "r", status: "stopped", prUrl: "u", reasons: ["The PR was closed"] })).toMatchObject({ kind: "needs-luka", why: expect.stringMatching(/closed without merging/) });
-    expect(findingOutcomeFor({ id: "r", status: "held", reasons: ["The agent found nothing to change."] })?.kind).toBe("needs-luka");
-    expect(findingOutcomeFor({ id: "r", status: "failed", reasons: ["agy timed out"] })?.kind).toBe("release");
-    expect(findingOutcomeFor({ id: "r", status: "stopped" })?.kind).toBe("release");
-    expect(findingOutcomeFor({ id: "r", status: "held", dryRun: true })?.kind).toBe("release");
+    // A run from before ADR 0065 has no `end`: its status and first reason are read the closest honest way.
+    expect(findingOutcomeFor({ id: "r", status: "merged", prUrl: "u" })).toMatchObject({ kind: "resolve", end: "merged" });
+    expect(findingOutcomeFor({ id: "r", status: "merged", revert: { status: "merged" } })).toMatchObject({ kind: "revert", end: "undone", why: "Undone" });
+    expect(findingOutcomeFor({ id: "r", status: "held", proof: { status: "already-satisfied" } })).toMatchObject({ kind: "resolve", end: "already-fixed" });
+    expect(findingOutcomeFor({ id: "r", status: "ready", prUrl: "u", reasons: ["No valid proof"] })).toMatchObject({ kind: "needs-luka", end: "pr-open", why: "No valid proof" });
+    expect(findingOutcomeFor({ id: "r", status: "held", reasons: ["The agent found nothing to change."] })).toMatchObject({ kind: "needs-luka", end: "cant-reproduce" });
+    expect(findingOutcomeFor({ id: "r", status: "failed", reasons: ["agy timed out"] })).toMatchObject({ kind: "release", end: "retry" });
+    // A job Luka stopped never starts again by itself.
+    expect(findingOutcomeFor({ id: "r", status: "stopped" })).toMatchObject({ kind: "park", end: "stopped", why: "Stopped" });
+    expect(findingOutcomeFor({ id: "r", status: "held", dryRun: true })).toMatchObject({ kind: "refund", end: "dry-run" });
     expect(findingOutcomeFor({ id: "r", status: "running" })).toBeNull();
+    // A run that wrote its ending: the ending decides, whatever the status is.
+    expect(findingOutcomeFor({ id: "r", status: "held", end: { kind: "second-opinion", sentence: "Claude could not make it happen. Another agent tries." } })).toMatchObject({
+      kind: "release",
+      why: "Claude could not make it happen. Another agent tries."
+    });
   });
 });
 

@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
-import { isNoChange, type AutoRunStatus } from "./ledger.js";
+import { END_RULES, endOf, type AutoRunEnd, type AutoRunEndKind, type FindingEffect } from "./endings.js";
+import type { AutoRunStatus } from "./ledger.js";
 import { clipWords } from "./prompt.js";
 
 /**
@@ -23,6 +24,43 @@ export const TOMBSTONES: readonly FindingStatus[] = ["resolved", "declined", "re
 /** `vitest` and `browser` (`qa-script`) findings are both claimable since slice 4. */
 export type ProofKind = "vitest" | "browser";
 export type FindingSource = "luka" | "qa-kit";
+
+/** Explicit agent/model/effort override picked by Luka for one job (ADR 0065). */
+export interface JobPick {
+  agent: "claude" | "antigravity" | "codex";
+  model?: string;
+  effort?: "low" | "medium" | "high";
+}
+
+const PICK_AGENTS = new Set(["claude", "antigravity", "codex"]);
+const PICK_EFFORTS = new Set(["low", "medium", "high"]);
+
+/** Validates and normalizes an optional per-job pick payload. */
+export function parseJobPick(raw: unknown): JobPick | null | { error: string } {
+  if (raw === undefined || raw === null) return null;
+  if (typeof raw !== "object" || Array.isArray(raw)) return { error: "pick must be an object." };
+  const r = raw as Record<string, unknown>;
+  const agent = typeof r.agent === "string" ? r.agent.trim().toLowerCase() : "";
+  if (!PICK_AGENTS.has(agent)) return { error: "pick.agent must be claude, antigravity, or codex." };
+  let model: string | undefined;
+  if (r.model !== undefined && r.model !== null) {
+    if (typeof r.model !== "string" || !r.model.trim() || r.model.trim().length > 80) {
+      return { error: "pick.model must be a non-empty string (at most 80 characters)." };
+    }
+    model = r.model.trim();
+  }
+  let effort: JobPick["effort"];
+  if (r.effort !== undefined && r.effort !== null) {
+    const e = typeof r.effort === "string" ? r.effort.trim().toLowerCase() : "";
+    if (!PICK_EFFORTS.has(e)) return { error: "pick.effort must be low, medium, or high." };
+    effort = e as JobPick["effort"];
+  }
+  return {
+    agent: agent as JobPick["agent"],
+    ...(model ? { model } : {}),
+    ...(effort ? { effort } : {})
+  };
+}
 /** Changes an agent never decides alone: these go to Luka instead of the queue. */
 export type LukaCategory = "control" | "default" | "destructive" | "semantics" | "taste";
 
@@ -39,7 +77,12 @@ export const FINDING_LEASE_MS = 3 * 60 * 60_000;
 /** Runs that ended without a verdict (failed or stopped) before the finding goes to Luka. */
 export const MAX_FINDING_ATTEMPTS = 3;
 const MAX_OBSERVATIONS_KEPT = 50;
-const MAX_EVIDENCE = 1500;
+/** Luka's note can be this long, and all of it reaches the agent (ADR 0065). */
+export const MAX_NOTE = 4000;
+/** The note, plus the screen, route and width lines around it. */
+const MAX_EVIDENCE = MAX_NOTE + 1000;
+/** A job's short title: what the card shows (ADR 0065). */
+export const SHORT_TITLE_MAX = 40;
 
 export interface FindingKey {
   /** Where it happens: a route such as `/` or `/thread/:id`. */
@@ -70,6 +113,8 @@ export interface FindingInput extends FindingKey {
   lukaCategory?: LukaCategory;
   /** This finding asks for the opposite of another one (scout or Luka said so). */
   reverses?: number;
+  /** Optional explicit agent/model/effort pick for this job (ADR 0065). */
+  pick?: JobPick | null;
 }
 
 export interface Finding extends FindingKey {
@@ -87,6 +132,16 @@ export interface Finding extends FindingKey {
   invariantHint: string | null;
   /** Why it waits for Luka, or how it ended (one line). */
   outcome: string | null;
+  /** How the job's last run ended (ADR 0065); null while it is queued or running, and on rows from before. */
+  end: AutoRunEndKind | null;
+  /** At most 40 characters, for the card. Null until one is written; `jobTitle` falls back to the title. */
+  shortTitle: string | null;
+  /** Tries count from here: when Luka added it, or last asked for another try. */
+  triesFrom: string;
+  /** Explicit agent/model/effort pick for this job (ADR 0065). */
+  pick: JobPick | null;
+  /** True when eligible for automatic dispatch (`qa-kit` findings stay false until Luka approves). */
+  autoStart: boolean;
   claimRunId: string | null;
   claimSlot: number | null;
   /** Grows by one on every claim; a run publishes only while it holds the latest one. */
@@ -185,6 +240,8 @@ export interface FrictionInput {
   /** The thread message the note was queued from ("Queue as Auto Run"). */
   threadId?: string;
   messageId?: string;
+  /** Explicit agent/model/effort pick for this job (ADR 0065). */
+  pick?: JobPick | null;
 }
 
 /** A hub id as it may appear in evidence: no spaces, no control characters, short. */
@@ -195,7 +252,7 @@ function evidenceId(value: string | undefined): string {
 export function frictionFinding(input: FrictionInput): FindingInput | { error: string } {
   const note = input.note.replace(/\s+/g, " ").trim();
   if (note.length < 3) return { error: "Say in a few words what got in your way." };
-  if (note.length > 600) return { error: "Keep it under 600 characters." };
+  if (note.length > MAX_NOTE) return { error: `Keep it under ${MAX_NOTE.toLocaleString("en-US")} characters.` };
   const journey = normalizePath(input.route || "/");
   const view = input.view?.replace(/\s+/g, " ").trim().slice(0, 120);
   const action = normalizeText(note);
@@ -221,7 +278,8 @@ export function frictionFinding(input: FrictionInput): FindingInput | { error: s
     impact: 4,
     confidence: 5,
     effort: 3,
-    invariantHint: `After the fix, Luka is no longer blocked: "${clipWords(note, 160)}"`
+    invariantHint: `After the fix, Luka is no longer blocked: "${clipWords(note, 160)}"`,
+    ...(input.pick ? { pick: input.pick } : {})
   };
 }
 
@@ -246,7 +304,7 @@ export interface CraftNoteInput {
 export function craftNoteFinding(input: CraftNoteInput): FindingInput | { error: string } {
   const note = input.note.replace(/\s+/g, " ").trim();
   if (note.length < 3) return { error: "Say in a few words what to change." };
-  if (note.length > 600) return { error: "Keep it under 600 characters." };
+  if (note.length > MAX_NOTE) return { error: `Keep it under ${MAX_NOTE.toLocaleString("en-US")} characters.` };
   const component = input.component.replace(/[^\w .:#>"=[\]-]/g, "").replace(/\s+/g, " ").trim().slice(0, 80) || "page";
   const action = normalizeText(`${component} ${note}`);
   if (!action) return { error: "Say in a few words what to change." };
@@ -405,39 +463,38 @@ export function shotsFindings(manifest: ShotsManifest, route = "/"): FindingInpu
 export interface FindingRunView {
   id: string;
   status: AutoRunStatus;
-  /** A run stopped at a budget ceiling before it reproduced the finding goes back to the queue. */
-  breach?: { triage?: string };
   prUrl?: string;
   dryRun?: boolean;
   reasons?: string[];
   notice?: string;
-  proof?: { status: string };
-  revert?: { status: string };
+  title?: string;
+  proof?: { status?: string };
+  revert?: { status?: string };
+  stranded?: unknown;
+  end?: AutoRunEnd;
 }
 
-export type FindingOutcome =
-  | { kind: "resolved"; why: string }
-  | { kind: "reverted"; why: string }
-  | { kind: "needs-luka"; why: string }
-  | { kind: "release"; why: string };
+/** What a finished run does to its job: the effect of its ending (`END_RULES`) and the sentence to keep. */
+export interface FindingOutcome {
+  kind: FindingEffect;
+  end: AutoRunEndKind;
+  why: string;
+}
 
 /**
- * Merged resolves it; a merged revert tombstones it as reverted; main already passing the
- * proof resolves it; anything Luka has to look at (an open or closed PR, a held run) goes to
- * him; a run that broke or was stopped before pushing gives the finding back to the queue.
+ * The run's ending decides (ADR 0065, `endings.ts`): merged and proven "already fixed" close
+ * the job; an ending Luka has to look at waits for him; a broken try queues another one; a
+ * job Luka stopped is parked and never starts again by itself.
  */
 export function findingOutcomeFor(run: FindingRunView): FindingOutcome | null {
-  const why = run.reasons?.[0] ? clipWords(run.reasons[0], 240) : "";
-  if (run.revert?.status === "merged") return { kind: "reverted", why: `Luka reverted ${run.id}.` };
-  if (run.status === "running") return null;
-  if (run.status === "merged") return { kind: "resolved", why: `Merged by ${run.id}${run.prUrl ? ` (${run.prUrl})` : ""}.` };
-  if (run.dryRun) return { kind: "release", why: `Dry run ${run.id}.` };
-  if (run.breach?.triage === "released") return { kind: "release", why: `${run.id} went over its budget before it reproduced the finding${why ? `: ${why}` : ""}` };
-  if (run.status === "held" && run.proof?.status === "already-satisfied") return { kind: "resolved", why: `Main already passes the proof of ${run.id}.` };
-  if (run.prUrl) return { kind: "needs-luka", why: `${run.status === "ready" ? "PR open" : "PR closed without merging"}: ${why || run.prUrl}` };
-  if (isNoChange(run)) return { kind: "needs-luka", why: `No change: ${run.notice || why}` };
-  if (run.status === "held") return { kind: "needs-luka", why: `${run.id} was held: ${why || "no reason given"}` };
-  return { kind: "release", why: `${run.id} ${run.status}${why ? `: ${why}` : ""}` };
+  const end = endOf(run);
+  if (!end) return null;
+  return { kind: END_RULES[end.kind].finding, end: end.kind, why: clipWords(end.sentence, 240) };
+}
+
+/** The title the card shows: the short one, or the long one shortened at a word. */
+export function jobTitle(f: Pick<Finding, "title" | "shortTitle">): string {
+  return f.shortTitle?.trim() || clipWords(f.title, SHORT_TITLE_MAX);
 }
 
 // ---- The store ----
@@ -460,6 +517,11 @@ interface FindingRow {
   score: number;
   invariant_hint: string | null;
   outcome: string | null;
+  job_end?: string | null;
+  short_title?: string | null;
+  tries_from?: string | null;
+  pick_json?: string | null;
+  auto_start?: number | null;
   claim_run_id: string | null;
   claim_slot: number | null;
   fence: number;
@@ -469,6 +531,34 @@ interface FindingRow {
   created_at: string;
   updated_at: string;
   closed_at: string | null;
+}
+
+function readPickJson(raw: string | null | undefined): JobPick | null {
+  if (!raw) return null;
+  try {
+    const parsed = parseJobPick(JSON.parse(raw));
+    return parsed && !("error" in parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+const DUP_STOP = new Set("a an the is are was were on in at to for of with and or from by it its this that my".split(" "));
+
+function actionTokens(action: string): Set<string> {
+  return new Set(
+    action
+      .toLowerCase()
+      .split(/\s+/)
+      .filter((w) => w.length > 0 && !DUP_STOP.has(w))
+  );
+}
+
+function jaccard(a: Set<string>, b: Set<string>): number {
+  let inter = 0;
+  for (const x of a) if (b.has(x)) inter += 1;
+  const union = a.size + b.size - inter;
+  return union === 0 ? 0 : inter / union;
 }
 
 function toFinding(r: FindingRow): Finding {
@@ -490,6 +580,11 @@ function toFinding(r: FindingRow): Finding {
     score: Number(r.score),
     invariantHint: r.invariant_hint,
     outcome: r.outcome,
+    end: (r.job_end as AutoRunEndKind | null | undefined) ?? null,
+    shortTitle: r.short_title ?? null,
+    triesFrom: r.tries_from ?? r.created_at,
+    pick: readPickJson(r.pick_json),
+    autoStart: r.auto_start === undefined || r.auto_start === null ? r.source !== "qa-kit" : Number(r.auto_start) !== 0,
     claimRunId: r.claim_run_id,
     claimSlot: r.claim_slot === null ? null : Number(r.claim_slot),
     fence: Number(r.fence),
@@ -501,6 +596,15 @@ function toFinding(r: FindingRow): Finding {
     closedAt: r.closed_at
   };
 }
+
+/** Columns ADR 0065 added; `HubDatabase.migrate` adds them to an older database. */
+export const FINDINGS_ADDED_COLUMNS: readonly (readonly [string, string])[] = [
+  ["job_end", "TEXT"],
+  ["short_title", "TEXT"],
+  ["tries_from", "TEXT"],
+  ["pick_json", "TEXT"],
+  ["auto_start", "INTEGER NOT NULL DEFAULT 1"]
+];
 
 /** Tables for `HubDatabase.migrate` (same style as the other tables). */
 export const FINDINGS_SCHEMA = `
@@ -530,7 +634,12 @@ export const FINDINGS_SCHEMA = `
     last_run_id TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
-    closed_at TEXT
+    closed_at TEXT,
+    job_end TEXT,
+    short_title TEXT,
+    tries_from TEXT,
+    pick_json TEXT,
+    auto_start INTEGER NOT NULL DEFAULT 1
   );
 
   CREATE UNIQUE INDEX IF NOT EXISTS idx_findings_key
@@ -616,9 +725,31 @@ export class FindingStore {
       if (existing) {
         const frequency = Number(existing.frequency) + 1;
         const score = findingScore({ impact: Number(existing.impact), frequency, confidence: Number(existing.confidence), effort: Number(existing.effort) });
-        this.db.prepare(`UPDATE findings SET frequency = ?, score = ?, updated_at = ? WHERE id = ?`).run(frequency, score, at, existing.id);
+        const pickPatch = input.pick ? `, pick_json = COALESCE(pick_json, ?)` : "";
+        this.db
+          .prepare(`UPDATE findings SET frequency = ?, score = ?, updated_at = ?${pickPatch} WHERE id = ?`)
+          .run(...(input.pick ? [frequency, score, at, JSON.stringify(input.pick), existing.id] : [frequency, score, at, existing.id]));
         this.addObservation(Number(existing.id), input.source, input.route ?? null, at, evidence);
         return { finding: this.get(Number(existing.id)) as Finding, created: false };
+      }
+      if (input.source === "luka" && input.invariant === "friction") {
+        const incomingTokens = actionTokens(input.action);
+        const candidates = this.db
+          .prepare(`SELECT * FROM findings WHERE source = 'luka' AND invariant = 'friction' AND status IN ('queued', 'claimed', 'building') ORDER BY id DESC LIMIT 100`)
+          .all() as unknown as FindingRow[];
+        const nearDup = candidates.find((row) => {
+          if (row.action === input.action) return true;
+          if (incomingTokens.size < 4) return false;
+          const rowTokens = actionTokens(row.action);
+          return rowTokens.size >= 4 && jaccard(incomingTokens, rowTokens) >= 0.85;
+        });
+        if (nearDup) {
+          const frequency = Number(nearDup.frequency) + 1;
+          const score = findingScore({ impact: Number(nearDup.impact), frequency, confidence: Number(nearDup.confidence), effort: Number(nearDup.effort) });
+          this.db.prepare(`UPDATE findings SET frequency = ?, score = ?, updated_at = ? WHERE id = ?`).run(frequency, score, at, nearDup.id);
+          this.addObservation(Number(nearDup.id), input.source, input.route ?? null, at, evidence);
+          return { finding: this.get(Number(nearDup.id)) as Finding, created: false };
+        }
       }
       const impact = clampScore(input.impact, 3);
       const confidence = clampScore(input.confidence, 3);
@@ -640,10 +771,12 @@ export class FindingStore {
           outcome = `Touches ${findingLabel(near.id)} ("${clipWords(near.title, 80)}"), which Luka declined: he decides.`;
         }
       }
+      const autoStart = input.source === "qa-kit" ? 0 : 1;
+      const pickJson = input.pick ? JSON.stringify(input.pick) : null;
       const res = this.db
         .prepare(
-          `INSERT INTO findings (journey, action, state_class, invariant, title, route, source, status, proof_kind, impact, frequency, confidence, effort, score, invariant_hint, outcome, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?)`
+          `INSERT INTO findings (journey, action, state_class, invariant, title, route, source, status, proof_kind, impact, frequency, confidence, effort, score, invariant_hint, outcome, created_at, updated_at, tries_from, pick_json, auto_start)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .run(
           input.journey,
@@ -662,7 +795,10 @@ export class FindingStore {
           input.invariantHint ?? null,
           outcome,
           at,
-          at
+          at,
+          at,
+          pickJson,
+          autoStart
         );
       const id = Number(res.lastInsertRowid);
       this.addObservation(id, input.source, input.route ?? null, at, evidence);
@@ -679,6 +815,40 @@ export class FindingStore {
       .run(findingId, findingId, MAX_OBSERVATIONS_KEPT);
   }
 
+  /** Queued jobs ready for automatic dispatch, in claim order (`auto_start = 1`). */
+  listQueuedAuto(now: Date, limit = 50): Finding[] {
+    const at = now.toISOString();
+    const capped = Math.min(Math.max(limit, 1), 500);
+    const rows = this.db
+      .prepare(`SELECT * FROM findings WHERE ${CLAIMABLE} AND auto_start = 1 ORDER BY score DESC, created_at ASC, id ASC LIMIT ?`)
+      .all(at, capped) as unknown as FindingRow[];
+    return rows.map(toFinding);
+  }
+
+  /** Marks one finding approved for automatic dispatch (used when Luka fixes a QA sweep find). */
+  approve(id: number, now: Date): Finding | null {
+    const at = now.toISOString();
+    return this.tx(() => {
+      const f = this.get(id);
+      if (!f) return null;
+      this.db.prepare(`UPDATE findings SET auto_start = 1, updated_at = ? WHERE id = ?`).run(at, id);
+      return this.get(id);
+    });
+  }
+
+  /** Approves all queued QA-sweep findings for automatic dispatch. */
+  approveAllQa(now: Date): Finding[] {
+    const at = now.toISOString();
+    return this.tx(() => {
+      const rows = this.db
+        .prepare(`SELECT id FROM findings WHERE source = 'qa-kit' AND status = 'queued' AND auto_start = 0`)
+        .all() as { id: number }[];
+      if (rows.length === 0) return [];
+      this.db.prepare(`UPDATE findings SET auto_start = 1, updated_at = ? WHERE source = 'qa-kit' AND status = 'queued' AND auto_start = 0`).run(at);
+      return rows.map((r) => this.get(Number(r.id))).filter((f): f is Finding => Boolean(f));
+    });
+  }
+
   /**
    * The atomic claim: the best eligible finding (queued, or claimed with an expired lease)
    * moves to `claimed` for this run with a new fencing token, in one write transaction.
@@ -686,20 +856,28 @@ export class FindingStore {
    * With `only`, the pick is that one finding (Luka tapped Run on it) or nothing: the id only
    * narrows which row is read. The write, the fence and the lease are the same either way.
    */
-  claim(runId: string, slot: number, now: Date, leaseMs = FINDING_LEASE_MS, only?: number): (Finding & { claim: FindingClaim }) | null {
+  claim(
+    runId: string,
+    slot: number,
+    now: Date,
+    leaseMs = FINDING_LEASE_MS,
+    only?: number,
+    opts?: { autoOnly?: boolean }
+  ): (Finding & { claim: FindingClaim }) | null {
     const at = now.toISOString();
     const until = new Date(now.getTime() + leaseMs).toISOString();
+    const guard = opts?.autoOnly ? `${CLAIMABLE} AND auto_start = 1` : CLAIMABLE;
     return this.tx(() => {
       const row = (
         only === undefined
-          ? this.db.prepare(`SELECT * FROM findings WHERE ${CLAIMABLE} ORDER BY score DESC, created_at ASC, id ASC LIMIT 1`).get(at)
-          : this.db.prepare(`SELECT * FROM findings WHERE id = ? AND ${CLAIMABLE}`).get(only, at)
+          ? this.db.prepare(`SELECT * FROM findings WHERE ${guard} ORDER BY score DESC, created_at ASC, id ASC LIMIT 1`).get(at)
+          : this.db.prepare(`SELECT * FROM findings WHERE id = ? AND ${guard}`).get(only, at)
       ) as FindingRow | undefined;
       if (!row) return null;
       const res = this.db
         .prepare(
-          `UPDATE findings SET status = 'claimed', claim_run_id = ?, claim_slot = ?, fence = fence + 1, lease_until = ?, attempts = attempts + 1, updated_at = ?
-           WHERE id = ? AND ${CLAIMABLE}`
+          `UPDATE findings SET status = 'claimed', claim_run_id = ?, claim_slot = ?, fence = fence + 1, lease_until = ?, attempts = attempts + 1, job_end = NULL, updated_at = ?
+           WHERE id = ? AND ${guard}`
         )
         .run(runId, slot, until, at, row.id, at);
       if (Number(res.changes) !== 1) return null;
@@ -718,7 +896,7 @@ export class FindingStore {
     return this.tx(() => {
       const res = this.db
         .prepare(
-          `UPDATE findings SET status = 'building', claim_run_id = ?, claim_slot = ?, fence = fence + 1, lease_until = ?, outcome = NULL, updated_at = ?
+          `UPDATE findings SET status = 'building', claim_run_id = ?, claim_slot = ?, fence = fence + 1, lease_until = ?, outcome = NULL, job_end = NULL, updated_at = ?
            WHERE id = ? AND (status IN ('queued', 'needs-luka') OR (status IN ('claimed', 'building') AND (claim_run_id = ? OR lease_until <= ?)))`
         )
         .run(runId, slot, until, at, id, runId, at);
@@ -752,6 +930,10 @@ export class FindingStore {
    * What the run's end means for its finding (`findingOutcomeFor`). Applies only while the
    * run still holds the latest token, or (for later changes such as Luka merging the PR or
    * reverting it) when no one claimed the finding since this run had it.
+   *
+   * `release` queues another try and keeps the try counted; `refund` queues it and takes the
+   * try back (out of usage, a hub restart, a dry run); `park` keeps it out of the queue until
+   * Luka asks again, so a job he stopped never starts by itself.
    */
   settle(claim: FindingClaim, runId: string, outcome: FindingOutcome, now: Date): Finding | null {
     const at = now.toISOString();
@@ -761,24 +943,49 @@ export class FindingStore {
       const holding = f.claimRunId === runId && f.fence === claim.fence;
       const lastHere = f.claimRunId === null && f.lastRunId === runId && f.fence === claim.fence;
       if (!holding && !lastHere) return null;
+      if (outcome.kind === "none") return null;
       let status: FindingStatus;
       let closed: string | null = null;
-      if (outcome.kind === "release") {
+      let attempts = f.attempts;
+      let end: AutoRunEndKind | null = outcome.end;
+      let why = outcome.why;
+      if (outcome.kind === "release" || outcome.kind === "refund") {
         if (!holding) return null;
-        status = f.attempts >= MAX_FINDING_ATTEMPTS ? "needs-luka" : "queued";
+        if (outcome.kind === "refund") attempts = Math.max(0, attempts - 1);
+        // The ending already says "tries used" at the limit; this is the backstop.
+        const spent = attempts >= MAX_FINDING_ATTEMPTS;
+        status = spent ? "needs-luka" : "queued";
+        if (spent) {
+          end = "tries-used";
+          why = `${f.attempts} tries did not get it done. Last: ${outcome.why}`;
+        }
+      } else if (outcome.kind === "resolve") {
+        status = "resolved";
+        closed = at;
+      } else if (outcome.kind === "revert") {
+        status = "reverted";
+        closed = at;
       } else {
-        status = outcome.kind;
-        if (status === "resolved" || status === "reverted") closed = at;
+        // `needs-luka` and `park` both wait for him; the ending says which one it is.
+        status = "needs-luka";
       }
-      const why = outcome.kind === "release" && status === "needs-luka" ? `${f.attempts} runs ended without a verdict; last: ${outcome.why}` : outcome.why;
       this.db
         .prepare(
-          `UPDATE findings SET status = ?, outcome = ?, claim_run_id = NULL, claim_slot = NULL, lease_until = NULL, last_run_id = ?, updated_at = ?, closed_at = COALESCE(?, closed_at)
+          `UPDATE findings SET status = ?, outcome = ?, job_end = ?, attempts = ?, claim_run_id = NULL, claim_slot = NULL, lease_until = NULL, last_run_id = ?, updated_at = ?, closed_at = COALESCE(?, closed_at)
            WHERE id = ?`
         )
-        .run(status, clipWords(why, 300), runId, at, closed, f.id);
+        .run(status, clipWords(why, 300), end, attempts, runId, at, closed, f.id);
       return this.get(f.id);
     });
+  }
+
+  /** The short title a naming call wrote, unless Luka's job got one meanwhile. */
+  setShortTitle(id: number, title: string): Finding | null {
+    const clean = clipWords(title.replace(/\s+/g, " ").trim(), SHORT_TITLE_MAX);
+    if (!clean) return null;
+    // Not a change to the job itself, so `updated_at` (and with it the order of the lists) stays.
+    const res = this.tx(() => this.db.prepare(`UPDATE findings SET short_title = ? WHERE id = ? AND short_title IS NULL`).run(clean, id));
+    return Number(res.changes) === 1 ? this.get(id) : null;
   }
 
   /**
@@ -815,9 +1022,9 @@ export class FindingStore {
       if (f.status === "claimed" || f.status === "building") return f;
       this.db
         .prepare(
-          `UPDATE findings SET status = ?, outcome = ?, updated_at = ?, closed_at = ?${o.resetAttempts ? ", attempts = 0" : ""} WHERE id = ?`
+          `UPDATE findings SET status = ?, outcome = ?, job_end = NULL, updated_at = ?, closed_at = ?${o.resetAttempts ? ", attempts = 0, tries_from = ?" : ""} WHERE id = ?`
         )
-        .run(status, clipWords(outcome, 300), at, status === "declined" ? at : null, id);
+        .run(...[status, clipWords(outcome, 300), at, status === "declined" ? at : null, ...(o.resetAttempts ? [at] : []), id]);
       return this.get(id);
     });
   }

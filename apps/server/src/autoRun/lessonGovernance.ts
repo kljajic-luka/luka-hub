@@ -9,6 +9,7 @@ import {
   removeRuleOrLessonLine
 } from "../workspaceMap.js";
 import { clipWords } from "./prompt.js";
+import { NO_CHANGE_REASON } from "./ledger.js";
 import { estimateTokens } from "./pack.js";
 import { isReversedOutcome, type OutcomeStore } from "./outcomes.js";
 
@@ -555,7 +556,8 @@ export class LessonGovernanceStore {
     for (const o of this.outcomes.list(300)) {
       if (seenRunIds.has(o.runId)) continue;
       const reversed = isReversedOutcome(o);
-      const held = o.status === "held" || o.status === "failed" || Boolean(o.breachStage);
+      const isNoChangeOutcome = o.status === "held" && o.holdReason === NO_CHANGE_REASON && !o.breachStage && !o.prUrl;
+      const held = !isNoChangeOutcome && (o.status === "held" || o.status === "failed" || Boolean(o.breachStage));
       if (reversed || held) {
         const symptom = o.breachStage
           ? `breach:${o.breachStage}`

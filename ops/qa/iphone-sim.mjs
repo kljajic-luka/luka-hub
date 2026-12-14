@@ -5,6 +5,7 @@
  *
  *   node ops/qa/iphone-sim.mjs                       every UI test
  *   node ops/qa/iphone-sim.mjs --only ComposerUITests/test04_twentyKeyboardCyclesKeepTheThreadOnTheBar
+ *   node ops/qa/iphone-sim.mjs --calm idle --appearance dark   legacy, idle or active (ADR 0066)
  *   node ops/qa/iphone-sim.mjs --unit                the unit tests only (no hub)
  *   node ops/qa/iphone-sim.mjs --device "iPhone 17" --out /tmp/shots --appearance dark
  *
@@ -19,8 +20,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
+import { nativeFixture } from "./craft/calmNative.mjs";
 import { cleanGitEnv, liveHub } from "./changes/live.mjs";
-import { ensureBuild, ROOT } from "./hub.mjs";
+import { bootHub, ensureBuild, ROOT } from "./hub.mjs";
 import { writeLongStream } from "./fixtures/longStream.mjs";
 
 const BUNDLE_ID = "com.kljajicluka.lukahub";
@@ -31,7 +33,8 @@ function parseArgs(argv) {
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
     const next = () => argv[(i += 1)];
-    if (a === "--only") o.only.push(next());
+    if (a === "--calm") o.calm = next();
+    else if (a === "--only") o.only.push(next());
     else if (a === "--unit") o.unit = true;
     else if (a === "--device") o.device = next();
     else if (a === "--out") o.out = path.resolve(next());
@@ -93,6 +96,7 @@ async function main() {
   console.log("iphone-sim: app and tests built");
 
   let hub = null;
+  let scratch;
   const env = { ...process.env };
   const only = [...o.only];
   if (o.unit) {
@@ -103,10 +107,15 @@ async function main() {
     spawnSync("xcrun", ["simctl", "uninstall", udid, BUNDLE_ID]);
   } else {
     console.log(`iphone-sim: web build ${ensureBuild(out)}`);
-    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "luka-hub-iphone-qa-"));
+    scratch = fs.mkdtempSync(path.join(os.tmpdir(), "luka-hub-iphone-qa-"));
     const agyReplay = writeLongStream(path.join(scratch, "long-stream.jsonl"), { seconds: 900, wordsPerSecond: 8 });
     cleanGitEnv();
-    hub = await liveHub(scratch, { agyReplay });
+    if (o.calm) {
+      if (!["legacy", "idle", "active"].includes(o.calm)) throw new Error("--calm needs legacy, idle or active");
+      hub = await bootHub(scratch, nativeFixture(ROOT, scratch, o.calm, true));
+      env.TEST_RUNNER_QA_CALM = o.calm;
+      only.push("HomeUITests/testCalmControls");
+    } else hub = await liveHub(scratch, { agyReplay });
     const { threads } = await (await fetch(`${hub.base}/api/threads`)).json();
     patchForLocalHttp(path.join(o.derived, "Build", "Products", "Debug-iphonesimulator", "Luka Hub.app"));
     spawnSync("xcrun", ["simctl", "boot", udid]);
@@ -118,7 +127,7 @@ async function main() {
     env.TEST_RUNNER_QA_THREADS = threads.map((t) => `${t.title}=${t.id}`).join("|");
     env.TEST_RUNNER_QA_SHOTS_DIR = out;
     // The sample thread's own folder: the Changes tests edit files there, as an agent would.
-    env.TEST_RUNNER_QA_FOLDER = hub.threads.A.cwd;
+    if (!o.calm) env.TEST_RUNNER_QA_FOLDER = hub.threads.A.cwd;
     console.log(`iphone-sim: QA hub at ${hub.base}`);
   }
 
@@ -133,12 +142,13 @@ async function main() {
     });
     const log = `${run.stdout}\n${run.stderr}`;
     fs.writeFileSync(path.join(out, "xcodebuild-test.log"), log);
-    const lines = log.split("\n").filter((l) => /Test Case .*(passed|failed)|error:|(F[45]|S4)-PROOF|XCTAssert|timed out|Executed \d+ tests/.test(l));
+    const lines = log.split("\n").filter((l) => /Test Case .*(passed|failed)|error:|(F[45]|S4|CALM)-PROOF|XCTAssert|timed out|Executed \d+ tests/.test(l));
     console.log(lines.join("\n"));
     console.log(run.status === 0 ? "iphone-sim: PASS" : `iphone-sim: FAIL (see ${path.join(out, "xcodebuild-test.log")})`);
     return run.status ?? 1;
   } finally {
     hub?.child.kill("SIGKILL");
+    if (o.calm && scratch) fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 4 });
   }
 }
 

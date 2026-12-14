@@ -373,4 +373,38 @@ describe("auto-run outcome join, K14 and retro link (ADR 0032 slice 5)", () => {
     });
     expect(revertedCandidate?.kind).toBe("revert");
   });
+
+  it("excludes clean no-change runs from repeat-hold and journey-hold retro candidates and deduplicates pending journey_hold items", () => {
+    const { db, ws } = setup();
+    const f4 = db.findings.observe(
+      { source: "luka", journey: "/thread", action: "no auto runs work", stateClass: "any", invariant: "friction", title: "no auto runs work on antigravity", route: "/thread", evidence: "x", proofKind: "vitest", impact: 4, confidence: 5, effort: 3 },
+      new Date("2026-12-13T18:00:00.000Z")
+    ).finding;
+    const f5 = db.findings.observe(
+      { source: "luka", journey: "/thread", action: "other thread issue", stateClass: "any", invariant: "friction", title: "Other thread issue", route: "/thread", evidence: "x", proofKind: "vitest", impact: 4, confidence: 5, effort: 3 },
+      new Date("2026-12-13T18:01:00.000Z")
+    ).finding;
+
+    // Two clean no-change holds on F4 must NOT generate a retro lesson.
+    for (const [id, at] of [["claude-nc-1", "2026-12-13T18:47:00.000Z"], ["claude-nc-2", "2026-12-13T20:03:00.000Z"]] as const) {
+      db.outcomes.syncRun(
+        makeRun({ id, slot: 9, findingId: f4.id, status: "held", finishedAt: at, reasons: ["The agent found nothing to change."] }),
+        f4,
+        new Date(at)
+      );
+      expect(syncAutoRunOutcomeToRetro({ db, workspaceId: ws.id, findingId: f4.id, runId: id })).toBeNull();
+    }
+
+    // Real holds on two distinct findings on /thread produce at most ONE pending journey_hold item.
+    db.outcomes.syncRun(makeRun({ id: "a1-real-1", slot: 1, findingId: f4.id, status: "held", finishedAt: "2026-12-13T20:10:00.000Z", reasons: ["Checks failed"] }), f4, new Date("2026-12-13T20:10:00.000Z"));
+    db.outcomes.syncRun(makeRun({ id: "a1-real-2", slot: 1, findingId: f5.id, status: "held", finishedAt: "2026-12-13T20:20:00.000Z", reasons: ["Checks failed"] }), f5, new Date("2026-12-13T20:20:00.000Z"));
+    const firstJourney = syncAutoRunOutcomeToRetro({ db, workspaceId: ws.id, findingId: f5.id, runId: "a1-real-2" });
+    expect(firstJourney).not.toBeNull();
+    const f6 = db.findings.observe(
+      { source: "luka", journey: "/thread", action: "third thread issue", stateClass: "any", invariant: "friction", title: "Third thread issue", route: "/thread", evidence: "x", proofKind: "vitest", impact: 4, confidence: 5, effort: 3 },
+      new Date("2026-12-13T20:25:00.000Z")
+    ).finding;
+    db.outcomes.syncRun(makeRun({ id: "a1-real-3", slot: 1, findingId: f6.id, status: "held", finishedAt: "2026-12-13T20:30:00.000Z", reasons: ["Checks failed"] }), f6, new Date("2026-12-13T20:30:00.000Z"));
+    expect(syncAutoRunOutcomeToRetro({ db, workspaceId: ws.id, findingId: f6.id, runId: "a1-real-3" })).toBeNull();
+  });
 });
