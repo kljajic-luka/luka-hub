@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  ANTIGRAVITY_IMAGE_PROFILE,
   assertColorOrderAnswer,
   CLAUDE_IMAGE_PROFILE,
   CODEX_IMAGE_MAX_EDGE_PX,
@@ -40,7 +41,7 @@ describe("engine image profiles and Codex image transport (PR 14)", () => {
   it("exposes engine image limits and token policies as data", () => {
     expect(getEngineImageProfile("claude")).toBe(CLAUDE_IMAGE_PROFILE);
     expect(getEngineImageProfile("codex")).toBe(CODEX_IMAGE_PROFILE);
-    expect(getEngineImageProfile("antigravity")).toBeUndefined();
+    expect(getEngineImageProfile("antigravity")).toBe(ANTIGRAVITY_IMAGE_PROFILE);
 
     const claudeEst = CLAUDE_IMAGE_PROFILE.estimateTokens(1600, 1200, { model: "claude-opus-5-5" });
     expect(claudeEst.tokens).toBeGreaterThan(0);
