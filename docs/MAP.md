@@ -1,0 +1,78 @@
+# Where things live
+
+Find the row, search for the symbol, then read about 100 lines around it. `server.ts` (10,700 lines), `App.tsx` (8,300) and `styles.css` (4,100) are never worth reading whole.
+
+`path#symbol` means: search for that text in that file. A test keeps every path and symbol here true (`apps/server/test/affectedChecks.test.ts`), so there are no line numbers. Keep it under 70 rows: one row per responsibility, not per file.
+
+## Server (`apps/server/src/`)
+
+| Responsibility | Start at | Tests (`apps/server/test/`) |
+|---|---|---|
+| Every HTTP route | `apps/server/src/server.ts#createAppServer`, then search the route, such as `"/api/threads/:id/` | `server.test.ts` |
+| A chat turn: route, queue, start | `apps/server/src/server.ts#"/api/chat"`, `apps/server/src/server.ts#resolveChatRoute`, `packages/core/src/router.ts` | `server.test.ts` |
+| Running turns, events, replay after a reconnect | `apps/server/src/runs.ts#RunManager` | `server.test.ts` |
+| Saved data and its migrations | `apps/server/src/db.ts#HubDatabase` | `db.test.ts` |
+| Settings from the environment | `apps/server/src/config.ts#loadConfig` | `server.test.ts` |
+| Who may call the hub | `apps/server/src/auth.ts` | `auth.test.ts` |
+| Claude and Google accounts, usage readings | `apps/server/src/accounts.ts`, `apps/server/src/agyAccounts.ts`, `apps/server/src/claudeConnection.ts` | `accounts.test.ts`, `claudeScreen.test.ts` |
+| Git: worktrees, commits, merge | `apps/server/src/git.ts`, `apps/server/src/gitPr.ts`, `apps/server/src/protectedPaths.ts` | `git.test.ts`, `gitPr.test.ts`, `protectedPaths.test.ts` |
+| Changes review: capture, history, live updates | `apps/server/src/uncommitted.ts#Reviews`, `apps/server/src/changeHistory.ts#ChangeHistory`, `apps/server/src/liveChanges.ts`, `apps/server/src/checkoutWatch.ts` | `uncommitted.test.ts`, `changeHistory.test.ts`, `liveChanges.test.ts`, `changesRoutes.test.ts` |
+| Attachments: upload, checks, delivery | `apps/server/src/attachments/draftStore.ts`, `apps/server/src/attachments/safety.ts`, `apps/server/src/attachments/send.ts` | `attachmentSafety.test.ts`, `attachmentStorage.test.ts` |
+| Auto-runs: start, run, proof, merge | `apps/server/src/autoRun/service.ts`, `apps/server/src/autoRun/runner.ts`, `apps/server/src/autoRun/proof.ts`, `apps/server/src/autoRun/guardrails.ts` | `autoRunFlow.test.ts`, `autoRunProof.test.ts` |
+| Auto-runs: the card and a job's page | `apps/server/src/autoRun/glance.ts`, `apps/server/src/autoRun/page.ts` | `autoRunGlance.test.ts` |
+| Tidy up: prompt, stream, checks on the result | `apps/server/src/tidy/engine.ts`, `apps/server/src/tidy/guard.ts`, `apps/server/src/promptTidy.ts` | `tidyGate.test.ts` |
+| Hand off to another agent | `apps/server/src/handoff/service.ts` | `handoff.test.ts`, `handoffProtected.test.ts` |
+| Research runs and ledgers | `apps/server/src/research/service.ts`, `ops/research/research.mjs` | `research.test.ts`, `researchLibrary.test.ts` |
+| Project company (MaliRitam) | `apps/server/src/company/scheduler.ts` | `company.test.ts` |
+| Hub updates itself | `apps/server/src/selfUpdate.ts`, `ops/update-watchdog.mjs` | `selfUpdate.test.ts` |
+
+## Core (`packages/core/src/`)
+
+| Responsibility | Start at | Tests (`packages/core/test/`) |
+|---|---|---|
+| Shared types | `packages/core/src/types.ts` | |
+| Agents: Claude, Antigravity, Codex | `packages/core/src/adapters/claudeCodeAdapter.ts`, `packages/core/src/adapters/antigravityAdapter.ts`, `packages/core/src/adapters/codexAdapter.ts` | `codexAdapter.test.ts` |
+| What an agent may do | `packages/core/src/adapters/agentGuards.ts`, `packages/core/src/adapters/claudeGuard.ts` | `claudeGuard.test.ts` |
+| Context a turn gets (STATE, ADRs, ideas) | `packages/core/src/store/layeredContextStore.ts`, `packages/core/src/store/repoHubStore.ts` | `layeredContextStore.test.ts`, `repoHubStore.test.ts` |
+| The second brain | `packages/core/src/brain/compile.ts`, `packages/core/src/brain/resolver.ts` | `brain.test.ts` |
+
+## Web (`apps/web/src/`)
+
+| Responsibility | Start at | Tests and craft checks |
+|---|---|---|
+| App state and layout | `apps/web/src/App.tsx#export function App` | most craft checks |
+| Sending and streaming a turn | `apps/web/src/App.tsx#runStreamingTurn`, `apps/web/src/App.tsx#consumeRunEvents`, `apps/web/src/utils/streamReducer.ts` | craft `stream-perf`, `stream-shift` |
+| The queue of follow-ups | `apps/web/src/App.tsx#sendQueuedPrompt`, `apps/web/src/utils/followUps.ts` | craft `composer`, `calm-rollback` |
+| Calls to the server | `apps/web/src/api.ts#apiJson` | |
+| Messages in a thread | `apps/web/src/components/MessageList.tsx`, `apps/web/src/components/thread/RunFooter.tsx` | craft `thread-open`, `calm-replies` |
+| The message box | `apps/web/src/App.tsx#data-craft="composer"`, `apps/web/src/components/composer/QueueChips.tsx` | craft `composer`, `calm-message-bar` |
+| Attachments in the message box | `apps/web/src/components/composer/AttachmentTileStrip.tsx`, `apps/web/src/utils/attachmentIntake.ts` | `apps/web/test/attachmentIntake.test.ts` |
+| Tidy up in the message box | `apps/web/src/App.tsx#runTidy`, `apps/web/src/components/composer/TidyRow.tsx` | craft `tidy-stream` |
+| Sidebar | `apps/web/src/components/WorkspaceSidebar.tsx`, `apps/web/src/components/calm/CalmSidebar.tsx` | craft `sidebar-row-height` |
+| Inspector and Changes review | `apps/web/src/components/InspectorPanel.tsx`, `apps/web/src/components/inspector/ChangesReview.tsx` | craft `inspector`, `changes-review`, `review-comments` |
+| Calm UI switch, status and title menu | `apps/web/src/utils/calmUi.ts`, `apps/web/src/components/calm/CalmStatus.tsx`, `apps/web/src/components/calm/ThreadTitleMenu.tsx` | craft `calm-title-bar`, `calm-message-bar` |
+| Auto-runs card and job page | `apps/web/src/components/AutoRunCard.tsx`, `apps/web/src/components/AutoRunPage.tsx` | craft `auto-run-card`, `auto-run-page` |
+| Colours, type, motion tokens | `apps/web/src/styles.css#--press-scale`, `apps/web/src/motion/tokens.ts` | `apps/web/test/motion.test.ts`, craft `contrast`, `token-lint` |
+| Soot | `apps/web/src/components/LivingBuddy.tsx`, `apps/web/src/mascot/rig/renderer.ts`, `design/mascot/v2/soot.mjs` | `apps/web/test/mascotRig.test.ts` |
+
+## Native shells
+
+| Responsibility | Start at | How to check |
+|---|---|---|
+| Mac window, menus, sidebar | `apps/mac/Sources/main.swift`, `apps/mac/Sources/WindowChrome.swift` | `ops/qa/calm-mac.mjs`, `ops/qa/native-probe.mjs` |
+| iPhone app and Live Activity | `apps/ios/LukaHub/HubWebView.swift`, `apps/ios/LukaHub/RunActivityController.swift` | `ops/qa/iphone-sim.mjs` |
+
+## Checks (`ops/qa/`)
+
+| Responsibility | Start at |
+|---|---|
+| All checks, and `--plan` for what a change affects | `ops/qa/checks.mjs`, `ops/qa/affected.mjs`, `ops/qa/diagnostics.mjs` |
+| When to wait, when to retry | `ops/qa/wait.mjs` |
+| The craft gate: list of checks, then the checks | `ops/qa/craft/config.mjs`, `ops/qa/craft.mjs` |
+| A new Calm UI check: page, storage, scripted turns | `ops/qa/craft/calmPage.mjs`, then copy the shape of `ops/qa/craft/calmTitleBar.mjs` |
+| Throwaway hub, its sample data, headless Chrome | `ops/qa/hub.mjs#bootHub`, `ops/qa/fixtures.mjs`, `ops/qa/cdp.mjs` |
+| Pictures for a PR | `ops/qa/shots.mjs`, `ops/qa/gallery.mjs` |
+
+## Decisions
+
+`docs/adr/` (why), `docs/research/*/ledger.md` (already built, rejected or parked: `grep -ri <term>`), `docs/LESSONS.md` (mistakes not to repeat), `STATE.md` (now), `docs/auto-run.md` (how Auto-runs work).

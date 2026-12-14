@@ -54,6 +54,8 @@ For manual Terminal development or a Safari Dock shortcut:
 
 ## Architecture & Key Features
 
+Looking for the code behind something? [docs/MAP.md](docs/MAP.md) lists where each responsibility starts.
+
 - **Adaptive Monochrome Studio PWA (`apps/web`)**: Dark Graphite default + 1-tap Light Mode toggle across Desktop (`>= 1024px`), iPad (`768px–1023px`), and iPhone (`< 768px`, `100dvh`, safe-area padding, bottom sheets).
 - **Company Hub**: `Global Brain` hero card (`~/luka-brain`) with manual Markdown-only `Sync Brain` + registered repo cards + 1-tap `+ Register` for discovered `.git` repos under `PROJECTS_ROOT`.
 - **Two-Layer Context & Hybrid SQLite (`node:sqlite`)**: Raw multi-agent threads, messages, Grok requests, and usage telemetry persist locally in `.hub/hub.sqlite`, while clean Markdown (`STATE.md`, `ideas/`, `adr/`, `personas/`) lives in `~/luka-brain` and each project's `docs/`.
