@@ -9,8 +9,10 @@ on:
 permissions:
   contents: read
 
+# A newer push to a PR replaces its run. Every commit on main keeps its own run: in a shared group
+# a waiting product merge would be dropped when a docs-only merge, which checks less, follows it.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
@@ -25,27 +27,42 @@ jobs:
       GIT_COMMITTER_EMAIL: ci@localhost
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2 # the change is HEAD against its first parent, on a PR and on main
 
       - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
 
+      # Docs-only changes skip lint, build and craft (ADR 0069). No answer means everything runs.
+      - name: Scope
+        id: scope
+        if: github.event_name != 'workflow_dispatch'
+        run: node ops/qa/ciScope.mjs
+
       - name: Install
         run: npm ci
+
+      - name: Preflight
+        if: steps.scope.outputs.scope == 'docs'
+        run: npm run preflight
 
       - name: Typecheck
         run: npm run typecheck
 
       - name: Lint
+        if: steps.scope.outputs.scope != 'docs'
         run: npm run lint
 
       - name: Test
         run: npm test
 
       - name: Build
+        if: steps.scope.outputs.scope != 'docs'
         run: npm run build
 
       - name: Craft gate
+        if: steps.scope.outputs.scope != 'docs'
         run: npm run craft
 

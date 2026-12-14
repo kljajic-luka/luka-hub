@@ -23,7 +23,7 @@ const FULL = [
   [/^(?:package(?:-lock)?\.json|\.npmrc|tsconfig[^/]*\.json|vitest\.config\.ts|eslint\.config\.mjs)$/, "shared configuration"],
   [/^(?:apps|packages)\/[^/]+\/(?:package\.json|tsconfig[^/]*\.json|vite\.config\.ts)$/, "shared configuration"],
   [/^\.github\//, "CI configuration"],
-  [/^ops\/qa\/(?:checks|affected|diagnostics|preflight|craft|cdp|hub|fixtures|wait)\.mjs$/, "the checks themselves"],
+  [/^ops\/qa\/(?:checks|affected|ciScope|diagnostics|preflight|craft|cdp|hub|fixtures|wait)\.mjs$/, "the checks themselves"],
   [/^ops\/prompts\//, "a runtime prompt"],
   [/^apps\/server\/src\/(?:autoRun|integration|attachments)\//, "protected area: merge, execution or private files"],
   [/^apps\/server\/src\/(?:auth|accounts|agyAccounts|claudeConnection|config|db|git|gitPr|protectedPaths|repoGuard|runs|selfUpdate|tools|writers|index)\.ts$/, "protected area: accounts, permissions, storage or execution"],
