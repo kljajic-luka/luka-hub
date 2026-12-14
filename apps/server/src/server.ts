@@ -960,9 +960,24 @@ export function createAppServer(deps: AppServerDeps) {
   const live = new LiveChanges({ history, reviews, watches });
   const writers = new WriterQueue();
   const editing = new EditingTurns({ db, history, writers, onWriter: (cwd) => void watches.touch(cwd) });
-  void history.recover().catch((err: unknown) => console.warn(`[luka-ai-hub] change history recovery failed: ${String(err)}`));
-  const historySweepTimer = setInterval(() => void history.sweep().catch(() => undefined), 60 * 60_000);
+  const historyRecoveryAbort = new AbortController();
+  const historyRecovery = history
+    .recover(historyRecoveryAbort.signal)
+    .catch((err: unknown) => {
+      if (historyRecoveryAbort.signal.aborted) return;
+      console.warn(`[luka-ai-hub] change history recovery failed: ${String(err)}`);
+    });
+  const historySweepTimer = setInterval(() => void history.sweep(historyRecoveryAbort.signal).catch(() => undefined), 60 * 60_000);
   historySweepTimer.unref?.();
+  const cancelHistoryRecovery = (): Promise<void> => {
+    clearInterval(historySweepTimer);
+    historyRecoveryAbort.abort();
+    return historyRecovery;
+  };
+  db.onBeforeClose(() => {
+    clearInterval(historySweepTimer);
+    historyRecoveryAbort.abort();
+  });
   /** A click that writes into a thread's folder: refused with the reason while a run edits it. */
   const threadWriter = async <T>(threadId: string | null | undefined, label: string, fn: () => Promise<T>): Promise<T> => {
     const dir = threadId ? db.getThread(threadId)?.worktreePath : null;
@@ -10668,6 +10683,7 @@ export function createAppServer(deps: AppServerDeps) {
     clearInterval(sayBackSweepTimer);
     clearInterval(brainLintTimer);
     clearInterval(historySweepTimer);
+    historyRecoveryAbort.abort();
     watches.close();
   });
 
@@ -10688,6 +10704,8 @@ export function createAppServer(deps: AppServerDeps) {
     grokDropPoller,
     researchService,
     resumeAfterReset,
-    pictures
+    pictures,
+    historyRecovery,
+    cancelHistoryRecovery
   };
 }
