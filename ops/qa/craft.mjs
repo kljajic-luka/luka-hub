@@ -290,7 +290,7 @@ async function runBrowser(chromeBin) {
         const up = await follow("up");
         if (up && !(Math.abs(up.path[0] - target.want) <= 0.004 && up.path.slice(1, -1).some((v) => v > target.want + 0.002 && v < 0.998))) problems.push(`the release jumps instead of springing back: ${up.path.join(", ")}`);
         if (up && up.rest !== 1) problems.push(`at rest the scale is ${up.rest}`);
-        // Without this a real key press hides and blurs the headless page, and the button is never pressed.
+        // Without this a real key press can hide and blur the headless page, and the button is never pressed.
         await page.cdp("Emulation.setFocusEmulationEnabled", { enabled: true });
         await page.evaluate(`(document.querySelector("[data-press-probe]").focus(), true)`);
         await page.keyDown("Space");

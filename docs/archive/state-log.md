@@ -2,6 +2,10 @@
 
 Done entries that left the active `STATE.md`, newest first (ADR 0042 decision 7). The hub moves entries here when it writes the state; agents editing `STATE.md` by hand move the oldest Done entry here too.
 
+## 2026-12-14 (moved by engineering audit slice 2)
+
+- **Audit slice 1 (2026-12-14, `fix/trustworthy-verification`)** Saved engineering audit; split Calm audit results, strict `--only`, gallery manifest, fast preflight, recovery teardown fix.
+
 ## 2026-12-14 (moved by calm 11 match)
 
 - **Calm 06 (2026-12-14, `feat/calm-finished-replies`)** Calm replies: plain model and duration, Copy and Reply options; Hand off inside. Mac thread 27 controls.
