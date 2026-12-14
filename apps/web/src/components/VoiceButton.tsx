@@ -120,12 +120,19 @@ function isTouchDevice(): boolean {
   return typeof window !== "undefined" && window.matchMedia?.("(pointer: coarse)").matches === true;
 }
 
+export function appendTranscriptText(current: string, text: string): string {
+  const clean = text.trim();
+  if (!clean) return current;
+  return current.trim() ? `${current.replace(/\s+$/, "")} ${clean}` : clean;
+}
+
 export function VoiceButton({
   onTranscript,
   onError,
   onBusyChange,
   workspaceId,
   threadId,
+  plain = false,
   remote
 }: {
   onTranscript: (text: string) => void;
@@ -133,6 +140,8 @@ export function VoiceButton({
   onBusyChange?: (busy: boolean) => void;
   workspaceId?: string;
   threadId?: string | null;
+  /** Render only the tap-to-talk mic button: no Recent recordings history, Pocket mode, or global shortcut. */
+  plain?: boolean;
   /**
    * The iPhone app's native mic (ADR 0048 F4): told the recorder's state on every change,
    * with the calls its button needs. The web button stays mounted, out of sight.
@@ -215,12 +224,14 @@ export function VoiceButton({
     fetchVoiceStatus()
       .then((s) => !cancelled && setStatus(s))
       .catch(() => !cancelled && setStatus({ available: false, running: false, reason: "Hub unreachable" }));
-    void refreshPending();
-    void refreshRecent();
+    if (!plain) {
+      void refreshPending();
+      void refreshRecent();
+    }
     return () => {
       cancelled = true;
     };
-  }, [refreshPending, refreshRecent]);
+  }, [plain, refreshPending, refreshRecent]);
 
   // ---- wake lock: keep the screen (and so the mic) on while recording ----
   const acquireWakeLock = useCallback(async () => {
@@ -289,7 +300,7 @@ export function VoiceButton({
               threadId: threadId ?? undefined
             });
             if (stored) await deleteRecording(stored.id).catch(() => undefined);
-            void refreshRecent();
+            if (!plain) void refreshRecent();
           } catch (err) {
             const message = err instanceof Error ? err.message : "Could not save recording to hub";
             if (stored) {
@@ -372,11 +383,13 @@ export function VoiceButton({
       } finally {
         setPhase("idle");
         setProgress(null);
-        void refreshPending();
-        void refreshRecent();
+        if (!plain) {
+          void refreshPending();
+          void refreshRecent();
+        }
       }
     },
-    [onError, onTranscript, refreshPending, refreshRecent, threadId, workspaceId]
+    [onError, onTranscript, plain, refreshPending, refreshRecent, threadId, workspaceId]
   );
 
   // ---- iPhone app: native recorder (ADR 0022) ----
@@ -625,15 +638,23 @@ export function VoiceButton({
       const cutOff = !track || track.readyState === "ended" || !recorder || recorder.state === "inactive";
       const at = formatVoiceElapsed((hiddenAt - startedAtRef.current) / 1000);
       if (cutOff) {
-        onError(`The phone locked and iOS stopped the mic at ${at}. Everything up to then is saved. Use Pocket mode to keep going.`);
+        onError(
+          plain
+            ? `The phone locked and iOS stopped the mic at ${at}. Everything up to then is saved.`
+            : `The phone locked and iOS stopped the mic at ${at}. Everything up to then is saved. Use Pocket mode to keep going.`
+        );
         stop();
       } else if (away > 3) {
-        onError(`The hub was in the background for ${formatVoiceElapsed(away)} from ${at}; that part may be missing. Pocket mode avoids this.`);
+        onError(
+          plain
+            ? `The hub was in the background for ${formatVoiceElapsed(away)} from ${at}; that part may be missing.`
+            : `The hub was in the background for ${formatVoiceElapsed(away)} from ${at}; that part may be missing. Pocket mode avoids this.`
+        );
       }
     }
     document.addEventListener("visibilitychange", onVisibility);
     return () => document.removeEventListener("visibilitychange", onVisibility);
-  }, [acquireWakeLock, native, onError, stop]);
+  }, [acquireWakeLock, native, onError, plain, stop]);
 
   const toggle = useCallback(() => {
     if (phaseRef.current === "recording") stop();
@@ -730,13 +751,13 @@ export function VoiceButton({
     [onError]
   );
 
-  const disabledReason = browserReason ?? (status && !status.available ? status.reason : undefined);
+  const disabledReason = browserReason ?? (status ? (!status.available ? status.reason : undefined) : plain ? "Checking microphone…" : undefined);
   const usable = !disabledReason && status !== null;
   const transcribeReady = status?.available === true;
 
   // ⌘⇧Space / Ctrl⇧Space toggles dictation while the hub is focused.
   useEffect(() => {
-    if (!usable) return;
+    if (!usable || plain) return;
     function onKeyDown(e: KeyboardEvent) {
       if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.code === "Space") {
         e.preventDefault();
@@ -745,7 +766,7 @@ export function VoiceButton({
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [toggle, usable]);
+  }, [plain, toggle, usable]);
 
   const savedCount = pending.length + recent.length;
   useEffect(() => {
@@ -763,18 +784,20 @@ export function VoiceButton({
     );
   }, [remote, phase, elapsed, usable, savedCount, toggle, native, mic, refreshPending, refreshRecent]);
 
-  if (status === null && !browserReason) return null;
+  if (!plain && status === null && !browserReason) return null;
+
+  const slotMargin = plain ? "" : "mr-1 ";
 
   // The mic keeps its 32 px slot in every phase (ADR 0048 C6): the timer and the progress float
   // above it, so no composer control moves while you dictate.
   let micSlot: ReactNode = null;
   if (phase === "recording") {
     micSlot = (
-      <span className="relative mr-1 inline-flex">
+      <span className={`relative ${slotMargin}inline-flex`}>
         <span className="absolute bottom-full right-0 mb-2 inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-full bg-surface-overlay pl-2.5 pr-1 text-meta tabular-nums text-fg shadow-[var(--shadow-elevated)]">
           <span className="voice-dot h-2 w-2 rounded-full bg-danger" aria-hidden />
           <span>{formatVoiceElapsed(elapsed)}</span>
-          {isTouchDevice() && !native ? (
+          {!plain && isTouchDevice() && !native ? (
             <button
               type="button"
               onClick={() => setPocket(true)}
@@ -793,12 +816,12 @@ export function VoiceButton({
           type="button"
           onClick={stop}
           aria-label="Stop dictation"
-          title="Stop and transcribe (⌘⇧Space)"
+          title={plain ? "Stop and transcribe" : "Stop and transcribe (⌘⇧Space)"}
           className="hit-44 inline-flex h-8 w-8 items-center justify-center rounded-full bg-surface-selected text-fg transition-opacity hover:opacity-85"
         >
           <Square className="h-3 w-3 fill-current" />
         </button>
-        {pocket && (
+        {!plain && pocket && (
           <PocketMode
             elapsed={elapsed}
             maxSeconds={MAX_SECONDS}
@@ -823,7 +846,7 @@ export function VoiceButton({
       onFocus={() => void mic?.armIfAllowed()}
       disabled={!usable || busy}
       aria-label={phase === "transcribing" ? "Transcribing" : "Dictate"}
-      title={disabledReason ?? (phase === "transcribing" ? "Transcribing…" : "Dictate (⌘⇧Space)")}
+      title={disabledReason ?? (phase === "transcribing" ? "Transcribing…" : plain ? "Dictate" : "Dictate (⌘⇧Space)")}
       className="btn-icon btn-icon-sm hit-44 relative !h-8 !w-8"
     >
       {busy ? <Loader2 className="h-[18px] w-[18px] animate-spin" /> : <Mic className="h-[18px] w-[18px]" />}
@@ -832,7 +855,7 @@ export function VoiceButton({
 
   if (!micSlot) {
     micSlot = phase === "transcribing" && progress && progress.total > 1 ? (
-      <span className="relative mr-1 inline-flex">
+      <span className={`relative ${slotMargin}inline-flex`}>
         <span
           className="absolute bottom-full right-0 mb-2 inline-flex h-7 items-center whitespace-nowrap rounded-full bg-surface-overlay px-2.5 text-meta tabular-nums text-fg-2 shadow-[var(--shadow-elevated)]"
           aria-live="polite"
@@ -842,11 +865,11 @@ export function VoiceButton({
         {micButton}
       </span>
     ) : (
-      <span className="mr-1 inline-flex">{micButton}</span>
+      <span className={`${slotMargin}inline-flex`}>{micButton}</span>
     );
   }
 
-  if (!hasSaved) return micSlot;
+  if (plain || !hasSaved) return micSlot;
 
   // Recent recordings sit at the start of the composer's right-hand controls (`order-first`):
   // appearing there moves nothing that is already on screen.
