@@ -1,21 +1,36 @@
 # Calm and fun execution plan
 
-Codex with Luka, 2026-12-13. Design accepted in [ADR 0066](../adr/0066-calm-and-fun.md). Slice 01 implemented. Next is 02.
+Codex with Luka, 2026-12-13. Design accepted in [ADR 0066](../adr/0066-calm-and-fun.md). Slices 01 and 04 implemented. Next is 05, then 06, then 02.
+
+## Order and session changes (Luka, 2026-12-14)
+
+- Slices 04, 05 and 06 run before 02 and 03, so the calm Mac thread can be seen and judged first. Until 02 and 03 exist, 04 to 06 add no idle life, celebrations or looping motion. Slice 05 uses Soot's existing poses and motion tokens only.
+- 02 and 03 must both land before 07. After 06 the order is 02, 03, then 07 onward as listed.
+- One session builds 04, 05 and 06, still as one branch and one PR per slice, each started from `main` after the previous PR merged. Every stop condition still applies: when one fails, the session stops there and tells Luka. Slice 05 is his check-in: its PR merges only after he has seen before, after and mock side by side.
 
 ## References
 
-The two standalone boards are local run outputs. Open them on Luka's Mac in `~/.codex/visualizations/2026/12/13/01a27133-2857-78c3-ae51-a6d5fc5d4999/`. They have no network dependencies and their switches reset on reload. Select the choices below. A mock illustrates layout and motion. The ADR governs event timing, safety and defaults.
+The two standalone boards are in [`2026-12-13-calm-and-fun/`](2026-12-13-calm-and-fun/), copied from the Codex run that made them. Open the HTML files in a browser. They have no network dependencies and their switches reset on reload. Select the choices below. A mock illustrates layout and motion. The ADR governs event timing, safety and defaults.
 
 | File | Selected scenes |
 |---|---|
 | `calm-and-fun-01.html` | Thread B, Status A including the plain fallback, Sidebar B, Idle C, Wait A, Finish A |
 | `calm-and-fun-02.html` | Mac C on launch, A for New, B for Inbox, no search icon, 80% warning. iPhone A and C. Attention with opt-in menu icon. Colour A with Engine tint and optional scarf. Motion A, B and C. Sound C. |
 
+The PNGs beside them are the scenes slices 04 to 06 were built from, captured at 2x from those files with the choices already made:
+
+| Scene | PNG |
+|---|---|
+| Board 1 Thread B, Essentials | `board1-thread-b-essentials.png`, with its menus open: `board1-thread-b-title-menu.png`, `board1-thread-b-engine-menu.png`, `board1-thread-b-reply-more.png` |
+| Board 1 Status A, with Soot | `board1-status-a-working.png`, `-needs-you.png`, `-done.png`, `-failed.png` |
+| Board 1 Status A, plain fallback | `board1-status-a-plain-working.png`, `-plain-needs-you.png`, `-plain-done.png`, `-plain-failed.png` |
+| Board 2 iPhone C | `board2-iphone-c-thread.png`, `board2-iphone-c-reply-more.png` |
+
 Read [the handoff](2026-12-13-calm-and-fun-handoff.md), especially The bar and Rules for building, and both [calm](../research/2026-12-13-ux-calm-default-surface/ledger.md) and [playful](../research/2026-12-13-ux-playful-delight-motion/ledger.md) rows for your slice. Use the calm report's disposition table to track the pointer, keyboard and iPhone route for every moved action. Preserve 0048, 0049 and 0058 except where 0066 changes them. Model labels below are recommendations from the handoff. Never switch accounts or engines automatically.
 
 ## Shared checks for every slice
 
-One session and one branch PR per slice in listed order. Keep layout and its new default behaviour behind `calmUi` until slice 21. Keep legacy behaviour testable. Introduce controls and their replacements together so a feature is never temporarily unreachable. Do not start the next slice on a failed stop condition.
+One session and one branch PR per slice, in the order set at the top of this plan. Keep layout and its new default behaviour behind `calmUi` until slice 21. Keep legacy behaviour testable. Introduce controls and their replacements together so a feature is never temporarily unreachable. Do not start the next slice on a failed stop condition.
 
 - Extend the existing craft gate and QA kit in a throwaway fixture. Follow the handoff's counting algorithm. Count the native and web layers together where needed. Never count a hidden web duplicate as proof of a native target.
 - Capture before and after at Mac 1440×900 and iPhone 390×844, dark first. Check light, text selection, keyboard, VoiceOver, Reduce Motion and contrast. Record motion. Open the images and inspect the actual frames. Report any missing real-device proof.
@@ -78,6 +93,19 @@ Stop here if there is an idle loop, hidden draw, unavailable power evidence or a
 ```
 
 ### 04. Mac title bar
+
+Implemented 2026-12-14, behind `calmUi`, on the Mac thread only (Home and the phone top bar keep the old bar until 10 and 12). At rest the title bar is `Project / Thread ⌄` and the inspector button. The title menu holds Rename, Pin thread, Transcript density (⌃O), Sounds, Search or jump to (⌘K), Usage and limits, Auto-runs and This got in my way. The changes badge and the ahead-of-main pill show when they have something to say. The usage pill shows at 80% of the five-hour or weekly window, when out of usage, and when the reading is unknown or older than 24 hours or a week boundary; it never stops a send. The Auto-runs pill shows only while a run is building, needs Luka or stopped: the old running signal, kept until 05.
+
+Not in the app, so not in the menu: the mock's Fork thread and Open project. New thread left the title bar and stays in the sidebar and ⌘N. The title bar keeps the app's 52 px height (the Mac window's own) where the mock drew 54.
+
+| Mac Thread, web, 1440×900 | Sidebar | Title bar | Reply | Footer | Message bar | Total |
+|---|---:|---:|---:|---:|---:|---:|
+| Idle before | 18 | 8 | 3 | 1 | 9 | 39 |
+| Idle after 04 | 18 | 2 | 3 | 1 | 9 | 33 |
+| Active before | 20 | 9 | 11 | 3 | 10 | 53 |
+| Active after 04 | 20 | 4 | 11 | 3 | 10 | 48 |
+
+`npm run craft -- --only calm-title-bar` runs the new check; `inspector` and `changes-review` repeat their clicks with Calm UI on; `node ops/qa/calm-mac.mjs` clicks the title menu in the Mac app under the native toolbar. Not verified: VoiceOver by ear (the menu is a real `role="menu"` with zero axe findings and full arrow-key use).
 
 ```text
 Run slice 04 of docs/ideas/2026-12-13-calm-and-fun-execution-plan.md only. Fable 5.2, high effort.
