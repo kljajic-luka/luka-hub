@@ -59,7 +59,8 @@ import { KickoffPlanCard } from "./KickoffPlanCard.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { OutputCard } from "./OutputCard.tsx";
 import { ResearchCard } from "./ResearchCard.tsx";
-import { RunErrorCard } from "./RunErrorCard.tsx";
+import { RunErrorCard, type RecoveryHandoff } from "./RunErrorCard.tsx";
+import { showCalmFailedFooter } from "../utils/calmRecovery.ts";
 import { RunSummaryCard } from "./RunSummaryCard.tsx";
 import { RunCommandContext, type RunCommandScope } from "./thread/CommandRun.tsx";
 import { RunFooter } from "./thread/RunFooter.tsx";
@@ -126,6 +127,8 @@ interface MessageListProps {
   alreadyDistilled?: boolean;
   distilling?: boolean;
   onRunErrorAction?: (msg: ThreadMessage, action: RunErrorAction) => void;
+  /** Calm UI: the hand-off details of one failed turn's recovery card (the latest). */
+  recoveryHandoff?: (RecoveryHandoff & { messageId: string }) | null;
   /** Out of usage (agents plan, slice d): the best engine to carry a stopped request on, and how it is sent. */
   quotaTargetFor?: (from: string) => WallTarget | null;
   onQuotaSend?: (msg: ThreadMessage, agent: AccountAgentId, prompt: string) => void;
@@ -208,6 +211,7 @@ interface MessageRowProps {
   alreadyDistilled?: boolean;
   distilling?: boolean;
   onRunErrorAction?: (msg: ThreadMessage, action: RunErrorAction) => void;
+  recoveryHandoff?: RecoveryHandoff | null;
   /** The message is the last one in the thread. */
   isLastMessage?: boolean;
   quotaTargetFor?: (from: string) => WallTarget | null;
@@ -297,6 +301,7 @@ const MessageRow = memo(function MessageRow({
   alreadyDistilled,
   distilling,
   onRunErrorAction,
+  recoveryHandoff,
   isLastMessage,
   quotaTargetFor,
   onQuotaSend,
@@ -673,6 +678,8 @@ const MessageRow = memo(function MessageRow({
           agyAccounts={agyAccounts}
           activeAgySlot={activeAgySlot}
           busy={busy}
+          calm={calm}
+          handoff={recoveryHandoff}
           wall={meta.error && quotaTargetFor && onQuotaSend ? {
             threadId: msg.threadId,
             messageId: msg.id,
@@ -849,7 +856,11 @@ const MessageRow = memo(function MessageRow({
         </div>
       )}
 
-      {finishedAt !== null && (
+      {finishedAt !== null && !(calm && finishKind(meta) === "failed" && !showCalmFailedFooter({
+        hasProse: Boolean(displayText && !/^Error:\s/i.test(displayText.trim())),
+        files: changedFiles.length,
+        steps: activity.length
+      })) && (
         <RunFooter
           onToggle={toggleHistory}
           expanded={historyOpen}
@@ -1086,6 +1097,7 @@ export function MessageList({
   alreadyDistilled,
   distilling,
   onRunErrorAction,
+  recoveryHandoff,
   quotaTargetFor,
   onQuotaSend,
   onQuotaHubSent,
@@ -1317,6 +1329,7 @@ export function MessageList({
             alreadyDistilled={alreadyDistilled}
             distilling={distilling}
             onRunErrorAction={stableRunErrorAction}
+            recoveryHandoff={recoveryHandoff && recoveryHandoff.messageId === msg.id ? recoveryHandoff : undefined}
             // Only a failed turn reads these, so a usage poll leaves the other turns alone.
             isLastMessage={msg.metadata?.error ? idx === messages.length - 1 : undefined}
             quotaTargetFor={msg.metadata?.error ? quotaTargetFor : undefined}

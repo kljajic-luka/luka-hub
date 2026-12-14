@@ -1,5 +1,7 @@
 import { ClaudeRecovery, useClaudeConnection } from "./ClaudeConnection.tsx";
 import type { AgyAccountInfo, UsageSignal } from "../types.ts";
+import type { ReactNode } from "react";
+import { calmRecoveryActions } from "../utils/calmRecovery.ts";
 import { classifyRunError, type RunErrorAction } from "../utils/runErrors.ts";
 import { isQuotaWall } from "../utils/quotaWall.ts";
 import { QuotaWallCard, type QuotaWallContext } from "./QuotaWallCard.tsx";
@@ -17,6 +19,17 @@ interface RunErrorCardProps {
   /** Set where the turn sits in a thread: a turn that ran out of usage then gets the out-of-usage card. */
   wall?: QuotaWallContext;
   onAction: (action: RunErrorAction) => void;
+  /** Calm UI: the card offers Continue, Retry and Hand off, and nothing else repeats the failure. */
+  calm?: boolean;
+  /** Calm UI: the hand-off details, opened from the card. Absent where there is no one to hand to. */
+  handoff?: RecoveryHandoff | null;
+}
+
+export interface RecoveryHandoff {
+  open: boolean;
+  onToggle: () => void;
+  /** Who continues, how, and the brief, with the button that sends it. */
+  panel: ReactNode;
 }
 
 export function RunErrorCard({
@@ -29,7 +42,9 @@ export function RunErrorCard({
   activeAgySlot,
   busy = false,
   wall,
-  onAction
+  onAction,
+  calm = false,
+  handoff
 }: RunErrorCardProps) {
   const parsed = classifyRunError(rawError, {
     agent,
@@ -45,6 +60,46 @@ export function RunErrorCard({
   }
   if (wall && isQuotaWall(parsed.kind, agent)) {
     return <QuotaWallCard agent={agent ?? ""} rawDetail={parsed.rawDetail} busy={busy} wall={wall} />;
+  }
+  if (calm) {
+    const actions = calmRecoveryActions(parsed, { canHandOff: Boolean(handoff) });
+    return (
+      <RunErrorFrame headline={parsed.headline} rawDetail={parsed.rawDetail} data-recovery-card="">
+        <p className="mt-0.5 text-meta leading-snug text-fg-2">{parsed.summary}</p>
+        {actions.length > 0 && (
+          <div className="mt-2.5 flex flex-wrap items-center gap-2">
+            {actions.map((item) =>
+              item.kind === "handoff" ? (
+                <button
+                  key="handoff"
+                  type="button"
+                  data-recovery-action="handoff"
+                  aria-expanded={Boolean(handoff?.open)}
+                  disabled={busy}
+                  onClick={() => handoff?.onToggle()}
+                  className={`${RUN_ERROR_BUTTON} ${item.primary && !handoff?.open ? "btn-primary" : ""}`}
+                >
+                  {item.label}
+                </button>
+              ) : (
+                <button
+                  key={`${item.action.id}-${item.action.targetSlot ?? "default"}`}
+                  type="button"
+                  data-recovery-action={item.action.id}
+                  disabled={busy}
+                  onClick={() => onAction(item.action)}
+                  // With the hand-off details open, their own button is the one primary action.
+                  className={`${RUN_ERROR_BUTTON} ${item.action.primary && !handoff?.open ? "btn-primary" : ""}`}
+                >
+                  {item.action.label}
+                </button>
+              )
+            )}
+          </div>
+        )}
+        {handoff?.open && handoff.panel}
+      </RunErrorFrame>
+    );
   }
   return (
     <RunErrorFrame headline={parsed.headline} rawDetail={parsed.rawDetail}>

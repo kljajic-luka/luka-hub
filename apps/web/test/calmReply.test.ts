@@ -53,7 +53,9 @@ describe("calm finished replies (ADR 0066 slice 06)", () => {
     expect(calmFooterLead({ who: "Sonnet 5.5", kind: "finished", workedMs: 18_000 })).toEqual(["Sonnet 5.5", "18s"]);
     expect(calmFooterLead({ who: "Sonnet 5.5", kind: "finished", workedMs: 400 })).toEqual(["Sonnet 5.5"]);
     expect(calmFooterLead({ who: "Sonnet 5.5", kind: "stopped", workedMs: 63_000 })).toEqual(["Sonnet 5.5", "Stopped after 1m 3s"]);
-    expect(calmFooterLead({ who: null, kind: "failed", workedMs: 0 })).toEqual(["Failed"]);
+    // A failed turn's card says it failed; the footer never repeats it.
+    expect(calmFooterLead({ who: null, kind: "failed", workedMs: 0 })).toEqual([]);
+    expect(calmFooterLead({ who: "Sonnet 5.5", kind: "failed", workedMs: 4_000 })).toEqual(["Sonnet 5.5", "4s"]);
     expect(calmFooterLead({ who: " ", kind: "finished", workedMs: null })).toEqual(["Finished"]);
   });
 

@@ -1,0 +1,425 @@
+import { ChevronRight, Inbox, ListFilter, MoreHorizontal, PanelLeft, SquarePen, X } from "lucide-react";
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { PROJECT_COLORS, type PendingReviewSummary, type ProjectColor, type RunSnapshot } from "../../types.ts";
+import { showNativeMenu, showNativeMenuFrom, type MenuEntry } from "../../commands/nativeMenus.ts";
+import { calmProjectMeta, calmProjects, listedCalmProjects } from "../../utils/calmSidebar.ts";
+import { THREAD_CUE } from "../../utils/firstRun.ts";
+import { readOpenProjects, writeOpenProjects } from "../../utils/sidebarFold.ts";
+import { classifySidebarRow, type SidebarGroup, type SidebarSignals } from "../../utils/sidebarGroups.ts";
+import { filterThreads } from "../../utils/sidebarSections.ts";
+import { calmToneClass, SidebarThreadList, StateGlyph } from "../SidebarThreadList.tsx";
+import type { WorkspaceSidebarProps } from "../WorkspaceSidebar.tsx";
+import { Menu, MenuItem, MenuSeparator } from "./Menu.tsx";
+
+/** Newest threads under an open project before "Show N older…". Urgent rows never fold. */
+const PROJECT_ROW_LIMIT = 8;
+
+const ROW =
+  "relative flex h-[var(--tap-min)] w-full items-center gap-2 rounded-sm px-2 text-left text-ui transition-colors lg:h-[var(--row-h)]";
+
+const colourName = (color: ProjectColor) => color[0]!.toUpperCase() + color.slice(1);
+const DOT: Record<ProjectColor, string> = {
+  iris: "bg-project-iris",
+  blue: "bg-project-blue",
+  teal: "bg-project-teal",
+  green: "bg-project-green",
+  rose: "bg-project-rose",
+  slate: "bg-project-slate"
+};
+
+function projectNotes(ws: WorkspaceSidebarProps["workspaces"][number], reviewCount: number): string[] {
+  const notes: string[] = [];
+  if (ws.gitChangedCount > 0) notes.push(`${ws.gitChangedCount} uncommitted ${ws.gitChangedCount === 1 ? "change" : "changes"}`);
+  const branches = ws.unmergedWorktreeCount ?? 0;
+  if (branches > 0) notes.push(`${branches} ${branches === 1 ? "branch" : "branches"} ready to merge`);
+  if (reviewCount > 0) notes.push(`${reviewCount} ${reviewCount === 1 ? "proposal" : "proposals"} to review`);
+  if (ws.pendingGrokCount > 0) notes.push(`${ws.pendingGrokCount} Grok ${ws.pendingGrokCount === 1 ? "reply" : "replies"} pending`);
+  return notes;
+}
+
+/**
+ * The calm sidebar (ADR 0066 decisions 1, 3, 7 and 8; Board 1 Sidebar B, Board 2 Mac).
+ *
+ * At rest: Collapse, New thread, Inbox, then one row per project and one per thread. Search is
+ * ⌘K and the menus; the theme follows the menus too. Every thread shows once, under its
+ * project, with a still mini Soot and the state in words when something is going on. A project
+ * command never needs a mouse: ⋯ takes the focus by Tab, and ← → fold and open a project.
+ */
+export function CalmSidebar({
+  workspaces,
+  threads,
+  activeRuns = [],
+  threadStatuses,
+  pendingReviewItems,
+  threadQuestions,
+  worktreesByThread,
+  activeWorkspaceId,
+  activeThreadId,
+  viewMode,
+  identity,
+  onToggleCollapse,
+  onGoHome,
+  onSelectThread,
+  onNewThread,
+  onDeleteThread,
+  onRenameThread,
+  onSetProjectColor,
+  onPinThread,
+  onArchiveThread,
+  onMoveThread,
+  onTrySample
+}: WorkspaceSidebarProps) {
+  const root = useRef<HTMLDivElement>(null);
+  const baseId = useId();
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [filter, setFilter] = useState("");
+  const filterRef = useRef<HTMLInputElement>(null);
+  const [menuFor, setMenuFor] = useState<string | null>(null);
+
+  const signals = useMemo<SidebarSignals>(() => {
+    const running = new Map<string, RunSnapshot>();
+    for (const run of activeRuns) if (run.status === "running" && run.threadId) running.set(run.threadId, run);
+    const reviews = new Map<string, PendingReviewSummary[]>();
+    for (const item of pendingReviewItems ?? []) {
+      if (!item.threadId) continue;
+      reviews.set(item.threadId, [...(reviews.get(item.threadId) ?? []), item]);
+    }
+    return {
+      running,
+      ...(threadStatuses ? { statuses: threadStatuses } : {}),
+      questions: threadQuestions,
+      reviews,
+      worktrees: new Map(Object.entries(worktreesByThread ?? {}))
+    };
+  }, [activeRuns, pendingReviewItems, threadStatuses, threadQuestions, worktreesByThread]);
+
+  const projects = useMemo(() => calmProjects(workspaces, threads, signals), [workspaces, threads, signals]);
+  const moveTargets = useMemo(() => projects.map((p) => ({ id: p.workspace.id, name: p.workspace.name })), [projects]);
+  const listed = useMemo(
+    () => listedCalmProjects(projects, viewMode === "thread" ? activeWorkspaceId : null),
+    [projects, viewMode, activeWorkspaceId]
+  );
+  const reviewCount = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const item of pendingReviewItems ?? []) counts.set(item.workspaceId, (counts.get(item.workspaceId) ?? 0) + 1);
+    return counts;
+  }, [pendingReviewItems]);
+
+  // The filter finds archived threads too (ADR 0048 B4). It replaces the tree, so a hit shows once.
+  const filterGroup = useMemo<SidebarGroup | null>(() => {
+    if (!filter.trim()) return null;
+    return { id: "filter", label: "Matching threads", rows: filterThreads(threads, filter).map((t) => classifySidebarRow(t, signals)) };
+  }, [threads, filter, signals]);
+
+  // Open projects: Luka's choice once he opens or closes one. Until then the tree opens the
+  // project in view and every project with something going on.
+  const [chosenOpen, setChosenOpen] = useState<Set<string> | null>(() => readOpenProjects());
+  const autoOpen = useMemo(() => {
+    const out = new Set<string>();
+    if (viewMode === "thread" && activeWorkspaceId) out.add(activeWorkspaceId);
+    for (const p of projects) if (p.state !== "idle") out.add(p.workspace.id);
+    return out;
+  }, [projects, viewMode, activeWorkspaceId]);
+  const openProjects = chosenOpen ?? autoOpen;
+  const toggleProject = (id: string, open?: boolean) => {
+    const next = new Set(openProjects);
+    if (open ?? !next.has(id)) next.add(id);
+    else next.delete(id);
+    writeOpenProjects(next);
+    setChosenOpen(next);
+  };
+  // Moving to another project's thread opens that project, so the selected row is visible.
+  useEffect(() => {
+    if (viewMode !== "thread" || !activeWorkspaceId) return;
+    setChosenOpen((prev) => (prev === null || prev.has(activeWorkspaceId) ? prev : new Set([...prev, activeWorkspaceId])));
+  }, [activeWorkspaceId, viewMode]);
+
+  const newThreadIn =
+    viewMode === "hub" ? (workspaces.find((w) => w.kind === "repo")?.id ?? activeWorkspaceId) : activeWorkspaceId;
+  const closeFilter = () => {
+    setFilter("");
+    setFilterOpen(false);
+  };
+
+  // ↑ ↓ Home End walk the rows; → opens a project, ← closes it or goes from a thread to its project.
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+    const from = (e.target as HTMLElement).closest<HTMLElement>("[data-nav-row]");
+    if (!from || !root.current || (e.target as HTMLElement).closest("input, textarea")) return;
+    const rows = [...root.current.querySelectorAll<HTMLElement>("[data-nav-row]")].filter((el) => el.getClientRects().length > 0);
+    const at = rows.indexOf(from);
+    const projectId = from.dataset.projectToggle;
+    let to: HTMLElement | undefined;
+    if (e.key === "ArrowDown") to = rows[at + 1];
+    else if (e.key === "ArrowUp") to = rows[at - 1];
+    else if (e.key === "Home") to = rows[0];
+    else if (e.key === "End") to = rows[rows.length - 1];
+    else if (e.key === "ArrowRight" && projectId) {
+      if (openProjects.has(projectId)) to = rows[at + 1];
+      else toggleProject(projectId, true);
+    } else if (e.key === "ArrowLeft") {
+      if (projectId) {
+        if (openProjects.has(projectId)) toggleProject(projectId, false);
+      } else {
+        to = from.closest("[data-calm-project]")?.querySelector<HTMLElement>("[data-project-toggle]") ?? undefined;
+      }
+    } else return;
+    e.preventDefault();
+    to?.focus();
+  };
+
+  const rowActions = { onPinThread, onArchiveThread, onMoveThread, moveTargets };
+  const threadList = (group: SidebarGroup, limit?: number) => (
+    <SidebarThreadList
+      calm
+      groups={[group]}
+      headerless
+      limit={limit}
+      activeThreadId={activeThreadId}
+      isThreadView={viewMode === "thread"}
+      onSelectThread={onSelectThread}
+      onDeleteThread={onDeleteThread}
+      onRenameThread={onRenameThread}
+      {...rowActions}
+    />
+  );
+
+  return (
+    <div ref={root} data-craft="sidebar" data-calm-sidebar="" onKeyDown={onKeyDown} className="flex h-full flex-col bg-surface-sidebar">
+      <div className="sidebar-top px-2.5 pb-1 pt-3">
+        {/* In the Mac app the window's own button does this, beside the traffic lights. */}
+        {onToggleCollapse && (
+          <div className="mac-native-toggle flex h-9 items-center justify-end">
+            <button type="button" onClick={onToggleCollapse} aria-label="Collapse sidebar (⌘B)" title="Collapse sidebar (⌘B)" className="btn-icon btn-icon-sm">
+              <PanelLeft className="h-4 w-4" />
+            </button>
+          </div>
+        )}
+        <nav aria-label="Start" className="space-y-0.5">
+          <button
+            type="button"
+            data-craft="sidebar-row"
+            data-nav-row=""
+            onClick={() => onNewThread(newThreadIn)}
+            aria-keyshortcuts="Meta+N"
+            className={`${ROW} text-fg hover:bg-surface-hover`}
+          >
+            <SquarePen aria-hidden className="h-4 w-4 shrink-0 text-fg-2" />
+            New thread
+          </button>
+          {/* Home holds the Inbox until the Home batch gives it a page of its own (ADR 0067). */}
+          <button
+            type="button"
+            data-craft="sidebar-row"
+            data-nav-row=""
+            onClick={onGoHome}
+            aria-current={viewMode === "hub" ? "page" : undefined}
+            className={`${ROW} ${viewMode === "hub" ? "bg-surface-selected text-fg" : "text-fg-2 hover:bg-surface-hover hover:text-fg"}`}
+          >
+            <Inbox aria-hidden className="h-4 w-4 shrink-0 text-fg-2" />
+            Inbox
+          </button>
+        </nav>
+      </div>
+
+      <div className="thin-scroll flex-1 overflow-y-auto px-2.5 pb-4 pt-4">
+        <section aria-label="Projects">
+          <div className="group flex h-6 items-center justify-between pl-2 pr-1">
+            <h2 className="text-caption font-medium text-fg-3">Projects</h2>
+            {/* Shown on hover or focus (CU17): the filter stays one Tab away. */}
+            <button
+              type="button"
+              onClick={() => {
+                if (filterOpen) closeFilter();
+                else {
+                  setFilterOpen(true);
+                  requestAnimationFrame(() => filterRef.current?.focus());
+                }
+              }}
+              title="Filter threads"
+              aria-label="Filter threads"
+              aria-pressed={filterOpen}
+              data-force={filterOpen ? "true" : undefined}
+              className="reveal-on-hover btn-icon btn-icon-sm !h-6 !w-6 focus-visible:opacity-100 [@media(hover:none)]:opacity-70"
+            >
+              <ListFilter className="h-3.5 w-3.5" />
+            </button>
+          </div>
+          {filterOpen && (
+            <div className="relative mb-1.5 mt-1 px-1">
+              <input
+                ref={filterRef}
+                value={filter}
+                onChange={(e) => setFilter(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") {
+                    e.preventDefault();
+                    closeFilter();
+                  }
+                }}
+                data-escape-local
+                type="search"
+                aria-label="Filter threads by title, archived ones included"
+                placeholder="Filter threads"
+                className="field !h-7 !min-h-0 w-full !py-0 !pl-2 !pr-7 text-ui"
+              />
+              {filter && (
+                <button type="button" onClick={closeFilter} aria-label="Clear filter" className="btn-icon btn-icon-sm absolute right-2 top-1/2 !h-5 !w-5 -translate-y-1/2">
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+          )}
+
+          {filterGroup ? (
+            filterGroup.rows.length === 0 ? (
+              <p className="px-2 py-1 text-ui text-fg-3">No thread matches “{filter.trim()}”.</p>
+            ) : (
+              threadList(filterGroup)
+            )
+          ) : (
+            <div className="mt-0.5">
+              {listed.map(({ workspace: ws, rows, state, failed }) => {
+                const isOpen = openProjects.has(ws.id);
+                const meta = isOpen ? null : calmProjectMeta(state);
+                // A failure never hides behind a more urgent thread (slice 11's stop condition).
+                const alsoFailed = Boolean(meta) && failed && state !== "error";
+                const notes = projectNotes(ws, reviewCount.get(ws.id) ?? 0);
+                const describedBy = `${baseId}-${ws.id}`;
+                const entries: MenuEntry[] = [
+                  { label: "New Thread", run: () => onNewThread(ws.id) },
+                  { label: isOpen ? "Close Project" : "Open Project", run: () => toggleProject(ws.id) },
+                  ...(onSetProjectColor
+                    ? [
+                        "separator" as const,
+                        {
+                          label: "Colour",
+                          items: [
+                            ...PROJECT_COLORS.map((color) => ({ label: colourName(color), checked: ws.color === color, run: () => onSetProjectColor(ws.id, color) })),
+                            "separator" as const,
+                            { label: "None", checked: !ws.color, run: () => onSetProjectColor(ws.id, null) }
+                          ]
+                        }
+                      ]
+                    : [])
+                ];
+                return (
+                  <div key={ws.id} data-calm-project={ws.id} className="[&:not(:first-child)]:mt-3">
+                    <div
+                      data-craft="sidebar-row"
+                      data-project-row={ws.kind === "repo" ? ws.id : undefined}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        if (!showNativeMenu({ x: e.clientX, y: e.clientY }, entries)) setMenuFor(ws.id);
+                      }}
+                      className="group relative flex h-[var(--tap-min)] items-center rounded-sm transition-colors hover:bg-surface-hover lg:h-[var(--row-h)]"
+                    >
+                      <button
+                        type="button"
+                        data-nav-row=""
+                        data-project-toggle={ws.id}
+                        onClick={() => toggleProject(ws.id)}
+                        aria-expanded={isOpen}
+                        aria-label={isOpen ? `Close ${ws.name}` : `Open ${ws.name}`}
+                        aria-describedby={describedBy}
+                        title={[ws.name, ...notes].join("\n")}
+                        className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-sm pl-2 pr-2 text-left text-ui"
+                      >
+                        <span aria-hidden className="status-slot status-slot-mini text-fg-3">
+                          <ChevronRight className={`h-3 w-3 transition-transform duration-[var(--dur-hover)] ${isOpen ? "rotate-90" : ""}`} />
+                        </span>
+                        <span className="min-w-0 flex-1 truncate font-semibold text-fg">{ws.name}</span>
+                        {ws.color && (
+                          <span aria-hidden data-craft-allow-color="project" className={`project-dot ${DOT[ws.color]}`} />
+                        )}
+                        {meta && (
+                          <span className="flex shrink-0 items-center gap-1.5 transition-opacity [@media(hover:hover)]:group-focus-within:opacity-0 [@media(hover:hover)]:group-hover:opacity-0">
+                            <StateGlyph state={state} calm />
+                            <span data-row-meta={state} className={`text-meta ${calmToneClass(meta.tone, false)}`}>{meta.text}</span>
+                            {alsoFailed && <span data-row-meta="error" className="text-meta text-danger-fg">· Failed</span>}
+                          </span>
+                        )}
+                      </button>
+                      <span id={describedBy} className="sr-only">
+                        {[meta?.text, alsoFailed ? "Failed" : "", ...notes].filter(Boolean).join(". ")}
+                      </span>
+                      <Menu
+                        open={menuFor === ws.id}
+                        onOpenChange={(open) => setMenuFor(open ? ws.id : null)}
+                        label={`Actions for project ${ws.name}`}
+                        align="start"
+                        trigger={
+                          <button
+                            type="button"
+                            aria-label={`Actions for project ${ws.name}`}
+                            title="Project actions"
+                            onClick={(e) => {
+                              // In the Mac app ⋯ opens the native menu; preventDefault keeps the popover closed.
+                              if (showNativeMenuFrom(e.currentTarget, entries)) e.preventDefault();
+                            }}
+                            className={`btn-icon btn-icon-sm absolute right-1 top-1/2 !h-6 !w-6 -translate-y-1/2 transition-opacity focus-visible:pointer-events-auto focus-visible:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:static [@media(hover:none)]:!h-11 [@media(hover:none)]:!w-9 [@media(hover:none)]:translate-y-0 [@media(hover:none)]:opacity-70 ${
+                              menuFor === ws.id ? "pointer-events-auto opacity-100" : "pointer-events-none opacity-0"
+                            }`}
+                          >
+                            <MoreHorizontal className="h-4 w-4" />
+                          </button>
+                        }
+                      >
+                        <MenuItem data-menu-item="new-thread" onSelect={() => onNewThread(ws.id)}>New thread</MenuItem>
+                        <MenuItem data-menu-item="fold" onSelect={() => toggleProject(ws.id)}>{isOpen ? "Close project" : "Open project"}</MenuItem>
+                        {onSetProjectColor && (
+                          <>
+                            <MenuSeparator />
+                            {PROJECT_COLORS.map((color) => (
+                              <MenuItem key={color} data-menu-item={`colour-${color}`} checked={ws.color === color} onSelect={() => onSetProjectColor(ws.id, color)}>
+                                {colourName(color)}
+                              </MenuItem>
+                            ))}
+                            <MenuItem data-menu-item="colour-none" checked={!ws.color} onSelect={() => onSetProjectColor(ws.id, null)}>
+                              No colour
+                            </MenuItem>
+                          </>
+                        )}
+                      </Menu>
+                    </div>
+                    {isOpen &&
+                      (rows.length === 0 ? (
+                        // First run (report 5.2, NN/g): a learning cue, one primary action, a sample task.
+                        <div data-craft="empty-project" className="pb-2 pl-8 pr-2 pt-1">
+                          <p className="text-meta leading-snug text-fg-3">{THREAD_CUE}</p>
+                          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
+                            <button type="button" onClick={() => onNewThread(ws.id)} className="btn btn-primary btn-sm min-h-[44px] lg:min-h-0">
+                              Start a thread
+                            </button>
+                            {onTrySample && (
+                              <button
+                                type="button"
+                                onClick={() => onTrySample(ws.id)}
+                                className="min-h-[44px] text-meta text-fg-2 underline decoration-hairline-strong underline-offset-2 hover:text-fg lg:min-h-0"
+                              >
+                                Try a sample task
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      ) : (
+                        threadList({ id: `project:${ws.id}`, label: `${ws.name} threads`, rows }, PROJECT_ROW_LIMIT)
+                      ))}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      </div>
+
+      {/* Silence means signed in. A lost sign-in stays in view (ADR 0066: degraded states persist). */}
+      {identity && !identity.authenticated && (
+        <div role="status" className="safe-pb flex items-center gap-2 px-4 pb-3 pt-2 text-meta text-fg-2">
+          <span aria-hidden className="dot bg-attention" />
+          <span className="truncate">Not signed in</span>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -1,11 +1,11 @@
 # State
 
-Updated: 2026-12-14T16:15:00.000Z
+Updated: 2026-12-14T17:10:00.000Z
 
 ## Done
+- **Calm 11 (2026-12-14, `feat/calm-sidebar-failed-run`)** Calm Mac sidebar: one row per thread, mini Soot plus a word, 9 controls. Failed run: one card, one red line.
 - **Audit slice 1 (2026-12-14, `fix/trustworthy-verification`)** Saved engineering audit; split Calm audit results, strict `--only`, gallery manifest, fast preflight, recovery teardown fix.
 - **Calm 06 (2026-12-14, `feat/calm-finished-replies`)** Calm replies: plain model and duration, Copy and Reply options; Hand off inside. Mac thread 27 controls.
-- **Auto-runs slice 4 (2026-12-14, `feat/auto-run-job-page`)** ADR 0065. A job opens on its result, with one action. Three real runs merged, one Undo.
 
 Older entries and full text: `docs/archive/state-log.md`
 

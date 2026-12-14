@@ -9,7 +9,7 @@ import process from "node:process";
 import { connect, findChrome, launchChrome, MOUSE_ARGS } from "./cdp.mjs";
 import { BANNED_ON_CARD, cardLimitsInPage, glanceInitScript, glanceStates, stateWith } from "./autoRunCard.mjs";
 import { anyWorkspace, jobPageProblems, openJobPage, pageStates } from "./autoRunPage.mjs";
-import { armEscTimerInPage, backdropFiltersInPage, composerControlsInPage, focusStopInPage, detachedAfterWheelInPage, idleChromaInPage, pillTimerInPage, pointerCursorsInPage, ringOnCanvasInPage, runningAnimationsInPage, selectAllTextInPage, sidebarRowHeightsInPage, streamPerfInPage, streamShiftInPage, threadOpenInPage, webfontsInPage } from "./craft/browser.mjs";
+import { armEscTimerInPage, backdropFiltersInPage, composerControlsInPage, focusStopInPage, detachedAfterWheelInPage, idleChromaInPage, pillTimerInPage, pointerCursorsInPage, ringOnCanvasInPage, runningAnimationsInPage, selectAllTextInPage, sidebarRowHeightsInPage, calmSidebarRowsInPage, streamPerfInPage, streamShiftInPage, threadOpenInPage, webfontsInPage } from "./craft/browser.mjs";
 import { writeLongStream } from "./fixtures/longStream.mjs";
 import { auditCalm } from "./craft/calmAudit.mjs";
 import { rollback } from "./craft/calmRollback.mjs";
@@ -728,7 +728,27 @@ async function runBrowser(chromeBin) {
       const page = await open("dark");
       const heights = await page.evaluate(fn(sidebarRowHeightsInPage));
       const off = heights.filter((h) => Math.abs(h - 28) > 0.5);
-      record("sidebar-row-height", heights.length > 0 && off.length === 0, heights.length ? `${heights.length} row(s), ${off.length} not 28 px` : "no [data-craft=sidebar-row] rows found", off.length ? [`heights: ${[...new Set(off)].join(", ")}`] : undefined);
+      // The same gate with Calm UI on (ADR 0066 slice 11): 28 px rows, 16 px poses, words, one row per thread.
+      await setCalm(page, true);
+      await page.waitFor("aside [data-calm-sidebar]", 10_000);
+      await page.sleep(400);
+      const calmHeights = await page.evaluate(fn(sidebarRowHeightsInPage));
+      const calmOff = calmHeights.filter((h) => Math.abs(h - 28) > 0.5);
+      const calm = await page.evaluate(fn(calmSidebarRowsInPage));
+      await setCalm(page, false);
+      const problems = [
+        ...(off.length ? [`heights: ${[...new Set(off)].join(", ")}`] : []),
+        ...(calmOff.length ? [`Calm UI heights: ${[...new Set(calmOff)].join(", ")}`] : []),
+        ...(calm.rows === 0 ? ["Calm UI: no thread rows found"] : []),
+        ...(calm.poses === 0 ? ["Calm UI: no mini Soot pose found on the seeded waiting threads"] : []),
+        ...calm.problems.map((p) => `Calm UI: ${p}`)
+      ];
+      record(
+        "sidebar-row-height",
+        heights.length > 0 && calmHeights.length > 0 && problems.length === 0,
+        heights.length ? `${heights.length} row(s), ${off.length} not 28 px; Calm UI ${calmHeights.length} row(s), ${calmOff.length} not 28 px, ${calm.poses} crisp 16 px pose(s)` : "no [data-craft=sidebar-row] rows found",
+        problems.length ? problems : undefined
+      );
       await page.close();
     }
 

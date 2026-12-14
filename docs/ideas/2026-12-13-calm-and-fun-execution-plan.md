@@ -136,7 +136,7 @@ Where each running indicator went:
 | "Worked for…" under the reply | Stays until slice 06 |
 | The agent chip's health dot and "N waiting" | Inside the engine pill; the dot only when the agent is not ready |
 | The Auto-runs pill in the title bar | Stays while a run is active; its card hangs under it (ADR 0065) |
-| The sidebar's Running group and row spinner | Stay until slice 11 |
+| The sidebar's Running group and row spinner | Gone on the Mac since slice 11: a mini Soot and one word per row. The phone drawer keeps them until slice 12a |
 
 Two things differ from the mock on purpose. Stop stays in place while a run works even when text is typed (the mock shows Queue there; ⏎ still queues and ⌘⏎ still steers). Soot is a picture at idle and opens What's happening only while a status shows; On, Quiet and Off stay on its right-click menu and in Settings.
 
@@ -233,6 +233,29 @@ Stop here if a new prompt targets the wrong project or any unresolved item is hi
 ```
 
 ### 11. Sidebar and mini poses
+
+Implemented 2026-12-14, behind `calmUi`, on the Mac (web and the Mac app's native sidebar pane), ahead of the Home slices at Luka's request. It reads no Home state: row status comes from the hub's thread status store, as before. The same PR cleans up the failed run.
+
+The sidebar keeps Collapse, New thread and Inbox, then a Projects list. Each project is one fold row and each thread is one row under it: pinned first, then by urgency, then newest. The Needs you, Pinned and Running groups are gone, so no thread shows twice. An active row shows a 16 px mini Soot and its state in words (a clock while working, "Needs you", "Done", "Failed" in red); a resting row shows only its age. A closed project shows its most urgent pose and word. A pinned, open or active thread is never folded behind "Show older". Global Brain and Scratch are listed once they hold a thread or are open; empty, they stay in ⌘K and the Go menu. The collapsed rail gets New thread and Inbox and the same poses.
+
+| Action | Before | With Calm UI | Keyboard |
+|---|---|---|---|
+| Search | Field in the sidebar | ⌘K | ⌘K |
+| Home | Home row | Inbox row (opens Home until slice 10f builds the Mac Inbox page) | ⌘K, Go menu |
+| Filter threads | Filter button beside the search field | Button on the Projects label, on hover or focus | Tab, Return; Esc clears |
+| Theme | Button in the footer | ⌘K (the system theme is the default) | ⌘K |
+| Project actions | ⋯ on hover | ⋯ on hover or focus; right-click | Tab to ⋯, Return; → opens, ← closes |
+| Move between rows | Tab | Tab, and ↑ ↓ Home End across rows | Same |
+| Sign-in | Footer line with the account name, or "Not signed in" | Footer line only when not signed in | None needed |
+
+A failed run now shows in two places: the recovery card in the thread (Continue, Retry, Hand off; Details stays) and the red line above the message bar. Gone with Calm UI on: the top banner when it repeats the card, the "Failed after" line under the reply, and the always-open hand-off strip. Hand off on the card opens the hand-off details (target, intent, brief preview) inside the card. The strip still appears after a mid-thread agent switch, where no card exists.
+
+| Mac Thread, web, 1440×900 | Sidebar | Title bar | Reply | Footer | Message bar | Total |
+|---|---:|---:|---:|---:|---:|---:|
+| Idle after 11 | 9 | 2 | 2 | 0 | 5 | 18 |
+| Active after 11 | 9 | 4 | 10 | 3 | 5 | 31 |
+
+The idle total meets ADR 0066's 18. The Mac app (`node ops/qa/calm-mac.mjs`) reads the same 18 and 31. `npm run craft -- --only sidebar-row-height` now also runs with Calm UI on (one row per thread, a crisp 16 px pose, the state in words); the Calm audit fails when the idle sidebar is not nine controls or a row repeats. Left for the Home batch: the Mac Inbox page behind the Inbox row, and ADR 0067's draft-destination tint on a folder. Not verified: VoiceOver by ear, the phone drawer (unchanged until 12a).
 
 ```text
 Run slice 11 of docs/ideas/2026-12-13-calm-and-fun-execution-plan.md only. Fable 5.2, high effort.

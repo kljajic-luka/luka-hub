@@ -41,7 +41,11 @@ describe("Calm audit independent evaluation (ops/qa/craft/calmAudit.mjs)", () =>
     return specs.map((spec) => {
       const legacy = spec.fixture === "legacy";
       const active = spec.fixture === "active";
-      const rows = Array.from({ length: 8 }, (_, i) => ({ region: "sidebar", label: `row-${i}`, row: true }));
+      // The calm Mac sidebar at idle: Collapse, New thread, Inbox and six rows (ADR 0066 slice 11).
+      const rows = [
+        ...["Collapse sidebar", "New thread", "Inbox"].map((label) => ({ region: "sidebar", label, row: false })),
+        ...Array.from({ length: 6 }, (_, i) => ({ region: "sidebar", label: `row-${i}`, row: true }))
+      ];
       const activeControls = active
         ? [
             { region: "main", label: "Send answer", row: false },

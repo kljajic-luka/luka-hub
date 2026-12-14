@@ -97,6 +97,43 @@ export function sidebarRowHeightsInPage() {
     .filter((h) => h > 0);
 }
 
+/**
+ * The calm sidebar's rows (ADR 0066 slice 11): each mini Soot is 16 px with crisp cells, an
+ * active row says its state in words, and no thread has two rows.
+ */
+export function calmSidebarRowsInPage() {
+  const problems = [];
+  const rows = [...document.querySelectorAll('aside [data-craft="sidebar-row"][data-state]')];
+  const titles = rows.map((row) => row.querySelector("button[title]")?.title.split("\n")[0] ?? "");
+  for (const title of new Set(titles.filter((t, i) => titles.indexOf(t) !== i))) problems.push(`"${title}" has two rows`);
+  let poses = 0;
+  for (const row of rows) {
+    const state = row.dataset.state;
+    const name = titles[rows.indexOf(row)];
+    const pose = row.querySelector("[data-mini-soot]");
+    if (state === "idle") {
+      if (pose) problems.push(`"${name}" rests but shows a pose`);
+      continue;
+    }
+    if (!pose || pose.dataset.miniSoot !== state) {
+      problems.push(`"${name}" is ${state} without its pose`);
+      continue;
+    }
+    poses += 1;
+    const r = pose.getBoundingClientRect();
+    if (r.width !== 16 || r.height !== 16) problems.push(`"${name}": pose is ${r.width}×${r.height}, not 16×16`);
+    // Rows sit on rem spacing, so a pose may start between pixels; crisp edges keep each cell one pixel.
+    if (pose.getAttribute("shape-rendering") !== "crispEdges") problems.push(`"${name}": pose is not drawn with crisp edges`);
+    const words = row.querySelector("[data-row-meta]")?.textContent.trim() ?? "";
+    if (!words) problems.push(`"${name}" is ${state} with a pose and no words`);
+    if (state === "error" && !/Failed/.test(words)) problems.push(`"${name}" failed and says "${words}"`);
+  }
+  if (document.querySelector("aside .status-spinner, aside .status-dot-needs, aside .status-dot-done, aside .status-error")) {
+    problems.push("an old status glyph is still in the calm sidebar");
+  }
+  return { rows: rows.length, poses, problems };
+}
+
 /** Buttons and other controls that show the pointing hand (report 6 item 1: the arrow everywhere). */
 export function pointerCursorsInPage() {
   const out = [];
