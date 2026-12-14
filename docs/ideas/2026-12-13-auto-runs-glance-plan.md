@@ -48,7 +48,7 @@ This table is the spec for the server and the list for the tests. "Tries" counts
 | 1 | Merged | Cleans the folder | Fixed line, result page |
 | 2 | Already fixed, proven | Closes the job, cleans | Fixed line, "Already fixed in #248", button Still happens |
 | 3 | "Already fixed" or "can't reproduce", not proven | A different agent tries, told what the first one claimed | Nothing but the new agent's icon |
-| 4 | Two agents could not reproduce it | Stops trying | Needs you: "Two agents couldn't make it happen", button Add detail |
+| 4 | Two agents could not reproduce it, or could not prove it is fixed | Stops trying | Needs you: "Two agents couldn't make it happen" (or "couldn't prove it is fixed", with the reason), button Add detail |
 | 5 | The fix is in a protected path | Keeps the diagnosis | Needs you, button Fix: a normal thread with the diagnosis and Luka's own words in the input, not sent |
 | 6 | It needs a product decision | Keeps the question | Needs you, button Answer; the answer goes to the same conversation |
 | 7 | PR open but the gate says no (no proof possible, review blocks, too large) | Leaves the PR open | Needs you, the reason in plain words, button Look; the page offers Merge and Close |
@@ -71,6 +71,7 @@ Rules behind the table:
 
 - The server decides the end and writes it as one value with one sentence. The web app draws it and never works it out from `reasons[]`.
 - "Already fixed" is proven when the agent names the fixing commit, the runner sees its test fail on that commit's parent and pass on today's `main`, and the reviewer agrees that the test covers everything in Luka's words. Use the existing proof runner in `proof.ts` with other base and head commits.
+- A reviewer that never answered says nothing about the claim: when its plan is used up the job waits for the reset (row 10, try not counted), otherwise it is one more try.
 - Every ending has a test before its UI exists.
 
 ## What was found in the code (checked on `aba94c4`, 2026-12-13)

@@ -34,6 +34,7 @@ afterEach(async () => {
 
 const numstat = "12\t3\tapps/web/src/App.tsx\n";
 const inHours = (h: number) => new Date(Date.now() + h * 3_600_000).toISOString();
+const testOnly = `20\t0\t${goodProof.files[0]}\n`;
 
 function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
@@ -57,7 +58,7 @@ interface EnvOptions {
   codexConfigured?: boolean;
   claudeLeft?: number;
   claudeResetsAt?: string;
-  reviewReply?: (req: Record<string, unknown>) => { text?: string; error?: string };
+  reviewReply?: (req: Record<string, unknown>) => { text?: string; error?: string; usage?: { status: string; code: string; label: string } };
   initialFindings?: number;
   cap?: number;
   githubBackoffMs?: number[];
@@ -318,6 +319,46 @@ describe("self-starting auto-run dispatcher (ADR 0065 slice 2)", () => {
     expect(runs[1]).toMatchObject({ slot: 1, end: { kind: "cant-reproduce", sentence: "Two agents couldn't make it happen." } });
     expect(env.agyInputs[0].prompt).toContain("Earlier tries on this finding");
     expect(env.db.findings.get(id)).toMatchObject({ status: "needs-luka", end: "cant-reproduce", attempts: 2 });
+  });
+
+  it("waits for the reviewer's reset instead of starting the same job again at once (Row 10)", async () => {
+    const reset = inHours(2);
+    const env = createDispatchEnv({
+      claudeConfigured: false,
+      agySlots: [1],
+      claudeResetsAt: reset,
+      agyTurn: (input) => {
+        writes({ outcome: "already-fixed", fixedBy: "1234abc", body: "It was fixed before.", notice: "Already fixed." })(input);
+        return {};
+      },
+      shell: (cmd, args) => {
+        if (cmd !== "git") return undefined;
+        const last = args[args.length - 1];
+        if (args[0] === "diff" && args.includes("--numstat")) return { code: 0, stdout: testOnly };
+        if (args[0] === "rev-parse" && args.includes("--verify") && last === "1234abc^{commit}") return { code: 0, stdout: "1234abcdef0\n" };
+        if (args[0] === "rev-parse" && args.includes("--verify") && last === "1234abcdef0^") return { code: 0, stdout: "parent0\n" };
+        return undefined;
+      },
+      reviewReply: () => ({ error: "You've hit your 5-hour limit", usage: { status: "rate_limited", code: "quota_exceeded", label: "Limit" } })
+    });
+    await env.service.start();
+
+    const added = await env.call("POST", "/api/findings/friction", { note: "Resume is below the fold", route: "/" });
+    const id = (added.body.finding as { id: number }).id;
+    await env.service.dispatcher.idle();
+    await env.service.dispatcher.wake("timer");
+    await env.service.dispatcher.idle();
+
+    const runs = env.service.runner.ledger.runs();
+    expect(runs).toHaveLength(1);
+    expect(runs[0].end).toMatchObject({ kind: "waiting-usage", until: reset, waitsFor: "review" });
+    expect(env.db.findings.get(id)).toMatchObject({ status: "queued", attempts: 0 });
+    expect(env.service.dispatcher.waiting()).toMatchObject({ kind: "usage", until: reset, agent: "Claude" });
+
+    // Luka asking for another try is his call: it starts at once.
+    await env.call("POST", `/api/findings/${id}/requeue`);
+    await env.service.dispatcher.idle();
+    expect(env.service.runner.ledger.runs()).toHaveLength(2);
   });
 
   it("lets running jobs finish under Pause while blocking new starts until resumed (Decision 12)", async () => {

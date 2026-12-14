@@ -238,13 +238,16 @@ export function buildPage(i: PageInput): AutoRunPage {
         return { ...page, text: join(said(run.notice), said(end.sentence)), actions: [{ id: "fix", label: "Fix it in a thread", primary: true }] };
       case "decision":
         return { ...page, text: said(end.question ?? end.sentence, 420), actions: [{ id: "answer", label: "Answer", primary: true }], input: { ...page.input, placeholder: "Your answer…" } };
-      case "cant-reproduce":
+      case "cant-reproduce": {
+        // "Already fixed" was not proven: asking where he saw it would read as if nothing was found.
+        const unproven = end.claim === "already-fixed";
         return {
           ...page,
-          text: join(said(end.sentence), "Say where you saw it and what you did just before."),
+          text: join(said(end.sentence), unproven ? "Say what still goes wrong and where you saw it." : "Say where you saw it and what you did just before."),
           actions: job ? [{ id: "add-detail", label: "Add detail", primary: true }] : [],
-          input: job ? { mode: "detail", placeholder: "Where did you see it?" } : followUp
+          input: job ? { mode: "detail", placeholder: unproven ? "What still goes wrong?" : "Where did you see it?" } : followUp
         };
+      }
       case "pr-open":
         return {
           ...page,
@@ -284,6 +287,8 @@ function pageDetails({ run, job, note }: PageInput): PageDetail[] {
       : run.proof?.reason && clip(run.proof.reason, 300)
   );
   if (receipt?.files.length) add("Test", receipt.files.join(", "));
+  const why = run.end?.why;
+  add("Not proven", why && stop(clip(why.charAt(0).toUpperCase() + why.slice(1), 400)));
   const ci = run.timing?.ciChecks?.at(-1);
   add("Checks", ci && `${ci.name} ${(ci.conclusion ?? "unknown").toLowerCase()}${run.timing && run.timing.ciExecutions > 1 ? `, ${run.timing.ciExecutions} runs` : ""}`);
   const review = run.review;

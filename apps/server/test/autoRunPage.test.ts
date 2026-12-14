@@ -129,6 +129,15 @@ describe("every ending has its page", () => {
     expect(ids(page(run("pr-open", { status: "ready" })))).toEqual(["merge", "close"]);
   });
 
+  it("an unproven \"already fixed\" says why, and asks what still goes wrong instead of where it happened", () => {
+    const r = run("cant-reproduce");
+    const why = "its test does not check: the input stays tall on iPad";
+    const p = page({ ...r, end: { ...r.end!, sentence: "Two agents couldn't prove it is fixed.", claim: "already-fixed", why } });
+    expect(p.text).toBe("Two agents couldn't prove it is fixed. Say what still goes wrong and where you saw it.");
+    expect(p.input).toEqual({ mode: "detail", placeholder: "What still goes wrong?" });
+    expect(p.details).toContainEqual({ label: "Not proven", value: "Its test does not check: the input stays tall on iPad." });
+  });
+
   it("a decision shows the whole question and takes the answer in the same conversation", () => {
     const r = run("decision", { canSteer: true });
     const question = `${"Should the list keep your place when you come back from a thread, or start at the top? ".repeat(2)}Both fit what you wrote.`;

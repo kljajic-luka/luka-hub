@@ -271,11 +271,37 @@ const ROWS: Row[] = [
     want: { status: "held", kind: "second-opinion", sentence: /could not prove it/, group: "again", job: "queued", tries: 1, detail: /Not proven: its test does not check: the input stays tall on iPad/ }
   },
   {
-    row: 3,
-    name: "\"already fixed\" and nobody could check the test: not proven",
-    hub: { agent: writes(said.alreadyFixed), shell: fixedIn248, review: () => ({ unavailable: "Claude is out of usage." }) },
+    row: 10,
+    name: "\"already fixed\" and the reviewer is out of usage: the job waits, and the try is not counted",
+    hub: { agent: writes(said.alreadyFixed), shell: fixedIn248, review: () => ({ unavailable: "Claude has exhausted its 5-hour quota", limit: { until: "2099-01-01T12:10:00.000Z" } }) },
     run: once(),
-    want: { status: "held", kind: "second-opinion", sentence: /could not prove it/, group: "again", job: "queued", tries: 1, detail: /Not proven: the check of the test did not run \(Claude is out of usage\.\)/ }
+    want: { status: "held", kind: "waiting-usage", sentence: "Claude is out of usage to check it. It starts again by itself.", group: "again", job: "queued", tries: 0, detail: /Not checked: Claude has exhausted its 5-hour quota/ },
+    also: (rec) => expect(rec.end).toMatchObject({ until: "2099-01-01T12:10:00.000Z", waitsFor: "review" })
+  },
+  {
+    row: 9,
+    name: "\"already fixed\" and the check of the test gives no usable answer: another try, not a claim against the job",
+    hub: { agent: writes(said.alreadyFixed), shell: fixedIn248, review: () => ({ text: "no verdict here" }) },
+    run: once(),
+    want: { status: "held", kind: "retry", sentence: "The check of its test could not run. Another try starts by itself.", group: "again", job: "queued", tries: 1, detail: /Not checked: / },
+    also: (rec) => expect(rec.end?.claim).toBeUndefined()
+  },
+  {
+    // F4 on 2026-12-14: the reviewer's limit ended the job as "Two agents couldn't make it happen".
+    row: 10,
+    name: "a second agent whose test nobody could check does not end the job",
+    hub: { agent: writes(said.cantReproduce, null), claude: writes(said.alreadyFixed), shell: fixedIn248, review: () => ({ error: "You've hit your 5-hour limit", limit: {} }) },
+    run: tries(1, CLAUDE_SLOT),
+    want: { status: "held", kind: "waiting-usage", sentence: "Claude is out of usage to check it. It starts again by itself.", group: "again", job: "queued", tries: 1 },
+    also: (rec) => expect(Date.parse(rec.end?.until ?? "")).toBeGreaterThan(Date.parse(rec.finishedAt ?? ""))
+  },
+  {
+    row: 4,
+    name: "two agents could not prove it is fixed: Luka reads why, not that nobody could make it happen",
+    hub: { agent: writes(said.cantReproduce, null), claude: writes(said.alreadyFixed), shell: fixedIn248, review: () => ({ text: coverageJson("partial", ["the input stays tall on iPad"]) }) },
+    run: tries(1, CLAUDE_SLOT),
+    want: { status: "held", kind: "cant-reproduce", sentence: "Two agents couldn't prove it is fixed.", group: "needs-you", action: "add-detail", job: "needs-luka", tries: 2, detail: /Not proven: its test does not check: the input stays tall on iPad/ },
+    also: (rec) => expect(rec.end?.why).toBe("its test does not check: the input stays tall on iPad")
   },
   {
     row: 3,
