@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type Ref } from "react";
+import { watchDecorationHold } from "../motion/governor.ts";
 import type { MascotState } from "../types.ts";
+import { useCalmUi } from "../utils/calmUi.ts";
 import {
   createRigDriver,
   rigDisplaySize,
@@ -11,6 +13,7 @@ import { onA11yChange, reduceMotion } from "../utils/a11yFlags.ts";
 import type { IdleBehaviour } from "./rig/life.ts";
 import { RIG_ART } from "./rig/parts.ts";
 import { loadRigAtlas, PixelBuddy, type BuddyMode, type PixelBuddyControls } from "./rig/renderer.ts";
+import { rigClock } from "./rig/scheduler.ts";
 
 /** Reduce Motion from the media query or the native shell (`data-reduce-motion`, ADR 0048 E2). */
 export function usePrefersReducedMotion(): boolean {
@@ -83,7 +86,10 @@ export function PixelBuddyCanvas({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const buddyRef = useRef<PixelBuddy | null>(null);
   const driverRef = useRef<RigDriver | null>(null);
+  const onScreenRef = useRef(true);
   const retryRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Calm UI draws every buddy on the page's one 8 fps clock (ADR 0066 slice 03).
+  const calm = useCalmUi();
   const systemReduced = usePrefersReducedMotion();
   const reduced = reducedMotion ?? systemReduced;
   const latest = useRef({ state, reduced, immediate, mode, speedMultiplier, onIdleBehaviour, onUnavailable });
@@ -94,8 +100,11 @@ export function PixelBuddyCanvas({
   // Create the renderer once the shared atlas has loaded.
   useEffect(() => {
     let cancelled = false;
+    let unwatch: (() => void) | undefined;
     const canvas = canvasRef.current;
-    const ctx = canvas?.getContext("2d") ?? null;
+    // Painted on the CPU: for 64 x 64 pixels a few times a second, waking WebKit's GPU process
+    // costs more than the drawing. Measured in the Mac app, it halves the energy of a draw.
+    const ctx = canvas?.getContext("2d", { willReadFrequently: calm }) ?? null;
     if (!canvas || !ctx) {
       latest.current.onUnavailable();
       return;
@@ -108,6 +117,9 @@ export function PixelBuddyCanvas({
           reducedMotion: latest.current.reduced,
           mode: latest.current.mode,
           speedMultiplier: latest.current.speedMultiplier,
+          clock: calm ? rigClock() : undefined,
+          // Nothing is drawn until the watch below says whether it can be seen.
+          hold: calm ? "unseen" : null,
           onIdleBehaviour: (b) => latest.current.onIdleBehaviour?.(b)
         });
         buddyRef.current = buddy;
@@ -115,19 +127,22 @@ export function PixelBuddyCanvas({
         assignRef(controlsRef, buddy);
         buddy.setPageVisible(!document.hidden);
         buddy.setWindowFocused(document.hasFocus());
+        buddy.setOnScreen(onScreenRef.current);
+        if (calm) unwatch = watchDecorationHold((hold) => buddy.setHold(hold === null ? null : hold === "hidden" ? "unseen" : "still"));
       })
       .catch(() => {
         if (!cancelled) latest.current.onUnavailable();
       });
     return () => {
       cancelled = true;
+      unwatch?.();
       if (retryRef.current !== null) clearTimeout(retryRef.current);
       buddyRef.current?.dispose();
       buddyRef.current = null;
       assignRef(controlsRef, null);
     };
-    // Mount once; controlsRef is a stable ref object from the caller.
-  }, []);
+    // Once per clock; controlsRef is a stable ref object from the caller.
+  }, [calm]);
 
   // State changes go through the driver's minimum hold.
   useEffect(() => {
@@ -174,7 +189,9 @@ export function PixelBuddyCanvas({
     if (box && typeof IntersectionObserver !== "undefined") {
       observer = new IntersectionObserver((entries) => {
         const entry = entries[entries.length - 1];
-        if (entry) buddyRef.current?.setOnScreen(entry.isIntersecting);
+        if (!entry) return;
+        onScreenRef.current = entry.isIntersecting;
+        buddyRef.current?.setOnScreen(entry.isIntersecting);
       });
       observer.observe(box);
     }

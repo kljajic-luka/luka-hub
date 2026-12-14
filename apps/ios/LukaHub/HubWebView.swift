@@ -93,6 +93,9 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     for name in AppBridge.accessibilityNotifications {
       NotificationCenter.default.addObserver(self, selector: #selector(accessibilityChanged(_:)), name: name, object: nil)
     }
+    for name in AppBridge.powerNotifications {
+      NotificationCenter.default.addObserver(self, selector: #selector(powerChanged(_:)), name: name, object: nil)
+    }
     NotificationCenter.default.addObserver(self, selector: #selector(defaultsChanged(_:)), name: UserDefaults.didChangeNotification, object: nil)
     for name in [UIResponder.keyboardWillShowNotification, UIResponder.keyboardDidShowNotification,
                  UIResponder.keyboardDidHideNotification, UIResponder.keyboardDidChangeFrameNotification] {
@@ -131,7 +134,7 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
       forMainFrameOnly: true
     ))
     controller.addUserScript(WKUserScript(
-      source: AppBridge.soundsSource(HubSettings.soundsEnabled) + AppBridge.calmUiSource(HubSettings.calmUi),
+      source: AppBridge.soundsSource(HubSettings.soundsEnabled) + AppBridge.calmUiSource(HubSettings.calmUi) + AppBridge.powerSource(),
       injectionTime: .atDocumentStart,
       forMainFrameOnly: true
     ))
@@ -209,6 +212,16 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     webView.evaluateJavaScript(AppBridge.accessibilitySource(AppBridge.accessibilityFlags()), completionHandler: nil)
   }
 
+  /// Low Power Mode or the phone's heat changed (ADR 0066). iOS may post these from any thread.
+  @objc nonisolated private func powerChanged(_ note: Notification) {
+    Task { @MainActor [weak self] in self?.pushPower() }
+  }
+
+  private func pushPower() {
+    Self.installUserScripts(webView.configuration.userContentController)
+    webView.evaluateJavaScript(AppBridge.powerSource(), completionHandler: nil)
+  }
+
   private func startPathMonitor() {
     pathMonitor.pathUpdateHandler = { [weak self] path in
       Task { @MainActor [weak self] in
@@ -249,7 +262,10 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
   func onSceneActive() {
     SigningInfo.scheduleExpiryReminderIfNeeded()
     // A setting changed while the app was suspended: resend it (the page ignores no-op updates).
-    if hasLoaded { accessibilityChanged(Notification(name: UIAccessibility.reduceMotionStatusDidChangeNotification)) }
+    if hasLoaded {
+      accessibilityChanged(Notification(name: UIAccessibility.reduceMotionStatusDidChangeNotification))
+      pushPower()
+    }
     if loadError != nil {
       load()
       return

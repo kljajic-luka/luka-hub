@@ -196,7 +196,7 @@ Hold **⌥** and click any element (on iPhone: a **two-finger long press**). Hol
 - **Character:** Soot, a round soot ball with two tufts, two big eyes and mitten hands, drawn on a 32 grid. Ink body (three UI greys) on both themes; eyes in `accent-text` lilac. No sparkles and no props.
 - **Amber means Needs you:** the eyes turn `attention` amber only in the `waiting` state. Failed eyes are flat and dim (`text-tertiary`).
 - **Expressions:** idle; working (eyes on the work: up for thinking, down for editing with tapping mittens, aside for the terminal, scanning for search); long run (`sitting`: one slow breath every six seconds, slow blinks); needs you (amber eyes, looks up, raised hand); done (happy eyes, hands up, one hop); failed (slumped, dim eyes).
-- **Rendering:** 32 pt on the composer edge, whole multiples of 32 px only, `image-rendering: pixelated`. The rig redraws only when a pose changes and not at all while hidden, off-screen or in a window that is not focused. Reduce Motion: one still pose per state.
+- **Rendering:** 32 pt on the composer edge, whole multiples of 32 px only, `image-rendering: pixelated`. The rig redraws only when a pose changes and not at all while hidden, off-screen or in a window that is not focused; with Calm UI on it runs on one shared clock (see Soot's clock). Reduce Motion: one still pose per state.
 - **Source:** `design/mascot/v2/soot.mjs` is the art; `node design/mascot/v2/build-rig.mjs` writes the rig's `atlas.png` and `parts.ts`. The motion spec is `apps/web/src/mascot/rig/motion.ts`. Try every state in the Mascot Lab (`⌘K → Open Mascot Lab`).
 - **What it says:** only five run events make a pill, each in plain words built from the event (`apps/web/src/utils/companionEvents.ts`): started ("On it"), a change of step ("Reading auth.ts", "Running npm test"), needs you ("Needs you · 2 questions"), failed ("Bash failed · npm test") and done ("Done · 2 files changed"). No word lists, no exclamation marks. A thread that comes into view mid-run says nothing; one that waits says "Needs you".
 - **How often:** one started or step pill per 30 s, and a burst becomes one pill with the latest step. Needs you, Done and Failed show at once. Nothing shows within 1.5 s of a keystroke in the composer; what was held back shows after (`apps/web/src/utils/companionPolicy.ts`).
@@ -249,6 +249,15 @@ Motion tokens v2 (ADR 0048 E1, report 4.6; replaces the ADR 0023 tokens). The to
 - **Limits:** at most 6 big moments in 24 hours and one per 30 minutes, one celebration per batch of finishes, never the same variant twice in a row. Decoration keeps still while Luka types (and 1.5 s after), 3 s after a scroll by hand, while text is selected, and when the window is hidden, unfocused or on low power.
 - **The mark:** "That effect was annoying" (⌘K, File menu, ⌥⌘X) counts the last effect once, on this device. It changes nothing else.
 - **Proof:** `apps/web/test/flourish.test.ts` (eight synthetic eight-hour days) and the craft check `keyboard-motion`.
+
+### Soot's clock (ADR 0066 slice 03, Calm UI only)
+- **One clock:** every Soot on the page shares one alarm on a grid of 125 ms, 8 frames a second (`apps/web/src/mascot/rig/scheduler.ts`). Each one names the tick where its pose changes next; with nothing to change there is no timer. A pose is drawn only when it differs from the last one.
+- **At rest:** no breathing and no loop. One blink every 7 to 12 s, two draws each, so never more than 0.3 draws a second. The same once a question, a finish or a failure has played for one burst of 5 s at most. Loops run on only while an agent works.
+- **One decision:** `watchDecorationHold` (`apps/web/src/motion/governor.ts`) tells Soot's clock and his walk to stop, on the same rules as the flourish limits: hidden, unfocused, Low Power Mode, heat from "serious" up, typing, reading, selecting. Nothing polls.
+- **Held but visible:** he stops where he stands, never with his eyes shut. News (a question, the end of a run, a new one) is still drawn once, as its still pose; a change from one kind of work to another waits. **Hidden or scrolled away:** nothing is drawn until he can be seen.
+- **The native side:** the Mac and iPhone apps set `window.__lukaNativePower` and call `window.__lukaSetNativePower` on every change (`apps/web/src/utils/powerState.ts`). A browser can't tell, so there it never counts.
+- **New clips:** keys snap to the grid and each keeps at least one tick (`snapKeys` in `rig/motion.ts`).
+- **Proof:** `apps/web/test/rigScheduler.test.ts` and the craft check `keyboard-motion`.
 
 ### Haptics
 Haptic map v2 (ADR 0048 E3, report 4.8). iPhone app only, through the `lukaApp` bridge; the Haptics switch in the app's Settings turns all of it off. The Mac gets none: clicks and sends have no trackpad haptic, and there is no drag-reorder yet for the one documented Mac case (`.alignment` on a snap).

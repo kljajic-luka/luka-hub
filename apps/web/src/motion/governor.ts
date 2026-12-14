@@ -22,6 +22,7 @@ import {
   FLOURISH_NAMES,
   FLOURISHES,
   flourishFreeze,
+  flourishFreezeEnds,
   markAnnoying,
   type FlourishBook,
   type FlourishContext,
@@ -137,16 +138,20 @@ const watched = new Set<Window>();
 /** Luka typed (also for a field the page can't see, such as the iPhone's native message bar). */
 export function noteTyping(at: number = Date.now()): void {
   lastTypedAt = at;
+  // Already held for typing: the timer looks again when the last key is old enough.
+  if (decorationHold !== "typing") refreshDecorationHold();
 }
 
 /** Luka scrolled. The page following a streaming reply is not scrolling. */
 export function noteScrolling(at: number = Date.now()): void {
   lastScrolledAt = at;
+  if (decorationHold !== "reading" && decorationHold !== "typing") refreshDecorationHold();
 }
 
-/** Low Power Mode or thermal pressure, from the native shells (slice 03 sends it). */
+/** Low Power Mode or thermal pressure, from the native shells (`utils/powerState.ts`). */
 export function setPowerSaving(on: boolean): void {
   powerSaving = on;
+  refreshDecorationHold();
 }
 
 function isSelecting(win: Window): boolean {
@@ -236,13 +241,41 @@ export function askFlourish(effect: FlourishId, opts: { event?: string; at?: num
   }
 }
 
-/** Whether decoration must hold still right now, for motion that only finishes what it started. */
-export function decorationFrozen(at: number = Date.now()): boolean {
-  try {
-    return readCalmUi() && flourishFreeze(flourishContext(at)) !== null;
-  } catch {
-    return false;
+// ---- One decision for everything that moves by itself (ADR 0066 slice 03) -----------------
+// Soot's clock and his walk watch it instead of asking over and over. Window, visibility, power,
+// heat, typing, reading and selecting all go through `flourishFreeze`, the rule the effects ask.
+
+type HoldWatcher = (hold: FlourishHold | null) => void;
+/** Each watcher and what it was last told (`undefined`: nothing yet). */
+const holdWatchers = new Map<HoldWatcher, FlourishHold | null | undefined>();
+let decorationHold: FlourishHold | null = null;
+let holdTimer: ReturnType<typeof setTimeout> | undefined;
+
+function refreshDecorationHold(): void {
+  clearTimeout(holdTimer);
+  if (!holdWatchers.size) return;
+  const context = flourishContext(Date.now());
+  decorationHold = flourishFreeze(context);
+  // Only a typing or reading hold needs a timer; every other one ends with an event.
+  const ends = flourishFreezeEnds(context);
+  if (ends !== null) holdTimer = setTimeout(refreshDecorationHold, Math.max(0, ends - context.now) + 1);
+  for (const [tell, told] of [...holdWatchers]) {
+    if (told === decorationHold || !holdWatchers.has(tell)) continue;
+    holdWatchers.set(tell, decorationHold);
+    tell(decorationHold);
   }
+}
+
+/** Tells `fn` why decoration must hold still (null: it may move), now and on every change. */
+export function watchDecorationHold(fn: HoldWatcher): () => void {
+  holdWatchers.set(fn, undefined);
+  refreshDecorationHold();
+  return () => {
+    holdWatchers.delete(fn);
+    if (holdWatchers.size) return;
+    clearTimeout(holdTimer);
+    decorationHold = null;
+  };
 }
 
 /** Luka's mark: counts the last effect once, on this device. Returns what to tell him. */
@@ -261,6 +294,7 @@ export function resetFlourishSignals(): void {
   lastScrolledAt = null;
   powerSaving = false;
   memoryBook = null;
+  refreshDecorationHold();
 }
 
 /** Keys that scroll the page when the caret is not in a field. */
@@ -296,6 +330,11 @@ function watchHands(win: Window): () => void {
   const onScroll = () => {
     if (held || Date.now() - liftedAt < FLICK_MS) noteScrolling();
   };
+  // The window's own events, and once more after them: some engines still say "focused" inside `blur`.
+  const onWindow = () => {
+    refreshDecorationHold();
+    setTimeout(refreshDecorationHold, 0);
+  };
   const passive = { capture: true, passive: true };
   const on: Array<[string, (e: never) => void]> = [
     ["keydown", onKey],
@@ -309,8 +348,19 @@ function watchHands(win: Window): () => void {
     ["scroll", onScroll]
   ];
   for (const [type, fn] of on) win.addEventListener(type, fn as EventListener, passive);
+  win.addEventListener("focus", onWindow);
+  win.addEventListener("blur", onWindow);
+  win.document.addEventListener("visibilitychange", onWindow);
+  win.document.addEventListener("selectionchange", refreshDecorationHold);
+  // A selection inside a field: not every engine sends `selectionchange` for it.
+  win.document.addEventListener("select", refreshDecorationHold, true);
   watched.add(win);
   return () => {
+    win.removeEventListener("focus", onWindow);
+    win.removeEventListener("blur", onWindow);
+    win.document.removeEventListener("visibilitychange", onWindow);
+    win.document.removeEventListener("selectionchange", refreshDecorationHold);
+    win.document.removeEventListener("select", refreshDecorationHold, true);
     for (const [type, fn] of on) win.removeEventListener(type, fn as EventListener, passive);
     watched.delete(win);
   };

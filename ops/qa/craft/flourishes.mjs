@@ -5,17 +5,18 @@ import { bootHub } from "../hub.mjs";
 import { openSampleThread } from "../openThread.mjs";
 import { waitInPage } from "../wait.mjs";
 
-// ADR 0066 slice 02, the live half of `apps/web/test/flourish.test.ts`: real key presses and
-// real runs against the flourish limits. Each held effect is paired with the same run where it
-// plays, so "nothing moved" can't pass by accident, and the status is read every time.
+// ADR 0066 slices 02 and 03, the live half of `apps/web/test/flourish.test.ts` and
+// `rigScheduler.test.ts`: real key presses and real runs against the flourish limits, and Soot
+// drawing nothing while he is held or hidden. Each held effect is paired with the same run where
+// it plays, so "nothing moved" can't pass by accident, and the status is read every time.
 
 const conv = "conv-flourishes";
 const QUESTION = "Allow one rest day a week?";
-const run = (text) => [
+const run = (text, ms = 2500) => [
   { replay: { everyTurn: true } },
   { event: "init", conversation_id: conv, init: { model: "gemini-4-hydrogen", permission_mode: "plan" } },
   { event: "step_update", step_update: { conversation_id: conv, step_index: 0, state: "DONE", step_type: "user_input" } },
-  { replay: { sleep: 2500 } },
+  { replay: { sleep: ms } },
   { event: "step_update", step_update: { conversation_id: conv, step_index: 1, state: "ACTIVE", step_type: "agent_response", text_delta: text } },
   { event: "result", result: { conversation_id: conv, status: "SUCCESS", response: text, duration_seconds: 3, num_turns: 1, usage: { input_tokens: 10, output_tokens: 10, total_tokens: 20 } } }
 ];
@@ -26,7 +27,9 @@ const KIND = `(document.querySelector("[data-calm-status]")?.dataset.calmStatus 
 const BOOK = `JSON.parse(localStorage.getItem("hub.flourishes") ?? "null")`;
 /** Logs Soot's hops, what the status slot says, and lets a run seem a minute longer than it was. */
 const WATCH = `(() => {
-  const log = (window.__flourish = { hops: 0, said: [] });
+  const log = (window.__flourish = { hops: 0, said: [], draws: 0 });
+  const clear = CanvasRenderingContext2D.prototype.clearRect;
+  CanvasRenderingContext2D.prototype.clearRect = function (...args) { log.draws += 1; return clear.apply(this, args); };
   const animate = Element.prototype.animate;
   Element.prototype.animate = function (...args) {
     if (this.classList?.contains("buddy-body")) log.hops += 1;
@@ -48,7 +51,7 @@ export async function flourishes(browser, scratch, { running, out } = {}) {
   fs.mkdirSync(scratch, { recursive: true });
   if (out) fs.mkdirSync(out, { recursive: true });
   const agyReplay = path.join(scratch, "replay.jsonl");
-  const fixture = (text) => fs.writeFileSync(agyReplay, run(text).map((l) => JSON.stringify(l)).join("\n") + "\n");
+  const fixture = (text, ms) => fs.writeFileSync(agyReplay, run(text, ms).map((l) => JSON.stringify(l)).join("\n") + "\n");
   fixture("Done. 18 tests pass.");
   const hub = await bootHub(path.join(scratch, "hub"), { agyReplay });
   const page = await browser.page();
@@ -98,6 +101,53 @@ export async function flourishes(browser, scratch, { running, out } = {}) {
       await page.press("Backspace");
       await page.sleep(1700);
     };
+
+    // ---- slice 03: Soot at rest, at work, and held by each signal ----
+    const draws = () => page.evaluate("window.__flourish.draws");
+    const during = async (ms) => {
+      const before = await draws();
+      await page.sleep(ms);
+      return (await draws()) - before;
+    };
+    const atRest = await during(6000);
+    assert.ok(atRest <= 2, `at rest Soot drew ${atRest} times in 6 s: more than one blink`);
+    fixture("Done. 18 tests pass.", 11_000);
+    await page.evaluate(`(document.querySelector('textarea[aria-label="Message"]').focus(), true)`);
+    for (const k of ["g", "o"]) await page.press(k);
+    await page.press("Enter");
+    await until(RUNNING, 10_000, "the run started");
+    const look = (hidden, focused) => page.evaluate(`(() => {
+      Object.defineProperty(document, "visibilityState", { configurable: true, get: () => ${hidden ? '"hidden"' : '"visible"'} });
+      document.hasFocus = () => ${focused};
+      document.dispatchEvent(new Event("visibilitychange"));
+      window.dispatchEvent(new Event(${focused ? '"focus"' : '"blur"'}));
+      return true;
+    })()`);
+    const power = (value) => page.evaluate(`(window.__lukaSetNativePower(${JSON.stringify(value)}), true)`);
+    for (const [why, hold, release] of [
+      ["unfocused", () => look(false, false), () => look(false, true)],
+      ["hidden", () => look(true, true), () => look(false, true)],
+      ["low power", () => power({ lowPower: true, thermal: "nominal" }), () => power({ lowPower: false, thermal: "nominal" })],
+      ["heat", () => power({ lowPower: false, thermal: "serious" }), () => power({ lowPower: false, thermal: "nominal" })],
+      ["typing", () => page.press("x"), () => page.sleep(1500)]
+    ]) {
+      const moving = await draws();
+      await until(`window.__flourish.draws > ${moving}`, 4000, `Soot moves while the agent works, before ${why}`);
+      await hold();
+      await page.sleep(50);
+      const still = await during(800);
+      assert.equal(still, 0, `${why}: Soot drew ${still} times while held`);
+      await release();
+    }
+    const after = await draws();
+    await until(`window.__flourish.draws > ${after}`, 4000, "Soot moves again after the last hold");
+    await until(`!${RUNNING}`, 20_000, "the long run ended");
+    notes.push(`Soot at rest drew ${atRest} in 6 s, and 0 while unfocused, hidden, on low power, hot or typing`);
+    await clearDraft();
+    await until(`${KIND} === "idle"`, 10_000, "that run's Done line has gone");
+    // The finish above used the nod's cooldown: the steps below count from a clean book.
+    await page.evaluate(`(localStorage.removeItem("hub.flourishes"), window.__flourish.said.splice(0), true)`);
+    fixture("Done. 18 tests pass.");
 
     // ---- a run ends while Luka types: Done is said, Soot keeps still ----
     await go({ typing: true });

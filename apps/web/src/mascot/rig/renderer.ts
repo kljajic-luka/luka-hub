@@ -9,6 +9,10 @@
 // draw it sets one timer for the next frame where the pose changes, so an
 // idle buddy redraws a few times a second at most and not at all while
 // hidden, off-screen or in a window that is not focused.
+//
+// With Calm UI on (ADR 0066 slice 03) it takes a `clock`: every buddy then shares one 8 fps
+// timer (scheduler.ts), rests completely when no agent is at work, and stands still for as long
+// as the page's one decision says so (`watchDecorationHold` in motion/governor.ts).
 import atlasUrl from "./atlas.png";
 import {
   createLifeDirector,
@@ -22,12 +26,18 @@ import {
   BLINK_CLIPS,
   BLINK_SLOW_CLIP,
   FRAME_MS,
+  TICK_BLINKS,
+  TICK_FRAMES,
+  TICK_MS,
+  WORKING_STATES,
+  type BlinkClip,
   type Gaze,
   type MomentKind,
   type RigState
 } from "./motion.ts";
 import { RIG_ART } from "./parts.ts";
 import { canBlink, drawOps, nextChange, type RigTimeline } from "./pose.ts";
+import type { RigClock } from "./scheduler.ts";
 
 let atlasPromise: Promise<HTMLImageElement> | null = null;
 
@@ -49,6 +59,15 @@ export function loadRigAtlas(): Promise<HTMLImageElement> {
 }
 
 export type BuddyMode = "full" | "mini" | "still";
+
+/**
+ * Why a buddy on the shared clock holds still. `still`: it can be seen, so news (a question,
+ * the end of a run) draws its still pose once. `unseen`: nothing is drawn until it can be seen again.
+ */
+export type BuddyHold = "still" | "unseen" | null;
+
+type BlinkKind = "single" | "double" | "slow";
+const FRAME_BLINKS: Record<BlinkKind, BlinkClip> = { single: BLINK_CLIPS[0], double: BLINK_CLIPS[1], slow: BLINK_SLOW_CLIP };
 
 export interface PixelBuddyControls {
   boop(): void;
@@ -72,6 +91,9 @@ export interface PixelBuddyOptions {
   speedMultiplier?: number;
   random?: () => number;
   now?: () => number;
+  /** The page's shared 8 fps clock. Without it the buddy keeps its own timer, as before Calm UI. */
+  clock?: RigClock;
+  hold?: BuddyHold;
   onIdleBehaviour?: (behaviour: IdleBehaviour) => void;
 }
 
@@ -80,6 +102,8 @@ export class PixelBuddy implements PixelBuddyControls {
   private readonly atlas: CanvasImageSource;
   private readonly random: () => number;
   private readonly now: () => number;
+  private readonly clock: RigClock | null;
+  private hold: BuddyHold;
   private readonly onIdleBehaviour?: (behaviour: IdleBehaviour) => void;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private elapsedFrames = 0;
@@ -100,7 +124,10 @@ export class PixelBuddy implements PixelBuddyControls {
     this.ctx = ctx;
     this.atlas = atlas;
     this.random = opts.random ?? Math.random;
-    this.now = opts.now ?? (() => performance.now());
+    const clock = opts.clock ?? null;
+    this.clock = clock;
+    this.hold = opts.hold ?? null;
+    this.now = clock ? () => clock.now() : (opts.now ?? (() => performance.now()));
     this.onIdleBehaviour = opts.onIdleBehaviour;
     this.mode = opts.mode ?? "full";
     const defaultSpeed = this.mode === "mini" ? 0.5 : 1;
@@ -116,16 +143,18 @@ export class PixelBuddy implements PixelBuddyControls {
       moment: null,
       calmPose: false,
       gaze: "centre",
-      reducedMotion: effectiveReduced
+      reducedMotion: effectiveReduced,
+      ticks: clock !== null
     };
     this.life = createLifeDirector(opts.state, {
       frame: 0,
       reducedMotion: effectiveReduced,
       enabled: this.mode === "full",
+      calm: clock !== null,
       random: this.random
     });
     ctx.imageSmoothingEnabled = false;
-    this.runningSince = this.now();
+    this.runningSince = this.shouldRun() ? this.now() : null;
     this.render();
   }
 
@@ -140,6 +169,9 @@ export class PixelBuddy implements PixelBuddyControls {
   /** Change state; `animate` plays the enter clip (the stateChanged trigger). */
   setState(state: RigState, animate: boolean): void {
     if (state === this.t.state) return;
+    // Held still, only news is worth a draw: a question, the end, the start. Another kind of
+    // work is not; the status line has the step, and his pose catches up when he may move.
+    const news = !(WORKING_STATES.includes(state) && WORKING_STATES.includes(this.t.state));
     const frame = this.frame();
     this.t = {
       ...this.t,
@@ -150,10 +182,11 @@ export class PixelBuddy implements PixelBuddyControls {
       boopStart: null,
       blink: null,
       moment: null,
-      calmPose: false
+      calmPose: false,
+      still: this.resting()
     };
     this.life = resetLifeForState(this.life, state, frame, this.random);
-    this.render();
+    if (news || !this.resting()) this.render();
   }
 
   setReducedMotion(reduced: boolean): void {
@@ -195,33 +228,33 @@ export class PixelBuddy implements PixelBuddyControls {
   }
 
   boop(): void {
-    if (this.t.reducedMotion || this.disposed) return;
+    if (this.t.reducedMotion || this.disposed || this.resting()) return;
     const frame = this.frame();
     this.t = { ...this.t, frame, boopStart: frame, blink: null };
     this.render();
   }
 
   blink(double = false): void {
-    if (this.t.reducedMotion || !canBlink(this.t.state)) return;
-    const frame = this.frame();
-    const clip = BLINK_CLIPS[double ? 1 : 0];
-    this.t = { ...this.t, frame, blink: { start: frame, eyes: clip.eyes, duration: clip.duration } };
-    this.render();
+    this.playBlink(double ? "double" : "single");
   }
 
   slowBlink(): void {
-    if (this.t.reducedMotion || !canBlink(this.t.state)) return;
+    this.playBlink("slow");
+  }
+
+  private playBlink(kind: BlinkKind): void {
+    if (this.t.reducedMotion || !canBlink(this.t.state) || this.resting()) return;
     const frame = this.frame();
-    this.t = {
-      ...this.t,
-      frame,
-      blink: { start: frame, eyes: BLINK_SLOW_CLIP.eyes, duration: BLINK_SLOW_CLIP.duration }
-    };
+    this.t = { ...this.t, frame, blink: { start: frame, ...this.blinkClip(kind) } };
     this.render();
   }
 
+  private blinkClip(kind: BlinkKind): BlinkClip {
+    return (this.clock ? TICK_BLINKS : FRAME_BLINKS)[kind];
+  }
+
   triggerMoment(kind: MomentKind): void {
-    if (this.t.reducedMotion || this.disposed) return;
+    if (this.t.reducedMotion || this.disposed || this.resting()) return;
     const frame = this.frame();
     this.t = { ...this.t, frame, calmPose: false, moment: { kind, start: frame } };
     this.render();
@@ -233,8 +266,10 @@ export class PixelBuddy implements PixelBuddyControls {
   }
 
   setOnScreen(onScreen: boolean): void {
+    const wasUnseen = this.unseen();
     this.onScreen = onScreen;
     this.updateRunning();
+    this.catchUp(wasUnseen);
   }
 
   setPageVisible(visible: boolean): void {
@@ -248,6 +283,20 @@ export class PixelBuddy implements PixelBuddyControls {
     this.updateRunning();
   }
 
+  /** On the shared clock: the page's one decision on whether decoration may move. */
+  setHold(hold: BuddyHold): void {
+    if (hold === this.hold) return;
+    const wasUnseen = this.unseen();
+    this.hold = hold;
+    this.updateRunning();
+    this.catchUp(wasUnseen);
+  }
+
+  /** It came into view while still held: show what changed meanwhile. */
+  private catchUp(wasUnseen: boolean): void {
+    if (wasUnseen && !this.unseen() && this.resting()) this.render();
+  }
+
   dispose(): void {
     this.disposed = true;
     this.clearTimer();
@@ -255,32 +304,59 @@ export class PixelBuddy implements PixelBuddyControls {
 
   // --- clock -------------------------------------------------------------------
 
+  /** Held still on the shared clock. The old timer keeps its own rules. */
+  private resting(): boolean {
+    return this.clock !== null && this.runningSince === null;
+  }
+
+  private unseen(): boolean {
+    return this.clock !== null && (!this.onScreen || this.hold === "unseen");
+  }
+
+  private shouldRun(): boolean {
+    if (this.disposed || !this.onScreen) return false;
+    return this.clock ? this.hold === null : this.pageVisible && this.windowFocused;
+  }
+
+  private framesIn(ms: number): number {
+    const frames = this.clock ? Math.round(ms / TICK_MS) * TICK_FRAMES : ms / FRAME_MS;
+    return Math.max(0, frames) * this.speed;
+  }
+
   private commitElapsed(): void {
     if (this.runningSince === null) return;
     const now = this.now();
-    const dt = Math.max(0, now - this.runningSince);
-    this.elapsedFrames += (dt * this.speed) / FRAME_MS;
+    this.elapsedFrames += this.framesIn(now - this.runningSince);
     this.runningSince = now;
   }
 
+  private exactFrame(): number {
+    return this.elapsedFrames + (this.runningSince === null ? 0 : this.framesIn(this.now() - this.runningSince));
+  }
+
   private frame(): number {
-    const dt = this.runningSince === null ? 0 : Math.max(0, this.now() - this.runningSince);
-    return Math.floor(this.elapsedFrames + (dt * this.speed) / FRAME_MS);
+    return this.clock ? this.exactFrame() : Math.floor(this.exactFrame());
   }
 
   private updateRunning(): void {
-    const shouldRun = this.onScreen && this.pageVisible && this.windowFocused && !this.disposed;
+    const shouldRun = this.shouldRun();
     if (shouldRun && this.runningSince === null) {
       this.runningSince = this.now();
+      this.t = { ...this.t, still: false };
       this.render();
     } else if (!shouldRun && this.runningSince !== null) {
       this.commitElapsed();
       this.runningSince = null;
       this.clearTimer();
+      if (!this.clock || this.disposed) return;
+      // It stops where it stands, but never with its eyes shut or a hand half raised.
+      this.t = { ...this.t, blink: null, moment: null, boopStart: null };
+      this.render();
     }
   }
 
   private clearTimer(): void {
+    this.clock?.cancel(this);
     if (this.timer !== null) clearTimeout(this.timer);
     this.timer = null;
   }
@@ -294,15 +370,7 @@ export class PixelBuddy implements PixelBuddyControls {
     if (!event) return;
 
     if (event.blink && canBlink(this.t.state) && this.t.boopStart === null) {
-      if (event.blink === "slow") {
-        this.t = {
-          ...this.t,
-          blink: { start: frame, eyes: BLINK_SLOW_CLIP.eyes, duration: BLINK_SLOW_CLIP.duration }
-        };
-      } else {
-        const clip = BLINK_CLIPS[event.blink === "double" ? 1 : 0];
-        this.t = { ...this.t, blink: { start: frame, eyes: clip.eyes, duration: clip.duration } };
-      }
+      this.t = { ...this.t, blink: { start: frame, ...this.blinkClip(event.blink) } };
     }
     if (event.moment) {
       this.t = { ...this.t, moment: { kind: event.moment, start: frame } };
@@ -315,8 +383,10 @@ export class PixelBuddy implements PixelBuddyControls {
   private render(): void {
     if (this.disposed) return;
     this.clearTimer();
+    // Nobody can see it: the next look at it draws what is true then.
+    if (this.unseen()) return;
     const frame = this.frame();
-    this.runEvents(frame);
+    if (!this.resting()) this.runEvents(frame);
     const gaze = this.hostGaze ?? this.life.activeGaze;
     this.t = { ...this.t, frame, gaze };
     this.draw();
@@ -325,10 +395,12 @@ export class PixelBuddy implements PixelBuddyControls {
     const nextLife = this.t.calmPose ? null : nextLifeEventFrame(this.life);
     const next = Math.min(nextPose ?? Infinity, nextLife ?? Infinity);
     if (!Number.isFinite(next)) return;
-    const framesAway = Math.max(
-      0,
-      next - (this.elapsedFrames + ((this.now() - this.runningSince) * this.speed) / FRAME_MS)
-    );
+    const framesAway = Math.max(0, next - this.exactFrame());
+    if (this.clock) {
+      const ticks = Math.max(1, Math.ceil(framesAway / (TICK_FRAMES * this.speed) - 1e-6));
+      this.clock.wake(this, this.now() + ticks * TICK_MS, () => this.render());
+      return;
+    }
     const delayMs = (framesAway * FRAME_MS) / this.speed;
     this.timer = setTimeout(() => this.render(), delayMs + 1);
   }

@@ -6,6 +6,7 @@ import "./styles.css";
 import { installBeepGuard } from "./utils/macKeys.ts";
 import { postFirstPaint } from "./utils/firstPaint.ts";
 import { installA11yFlags } from "./utils/a11yFlags.ts";
+import { installNativePower } from "./utils/powerState.ts";
 import { installWindowDrag } from "./utils/windowDrag.ts";
 import { installFocusUnobscured } from "./utils/focusUnobscured.ts";
 import { installMotionGovernor } from "./motion/governor.ts";
@@ -18,6 +19,8 @@ installMotionGovernor();
 // Reduce Motion, Reduce Transparency, Increase Contrast and cross-fade flags on <html>,
 // from the media queries and the native shells (ADR 0048 E2).
 installA11yFlags();
+// Low Power Mode and heat from the native shells (ADR 0066 slice 03).
+installNativePower();
 // Keyboard focus is never fully hidden behind sticky UI (SC 2.4.11).
 installFocusUnobscured();
 // In the Mac app, empty pixels in the title bar's height move the window (ADR 0048 F2).

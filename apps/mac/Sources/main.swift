@@ -329,6 +329,25 @@ enum NativeA11y {
   }
 }
 
+/// Low Power Mode and heat (ADR 0066 slice 03): the page stops everything that moves by itself.
+/// It reads `window.__lukaNativePower` at load and `window.__lukaSetNativePower(power)` on change.
+enum NativePower {
+  static func script() -> String {
+    let info = ProcessInfo.processInfo
+    let thermal: String
+    switch info.thermalState {
+    case .fair: thermal = "fair"
+    case .serious: thermal = "serious"
+    case .critical: thermal = "critical"
+    default: thermal = "nominal"
+    }
+    let json = "{\"lowPower\":\(info.isLowPowerModeEnabled),\"thermal\":\"\(thermal)\"}"
+    return "window.__lukaNativePower=\(json);window.__lukaSetNativePower&&window.__lukaSetNativePower(window.__lukaNativePower);"
+  }
+
+  static let notifications: [Notification.Name] = [.NSProcessInfoPowerStateDidChange, ProcessInfo.thermalStateDidChangeNotification]
+}
+
 final class WindowController: NSObject, NSWindowDelegate {
   func windowShouldClose(_ sender: NSWindow) -> Bool {
     sender.orderOut(nil)
@@ -688,6 +707,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
       name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
       object: nil
     )
+    for name in NativePower.notifications {
+      NotificationCenter.default.addObserver(self, selector: #selector(powerChanged(_:)), name: name, object: nil)
+    }
 
     let initialFrame = NSRect(x: 0, y: 0, width: 1360, height: 860)
     window = NSWindow(
@@ -998,6 +1020,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
       controller.addUserScript(WKUserScript(source: chrome.script(), injectionTime: .atDocumentStart, forMainFrameOnly: true))
     }
     controller.addUserScript(WKUserScript(source: NativeA11y.script(NativeA11y.current()), injectionTime: .atDocumentStart, forMainFrameOnly: true))
+    controller.addUserScript(WKUserScript(source: NativePower.script(), injectionTime: .atDocumentStart, forMainFrameOnly: true))
   }
 
   /// A change in System Settings → Accessibility → Display reaches the open page at once, with no
@@ -1008,6 +1031,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
     installUserScripts(webView.configuration.userContentController)
     webView.evaluateJavaScript(NativeA11y.script(flags))
     NSLog("LukaHub a11y flags: %@", NativeA11y.script(flags))
+  }
+
+  /// Low Power Mode or the Mac's heat changed: the open page hears it at once, the next load from
+  /// the refreshed user script. macOS may post these from any thread.
+  @objc nonisolated private func powerChanged(_ note: Notification) {
+    Task { @MainActor [weak self] in
+      guard let self, let webView = self.webView else { return }
+      self.installUserScripts(webView.configuration.userContentController)
+      _ = try? await webView.evaluateJavaScript(NativePower.script())
+      NSLog("LukaHub power: %@", NativePower.script())
+    }
   }
 
   private func applyTheme(_ theme: String) {
