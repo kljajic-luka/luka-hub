@@ -26,9 +26,10 @@ export const STATUS_DOT = {
   live: "bg-accent"
 } as const;
 
-export function AutoRunPill({ state, onOpen }: { state: AutoRunState | null; onOpen: () => void }) {
+/** `quiet` (Calm UI, ADR 0066): only while a run works, needs Luka or auto-runs are stopped. */
+export function AutoRunPill({ state, onOpen, quiet = false }: { state: AutoRunState | null; onOpen: () => void; quiet?: boolean }) {
   const summary = pillSummary(state);
-  if (!summary) return null;
+  if (!summary || (quiet && (summary.tone === "idle" || summary.tone === "calm"))) return null;
   return (
     <button
       type="button"

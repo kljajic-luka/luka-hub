@@ -513,6 +513,18 @@
     display: none;
   }
 }
+/* The calm Mac title bar (ADR 0066 decision 1, mock board 1 "Thread B"): the title menu and
+   the inspector button, 16 px from each side, the title's text 9 px inside its button. */
+.titlebar-row[data-calm-titlebar] {
+  padding-inline: 16px;
+}
+:root[data-mac-chrome] .titlebar-row[data-calm-titlebar] {
+  padding-left: max(16px, calc(var(--mac-inset-left) - var(--row-left, 0px)));
+  padding-right: max(16px, calc(var(--mac-inset-right) - var(--row-right, 0px)));
+}
+.calm-title {
+  padding: 7px 9px;
+}
 /* Sheets that fill the window's right edge, and full-window previews, start under the title bar. */
 @media (min-width: 768px) {
   :root[data-mac-chrome] .anim-sheet.inset-x-0 {

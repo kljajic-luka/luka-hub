@@ -241,7 +241,7 @@ import {
   type QueuedPrompt
 } from "./utils/followUps.ts";
 import { WorkspaceSidebar } from "./components/WorkspaceSidebar.tsx";
-import { FrictionButton } from "./components/FrictionButton.tsx";
+import { FrictionButton, FrictionDialog } from "./components/FrictionButton.tsx";
 import { AutoRunPill, AutoRunThreadBar } from "./components/AutoRunControls.tsx";
 import { useReloadOnNewBuild } from "./components/HubUpdateCard.tsx";
 
@@ -420,6 +420,7 @@ import { nextDensity } from "./utils/turnAnatomy.ts";
 import { CHAIN_PRESETS } from "./utils/format.ts";
 import { answersPromptKey } from "./utils/questionCard.ts";
 import { DensityToggle } from "./components/thread/DensityToggle.tsx";
+import { ThreadTitleMenu } from "./components/calm/ThreadTitleMenu.tsx";
 import { applyTabPresence, deriveTabPresence } from "./utils/tabPresence.ts";
 import {
   mergeActiveRunLists,
@@ -550,6 +551,8 @@ export function App() {
   );
   // The supervisor's "Open Usage" (a Google seat that is not signed in) opens the usage popover.
   const [usageOpenSignal, setUsageOpenSignal] = useState(0);
+  // The flag dialog when the palette or the calm title menu opens it (the header button owns its own).
+  const [frictionOpen, setFrictionOpen] = useState(false);
   // iPhone app (ADR 0048 F5): left more than ten minutes ago, it opens on Home; a link to a thread still wins.
   const [reopenHome] = useState(
     () => isIphoneApp() && !threadIdFromSearch(window.location.search) && reopensOnHome(readLeftAt(), Date.now(), reopenLimitMs())
@@ -752,6 +755,9 @@ export function App() {
     }
   });
   const calmUi = useCalmUi();
+  // The calm Mac thread (ADR 0066 slices 04 to 06). Home and the phone's top bar keep the old
+  // layout until slices 10 and 12.
+  const calmThread = calmUi && !narrow && viewMode === "thread";
   const [soundEnabled, setSoundEnabledState] = useState<boolean>(() => soundsEnabled());
   // The iPhone app's Settings → Sounds switch, and this page's own switch, in one state.
   useEffect(() => installSoundsBridge(setSoundEnabledState), []);
@@ -6138,7 +6144,8 @@ export function App() {
       reExplained: viewMode === "thread" && Boolean(activeThread?.preferenceCorrectionAt),
       activeWorkspaceId,
       touch: touchOnly,
-      mascotLab: mascotLabAllowed
+      mascotLab: mascotLabAllowed,
+      usage: showAccountControls
     },
     {
       openPalette: () => setCommandOpen((v) => !v),
@@ -6187,7 +6194,10 @@ export function App() {
       toggleTheme,
       toggleCalmUi,
       toggleSound,
-      openMascotLab: () => setMascotLabOpen(true)
+      openMascotLab: () => setMascotLabOpen(true),
+      openUsage: () => setUsageOpenSignal((n) => n + 1),
+      openAutoRuns: () => setAutoRunSheetOpen(true),
+      logFriction: () => setFrictionOpen(true)
     }
   );
 
@@ -6638,7 +6648,7 @@ export function App() {
           />
         )}
         <header data-review-thread={activeThreadId ?? undefined} data-craft="thread-header" className="safe-pt shrink-0">
-          <div ref={titlebarRow} className="titlebar-row flex h-[var(--titlebar-h)] items-center gap-1 px-1.5 sm:px-3">
+          <div ref={titlebarRow} data-calm-titlebar={calmThread || undefined} className="titlebar-row flex h-[var(--titlebar-h)] items-center gap-1 px-1.5 sm:px-3">
             <button
               type="button"
               onClick={() => setMobileNavOpen(true)}
@@ -6648,7 +6658,23 @@ export function App() {
               <PanelLeft className="h-[18px] w-[18px]" />
             </button>
 
-            {/* Title: tap to jump anywhere (command palette); a long press on iPhone opens the Craft Lab */}
+            {calmThread && !booting ? (
+              <ThreadTitleMenu
+                project={activeWorkspace.name}
+                thread={activeThread ? { id: activeThread.id, title: activeThread.title, pinned: Boolean(activeThread.pinnedAt) } : null}
+                density={activeThreadId && messages.length > 0 ? density : null}
+                onDensity={setDensity}
+                soundEnabled={soundEnabled}
+                onToggleSound={toggleSound}
+                onRename={(title) => activeThread && void handleRenameThread(activeThread.id, title)}
+                onTogglePin={() => activeThread && handlePinThread(activeThread.id, !activeThread.pinnedAt)}
+                onSearch={() => setCommandOpen(true)}
+                onUsage={showAccountControls ? () => setUsageOpenSignal((n) => n + 1) : undefined}
+                onAutoRuns={autoRunState ? () => setAutoRunSheetOpen(true) : undefined}
+                onFriction={() => setFrictionOpen(true)}
+              />
+            ) : (
+            // Title: tap to jump anywhere (command palette); a long press on iPhone opens the Craft Lab.
             <button
               type="button"
               {...titleLongPress}
@@ -6689,10 +6715,11 @@ export function App() {
               )}
               <ChevronDown className="h-3.5 w-3.5 shrink-0 text-fg-3 transition-colors group-hover:text-fg-3" />
             </button>
+            )}
 
             <div className="ml-auto flex shrink-0 items-center gap-0.5">
-              {!booting && <AutoRunPill state={autoRunState} onOpen={() => setAutoRunSheetOpen(true)} />}
-              {!booting && (
+              {!booting && <AutoRunPill state={autoRunState} onOpen={() => setAutoRunSheetOpen(true)} quiet={calmThread} />}
+              {!booting && !calmThread && (
                 <span className="titlebar-mid contents">
                   <FrictionButton
                     route={viewMode === "thread" ? "/thread" : "/"}
@@ -6708,10 +6735,11 @@ export function App() {
                   capacityBusyId={capacityBusyId}
                   onPickCapacity={(o) => void handlePickCapacity(o)}
                   openSignal={usageOpenSignal}
+                  calm={calmThread}
                 />
               )}
 
-              <button
+              {!calmThread && <button
                 type="button"
                 onClick={toggleSound}
                 aria-label={soundEnabled ? "Turn sounds off" : "Turn sounds on"}
@@ -6723,9 +6751,9 @@ export function App() {
                 ) : (
                   <VolumeX className="h-[17px] w-[17px] text-fg-3" />
                 )}
-              </button>
+              </button>}
 
-              {viewMode === "thread" && activeThreadId && messages.length > 0 && (
+              {!calmThread && viewMode === "thread" && activeThreadId && messages.length > 0 && (
                 <span className="titlebar-low contents">
                   <DensityToggle density={density} onChange={setDensity} />
                 </span>
@@ -6776,7 +6804,7 @@ export function App() {
                 </button>
               )}
 
-              {viewMode === "thread" && (
+              {viewMode === "thread" && !calmThread && (
                 <button
                   type="button"
                   onClick={() => void handleNewThread(activeWorkspaceId)}
@@ -6844,6 +6872,12 @@ export function App() {
             </div>
           </div>
         </header>
+        <FrictionDialog
+          open={frictionOpen}
+          onOpenChange={setFrictionOpen}
+          route={viewMode === "thread" ? "/thread" : "/"}
+          view={viewMode === "thread" ? `${activeWorkspace.name}${activeThread ? ` / ${activeThread.title}` : ""}` : "Home"}
+        />
 
         {/* Auth fallback (only when the server really returns 401) */}
         {authBlocked && (
