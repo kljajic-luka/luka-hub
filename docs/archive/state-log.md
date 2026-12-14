@@ -2,6 +2,10 @@
 
 Done entries that left the active `STATE.md`, newest first (ADR 0042 decision 7). The hub moves entries here when it writes the state; agents editing `STATE.md` by hand move the oldest Done entry here too.
 
+## 2026-12-14 (moved by calm 05)
+
+- **Auto-runs slices 1-2 (2026-12-13, `feat/auto-run-dispatcher`)** ADR 0065. Honest endings and a self-starting dispatcher with per-job picks, retries and 7d cleanup.
+
 ## 2026-12-14 (moved by auto-runs slice 3)
 
 - **Calm 01 (2026-12-13, `feat/calm-measurement`)** Off by default. ⌘K keeps selected text. Craft measures three fixtures and tests rollback.

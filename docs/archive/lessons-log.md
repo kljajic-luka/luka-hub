@@ -2,6 +2,10 @@
 
 Older lessons moved out of `docs/LESSONS.md` when it went over 40 (ADR 0042 decision 14, ledger B13). Newest moves on top; each block keeps the lessons word for word.
 
+## 2026-12-14 (moved by calm 05)
+
+- 2026-12-11: A typecheck in a worktree failed on react-markdown types the change never touched, because its `node_modules` was older than `main`'s lockfile → run `npm ci` in the worktree (and re-link `@luka-ai-hub/*`) before chasing a type error outside your change.
+
 ## 2026-12-14 (moved by calm 04)
 
 - 2026-12-11: When asking Luka to approve a prompt the hub will send to an outside bot or model → Show the exact payload the real builder will send, including appended briefs and defaults, not just your part, and check nothing in it competes with the approved question.
