@@ -116,7 +116,7 @@ Every Soot on the page shares one 125 ms alarm (`apps/web/src/mascot/rig/schedul
 
 `watchDecorationHold` (`apps/web/src/motion/governor.ts`) is the one decision: hidden, unfocused, Low Power Mode, heat from "serious" up, typing, reading or selecting. Held but visible, only news draws, once, as a still pose. Hidden or scrolled away, nothing draws until he can be seen. The Mac and iPhone apps send power and heat (`apps/web/src/utils/powerState.ts`).
 
-For slice 07: use `watchDecorationHold` and the shared clock; keep clips on the grid with `snapKeys`. ADR 0066's blink every 3 to 7 s needs about 0.4 draws a second on its own, above this slice's limit of 0.3 at rest. Settle that with Luka before building it.
+For slice 07: use `watchDecorationHold` and the shared clock; keep clips on the grid with `snapKeys`. ADR 0066's blink every 3 to 7 s needs about 0.4 draws a second on its own, so Luka raised the limit at rest from 0.3 to 0.6 for slice 07 (2026-12-14). 07 replaces `RESTING_BLINK_GAP` and the limit in `rigScheduler.test.ts`, and measures idle power against Off again.
 
 ```text
 Run slice 03 of docs/ideas/2026-12-13-calm-and-fun-execution-plan.md only. Opus 5.5, high effort.
