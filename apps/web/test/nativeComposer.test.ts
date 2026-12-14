@@ -148,8 +148,9 @@ describe("composer placeholder", () => {
     expect(composerPlaceholder({ ...p, persona: true, agentName: "@pm" })).toBe("Message @pm…");
     expect(composerPlaceholder({ ...p, busy: true })).toBe("Queue a follow-up (⏎), send it now (⌘⏎), or Esc to stop…");
     expect(composerPlaceholder({ ...p, autoRun: { loaded: false } })).toBe("Steer this run…");
-    expect(composerPlaceholder({ ...p, autoRun: { loaded: true, canSteer: false, steerPlaceholder: "", status: "merged", slot: 2 } })).toBe(
-      "Merged. Revert it from the supervisor."
+    expect(composerPlaceholder({ ...p, autoRun: { loaded: true, canSteer: false, steerPlaceholder: "", status: "merged", agent: "Gemini" } })).toBe("Merged. Undo is in the bar above.");
+    expect(composerPlaceholder({ ...p, autoRun: { loaded: true, canSteer: false, steerPlaceholder: "", status: "running", agent: "Gemini" } })).toBe(
+      "Gemini is publishing; Stop it to change course."
     );
   });
 

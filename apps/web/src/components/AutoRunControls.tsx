@@ -1,53 +1,14 @@
-import { Bot, LoaderCircle, Square, X } from "lucide-react";
-import { useReducer, useRef, type ReactNode } from "react";
-import { stopAutoRun } from "../api.ts";
+import { LoaderCircle, RotateCcw, Square, Undo2, X } from "lucide-react";
+import { useEffect, useReducer, useRef, useState, type ReactNode } from "react";
+import { requeueFinding, revertAutoRun, stopAutoRun } from "../api.ts";
 import type { AutoRunState, AutoRunView } from "../types.ts";
-import { PHASES, actionReducer, elapsed, laneLabel, phaseIndex, pillSummary, statusWords, type PillTone } from "../utils/autoRunSupervisor.ts";
+import { actionReducer, agentName, threadBarLine } from "../utils/autoRun.ts";
 
 /**
- * The always-loaded half of the auto-run supervisor (ADR 0027): the header pill, the
- * bar above the composer in an auto-run thread, and the action helpers both share with
- * the sheet. The sheet itself (AutoRunSupervisor.tsx) is loaded lazily.
+ * What a job's own thread shows above the composer (ADR 0065): the model that really ran,
+ * where the job is or how it ended, and Stop, Undo or Try again. The same action helpers
+ * serve the card under the pill (AutoRunCard.tsx).
  */
-
-const TONE_DOT: Record<PillTone, string> = {
-  building: "bg-accent",
-  attention: "bg-attention",
-  calm: "bg-success",
-  stopped: "bg-danger",
-  idle: "bg-fg-3"
-};
-
-export const STATUS_DOT = {
-  ok: "bg-success",
-  warn: "bg-attention",
-  err: "bg-danger",
-  idle: "bg-fg-3",
-  live: "bg-accent"
-} as const;
-
-/** `quiet` (Calm UI, ADR 0066): only while a run works, needs Luka or auto-runs are stopped. */
-export function AutoRunPill({ state, onOpen, quiet = false }: { state: AutoRunState | null; onOpen: () => void; quiet?: boolean }) {
-  const summary = pillSummary(state);
-  if (!summary || (quiet && (summary.tone === "idle" || summary.tone === "calm"))) return null;
-  return (
-    <button
-      type="button"
-      onClick={onOpen}
-      aria-label={`${summary.label}. Open the auto-run supervisor`}
-      title={summary.label}
-      className="auto-pill hit-44 inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md bg-surface-raised px-2.5 text-meta font-medium text-fg-2 transition-colors hover:bg-surface-hover hover:text-fg"
-    >
-      {summary.tone === "idle" ? (
-        <Bot className="h-3.5 w-3.5 text-fg-3" aria-hidden />
-      ) : (
-        <span className={`dot ${TONE_DOT[summary.tone]} ${summary.breathing ? "auto-breathe" : ""}`} aria-hidden />
-      )}
-      <span className="hidden whitespace-nowrap sm:inline">{summary.label}</span>
-      {summary.short && <span className="tabular-nums sm:hidden">{summary.short}</span>}
-    </button>
-  );
-}
 
 // ---- Actions with pending, failed and retry ----
 
@@ -133,38 +94,76 @@ export function ActionError({ actions, keys }: { actions: Actions; keys: string[
   );
 }
 
-/** The bar above the composer in an auto-run thread: where it is, and Stop. */
-export function AutoRunThreadBar({ run, onOpenSupervisor, onState }: { run: AutoRunView; onOpenSupervisor: () => void; onState: (s: AutoRunState) => void }) {
+/**
+ * The bar above the composer in a job's thread. Until the job page of slice 4 exists, this is
+ * where Stop, Undo and Try again live. Undo asks once, in the same button.
+ */
+export function AutoRunThreadBar({ run, onOpenCard, onState }: { run: AutoRunView; onOpenCard: () => void; onState: (s: AutoRunState) => void }) {
   const actions = useActions(onState);
-  const words = statusWords(run);
   const live = run.status === "running";
+  const line = threadBarLine(run);
+  const who = agentName(run);
   const stopKey = `stop:${run.id}`;
+  const undoKey = `undo:${run.id}`;
+  const againKey = `again:${run.id}`;
+  const [confirmUndo, setConfirmUndo] = useState(false);
+  useEffect(() => {
+    if (!confirmUndo) return;
+    const t = window.setTimeout(() => setConfirmUndo(false), 5000);
+    return () => window.clearTimeout(t);
+  }, [confirmUndo]);
+  const needsYou = run.end?.group === "needs-you";
+  const jobId = run.finding?.id;
   return (
     <div className="mx-auto w-full max-w-3xl px-4 sm:px-6">
       <div className="flex items-center gap-2.5 rounded-lg bg-surface-raised py-1.5 pl-3 pr-1.5">
-        <span className={`dot ${live ? "auto-breathe bg-accent" : STATUS_DOT[words.tone]}`} aria-hidden />
-        <button type="button" onClick={onOpenSupervisor} className="min-w-0 flex-1 truncate py-1.5 text-left text-meta text-fg-2">
-          <span className="font-semibold text-fg">{laneLabel(run.slot)}</span>
+        <span className={`dot ${live ? "auto-breathe bg-fg-2" : needsYou ? "bg-attention" : "bg-fg-3"}`} aria-hidden />
+        <button type="button" onClick={onOpenCard} className="min-w-0 flex-1 truncate py-1.5 text-left text-meta text-fg-2" title="Open Auto-runs">
+          <span className="font-semibold text-fg">{line.who}</span>
           {" · "}
-          {live ? `${PHASES[phaseIndex(run.phase)]?.label ?? "Getting ready"} · ${elapsed(run.startedAt)}` : words.label}
-          {live && run.now?.text ? <span className="hidden sm:inline">{` · ${run.now.text}`}</span> : null}
+          {line.text}
         </button>
         {run.live && (
           <ActionButton
             actions={actions}
             k={stopKey}
             variant="danger"
-            label={`Stop ${laneLabel(run.slot)}`}
+            label={`Stop ${who}`}
             disabled={!run.canStop}
-            title={run.canStop ? `Stop ${laneLabel(run.slot)}` : "Merging: Stop waits for the merge to finish"}
+            title={run.canStop ? `Stop ${who}` : "Merging: Stop waits for the merge to finish"}
             onClick={() => actions.run(stopKey, () => stopAutoRun(run.id))}
           >
             <Square className="h-3 w-3 fill-current" aria-hidden />
             Stop
           </ActionButton>
         )}
+        {run.canRevert && (
+          <ActionButton
+            actions={actions}
+            k={undoKey}
+            variant={confirmUndo ? "danger" : "secondary"}
+            label={confirmUndo ? "Undo it: opens a pull request that takes the change out" : "Undo this change"}
+            onClick={() => {
+              if (!confirmUndo) {
+                setConfirmUndo(true);
+                return;
+              }
+              setConfirmUndo(false);
+              actions.run(undoKey, () => revertAutoRun(run.id));
+            }}
+          >
+            <Undo2 className="h-3.5 w-3.5" aria-hidden />
+            {confirmUndo ? "Undo it?" : "Undo"}
+          </ActionButton>
+        )}
+        {!live && run.end?.action === "try-again" && jobId !== undefined && (
+          <ActionButton actions={actions} k={againKey} label="Try again" onClick={() => actions.run(againKey, () => requeueFinding(jobId))}>
+            <RotateCcw className="h-3.5 w-3.5" aria-hidden />
+            Try again
+          </ActionButton>
+        )}
       </div>
-      <ActionError actions={actions} keys={[stopKey]} />
+      <ActionError actions={actions} keys={[stopKey, undoKey, againKey]} />
     </div>
   );
 }

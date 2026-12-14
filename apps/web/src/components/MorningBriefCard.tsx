@@ -2,7 +2,7 @@ import { Check, ChevronDown, ChevronUp, Pencil, Sunrise, X } from "lucide-react"
 import { useCallback, useEffect, useRef, useState } from "react";
 import { fetchMorningBrief, setMorningBriefVerdict } from "../api.ts";
 import type { MorningBriefRecord, OutcomeVerdict } from "../types.ts";
-import { createAttentionTimer } from "../utils/autoRunSupervisor.ts";
+import { createAttentionTimer } from "../utils/autoRun.ts";
 import {
   levelDotClass,
   lineLevel,
