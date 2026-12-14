@@ -8,6 +8,7 @@
  *   node ops/qa/iphone-sim.mjs --calm idle --appearance dark   legacy, idle or active (ADR 0066)
  *   node ops/qa/iphone-sim.mjs --unit                the unit tests only (no hub)
  *   node ops/qa/iphone-sim.mjs --claude-fake         pictures to a fake Claude (ADR 0064, PR 13)
+ *   node ops/qa/iphone-sim.mjs --codex-fake          pictures to a fake Codex (ADR 0064, PR 14)
  *   node ops/qa/iphone-sim.mjs --device "iPhone 17" --out /tmp/shots --appearance dark
  *
  * What it does: builds the web app if stale, boots this checkout's hub on a free port with
@@ -38,6 +39,7 @@ function parseArgs(argv) {
     else if (a === "--only") o.only.push(next());
     else if (a === "--unit") o.unit = true;
     else if (a === "--claude-fake") o.claudeFake = true;
+    else if (a === "--codex-fake") o.codexFake = true;
     else if (a === "--device") o.device = next();
     else if (a === "--out") o.out = path.resolve(next());
     else if (a === "--derived") o.derived = path.resolve(next());
@@ -123,6 +125,12 @@ async function main() {
       hub = await liveHub(scratch, { claudeFake: true, realImages: true });
       env.TEST_RUNNER_QA_CLAUDE_FAKE = "1";
       only.splice(0, only.length, "ComposerUITests/test14_claudeGetsThePictureItself");
+    } else if (o.codexFake) {
+      // Same launcher with Codex native picture proof seeded too.
+      process.env.HUB_ATTACHMENTS_TEST_ONLY = "on";
+      hub = await liveHub(scratch, { codexFake: true, realImages: true });
+      env.TEST_RUNNER_QA_CODEX_FAKE = "1";
+      only.splice(0, only.length, "ComposerUITests/test15_codexGetsThePictureItself");
     } else hub = await liveHub(scratch, { agyReplay });
     const { threads } = await (await fetch(`${hub.base}/api/threads`)).json();
     patchForLocalHttp(path.join(o.derived, "Build", "Products", "Debug-iphonesimulator", "Luka Hub.app"));
