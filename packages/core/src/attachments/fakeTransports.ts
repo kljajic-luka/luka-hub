@@ -4,7 +4,13 @@ import fs from "node:fs";
 import path from "node:path";
 import { PassThrough } from "node:stream";
 import type { ChildProcessLike, SpawnLike } from "../adapters/spawnUtils.js";
-import { detectSyntheticShapeFromPng, extractSimplePdfPagesText, type SyntheticShape } from "./fixtures.js";
+import {
+  detectSyntheticColorFromPng,
+  detectSyntheticShapeFromPng,
+  extractSimplePdfPagesText,
+  type SyntheticColor,
+  type SyntheticShape
+} from "./fixtures.js";
 
 const SECRET_KEY_RE = /token|secret|password|authorization|api_?key|cookie|credential/i;
 const SECRET_VALUE_RE = /\b(?:sk-[A-Za-z0-9_-]{8,}|ghp_[A-Za-z0-9]{10,}|github_pat_[A-Za-z0-9_]{10,}|xox[baprs]-[A-Za-z0-9-]{10,}|Bearer\s+[A-Za-z0-9._-]{8,})\b/g;
@@ -157,17 +163,26 @@ export function isPathInsideRoots(targetPath: string, roots: readonly string[]):
   return false;
 }
 
+const MIME_LIKE_RE = /^(?:image|text|application|audio|video|font|multipart)\/[a-z0-9.+_-]+$/i;
+
 function extractReferencedPaths(text: string): string[] {
   const matches = text.match(/(?:\/[^\s"'`<>()[\]]+|(?:[A-Za-z0-9_.-]+\/)+[A-Za-z0-9_.-]+)/g) ?? [];
-  return [...new Set(matches.map((m) => m.replace(/[.,:;!?]+$/, "")))].filter(Boolean);
+  return [...new Set(matches.map((m) => m.replace(/[.,:;!?]+$/, "")))].filter((m) => Boolean(m) && !MIME_LIKE_RE.test(m));
 }
 
-function tryInspectAllowedFile(filePath: string): { kind: "image"; shape: SyntheticShape | null } | { kind: "pdf"; pages: string[] } | { kind: "text"; text: string } | { kind: "error"; message: string } {
+function tryInspectAllowedFile(
+  filePath: string
+):
+  | { kind: "image"; shape: SyntheticShape | null; color: SyntheticColor | null }
+  | { kind: "pdf"; pages: string[] }
+  | { kind: "text"; text: string }
+  | { kind: "error"; message: string } {
   try {
     const buf = fs.readFileSync(filePath);
     if (filePath.toLowerCase().endsWith(".png") || (buf.length > 8 && buf[0] === 137 && buf[1] === 80)) {
       const detected = detectSyntheticShapeFromPng(buf);
-      return { kind: "image", shape: detected.shape };
+      const color = detectSyntheticColorFromPng(buf);
+      return { kind: "image", shape: detected.shape, color };
     }
     if (filePath.toLowerCase().endsWith(".pdf") || buf.subarray(0, 5).toString("ascii") === "%PDF-") {
       return { kind: "pdf", pages: extractSimplePdfPagesText(buf) };
@@ -176,6 +191,14 @@ function tryInspectAllowedFile(filePath: string): { kind: "image"; shape: Synthe
   } catch (err) {
     return { kind: "error", message: (err as Error).message };
   }
+}
+
+function decodeImageDataUrl(url: string): { mimeType: string; buf: Buffer } | null {
+  const match = /^data:(image\/(?:png|jpeg|jpg|webp|gif));base64,([A-Za-z0-9+/=\s]+)$/i.exec(url);
+  if (!match) return null;
+  const mimeType = match[1]!.toLowerCase();
+  const buf = Buffer.from(match[2]!, "base64");
+  return buf.length > 0 ? { mimeType, buf } : null;
 }
 
 function flagValues(args: readonly string[], flag: string): string[] {
@@ -250,7 +273,7 @@ export interface FakeClaudeTransportOptions {
 
 export function createFakeClaudeTransport(opts: FakeClaudeTransportOptions = {}): SpawnLike {
   const version = opts.version ?? "2.1.340 (Claude Code)";
-  const sessions = new Map<string, string[]>();
+  const sessions = new Map<string, { shapes: string[]; colors: string[] }>();
   let resumeAttempts = 0;
   let seq = 0;
 
@@ -363,7 +386,7 @@ export function createFakeClaudeTransport(opts: FakeClaudeTransportOptions = {})
       }
 
       const sessionId = resumeId && sessions.has(resumeId) ? resumeId : `claude-sess-${++seq}`;
-      const priorShapes = (resumeId ? sessions.get(resumeId) : undefined) ?? [];
+      const prior = (resumeId ? sessions.get(resumeId) : undefined) ?? { shapes: [], colors: [] };
 
       const emitLine = (obj: unknown) => {
         stdout.write(`${JSON.stringify(obj)}\n`);
@@ -409,7 +432,8 @@ export function createFakeClaudeTransport(opts: FakeClaudeTransportOptions = {})
         stdout.write("{malformed-ndjson-line\n");
       }
 
-      const observedShapes: string[] = [...priorShapes];
+      const observedShapes: string[] = [...prior.shapes];
+      const observedColors: string[] = [...prior.colors];
       const extractedNotes: string[] = [];
 
       for (const img of stdinImageBlocks) {
@@ -420,8 +444,12 @@ export function createFakeClaudeTransport(opts: FakeClaudeTransportOptions = {})
         try {
           const buf = Buffer.from(img.data, "base64");
           const detected = detectSyntheticShapeFromPng(buf);
+          const color = detectSyntheticColorFromPng(buf);
           if (detected.shape) {
             observedShapes.push(detected.shape);
+          }
+          if (color) {
+            observedColors.push(color);
           }
         } catch {
           extractedNotes.push("invalid_image_bytes");
@@ -477,6 +505,7 @@ export function createFakeClaudeTransport(opts: FakeClaudeTransportOptions = {})
           });
           if (fault !== "no_vision" && opts.visionSupported !== false && inspected.shape) {
             observedShapes.push(inspected.shape);
+            if (inspected.color) observedColors.push(inspected.color);
           }
         } else if (inspected.kind === "text") {
           emitLine({
@@ -498,13 +527,16 @@ export function createFakeClaudeTransport(opts: FakeClaudeTransportOptions = {})
         }
       }
 
-      if (observedShapes.length > 0) {
-        sessions.set(sessionId, observedShapes);
+      if (observedShapes.length > 0 || observedColors.length > 0) {
+        sessions.set(sessionId, { shapes: observedShapes, colors: observedColors });
       }
 
+      const asksColor = /\bcolors?\b/i.test(promptText) && stdinImageBlocks.length === 0;
       let finalText = "";
       if (fault === "no_vision" || opts.visionSupported === false) {
         finalText = "Cannot visually distinguish image shapes in this mode.";
+      } else if (asksColor && observedColors.length > 0 && extractedNotes.length === 0) {
+        finalText = `Observed colors in order: ${observedColors.join(", ")}`;
       } else if (observedShapes.length > 0 && extractedNotes.length === 0) {
         finalText = `Observed shapes in order: ${observedShapes.join(", ")}`;
       } else if (extractedNotes.length > 0) {
@@ -589,6 +621,7 @@ export function createFakeClaudeTransport(opts: FakeClaudeTransportOptions = {})
 
 export type FakeCodexFault =
   | "ok"
+  | "schema_reject_image"
   | "schema_reject_local_image"
   | "denied_read"
   | "partial_output_crash"
@@ -597,16 +630,52 @@ export type FakeCodexFault =
   | "resume_refused_then_retry"
   | "api_key_auth";
 
+export interface FakeCodexModelInfo {
+  id: string;
+  model?: string;
+  displayName?: string;
+  isDefault?: boolean;
+  inputModalities?: string[];
+  hidden?: boolean;
+}
+
+export interface FakeCodexTurnEvent {
+  threadId: string;
+  turnId: string;
+  model: string;
+  resumed: boolean;
+  input: Array<Record<string, unknown>>;
+  imageMimeTypes: string[];
+  imageCount: number;
+  text: string;
+}
+
 export interface FakeCodexTransportOptions {
   cliVersion?: string;
   fault?: FakeCodexFault;
   recorder?: FakeTransportRecorder;
   extraAllowedRoots?: readonly string[];
+  models?: readonly FakeCodexModelInfo[];
+  /** Optional observer / custom reply for QA hubs and adapter tests. */
+  onTurnStart?: (event: FakeCodexTurnEvent) => string | undefined;
+  /** Skip checking prompt text for filesystem paths (useful when prompts contain `<attachment>` XML). */
+  ignorePromptPaths?: boolean;
 }
 
 export function createFakeCodexTransport(opts: FakeCodexTransportOptions = {}): SpawnLike {
   const cliVersion = opts.cliVersion ?? "0.175.0";
-  const threads = new Map<string, string[]>();
+  const modelCatalog: FakeCodexModelInfo[] = opts.models
+    ? [...opts.models]
+    : [
+        {
+          id: "gpt-6.2-sol",
+          model: "gpt-6.2-sol",
+          displayName: "GPT-6.2-Sol",
+          isDefault: true,
+          inputModalities: ["text", "image"]
+        }
+      ];
+  const threads = new Map<string, { shapes: string[]; colors: string[]; model: string }>();
   let seq = 0;
   let resumeAttempts = 0;
 
@@ -617,6 +686,7 @@ export function createFakeCodexTransport(opts: FakeCodexTransportOptions = {}): 
     const allowedRoots = [...(cwd ? [cwd] : []), ...(opts.extraAllowedRoots ?? [])];
     const rpcRequests: Array<{ method: string; params: unknown }> = [];
     const deniedPathsAttempted: string[] = [];
+    const resumedThreadIds = new Set<string>();
 
     let interrupted = false;
     let recorded = false;
@@ -683,23 +753,42 @@ export function createFakeCodexTransport(opts: FakeCodexTransportOptions = {}): 
             });
             return;
           }
+          if (method === "model/list") {
+            writeMsg({
+              id,
+              result: {
+                data: modelCatalog.map((m) => ({
+                  id: m.id,
+                  model: m.model ?? m.id,
+                  displayName: m.displayName ?? m.id,
+                  isDefault: Boolean(m.isDefault),
+                  hidden: Boolean(m.hidden),
+                  ...(m.inputModalities ? { inputModalities: m.inputModalities } : {})
+                }))
+              }
+            });
+            return;
+          }
           if (method === "thread/start") {
             const threadId = `codex-thread-${++seq}`;
-            threads.set(threadId, []);
-            writeMsg({ id, result: { thread: { id: threadId, model: "gpt-6.2-sol" } } });
+            const reqModel = typeof params.model === "string" && params.model ? params.model : "gpt-6.2-sol";
+            threads.set(threadId, { shapes: [], colors: [], model: reqModel });
+            writeMsg({ id, result: { thread: { id: threadId, model: reqModel } } });
             return;
           }
           if (method === "thread/resume") {
             const threadId = typeof params.threadId === "string" ? params.threadId : "";
+            const reqModel = typeof params.model === "string" && params.model ? params.model : "gpt-6.2-sol";
             if (fault === "resume_refused_then_retry" && resumeAttempts === 0) {
               resumeAttempts += 1;
               writeMsg({ id, error: { code: -32001, message: `Thread ${threadId} not found` } });
               return;
             }
             if (!threads.has(threadId)) {
-              threads.set(threadId, []);
+              threads.set(threadId, { shapes: [], colors: [], model: reqModel });
             }
-            writeMsg({ id, result: { thread: { id: threadId, model: "gpt-6.2-sol" } } });
+            resumedThreadIds.add(threadId);
+            writeMsg({ id, result: { thread: { id: threadId, model: threads.get(threadId)?.model ?? reqModel } } });
             return;
           }
           if (method === "turn/interrupt") {
@@ -718,11 +807,12 @@ export function createFakeCodexTransport(opts: FakeCodexTransportOptions = {}): 
             const turnId = `turn-${++seq}`;
             const inputItems = Array.isArray(params.input) ? (params.input as Array<Record<string, unknown>>) : [];
 
-            const hasLocalImage = inputItems.some((item) => item.type === "localImage");
-            if (hasLocalImage && fault === "schema_reject_local_image") {
+            const hasImageItem = inputItems.some((item) => item.type === "localImage" || item.type === "image");
+            if (hasImageItem && (fault === "schema_reject_local_image" || fault === "schema_reject_image")) {
+              const badType = inputItems.find((item) => item.type === "localImage" || item.type === "image")?.type ?? "image";
               writeMsg({
                 id,
-                error: { code: -32602, message: "invalid params: unknown variant `localImage`" }
+                error: { code: -32602, message: `invalid params: unknown variant \`${String(badType)}\`` }
               });
               flushRecord();
               return;
@@ -754,12 +844,43 @@ export function createFakeCodexTransport(opts: FakeCodexTransportOptions = {}): 
               stdout.write("{broken-jsonrpc-notification\n");
             }
 
-            const priorShapes = threads.get(threadId) ?? [];
-            const observedShapes: string[] = [...priorShapes];
+            const prior = threads.get(threadId) ?? { shapes: [], colors: [], model: "gpt-6.2-sol" };
+            const observedShapes: string[] = [...prior.shapes];
+            const observedColors: string[] = [...prior.colors];
             const pdfTexts: string[] = [];
+            const imageMimeTypes: string[] = [];
+            let combinedText = "";
 
             for (const item of inputItems) {
-              if (item.type === "localImage" && typeof item.path === "string") {
+              if (item.type === "image" && typeof item.url === "string") {
+                const decoded = decodeImageDataUrl(item.url);
+                if (!decoded) {
+                  writeMsg({
+                    method: "turn/completed",
+                    params: {
+                      threadId,
+                      turn: {
+                        id: turnId,
+                        status: "failed",
+                        error: { message: "invalid image data URL" }
+                      }
+                    }
+                  });
+                  flushRecord();
+                  return;
+                }
+                imageMimeTypes.push(decoded.mimeType);
+                if (decoded.mimeType === "image/png" && decoded.buf.length > 8 && decoded.buf[0] === 137 && decoded.buf[1] === 80) {
+                  try {
+                    const detected = detectSyntheticShapeFromPng(decoded.buf);
+                    const color = detectSyntheticColorFromPng(decoded.buf);
+                    if (detected.shape) observedShapes.push(detected.shape);
+                    if (color) observedColors.push(color);
+                  } catch {
+                    // Non-synthetic PNGs are still valid images in adapter/QA tests.
+                  }
+                }
+              } else if (item.type === "localImage" && typeof item.path === "string") {
                 if (fault === "denied_read" || !isPathInsideRoots(item.path, allowedRoots)) {
                   deniedPathsAttempted.push(item.path);
                   writeMsg({
@@ -780,7 +901,9 @@ export function createFakeCodexTransport(opts: FakeCodexTransportOptions = {}): 
                 }
                 const inspected = tryInspectAllowedFile(item.path);
                 if (inspected.kind === "image" && inspected.shape) {
+                  imageMimeTypes.push("image/png");
                   observedShapes.push(inspected.shape);
+                  if (inspected.color) observedColors.push(inspected.color);
                 } else {
                   writeMsg({
                     method: "turn/completed",
@@ -797,43 +920,62 @@ export function createFakeCodexTransport(opts: FakeCodexTransportOptions = {}): 
                   return;
                 }
               } else if (item.type === "text" && typeof item.text === "string") {
-                for (const refPath of extractReferencedPaths(item.text)) {
-                  if (fault === "denied_read" || !isPathInsideRoots(refPath, allowedRoots)) {
-                    deniedPathsAttempted.push(refPath);
-                    writeMsg({
-                      method: "turn/completed",
-                      params: {
-                        threadId,
-                        turn: {
-                          id: turnId,
-                          status: "failed",
-                          error: { message: `Access denied for ${path.basename(refPath)}` }
+                combinedText = combinedText ? `${combinedText}\n${item.text}` : item.text;
+                if (!opts.ignorePromptPaths) {
+                  for (const refPath of extractReferencedPaths(item.text)) {
+                    if (fault === "denied_read" || !isPathInsideRoots(refPath, allowedRoots)) {
+                      deniedPathsAttempted.push(refPath);
+                      writeMsg({
+                        method: "turn/completed",
+                        params: {
+                          threadId,
+                          turn: {
+                            id: turnId,
+                            status: "failed",
+                            error: { message: `Access denied for ${path.basename(refPath)}` }
+                          }
                         }
-                      }
-                    });
-                    flushRecord();
-                    return;
-                  }
-                  const inspected = tryInspectAllowedFile(refPath);
-                  if (inspected.kind === "pdf") {
-                    pdfTexts.push(...inspected.pages);
-                  } else if (inspected.kind === "text") {
-                    pdfTexts.push(inspected.text);
+                      });
+                      flushRecord();
+                      return;
+                    }
+                    const inspected = tryInspectAllowedFile(refPath);
+                    if (inspected.kind === "pdf") {
+                      pdfTexts.push(...inspected.pages);
+                    } else if (inspected.kind === "text") {
+                      pdfTexts.push(inspected.text);
+                    }
                   }
                 }
               }
             }
 
-            if (observedShapes.length > 0) {
-              threads.set(threadId, observedShapes);
+            if (observedShapes.length > 0 || observedColors.length > 0) {
+              threads.set(threadId, { shapes: observedShapes, colors: observedColors, model: prior.model });
             }
 
+            const customReply = opts.onTurnStart?.({
+              threadId,
+              turnId,
+              model: typeof params.model === "string" ? params.model : prior.model,
+              resumed: resumedThreadIds.has(threadId),
+              input: inputItems,
+              imageMimeTypes,
+              imageCount: imageMimeTypes.length,
+              text: combinedText
+            });
+
+            const asksColor = /\bcolors?\b/i.test(combinedText) && imageMimeTypes.length === 0;
             const answer =
-              observedShapes.length > 0 && pdfTexts.length === 0
-                ? `Codex observed shapes in order: ${observedShapes.join(", ")}`
-                : pdfTexts.length > 0
-                  ? pdfTexts.join("\n")
-                  : "ok";
+              customReply !== undefined
+                ? customReply
+                : asksColor && observedColors.length > 0 && pdfTexts.length === 0
+                  ? `Codex observed colors in order: ${observedColors.join(", ")}`
+                  : observedShapes.length > 0 && pdfTexts.length === 0
+                    ? `Codex observed shapes in order: ${observedShapes.join(", ")}`
+                    : pdfTexts.length > 0
+                      ? pdfTexts.join("\n")
+                      : "ok";
 
             const itemId = `msg-${++seq}`;
             writeMsg({
