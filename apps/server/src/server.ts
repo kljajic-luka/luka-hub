@@ -75,9 +75,10 @@ import {
   ATTACHMENT_MAX_CHUNK_BYTES,
   ATTACHMENT_MAX_FILES_PER_MESSAGE,
   buildUserPromptWithAttachments,
-  claudeVisionTier,
+  CODEX_DEFAULT_MODEL,
   computePictureSecretApprovalKey,
   formatAttachmentContentDisposition,
+  getEngineImageProfile,
   isAttachmentEngineId,
   isAttachmentImageSize,
   isValidPreThreadKey,
@@ -98,6 +99,7 @@ import {
   type TidyRefChip
 } from "@luka-ai-hub/core";
 import { AttachmentStorageError } from "./attachments/storage.js";
+import type { AttachmentEngineIdentity } from "./attachments/identities.js";
 import { redactAttachmentBuffer, scanAttachmentFile } from "./attachments/safety.js";
 import { DocumentReader, type DocumentLimits } from "./attachments/documents.js";
 import { PictureReader, imageFailureReason, isPassingImageFailure, type ImageTools } from "./attachments/images.js";
@@ -370,8 +372,8 @@ export interface AppServerDeps {
   attachmentsEnabled?: boolean;
   /** Optional runtime/test provider for active CLI versions and model ids when evaluating cached capabilities. */
   resolveAttachmentIdentities?: () =>
-    | Promise<Partial<Record<AttachmentEngineId, { cliVersion?: string; model?: string }>>>
-    | Partial<Record<AttachmentEngineId, { cliVersion?: string; model?: string }>>;
+    | Promise<Partial<Record<AttachmentEngineId, AttachmentEngineIdentity>>>
+    | Partial<Record<AttachmentEngineId, AttachmentEngineIdentity>>;
   /** Optional runner to run a minimal live capability probe when Luka triggers verification. */
   probeAttachmentCapabilities?: (input: {
     agent: AttachmentEngineId;
@@ -2499,12 +2501,35 @@ export function createAppServer(deps: AppServerDeps) {
     const resolved = deps.resolveAttachmentIdentities
       ? await deps.resolveAttachmentIdentities()
       : undefined;
+    const identity = resolved?.[opts.engine];
     const model =
       opts.modelOverride?.trim() ||
       selectionForTurn(opts.thread, opts.engine)?.model?.trim() ||
-      resolved?.[opts.engine]?.model?.trim() ||
-      "default";
-    const cliVersion = resolved?.[opts.engine]?.cliVersion?.trim() || "unknown";
+      identity?.model?.trim() ||
+      (opts.engine === "codex" ? CODEX_DEFAULT_MODEL : "default");
+    const cliVersion = identity?.cliVersion?.trim() || "unknown";
+    const profile = getEngineImageProfile(opts.engine);
+    const visionTier = profile?.visionTier?.(model);
+
+    // Check advertised model inputModalities (e.g., Codex `model/list`) before capability cache:
+    // a model without `image` input gets text only with that exact reason, spending no turns.
+    const modelModalities = identity?.modelModalities?.[model];
+    const lacksImageModality =
+      identity?.supportsImageInput === false ||
+      (Array.isArray(modelModalities) && !modelModalities.includes("image"));
+    if (lacksImageModality) {
+      return {
+        engine: opts.engine,
+        hubSupportsNative: true,
+        canSendNativeImage: false,
+        unverifiedReason: `Model ${model} does not accept picture input.`,
+        model,
+        ...(visionTier ? { visionTier } : {}),
+        ...(opts.secretApprovals?.length ? { secretApprovals: new Set(opts.secretApprovals) } : {}),
+        ...(opts.isPreview ? { isPreview: true } : {})
+      };
+    }
+
     const stored = db.attachmentCapabilities.getForModel(opts.engine, opts.executionMode, model);
     const strategy = resolveImageDeliveryStrategy(
       stored,
@@ -2523,7 +2548,7 @@ export function createAppServer(deps: AppServerDeps) {
       transport: strategy.transport,
       ...(unverifiedReason ? { unverifiedReason } : {}),
       model,
-      visionTier: claudeVisionTier(model),
+      ...(visionTier ? { visionTier } : {}),
       ...(opts.secretApprovals?.length ? { secretApprovals: new Set(opts.secretApprovals) } : {}),
       ...(opts.isPreview ? { isPreview: true } : {})
     };
@@ -9944,14 +9969,17 @@ export function createAppServer(deps: AppServerDeps) {
     requireAttachmentsEnabled();
     const body = await readJsonBody<{ agent?: unknown; executionMode?: unknown; model?: unknown }>(c);
     const agent = readOptionalString(body.agent, "agent") ?? "claude";
-    if (agent !== "claude") {
-      throw new HttpError(400, "Live picture probing is only supported for claude in this release.");
+    if (agent !== "claude" && agent !== "codex") {
+      throw new HttpError(400, "Live picture probing is only supported for claude and codex in this release.");
     }
     const mode = readOptionalString(body.executionMode, "executionMode") ?? defaultMode;
     if (mode !== "ask" && mode !== "edit") {
       throw new HttpError(400, "executionMode must be 'ask' or 'edit'");
     }
-    const model = readOptionalString(body.model, "model")?.trim() || deps.accounts?.getSelection("claude")?.model?.trim() || undefined;
+    const model =
+      readOptionalString(body.model, "model")?.trim() ||
+      deps.accounts?.getSelection(agent)?.model?.trim() ||
+      (agent === "codex" ? CODEX_DEFAULT_MODEL : undefined);
     if (!deps.probeAttachmentCapabilities) {
       throw new HttpError(503, "Live capability probing is not available on this hub.");
     }

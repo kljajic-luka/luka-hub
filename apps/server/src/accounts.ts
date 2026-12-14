@@ -79,6 +79,8 @@ export interface AccountModelOption {
   defaultEffort?: EffortLevel;
   /** Quota group this model draws from (Antigravity). */
   quotaGroup?: string;
+  /** Input modalities advertised by the provider (e.g. Codex `["text", "image"]`). */
+  inputModalities?: string[];
 }
 
 export interface AccountQuotaGroup {
@@ -1246,12 +1248,16 @@ export function parseCodexModels(raw: unknown): { models: AccountModelOption[]; 
       .map((e) => (e as { reasoningEffort?: unknown }).reasoningEffort)
       .filter(isEffortLevel);
     const defaultEffort = isEffortLevel(entry.defaultReasoningEffort) ? entry.defaultReasoningEffort : undefined;
+    const inputModalities = Array.isArray(entry.inputModalities)
+      ? entry.inputModalities.filter((m): m is string => typeof m === "string")
+      : undefined;
     models.push({
       id,
       label: typeof entry.displayName === "string" && entry.displayName ? entry.displayName : id,
       ...(typeof entry.description === "string" && entry.description ? { detail: entry.description } : {}),
       efforts: efforts.length ? efforts : [...EFFORT_LEVELS],
-      ...(defaultEffort ? { defaultEffort } : {})
+      ...(defaultEffort ? { defaultEffort } : {}),
+      ...(inputModalities ? { inputModalities } : {})
     });
     if (entry.isDefault === true) defaultModel = id;
   }
