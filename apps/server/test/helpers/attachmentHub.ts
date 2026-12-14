@@ -117,7 +117,8 @@ export async function startServer(opts: Partial<AppServerDeps> & { rootDir?: str
   };
   cleanups.push(async () => {
     await stop();
-    if (ownsRoot) await fs.rm(rootDir, { recursive: true, force: true });
+    // The server tidies its attachments folder in the background from the start: a short test can end first.
+    if (ownsRoot) await fs.rm(rootDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   });
   const ws1 = db.upsertWorkspace({ id: "ws_1", name: "One", path: repo1, kind: "repo", defaultAgent: "claude" });
   const ws2 = db.upsertWorkspace({ id: "ws_2", name: "Two", path: repo2, kind: "repo", defaultAgent: "claude" });

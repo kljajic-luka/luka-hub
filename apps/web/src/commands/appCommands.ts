@@ -104,6 +104,8 @@ export interface CommandActions {
   openAutoRuns?: () => void;
   /** "This got in my way": the flag dialog. */
   logFriction?: () => void;
+  /** Counts the last hop, wave or sound as annoying, on this device (ADR 0066 slice 02). */
+  markAnnoyingEffect?: () => void;
   /** Calm UI: opens the latest reply's options on Hand off (ADR 0066 slice 06). */
   handOffLatest?: () => void;
 }
@@ -154,6 +156,9 @@ export function buildCommands(s: CommandState, actions: () => CommandActions): A
       run: () => actions().distillReview()
     },
     { id: "friction", group: "Capture", label: "This got in my way", hint: "Adds a note to the auto-run queue", menuTitle: "This Got in My Way…", menu: "file", section: 1, run: () => actions().logFriction?.() },
+    ...(s.calmUi
+      ? [{ id: "annoying-effect", group: "Capture", label: "That effect was annoying", hint: "Counts the last hop, wave or sound on this device", menuTitle: "That Effect Was Annoying", menu: "file", section: 1, shortcut: cmd("KeyX", { alt: true }), run: () => actions().markAnnoyingEffect?.() } satisfies AppCommand]
+      : []),
     { id: "new-decision", group: "Capture", label: "Record decision", menuTitle: "Record Decision…", menu: "file", section: 1, run: () => actions().newDecision() },
     ...(s.inThread
       ? [{ id: "brainstorm", group: "Capture", label: s.brainstorm ? "Not a brainstorm" : "Brainstorm: say back at the end", hint: "Say-Back on this Mac", menuTitle: "Brainstorm Thread", checked: Boolean(s.brainstorm), menu: "file", section: 1, run: () => actions().toggleBrainstorm?.() } satisfies AppCommand,

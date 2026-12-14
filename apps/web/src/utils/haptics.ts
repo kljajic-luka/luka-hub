@@ -19,6 +19,10 @@
  * Never for streaming, typing, scrolling, hover or anything in the background.
  *
  * Rate limit: at most one non-selection haptic per 100 ms, so one action never buzzes twice.
+ * A warning or an error carries news: only another warning or error holds it back.
+ *
+ * The success tap for a finished run is the one optional haptic: with Calm UI it asks the
+ * flourish limits first (ADR 0066 slice 02). The rest answer Luka's own finger and never ask.
  */
 
 import HAPTIC_MAP from "../craft/haptics.json";
@@ -36,18 +40,22 @@ export const HAPTIC_MIN_GAP_MS = 100;
 export const RUN_DONE_MIN_MS = 5_000;
 
 let lastImpactAt = Number.NEGATIVE_INFINITY;
+let lastAlertAt = Number.NEGATIVE_INFINITY;
 const clock = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
 
 /** Tests: forget the last haptic. */
 export function resetHapticLimiter(): void {
   lastImpactAt = Number.NEGATIVE_INFINITY;
+  lastAlertAt = Number.NEGATIVE_INFINITY;
 }
 
 /** Whether this haptic may play now; a non-selection one that may also starts the 100 ms gap. */
 export function allowHaptic(kind: HapticKind, at: number = clock()): boolean {
   if (kind === "selection") return true;
-  if (at - lastImpactAt < HAPTIC_MIN_GAP_MS) return false;
+  const alert = kind === "warning" || kind === "error";
+  if (at - (alert ? lastAlertAt : lastImpactAt) < HAPTIC_MIN_GAP_MS) return false;
   lastImpactAt = at;
+  if (alert) lastAlertAt = at;
   return true;
 }
 

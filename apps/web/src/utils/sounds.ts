@@ -3,18 +3,24 @@
  *
  * They follow the haptics (report 4.8): the same moments, the same rule for a finished run
  * (only when Luka was waiting in the foreground and it took over ~5 s) and the same rate
- * limit (one per 100 ms). The files in `public/sounds/` are synthesized by
+ * limit (one per 100 ms). With Calm UI each one also asks the flourish limits (ADR 0066
+ * slice 02): Needs you is an alert, so only a repeat of the same question is held, and finishes
+ * that overlap share one Done. The files in `public/sounds/` are synthesized by
  * `design/sounds/build.mjs` (set B "Felt", picked by Luka on 2026-12-11).
  *
  * Where the switch lives: the speaker button and the command palette on the web and the Mac
  * (View menu), Settings → Sounds in the iPhone app. On iPhone the app's setting is the one
  * that counts; it reaches the page as `window.__lukaNativeSounds`.
  */
+import { askFlourish } from "../motion/governor.ts";
+import type { FlourishId } from "./companionPolicy.ts";
 import { HAPTIC_MIN_GAP_MS, RUN_DONE_MIN_MS } from "./haptics.ts";
 
 export type SoundEvent = "sent" | "needs-you" | "done";
 
 export const SOUND_EVENTS: SoundEvent[] = ["sent", "needs-you", "done"];
+
+const FLOURISH_OF: Record<SoundEvent, FlourishId> = { sent: "sent-sound", "needs-you": "needs-you-sound", done: "done-sound" };
 
 const SOUNDS_KEY = "luka_hub_sounds";
 export const SOUNDS_CHANGE_EVENT = "luka:sounds";
@@ -90,17 +96,23 @@ export function installSoundsBridge(onChange: (on: boolean) => void, w: SoundsWi
 // ---- when a sound is earned -------------------------------------------------------
 
 let lastSoundAt = Number.NEGATIVE_INFINITY;
+let lastAlertAt = Number.NEGATIVE_INFINITY;
 const clock = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
 
 /** Tests: forget the last sound. */
 export function resetSoundLimiter(): void {
   lastSoundAt = Number.NEGATIVE_INFINITY;
+  lastAlertAt = Number.NEGATIVE_INFINITY;
 }
 
-/** At most one sound per 100 ms, as for haptics. */
-export function allowSound(at: number = clock()): boolean {
-  if (at - lastSoundAt < HAPTIC_MIN_GAP_MS) return false;
+/**
+ * At most one sound per 100 ms, as for haptics. An alert only gives way to another alert: a
+ * "sent" a moment earlier must not swallow "needs you".
+ */
+export function allowSound(at: number = clock(), alert = false): boolean {
+  if (at - (alert ? lastAlertAt : lastSoundAt) < HAPTIC_MIN_GAP_MS) return false;
   lastSoundAt = at;
+  if (alert) lastAlertAt = at;
   return true;
 }
 
@@ -166,10 +178,12 @@ export function preloadSounds(): Promise<void> {
 /**
  * Plays a sound if Sounds is on (or `force`, for the preview next to the switch). Never
  * throws and never waits: a sound that isn't decoded yet is skipped, not played late.
+ * `about` names what it is about (a run, a question), so one event never rings twice.
  */
-export function playSound(event: SoundEvent, opts: { force?: boolean; at?: number } = {}): boolean {
+export function playSound(event: SoundEvent, opts: { force?: boolean; at?: number; about?: string } = {}): boolean {
   if (!opts.force && !soundsEnabled()) return false;
-  if (!allowSound(opts.at)) return false;
+  if (!allowSound(opts.at, event === "needs-you")) return false;
+  if (!opts.force && !askFlourish(FLOURISH_OF[event], { event: opts.about }).granted) return false;
   try {
     const audio = audioContext();
     const buffer = buffers.get(event);
