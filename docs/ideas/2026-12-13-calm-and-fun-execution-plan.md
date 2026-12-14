@@ -1,6 +1,6 @@
 # Calm and fun execution plan
 
-Codex with Luka, 2026-12-13. Design accepted in [ADR 0066](../adr/0066-calm-and-fun.md). Slices 01 to 07 and 11 implemented. Next is 08.
+Codex with Luka, 2026-12-13. Design accepted in [ADR 0066](../adr/0066-calm-and-fun.md). Slices 01 to 08 and 11 implemented. Next is 09.
 
 **Home refinement, 2026-12-14.** [ADR 0067](../adr/0067-home-workspace.md) and [Workspace B](2026-12-14-home-workspace/README.md) refine the Home portions of this plan. For 10 through 13, 16 and 20 use the [scoped kickoffs](2026-12-14-home-workspace/sessions/README.md) in place of the broad prompts below. Retain their checks, ledger rows and stop gates. Complete every sub-slice before advancing. No change to the 05 review gate, intervening work or 21.
 
@@ -254,6 +254,27 @@ Stop here if a burst exceeds five seconds or a character moves while typing, rea
 ```
 
 ### 08. Waiting and first words
+
+Implemented 2026-12-14, behind `calmUi`, on the Mac thread (where the status slot of slice 05 is). With Calm UI off, and in the phone layout until slice 12, the waiting line and its 1 s, 10 s and 60 s are as before.
+
+| Since the send | The slot on the message bar's edge | The reply's place | Soot |
+|---|---|---|---|
+| 0 to 400 ms | nothing new | one empty line of prose, kept from the send | as he was |
+| 400 ms | the true step, or "Starting Claude Code…" before the first model event. No shimmer | the same | the pose of the step, eyes on the thread |
+| 3 s, no reply text yet | the step | one faint ribbed line. Its ribs run backwards and slow down, four 1.2 s cycles (4.8 s), then rest | the same |
+| 10 s | the step and "· 10s" | the still line | one look at Luka for 875 ms, only while no word has come |
+| First words | "Writing reply", or the running step | the words, where the line was. Only new text fades in, over 150 ms (as built in ADR 0048) | the pose of the step |
+| 60 s | "No update for 1m 00s" when the model has been silent that long, said once | | sits (was 12 s) |
+
+The numbers and the three decisions are pure functions in `apps/web/src/utils/waitingTimeline.ts` (`waitingLine` with `calm`, `waitingPlaceholder`, `waitingSoot`). `WaitingLine` draws the step into the slot and `ReplyPlaceholder` holds the reply's place (`apps/web/src/components/thread/WaitingLine.tsx`). After 400 ms the slot is never empty while a run works.
+
+**Where the ADR decides, not the mock.** The mock says "Thinking" at 400 ms and "Reading 2 files" at 3 s whatever happens. The app names only what the engine reported: a tool step, a thinking event, or reply text arriving ("Writing reply"). Before the first event it says "Starting Claude Code…", and "Working" when the model is between steps. The mock's ribs loop until the first word; here they stop after one burst, and stop for good when Luka types, reads, selects or looks away, and never move under Reduce Motion. The glance asks the flourish limits (`wait-glance` in `FLOURISHES`) and is dropped, not queued. A pose with eyes of its own (searching) shows no look. The reserved place is one line, so the ribbed line sits in the middle of it, 7 px higher than the mock draws it.
+
+**What a short turn shows.** Nothing before 400 ms. A turn that ends between 400 ms and about a second shows its step for the rest of that time and then "Done": the slot changes words, it does not blink off. The throwaway hub needs about 0.5 s for its shortest turn, so a turn under 400 ms was checked in the unit tests and by reading the first 400 ms of every response, not as a whole turn in the browser.
+
+**Proof.** `apps/web/test/waitingTimeline.test.ts` walks 300 ms, 400 ms, 3 s, 10 s and 60 s for an early, a stalled and a streaming response. `ops/qa/scripts/waiting-timeline.mjs` replays the same in a real hub and reads every frame: timings within 100 ms, one burst of the ribs of at most 5 s, one look, sitting at 60 s and 0 px of movement in a line that was already on screen. The craft gate's `stream-shift` holds the 400 ms, the 3 s and the 0 px on every PR, and `stream-perf` holds "no task over 50 ms, no finished turn re-rendered" through the wait. `ops/qa/scripts/companion-behaviour.mjs` (Calm part) now expects the empty 400 ms and the true step as the slot's first words in On, Quiet and Off. `ops/qa/scripts/waiting-shot.mjs` with `QA_CALM=1 --reduced-motion` checks the still line and the missing look.
+
+**Not verified:** VoiceOver by ear, and the Mac app's own window (the checks run in headless Chrome).
 
 ```text
 Run slice 08 of docs/ideas/2026-12-13-calm-and-fun-execution-plan.md only. Fable 5.2, high effort.
