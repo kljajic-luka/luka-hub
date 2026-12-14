@@ -161,7 +161,8 @@ export async function titleBar(browser, scratch, out) {
         await click(item("pin"));
         await page.sleep(300);
 
-        // Search, usage and the flag each open what the old title bar opened.
+        // Search, usage and the flag each open what the old title bar opened. The flag and Auto-runs
+        // open the one card (ADR 0065): the flag on its input.
         await openMenu();
         await click(item("search"));
         await page.waitFor('[role="combobox"]');
@@ -177,15 +178,19 @@ export async function titleBar(browser, scratch, out) {
         assert.equal(await focused(), "title-menu", "usage gives the focus back");
         await openMenu();
         await click(item("friction"));
-        await page.waitFor('textarea[aria-label="What got in your way"]');
+        await page.waitFor('.glance-card textarea[aria-label="What should be fixed?"]');
+        assert.equal(await page.evaluate("document.activeElement?.getAttribute('aria-label')"), "What should be fixed?", "the flag puts the caret in the card's input");
         await page.press("Escape");
         await page.sleep(250);
+        assert.equal(await focused(), "title-menu", "the card gives the focus back");
         if (rows.includes("auto-runs")) {
           await openMenu();
           await click(item("auto-runs"));
-          await page.waitFor('[data-craft="auto-run-sheet"], [role="dialog"]');
+          await page.waitFor(".glance-card");
+          await shot(page, "auto-runs-on-demand-dark");
           await page.press("Escape");
           await page.sleep(300);
+          assert.equal(await focused(), "title-menu", "the card gives the focus back");
         }
 
         // The inspector button under a real click, and its shortcut.

@@ -6757,6 +6757,7 @@ export function App() {
                   onFlag={() => openAutoRunInput()}
                   onState={setAutoRunState}
                   onOpenThread={(threadId) => void openAutoRunThread(threadId)}
+                  quiet={calmThread}
                   {...(showAccountControls
                     ? {
                         onOpenUsage: () => {

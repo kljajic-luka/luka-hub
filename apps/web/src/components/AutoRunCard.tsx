@@ -72,7 +72,8 @@ export function AutoRunGlanceControl({
   onFlag,
   onState,
   onOpenThread,
-  onOpenUsage
+  onOpenUsage,
+  quiet = false
 }: {
   state: AutoRunState | null;
   open: boolean;
@@ -85,11 +86,23 @@ export function AutoRunGlanceControl({
   onState: (s: AutoRunState) => void;
   onOpenThread: (threadId: string) => void;
   onOpenUsage?: () => void;
+  /**
+   * Calm UI (ADR 0066): the pill shows only while a job builds, needs Luka or the hub is paused,
+   * and the flag lives in the title menu. An empty anchor keeps the pill's place, so the same
+   * card still opens from the title menu and the palette.
+   */
+  quiet?: boolean;
 }) {
   const phone = useMediaQuery("(max-width: 767px)");
   const content = useRef<HTMLDivElement>(null);
+  // Whatever asked for the card gets the focus back when it closes.
+  const opener = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (open) opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  }, [open]);
   const glance = state?.glance;
   if (!glance) return null;
+  const hidePill = quiet && (glance.pill.state === "idle" || glance.pill.state === "fixed");
 
   const pillProps = {
     type: "button" as const,
@@ -98,7 +111,7 @@ export function AutoRunGlanceControl({
     title: glance.pill.label
   };
   const card = <AutoRunCard glance={glance} phone={phone} seed={seed} route={route} view={view} onState={onState} onOpenThread={onOpenThread} {...(onOpenUsage ? { onOpenUsage } : {})} />;
-  const flag = (
+  const flag = quiet ? null : (
     <span className="titlebar-mid contents">
       <button type="button" className="btn-icon" {...{ [DOOR]: "" }} aria-label="This got in my way" title="This got in my way: add it to Auto-runs" onClick={onFlag}>
         <Flag className="h-[17px] w-[17px]" />
@@ -134,11 +147,17 @@ export function AutoRunGlanceControl({
   return (
     <>
       <Popover.Root open={open} onOpenChange={onOpenChange}>
-        <Popover.Trigger asChild>
-          <button {...pillProps}>
-            <PillFace glance={glance} />
-          </button>
-        </Popover.Trigger>
+        {hidePill ? (
+          <Popover.Anchor asChild>
+            <span data-glance-anchor aria-hidden className="h-8 w-0 shrink-0" />
+          </Popover.Anchor>
+        ) : (
+          <Popover.Trigger asChild>
+            <button {...pillProps}>
+              <PillFace glance={glance} />
+            </button>
+          </Popover.Trigger>
+        )}
         <Popover.Portal>
           <Popover.Content
             ref={content}
@@ -149,6 +168,15 @@ export function AutoRunGlanceControl({
             aria-label="Auto-runs"
             className="glance-card anim-pop"
             onOpenAutoFocus={focusCard}
+            onCloseAutoFocus={(e) => {
+              if (!hidePill) return;
+              // Opened from the title menu, the row that opened it is gone: its button stands in.
+              const back = opener.current?.isConnected ? opener.current : document.querySelector<HTMLElement>('[data-craft="title-menu"]');
+              opener.current = null;
+              if (!back) return;
+              e.preventDefault();
+              back.focus();
+            }}
             // The flag sits outside the card and opens it; its click must not close it first.
             onInteractOutside={(e) => {
               if ((e.target as HTMLElement | null)?.closest?.(`[${DOOR}]`)) e.preventDefault();

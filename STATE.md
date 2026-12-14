@@ -3,7 +3,7 @@
 Updated: 2026-12-14T12:30:00.000Z
 
 ## Done
-- **Auto-runs slice 3 (2026-12-14, `feat/auto-run-card`)** ADR 0065. One card under the pill (sheet on iPhone) replaces the old window, held to 60 words and 8 presses.
+- **Auto-runs slice 3 (2026-12-14, `feat/auto-run-card`)** ADR 0065. One card under the pill (sheet on iPhone) replaces the old window: 60 words, 8 presses.
 - **Calm 04 (2026-12-14, `feat/calm-title-bar`)** Calm Mac title bar: thread menu plus inspector; usage from 80%. Mocks in the repo.
 - **Auto-runs slices 1-2 (2026-12-13, `feat/auto-run-dispatcher`)** ADR 0065. Honest endings and a self-starting dispatcher with per-job picks, retries and 7d cleanup.
 
