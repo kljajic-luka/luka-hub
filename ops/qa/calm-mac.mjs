@@ -39,6 +39,19 @@ try {
         assert.equal(page.some(c => c.region === "composer"), surface === "thread");
         assert(![...page, ...sidebar].some(c => /^(Collapse sidebar|Show inspector|Hide inspector)/i.test(c.label)));
       }
+      // ADR 0066 slice 04: in the Mac app the calm title bar is the title menu and the two AppKit
+      // buttons. A real click opens the menu under the native toolbar; the gap beside it is free.
+      const header = JSON.parse(report.thread.web).filter(c => c.region === "header").map(c => c.label);
+      const bar = report.titleBar;
+      console.log(JSON.stringify({ fixture, header, titleBar: bar }));
+      if (fixture === "legacy") assert.equal(bar.titleMenu, "none");
+      else {
+        assert.match(header[0], /Thread menu$/);
+        assert.equal(header.length, fixture === "idle" ? 1 : 3, header.join(" | "));
+        assert.deepEqual(JSON.parse(bar.titleMenu), ["rename", "pin", "density", "sound", "search", "usage", "auto-runs", "friction"]);
+        assert.equal(bar.dragFree, true);
+        assert.equal(bar.closed, "true");
+      }
     } finally {
       hub.child.kill("SIGKILL");
     }

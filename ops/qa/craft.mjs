@@ -11,6 +11,7 @@ import { armEscTimerInPage, backdropFiltersInPage, composerControlsInPage, focus
 import { writeLongStream } from "./fixtures/longStream.mjs";
 import { auditCalm } from "./craft/calmAudit.mjs";
 import { rollback } from "./craft/calmRollback.mjs";
+import { titleBar } from "./craft/calmTitleBar.mjs";
 import { CHECKS } from "./craft/config.mjs";
 import { BASELINE, compareToBaseline, countByKey, lintTokens, readBaseline } from "./craft/lint.mjs";
 import { CEILING_MS, motionCeiling } from "./craft/motion.mjs";
@@ -89,7 +90,7 @@ if (CHECKS["motion-ceiling"].mode !== "skip") {
 }
 
 // ---- browser checks ----
-const browserIds = ["idle-chroma", "webfonts", "mac-conventions", "keyboard-motion", "press", "inspector", "inspector-overview", "changes-review", "review-comments", "files-context", "a11y-modes", "focus-ring", "sidebar-row-height", "stream-perf", "stream-shift", "composer", "tidy-stream", "thread-open", "calm-rollback", "calm-audit"];
+const browserIds = ["idle-chroma", "webfonts", "mac-conventions", "keyboard-motion", "press", "inspector", "inspector-overview", "changes-review", "review-comments", "files-context", "a11y-modes", "focus-ring", "sidebar-row-height", "stream-perf", "stream-shift", "composer", "tidy-stream", "thread-open", "calm-rollback", "calm-title-bar", "calm-audit"];
 const streamSeconds = Number(valueOf("--stream-seconds") ?? 20);
 const wantBrowser = !has("--static") && browserIds.some((id) => CHECKS[id].mode !== "skip");
 if (wantBrowser) {
@@ -133,6 +134,8 @@ async function runBrowser(chromeBin) {
       return page;
     };
     const fn = (f) => `(${f.toString()})()`;
+    // The calm layout's switch (utils/calmUi.ts), as the palette command flips it.
+    const setCalm = (page, on) => page.evaluate(`(localStorage.setItem("calmUi", "${on ? 1 : 0}"), window.dispatchEvent(new Event("luka:calmUi")), true)`);
     // Uncommitted sits beside This thread, the default since ADR 0058 slice 3.
     const openUncommitted = async (page) => {
       await page.waitFor('[data-craft="changes-review"] [role=tab]', 10_000);
@@ -296,8 +299,28 @@ async function runBrowser(chromeBin) {
       s = await shell();
       const left = await page.evaluate("window.__lukaMotion ? window.__lukaMotion.running() : 0");
       if (s?.width !== 380 || left !== 0) problems.push(`760 ms after the click: ${s?.width} px, ${left} spring(s) still running`);
+      // ADR 0066 slice 04: the calm title bar keeps the same button, shortcut, width and springs.
+      await setCalm(page, true);
+      await page.waitFor('[data-craft="title-menu"]', 10_000).catch(() => problems.push("Calm UI: no title menu"));
+      s = await shell();
+      if (s?.open !== "true" || s?.width !== 380) problems.push(`Calm UI moved the open inspector: open ${s?.open}, ${s?.width} px`);
+      await page.press("Alt+Meta+i");
+      await page.sleep(40);
+      s = await shell();
+      if (s?.open !== "false" || s?.moving) problems.push(`Calm UI, ⌥⌘I close: open ${s?.open}, ${s?.moving} running animation(s)`);
+      await page.sleep(450);
+      const calmButton = await page.evaluate(`(() => { const b = document.querySelector('header button[aria-pressed][aria-label="Show inspector"]'); if (!b) return null; const r = b.getBoundingClientRect(); const x = r.x + r.width / 2, y = r.y + r.height / 2; return { x, y, hit: b.contains(document.elementFromPoint(x, y)) }; })()`);
+      if (!calmButton?.hit) problems.push("Calm UI: the inspector button is missing or covered");
+      else {
+        await page.mouseDown(calmButton.x, calmButton.y);
+        await page.mouseUp(calmButton.x, calmButton.y);
+        await page.sleep(760);
+        s = await shell();
+        if (s?.open !== "true" || s?.width !== 380) problems.push(`Calm UI, a click on the button: open ${s?.open}, ${s?.width} px`);
+      }
+      await setCalm(page, false);
       await page.evaluate(`(() => { for (const k of Object.keys(localStorage)) if (k.startsWith("luka_hub_inspector:")) localStorage.removeItem(k); return true; })()`);
-      record("inspector", problems.length === 0, problems.length ? `${problems.length} problem(s)` : "⌥⌘I instant, toolbar springs, width and open state kept per project", problems.length ? problems : undefined);
+      record("inspector", problems.length === 0, problems.length ? `${problems.length} problem(s)` : "⌥⌘I instant, toolbar springs, width and open state kept per project, the same with Calm UI on", problems.length ? problems : undefined);
       await page.close();
     }
 
@@ -387,8 +410,27 @@ async function runBrowser(chromeBin) {
         s = await state();
         if (s.width >= 900 || s.split !== "false") problems.push(`at a ${s.width} px pane split is ${s.split}`);
       }
+      // ADR 0066 slice 04: with Calm UI on the badge is still in the title bar, says the same and
+      // opens the same review under a real click.
+      const badgeBefore = await page.evaluate(`document.querySelector("[data-review-badge]")?.title ?? ""`);
+      await setCalm(page, true);
+      await page.waitFor('[data-craft="title-menu"]', 10_000).catch(() => problems.push("Calm UI: no title menu"));
+      await page.sleep(300);
+      if (!(await page.evaluate(`!!document.querySelector('[data-craft="changes-review"]')`))) problems.push("Calm UI closed the open review");
+      await page.press("Alt+Meta+i");
+      await page.sleep(500);
+      if (await page.evaluate(`document.querySelector('[data-craft="inspector-shell"]')?.dataset.open`) !== "false") problems.push("Calm UI: ⌥⌘I did not close the review");
+      const calmBadge = await page.evaluate(`(() => { const b = document.querySelector("header [data-review-badge]"); if (!b) return null; const r = b.getBoundingClientRect(); const x = r.x + r.width / 2, y = r.y + r.height / 2; return { x, y, title: b.title, hit: b.contains(document.elementFromPoint(x, y)) }; })()`);
+      if (!calmBadge?.hit) problems.push("Calm UI: the changes badge is missing or covered");
+      else {
+        if (calmBadge.title !== badgeBefore) problems.push(`Calm UI changed the badge: "${calmBadge.title}" was "${badgeBefore}"`);
+        await page.mouseDown(calmBadge.x, calmBadge.y);
+        await page.mouseUp(calmBadge.x, calmBadge.y);
+        await page.waitFor('[data-craft="changes-review"] [data-review-file]', 10_000).catch(() => problems.push("Calm UI: a click on the badge did not open the review"));
+      }
+      await setCalm(page, false);
       await page.evaluate(clean);
-      record("changes-review", problems.length === 0, problems.length ? `${problems.length} problem(s)` : "opens on This thread, an unsaved turn says so, Uncommitted matches the badge, Viewed 1 of 2, split only at ≥ 900 px", problems.length ? problems : undefined);
+      record("changes-review", problems.length === 0, problems.length ? `${problems.length} problem(s)` : "opens on This thread, an unsaved turn says so, Uncommitted matches the badge, Viewed 1 of 2, split only at ≥ 900 px, the badge opens it the same with Calm UI on", problems.length ? problems : undefined);
       await page.close();
     }
 
@@ -859,6 +901,10 @@ async function runBrowser(chromeBin) {
     if (CHECKS["calm-rollback"].mode !== "skip") {
       await rollback(browser, path.join(scratch, "rollback"), proof);
       record("calm-rollback", true, "⌘K twice during a stream, queued chip, draft, selection and Settings reload at both widths");
+    }
+    if (CHECKS["calm-title-bar"].mode !== "skip") {
+      const notes = await titleBar(browser, path.join(scratch, "title-bar"), proof);
+      record("calm-title-bar", true, "2 controls at rest, 8 menu actions by pointer and keys, ⌃O, 79/80% on both windows, out, stale, dirty, and every send went out", notes);
     }
     if (CHECKS["calm-audit"].mode !== "skip") {
       const samples = await auditCalm(browser, scratch, proof);
