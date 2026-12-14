@@ -2,6 +2,10 @@
 
 Older lessons moved out of `docs/LESSONS.md` when it went over 40 (ADR 0042 decision 14, ledger B13). Newest moves on top; each block keeps the lessons word for word.
 
+## 2026-12-14 (moved by auto-runs slice 4)
+
+- 2026-12-11: A new craft check failed only after another check had left the inspector open, because the checks share one browser profile → each browser check clears the localStorage keys it depends on at its start and at its end.
+
 ## 2026-12-14 (moved by calm 05)
 
 - 2026-12-11: A typecheck in a worktree failed on react-markdown types the change never touched, because its `node_modules` was older than `main`'s lockfile → run `npm ci` in the worktree (and re-link `@luka-ai-hub/*`) before chasing a type error outside your change.

@@ -6,7 +6,6 @@ Most arrive from the session retro (ADR 0025) once Luka accepts them; add one yo
 <!-- Example (format is fixed: `- YYYY-MM-DD: <situation or mistake> → <rule>`):
 -->
 
-- 2026-12-11: A new craft check failed only after another check had left the inspector open, because the checks share one browser profile → each browser check clears the localStorage keys it depends on at its start and at its end.
 - 2026-12-11: Ended replies with plain-text questions ("start both, or only the feel session?") that Luka could miss, since nothing flagged that his answer was needed → ask every question as an interactive, clickable question with options and the recommended one first (`AGENTS.md` rule 5); never leave one as text.
 - 2026-12-11: The iPhone app in the simulator sat on "Connecting to Luka Hub…" against a plain-http QA hub because App Transport Security blocks http → to check a web change in the simulator, add `NSAllowsLocalNetworking` to the scratch build's `Info.plist`, re-sign with `codesign -f -s -`, and set `hubURL` with `simctl spawn booted defaults write`; never commit the key.
 - 2026-12-11: A zsh loop over `${(k)parameters[(I)GIT_CONFIG_*]}` to unset variables was refused by the Bash safety check → check the hub-session variables with `env | grep` and drop them with `env -u NAME`.
@@ -46,3 +45,4 @@ Most arrive from the session retro (ADR 0025) once Luka accepts them; add one yo
 - 2026-12-13: A cached Claude usage screen hid a blocked refresh → verify a cold read with the exact child environment, and reject retry notices even when both meters are visible.
 - 2026-12-14: Two full check runs failed only on the STATE.md cap, because the file was trimmed by eye → after editing STATE.md, print its length and run `packages/core/test/brain.test.ts` before the full checks.
 - 2026-12-14: Splitting a WIP commit with `git reset --soft origin/main` after main had moved put the old tree on the new base, and the next commits would have reverted another PR's files → reset only to the branch's own base (`git merge-base HEAD origin/main`), then merge main as its own step and read `git status` before committing.
+- 2026-12-14: A run burned two repair turns on red tests that only a busy Mac made red, and a picture pair showed no change at all; every scratch rehearsal had passed → after a feature that acts by itself ships, watch one real run from start to end and open what it shows before calling it done.

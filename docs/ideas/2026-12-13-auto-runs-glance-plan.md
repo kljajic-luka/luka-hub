@@ -111,7 +111,7 @@ One PR per slice, in this order. Each leaves the app working, so it can stop aft
 *Built (2026-12-14):* The server writes the page line by line (`apps/server/src/autoRun/page.ts`, `run.page`), the app draws it (`apps/web/src/components/AutoRunPage.tsx`, `hooks/useAutoRunPage.ts`). Its rows match `mockup.html` to one pixel, on the Mac (also with Calm UI) and the iPhone. Before and after are the QA kit's own shots of `main` and of the change, cropped to what changed (`pictures.ts`). Every ending has its one action on the page and on the card's button, and the bar above the thread is gone. New on the server: Merge and Close for a pull request that waits, "Fix it in a thread", more detail on a job, follow-up jobs, and a conversation that can go on after its folder was cleaned up. `ops/qa/rehearsals/auto-run-page-pictures.mjs` compares the page with the mockup in numbers, `auto-run-glance.mjs` presses every button for real, and `npm run craft` has the check `auto-run-page`.
 *Where the build differs from the pictures:* see "Decisions in slice 4" below.
 
-**5. Remove and prove.** Ratings and yield leave the app and the Morning Brief (the tables stay). Docs: `docs/auto-run.md` rewritten short, `docs/ui-spec.md`, ADR status, ledger row R12, the seat-order idea closed. Then the real runs.
+**5. Remove and prove.** Ratings and yield leave the app and the Morning Brief (the tables stay). Docs: `docs/auto-run.md` rewritten short, `docs/ui-spec.md`, ADR status, ledger row R12, the seat-order idea closed. The real runs are done (see "The real runs").
 
 ## How it is tested
 
@@ -152,6 +152,31 @@ Decided while building, without a question because the pictures and the plan do 
 - **A job nobody named yet shows Luka's own first words on its page**, with more room than the 40 characters of the card.
 - **Details stays where Luka left the page.** A running job's conversation does not scroll by itself.
 
+## The real runs (2026-12-14, on the live hub)
+
+Three real problems, one per agent, and one Undo. Nobody touched a run; the only thing asked of Luka was one answer.
+
+| Job | Agent | How it went |
+|---|---|---|
+| A reply from two days ago said "yesterday" | Claude, Sonnet 5.5 | Merged on the first try in 13 minutes (#275) |
+| A new thread's stand-in title showed "## Goal" and cut words | Codex, GPT-6.2-Sol | First try red under load, second try merged (#277) |
+| A microphone in the Auto-runs input (Luka's own job) | Gemini 4 Hydrogen | Asked Luka one question and went on in the same conversation; the review then found that a dictation on the iPhone would also land in the thread's box; second try merged (#280) |
+| Undo of the first one | | One press, one confirm in the same button, revert pull request #281 |
+
+What the runs showed, fixed in #278:
+
+- **Red only because the Mac was busy.** Four lanes tested at once and five-second timeouts failed in files nobody had touched. The failed files now run once more, alone; `verify` still decides.
+- **Two equal pictures** for twelve pixels of a pulsing dot. Only a change an eye can see counts now.
+- **A second pull request next to an open one.** A run that breaks after its pull request is open now leaves that one for Luka (row 7).
+- **Git buttons in the header of a job page,** "Running cd…" as the line of a working agent, and a title that ended on "and".
+- **Accounts paused in the old window** had no way back in the app, and the card called them out of usage. The card now says who paused them and Resume lifts it (#272).
+
+Known limits, not fixed:
+
+- When much of a screen moves between two shots, the pictures show the whole window, and the change is small in it (the Codex job).
+- Pictures made before #278 stay as they are.
+- F4 ("no auto runs work on Antigravity") ended as "Two agents couldn't make it happen". Gemini's runs do work since #248; Luka can close it or add a detail.
+
 ## Kickoff for slice 5 (copy from here)
 
 Model: **Opus 5.5**, thinking **high**.
@@ -163,7 +188,7 @@ Section: 3 · Auto-runs · 4/5
 Build slice 5, the last one, of the Auto-runs rebuild in Luka Hub (repo kljajic-luka/luka-hub, ADR 0065): remove what is left of the old window and prove the new one. Slices 1 to 4 are on main.
 
 Read first, in this order:
-1. docs/ideas/2026-12-13-auto-runs-glance-plan.md ("Slices", "How it is tested", the "Built" notes, "Decisions in slice 4")
+1. docs/ideas/2026-12-13-auto-runs-glance-plan.md ("Slices", "How it is tested", the "Built" notes, "Decisions in slice 4", "The real runs")
 2. docs/adr/0065-auto-runs-glance.md (decisions 1, 3 and 7, "Consequences")
 3. AGENTS.md, docs/LESSONS.md, docs/auto-run.md, the ledger row R12 in docs/research/2026-12-08-autorun-verified-upgrade-loop/ledger.md
 
@@ -173,7 +198,7 @@ Docs: rewrite docs/auto-run.md short (what it is, the card, the job page, every 
 
 Rules: fetch origin and work in a fresh worktree from origin/main. The main checkout runs the live hub: never build, pull or switch branches there. Keep the merge gate, the proof, the size limits and the protected paths exactly as strong as they are. Old ledger rows still read. No new features.
 
-Prove it: node ops/qa/checks.mjs, node ops/qa/rehearsals/auto-run-glance.mjs on a scratch hub, node ops/qa/rehearsals/auto-run-page-pictures.mjs. Then, a week after slice 4 went live, read the live hub's jobs without changing them: is any job stuck, lost or wrongly called fixed? List each job with its ending and check three "fixed" ones against main by hand.
+Prove it: node ops/qa/checks.mjs, node ops/qa/rehearsals/auto-run-glance.mjs on a scratch hub, node ops/qa/rehearsals/auto-run-page-pictures.mjs. Then, on 2026-12-21 or later (a week after slice 4 went live on 2026-12-14), read the live hub's jobs without changing them: is any job stuck, lost or wrongly called fixed? List each job with its ending and check three "fixed" ones against main by hand.
 
 Finish: one PR with auto-merge, watched until MERGED. Update STATE.md and the plan's status, archive the sessions of this workstream and delete its sidebar section, and tell Luka in a few plain sentences what is gone, what is left and what you could not verify.
 ```
