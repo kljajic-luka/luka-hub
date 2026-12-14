@@ -1341,6 +1341,8 @@ export async function* streamChat(
     preThreadKey?: string;
     /** Approval key matching the heavy-send check when Luka confirmed sending it. */
     heavySendApproval?: string;
+    /** Approval keys for masked pictures Luka chose to send natively. */
+    pictureSecretApprovals?: string[];
     /** A follow-up the hub holds: it sends its own copy. `auto`: the page sends it, not a tap. */
     followUp?: { id: string; auto: boolean };
   } & HandoffOptions,
@@ -2653,10 +2655,12 @@ export async function previewAttachmentSend(
     threadId?: string | null;
     agent: string;
     persona?: string;
+    mode?: ThreadMode;
     prompt?: string;
     explicitTarget?: boolean;
     switchAgent?: boolean;
     attachments: AttachmentSendItemInput[];
+    pictureSecretApprovals?: string[];
   },
   signal?: AbortSignal
 ): Promise<AttachmentSendPreview> {
@@ -2668,9 +2672,13 @@ export async function previewAttachmentSend(
       threadId: input.threadId ?? undefined,
       agent: input.agent,
       ...(input.persona ? { persona: input.persona } : {}),
+      ...(input.mode ? { mode: input.mode } : {}),
       ...(input.prompt !== undefined ? { prompt: input.prompt } : {}),
       ...(input.explicitTarget ? { explicitTarget: true } : {}),
       ...(input.switchAgent ? { switchAgent: true } : {}),
+      ...(input.pictureSecretApprovals?.length
+        ? { pictureSecretApprovals: input.pictureSecretApprovals }
+        : {}),
       attachments: input.attachments
     })
   });

@@ -1,8 +1,10 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import {
   formatPreparedAttachmentBody,
+  selectedImageMode,
   selectedPages,
   type AttachmentImageSize,
+  type AttachmentPictureMode,
   type AttachmentPreviewBlock,
   type AttachmentSendPreview
 } from "@luka-ai-hub/core/attachments";
@@ -70,6 +72,9 @@ export interface AttachmentTileStripProps {
   /** The pages of a document he wants to send. Null: all of them. */
   onSelectPages: (clientItemId: string, pages: number[] | null) => void;
   onSelectSize: (clientItemId: string, size: AttachmentImageSize) => void;
+  onSelectMode?: (clientItemId: string, mode: AttachmentPictureMode) => void;
+  onApprovePictureSecret?: (approvalKey: string) => void;
+  onRevokePictureSecret?: (approvalKey: string) => void;
   /** Shortcuts for a screenshot of an error. A tap only writes words into the box. */
   chips?: readonly ScreenshotChip[];
   onChip?: (chip: ScreenshotChip) => void;
@@ -165,6 +170,9 @@ export function AttachmentTileStrip({
   onCloseViewer,
   onSelectPages,
   onSelectSize,
+  onSelectMode,
+  onApprovePictureSecret,
+  onRevokePictureSecret,
   chips = [],
   onChip
 }: AttachmentTileStripProps) {
@@ -813,11 +821,68 @@ export function AttachmentTileStrip({
                             <Loader2 aria-hidden className="h-4 w-4 shrink-0 motion-safe:animate-spin" />
                             <span>{pictureTruth(viewerBlock, engineLabel)}</span>
                           </div>
-                        ) : viewerBlock.deliveryMode === "inline_text" ? (
+                        ) : viewerBlock.deliveryMode === "inline_text" || viewerBlock.imageDelivery === "native" ? (
                           <>
                             {viewerBlock.image && (
                               <div data-agent-sees-truth className="att-agent-sees-note text-fg">
                                 <span>{pictureTruth(viewerBlock, engineLabel)}</span>
+                              </div>
+                            )}
+                            {viewerBlock.image?.secretHeld && viewerBlock.image.secretApprovalKey && (
+                              <div data-picture-secret-hold className="att-secret-hold" role="region" aria-label="Secret check in picture">
+                                {viewerBlock.image.secretApproved ? (
+                                  <>
+                                    <p className="text-meta text-fg">
+                                      Unmasked picture approved for {engineLabel}.
+                                    </p>
+                                    {onRevokePictureSecret && (
+                                      <div className="att-secret-hold-actions">
+                                        <button
+                                          type="button"
+                                          data-revoke-picture-secret
+                                          onClick={() => onRevokePictureSecret(viewerBlock.image!.secretApprovalKey!)}
+                                          className="att-page"
+                                        >
+                                          Hold picture back
+                                        </button>
+                                      </div>
+                                    )}
+                                  </>
+                                ) : (
+                                  <>
+                                    <p className="text-meta font-medium text-fg">
+                                      The hub hid secret-like text, so the picture itself is held back.
+                                    </p>
+                                    <div className="att-secret-hold-actions">
+                                      <button
+                                        type="button"
+                                        data-keep-picture-text-only
+                                        onClick={onCloseViewer}
+                                        className="att-page"
+                                      >
+                                        Send text only
+                                      </button>
+                                      {onApprovePictureSecret && (
+                                        <button
+                                          type="button"
+                                          data-approve-picture-secret
+                                          onClick={() => onApprovePictureSecret(viewerBlock.image!.secretApprovalKey!)}
+                                          className="att-page"
+                                        >
+                                          Send picture anyway
+                                        </button>
+                                      )}
+                                      <button
+                                        type="button"
+                                        data-remove-secret-picture
+                                        onClick={() => onRemove(viewerTile.item.clientItemId)}
+                                        className="att-page"
+                                      >
+                                        Remove
+                                      </button>
+                                    </div>
+                                  </>
+                                )}
                               </div>
                             )}
                             {[...documentNotes(viewerBlock), ...pictureNotes(viewerBlock)].map((note) => (
@@ -852,6 +917,36 @@ export function AttachmentTileStrip({
                         ) : (
                           <div data-agent-sees-metadata-only className="att-agent-sees-metadata">
                             <p className="text-ui font-medium text-fg">Name only</p>
+                            {viewerBlock.image?.secretHeld && viewerBlock.image.secretApprovalKey && (
+                              <div data-picture-secret-hold className="att-secret-hold mt-2" role="region" aria-label="Secret check in picture">
+                                <p className="text-meta font-medium text-fg">
+                                  The hub hid secret-like text, so the picture itself is held back.
+                                </p>
+                                <div className="att-secret-hold-actions">
+                                  <button type="button" data-keep-picture-text-only onClick={onCloseViewer} className="att-page">
+                                    Send text only
+                                  </button>
+                                  {onApprovePictureSecret && (
+                                    <button
+                                      type="button"
+                                      data-approve-picture-secret
+                                      onClick={() => onApprovePictureSecret(viewerBlock.image!.secretApprovalKey!)}
+                                      className="att-page"
+                                    >
+                                      Send picture anyway
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    data-remove-secret-picture
+                                    onClick={() => onRemove(viewerTile.item.clientItemId)}
+                                    className="att-page"
+                                  >
+                                    Remove
+                                  </button>
+                                </div>
+                              </div>
+                            )}
                             <p className="mt-1 text-meta text-fg-2">
                               {viewerBlock.metadataOnlyReason ||
                                 "The contents of this file were not included. Only its name, type and size are known."}
@@ -923,7 +1018,18 @@ export function AttachmentTileStrip({
                     block={viewerBlock}
                     selection={viewerTile.item.selection}
                     scope={scope}
+                    engineLabel={engineLabel}
+                    canToggleMode={Boolean(
+                      onSelectMode &&
+                        viewerBlock.image &&
+                        !viewerBlock.image.reading &&
+                        !viewerBlock.image.secretHeld &&
+                        (viewerBlock.imageDelivery === "native" ||
+                          (selectedImageMode(viewerTile.item.selection) === "ocr" &&
+                            viewerBlock.image.pictureOmittedReason === "You chose text only for this picture."))
+                    )}
                     onSize={(size) => onSelectSize(viewerTile.item.clientItemId, size)}
+                    onSelectMode={onSelectMode ? (mode) => onSelectMode(viewerTile.item.clientItemId, mode) : undefined}
                   />
                 )}
 
@@ -964,7 +1070,15 @@ export function AttachmentTileStrip({
                             ? `Picture size: ${PICTURE_SIZE_LABELS[viewerTile.item.selection.resizePreset]}`
                             : null,
                           viewerTile.item.selection.mode
-                            ? `Mode: ${viewerTile.item.selection.mode}`
+                            ? `Mode: ${
+                                viewerTile.item.selection.mode === "vision"
+                                  ? "Picture only"
+                                  : viewerTile.item.selection.mode === "ocr"
+                                    ? "Text only"
+                                    : viewerTile.item.selection.mode === "auto"
+                                      ? "Picture and text"
+                                      : viewerTile.item.selection.mode
+                              }`
                             : null
                         ]
                           .filter(Boolean)
