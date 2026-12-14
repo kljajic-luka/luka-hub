@@ -701,6 +701,8 @@ export interface AutoRunWaitingView {
   sentence: string;
   until?: string;
   agent?: string;
+  /** An account Luka paused by hand: Resume on the card lifts it. */
+  byLuka?: true;
 }
 
 // ---- The card under the pill (ADR 0065, look B). The server decides every line of it. ----

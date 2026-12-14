@@ -563,6 +563,11 @@ export class AutoRunLedger {
     return until.getTime() > this.now().getTime() ? until : null;
   }
 
+  /** Lifts every pause Luka set on one account; a pause after a used-up limit stays. */
+  resumeHandPaused(): void {
+    for (const slot of Object.keys(this.read().pausedUntil).map(Number)) if (this.pauseReason(slot) === "luka") this.resume(slot);
+  }
+
   pauseReason(slot: number): "quota" | "luka" | null {
     if (!this.pausedUntil(slot)) return null;
     return this.read().pauseReasons?.[String(slot)] ?? "quota";

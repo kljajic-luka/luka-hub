@@ -292,6 +292,42 @@ describe("auto-run service and routes", () => {
     expect(service.state().glance).toMatchObject({ paused: true, calm: { title: "Paused", sub: "3 jobs are waiting", button: "resume" } });
   });
 
+  it("a title no account could write at the hub start is asked for again on Resume and after a run", async () => {
+    let free = false;
+    let asked = 0;
+    const { service, db, call } = setup(fakeShell({ numstat }).shell, fakeTurn(writes()).turn, {
+      autoDispatch: false,
+      nameJob: async (id) => {
+        asked += 1;
+        return free ? (db.findings.setShortTitle(id, "Sidebar flickers on return")?.shortTitle ?? null) : null;
+      }
+    });
+    const job = (await call("POST", "/api/findings/friction", { note: `The sidebar flickers ${"again and again ".repeat(6)}`, route: "/" })).body.finding as { id: number };
+    await service.start();
+    await service.naming;
+    expect(asked).toBeGreaterThan(0);
+    expect(db.findings.get(job.id)?.shortTitle).toBeNull();
+    free = true;
+    service.setPaused(false);
+    await service.naming;
+    expect(db.findings.get(job.id)?.shortTitle).toBe("Sidebar flickers on return");
+  });
+
+  it("a single account paused in the old window is named on the card, and Resume lifts it (but not a used-up limit)", async () => {
+    const { service, call, db } = setup(fakeShell({ numstat }).shell, fakeTurn(writes()).turn);
+    service.runner.ledger.pause(9, 5, "luka");
+    service.runner.ledger.pause(1, 3, "luka");
+    service.runner.ledger.pause(3, 4, "quota");
+    for (const f of db.findings.list({ statuses: ["queued"], limit: 50 })) db.findings.decline(f.id, "", new Date());
+    await call("POST", "/api/findings/friction", { note: "The sidebar flickers", route: "/thread" });
+    await service.dispatcher.wake("job_added");
+    expect(service.state().waiting).toMatchObject({ byLuka: true });
+    expect(service.state().glance.calm).toMatchObject({ sub: expect.stringMatching(/^You paused \w+ by hand$/), button: "resume" });
+    service.dispatcher.stop();
+    await call("PUT", "/api/auto-runs/pause", { paused: false });
+    expect([9, 1, 3].map((s) => service.runner.ledger.pauseReason(s))).toEqual([null, null, "quota"]);
+  });
+
   it("validates the cap, pauses and steers", async () => {
     const m = fakeShell({ numstat });
     const { call } = setup(m.shell, fakeTurn(writes()).turn);

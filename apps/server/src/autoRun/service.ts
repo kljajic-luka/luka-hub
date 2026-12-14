@@ -671,17 +671,30 @@ export class AutoRunService {
     if (recovered.length) this.opts.log?.(`[auto-run] recovered ${recovered.length} orphaned run(s) after a restart.`);
     this.changed(true);
     if (this.opts.autoDispatch !== false) void this.dispatcher.wake("hub_start");
-    this.naming = this.nameOldJobs().catch((err: unknown) => {
-      this.opts.log?.(`[auto-run] naming old jobs failed: ${err instanceof Error ? err.message : String(err)}`);
-      return 0;
-    });
+    this.nameInBackground();
     return recovered;
   }
+
+  /** One naming pass at a time. Nothing waits for it. */
+  private nameInBackground(): void {
+    if (!this.started || this.namingNow) return;
+    this.namingNow = true;
+    this.naming = this.nameOldJobs()
+      .catch((err: unknown) => {
+        this.opts.log?.(`[auto-run] naming old jobs failed: ${err instanceof Error ? err.message : String(err)}`);
+        return 0;
+      })
+      .finally(() => {
+        this.namingNow = false;
+      });
+  }
+  private namingNow = false;
 
   /**
    * Jobs from before short titles existed get one, in code (ADR 0065): the title itself when
    * it fits the card, otherwise a naming call on Luka's whole note. One at a time, in the
-   * background, at every hub start, so a call that failed is tried again then.
+   * background, at every hub start, after every run and on Resume: a call that failed, or that
+   * found every account paused or out of usage, is tried again then.
    */
   async nameOldJobs(): Promise<number> {
     const store = this.opts.db.findings;
@@ -924,6 +937,11 @@ export class AutoRunService {
     this.runner.ledger.setPaused(paused);
     // Resume is the one way back in the app, so it also lifts a STOP file left from the old kill switch.
     if (!paused && this.runner.killSwitchOn) fs.rmSync(this.runner.stopFile, { force: true });
+    // And the pauses of single accounts, which the old window set and nothing in the app shows any more.
+    if (!paused) {
+      this.runner.ledger.resumeHandPaused();
+      this.nameInBackground();
+    }
     this.changed(true);
     if (this.started && this.opts.autoDispatch !== false) {
       void this.dispatcher.wake(paused ? "paused" : "pause_lifted");
@@ -1757,6 +1775,7 @@ export class AutoRunService {
   }
 
   private finished(rec: AutoRunRecord): void {
+    this.nameInBackground();
     this.turns.delete(rec.id);
     this.stepAt.delete(rec.id);
     try {

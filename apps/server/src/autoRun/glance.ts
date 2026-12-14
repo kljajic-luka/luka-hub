@@ -370,7 +370,9 @@ export function buildGlance(input: GlanceInput): AutoRunGlance {
     else if (signIn) calm = { title: line(input.waiting!.sentence), sub: waitingLine(waitingTotal), button: "sign-in" };
     else if (input.waiting && waitingTotal > 0) {
       const w = input.waiting;
-      calm = { title: line(w.sentence), sub: w.kind === "usage" && w.agent ? `${w.agent} is first to have usage again` : waitingLine(waitingTotal) };
+      // An account Luka paused by hand is not out of usage; the one Resume of the card lifts it.
+      if (w.byLuka) calm = { title: line(w.sentence), sub: `You paused ${w.agent ?? "it"} by hand`, button: "resume" };
+      else calm = { title: line(w.sentence), sub: w.kind === "usage" && w.agent ? `${w.agent} is first to have usage again` : waitingLine(waitingTotal) };
     } else if (waitingTotal > 0) calm = { title: "Starting", sub: waitingLine(waitingTotal) };
     else calm = { title: "All quiet", sub: "Add something and it starts by itself" };
   }
