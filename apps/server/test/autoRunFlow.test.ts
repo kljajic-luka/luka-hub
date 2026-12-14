@@ -684,6 +684,9 @@ describe("browser proofs and screenshot audit (ADR 0032, slice 4)", () => {
       new Date()
     );
     const m = fakeShell({ numstat: qaNumstat, redFiles: qaRed });
+    // What the hub found itself never starts until Luka accepts it (ADR 0065, decision 13).
+    await expect(fixture(m.shell, fakeTurn(writes(goodResult, goodQaProof)).turn, { findings }).runOne(1, "")).rejects.toThrow(/No finding is queued/);
+    findings.approveAllQa(new Date());
     const rec = await fixture(m.shell, fakeTurn(writes(goodResult, goodQaProof)).turn, { findings }).runOne(1, "");
     expect(rec.status).toBe("merged");
     expect(rec.proof?.receipt?.kind).toBe("qa-script");
@@ -853,6 +856,9 @@ describe("finding queue (ADR 0032, slice 2)", () => {
     expect((await runner.startBatch([1, 3], 3)).reasons.map((r) => r.code)).toEqual(["empty_queue", "empty_queue"]);
     expect(sweeps()).toBe(0);
     expect(await runner.sweepMain()).toMatchObject({ status: "done", created: 2 });
+    // What the sweep found waits for Luka's Fix (ADR 0065, decision 13): a Start takes none of it.
+    expect((await runner.startBatch([1, 3], 3)).runs).toHaveLength(0);
+    expect(findings.approveAllQa(new Date())).toHaveLength(2);
     const batch = await runner.startBatch([1, 3], 3);
     // Both the 404 (vitest) and the contrast issue (browser/qa-script) are claimed now.
     expect(batch.runs).toHaveLength(2);
