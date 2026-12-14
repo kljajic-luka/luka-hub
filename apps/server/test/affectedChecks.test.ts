@@ -15,7 +15,7 @@ interface Plan { full: string[] | null; checks: string[]; tests: "all" | string[
 interface Found { file?: string; line?: number; name: string; message: string }
 interface Result { id: string; status: string; failureKind?: string; diagnostics?: Found[] }
 interface Affected {
-  CRAFT_AREAS: Array<{ name: string; files: RegExp; hosts: string[]; craft: string[] }>;
+  CRAFT_SCRIPTS: Record<string, string[]>;
   repoFiles: (root?: string) => string[];
   buildUsers: (files: string[], read: (f: string) => string) => { users: Map<string, Set<string>>; readsRepo: Set<string> };
   planAffected: (input: { changed: string[]; files: string[]; read: (f: string) => string }) => Plan;
@@ -73,25 +73,22 @@ describe("which checks a change affects", { timeout: 30_000 }, () => {
     }
   });
 
-  it("keeps documents and tests away from the browser, and product code on all of craft unless its area is mapped", () => {
+  it("keeps documents and tests away from the browser, and gives product code all of craft", () => {
     expect(plan("docs/ui-spec.md")).toMatchObject({ full: null, craft: [], checks: ["preflight", "test"] });
     expect(plan("apps/web/test/motion.test.ts")).toMatchObject({ craft: [], checks: ["preflight", "lint", "test"] });
-    // The Auto-runs card is in the header of every page: breaking it broke every check when it was mapped.
-    for (const f of ["apps/web/src/components/AutoRunCard.tsx", "apps/web/src/hooks/useAutoRunPage.ts", "apps/web/src/App.tsx", "apps/web/src/styles.css", "apps/web/src/utils/format.ts", "apps/server/src/server.ts", "packages/core/src/types.ts", "apps/web/public/manifest.webmanifest", "apps/web/index.html", "ops/qa/openThread.mjs", "ops/qa/craft/calmPage.mjs", "ops/qa/craft/browser.mjs"]) expect(plan(f).craft, f).toBe("all");
+    // The first two were mapped to a part of craft once, and a seeded crash in each was missed.
+    for (const f of ["apps/web/src/components/AutoRunCard.tsx", "apps/web/src/components/inspector/ChangesReview.tsx", "apps/server/src/company/routes.ts", "apps/web/src/App.tsx", "apps/web/src/styles.css", "apps/web/src/utils/format.ts", "apps/server/src/server.ts", "packages/core/src/types.ts", "apps/web/public/manifest.webmanifest", "apps/web/index.html", "ops/qa/openThread.mjs", "ops/qa/craft/calmPage.mjs", "ops/qa/craft/browser.mjs"]) expect(plan(f).craft, f).toBe("all");
     expect(plan("ops/qa/craft/calmReplies.mjs").craft).toEqual(["calm-replies"]);
-    expect(plan("apps/web/src/components/AutoRunPage.tsx").craft).toEqual(expect.arrayContaining(["auto-run-card", "auto-run-page", "contrast", "focus-ring", "webfonts", "calm-audit-a11y"]));
     // The widest of several changes wins.
-    expect(plan("apps/web/src/components/AutoRunPage.tsx", "apps/web/src/App.tsx").craft).toBe("all");
+    expect(plan("ops/qa/craft/calmReplies.mjs", "apps/web/src/App.tsx").craft).toBe("all");
   });
 
-  it("maps an area only while its files are used inside it or by its named hosts", () => {
+  it("narrows a craft script only while craft.mjs is its one user", () => {
     const { users } = affected.buildUsers(files, read);
-    for (const area of affected.CRAFT_AREAS) {
-      const own = files.filter((f) => area.files.test(f));
-      expect(own.length, area.name).toBeGreaterThan(0);
-      const outside = own.flatMap((f) => [...(users.get(f) ?? [])].filter((u) => u.startsWith("apps/web/src/") && !area.files.test(u) && !area.hosts.includes(u)).map((u) => `${u} uses ${f}`));
-      expect(outside, `${area.name}: add the new user to the area, or let its files run all of craft`).toEqual([]);
-      for (const id of area.craft) expect(craftIds).toContain(id);
+    for (const [script, ids] of Object.entries(affected.CRAFT_SCRIPTS)) {
+      expect(files).toContain(script);
+      if (script.endsWith(".mjs")) expect([...(users.get(script) ?? [])].filter((u) => u.startsWith("ops/") && u !== "ops/qa/affected.mjs"), script).toEqual(["ops/qa/craft.mjs"]);
+      for (const id of ids) expect(craftIds).toContain(id);
     }
   });
 

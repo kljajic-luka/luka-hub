@@ -31,48 +31,21 @@ const FULL = [
   [/^packages\/core\/src\/(?:adapters|attachments|store)\//, "protected area: agent adapters or storage"]
 ];
 
-const group = (id) => CHECK_GROUPS[id] ?? [id];
 const STATIC = ["contrast", "token-lint", "motion-ceiling"];
-/** Boots the hub and the page, so a crash at start is always seen. */
-const SMOKE = ["webfonts", "mac-conventions"];
-/** Every surface with a resting view of the whole app. */
-const SURFACES = ["idle-chroma", "a11y-modes", "focus-ring", "calm-title-bar", ...group("calm-audit")];
 
 /**
- * Areas whose pictures and behaviour stay inside known craft checks. Only for parts that appear
- * on demand: what is on every page, such as the Auto-runs control in the header, can break every
- * check (seeded on 2026-12-14: 27 failed, a narrow mapping had picked 16). `files` must be
- * imported only from the area itself or from `hosts`; a test fails when one gets a new user.
+ * A craft script that only one check uses (a test makes sure). These checks boot their own hub or
+ * no browser at all. Everything else, and all product code, reaches the whole gate. Narrower areas
+ * were tried on 2026-12-14 and dropped: the Auto-runs control is in the header of every page, and
+ * one check that throws also fails the ones after it, so no run could show such a mapping is safe.
  */
-export const CRAFT_AREAS = [
-  {
-    name: "an Auto-runs job's page",
-    files: /^apps\/web\/src\/components\/AutoRunPage\.tsx$/,
-    hosts: ["apps/web/src/App.tsx"],
-    craft: ["auto-run-card", "auto-run-page", ...SURFACES]
-  },
-  {
-    name: "changes review",
-    files: /^apps\/web\/src\/components\/inspector\/(?:ChangesReview|ReviewFileScreen|ReviewLines)\.tsx$/,
-    hosts: ["apps/web/src/components/InspectorPanel.tsx", "apps/web/src/App.tsx"],
-    craft: ["inspector", "inspector-overview", "changes-review", "review-comments", "files-context", "calm-replies", ...SURFACES]
-  }
-];
-
-/** A craft script belongs to one check; everything else under ops/qa/craft/ reaches all of them. */
-const CRAFT_SCRIPTS = {
-  "ops/qa/autoRunCard.mjs": ["auto-run-card", "auto-run-page"],
-  "ops/qa/autoRunPage.mjs": ["auto-run-page"],
-  "ops/qa/craft/calmAudit.mjs": group("calm-audit"),
+export const CRAFT_SCRIPTS = {
+  "ops/qa/craft/calmAudit.mjs": CHECK_GROUPS["calm-audit"],
   "ops/qa/craft/calmMessageBar.mjs": ["calm-message-bar"],
   "ops/qa/craft/calmReplies.mjs": ["calm-replies"],
   "ops/qa/craft/calmRollback.mjs": ["calm-rollback"],
   "ops/qa/craft/calmTitleBar.mjs": ["calm-title-bar"],
-  "ops/qa/craft/calmNative.mjs": [],
-  "ops/qa/craft/baseline.json": STATIC,
-  "ops/qa/craft/lint.mjs": STATIC,
-  "ops/qa/craft/motion.mjs": STATIC,
-  "ops/qa/craft/tokens.mjs": STATIC
+  "ops/qa/craft/baseline.json": STATIC
 };
 
 const git = (root, ...args) => execFileSync("git", ["-c", "core.quotepath=off", ...args], { cwd: root, encoding: "utf8", maxBuffer: 32 * 1024 ** 2, stdio: ["ignore", "pipe", "ignore"] });
@@ -155,10 +128,7 @@ const EVERYTHING = { checks: ["preflight", "typecheck", "lint", "test", "build",
 function craftFor(file, craftScripts) {
   if (Object.hasOwn(CRAFT_SCRIPTS, file)) return CRAFT_SCRIPTS[file];
   if (file.startsWith("ops/")) return craftScripts.has(file) ? null : [];
-  if (!product(file)) return [];
-  if (/^apps\/server\/src\/company\//.test(file)) return SMOKE;
-  const area = CRAFT_AREAS.find((a) => a.files.test(file));
-  return area ? [...STATIC, ...SMOKE, ...area.craft] : null;
+  return product(file) ? null : [];
 }
 
 /**
