@@ -186,6 +186,8 @@ import {
 } from "./utils/attachmentDraftSync.ts";
 import {
   attachmentSendLabel,
+  filterPictureSecretApprovals,
+  pictureSecretApprovalsFromReceipts,
   planAttachmentSend,
   removeSentTiles,
   type AttachmentSendFiles,
@@ -429,11 +431,13 @@ import { SheetGrabber } from "./components/SheetGrabber.tsx";
 import { reduceMotion } from "./utils/a11yFlags.ts";
 import { coerceTidyFrameChoice, type TidyFrameChoice } from "@luka-ai-hub/core/tidyFrame";
 import {
+  withImageMode,
   withImageSize,
   withSelectedPages,
   type AttachmentDraftItem,
   type AttachmentDraftRecord,
   type AttachmentImageSize,
+  type AttachmentPictureMode,
   type AttachmentSendItemInput,
   type AttachmentSendPreview,
   type MessageAttachmentReceipt,
@@ -878,6 +882,9 @@ export function App() {
   const attachmentUploadManagerRef = useRef<AttachmentUploadManager | null>(null);
   const isMobileUploadRef = useRef(false);
   const approvedHeavyKeyRef = useRef<string | null>(null);
+  const [pictureSecretApprovals, setPictureSecretApprovals] = useState<string[]>([]);
+  const pictureSecretApprovalsRef = useRef<string[]>([]);
+  pictureSecretApprovalsRef.current = pictureSecretApprovals;
   const [attachmentPreview, setAttachmentPreview] = useState<AttachmentSendPreview | null>(null);
   const [attachmentPreviewLoading, setAttachmentPreviewLoading] = useState(false);
   const [heavySendPrompt, setHeavySendPrompt] = useState<HeavySendPromptState | null>(null);
@@ -1037,6 +1044,25 @@ export function App() {
           setAttachmentStripsByKey
         );
         scheduleAttachmentDraftSyncRef.current(key);
+      },
+      onSelectMode: (clientItemId: string, mode: AttachmentPictureMode) => {
+        const key = activeStripKeyRef.current;
+        updateStripMapForKey(
+          key,
+          (cur) => {
+            const tile = cur.tiles.find((t) => t.item.clientItemId === clientItemId);
+            return updateTileInPlace(cur, clientItemId, { item: { selection: withImageMode(tile?.item.selection, mode) } });
+          },
+          attachmentStripsRef,
+          setAttachmentStripsByKey
+        );
+        scheduleAttachmentDraftSyncRef.current(key);
+      },
+      onApprovePictureSecret: (approvalKey: string) => {
+        setPictureSecretApprovals((prev) => (prev.includes(approvalKey) ? prev : [...prev, approvalKey]));
+      },
+      onRevokePictureSecret: (approvalKey: string) => {
+        setPictureSecretApprovals((prev) => prev.filter((k) => k !== approvalKey));
       },
       onMoveDelta: (clientItemId: string, delta: -1 | 1) => {
         const key = activeStripKeyRef.current;
@@ -1337,6 +1363,12 @@ export function App() {
     (content: string, files?: MessageAttachmentReceipt[]) => {
       setPrompt(content);
       if (files) {
+        const restoredApprovals = files.flatMap((r) =>
+          r.image?.engine ? pictureSecretApprovalsFromReceipts([r], r.image.engine) : []
+        );
+        if (restoredApprovals.length > 0) {
+          setPictureSecretApprovals((prev) => Array.from(new Set([...prev, ...restoredApprovals])));
+        }
         const key = activeStripKeyRef.current;
         updateStripMapForKey(key, (cur) => putTilesFirst(cur, tilesFromReceipts(files, newTileId)), attachmentStripsRef, setAttachmentStripsByKey);
         scheduleAttachmentDraftSyncRef.current(key);
@@ -3011,6 +3043,8 @@ export function App() {
       files?: AttachmentSendFiles & { clientSendId?: string; draftRevision?: number; preThreadKey?: string };
       /** Approval key matching a heavy-send warning (>10k tokens or >10 images). */
       heavySendApproval?: string;
+      /** Approval keys for masked pictures Luka chose to send natively. */
+      pictureSecretApprovals?: string[];
       /** A follow-up the hub holds: it sends its own copy of the words and files. */
       followUp?: { id: string; auto: boolean };
     } & HandoffOptions): Promise<{ text: string; error?: string; status?: number; code?: string; body?: unknown }> => {
@@ -3108,6 +3142,7 @@ export function App() {
               draftRevision: opts.files?.draftRevision,
               preThreadKey: opts.files?.preThreadKey,
               heavySendApproval: opts.heavySendApproval,
+              pictureSecretApprovals: opts.pictureSecretApprovals ?? opts.files?.pictureSecretApprovals,
               followUp: opts.followUp,
               handoffIntent: opts.handoffIntent,
               handoffOverrideMarkdown: opts.handoffOverrideMarkdown
@@ -3574,6 +3609,7 @@ export function App() {
       tidyFrameShown?: string;
       files?: AttachmentSendFiles & { clientSendId?: string };
       heavySendApproval?: string;
+      pictureSecretApprovals?: string[];
     }) => {
       return await runStreamingTurn(opts);
     },
@@ -3583,8 +3619,16 @@ export function App() {
   /** The files of the request a failed reply answered, ready to go again as one retry. */
   const requestFiles = useCallback((threadId: string, replyId: string, agent: string) => {
     const list = messagesByThreadRef.current[threadId] ?? [];
-    const files = attachmentsEnabled ? filesToSend(requestBefore(list, replyId)?.metadata?.attachments ?? []) : undefined;
-    return files && { ...files, clientSendId: retrySendId(list, replyId, agent) };
+    const rawAttachments = requestBefore(list, replyId)?.metadata?.attachments ?? [];
+    const files = attachmentsEnabled ? filesToSend(rawAttachments) : undefined;
+    const secretApprovals = pictureSecretApprovalsFromReceipts(rawAttachments, agent);
+    return (
+      files && {
+        ...files,
+        clientSendId: retrySendId(list, replyId, agent),
+        ...(secretApprovals.length > 0 ? { pictureSecretApprovals: secretApprovals } : {})
+      }
+    );
   }, [attachmentsEnabled]);
 
   const isWaitingForDecision = useCallback((threadId: string) => {
@@ -3611,8 +3655,10 @@ export function App() {
     let accepted = false;
     let result: Awaited<ReturnType<typeof runStreamingTurn>> | undefined;
     try {
+      const secretApprovals = item.files?.pictureSecretApprovals ?? item.pictureSecretApprovals;
       result = await runStreamingTurn({
         ...(item.files ? { files: item.files, followUp: { id: item.id, auto } } : {}),
+        ...(secretApprovals?.length ? { pictureSecretApprovals: secretApprovals } : {}),
         promptText: item.text,
         provenance: item.provenance,
         agent: item.agent,
@@ -3931,13 +3977,15 @@ export function App() {
       } else showToast(flushed.message, "error");
       return;
     }
+    const secretApprovals = files.pictureSecretApprovals;
     const payload = {
       id, text, attachments: files.items, deviceId: getOrCreateAttachmentDeviceId(), draftRevision: flushed.revision,
       options: {
         agent: item.agent, persona: item.persona, mode: item.mode, provenance: item.provenance,
         tidyFrame: item.tidyFrame, tidyFrameShown: item.tidyFrameShown,
         handoffIntent: item.handoffIntent, handoffOverrideMarkdown: item.handoffOverrideMarkdown,
-        ...(heavySendApproval ? { heavySendApproval } : {})
+        ...(heavySendApproval ? { heavySendApproval } : {}),
+        ...(secretApprovals?.length ? { pictureSecretApprovals: secretApprovals } : {})
       }
     };
     try {
@@ -3946,8 +3994,21 @@ export function App() {
         .catch((err: unknown) => { if (err instanceof ApiError) throw err; return queueFollowUp(threadId, payload); });
       const { item: stored } = queued;
       if (!stored) dropFollowUp(id);
-      else updateQueuedPrompts((prev) => prev.map((q) => (q.id === id
-        ? { ...q, keep: "stored", storedAt: Date.now(), deviceId: stored.deviceId, files: filesToSend(stored.files) } : q)));
+      else updateQueuedPrompts((prev) => prev.map((q) => {
+        if (q.id !== id) return q;
+        const storedApprovals = stored.options.pictureSecretApprovals;
+        const rebuilt = filesToSend(stored.files);
+        return {
+          ...q,
+          keep: "stored",
+          storedAt: Date.now(),
+          deviceId: stored.deviceId,
+          ...(storedApprovals?.length ? { pictureSecretApprovals: storedApprovals } : {}),
+          files: rebuilt
+            ? { ...rebuilt, ...(storedApprovals?.length ? { pictureSecretApprovals: storedApprovals } : {}) }
+            : undefined
+        };
+      }));
       finishSentDraft(key, files);
       if (steer && runsByThreadRef.current[threadId]) stopGeneration(threadId, id);
       else showToast("Follow-up queued");
@@ -4012,6 +4073,10 @@ export function App() {
       attachmentPromptKeyRef.current[threadId] = threadId;
       attachmentDraftRevisionRef.current[threadId] = back.draft.revision;
       updateStripMapForKey(threadId, (cur) => putTilesFirst(cur, items), attachmentStripsRef, setAttachmentStripsByKey);
+      const approvals = files.pictureSecretApprovals ?? item.pictureSecretApprovals;
+      if (approvals?.length) {
+        setPictureSecretApprovals((prev) => Array.from(new Set([...prev, ...approvals])));
+      }
       if (item.text) {
         setPromptForKey(threadId, (current) =>
           // Gone already (a lost answer, or the other device): its words may be here too.
@@ -4162,7 +4227,20 @@ export function App() {
       reportTidied();
       if (files) {
         clearHandoffDraft();
-        await queueWithFiles({ ...queuedItem, files, mode: currentThread.mode }, prompt, Boolean(opts.steer), heavySendApproval);
+        const secretApprovals = filterPictureSecretApprovals(pictureSecretApprovalsRef.current, selectedAgent, files.items);
+        await queueWithFiles(
+          {
+            ...queuedItem,
+            files: {
+              ...files,
+              ...(secretApprovals.length > 0 ? { pictureSecretApprovals: secretApprovals } : {})
+            },
+            mode: currentThread.mode
+          },
+          prompt,
+          Boolean(opts.steer),
+          heavySendApproval
+        );
         return;
       }
       updateQueuedPrompts((prev) => [...prev, queuedItem]);
@@ -4268,10 +4346,23 @@ export function App() {
       const clientSendId = resent?.id ?? `send-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
       if (files && draft) unconfirmedSendRef.current = { signature: signatureIn(thread.id), id: clientSendId, draft };
 
+      const secretApprovals = files ? filterPictureSecretApprovals(pictureSecretApprovalsRef.current, selectedAgent, files.items) : [];
       const result = await runStreamingTurn({
         promptText: trimmed,
         ...(files && draft
-          ? { files: { items: files.items, receipts: files.receipts, provisional: true, clientSendId, draftRevision: draft.revision, preThreadKey: draft.preThreadKey }, heavySendApproval }
+          ? {
+              files: {
+                items: files.items,
+                receipts: files.receipts,
+                provisional: true,
+                clientSendId,
+                draftRevision: draft.revision,
+                preThreadKey: draft.preThreadKey,
+                ...(secretApprovals.length > 0 ? { pictureSecretApprovals: secretApprovals } : {})
+              },
+              heavySendApproval,
+              ...(secretApprovals.length > 0 ? { pictureSecretApprovals: secretApprovals } : {})
+            }
           : {}),
         placeAtTop: true,
         observedQuestionId: pendingBatch(messages)?.id,
@@ -4292,6 +4383,8 @@ export function App() {
           if (files) {
             unconfirmedSendRef.current = null;
             approvedHeavyKeyRef.current = null;
+            const sentIds = new Set(files.items.map((i) => i.attachmentId));
+            setPictureSecretApprovals((prev) => prev.filter((k) => !sentIds.has(k.split(":")[3] ?? "")));
             finishSentDraft(stripKey, files);
           }
           finishSending();
@@ -5660,10 +5753,31 @@ export function App() {
     return JSON.stringify(ready);
   }, [attachmentsEnabled, stripHere]);
   const readyPreviewItems = useMemo(() => JSON.parse(readyPreviewSig) as AttachmentSendItemInput[], [readyPreviewSig]);
+  const effectivePreviewMode: ThreadMode = alwaysEdit ? "edit" : (activeThread?.mode ?? "ask");
+  const effectivePreviewModel =
+    (isAccountAgent(selectedAgent) ? activeThread?.modelSelections?.[selectedAgent]?.model : undefined) ??
+    activeAccountModel ??
+    "";
+  const pictureSecretApprovalsSig = useMemo(
+    () => JSON.stringify(filterPictureSecretApprovals(pictureSecretApprovals, selectedAgent, readyPreviewItems)),
+    [pictureSecretApprovals, selectedAgent, readyPreviewItems]
+  );
+  const stablePreviewSecretApprovals = useMemo(
+    () => JSON.parse(pictureSecretApprovalsSig) as string[],
+    [pictureSecretApprovalsSig]
+  );
 
   useEffect(() => {
     approvedHeavyKeyRef.current = null;
-  }, [attachmentStripKey, readyPreviewSig, selectedAgent, selectedPersona]);
+  }, [
+    attachmentStripKey,
+    readyPreviewSig,
+    selectedAgent,
+    selectedPersona,
+    effectivePreviewMode,
+    effectivePreviewModel,
+    pictureSecretApprovalsSig
+  ]);
 
   useEffect(() => {
     if (!attachmentsEnabled || showsAttachmentFixtures() || !activeWorkspaceId || readyPreviewItems.length === 0) {
@@ -5682,8 +5796,10 @@ export function App() {
           threadId: activeThreadId ?? null,
           agent: selectedAgent,
           persona: turnPersonaFor(selectedAgent, selectedPersona),
+          mode: effectivePreviewMode,
           prompt: draftsByThreadRef.current[draftKey] ?? "",
-          attachments: readyPreviewItems
+          attachments: readyPreviewItems,
+          ...(stablePreviewSecretApprovals.length > 0 ? { pictureSecretApprovals: stablePreviewSecretApprovals } : {})
         },
         ac.signal
       )
@@ -5714,8 +5830,11 @@ export function App() {
     openThreadWorkspaceId,
     selectedAgent,
     selectedPersona,
+    effectivePreviewMode,
+    effectivePreviewModel,
     draftKey,
-    readyPreviewItems
+    readyPreviewItems,
+    stablePreviewSecretApprovals
   ]);
 
   // Only for files that are really on the strip now: a preview can still be of the ones before.
@@ -5734,11 +5853,16 @@ export function App() {
     if (!nativeComposer && !touchOnly) composerRef.current?.focus({ preventScroll: true });
   };
 
+  const attachmentPreviewMatchesReady = useMemo(() => {
+    if (!attachmentPreview || attachmentPreview.blocks.length !== readyPreviewItems.length) return false;
+    return readyPreviewItems.every((item, idx) => attachmentPreview.blocks[idx]?.attachmentId === item.attachmentId);
+  }, [attachmentPreview, readyPreviewItems]);
+
   const attachmentCostHint = useMemo(
-    () => (attachmentsEnabled && readyPreviewItems.length > 0
+    () => (attachmentsEnabled && readyPreviewItems.length > 0 && attachmentPreviewMatchesReady
       ? buildAttachmentCostHint(attachmentPreview, { engineLabel: agentDisplayName })
       : null),
-    [attachmentsEnabled, readyPreviewItems.length, attachmentPreview, agentDisplayName]
+    [attachmentsEnabled, readyPreviewItems.length, attachmentPreviewMatchesReady, attachmentPreview, agentDisplayName]
   );
   const composerPlaceholderText = composerPlaceholder({
     autoRun: !activeThread?.autoRunId

@@ -33,8 +33,11 @@ export function HeavySendDialog({ prompt }: { prompt: HeavySendPromptState | nul
     );
   }
   if (prompt && reasons.includes("images")) {
+    const native = prompt.heavy.nativeImageCount ?? 0;
     summaryParts.push(
-      `the text of ${prompt.heavy.imageCount} pictures (over ${ATTACHMENT_WARN_IMAGE_COUNT})`
+      native > 0
+        ? `${prompt.heavy.imageCount} pictures (over ${ATTACHMENT_WARN_IMAGE_COUNT})`
+        : `the text of ${prompt.heavy.imageCount} pictures (over ${ATTACHMENT_WARN_IMAGE_COUNT})`
     );
   }
 

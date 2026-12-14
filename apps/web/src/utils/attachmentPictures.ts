@@ -1,8 +1,12 @@
 import {
+  claudeCopySize,
+  describeAttachmentDelivery,
+  estimateClaudeImageTokens,
   imageCopySize,
   type AttachmentImageSize,
   type AttachmentPreviewBlock,
-  type AttachmentSendPreview
+  type AttachmentSendPreview,
+  type ClaudeVisionTier
 } from "@luka-ai-hub/core/attachments";
 
 /** A file the hub opens as a picture. SVG is text here and is never drawn. */
@@ -24,18 +28,33 @@ export interface PictureSizeChoice {
   label: string;
   width: number;
   height: number;
+  estimatedTokens?: number;
 }
 
 export const PICTURE_SIZE_LABELS: Record<AttachmentImageSize, string> = { original: "Full", balanced: "Standard", compact: "Small" };
 
 /** The sizes that differ for this picture, largest first. Empty when there is nothing to choose. */
-export function pictureSizeChoices(picture: { width?: number; height?: number } | undefined, chosen: AttachmentImageSize): PictureSizeChoice[] {
+export function pictureSizeChoices(
+  picture: { width?: number; height?: number } | undefined,
+  chosen: AttachmentImageSize,
+  opts?: { visionTier?: ClaudeVisionTier; showTokens?: boolean }
+): PictureSizeChoice[] {
   if (!picture?.width || !picture.height) return [];
-  const all = (["original", "balanced", "compact"] as const).map((size) => ({
-    size,
-    label: PICTURE_SIZE_LABELS[size],
-    ...imageCopySize({ width: picture.width!, height: picture.height! }, size)
-  }));
+  const tier = opts?.visionTier;
+  const all = (["original", "balanced", "compact"] as const).map((size) => {
+    const dims = tier
+      ? claudeCopySize({ width: picture.width!, height: picture.height! }, size)
+      : imageCopySize({ width: picture.width!, height: picture.height! }, size);
+    return {
+      size,
+      label: PICTURE_SIZE_LABELS[size],
+      width: dims.width,
+      height: dims.height,
+      ...(opts?.showTokens
+        ? { estimatedTokens: estimateClaudeImageTokens(dims.width, dims.height, tier ?? "high").tokens }
+        : {})
+    };
+  });
   const same = (a: PictureSizeChoice, b: PictureSizeChoice) => a.width === b.width && a.height === b.height;
   // Of two sizes that come out the same, the one he chose stays, or else the usual one.
   const rank = (choice: PictureSizeChoice) => (choice.size === chosen ? 0 : choice.size === "balanced" ? 1 : 2);
@@ -48,26 +67,60 @@ export interface PictureNote {
   tone: "attention" | "neutral";
 }
 
-/** What the agent gets of a picture. This line must never sound as if it sees the picture. */
+/** What the agent gets of a picture, stated plainly for the current engine, model, mode, and checks. */
 export function pictureTruth(block: AttachmentPreviewBlock, engineLabel: string): string {
-  return block.image?.reading
-    ? `The hub is reading the text in this picture. ${engineLabel} will get that text, not the picture.`
-    : `${engineLabel} gets only the text below, not the picture itself.`;
+  if (block.image?.reading) {
+    return block.image.secretCheckPending
+      ? `Checking this picture for secrets before sending it to ${engineLabel}…`
+      : `The hub is reading the text in this picture. ${engineLabel} will get that text, not the picture.`;
+  }
+  const delivery = describeAttachmentDelivery(block);
+  if (delivery.kind === "picture_and_text") {
+    return `${engineLabel} gets this picture and the text below.`;
+  }
+  if (delivery.kind === "picture_only") {
+    return `${engineLabel} gets this picture without extracted text.`;
+  }
+  if (delivery.kind === "text_only") {
+    if (block.image?.secretHeld) {
+      return `${engineLabel} gets only the redacted text below. The picture itself is held back because it may contain a secret.`;
+    }
+    if (block.image?.pictureOmittedReason) {
+      return `${engineLabel} gets only the text below. ${block.image.pictureOmittedReason}`;
+    }
+    return `${engineLabel} gets only the text below, not the picture itself.`;
+  }
+  return `${engineLabel} gets only its file name.`;
 }
 
 const plural = (lines: string) => /[,-]/.test(lines);
 
-/** What to know about the text of a picture before Send. */
+/** What to know about a picture (and its copy/text) before Send. */
 export function pictureNotes(block: AttachmentPreviewBlock): PictureNote[] {
-  if (block.deliveryMode !== "inline_text" || !block.image) return [];
+  if (!block.image || (block.deliveryMode !== "inline_text" && block.imageDelivery !== "native")) return [];
   const notes: PictureNote[] = [];
-  if (block.truncated) notes.push({ tone: "attention", text: "The text limit is reached. The rest of the text is left out." });
-  const { unsureLines } = block.image;
-  if (unsureLines) {
+  if (block.imageDelivery === "native" && block.image.downscaledByModel) {
+    const { width, height } = block.image.downscaledByModel;
+    notes.push({
+      tone: "neutral",
+      text: `Claude reads this copy at ${width} × ${height} px after automatic scaling.`
+    });
+  }
+  if (block.imageDelivery === "native" && block.image.secretApproved) {
     notes.push({
       tone: "attention",
-      text: `Line${plural(unsureLines) ? "s" : ""} ${unsureLines} ${plural(unsureLines) ? "were" : "was"} hard to read. Check ${plural(unsureLines) ? "them" : "it"} against the picture.`
+      text: "You approved sending this picture unmasked even though secret-like text was found."
     });
+  }
+  if (block.deliveryMode === "inline_text") {
+    if (block.truncated) notes.push({ tone: "attention", text: "The text limit is reached. The rest of the text is left out." });
+    const { unsureLines } = block.image;
+    if (unsureLines) {
+      notes.push({
+        tone: "attention",
+        text: `Line${plural(unsureLines) ? "s" : ""} ${unsureLines} ${plural(unsureLines) ? "were" : "was"} hard to read. Check ${plural(unsureLines) ? "them" : "it"} against the picture.`
+      });
+    }
   }
   if (block.note) notes.push({ tone: "neutral", text: block.note });
   return notes;

@@ -2,6 +2,14 @@ import { execFile } from "node:child_process";
 import { readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import {
+  base64EncodedBytes,
+  CLAUDE_IMAGE_MAX_EDGE_PX,
+  CLAUDE_IMAGE_MAX_PER_REQUEST,
+  CLAUDE_IMAGE_MAX_RAW_BYTES,
+  CLAUDE_IMAGE_TOTAL_MAX_BASE64_BYTES,
+  type PreparedAttachmentImage
+} from "../attachments.js";
 import type {
   AgentAdapter,
   AgentCapability,
@@ -437,11 +445,82 @@ function parseClaudeStreamEvent(
  * text or thinking, while preserving tool calls, context usage, and a
  * paragraph break between multi-step text outputs.
  */
+export interface ClaudeStdinImageBlock {
+  type: "image";
+  source: {
+    type: "base64";
+    media_type: "image/png" | "image/jpeg";
+    data: string;
+  };
+}
+
+/**
+ * Turns prepared pictures into Claude `--input-format stream-json` content blocks.
+ * Validates Claude's documented size, dimension, count and turn-total caps fail-closed.
+ */
+export function claudeImageBlocks(
+  images: readonly PreparedAttachmentImage[] | undefined
+): ClaudeStdinImageBlock[] {
+  if (!images || images.length === 0) return [];
+  if (images.length > CLAUDE_IMAGE_MAX_PER_REQUEST) {
+    throw new Error(
+      `Claude allows at most ${CLAUDE_IMAGE_MAX_PER_REQUEST} pictures per turn (${images.length} attached).`
+    );
+  }
+  const blocks: ClaudeStdinImageBlock[] = [];
+  let totalBase64Bytes = 0;
+  for (let i = 0; i < images.length; i++) {
+    const img = images[i];
+    if (img.mimeType !== "image/png" && img.mimeType !== "image/jpeg") {
+      throw new Error(`Picture ${i + 1} has unsupported media type "${String(img.mimeType)}".`);
+    }
+    if (img.bytes.byteLength <= 0) {
+      throw new Error(`Picture ${i + 1} is empty.`);
+    }
+    if (img.bytes.byteLength > CLAUDE_IMAGE_MAX_RAW_BYTES) {
+      throw new Error(`Picture ${i + 1} exceeds Claude's 3.75 MB raw limit.`);
+    }
+    if (
+      img.width <= 0 ||
+      img.height <= 0 ||
+      img.width > CLAUDE_IMAGE_MAX_EDGE_PX ||
+      img.height > CLAUDE_IMAGE_MAX_EDGE_PX
+    ) {
+      throw new Error(
+        `Picture ${i + 1} exceeds Claude's ${CLAUDE_IMAGE_MAX_EDGE_PX}px edge limit (${img.width}x${img.height}).`
+      );
+    }
+    totalBase64Bytes += base64EncodedBytes(img.bytes.byteLength);
+    if (totalBase64Bytes > CLAUDE_IMAGE_TOTAL_MAX_BASE64_BYTES) {
+      throw new Error("Pictures exceed Claude's 24 MB turn limit.");
+    }
+    const data = Buffer.from(img.bytes.buffer, img.bytes.byteOffset, img.bytes.byteLength).toString(
+      "base64"
+    );
+    blocks.push({
+      type: "image",
+      source: {
+        type: "base64",
+        media_type: img.mimeType,
+        data
+      }
+    });
+  }
+  return blocks;
+}
+
 /** One user turn for `--input-format stream-json`: a single NDJSON line. */
-export function claudeStdinMessage(prompt: string): string {
+export function claudeStdinMessage(
+  prompt: string,
+  images?: readonly PreparedAttachmentImage[]
+): string {
+  const content: Array<{ type: "text"; text: string } | ClaudeStdinImageBlock> = [
+    { type: "text", text: prompt },
+    ...claudeImageBlocks(images)
+  ];
   return `${JSON.stringify({
     type: "user",
-    message: { role: "user", content: [{ type: "text", text: prompt }] }
+    message: { role: "user", content }
   })}\n`;
 }
 
@@ -992,9 +1071,10 @@ export class ClaudeCodeAdapter implements AgentAdapter {
     // (seen on 2.1.340) also answers `--model haiku` with Sonnet, so the cheap calls were not cheap.
     const permissionMode =
       persona || req.sideQuestion ? "dontAsk" : execMode === "edit" ? this.editPermissionMode : "plan";
+    const useStdin = Boolean(req.promptOverStdin || req.images?.length);
     const args = [
-      // With files the prompt goes over stdin (`claudeStdinMessage`), never in the arguments.
-      ...(req.promptOverStdin ? ["--print", "--input-format", "stream-json"] : ["-p", prompt]),
+      // With files or pictures the turn goes over stdin (`claudeStdinMessage`), never in arguments.
+      ...(useStdin ? ["--print", "--input-format", "stream-json"] : ["-p", prompt]),
       "--output-format",
       "stream-json",
       "--verbose",
@@ -1063,6 +1143,15 @@ export class ClaudeCodeAdapter implements AgentAdapter {
       }
     );
     const run = async function* (this: ClaudeCodeAdapter, r: AgentRequest): AsyncGenerator<AgentEvent> {
+      let stdin: string | undefined;
+      if (r.promptOverStdin || r.images?.length) {
+        try {
+          stdin = claudeStdinMessage(formatPromptWithContext(r.prompt, r.context), r.images);
+        } catch (err) {
+          yield* refusedStream(this.id, err instanceof Error ? err.message : String(err));
+          return;
+        }
+      }
       if (this.checkPersonalLogin && !(await this.checkPersonalLogin())) {
         yield* refusedStream(this.id, "Check your personal Claude sign-in in Usage.");
         return;
@@ -1095,7 +1184,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
         env,
         signal: r.signal,
         spawnFn: this.spawnFn,
-        ...(r.promptOverStdin ? { stdin: claudeStdinMessage(formatPromptWithContext(r.prompt, r.context)) } : {}),
+        ...(stdin !== undefined ? { stdin } : {}),
         parseLine: (line) => {
           const events = parseClaudeNdjsonLine(line, this.id);
           if (this.onRateLimit) {

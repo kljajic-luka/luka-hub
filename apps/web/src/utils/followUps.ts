@@ -27,7 +27,10 @@ export type QueuedPrompt = {
   tidyFrameShown?: string;
   paused?: boolean;
   unconfirmed?: boolean;
+  /** Files of the queued prompt (if any). */
   files?: AttachmentSendFiles;
+  /** Consent keys for masked pictures approved at queue time. */
+  pictureSecretApprovals?: string[];
   /** The mode when he queued it. Only a follow-up with files freezes it. */
   mode?: ThreadMode;
   /** `saving`: shown at once, not confirmed by the hub yet. `stored`: the hub has it. */
@@ -72,6 +75,9 @@ export function fromStoredFollowUp(item: QueuedFollowUp, storedAt: number): Queu
     tidyFrameShown: options.tidyFrameShown,
     handoffIntent: options.handoffIntent as HandoffOptions["handoffIntent"],
     handoffOverrideMarkdown: options.handoffOverrideMarkdown,
+    ...(options.pictureSecretApprovals?.length
+      ? { pictureSecretApprovals: [...options.pictureSecretApprovals] }
+      : {}),
     files: filesToSend(item.files),
     keep: "stored",
     storedAt,

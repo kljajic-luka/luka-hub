@@ -127,9 +127,20 @@ export async function bootHub(scratch, o) {
     // The test-only file attachments gate (ADR 0064), passed on for the attachment scripts.
     ...(process.env.HUB_ATTACHMENTS_TEST_ONLY ? { HUB_ATTACHMENTS_TEST_ONLY: process.env.HUB_ATTACHMENTS_TEST_ONLY } : {}),
     PERSONAL_GIT_NAME: "QA Kit",
-    PERSONAL_GIT_EMAIL: "qa@example.invalid"
+    PERSONAL_GIT_EMAIL: "qa@example.invalid",
+    ...(o.claudeFake
+      ? {
+          CLAUDE_BIN: path.join(ROOT, "ops", "qa", "claude-fake.mjs"),
+          CLAUDE_FAKE_LOG: path.join(scratch, "claude-fake-calls.json"),
+          ...(o.realImages ? { CLAUDE_QA_REAL_IMAGES: "on" } : {})
+        }
+      : {})
   };
-  const child = spawn(process.execPath, [path.join(ROOT, "apps", "server", "dist", "index.js")], { cwd: scratch, env, stdio: ["ignore", log, log] });
+  const claudeFakeLog = o.claudeFake ? path.join(scratch, "claude-fake-calls.json") : undefined;
+  const entry = o.claudeFake
+    ? path.join(ROOT, "ops", "qa", "claude-qa-hub.mjs")
+    : path.join(ROOT, "apps", "server", "dist", "index.js");
+  const child = spawn(process.execPath, [entry], { cwd: scratch, env, stdio: ["ignore", log, log] });
   const base = `http://127.0.0.1:${port}`;
   try {
     await waitHealthy(base, child);
@@ -141,6 +152,6 @@ export async function bootHub(scratch, o) {
   // After the hub is up: its crash recovery marks any "running" run whose owner is not a real
   // auto-run process as stopped, which would hide the working cards the sample is for.
   if (o.autoRuns) seedAutoRunLedger(stateDir, { receiptShotsDir: o.receiptShots });
-  return { child, base, logFile };
+  return { child, base, logFile, ...(claudeFakeLog ? { claudeFakeLog } : {}) };
 }
 

@@ -34,15 +34,24 @@ export function buildAttachmentCostHint(
     };
   }
 
-  const inlineCount = preview.blocks.filter((b) => b.deliveryMode === "inline_text").length;
+  const deliveredCount = preview.blocks.filter(
+    (b) => b.deliveryMode === "inline_text" || b.imageDelivery === "native"
+  ).length;
   const cutCount = preview.blocks.filter((b) => b.deliveryMode === "inline_text" && b.truncated).length;
-  const nameOnlyCount = preview.blocks.filter((b) => b.deliveryMode === "metadata_only").length;
+  const nameOnlyCount = preview.blocks.filter(
+    (b) => b.deliveryMode === "metadata_only" && b.imageDelivery !== "native"
+  ).length;
   const tokenStr = `~${formatTokensShort(preview.estimatedAddedTokens)} added tokens (est.)`;
 
   if (preview.heavy.required) {
     const parts: string[] = [];
     if (preview.heavy.reasons.includes("tokens")) parts.push(tokenStr);
-    if (preview.heavy.reasons.includes("images")) parts.push(`${preview.heavy.imageCount} pictures`);
+    if (preview.heavy.reasons.includes("images")) {
+      const native = preview.heavy.nativeImageCount ?? 0;
+      parts.push(
+        native <= 0 ? `text of ${preview.heavy.imageCount} pictures` : `${preview.heavy.imageCount} pictures`
+      );
+    }
     if (cutCount > 0) parts.push(`${cutCount} cut`);
     if (nameOnlyCount > 0) parts.push(`${nameOnlyCount} name only`);
     return {
@@ -52,7 +61,7 @@ export function buildAttachmentCostHint(
     };
   }
 
-  if (inlineCount > 0 && (preview.estimatedAddedTokens >= ATTACHMENT_HINT_MIN_TOKENS || cutCount > 0 || nameOnlyCount > 0)) {
+  if (deliveredCount > 0 && (preview.estimatedAddedTokens >= ATTACHMENT_HINT_MIN_TOKENS || cutCount > 0 || nameOnlyCount > 0)) {
     const parts = [tokenStr];
     if (cutCount > 0) parts.push(`${cutCount} first part only`);
     if (nameOnlyCount > 0) parts.push(`${nameOnlyCount} name only`);
@@ -63,7 +72,7 @@ export function buildAttachmentCostHint(
     };
   }
 
-  if (inlineCount === 0 && nameOnlyCount > 0) {
+  if (deliveredCount === 0 && nameOnlyCount > 0) {
     return {
       kind: "metadata_only",
       tone: "neutral",

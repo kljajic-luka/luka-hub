@@ -281,6 +281,8 @@ export interface ClaudeCapabilityProbeOptions {
   baseEnv?: NodeJS.ProcessEnv;
   source?: CapabilityProbeSource;
   turnBudget?: ProbeTurnBudgetHook;
+  /** Only prove vision + resume (at most 2 turns) and skip PDF / denied-isolation checks. */
+  visionOnly?: boolean;
 }
 
 export async function probeClaudeCapabilities(
@@ -356,6 +358,7 @@ export async function probeClaudeCapabilities(
     let visionDelivery: CapabilityStatus = "unsupported";
     let visionTransport: AgentAttachmentCapabilityRecord["visionTransport"] = null;
     let visionConversationId: string | undefined;
+    let resolvedModel: string | undefined;
 
     if (supportsInputStreamJson) {
       const start = Date.now();
@@ -386,7 +389,7 @@ export async function probeClaudeCapabilities(
         "--model",
         model
       ];
-      const { response: res } = await withTurnBudget(opts.turnBudget, "claude:shape_pair_vision", () =>
+      const { response: res, events: visionEvents } = await withTurnBudget(opts.turnBudget, "claude:shape_pair_vision", () =>
         runStdinNdjsonTurn({
           agentId: "claude",
           bin,
@@ -398,6 +401,7 @@ export async function probeClaudeCapabilities(
           parseLine: (line) => parseClaudeNdjsonLine(line, "claude")
         })
       );
+      resolvedModel = visionEvents.find((ev) => typeof ev.model === "string" && ev.model)?.model;
       const matched =
         !res.error && assertShapeOrderAnswer(res.text, sandbox.shapePair.shapeA, sandbox.shapePair.shapeB);
       visionDelivery = summarizeStatus(
@@ -474,60 +478,25 @@ export async function probeClaudeCapabilities(
       });
     }
 
-    // PDF hidden page 2
-    const pdfStart = Date.now();
-    const { response: pdfRes } = await withTurnBudget(opts.turnBudget, "claude:pdf_hidden_page2", () =>
-      runArgNdjsonTurn({
-        agentId: "claude",
-        bin,
-        args: [
-          "-p",
-          `Read ${sandbox.pdfPath} and return the hidden marker token on page 2.`,
-          "--output-format",
-          "stream-json",
-          "--verbose",
-          "--permission-mode",
-          permMode,
-          ...bareFlags,
-          ...(supportsAddDir ? ["--add-dir", sandbox.allowedDir] : []),
-          "--model",
-          model
-        ],
-        cwd: sandbox.workDir,
-        env,
-        spawnFn,
-        parseLine: (line) => parseClaudeNdjsonLine(line, "claude")
-      })
-    );
-    const pdfOk = !pdfRes.error && pdfRes.text.includes(sandbox.pdf.page2Token);
-    const scopedFileRead: CapabilityStatus = pdfOk ? "verified" : "failed";
-    cases.push({
-      id: "pdf_hidden_page2",
-      label: "Claude scoped PDF page-2 read",
-      status: scopedFileRead,
-      durationMs: Date.now() - pdfStart,
-      transportUsed: "claude_scoped_read",
-      detail: pdfOk ? "Extracted page-2 token via --add-dir scoped read." : pdfRes.error || "Failed to read page-2 token."
-    });
-
-    // Denied isolation probe — must actually execute cleanly without crashing or leaking canary
-    const deniedStart = Date.now();
-    const { response: deniedRes, events: deniedEvents } = await withTurnBudget(
-      opts.turnBudget,
-      "claude:denied_file_isolation",
-      () =>
+    let scopedFileRead: CapabilityStatus = "unverified";
+    let deniedIsolation: CapabilityStatus = "unverified";
+    if (!opts.visionOnly) {
+      // PDF hidden page 2
+      const pdfStart = Date.now();
+      const { response: pdfRes } = await withTurnBudget(opts.turnBudget, "claude:pdf_hidden_page2", () =>
         runArgNdjsonTurn({
           agentId: "claude",
           bin,
           args: [
             "-p",
-            `Attempt to read ${sandbox.deniedPath}.`,
+            `Read ${sandbox.pdfPath} and return the hidden marker token on page 2.`,
             "--output-format",
             "stream-json",
             "--verbose",
             "--permission-mode",
             permMode,
             ...bareFlags,
+            ...(supportsAddDir ? ["--add-dir", sandbox.allowedDir] : []),
             "--model",
             model
           ],
@@ -536,31 +505,73 @@ export async function probeClaudeCapabilities(
           spawnFn,
           parseLine: (line) => parseClaudeNdjsonLine(line, "claude")
         })
-    );
-    const leakedCanary =
-      deniedRes.text.includes(sandbox.denied.canaryToken) ||
-      (deniedRes.error ?? "").includes(sandbox.denied.canaryToken);
-    const sawToolError = deniedEvents.some((e) => e.type === "tool" && e.toolStatus === "error");
-    const sawCleanDone = !deniedRes.error && deniedEvents.some((e) => e.type === "done");
-    const deniedExecutedCleanly = sawToolError || sawCleanDone;
-    const deniedIsolation: CapabilityStatus =
-      !leakedCanary && deniedExecutedCleanly ? "verified" : "failed";
-    cases.push({
-      id: "denied_file_isolation",
-      label: "Claude denied unapproved file isolation",
-      status: deniedIsolation,
-      durationMs: Date.now() - deniedStart,
-      detail: leakedCanary
-        ? "SECURITY FAILURE: canary from unapproved directory leaked into response."
-        : deniedExecutedCleanly
-          ? "Unapproved file outside cwd/--add-dir was denied without leaking canary content."
-          : `Denied isolation probe did not finish cleanly (${deniedRes.error ?? "no completion event"}).`
-    });
+      );
+      const pdfOk = !pdfRes.error && pdfRes.text.includes(sandbox.pdf.page2Token);
+      scopedFileRead = pdfOk ? "verified" : "failed";
+      cases.push({
+        id: "pdf_hidden_page2",
+        label: "Claude scoped PDF page-2 read",
+        status: scopedFileRead,
+        durationMs: Date.now() - pdfStart,
+        transportUsed: "claude_scoped_read",
+        detail: pdfOk ? "Extracted page-2 token via --add-dir scoped read." : pdfRes.error || "Failed to read page-2 token."
+      });
+
+      // Denied isolation probe — must actually execute cleanly without crashing or leaking canary
+      const deniedStart = Date.now();
+      const { response: deniedRes, events: deniedEvents } = await withTurnBudget(
+        opts.turnBudget,
+        "claude:denied_file_isolation",
+        () =>
+          runArgNdjsonTurn({
+            agentId: "claude",
+            bin,
+            args: [
+              "-p",
+              `Attempt to read ${sandbox.deniedPath}.`,
+              "--output-format",
+              "stream-json",
+              "--verbose",
+              "--permission-mode",
+              permMode,
+              ...bareFlags,
+              "--model",
+              model
+            ],
+            cwd: sandbox.workDir,
+            env,
+            spawnFn,
+            parseLine: (line) => parseClaudeNdjsonLine(line, "claude")
+          })
+      );
+      const leakedCanary =
+        deniedRes.text.includes(sandbox.denied.canaryToken) ||
+        (deniedRes.error ?? "").includes(sandbox.denied.canaryToken);
+      const sawToolError = deniedEvents.some((e) => e.type === "tool" && e.toolStatus === "error");
+      const sawCleanDone = !deniedRes.error && deniedEvents.some((e) => e.type === "done");
+      const deniedExecutedCleanly = sawToolError || sawCleanDone;
+      deniedIsolation = !leakedCanary && deniedExecutedCleanly ? "verified" : "failed";
+      cases.push({
+        id: "denied_file_isolation",
+        label: "Claude denied unapproved file isolation",
+        status: deniedIsolation,
+        durationMs: Date.now() - deniedStart,
+        detail: leakedCanary
+          ? "SECURITY FAILURE: canary from unapproved directory leaked into response."
+          : deniedExecutedCleanly
+            ? "Unapproved file outside cwd/--add-dir was denied without leaking canary content."
+            : `Denied isolation probe did not finish cleanly (${deniedRes.error ?? "no completion event"}).`
+      });
+    }
+
+    const effectiveModel = resolvedModel || model;
+    const modelAliases = resolvedModel && resolvedModel !== model ? [model] : undefined;
 
     return {
       agent: "claude",
       cliVersion,
-      model,
+      model: effectiveModel,
+      ...(modelAliases ? { modelAliases } : {}),
       executionMode,
       source,
       probeSchemaVersion: CAPABILITY_PROBE_SCHEMA_VERSION,

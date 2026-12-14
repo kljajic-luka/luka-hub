@@ -1,8 +1,11 @@
 import {
+  computePictureSecretApprovalKey,
+  describeAttachmentDelivery,
   parsePageRange,
   type AttachmentDraftItemState,
   type AttachmentFileKind,
   type AttachmentImageFacts,
+  type AttachmentImageReceiptFacts,
   type AttachmentSendItemInput,
   type MessageAttachmentReceipt
 } from "@luka-ai-hub/core/attachments";
@@ -16,6 +19,8 @@ export interface AttachmentSendFiles {
   receipts: MessageAttachmentReceipt[];
   /** The receipts come from the tiles: what the agent gets of each file is not known yet. */
   provisional?: boolean;
+  /** Explicit consent keys for masked pictures attached in this send/retry/queue item. */
+  pictureSecretApprovals?: string[];
 }
 
 export type AttachmentSendPlan =
@@ -104,15 +109,24 @@ export function attachmentSendLabel(receipts: readonly { filename: string }[]): 
 
 /** What went to the agent. It does not claim the agent read it: the turn can still fail. */
 export function receiptDeliveryLabel(
-  receipt: Pick<MessageAttachmentReceipt, "deliveryMode" | "truncated" | "document" | "selection"> & {
+  receipt: Pick<MessageAttachmentReceipt, "deliveryMode" | "truncated" | "document" | "selection" | "imageDelivery"> & {
     kind?: AttachmentFileKind;
-    image?: AttachmentImageFacts;
+    image?: Pick<AttachmentImageFacts, "reading"> | AttachmentImageReceiptFacts;
   }
 ): string {
-  if (receipt.image?.reading) return "Reading text…";
+  if (receipt.image && "reading" in receipt.image && receipt.image.reading) return "Reading text…";
+  if (receipt.kind === "image" || receipt.imageDelivery === "native") {
+    const delivery = describeAttachmentDelivery(receipt);
+    if (delivery.kind === "picture_and_text") {
+      return receipt.truncated ? "Picture and first part of text" : "Picture and text";
+    }
+    if (delivery.kind === "picture_only") return "Picture only";
+    if (delivery.kind === "text_only") {
+      return receipt.truncated ? "First part of its text" : "Text only";
+    }
+    return "Name only";
+  }
   if (receipt.deliveryMode === "metadata_only") return "Name only";
-  // The picture itself never goes along yet, and no label may sound as if it did.
-  if (receipt.kind === "image") return receipt.truncated ? "First part of its text" : "Text only";
   if (receipt.truncated) return "First part sent";
   const { pageCount, sentPages, omittedPages } = receipt.document ?? {};
   if (!pageCount || !sentPages || !omittedPages) return "Text sent";
@@ -123,11 +137,75 @@ export function receiptDeliveryLabel(
 
 /** What did not go along, said after Send as it was said before it. Null: nothing to add. */
 export function receiptOmission(receipt: MessageAttachmentReceipt): string | null {
+  if (receipt.kind === "image") {
+    const delivery = describeAttachmentDelivery(receipt);
+    if (delivery.kind === "picture_and_text") {
+      if (receipt.truncated) return "The agent got this picture and the first part of its text.";
+      if (receipt.image?.secretApproved) return "You approved sending this picture even though secret-like text was found.";
+      if (receipt.image?.downscaledByModel) {
+        return `Claude read this picture at ${receipt.image.downscaledByModel.width} × ${receipt.image.downscaledByModel.height} px after automatic scaling.`;
+      }
+      return null;
+    }
+    if (delivery.kind === "picture_only") {
+      return "The agent got this picture without extracted text.";
+    }
+    if (delivery.kind === "text_only") {
+      return receipt.image?.omittedReason
+        ? `The agent got the text the hub read in this picture, not the picture itself. ${receipt.image.omittedReason}`
+        : "The agent got the text the hub read in this picture, not the picture itself.";
+    }
+    return receipt.reason ?? receipt.image?.omittedReason ?? null;
+  }
   if (receipt.deliveryMode === "metadata_only") return receipt.reason ?? null;
-  if (receipt.kind === "image") return "The agent got the text the hub read in this picture, not the picture itself.";
   const { pageCount, sentPages, omittedPages } = receipt.document ?? {};
   if (!pageCount || !sentPages || !omittedPages) return null;
   return `The agent got ${/[,-]/.test(sentPages) ? "pages" : "page"} ${sentPages} of ${pageCount}. It was told the others are missing.`;
+}
+
+/** Keeps only masked-picture approvals matching the selected engine and ordered attachments. */
+export function filterPictureSecretApprovals(
+  keys: readonly string[],
+  engine: string,
+  items: readonly Pick<AttachmentSendItemInput, "attachmentId">[]
+): string[] {
+  if (keys.length === 0 || items.length === 0 || !engine) return [];
+  const ids = new Set(items.map((item) => item.attachmentId));
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const prefix = `picsec:v1:${engine}:`;
+  for (const key of keys) {
+    if (!key.startsWith(prefix) || seen.has(key)) continue;
+    const rest = key.slice(prefix.length);
+    const sep = rest.indexOf(":");
+    const attachmentId = sep >= 0 ? rest.slice(0, sep) : "";
+    if (!attachmentId || !ids.has(attachmentId)) continue;
+    seen.add(key);
+    out.push(key);
+  }
+  return out;
+}
+
+/** Rebuilds per-engine consent keys from sent receipts so retries/edits keep consent without cross-engine leaks. */
+export function pictureSecretApprovalsFromReceipts(
+  receipts: readonly MessageAttachmentReceipt[],
+  engine: string
+): string[] {
+  if (!engine || receipts.length === 0) return [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const receipt of receipts) {
+    if (!receipt.image?.secretApproved || receipt.image.engine !== engine || !receipt.sha256) continue;
+    const key = computePictureSecretApprovalKey({
+      engine,
+      attachmentId: receipt.attachmentId,
+      sha256: receipt.sha256
+    });
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(key);
+  }
+  return out;
 }
 
 /** Above this the viewer offers a download and does not fetch the file by itself. */

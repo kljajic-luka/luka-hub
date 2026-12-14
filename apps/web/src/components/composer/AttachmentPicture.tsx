@@ -1,7 +1,9 @@
 import {
+  selectedImageMode,
   selectedImageSize,
   type AttachmentDraftSelection,
   type AttachmentImageSize,
+  type AttachmentPictureMode,
   type AttachmentPreviewBlock
 } from "@luka-ai-hub/core/attachments";
 import { Loader2 } from "lucide-react";
@@ -9,6 +11,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { fetchAttachmentPictureBlob } from "../../api.ts";
 import { openHubPicture, pictureSizeChoices, type HubPicture } from "../../utils/attachmentPictures.ts";
 import { formatTileBytes } from "../../utils/attachmentTileStrip.ts";
+import { formatTokensShort } from "../../utils/cacheState.ts";
 import { ZoomPicture } from "./ZoomPicture.tsx";
 
 export interface PictureScope {
@@ -135,20 +138,47 @@ export function OriginalPicture({ url, why, attachmentId, filename, scope, onCan
  * The hub's copy for a model, with what was done to it. No agent gets it yet, and that is the
  * first thing it says.
  */
-export function PreparedPicture({ block, selection, scope, onSize }: {
+export function PreparedPicture({
+  block,
+  selection,
+  scope,
+  engineLabel = "Agent",
+  canToggleMode = false,
+  onSize,
+  onSelectMode
+}: {
   block: AttachmentPreviewBlock;
   selection: AttachmentDraftSelection | null | undefined;
   scope: PictureScope | null;
+  engineLabel?: string;
+  canToggleMode?: boolean;
   onSize: (size: AttachmentImageSize) => void;
+  onSelectMode?: (mode: AttachmentPictureMode) => void;
 }) {
   const chosen = selectedImageSize(selection);
+  const currentMode = selectedImageMode(selection);
+  const isNative = block.imageDelivery === "native";
   const { picture, error, loading } = useHubPicture(block.attachmentId, chosen, scope);
-  const choices = pictureSizeChoices(block.image, chosen);
+  const choices = pictureSizeChoices(block.image, chosen, {
+    visionTier: block.image?.visionTier,
+    showTokens: isNative
+  });
+  const modeChoices: Array<{ mode: AttachmentPictureMode; label: string }> = [
+    { mode: "auto", label: "Picture and text" },
+    { mode: "vision", label: "Picture only" },
+    { mode: "ocr", label: "Text only" }
+  ];
   return (
-    <section data-prepared-picture aria-label="Prepared copy" className="att-prepared">
+    <section
+      data-prepared-picture
+      aria-label={isNative ? `Copy sent to ${engineLabel}` : "Prepared copy"}
+      className="att-prepared"
+    >
       <div className="att-prepared-head">
         <div className="min-w-0">
-          <p className="text-meta font-medium text-fg">Prepared copy, not sent</p>
+          <p className="text-meta font-medium text-fg">
+            {isNative ? `Copy sent to ${engineLabel}` : "Prepared copy, not sent"}
+          </p>
           <p data-prepared-facts role="status" className="text-caption text-fg-3">
             {picture
               ? `${picture.width} × ${picture.height} · ${picture.type} · ${formatTileBytes(picture.bytes)} · no location or camera data`
@@ -157,32 +187,67 @@ export function PreparedPicture({ block, selection, scope, onSize }: {
         </div>
         {choices.length > 0 && (
           <div role="group" aria-label="Size of the copy" className="att-sizes">
-            {choices.map((choice) => (
-              <button
-                key={choice.size}
-                type="button"
-                data-picture-size={choice.size}
-                aria-pressed={choice.size === chosen}
-                aria-label={`${choice.label}, ${choice.width} by ${choice.height} pixels`}
-                onClick={() => {
-                  if (choice.size !== chosen) onSize(choice.size);
-                }}
-                className="att-page"
-              >
-                {choice.label}
-              </button>
-            ))}
+            {choices.map((choice) => {
+              const tokenText =
+                choice.estimatedTokens !== undefined ? `~${formatTokensShort(choice.estimatedTokens)}` : null;
+              return (
+                <button
+                  key={choice.size}
+                  type="button"
+                  data-picture-size={choice.size}
+                  aria-pressed={choice.size === chosen}
+                  aria-label={
+                    tokenText
+                      ? `${choice.label}, ${choice.width} by ${choice.height} pixels, about ${formatTokensShort(choice.estimatedTokens!)} tokens`
+                      : `${choice.label}, ${choice.width} by ${choice.height} pixels`
+                  }
+                  onClick={() => {
+                    if (choice.size !== chosen) onSize(choice.size);
+                  }}
+                  className="att-page"
+                >
+                  {tokenText ? `${choice.label} · ${tokenText}` : choice.label}
+                </button>
+              );
+            })}
           </div>
         )}
       </div>
+      {canToggleMode && onSelectMode && (
+        <div role="group" aria-label="Picture delivery mode" className="att-picture-modes">
+          {modeChoices.map((option) => (
+            <button
+              key={option.mode}
+              type="button"
+              data-picture-mode={option.mode}
+              aria-pressed={currentMode === option.mode}
+              onClick={() => {
+                if (currentMode !== option.mode) onSelectMode(option.mode);
+              }}
+              className="att-page"
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>
+      )}
       <div className="att-prepared-view" aria-busy={loading || undefined}>
         {picture ? (
-          <ZoomPicture url={picture.url} alt={`Prepared copy of ${block.filename}`} />
+          <ZoomPicture
+            url={picture.url}
+            alt={`${isNative ? `Copy sent to ${engineLabel}` : "Prepared copy"} of ${block.filename}`}
+          />
         ) : (
           loading && <Waiting>Preparing…</Waiting>
         )}
       </div>
-      <p className="text-caption text-fg-3">Agents cannot get pictures from the hub yet.</p>
+      <p className="text-caption text-fg-3">
+        {isNative
+          ? block.image?.imageTokens
+            ? `Sent upright without metadata (~${formatTokensShort(block.image.imageTokens)} tokens, est.).`
+            : "Sent upright without location or camera metadata."
+          : block.image?.pictureOmittedReason || "Agents cannot get pictures from the hub yet."}
+      </p>
     </section>
   );
 }

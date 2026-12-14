@@ -3,8 +3,17 @@ import {
   ATTACHMENT_INLINE_TOTAL_MAX_BYTES,
   ATTACHMENT_MAX_FILES_PER_MESSAGE,
   ATTACHMENT_MAX_MESSAGE_BYTES,
+  base64EncodedBytes,
   buildUserPromptWithAttachments,
+  CLAUDE_IMAGE_MAX_EDGE_PX,
+  CLAUDE_IMAGE_MAX_PER_REQUEST,
+  CLAUDE_IMAGE_MAX_RAW_BYTES,
+  CLAUDE_IMAGE_TOTAL_MAX_BASE64_BYTES,
+  claudeCopySize,
+  claudeVisionTier,
+  computePictureSecretApprovalKey,
   estimateAttachmentTokens,
+  estimateClaudeImageTokens,
   evaluateHeavySend,
   formatPreparedAttachmentAppendix,
   formatPageRange,
@@ -13,16 +22,23 @@ import {
   isVideoMimeOrFilename,
   metadataOnlyReasonForBlock,
   normalizeAttachmentSelection,
+  selectedImageMode,
+  selectedImageSize,
   selectedPages,
   type AttachmentBlobSummary,
   type AttachmentFileKind,
   type AttachmentHeavySendCheck,
+  type AttachmentImageFacts,
+  type AttachmentImageReceiptFacts,
   type AttachmentPreviewBlock,
   type AttachmentSendItemInput,
   type AttachmentSendPreview,
+  type AttachmentTransportMethod,
+  type ClaudeVisionTier,
   type MessageAttachmentReceipt,
   type PreparedAttachmentBlock,
   type PreparedAttachmentEnvelope,
+  type PreparedAttachmentImage,
   type PreparedDocumentPart
 } from "@luka-ai-hub/core";
 import { imageFailureReason, unsureRange, type PictureReader, type PictureText } from "./images.js";
@@ -265,9 +281,34 @@ export const PICTURE_WAIT_SEND_MS = 4_000;
 /** A preview answers sooner: it shows that the text is being read, and asks again. */
 export const PICTURE_WAIT_PREVIEW_MS = 600;
 
+export const HUB_NATIVE_IMAGE_ENGINES = new Set<string>(["claude"]);
+
+export function hubSupportsNativeImages(engine: string): boolean {
+  return HUB_NATIVE_IMAGE_ENGINES.has(engine);
+}
+
+export interface PictureDeliveryPolicy {
+  engine: string;
+  /** True only for engines whose native picture transport is enabled in this hub (Claude). */
+  hubSupportsNative: boolean;
+  /** Fresh `live_probe` verified native vision for current (engine, cliVersion, model, executionMode). */
+  canSendNativeImage: boolean;
+  transport?: AttachmentTransportMethod;
+  /** Plain-language reason when `hubSupportsNative` is true but capability is unverified/stale. */
+  unverifiedReason?: string;
+  model?: string;
+  visionTier?: ClaudeVisionTier;
+  /** Explicit consent keys (`picsec:v1:...`) granted by Luka for masked pictures in this turn. */
+  secretApprovals?: ReadonlySet<string>;
+  /** True during read-only composer preview so reading states explain upcoming checks. */
+  isPreview?: boolean;
+}
+
 export interface PreparedSentAttachments {
   receipts: MessageAttachmentReceipt[];
   envelope: PreparedAttachmentEnvelope;
+  /** Upright, metadata-stripped picture copies in tile order (never stored or logged). */
+  images: PreparedAttachmentImage[];
   /** Files uploaded before the thread existed. The send binds them to it. */
   unassignedBlobIds: string[];
 }
@@ -278,6 +319,7 @@ export async function prepareSentAttachments(opts: {
   pictures: PictureReader;
   /** How long to wait for text that is still being read in a picture. */
   pictureWaitMs?: number;
+  picturePolicy?: PictureDeliveryPolicy;
   items: readonly AttachmentSendItemInput[];
   workspaceId: string;
   threadId: string | null;
@@ -285,7 +327,7 @@ export async function prepareSentAttachments(opts: {
   sentInOtherThread: (attachmentId: string, threadId: string) => boolean;
   maxMessageBytes?: number;
 }): Promise<PreparedSentAttachments> {
-  const { storage, items, workspaceId, threadId } = opts;
+  const { storage, items, workspaceId, threadId, picturePolicy } = opts;
   const scope = { workspaceId };
   const unassignedBlobIds: string[] = [];
 
@@ -323,7 +365,10 @@ export async function prepareSentAttachments(opts: {
   ]);
 
   const blocks: PreparedAttachmentBlock[] = [];
+  const images: PreparedAttachmentImage[] = [];
   let inlineBytes = 0;
+  let nativeBase64Bytes = 0;
+
   for (const [index, blob] of blobs.entries()) {
     const kind = kinds[index]!;
     const base = {
@@ -346,9 +391,223 @@ export async function prepareSentAttachments(opts: {
       continue;
     }
     if (kind === "image") {
-      const laidOut = layOutPicture(pictures[index]!, room);
-      inlineBytes += laidOut.includedBytes ?? 0;
-      blocks.push({ ...base, ...laidOut });
+      const found = pictures[index]!;
+      const laidOut = layOutPicture(found, room);
+      if (!picturePolicy?.hubSupportsNative) {
+        inlineBytes += laidOut.includedBytes ?? 0;
+        blocks.push({ ...base, ...laidOut });
+        continue;
+      }
+
+      const size = selectedImageSize(items[index]!.selection);
+      const mode = selectedImageMode(items[index]!.selection);
+      const tier = picturePolicy.visionTier ?? claudeVisionTier(picturePolicy.model);
+
+      // Fail-closed Case A: OCR is still reading — cannot verify secrets yet.
+      if (!found) {
+        const omittedReason = picturePolicy.isPreview
+          ? "The hub is checking this picture's text for secrets before sending the picture."
+          : "The hub could not finish checking this picture's text for secrets in time, so the picture was not sent.";
+        const image: AttachmentImageFacts = {
+          ...laidOut.image,
+          reading: true,
+          size,
+          visionTier: tier,
+          ...(picturePolicy.canSendNativeImage ? { secretCheckPending: true } : {}),
+          pictureOmittedReason: omittedReason
+        };
+        blocks.push({
+          ...base,
+          deliveryMode: "metadata_only",
+          imageDelivery: "none",
+          image,
+          note:
+            !picturePolicy.isPreview && picturePolicy.canSendNativeImage
+              ? omittedReason
+              : laidOut.note
+        });
+        continue;
+      }
+
+      // Fail-closed Case B: Picture could not be opened or OCR failed.
+      if (found.failure) {
+        blocks.push({
+          ...base,
+          ...laidOut,
+          imageDelivery: "none",
+          image: {
+            ...laidOut.image,
+            size,
+            visionTier: tier,
+            pictureOmittedReason: laidOut.note
+          }
+        });
+        continue;
+      }
+
+      const baseImage: AttachmentImageFacts = {
+        ...laidOut.image,
+        size,
+        visionTier: tier
+      };
+
+      const omittedBlock = (
+        omittedReason: string,
+        extraImage: Partial<AttachmentImageFacts> = {},
+        extraNote?: string
+      ) => {
+        if (laidOut.deliveryMode === "inline_text") {
+          inlineBytes += laidOut.includedBytes ?? 0;
+          blocks.push({
+            ...base,
+            ...laidOut,
+            imageDelivery: "none",
+            image: { ...baseImage, ...extraImage, pictureOmittedReason: omittedReason }
+          });
+          return;
+        }
+        const noTextPrefix = !found.text ? "No readable text was found in this picture. " : "";
+        const note = extraNote ?? (room <= 0 && found.text ? laidOut.note : `${noTextPrefix}${omittedReason}`);
+        blocks.push({
+          ...base,
+          deliveryMode: "metadata_only",
+          imageDelivery: "none",
+          image: { ...baseImage, ...extraImage, pictureOmittedReason: omittedReason },
+          ...(note ? { note } : {})
+        });
+      };
+
+      // Case C1: Unverified / stale capability probe for this CLI version, model, or mode.
+      if (!picturePolicy.canSendNativeImage) {
+        omittedBlock(
+          picturePolicy.unverifiedReason ||
+            "Pictures for Claude need a fresh live check for this CLI version, model and mode."
+        );
+        continue;
+      }
+
+      // Case C2: User explicitly requested text only (`mode === "ocr"`).
+      if (mode === "ocr") {
+        omittedBlock("You chose text only for this picture.");
+        continue;
+      }
+
+      // Case C3: Secret masking check (fail closed until Luka approves for this file & engine).
+      let secretKey: string | undefined;
+      let secretApproved = false;
+      if (found.masked > 0) {
+        secretKey = computePictureSecretApprovalKey({
+          engine: picturePolicy.engine,
+          attachmentId: blob.id,
+          sha256: blob.sha256
+        });
+        secretApproved = Boolean(picturePolicy.secretApprovals?.has(secretKey));
+        if (!secretApproved) {
+          omittedBlock(
+            "The hub hid something that looks like a secret in this picture's text, so the picture itself is held back.",
+            { secretHeld: true, secretApprovalKey: secretKey }
+          );
+          continue;
+        }
+      }
+
+      // Case C4: Check image count cap before decoding/copying.
+      if (images.length >= CLAUDE_IMAGE_MAX_PER_REQUEST) {
+        omittedBlock(`Claude allows at most ${CLAUDE_IMAGE_MAX_PER_REQUEST} pictures per turn; this picture was left out.`);
+        continue;
+      }
+
+      const copy = await opts.pictures.copy(blob, size, scope, { maxEdge: CLAUDE_IMAGE_MAX_EDGE_PX });
+      if ("failure" in copy) {
+        omittedBlock(imageFailureReason(copy.failure));
+        continue;
+      }
+
+      const expectedCopy =
+        found.width && found.height
+          ? claudeCopySize({ width: found.width, height: found.height }, size)
+          : undefined;
+      const copyW = copy.width ?? expectedCopy?.width ?? 0;
+      const copyH = copy.height ?? expectedCopy?.height ?? 0;
+      const copyB64 = base64EncodedBytes(copy.bytes.byteLength);
+
+      if (copyW <= 0 || copyH <= 0) {
+        omittedBlock("This picture's size could not be read, so the picture was not sent.");
+        continue;
+      }
+      if (copy.bytes.byteLength > CLAUDE_IMAGE_MAX_RAW_BYTES) {
+        omittedBlock("This picture copy exceeds Claude's 3.75 MB limit, so the picture was not sent.");
+        continue;
+      }
+      if (copyW > CLAUDE_IMAGE_MAX_EDGE_PX || copyH > CLAUDE_IMAGE_MAX_EDGE_PX) {
+        omittedBlock(`This picture exceeds Claude's ${CLAUDE_IMAGE_MAX_EDGE_PX}px edge limit.`);
+        continue;
+      }
+      if (nativeBase64Bytes + copyB64 > CLAUDE_IMAGE_TOTAL_MAX_BASE64_BYTES) {
+        omittedBlock("Pictures reached Claude's 24 MB turn limit, so this picture was not sent.");
+        continue;
+      }
+
+      // Native picture delivery!
+      const imageIndex = images.length + 1;
+      nativeBase64Bytes += copyB64;
+      const estimate = estimateClaudeImageTokens(copyW, copyH, tier);
+      images.push({
+        attachmentPosition: base.position,
+        imageIndex,
+        attachmentId: blob.id,
+        filename: blob.filename,
+        mimeType: copy.mime,
+        width: copyW,
+        height: copyH,
+        bytes: copy.bytes
+      });
+
+      const includeText = mode !== "vision" && laidOut.deliveryMode === "inline_text";
+      if (includeText) {
+        inlineBytes += laidOut.includedBytes ?? 0;
+      }
+      const nativeNote =
+        mode === "vision"
+          ? found.animated
+            ? "This picture moves. Only its first frame is sent."
+            : undefined
+          : includeText
+            ? laidOut.note
+            : found.text && room <= 0
+              ? "The text limit of this message was reached, so only the picture was sent."
+              : found.animated
+                ? "This picture moves. Only its first frame is sent."
+                : undefined;
+
+      blocks.push({
+        ...base,
+        deliveryMode: includeText ? "inline_text" : "metadata_only",
+        imageDelivery: "native",
+        ...(includeText && laidOut.text !== undefined ? { text: laidOut.text, includedBytes: laidOut.includedBytes } : {}),
+        ...(includeText && laidOut.truncated ? { truncated: true } : {}),
+        ...(nativeNote ? { note: nativeNote } : {}),
+        image: {
+          width: found.width,
+          height: found.height,
+          ...(found.animated ? { animated: true } : {}),
+          masked: found.masked,
+          ...(includeText && laidOut.image?.unsureLines ? { unsureLines: laidOut.image.unsureLines } : {}),
+          copyWidth: copyW,
+          copyHeight: copyH,
+          copyMimeType: copy.mime,
+          copyBytes: copy.bytes.byteLength,
+          size,
+          visionTier: tier,
+          imageTokens: estimate.tokens,
+          imageIndex,
+          ...(picturePolicy.transport ? { transport: picturePolicy.transport } : {}),
+          ...(estimate.downscaled
+            ? { downscaledByModel: { width: estimate.processedWidth, height: estimate.processedHeight } }
+            : {}),
+          ...(secretKey ? { secretHeld: true, secretApproved: true, secretApprovalKey: secretKey } : {})
+        }
+      });
       continue;
     }
     const plan = plans[index];
@@ -386,23 +645,39 @@ export async function prepareSentAttachments(opts: {
   const receipts = blocks.map((block, index): MessageAttachmentReceipt => {
     const reason = metadataOnlyReasonForBlock(block);
     const { selection } = items[index]!;
+    let receiptImage: AttachmentImageReceiptFacts | undefined;
+    if (block.kind === "image" && (block.imageDelivery === "native" || block.image?.pictureOmittedReason || block.image?.secretApproved)) {
+      receiptImage = {
+        ...(block.image?.copyWidth ? { copyWidth: block.image.copyWidth } : {}),
+        ...(block.image?.copyHeight ? { copyHeight: block.image.copyHeight } : {}),
+        ...(block.image?.copyMimeType ? { copyMimeType: block.image.copyMimeType } : {}),
+        ...(block.image?.copyBytes ? { copyBytes: block.image.copyBytes } : {}),
+        ...(block.imageDelivery === "native" && picturePolicy?.transport ? { transport: picturePolicy.transport } : {}),
+        ...(picturePolicy?.engine ? { engine: picturePolicy.engine } : {}),
+        ...(block.image?.secretApproved ? { secretApproved: true } : {}),
+        ...(block.image?.pictureOmittedReason ? { omittedReason: block.image.pictureOmittedReason } : {}),
+        ...(block.image?.downscaledByModel ? { downscaledByModel: block.image.downscaledByModel } : {})
+      };
+    }
     return {
-    attachmentId: block.attachmentId,
-    ...(items[index]!.clientItemId ? { clientItemId: items[index]!.clientItemId } : {}),
-    position: block.position,
-    filename: block.filename,
-    mimeType: block.mimeType,
-    sizeBytes: block.sizeBytes,
-    sha256: blobs[index]!.sha256,
-    kind: block.kind,
-    deliveryMode: block.deliveryMode,
-    ...(block.truncated ? { truncated: true } : {}),
-    ...(block.document ? { document: block.document } : {}),
-    ...(reason ? { reason } : {}),
-    ...(selection ? { selection } : {})
+      attachmentId: block.attachmentId,
+      ...(items[index]!.clientItemId ? { clientItemId: items[index]!.clientItemId } : {}),
+      position: block.position,
+      filename: block.filename,
+      mimeType: block.mimeType,
+      sizeBytes: block.sizeBytes,
+      sha256: blobs[index]!.sha256,
+      kind: block.kind,
+      deliveryMode: block.deliveryMode,
+      ...(block.imageDelivery ? { imageDelivery: block.imageDelivery } : {}),
+      ...(block.truncated ? { truncated: true } : {}),
+      ...(block.document ? { document: block.document } : {}),
+      ...(receiptImage ? { image: receiptImage } : {}),
+      ...(reason ? { reason } : {}),
+      ...(selection ? { selection } : {})
     };
   });
-  return { receipts, envelope: { blocks, totalBytes, inlineBytes }, unassignedBlobIds };
+  return { receipts, envelope: { blocks, totalBytes, inlineBytes }, images, unassignedBlobIds };
 }
 
 export const GROK_FILES_UNSUPPORTED_REASON =
@@ -416,6 +691,7 @@ export async function buildAttachmentSendPreview(opts: {
   storage: AttachmentStorage;
   documents: DocumentReader;
   pictures: PictureReader;
+  picturePolicy?: PictureDeliveryPolicy;
   items: readonly AttachmentSendItemInput[];
   workspaceId: string;
   threadId: string | null;
@@ -450,6 +726,7 @@ export async function buildAttachmentSendPreview(opts: {
     documents: opts.documents,
     pictures: opts.pictures,
     pictureWaitMs: PICTURE_WAIT_PREVIEW_MS,
+    ...(opts.picturePolicy ? { picturePolicy: { ...opts.picturePolicy, isPreview: true } } : {}),
     items,
     workspaceId: opts.workspaceId,
     threadId: opts.threadId,
@@ -462,6 +739,8 @@ export async function buildAttachmentSendPreview(opts: {
     const blocks: AttachmentPreviewBlock[] = envelope.blocks.map((block, index) => ({
       ...block,
       deliveryMode: "metadata_only",
+      imageDelivery: block.kind === "image" ? "none" : undefined,
+      image: block.kind === "image" && block.image ? { ...block.image, imageTokens: undefined, imageIndex: undefined } : block.image,
       text: undefined,
       parts: undefined,
       truncated: undefined,
@@ -494,10 +773,11 @@ export async function buildAttachmentSendPreview(opts: {
   const blocks: AttachmentPreviewBlock[] = envelope.blocks.map((block, index) => {
     const formattedBlock = formatPreparedAttachmentBlock(block);
     const reason = metadataOnlyReasonForBlock(block);
+    const imageTokens = block.imageDelivery === "native" ? (block.image?.imageTokens ?? 0) : 0;
     return {
       ...block,
       formattedBlock,
-      estimatedTokens: estimateAttachmentTokens(formattedBlock),
+      estimatedTokens: estimateAttachmentTokens(formattedBlock) + imageTokens,
       ...(reason ? { metadataOnlyReason: reason } : {}),
       selection: items[index]?.selection ?? null
     };
@@ -523,7 +803,7 @@ export async function buildAttachmentSendPreview(opts: {
 /**
  * Server-side enforcement for heavy sends (>10k added tokens or >10 images).
  * Throws 409 `heavy_send_confirmation_required` unless the request carries the exact
- * approval key for this engine, ordered files, and selections.
+ * approval key for this engine, ordered files, selections, and native image state.
  */
 export function assertHeavySendApproved(opts: {
   engine: string;
@@ -543,7 +823,15 @@ export function assertHeavySendApproved(opts: {
       parts.push(`about ${heavy.estimatedAddedTokens.toLocaleString("en-US")} added tokens (est.)`);
     }
     if (heavy.reasons.includes("images")) {
-      parts.push(`the text of ${heavy.imageCount} pictures`);
+      const native = heavy.nativeImageCount ?? 0;
+      if (native <= 0) {
+        parts.push(`the text of ${heavy.imageCount} pictures`);
+      } else if (native === heavy.imageCount) {
+        parts.push(`${heavy.imageCount} pictures`);
+      } else {
+        const textOnly = heavy.imageCount - native;
+        parts.push(`${native} picture${native === 1 ? "" : "s"} and the text of ${textOnly} more`);
+      }
     }
     throw new AttachmentStorageError(
       409,

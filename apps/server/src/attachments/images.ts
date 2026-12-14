@@ -207,6 +207,8 @@ type CopyFacts = { failure: ImageFailure } | { failure?: undefined; type: "png" 
 export interface PictureFile {
   bytes: Buffer;
   mime: "image/png" | "image/jpeg";
+  width?: number;
+  height?: number;
 }
 const MIME: Record<"png" | "jpg", PictureFile["mime"]> = { png: "image/png", jpg: "image/jpeg" };
 /** Screenshots: their text and flat colors would blur in a JPEG. */
@@ -259,11 +261,26 @@ export class PictureReader {
     return this.waking;
   }
 
-  /** The model's copy in this size. */
-  async copy(blob: AttachmentBlobSummary, size: AttachmentImageSize, scope?: AttachmentScope): Promise<PictureFile | { failure: ImageFailure }> {
-    const key = derivativeKey(blob.sha256, IMAGE_COPY_VERSION, "copy", size);
+  /** The model's copy in this size (optionally bounded to an engine's max edge). */
+  async copy(
+    blob: AttachmentBlobSummary,
+    size: AttachmentImageSize,
+    scope?: AttachmentScope,
+    opts?: { maxEdge?: number }
+  ): Promise<PictureFile | { failure: ImageFailure }> {
+    const baseKey = derivativeKey(blob.sha256, IMAGE_COPY_VERSION, "copy", size);
+    let key = baseKey;
+    const maxEdge = opts?.maxEdge;
+    if (maxEdge && maxEdge > 0) {
+      const header = await this.inspect(blob, scope);
+      if ("failure" in header) return header;
+      const wanted = imageCopySize(header, size);
+      if (Math.max(wanted.width, wanted.height) > maxEdge) {
+        key = derivativeKey(blob.sha256, IMAGE_COPY_VERSION, "copy", size, `max${maxEdge}`);
+      }
+    }
     const facts = await this.copies.get(blob, key, scope, async () => {
-      const made = await this.make(blob, size, scope);
+      const made = await this.make(blob, size, scope, maxEdge);
       if ("failure" in made) return made;
       const type = made.copy.mime === "image/png" ? "png" : "jpg";
       await this.storage.writeDerivative(blob.id, IMAGE_COPY_VERSION, key, made.copy.bytes, scope, type);
@@ -272,7 +289,7 @@ export class PictureReader {
     });
     if (facts.failure !== undefined) return facts;
     return this.kept(blob, key, facts.type, scope, async () => {
-      const made = await this.make(blob, size, scope);
+      const made = await this.make(blob, size, scope, maxEdge);
       return "failure" in made ? made : made.copy;
     });
   }
@@ -328,9 +345,15 @@ export class PictureReader {
     type: "png" | "jpg",
     scope: AttachmentScope | undefined,
     again: () => Promise<PictureFile | { failure: ImageFailure }>
-  ) {
+  ): Promise<PictureFile | { failure: ImageFailure }> {
     const bytes = await this.storage.readDerivative(blob.id, IMAGE_COPY_VERSION, key, scope, type satisfies DerivativeType);
-    return bytes ? { bytes, mime: MIME[type] } : again();
+    if (!bytes) return again();
+    const header = readImageHeader(bytes);
+    return {
+      bytes,
+      mime: MIME[type],
+      ...(header ? { width: header.width, height: header.height } : {})
+    };
   }
 
   private readText(blob: AttachmentBlobSummary, scope?: AttachmentScope): Promise<PictureText> {
@@ -352,20 +375,27 @@ export class PictureReader {
     );
   }
 
-  private make(blob: AttachmentBlobSummary, size: AttachmentImageSize, scope?: AttachmentScope) {
+  private make(blob: AttachmentBlobSummary, size: AttachmentImageSize, scope?: AttachmentScope, maxEdge?: number) {
     return this.decodeSlot(async (): Promise<{ copy: PictureFile; thumb: PictureFile } | { failure: ImageFailure }> => {
       const header = await this.inspect(blob, scope);
       if ("failure" in header) return header;
       const wanted = imageCopySize(header, size);
+      const wantedEdge = Math.max(wanted.width, wanted.height);
       const job: CopyJob = {
-        copyEdge: Math.max(wanted.width, wanted.height),
+        copyEdge: maxEdge && maxEdge > 0 ? Math.min(wantedEdge, maxEdge) : wantedEdge,
         lossless: LOSSLESS.has(header.format),
         mayBeClear: MAY_BE_CLEAR.has(header.format)
       };
       const answer = await this.run(blob, scope, (tools, file, signal) => tools.prepare(file, job, signal));
       if (!answer.ok) return { failure: answer.reason };
+      const copyBytes = withoutMetadata(Buffer.from(answer.copy.data, "base64"));
+      const copyHeader = readImageHeader(copyBytes);
       return {
-        copy: { bytes: withoutMetadata(Buffer.from(answer.copy.data, "base64")), mime: answer.copy.mime },
+        copy: {
+          bytes: copyBytes,
+          mime: answer.copy.mime,
+          ...(copyHeader ? { width: copyHeader.width, height: copyHeader.height } : {})
+        },
         thumb: { bytes: withoutMetadata(Buffer.from(answer.thumb, "base64")), mime: "image/jpeg" }
       };
     });
