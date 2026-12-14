@@ -359,6 +359,7 @@ export type AutoRunEndKind =
   | "protected"
   | "decision"
   | "too-large"
+  | "handed-over"
   | "pr-open"
   | "retry"
   | "interrupted"
@@ -464,6 +465,38 @@ export interface AutoRunView {
   quota?: { before?: AutoRunQuotaReading; after?: AutoRunQuotaReading };
   /** Joined outcome, exposures, active owner time and quota deltas (ADR 0032 slice 5). */
   outcome?: AutoRunOutcomeView;
+  /** The job page, line by line. The server decides every line of it. */
+  page?: AutoRunPage;
+}
+
+// ---- The job page (ADR 0065, slice 4): apps/server/src/autoRun/page.ts ----
+
+export interface AutoRunPageAction {
+  id: "stop" | "undo" | "still-happens" | "add-detail" | "fix" | "open-thread" | "answer" | "merge" | "close" | "try-again" | "latest" | "link";
+  label: string;
+  /** The filled button: something waits for Luka. */
+  primary?: true;
+  /** Asks once, in the same button, with this word. */
+  confirm?: string;
+  /** Why it cannot be pressed now. */
+  blocked?: string;
+  threadId?: string;
+  url?: string;
+}
+
+export interface AutoRunPage {
+  runId: string;
+  jobId?: number;
+  title: string;
+  by: { mark: "check" | "needs-you" | "spin" | "none"; word?: string; agent?: AutoRunAgentView; from?: string; to?: string };
+  now?: { text: string; step: 0 | 1 | 2; steps: [string, string, string] };
+  text?: string;
+  pictures?: { before: string; after: string; w: number; h: number; where: string };
+  tested?: string;
+  actions: AutoRunPageAction[];
+  /** Where a message goes: to the same conversation, into the job, or into a new job that follows this one. */
+  input: { mode: "steer" | "detail" | "follow-up"; placeholder: string };
+  details: { label: string; value: string; url?: string }[];
 }
 
 export type OutcomeVerdict = "kept_noticed" | "kept_unnoticed" | "undo_dislike" | "not_seen";
@@ -692,6 +725,7 @@ export interface AutoRunGlanceNeed extends AutoRunGlanceJob {
   action: "fix" | "answer" | "look" | "add-detail" | "try-again" | "still-happens";
   label: string;
   jobId?: number;
+  runId?: string;
 }
 
 export interface AutoRunGlanceDone extends AutoRunGlanceJob {

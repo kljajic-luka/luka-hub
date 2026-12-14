@@ -4,10 +4,12 @@ import { Bot, Check, ChevronDown, ChevronLeft, ChevronRight, Clock, Flag, Pause,
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { approveQaFindings, fetchAutoRuns, reportFriction, requeueFinding, setAutoRunsPaused } from "../api.ts";
 import { useMediaQuery } from "../hooks/useMediaQuery.ts";
+import { useNow } from "../hooks/useNow.ts";
 import type { AutoRunGlance, AutoRunGlanceJob, AutoRunGlanceNeed, AutoRunJobPick, AutoRunPickOption, AutoRunState } from "../types.ts";
 import { EFFORTS, NOTE_MAX, clockTime, effortWord, elapsed, foundLine, noteProblem, pendingTitle, pickChip, pickFor, pickLine, type PendingAdd } from "../utils/autoRun.ts";
 import { AgentIcon } from "./AgentIcon.tsx";
 import { ActionError, useActions } from "./AutoRunControls.tsx";
+import { SegmentBar } from "./SegmentBar.tsx";
 import { SheetGrabber } from "./SheetGrabber.tsx";
 
 /**
@@ -32,7 +34,10 @@ interface CardProps {
   route: string;
   view: string;
   onState: (s: AutoRunState) => void;
-  onOpenThread: (threadId: string) => void;
+  /** `write`: Luka has something to say there, so its message box takes the focus. */
+  onOpenThread: (threadId: string, write?: boolean) => void;
+  /** "Fix": a normal thread with what the run found in its message box. */
+  onFix: (runId: string) => Promise<void>;
   onOpenUsage?: () => void;
 }
 
@@ -72,6 +77,7 @@ export function AutoRunGlanceControl({
   onFlag,
   onState,
   onOpenThread,
+  onFix,
   onOpenUsage,
   quiet = false
 }: {
@@ -84,7 +90,10 @@ export function AutoRunGlanceControl({
   /** The flag: opens the card on its input. */
   onFlag: () => void;
   onState: (s: AutoRunState) => void;
-  onOpenThread: (threadId: string) => void;
+  /** `write`: Luka has something to say there, so its message box takes the focus. */
+  onOpenThread: (threadId: string, write?: boolean) => void;
+  /** "Fix": a normal thread with what the run found in its message box. */
+  onFix: (runId: string) => Promise<void>;
   onOpenUsage?: () => void;
   /**
    * Calm UI (ADR 0066): the pill shows only while a job builds, needs Luka or the hub is paused,
@@ -110,7 +119,7 @@ export function AutoRunGlanceControl({
     "aria-label": glance.pill.state === "idle" ? "Auto-runs" : `Auto-runs: ${glance.pill.label}`,
     title: glance.pill.label
   };
-  const card = <AutoRunCard glance={glance} phone={phone} seed={seed} route={route} view={view} onState={onState} onOpenThread={onOpenThread} {...(onOpenUsage ? { onOpenUsage } : {})} />;
+  const card = <AutoRunCard glance={glance} phone={phone} seed={seed} route={route} view={view} onState={onState} onOpenThread={onOpenThread} onFix={onFix} {...(onOpenUsage ? { onOpenUsage } : {})} />;
   const flag = quiet ? null : (
     <span className="titlebar-mid contents">
       <button type="button" className="btn-icon" {...{ [DOOR]: "" }} aria-label="This got in my way" title="This got in my way: add it to Auto-runs" onClick={onFlag}>
@@ -191,15 +200,6 @@ export function AutoRunGlanceControl({
   );
 }
 
-function useNow(everyMs: number): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const t = window.setInterval(() => setNow(Date.now()), everyMs);
-    return () => window.clearInterval(t);
-  }, [everyMs]);
-  return now;
-}
-
 function Row({ onClick, label, children, two = false, selected = false }: { onClick?: () => void; label?: string; children: ReactNode; two?: boolean; selected?: boolean }) {
   const attrs = { ...(two ? { "data-two": "" } : {}), ...(selected ? { "data-selected": "" } : {}) };
   return onClick ? (
@@ -213,7 +213,7 @@ function Row({ onClick, label, children, two = false, selected = false }: { onCl
   );
 }
 
-function AutoRunCard({ glance, phone, seed, route, view, onState, onOpenThread, onOpenUsage }: CardProps) {
+function AutoRunCard({ glance, phone, seed, route, view, onState, onOpenThread, onFix, onOpenUsage }: CardProps) {
   const actions = useActions(onState);
   const now = useNow(20_000);
   const icon = phone ? 17 : 14;
@@ -318,8 +318,15 @@ function AutoRunCard({ glance, phone, seed, route, view, onState, onOpenThread, 
 
   const needButton = (n: AutoRunGlanceNeed) => {
     const key = `need:${n.key}`;
-    // Until the job's own page has its action (slice 4), every answer starts in its thread.
-    const act = n.action === "try-again" && n.jobId !== undefined ? () => actions.run(key, () => requeueFinding(n.jobId as number)) : open(n);
+    const { action, jobId, runId, threadId } = n;
+    const act =
+      action === "try-again" && jobId !== undefined
+        ? () => actions.run(key, () => requeueFinding(jobId))
+        : action === "fix" && runId
+          ? () => actions.run(key, () => onFix(runId))
+          : (action === "answer" || action === "add-detail") && threadId
+            ? () => onOpenThread(threadId, true)
+            : open(n);
     if (!act) return null;
     return (
       <button type="button" className="glance-btn hit-44" disabled={actions.actions[key]?.status === "pending"} onClick={act}>
@@ -343,16 +350,7 @@ function AutoRunCard({ glance, phone, seed, route, view, onState, onOpenThread, 
           <button type="button" className="glance-open" disabled={!first.threadId} onClick={open(first)} aria-label={`${first.title}. ${first.now}. Open the job`}>
             <div className="glance-big">{first.title}</div>
             <div className="glance-now">{first.now}</div>
-            <div className="glance-seg" aria-hidden>
-              {[0, 1, 2].map((i) => (
-                <i key={i} data-step={i < first.step ? "done" : i === first.step ? "now" : "todo"} />
-              ))}
-            </div>
-            <div className="glance-names" aria-hidden>
-              {first.steps.map((s) => (
-                <span key={s}>{s}</span>
-              ))}
-            </div>
+            <SegmentBar step={first.step} steps={first.steps} />
           </button>
         </div>
       ) : glance.calm ? (
