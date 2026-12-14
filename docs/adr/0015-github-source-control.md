@@ -11,7 +11,7 @@ The hub had seven local commits on `main`, about 80 uncommitted files, no remote
 
 ## Decisions (asked 2026-12-06)
 
-1. **Private repository** on Luka's personal account `kljajic-luka`. Never the HireAI company GitHub organisation, and never NebCore's per-repo GitHub App tokens (`nebcli github`).
+1. **Private repository** on Luka's personal account `kljajic-luka`. (Public since 2026-12-14 by Luka's decision, until the product is good. It was found public that day with no record of when it changed. Why, and what going private needs first: [0069](0069-docs-only-ci-and-effort.md).) Never the HireAI company GitHub organisation, and never NebCore's per-repo GitHub App tokens (`nebcli github`).
 2. **Branch + PR, protected main.** `main` only changes through a pull request:
    - a ruleset on `main`: no deletion, no force push, pull request required, the `verify` CI check must pass, linear history (squash merge);
    - every change starts on a branch named `<type>/<slug>` (ADR 0011 types: `feat`, `fix`, `refactor`, `docs`, `test`, `perf`, `style`, `ci`, `chore`);

@@ -34,7 +34,7 @@ Luka Hub is a project, app and product accelerator. The product idea (ADR 0050):
    - The live hub runs from the main checkout: never build, pull or switch branches there. Work in a worktree from a fresh `origin/main`.
    - Code that writes into the home folder takes its paths as options; tests always pass temporary ones.
 7. **Source control (ADR 0015)**
-   - Remote: `github.com/kljajic-luka/luka-hub`, private, on Luka's personal GitHub account. Never the HireAI company GitHub or NebCore GitHub App tokens.
+   - Remote: `github.com/kljajic-luka/luka-hub`, on Luka's personal GitHub account. It is **public** for now (Luka, 2026-12-14; private once the product is good), so everyone can read what you commit. Keep personal details and account identifiers out of code, docs, commits and PR text. Never the HireAI company GitHub or NebCore GitHub App tokens.
    - `main` changes only through a pull request. Never commit on `main`, push to it directly or force-push it.
    - Work on a branch named `<type>/<slug>` (types from ADR 0011). Commit with Conventional Commits (`feat(web): ...`), in small logical commits.
    - While working, run the smallest check that can prove the change wrong. Before pushing, run `node ops/qa/checks.mjs` (preflight, typecheck, lint, test, build and the craft gate, ADR 0048); CI runs the last five on every PR. For a docs-only change (`node ops/qa/ciScope.mjs origin/main` says `docs`), `--only preflight,typecheck,test` is enough, as in CI (ADR 0069).
