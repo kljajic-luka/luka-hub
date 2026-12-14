@@ -250,14 +250,17 @@ Motion tokens v2 (ADR 0048 E1, report 4.6; replaces the ADR 0023 tokens). The to
 - **The mark:** "That effect was annoying" (⌘K, File menu, ⌥⌘X) counts the last effect once, on this device. It changes nothing else.
 - **Proof:** `apps/web/test/flourish.test.ts` (eight synthetic eight-hour days) and the craft check `keyboard-motion`.
 
-### Soot's clock (ADR 0066 slice 03, Calm UI only)
+### Soot's clock (ADR 0066 slices 03 and 07, Calm UI only)
 - **One clock:** every Soot on the page shares one alarm on a grid of 125 ms, 8 frames a second (`apps/web/src/mascot/rig/scheduler.ts`). Each one names the tick where its pose changes next; with nothing to change there is no timer. A pose is drawn only when it differs from the last one.
-- **At rest:** no breathing and no loop. One blink every 7 to 12 s, two draws each, so never more than 0.3 draws a second. The same once a question, a finish or a failure has played for one burst of 5 s at most. Loops run on only while an agent works.
+- **After news:** once a question, a finish or a failure has played for one burst of 5 s at most, no breathing and no loop: one blink every 7 to 12 s, two draws each, so never more than 0.3 draws a second. Loops run on only while an agent works.
+- **Life at rest (slice 07):** with nothing to say, the full-size Soot lives as Board 1 Idle C: a blink every 3 to 7 s (half, shut, half over 375 ms), a breath every 6 s (one pixel taller for 750 ms), a glance left for 1.5 s every 20 to 40 s, and one of eight fidgets of 1.25 s every 2 to 4 minutes, picked by the flourish limits and never the same twice. His eyes follow a mouse within 120 px, read at most every 250 ms. After 10 idle minutes, or 3 from 23:00 to 06:00, he sleeps and a Z rises for 3 s of every 10; any key, click, tap or scroll wakes him. Poses and numbers are in `apps/web/src/mascot/rig/idleSpec.ts`, the schedule in `rig/idle.ts`.
+- **Its limit:** 2.05 draws a second in any minute awake (about 1.2 on average) and 1.4 asleep. Luka set it on 2026-12-14 for the mock's blink, breath and Zs.
+- **Its stops:** every hold below. He settles to his rest pose, or stays asleep without the Z, and draws nothing until it ends. Reduce Motion, Quiet, Off, hidden for the session and the small sizes have no life at rest.
 - **One decision:** `watchDecorationHold` (`apps/web/src/motion/governor.ts`) tells Soot's clock and his walk to stop, on the same rules as the flourish limits: hidden, unfocused, Low Power Mode, heat from "serious" up, typing, reading, selecting. Nothing polls.
 - **Held but visible:** he stops where he stands, never with his eyes shut. News (a question, the end of a run, a new one) is still drawn once, as its still pose; a change from one kind of work to another waits. **Hidden or scrolled away:** nothing is drawn until he can be seen.
 - **The native side:** the Mac and iPhone apps set `window.__lukaNativePower` and call `window.__lukaSetNativePower` on every change (`apps/web/src/utils/powerState.ts`). A browser can't tell, so there it never counts.
 - **New clips:** keys snap to the grid and each keeps at least one tick (`snapKeys` in `rig/motion.ts`).
-- **Proof:** `apps/web/test/rigScheduler.test.ts` and the craft check `keyboard-motion`.
+- **Proof:** `apps/web/test/rigScheduler.test.ts`, `apps/web/test/idleLife.test.ts` (the mock's own script, compared pixel for pixel) and the craft checks `keyboard-motion` and `a11y-modes`.
 
 ### Haptics
 Haptic map v2 (ADR 0048 E3, report 4.8). iPhone app only, through the `lukaApp` bridge; the Haptics switch in the app's Settings turns all of it off. The Mac gets none: clicks and sends have no trackpad haptic, and there is no drag-reorder yet for the one documented Mac case (`.alignment` on a snap).

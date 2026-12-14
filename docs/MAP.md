@@ -54,7 +54,7 @@ Find the row, search for the symbol, then read about 100 lines around it. `serve
 | Calm UI switch, status and title menu | `apps/web/src/utils/calmUi.ts`, `apps/web/src/components/calm/CalmStatus.tsx`, `apps/web/src/components/calm/ThreadTitleMenu.tsx` | craft `calm-title-bar`, `calm-message-bar` |
 | Auto-runs card and job page | `apps/web/src/components/AutoRunCard.tsx`, `apps/web/src/components/AutoRunPage.tsx` | craft `auto-run-card`, `auto-run-page` |
 | Colours, type, motion tokens | `apps/web/src/styles.css#--press-scale`, `apps/web/src/motion/tokens.ts` | `apps/web/test/motion.test.ts`, craft `contrast`, `token-lint` |
-| Soot | `apps/web/src/components/LivingBuddy.tsx`, `apps/web/src/mascot/rig/renderer.ts`, `apps/web/src/mascot/rig/scheduler.ts`, `design/mascot/v2/soot.mjs` | `apps/web/test/mascotRig.test.ts`, `apps/web/test/rigScheduler.test.ts` |
+| Soot | `apps/web/src/components/LivingBuddy.tsx`, `apps/web/src/mascot/rig/renderer.ts`, `apps/web/src/mascot/rig/scheduler.ts`, `apps/web/src/mascot/rig/idle.ts`, `design/mascot/v2/soot.mjs` | `apps/web/test/mascotRig.test.ts`, `apps/web/test/rigScheduler.test.ts`, `apps/web/test/idleLife.test.ts` |
 
 ## Native shells
 
