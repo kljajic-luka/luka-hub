@@ -2,9 +2,11 @@ import {
   parsePageRange,
   type AttachmentDraftItemState,
   type AttachmentFileKind,
+  type AttachmentImageFacts,
   type AttachmentSendItemInput,
   type MessageAttachmentReceipt
 } from "@luka-ai-hub/core/attachments";
+import { isPictureFile } from "./attachmentPictures.ts";
 import type { AttachmentStripState, AttachmentTileView, StripTransitionResult } from "./attachmentTileStrip.ts";
 
 /** The files of one send, frozen from the tiles when he presses Send (ADR 0064). */
@@ -26,7 +28,7 @@ const IN_FLIGHT: ReadonlySet<AttachmentDraftItemState> = new Set(["pending_local
 
 function optimisticKind(tile: AttachmentTileView): AttachmentFileKind {
   const mime = tile.item.mimeType.toLowerCase();
-  if (mime.startsWith("image/") && mime !== "image/svg+xml") return "image";
+  if (isPictureFile(mime)) return "image";
   if (mime === "application/pdf") return "pdf";
   return mime.startsWith("text/") ? "text" : "binary";
 }
@@ -102,9 +104,15 @@ export function attachmentSendLabel(receipts: readonly { filename: string }[]): 
 
 /** What went to the agent. It does not claim the agent read it: the turn can still fail. */
 export function receiptDeliveryLabel(
-  receipt: Pick<MessageAttachmentReceipt, "deliveryMode" | "truncated" | "document" | "selection">
+  receipt: Pick<MessageAttachmentReceipt, "deliveryMode" | "truncated" | "document" | "selection"> & {
+    kind?: AttachmentFileKind;
+    image?: AttachmentImageFacts;
+  }
 ): string {
+  if (receipt.image?.reading) return "Reading text…";
   if (receipt.deliveryMode === "metadata_only") return "Name only";
+  // The picture itself never goes along yet, and no label may sound as if it did.
+  if (receipt.kind === "image") return receipt.truncated ? "First part of its text" : "Text only";
   if (receipt.truncated) return "First part sent";
   const { pageCount, sentPages, omittedPages } = receipt.document ?? {};
   if (!pageCount || !sentPages || !omittedPages) return "Text sent";
@@ -116,6 +124,7 @@ export function receiptDeliveryLabel(
 /** What did not go along, said after Send as it was said before it. Null: nothing to add. */
 export function receiptOmission(receipt: MessageAttachmentReceipt): string | null {
   if (receipt.deliveryMode === "metadata_only") return receipt.reason ?? null;
+  if (receipt.kind === "image") return "The agent got the text the hub read in this picture, not the picture itself.";
   const { pageCount, sentPages, omittedPages } = receipt.document ?? {};
   if (!pageCount || !sentPages || !omittedPages) return null;
   return `The agent got ${/[,-]/.test(sentPages) ? "pages" : "page"} ${sentPages} of ${pageCount}. It was told the others are missing.`;

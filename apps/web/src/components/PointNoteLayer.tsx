@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { reportCraftNote } from "../api.ts";
-import { captureElement, componentName, pickTarget, rectOf, type NoteRect } from "../craft/pointNote.ts";
+import { captureElement, componentName, heldStill, pickTarget, rectOf, twoFingers, type NoteRect, type TwoFingers } from "../craft/pointNote.ts";
 import { hapticFor } from "../utils/haptics.ts";
 
 /**
@@ -18,7 +18,6 @@ interface Picked {
 type Phase = { kind: "idle" } | { kind: "sending" } | { kind: "done"; text: string } | { kind: "error"; text: string };
 
 const LONG_PRESS_MS = 600;
-const MOVE_SLOP = 12;
 
 function nextFrame(): Promise<void> {
   return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
@@ -92,16 +91,15 @@ export function PointNoteLayer({ view }: { view: string }) {
   // Two-finger long press picks (iPhone).
   useEffect(() => {
     let timer: number | null = null;
-    let start: { x: number; y: number } | null = null;
+    let start: TwoFingers | null = null;
     const cancel = () => {
       if (timer !== null) window.clearTimeout(timer);
       timer = null;
       start = null;
     };
-    const mid = (t: TouchList) => ({ x: (t[0]!.clientX + t[1]!.clientX) / 2, y: (t[0]!.clientY + t[1]!.clientY) / 2 });
     const onStart = (e: TouchEvent) => {
       if (e.touches.length !== 2) return cancel();
-      start = mid(e.touches);
+      start = twoFingers(e.touches[0]!, e.touches[1]!);
       const at = start;
       timer = window.setTimeout(() => {
         timer = null;
@@ -110,8 +108,7 @@ export function PointNoteLayer({ view }: { view: string }) {
     };
     const onMove = (e: TouchEvent) => {
       if (!start || e.touches.length !== 2) return cancel();
-      const m = mid(e.touches);
-      if (Math.hypot(m.x - start.x, m.y - start.y) > MOVE_SLOP) cancel();
+      if (!heldStill(start, twoFingers(e.touches[0]!, e.touches[1]!))) cancel();
     };
     window.addEventListener("touchstart", onStart, { passive: true });
     window.addEventListener("touchmove", onMove, { passive: true });

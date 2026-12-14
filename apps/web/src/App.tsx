@@ -193,6 +193,8 @@ import {
   type AttachmentSendPlan
 } from "./utils/attachmentSend.ts";
 import { isPreviewBlockStale } from "./utils/attachmentPages.ts";
+import { PICTURE_READING_MAX_RETRIES, PICTURE_READING_RETRY_MS, isReadingPictures } from "./utils/attachmentPictures.ts";
+import { appendWords, screenshotChips, type ScreenshotChip } from "./utils/screenshotChips.ts";
 import {
   classifyClipboardPaste,
   decodeBase64ToFile,
@@ -431,9 +433,12 @@ import { SheetGrabber } from "./components/SheetGrabber.tsx";
 import { reduceMotion } from "./utils/a11yFlags.ts";
 import { coerceTidyFrameChoice, type TidyFrameChoice } from "@luka-ai-hub/core/tidyFrame";
 import {
+  withImageSize,
   withSelectedPages,
   type AttachmentDraftItem,
   type AttachmentDraftRecord,
+  type AttachmentImageSize,
+  type AttachmentSendItemInput,
   type AttachmentSendPreview,
   type MessageAttachmentReceipt,
   type QueuedFollowUp
@@ -534,6 +539,10 @@ function deriveThreadTitle(prompt: string): string {
 
 /** Before the first poll: not the same as "no thread has a status". */
 const NO_STATUSES: ReadonlyMap<string, ThreadStatusView> = new Map();
+
+/** `?attachmentFixtures=1` shows sample files on the strip, for screenshots. */
+const showsAttachmentFixtures = () =>
+  typeof window !== "undefined" && new URLSearchParams(window.location.search).get("attachmentFixtures") === "1";
 
 export function App() {
   useMobileViewport();
@@ -913,10 +922,7 @@ export function App() {
 
   useEffect(() => {
     if (!attachmentsEnabled) return;
-    const useFixtures =
-      typeof window !== "undefined" &&
-      new URLSearchParams(window.location.search).get("attachmentFixtures") === "1";
-    if (useFixtures) {
+    if (showsAttachmentFixtures()) {
       if (!seededAttachmentFixtureKeysRef.current.has(attachmentStripKey)) {
         seededAttachmentFixtureKeysRef.current.add(attachmentStripKey);
         if (!attachmentStripsRef.current[attachmentStripKey]) {
@@ -1013,6 +1019,19 @@ export function App() {
           (cur) => {
             const tile = cur.tiles.find((t) => t.item.clientItemId === clientItemId);
             return updateTileInPlace(cur, clientItemId, { item: { selection: withSelectedPages(tile?.item.selection, pages) } });
+          },
+          attachmentStripsRef,
+          setAttachmentStripsByKey
+        );
+        scheduleAttachmentDraftSyncRef.current(key);
+      },
+      onSelectSize: (clientItemId: string, size: AttachmentImageSize) => {
+        const key = activeStripKeyRef.current;
+        updateStripMapForKey(
+          key,
+          (cur) => {
+            const tile = cur.tiles.find((t) => t.item.clientItemId === clientItemId);
+            return updateTileInPlace(cur, clientItemId, { item: { selection: withImageSize(tile?.item.selection, size) } });
           },
           attachmentStripsRef,
           setAttachmentStripsByKey
@@ -5640,27 +5659,26 @@ export function App() {
   const touchOnly = useMediaQuery("(hover: none)");
   isMobileUploadRef.current = Boolean(nativeComposer || touchOnly || narrow);
 
-  const readyPreviewItems = useMemo(() => {
-    if (!attachmentsEnabled || !stripHere) return [];
-    return stripHere.tiles
+  // Opening the viewer or dragging a tile changes the strip, but not what a preview asks for.
+  const readyPreviewSig = useMemo(() => {
+    if (!attachmentsEnabled || !stripHere) return "[]";
+    const ready = stripHere.tiles
       .filter((t) => (t.item.state === "ready" || t.item.state === "redacted") && Boolean(t.item.attachmentId))
       .map((t) => ({
         attachmentId: t.item.attachmentId!,
         clientItemId: t.item.clientItemId,
         ...(t.item.selection ? { selection: t.item.selection } : {})
       }));
+    return JSON.stringify(ready);
   }, [attachmentsEnabled, stripHere]);
-  const readyPreviewSig = useMemo(() => JSON.stringify(readyPreviewItems), [readyPreviewItems]);
+  const readyPreviewItems = useMemo(() => JSON.parse(readyPreviewSig) as AttachmentSendItemInput[], [readyPreviewSig]);
 
   useEffect(() => {
     approvedHeavyKeyRef.current = null;
   }, [attachmentStripKey, readyPreviewSig, selectedAgent, selectedPersona]);
 
   useEffect(() => {
-    const useFixtures =
-      typeof window !== "undefined" &&
-      new URLSearchParams(window.location.search).get("attachmentFixtures") === "1";
-    if (!attachmentsEnabled || useFixtures || !activeWorkspaceId || readyPreviewItems.length === 0) {
+    if (!attachmentsEnabled || showsAttachmentFixtures() || !activeWorkspaceId || readyPreviewItems.length === 0) {
       setAttachmentPreview(null);
       setAttachmentPreviewLoading(false);
       return;
@@ -5668,30 +5686,39 @@ export function App() {
     if (activeThreadId && openThreadWorkspaceId !== activeWorkspaceId) return;
     const ac = new AbortController();
     setAttachmentPreviewLoading(true);
-    void previewAttachmentSend(
-      {
-        workspaceId: activeWorkspaceId,
-        threadId: activeThreadId ?? null,
-        agent: selectedAgent,
-        persona: turnPersonaFor(selectedAgent, selectedPersona),
-        prompt: draftsByThreadRef.current[draftKey] ?? "",
-        attachments: readyPreviewItems
-      },
-      ac.signal
-    )
-      .then((res) => {
-        if (!ac.signal.aborted) {
+    let again: number | undefined;
+    const ask = (asked: number) =>
+      previewAttachmentSend(
+        {
+          workspaceId: activeWorkspaceId,
+          threadId: activeThreadId ?? null,
+          agent: selectedAgent,
+          persona: turnPersonaFor(selectedAgent, selectedPersona),
+          prompt: draftsByThreadRef.current[draftKey] ?? "",
+          attachments: readyPreviewItems
+        },
+        ac.signal
+      )
+        .then((res) => {
+          if (ac.signal.aborted) return;
           setAttachmentPreview(res);
           setAttachmentPreviewLoading(false);
-        }
-      })
-      .catch(() => {
-        if (!ac.signal.aborted) {
-          setAttachmentPreview(null);
-          setAttachmentPreviewLoading(false);
-        }
-      });
-    return () => ac.abort();
+          // The hub does not keep him waiting for a slow text reader. It is asked again until it knows.
+          if (isReadingPictures(res) && asked < PICTURE_READING_MAX_RETRIES) {
+            again = window.setTimeout(() => void ask(asked + 1), PICTURE_READING_RETRY_MS);
+          }
+        })
+        .catch(() => {
+          if (!ac.signal.aborted) {
+            setAttachmentPreview(null);
+            setAttachmentPreviewLoading(false);
+          }
+        });
+    void ask(0);
+    return () => {
+      ac.abort();
+      window.clearTimeout(again);
+    };
   }, [
     attachmentsEnabled,
     activeWorkspaceId,
@@ -5700,9 +5727,24 @@ export function App() {
     selectedAgent,
     selectedPersona,
     draftKey,
-    readyPreviewItems,
-    readyPreviewSig
+    readyPreviewItems
   ]);
+
+  // Only for files that are really on the strip now: a preview can still be of the ones before.
+  const chipBlocks = useMemo(() => {
+    const here = new Set(readyPreviewItems.map((item) => item.attachmentId));
+    return attachmentPreview?.supported ? attachmentPreview.blocks.filter((block) => here.has(block.attachmentId)) : [];
+  }, [attachmentPreview, readyPreviewItems]);
+  // Sample files have no bytes in the hub, so nothing is asked of it for them.
+  const attachmentScope = activeWorkspaceId && !showsAttachmentFixtures() ? { workspaceId: activeWorkspaceId, threadId: activeThreadId } : null;
+  const chipsHere = useMemo(() => (tidyRunning ? [] : screenshotChips(chipBlocks, prompt)), [tidyRunning, chipBlocks, prompt]);
+  const handleScreenshotChip = (chip: ScreenshotChip) => {
+    const { text, caret } = appendWords(prompt, chip.words);
+    pendingCaretRef.current = { key: draftKey, caret };
+    setPrompt(text);
+    markComposerTyping();
+    if (!nativeComposer && !touchOnly) composerRef.current?.focus({ preventScroll: true });
+  };
 
   const attachmentCostHint = useMemo(
     () => (attachmentsEnabled && readyPreviewItems.length > 0
@@ -5744,12 +5786,7 @@ export function App() {
 
   const scheduleAttachmentDraftSync = useCallback((key: string, delayMs = 250) => {
     if (!attachmentsEnabled) return;
-    if (
-      typeof window !== "undefined" &&
-      new URLSearchParams(window.location.search).get("attachmentFixtures") === "1"
-    ) {
-      return;
-    }
+    if (showsAttachmentFixtures()) return;
     const prevTimer = attachmentSyncTimersRef.current[key];
     if (prevTimer !== undefined) window.clearTimeout(prevTimer);
     attachmentSyncTimersRef.current[key] = window.setTimeout(() => {
@@ -7300,8 +7337,10 @@ export function App() {
                     placement="dock"
                     preview={attachmentPreview}
                     previewLoading={attachmentPreviewLoading}
-                    scope={activeWorkspaceId ? { workspaceId: activeWorkspaceId, threadId: activeThreadId } : null}
+                    scope={attachmentScope}
                     engineLabel={agentDisplayName}
+                    chips={chipsHere}
+                    onChip={handleScreenshotChip}
                     {...attachmentStripHandlers}
                   />
                 )}
@@ -7362,8 +7401,10 @@ export function App() {
                       placement="card"
                       preview={attachmentPreview}
                       previewLoading={attachmentPreviewLoading}
-                      scope={activeWorkspaceId ? { workspaceId: activeWorkspaceId, threadId: activeThreadId } : null}
+                      scope={attachmentScope}
                       engineLabel={agentDisplayName}
+                      chips={chipsHere}
+                      onChip={handleScreenshotChip}
                       {...attachmentStripHandlers}
                     />
                   )}

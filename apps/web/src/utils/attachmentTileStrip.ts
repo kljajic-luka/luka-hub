@@ -584,6 +584,8 @@ export function fileTypeLabel(mimeType: string, filename: string): string {
   if (/\.docx?$/.test(name) || mimeType.includes("wordprocessingml")) return "Word document";
   if (/\.xlsx?$/.test(name) || mimeType.includes("spreadsheetml")) return "Spreadsheet";
   if (/\.pptx?$/.test(name) || mimeType.includes("presentationml")) return "Slides";
+  const picture = /^image\/(jpeg|png|webp|gif|heic|heif)$/.exec(mimeType.toLowerCase());
+  if (picture) return `${picture[1]!.toUpperCase()} picture`;
   return mimeType;
 }
 

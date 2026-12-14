@@ -540,6 +540,8 @@ class RunControl {
   abort: AbortController | null = null;
   stopRequested = false;
   stopReason = "Stopped by Luka";
+  /** The hub is shutting down: not Luka's call, so the job runs again by itself (ADR 0065, row 13). */
+  stoppedByHub = false;
   steer: string | null = null;
   readonly stopSignal: Promise<void>;
   private resolveStop!: () => void;
@@ -551,9 +553,10 @@ class RunControl {
     });
   }
 
-  stop(reason?: string) {
+  stop(reason?: string, o: { hub?: boolean } = {}) {
     this.stopRequested = true;
     if (reason) this.stopReason = reason;
+    if (o.hub) this.stoppedByHub = true;
     this.resolveStop();
     this.abort?.abort();
   }
@@ -1210,10 +1213,15 @@ export class AutoRunner {
   ): { rec: AutoRunRecord; control: RunControl } | null {
     const startedAt = this.now();
     const id = `${laneKey(slot)}-${localDay(startedAt).replace(/-/g, "")}-${crypto.randomBytes(3).toString("hex")}`;
-    const claimed = this.opts.findings.claim(id, slot, startedAt, undefined, o.findingId, o.autoOnly ? { autoOnly: true } : undefined);
+    const engine = laneEngine(slot);
+    // A job picked for another agent is never taken by this seat, and a seat that takes "the
+    // next one" never takes a find Luka has not accepted (ADR 0065, decisions 2 and 13).
+    const claimed = this.opts.findings.claim(id, slot, startedAt, undefined, o.findingId, {
+      agent: engine.agent,
+      ...(o.autoOnly || o.findingId === undefined ? { autoOnly: true } : {})
+    });
     if (!claimed) return null;
     this.renewedAt.set(id, startedAt.getTime());
-    const engine = laneEngine(slot);
     const pick = o.pick ?? claimed.pick ?? undefined;
     const matchPick = pick && pick.agent === engine.agent ? pick : undefined;
     const rec0 = this.ledger.start({
@@ -1276,6 +1284,11 @@ export class AutoRunner {
     return rec;
   }
 
+  /** A stop is Luka's (the job is parked) unless the hub itself is going down (the job runs again). */
+  private stopCause(control: RunControl): EndCause {
+    return control.stoppedByHub ? { cause: "restart" } : { cause: "stopped" };
+  }
+
   /** Drives a run from preparing (or a steer) to a final status. */
   private async drive(
     rec: AutoRunRecord,
@@ -1288,7 +1301,7 @@ export class AutoRunner {
     const p = this.paths(rec);
     const label = rec.finding ? `${findingLabel(rec.finding.id)} ${rec.finding.title}` : "no finding";
     const stopped = (where: string) =>
-      this.finish(id, { status: "stopped", reasons: [`${control.stopReason} ${where}.`] }, { cause: "stopped" });
+      this.finish(id, { status: "stopped", reasons: [`${control.stopReason} ${where}.`] }, this.stopCause(control));
     const broke = (how: BrokeHow, why: string, extra: Partial<AutoRunRecord> = {}) =>
       this.finish(id, { status: "failed", reasons: [why], ...extra }, { cause: "broke", how, text: why });
     let result: AutoRunRecord | undefined;
@@ -1460,7 +1473,7 @@ export class AutoRunner {
           control,
           id,
           () => this.publish({ id, slot, paths: p, startedAt: new Date(rec.startedAt), result: res, control, noMerge: Boolean(latest.noMerge) }),
-          (): PublishOutcome => ({ record: this.finish(id, { status: "stopped", reasons: [`${control.stopReason} before publishing; nothing was pushed.`] }, { cause: "stopped" }) })
+          (): PublishOutcome => ({ record: this.finish(id, { status: "stopped", reasons: [`${control.stopReason} before publishing; nothing was pushed.`] }, this.stopCause(control)) })
         );
         if ("record" in out) return (result = this.ledger.get(id) ?? out.record);
         fixSegmentStartedAt = this.now().getTime();
@@ -1533,7 +1546,7 @@ export class AutoRunner {
     this.setPhase(id, "preparing");
     const seat = await this.nextSeatFor(id, slot, control.step(false), rec.picked ? slotsForPick(rec.picked) : undefined);
     control.abort = null;
-    if (control.stopRequested) return { record: this.finish(id, { status: "stopped", reasons: [`${control.stopReason} while the run looked for another seat.`] }, { cause: "stopped" }) };
+    if (control.stopRequested) return { record: this.finish(id, { status: "stopped", reasons: [`${control.stopReason} while the run looked for another seat.`] }, this.stopCause(control)) };
     if (seat.slot === null) return stay(seat.why);
 
     // Work in progress is committed on the run's branch, never pushed (`wipPlan` says when).
@@ -1704,7 +1717,7 @@ export class AutoRunner {
     this.setPhase(id, "checking");
     const signal = control.step();
     const proof = await this.prove(id, p, signal);
-    const gone = () => this.finish(id, { status: "stopped", reasons: [`${control.stopReason} while the runner judged the budget stop; nothing was pushed.`] }, { cause: "stopped" });
+    const gone = () => this.finish(id, { status: "stopped", reasons: [`${control.stopReason} while the runner judged the budget stop; nothing was pushed.`] }, this.stopCause(control));
     if (proof.status === "aborted" || signal.aborted) {
       control.abort = null;
       return { record: gone() };
@@ -2163,7 +2176,7 @@ export class AutoRunner {
     if (nc.outcome === "cant-reproduce") return held({ cause: "unproven", claim: "cant-reproduce", detail: nc.body });
     this.setPhase(id, "checking");
     const proven = await this.proveAlreadyFixed(id, p, nc.fixedBy ?? "", control.step());
-    if (control.stopRequested) return this.finish(id, { status: "stopped", reasons: [`${control.stopReason} while the runner checked the claim; nothing was pushed.`] }, { cause: "stopped" });
+    if (control.stopRequested) return this.finish(id, { status: "stopped", reasons: [`${control.stopReason} while the runner checked the claim; nothing was pushed.`] }, this.stopCause(control));
     if ("fixedBy" in proven) return held({ cause: "already-fixed", fixedBy: proven.fixedBy }, true);
     return held({ cause: "unproven", claim: "already-fixed", why: proven.why, detail: nc.body });
   }
@@ -2652,13 +2665,13 @@ export class AutoRunner {
     const worktree = p.paths.worktree;
     const finish = (patch: Partial<AutoRunRecord>, cause: EndCause): PublishOutcome => ({ record: this.finish(id, patch, cause) });
     const leftForLuka = (why: string, kind: PrOpenWhy) => finish({ status: "ready", reasons: [why] }, { cause: "pr-open", why: kind, text: why });
-    const stoppedBeforeMerge = () => leftForLuka(`${control.stopReason} before merging; the PR stays open for you.`, "stopped");
+    const stoppedBeforeMerge = () => leftForLuka(`${control.stopReason} before merging; the PR stays open for you.`, control.stoppedByHub ? "restart" : "stopped");
 
     for (let attempt = 1; ; attempt += 1) {
       const known = this.ledger.get(id);
       const hasPr = Boolean(known?.prUrl);
       const stoppedHere = () =>
-        hasPr ? stoppedBeforeMerge() : finish({ status: "stopped", reasons: [`${control.stopReason} before publishing; nothing was pushed.`] }, { cause: "stopped" });
+        hasPr ? stoppedBeforeMerge() : finish({ status: "stopped", reasons: [`${control.stopReason} before publishing; nothing was pushed.`] }, this.stopCause(control));
 
       // The `verify` rule is strict: the branch has to contain main before it can merge.
       const sync = await this.syncWithMain(worktree);
@@ -2708,7 +2721,7 @@ export class AutoRunner {
       const pushedHead = await this.head(worktree);
       if (control.stopRequested && !hasPr) {
         await this.git(["push", "--quiet", "origin", "--delete", branch], worktree);
-        return finish({ status: "stopped", reasons: [`${control.stopReason} right after the push; the branch was deleted again and no PR was opened.`] }, { cause: "stopped" });
+        return finish({ status: "stopped", reasons: [`${control.stopReason} right after the push; the branch was deleted again and no PR was opened.`] }, this.stopCause(control));
       }
 
       let prUrl = known?.prUrl;
@@ -2920,9 +2933,10 @@ export class AutoRunner {
     await Promise.race([Promise.all(pending), new Promise((r) => setTimeout(r, timeoutMs))]);
   }
 
-  stopAll(reason?: string): string[] {
+  /** `hub: true` when the hub itself is going down, so no job is parked as if Luka had stopped it. */
+  stopAll(reason?: string, o: { hub?: boolean } = {}): string[] {
     const ids = this.liveIds();
-    for (const id of ids) this.controls.get(id)?.stop(reason);
+    for (const id of ids) this.controls.get(id)?.stop(reason, o);
     return ids;
   }
 

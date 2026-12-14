@@ -862,17 +862,18 @@ export class FindingStore {
     now: Date,
     leaseMs = FINDING_LEASE_MS,
     only?: number,
-    opts?: { autoOnly?: boolean }
+    opts?: { autoOnly?: boolean; agent?: JobPick["agent"] }
   ): (Finding & { claim: FindingClaim }) | null {
     const at = now.toISOString();
     const until = new Date(now.getTime() + leaseMs).toISOString();
     const guard = opts?.autoOnly ? `${CLAIMABLE} AND auto_start = 1` : CLAIMABLE;
+    // A job picked for one agent is only ever claimed by a seat of that agent.
+    const mine = (r: FindingRow) => !opts?.agent || (readPickJson(r.pick_json)?.agent ?? opts.agent) === opts.agent;
     return this.tx(() => {
-      const row = (
+      const row =
         only === undefined
-          ? this.db.prepare(`SELECT * FROM findings WHERE ${guard} ORDER BY score DESC, created_at ASC, id ASC LIMIT 1`).get(at)
-          : this.db.prepare(`SELECT * FROM findings WHERE id = ? AND ${guard}`).get(only, at)
-      ) as FindingRow | undefined;
+          ? (this.db.prepare(`SELECT * FROM findings WHERE ${guard} ORDER BY score DESC, created_at ASC, id ASC LIMIT 200`).all(at) as unknown as FindingRow[]).find(mine)
+          : [this.db.prepare(`SELECT * FROM findings WHERE id = ? AND ${guard}`).get(only, at) as FindingRow | undefined].find((r) => r !== undefined && mine(r));
       if (!row) return null;
       const res = this.db
         .prepare(

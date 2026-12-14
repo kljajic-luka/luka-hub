@@ -3,7 +3,9 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { makePdf } from "../../../ops/qa/documentFixtures.mjs";
+import { pngClaiming } from "../../../ops/qa/imageFixtures.mjs";
 import { AccountsService } from "../src/accounts.js";
+import type { ImageTools } from "../src/attachments/images.js";
 import { receiptsOf, startServer, until } from "./helpers/attachmentHub.js";
 
 interface WallView {
@@ -29,13 +31,13 @@ describe("a request that waits for a usage reset keeps its files (PR 9)", () => 
   });
 
   /** A hub whose reset clock runs, like the live one. */
-  async function hub(from?: string) {
+  async function hub(from?: string, imageTools: ImageTools | null = null) {
     const rootDir = from ?? (await fs.mkdtemp(path.join(os.tmpdir(), "luka-att-reset-")));
     if (!from) roots.push(rootDir);
     const stateDir = path.join(rootDir, "hub", ".hub");
     await fs.mkdir(stateDir, { recursive: true });
     const accounts = new AccountsService({ stateDir, claudeEnv: () => ({ CLAUDE_CONFIG_DIR: "/home/someone/.claude-personal" }) });
-    const s = await startServer({ rootDir, accounts });
+    const s = await startServer({ rootDir, accounts, attachmentsStorage: { imageTools } });
     accounts.startResetChecks(s.db, () => false, { resume_request: s.resumeAfterReset });
     const call = async (method: string, url: string) => {
       const res = await fetch(`${s.baseUrl}${url}`, { method });
@@ -49,9 +51,11 @@ describe("a request that waits for a usage reset keeps its files (PR 9)", () => 
   }
 
   /** Two files without a word, stopped by the limit. */
-  async function stopped(prompt = "", selection?: { pageRange: string }) {
-    const s = await hub();
-    const files = selection
+  async function stopped(prompt = "", selection?: { pageRange?: string; resizePreset?: string }, imageTools?: ImageTools) {
+    const s = await hub(undefined, imageTools);
+    const files = imageTools
+      ? [await s.upload("crash.png", pngClaiming(1170, 2532), { mimeType: "image/png" })]
+      : selection
       ? [await s.upload("plan.pdf", makePdf(["bravo page", "delta page", "echo page"]), { mimeType: "application/pdf" })]
       : [await s.upload("z.ts", "const z = 1;"), await s.upload("a.txt", "alpha")];
     s.claude.fails = LIMIT;
@@ -107,6 +111,34 @@ describe("a request that waits for a usage reset keeps its files (PR 9)", () => 
     expect(again).not.toMatch(/bravo page|echo page/);
     await until(() => s.db.listMessages(s.t1.id).at(-1)!.content === "claude read it");
     expect(receiptsOf(s.userMessages().at(-1)!)[0]).toMatchObject({ selection: { pageRange: "2" }, document: { sentPages: "2" } });
+    await until(() => s.refs(files[0]!.id).join() === "message,message");
+    await s.stop();
+  });
+
+  it("keeps the size choice of a picture, and waits for its text when the reader starts cold (PR 12)", async () => {
+    let cold = false;
+    const read = { ok: true as const, width: 1170, height: 2532, animated: false, found: [{ text: "Error: request timed out", sure: 1, x: 0, y: 0, w: 300, h: 30 }] };
+    const tools: ImageTools = {
+      names: { ocr: "Fake text", decode: "Fake pictures" },
+      prepare: async () => ({ ok: false, reason: "unavailable" }),
+      readText: async () => {
+        if (cold) await new Promise((resolve) => setTimeout(resolve, 150));
+        return read;
+      },
+      wake: async () => undefined
+    };
+    const { s, files, wall } = await stopped("read it", { resizePreset: "compact" }, tools);
+    expect(s.claude.requests[0]!.prompt).toContain("request timed out");
+    await s.call("POST", `${wall}/wait`);
+    // The kept text is gone, so it is read again at the reset, and this time slowly.
+    const derived = path.join(s.hubDir, ".hub", "attachments", "derived");
+    for (const name of await fs.readdir(derived)) await fs.rm(path.join(derived, name));
+    cold = true;
+    atReset(s);
+    await until(() => s.claude.requests.length === 2);
+    expect(s.claude.requests[1]!.prompt).toContain("request timed out");
+    await until(() => s.db.listMessages(s.t1.id).at(-1)!.content === "claude read it");
+    expect(receiptsOf(s.userMessages().at(-1)!)[0]).toMatchObject({ kind: "image", deliveryMode: "inline_text", selection: { resizePreset: "compact" } });
     await until(() => s.refs(files[0]!.id).join() === "message,message");
     await s.stop();
   });

@@ -273,7 +273,7 @@ async function main() {
   if (config.grokResearchEnabled && !dropMode) {
     console.warn("[luka-ai-hub] HUB_GROK_RESEARCH is on, but HUB_DROP_REPO and HUB_DROP_GITHUB_TOKEN are not set: research runs are off");
   }
-  const { server, db, runs, autoRun, updater, commands, company, builder, stopRetroScheduler, grokDropPoller, researchService, resumeAfterReset } = createAppServer({
+  const { server, db, runs, autoRun, updater, commands, company, builder, stopRetroScheduler, grokDropPoller, researchService, resumeAfterReset, pictures } = createAppServer({
     adapters: [
       claudeAdapter,
       antigravityAdapter,
@@ -498,6 +498,8 @@ async function main() {
         `[luka-ai-hub] grok-drop polling ${config.hubDropRepo} every ${config.hubDropPollSeconds} s`
       );
     }
+    // After an update of macOS its text models are built again. Better now than at his first picture.
+    pictures?.wake();
     if (researchService) {
       researchService.start();
       console.log(

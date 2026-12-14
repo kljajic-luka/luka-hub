@@ -142,8 +142,14 @@ export interface PublishHookResult {
 
 const SHA256_RE = /^[a-f0-9]{64}$/i;
 
-/** Versions of one file's text that are kept at a time, newest first. */
-const ATTACHMENT_MAX_DERIVATIVES_PER_FILE = 8;
+/**
+ * Most files one converter keeps of one attachment. A picture needs seven: for each of its three
+ * sizes a copy and its facts, and the thumbnail. Its text is another converter's, and one file.
+ */
+const ATTACHMENT_MAX_DERIVATIVES_PER_CONVERTER = 8;
+/** Text and facts are JSON. Pictures are the two kinds the hub makes itself. */
+export type DerivativeType = "json" | "jpg" | "png";
+const DERIVATIVE_NAME_RE = /^(att_[a-z0-9_-]+)\.([a-z]+)([0-9]+)\.[a-f0-9]{32}\.(?:json|jpg|png)$/;
 
 function mapUploadRow(r: Record<string, unknown>): AttachmentUploadRecord {
   return {
@@ -993,18 +999,28 @@ export class AttachmentStorage {
     return absPath;
   }
 
-  /** `derived/<attachment>.<converter version>.<key>.json`, so the file goes when its original goes. */
-  private derivativePath(attachmentId: string, version: string, key: string): string {
-    if (!isValidAttachmentId(attachmentId) || !/^[a-z0-9]{1,16}$/.test(version) || !/^[a-f0-9]{32}$/.test(key)) {
+  /**
+   * `derived/<attachment>.<converter><version>.<key>.<type>`, so the file goes when its original
+   * goes. The converter is a letter: `d` documents, `i` pictures, `o` text in pictures.
+   */
+  private derivativePath(attachmentId: string, version: string, key: string, type: DerivativeType): string {
+    const name = `${attachmentId}.${version}.${key}.${type}`;
+    if (!isValidAttachmentId(attachmentId) || !DERIVATIVE_NAME_RE.test(name)) {
       throw new AttachmentStorageError(403, "invalid_storage_path", "Invalid attachment storage path");
     }
-    return this.resolveRel(`derived/${attachmentId}.${version}.${key}.json`);
+    return this.resolveRel(`derived/${name}`);
   }
 
-  /** Text the hub made from this file before. Null: not yet, or it is not readable any more. */
-  async readDerivative(attachmentId: string, version: string, key: string, scope?: AttachmentScope): Promise<Buffer | null> {
+  /** What the hub made from this file before. Null: not yet, or it is not readable any more. */
+  async readDerivative(
+    attachmentId: string,
+    version: string,
+    key: string,
+    scope?: AttachmentScope,
+    type: DerivativeType = "json"
+  ): Promise<Buffer | null> {
     const blob = this.getDeliverableBlob(attachmentId, scope);
-    const absPath = this.derivativePath(blob.id, version, key);
+    const absPath = this.derivativePath(blob.id, version, key, type);
     try {
       await this.assertRegularFile(absPath);
       return await fs.readFile(absPath);
@@ -1013,18 +1029,17 @@ export class AttachmentStorage {
     }
   }
 
-  private listDerivatives(attachmentId: string): Array<{ name: string; bytes: number; writtenAt: number }> {
-    return fsSync
-      .readdirSync(this.derivedDir)
-      .filter((name) => name.startsWith(`${attachmentId}.`) && name.endsWith(".json"))
-      .map((name) => {
-        const st = fsSync.lstatSync(path.join(this.derivedDir, name));
-        return { name, bytes: st.size, writtenAt: st.mtimeMs };
-      });
+  private listDerivatives(attachmentId: string) {
+    return fsSync.readdirSync(this.derivedDir).flatMap((name) => {
+      const [, id, converter, version] = DERIVATIVE_NAME_RE.exec(name) ?? [];
+      if (id !== attachmentId) return [];
+      const st = fsSync.lstatSync(path.join(this.derivedDir, name));
+      return [{ name, bytes: st.size, writtenAt: st.mtimeMs, converter: converter!, version: `${converter}${version}` }];
+    });
   }
 
   /**
-   * Keeps text made from a file, counted against the storage limit like the file itself. It is
+   * Keeps what was made from a file, counted against the storage limit like the file itself. It is
    * only a cache: without room, or when the file was deleted meanwhile, nothing is kept.
    */
   async writeDerivative(
@@ -1032,11 +1047,12 @@ export class AttachmentStorage {
     version: string,
     key: string,
     content: Buffer,
-    scope?: AttachmentScope
+    scope?: AttachmentScope,
+    type: DerivativeType = "json"
   ): Promise<boolean> {
     await this.ensureDirs();
     const blob = this.getDeliverableBlob(attachmentId, scope);
-    const absPath = this.derivativePath(blob.id, version, key);
+    const absPath = this.derivativePath(blob.id, version, key, type);
     const tmpPath = path.join(this.derivedDir, `${blob.id}.${randomUUID()}.tmp`);
     try {
       await fs.writeFile(tmpPath, content, { flag: "wx", mode: 0o600 });
@@ -1047,8 +1063,10 @@ export class AttachmentStorage {
         const others = this.listDerivatives(blob.id)
           .filter((file) => file.name !== target)
           .sort((a, b) => b.writtenAt - a.writtenAt);
-        const current = others.filter((file) => file.name.startsWith(`${blob.id}.${version}.`));
-        const kept = current.slice(0, ATTACHMENT_MAX_DERIVATIVES_PER_FILE - 1);
+        // A new version replaces what its converter kept before. Other converters keep theirs.
+        const converter = version.replace(/[0-9]+$/, "");
+        const current = others.filter((file) => file.version === version).slice(0, ATTACHMENT_MAX_DERIVATIVES_PER_CONVERTER - 1);
+        const kept = others.filter((file) => file.converter !== converter || current.includes(file));
         const total = kept.reduce((sum, file) => sum + file.bytes, content.length);
         const { usedBytes } = this.getStorageSummary();
         const counted = this.getBlobRaw(blob.id)!.derivedBytes;
@@ -1071,7 +1089,7 @@ export class AttachmentStorage {
     const sizes = new Map<string, number>();
     let removed = 0;
     for (const name of await fs.readdir(this.derivedDir)) {
-      const id = /^(att_[a-z0-9_-]+)\.[a-z0-9]+\.[a-f0-9]{32}\.json$/.exec(name)?.[1];
+      const id = DERIVATIVE_NAME_RE.exec(name)?.[1];
       const filePath = path.join(this.derivedDir, name);
       const st = await fs.lstat(filePath).catch(() => null);
       if (!id || !st?.isFile() || !this.getBlobRaw(id)) {

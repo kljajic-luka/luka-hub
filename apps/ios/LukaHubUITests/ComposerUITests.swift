@@ -1,3 +1,4 @@
+import ImageIO
 import UIKit
 import XCTest
 
@@ -554,6 +555,90 @@ extension ComposerUITests {
     XCTAssertTrue(pageText("I got 1 file: plan-phone.pdf").waitForExistence(timeout: 30), "the PDF did not reach the agent")
     XCTAssertTrue(pageElement("Pages 2, 4, 5 sent").waitForExistence(timeout: 10), "the receipt does not name the pages")
     shot("pdf-sent")
+  }
+
+  /// A photo stored on its side that shows an error: it stands upright, "Fix this" writes after the
+  /// words already in the native field, a pinch zooms it, and only its text is sent (PR 12 / ADR 0064).
+  func test13_rotatedPhotoAndAScreenshotShortcut() throws {
+    let policy = hub("GET", "/api/me")["policy"] as? [String: Any]
+    try XCTSkipIf(policy?["attachments"] as? Bool != true, "Set HUB_ATTACHMENTS_TEST_ONLY=on to run the file checks.")
+    let title = "Practice streaks on the home screen"
+    let thread = try XCTUnwrap(threads[title])
+    let photo = try sidewaysPhoto(["Practice Tracker", "Something went wrong", "TypeError: minutes is undefined", "at StreakCard.tsx:42", "Try again"])
+    draft(thread, file: "crash-phone.heic", words: "Only the streak card.", bytes: photo, mimeType: "image/heic")
+    launch()
+    openThread(title, clear: false)
+    wait("the draft's words to load") { self.fieldText == "Only the streak card." }
+
+    let fix = app.webViews.buttons["Fix this"].firstMatch
+    XCTAssertTrue(fix.waitForExistence(timeout: 45), "no shortcut for a clear error")
+    XCTAssertTrue(app.webViews.buttons["Explain this"].firstMatch.exists)
+    XCTAssertTrue(pageElement("Text only").exists, "the tile does not say what goes along")
+    field.tap()
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+    shot("photo-shortcuts")
+    fix.tap()
+    let words = "Only the streak card. Fix the error in this screenshot."
+    wait("the words to stand after his own") { self.fieldText == words }
+    XCTAssertTrue(app.keyboards.firstMatch.exists, "the shortcut closed the keyboard")
+    // The thread still holds what the tests before sent, so this asks for this photo.
+    XCTAssertFalse(pageText("crash-phone.heic (").exists, "the shortcut sent the message")
+    field.typeText(" Today.")
+    wait("typing to go on at the end") { self.fieldText == words + " Today." }
+    wait("the shortcuts to go") { !fix.exists }
+    shot("photo-shortcut-used")
+
+    pageElement("crash-phone.heic").tap()
+    XCTAssertTrue(pageText("gets only the text below, not the picture itself").waitForExistence(timeout: 10), "the viewer does not say what goes along")
+    XCTAssertTrue(pageText("TypeError: minutes is undefined").exists, "the text of the photo is missing")
+    XCTAssertTrue(pageText("1200 × 1600").waitForExistence(timeout: 20), "the prepared copy is not upright")
+    shot("photo-agent-view")
+    app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label == 'Original'")).firstMatch.tap()
+    let picture = app.webViews.images["crash-phone.heic"].firstMatch
+    XCTAssertTrue(picture.waitForExistence(timeout: 15), "the original did not open")
+    wait("the picture to have its size") { picture.frame.width > 50 }
+    XCTAssertGreaterThan(picture.frame.height, picture.frame.width, "the original lies on its side")
+    let before = picture.frame.width
+    shot("photo-original")
+    picture.pinch(withScale: 2, velocity: 2)
+    wait("the pinch to zoom the picture") { picture.frame.width > before * 1.3 }
+    RunLoop.current.run(until: Date().addingTimeInterval(1))
+    XCTAssertFalse(pageElement("Craft note").exists, "the pinch counted as a two-finger hold and opened a note")
+    print("PR12-PROOF zoom \(before) to \(picture.frame.width) in \(app.frame.width)")
+    shot("photo-original-zoomed")
+
+    app.webViews.buttons["Close attachment preview"].firstMatch.tap()
+    wait("Send to be ready") { self.send.exists && self.send.isHittable }
+    send.tap()
+    XCTAssertTrue(pageText("I got 1 file: crash-phone.heic").waitForExistence(timeout: 30), "the photo's text did not reach the agent")
+    XCTAssertTrue(pageElement("crash-phone.heic, ").waitForExistence(timeout: 10))
+    shot("photo-sent")
+  }
+
+  /// What an iPhone stores when it is held upright: the pixels lie on their side, and a note says so.
+  private func sidewaysPhoto(_ lines: [String]) throws -> Data {
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 1
+    format.opaque = true
+    let pixels = UIGraphicsImageRenderer(size: CGSize(width: 1600, height: 1200), format: format).image { context in
+      UIColor.white.setFill()
+      context.fill(CGRect(x: 0, y: 0, width: 1600, height: 1200))
+      context.cgContext.translateBy(x: 0, y: 1200)
+      context.cgContext.rotate(by: -.pi / 2)
+      for (index, line) in lines.enumerated() {
+        (line as NSString).draw(at: CGPoint(x: 80, y: 160 + index * 110), withAttributes: [.font: UIFont.systemFont(ofSize: 56), .foregroundColor: UIColor.black])
+      }
+      // Colors all the way down, so a zoomed picture that is not drawn cannot pass for a white one.
+      for step in 0..<9 {
+        [UIColor.systemTeal, .systemOrange, .systemIndigo][step % 3].setFill()
+        context.cgContext.fill(CGRect(x: 80 + step * 60, y: 720 + step * 90, width: 560, height: 60))
+      }
+    }
+    let data = NSMutableData()
+    let target = try XCTUnwrap(CGImageDestinationCreateWithData(data, "public.heic" as CFString, 1, nil), "this simulator cannot write HEIC")
+    CGImageDestinationAddImage(target, try XCTUnwrap(pixels.cgImage), [kCGImagePropertyOrientation: 6] as CFDictionary)
+    XCTAssertTrue(CGImageDestinationFinalize(target), "the photo was not written")
+    return data as Data
   }
 
   /// A real PDF from iOS itself, with one page per word.

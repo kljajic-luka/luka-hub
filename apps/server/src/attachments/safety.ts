@@ -753,10 +753,26 @@ function hasMixedHighEntropyClasses(token: string): boolean {
   return false;
 }
 
-function findTextSecretSpans(text: string): SecretSpan[] {
+/**
+ * Text read from a picture has wrong letters: "SK-ant" for "sk-ant", a space after a dash, one
+ * dash for two. These rules know the same keys in that shape.
+ */
+const PICTURE_SECRET_RULES: TextSecretRule[] = [
+  ...TEXT_SECRET_RULES.map((rule) => (rule.re.flags.includes("i") ? rule : { ...rule, re: new RegExp(rule.re.source, `${rule.re.flags}i`) })),
+  {
+    ...TEXT_SECRET_RULES[0]!,
+    re: /\bBEGIN[ ]?[A-Z0-9 ]{0,24}PRIVATE[ ]?KEY[\s\S]*?(?:\bEND[ ]?[A-Z0-9 ]{0,24}PRIVATE[ ]?KEY|$)/gi
+  },
+  {
+    ...TEXT_SECRET_RULES[1]!,
+    re: /\bsk[ ]?[-\u2010-\u2015_][ ]?(?:ant|proj|live|test|svcacct)[ ]?[-\u2010-\u2015_][ ]?[\w\u2010-\u2015-]{8,}|\bgh[pousr][ ]?_[ ]?\w{16,}|\bgithub[ ]?_[ ]?pat[ ]?_[ ]?\w{16,}/gi
+  }
+];
+
+function findTextSecretSpans(text: string, rules: readonly TextSecretRule[] = TEXT_SECRET_RULES): SecretSpan[] {
   const rawSpans: Array<Omit<SecretSpan, "line">> = [];
 
-  for (const rule of TEXT_SECRET_RULES) {
+  for (const rule of rules) {
     const re = new RegExp(rule.re.source, rule.re.flags);
     for (const match of text.matchAll(re)) {
       const full = match[0];
@@ -859,15 +875,28 @@ function replaceSpans(text: string, spans: readonly SecretSpan[]): string {
  * uploads are checked by. Text that still looks like one after three passes is dropped whole.
  */
 export function maskSecretsInText(text: string): { text: string; count: number } {
+  return maskWith(text, TEXT_SECRET_RULES);
+}
+
+function maskWith(text: string, rules: readonly TextSecretRule[]): { text: string; count: number } {
   let out = text;
   let count = 0;
   for (let pass = 0; pass < 3; pass += 1) {
-    const spans = findTextSecretSpans(out);
+    const spans = findTextSecretSpans(out, rules);
     if (spans.length === 0) return { text: out, count };
     count += spans.length;
     out = replaceSpans(out, spans);
   }
-  return findTextSecretSpans(out).length === 0 ? { text: out, count } : { text: "[REDACTED:page]", count };
+  return findTextSecretSpans(out, rules).length === 0 ? { text: out, count } : { text: "[REDACTED:page]", count };
+}
+
+/**
+ * The same for text read from a picture. A long key is often broken over two lines of a
+ * screen, so a line that is one unbroken string right after a key goes with it.
+ */
+export function maskSecretsInPictureText(text: string): { text: string; count: number } {
+  const { text: masked, count } = maskWith(text, PICTURE_SECRET_RULES);
+  return { text: masked.replace(/(\[REDACTED:[a-z_]+\])(?:[ ]*\n[ ]*(?=\S*\d)[A-Za-z0-9+/_=-]{8,}(?=[ ]*(?:\n|$)))+/g, "$1"), count };
 }
 
 function groupSpansToFindings(spans: SecretSpan[]): AttachmentSafetyFinding[] {
@@ -1047,12 +1076,13 @@ export function scanAttachmentBuffer(buf: Buffer, input: SafetyScanInput): Safet
   }
 
   if (sniffed.kind === "image") {
-    const msg = "Visual text inside images is not secret-scanned until local OCR runs.";
+    const msg =
+      "The text in a picture is checked for secrets when this Mac reads it for a message. Small or unclear text can be missed, and the picture itself is not changed.";
     blindSpots.push(msg);
     findings.push({
       kind: "image_blind_spot",
       severity: "info",
-      title: "Image OCR blind spot",
+      title: "Text in a picture can be missed",
       detail: msg
     });
   } else if (sniffed.kind === "archive") {
