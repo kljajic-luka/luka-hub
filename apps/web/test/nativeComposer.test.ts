@@ -154,6 +154,13 @@ describe("composer placeholder", () => {
     );
   });
 
+  it("keeps the calm bar's hints short enough for one row", () => {
+    expect(composerPlaceholder({ ...p, calm: true })).toBe("Ask anything…");
+    expect(composerPlaceholder({ ...p, calm: true, editMode: true })).toBe("Describe a change…");
+    expect(composerPlaceholder({ ...p, calm: true, busy: true })).toBe("Queue a follow-up…");
+    expect(composerPlaceholder({ ...p, calm: true, persona: true, agentName: "@pm" })).toBe("Message @pm…");
+  });
+
   it("drops keyboard hints on the phone", () => {
     expect(composerPlaceholder({ ...p, busy: true, touch: true })).toBe("Queue a follow-up…");
   });

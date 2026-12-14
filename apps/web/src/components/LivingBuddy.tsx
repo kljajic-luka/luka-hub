@@ -96,6 +96,16 @@ interface LivingBuddyProps {
   onJumpToQuestions?: () => void;
   onOpenFileDiff?: (filePath: string | null) => void;
   onOpenMascotLab?: () => void;
+  /**
+   * Calm UI (ADR 0066 decisions 2 and 17): Soot stands still at the left of the bar's edge and
+   * the one status line sits beside it. No pills, no timer, no walking. In Quiet and Off the
+   * line stands alone as a plain capsule. At idle Soot is a picture, not a control.
+   */
+  calm?: boolean;
+  /** The status line of the calm slot. It holds the slot's one live region. */
+  calmSlot?: ReactNode;
+  /** A status is showing: Soot opens What's happening. */
+  calmActive?: boolean;
 }
 
 /** Buddy hit box; the 32 px sprite sits at its bottom, feet on the composer edge. */
@@ -180,7 +190,10 @@ export function LivingBuddy({
   onJumpToBottom,
   onJumpToQuestions,
   onOpenFileDiff,
-  onOpenMascotLab
+  onOpenMascotLab,
+  calm = false,
+  calmSlot = null,
+  calmActive = false
 }: LivingBuddyProps) {
   const reducedMotion = usePrefersReducedMotion();
   const laneRef = useRef<HTMLDivElement | null>(null);
@@ -191,7 +204,7 @@ export function LivingBuddy({
   const maxX = Math.max(0, laneWidth - BUDDY_BOX_W);
 
   const prefs = useCompanionPrefs();
-  const shown = prefs.mode !== "off" && !prefs.hiddenThisSession;
+  const shown = prefs.mode !== "off" && !prefs.hiddenThisSession && (!calm || prefs.mode === "on");
   const [cardOpen, setCardOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [sitting, setSitting] = useState(false);
@@ -325,14 +338,21 @@ export function LivingBuddy({
 
   const offerRef = useRef(wrapUpOfferText);
   offerRef.current = wrapUpOfferText;
+  const calmRef = useRef(calm);
+  calmRef.current = calm;
   const present = useCallback((next: CompanionPill | null) => {
     if (!next) return;
-    setPill({ ...next, offer: next.kind === "done" ? (offerRef.current ?? undefined) : undefined });
     setLastStatus(next.text);
+    if (next.kind === "done") rigControlsRef.current?.boop();
+    // Calm UI: the slot's own line says it, once. No pill and no second announcement.
+    if (calmRef.current) return;
+    setPill({ ...next, offer: next.kind === "done" ? (offerRef.current ?? undefined) : undefined });
     // VoiceOver hears needs you, done and failed only.
     if (next.announce) setAnnouncement(next.text);
-    if (next.kind === "done") rigControlsRef.current?.boop();
   }, []);
+  useEffect(() => {
+    if (calm) setPill(null);
+  }, [calm]);
 
   /** One timer for whatever the policy holds back (the rate limit); typing re-arms it. */
   const scheduleWake = useCallback(() => {
@@ -492,7 +512,7 @@ export function LivingBuddy({
     setMoving(false);
   }, [currentX]);
 
-  const wander = streaming && !sitting && !hasError && !reducedMotion && !composerTyping && !cardOpen && !menuOpen && maxX > 60;
+  const wander = !calm && streaming && !sitting && !hasError && !reducedMotion && !composerTyping && !cardOpen && !menuOpen && maxX > 60;
   const napping = !streaming && step === "idle";
 
   // While a run works: short walks with pauses, never constant motion.
@@ -529,7 +549,7 @@ export function LivingBuddy({
 
   // Idle: amble home to the left end and nap there. Reduce Motion: no walking at all.
   useEffect(() => {
-    if (reducedMotion) {
+    if (reducedMotion || calm) {
       setWalk({ x: 0, facing: 1, ms: 0 });
       setMoving(false);
       return;
@@ -547,7 +567,7 @@ export function LivingBuddy({
       window.clearTimeout(t);
       window.clearTimeout(arrive);
     };
-  }, [napping, reducedMotion, composerTyping, walkTo]);
+  }, [napping, reducedMotion, calm, composerTyping, walkTo]);
 
   // Keep the buddy inside the lane when the composer narrows.
   useEffect(() => {
@@ -691,6 +711,13 @@ export function LivingBuddy({
     </div>
   ) : null;
 
+  const sprite = (
+    <span className="buddy-facing" style={{ transform: `scaleX(${walk.facing})` }} aria-hidden>
+      <span ref={bodyRef} className={`buddy-body ${moving ? "is-walking" : ""}`}>
+        <MascotSprite state={rigState} size={SPRITE_PX} mode="full" disableBoop rigControlsRef={rigControlsRef} />
+      </span>
+    </span>
+  );
   const triggerButton = (
     <button
       ref={buddyBtnRef}
@@ -731,30 +758,53 @@ export function LivingBuddy({
         ]);
         if (!native) setMenuOpen(true);
       }}
-      className="buddy-button hit-44 pointer-events-auto"
+      className={`buddy-button hit-44 pointer-events-auto${calm ? " calm-over" : ""}`}
       style={{ width: BUDDY_BOX_W }}
     >
-      <span
-        className="buddy-facing"
-        style={{ transform: `scaleX(${walk.facing})` }}
-        aria-hidden
-      >
-        <span ref={bodyRef} className={`buddy-body ${moving ? "is-walking" : ""}`}>
-          <MascotSprite state={rigState} size={SPRITE_PX} mode="full" disableBoop rigControlsRef={rigControlsRef} />
-        </span>
-      </span>
+      {/* Calm UI draws Soot once, under this button, so a status coming or going never redraws it. */}
+      {!calm && sprite}
     </button>
   );
 
-  // Off, or hidden for this session: nothing on the composer edge.
-  if (!shown) return null;
+  // Calm UI: Soot is a picture; while a status shows, a clear button over it opens What's
+  // happening. Right-click changes the companion either way.
+  const passiveBuddy = (
+    <span
+      className="buddy-button calm-passive pointer-events-auto"
+      style={{ width: BUDDY_BOX_W }}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        const native = showNativeMenu({ x: e.clientX, y: e.clientY }, [
+          ...COMPANION_MODES.map((m) => ({ label: COMPANION_MODE_LABELS[m], checked: prefs.mode === m, run: () => writeCompanionMode(m) })),
+          "separator",
+          { label: "Hide for This Session", run: hideCompanionForSession }
+        ]);
+        if (!native) setMenuOpen(true);
+      }}
+    >
+      {sprite}
+    </span>
+  );
+  const cardHere = !calm || calmActive || cardOpen;
+
+  // Off, or hidden for this session: nothing on the composer edge. Calm UI keeps the lane for
+  // the plain status line (Quiet and Off), so a status never moves the page.
+  if (!shown) {
+    return calm ? (
+      <div className="buddy-lane calm-lane is-plain pointer-events-none" data-step={step} data-companion={prefs.mode}>
+        {calmSlot}
+      </div>
+    ) : null;
+  }
 
   return (
-    <div ref={laneRef} className="buddy-lane pointer-events-none" data-motion="ambient" data-step={step} data-companion={prefs.mode} data-rig={rigState}>
-      {/* One polite live region: needs you, done and failed only. */}
-      <span className="sr-only" aria-live="polite" aria-atomic="true">
-        {announcement}
-      </span>
+    <div ref={laneRef} className={`buddy-lane pointer-events-none${calm ? " calm-lane" : ""}`} data-motion="ambient" data-step={step} data-companion={prefs.mode} data-rig={rigState}>
+      {/* One polite live region: needs you, done and failed only. Calm UI: the slot has it. */}
+      {!calm && (
+        <span className="sr-only" aria-live="polite" aria-atomic="true">
+          {announcement}
+        </span>
+      )}
 
       <div
         ref={walkerRef}
@@ -764,7 +814,8 @@ export function LivingBuddy({
           transitionDuration: `${walk.ms}ms`
         }}
       >
-        <WhatsHappeningCard
+        {calm && passiveBuddy}
+        {cardHere && <WhatsHappeningCard
           open={cardOpen}
           onOpenChange={setCardOpen}
           trigger={triggerButton}
@@ -789,11 +840,11 @@ export function LivingBuddy({
           phaseTrackSlot={phaseTrackSlot}
           onOpenFileDiff={onOpenFileDiff}
           onOpenMascotLab={onOpenMascotLab}
-        />
+        />}
 
         {companionMenu}
 
-        <div className="buddy-side" aria-hidden={pillAction ? undefined : true}>
+        {calm ? <div className="buddy-side">{calmSlot}</div> : <div className="buddy-side" aria-hidden={pillAction ? undefined : true}>
           <BuddyTimer startedAt={startedAt} active={streaming && !isNearBottom} />
           {pill && !(isNearBottom && pill.kind === "phase") &&
             (pillAction ? (
@@ -816,7 +867,7 @@ export function LivingBuddy({
                 <span className="truncate">{pillText}</span>
               </span>
             ))}
-        </div>
+        </div>}
       </div>
     </div>
   );

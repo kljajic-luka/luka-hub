@@ -15,6 +15,15 @@ interface ContextRingProps {
   compacting?: boolean;
   onCompactSession: () => Promise<void>;
   onResetSession: () => Promise<void>;
+  /**
+   * Calm UI below 70%: no button in the bar. The popover still opens, from the + menu, anchored
+   * where the button would be.
+   */
+  anchorOnly?: boolean;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  /** Where focus goes when the popover closes and there is no button of its own. */
+  returnFocusTo?: () => HTMLElement | null;
 }
 
 function formatTokens(n: number): string {
@@ -37,7 +46,11 @@ export function ContextRing({
   busy = false,
   compacting = false,
   onCompactSession,
-  onResetSession
+  onResetSession,
+  anchorOnly = false,
+  open,
+  onOpenChange,
+  returnFocusTo
 }: ContextRingProps) {
   const [resetting, setResetting] = useState(false);
 
@@ -130,7 +143,12 @@ export function ContextRing({
   const canCompact = Boolean(thread && (hasMessages || sessionId || (ctxUsage && ctxUsage.usedTokens > 0)));
 
   return (
-    <Popover.Root>
+    <Popover.Root open={open} onOpenChange={onOpenChange}>
+      {anchorOnly ? (
+        <Popover.Anchor asChild>
+          <span data-context-anchor aria-hidden className="-mr-[12px] h-8 w-0 shrink-0" />
+        </Popover.Anchor>
+      ) : (
       <Popover.Trigger asChild>
         <button
           type="button"
@@ -170,6 +188,7 @@ export function ContextRing({
           {cacheWord && <span className="hidden font-normal sm:inline">{cacheWord}</span>}
         </button>
       </Popover.Trigger>
+      )}
 
       <Popover.Portal>
         <Popover.Content
@@ -177,6 +196,13 @@ export function ContextRing({
           align="end"
           sideOffset={8}
           collisionPadding={12}
+          aria-label="Session context"
+          onCloseAutoFocus={(e) => {
+            const target = anchorOnly ? returnFocusTo?.() : null;
+            if (!target) return;
+            e.preventDefault();
+            target.focus();
+          }}
           className="menu anim-pop w-[min(21rem,calc(100vw-24px))] p-3"
         >
           <div className="flex items-center justify-between gap-2">
