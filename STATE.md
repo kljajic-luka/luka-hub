@@ -1,11 +1,11 @@
 # State
 
-Updated: 2026-12-14T08:40:00.000Z
+Updated: 2026-12-14T11:16:58.000Z
 
 ## Done
+- **Home B (2026-12-14)** ADR 0067. Mock, evidence and Calm 10+ prompts in `docs/ideas/2026-12-14-home-workspace/`. Design only.
 - **Calm 04 (2026-12-14, `feat/calm-title-bar`)** Calm Mac title bar: thread menu plus inspector; usage from 80%. Mocks in the repo.
 - **Auto-runs slices 1-2 (2026-12-13, `feat/auto-run-dispatcher`)** ADR 0065. Honest endings (#263), self-starting dispatcher, per-job picks, QA separation, retries, 7d cleanup, F1-F5 pack.
-- **Calm 01 (2026-12-13, `feat/calm-measurement`)** Off by default. ⌘K keeps selected text. Craft measures three fixtures and tests rollback.
 
 Older entries and full text: `docs/archive/state-log.md`
 
