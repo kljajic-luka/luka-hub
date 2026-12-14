@@ -15,12 +15,14 @@ interface HandoffSeamBarProps {
   targetAgent: AccountAgentId;
   intent: HandoffIntentMode;
   briefOverride?: string;
+  /** Inside the recovery card (Calm UI): no frame of its own. */
+  embedded?: boolean;
   onIntent: (intent: HandoffIntentMode) => void;
   onOverride: (brief?: string) => void;
 }
 
 export function HandoffSeamBar({
-  threadId, targetAgent, intent, briefOverride, onIntent, onOverride
+  threadId, targetAgent, intent, briefOverride, embedded = false, onIntent, onOverride
 }: HandoffSeamBarProps) {
   const [open, setOpen] = useState(false);
   const [retry, setRetry] = useState(0);
@@ -43,7 +45,7 @@ export function HandoffSeamBar({
   }, [key, threadId, targetAgent, intent]);
 
   return (
-    <section aria-label="Agent handoff" className="mb-2 rounded-xl border border-hairline bg-surface-raised px-2.5 sm:px-3">
+    <section aria-label="Agent handoff" className={embedded ? "" : "mb-2 rounded-xl border border-hairline bg-surface-raised px-2.5 sm:px-3"}>
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5">
         <div role="group" aria-label="Handoff intent" className="flex min-h-11 items-center gap-1 sm:min-h-9">
           {INTENTS.map((item) => (

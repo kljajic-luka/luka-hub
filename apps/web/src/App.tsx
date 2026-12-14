@@ -432,6 +432,7 @@ import { ThreadTitleMenu } from "./components/calm/ThreadTitleMenu.tsx";
 import { CalmStatus, CalmStatusHostsContext, type CalmStatusHosts } from "./components/calm/CalmStatus.tsx";
 import { calmStatus } from "./utils/calmStatus.ts";
 import { showCalmContext, showCalmTidy } from "./utils/calmBar.ts";
+import { bannerRepeatsCard } from "./utils/calmRecovery.ts";
 import { applyTabPresence, deriveTabPresence } from "./utils/tabPresence.ts";
 import {
   mergeActiveRunLists,
@@ -460,6 +461,9 @@ const LAST_THREAD_KEY = "luka_last_thread_id";
 const VOICE_TIDY_MIN_WORDS = 25;
 /** The message field's type and padding; Tidy up's stream lies over it with the same ones. */
 const COMPOSER_TEXT = "px-4 pb-1 pt-3.5 text-input leading-[1.5] sm:text-title";
+/** Who a failed turn can be handed to from its card. Codex stays a choice made in the picker. */
+const RECOVERY_HANDOFF_TARGETS = ["claude", "antigravity"] as const;
+
 /** The calm bar's one-line field: 15 px text, 34 px tall like the buttons beside it. */
 const CALM_COMPOSER_TEXT = "px-0 py-[6px] text-title leading-[22px]";
 const THEME_KEY = "luka_hub_theme";
@@ -576,6 +580,8 @@ export function App() {
   // Where the running turn draws its one step, in the calm status slot (ADR 0066 decision 2).
   const [calmHosts, setCalmHosts] = useState<CalmStatusHosts>({ step: null, stall: null });
   const [calmContextOpen, setCalmContextOpen] = useState(false);
+  // Calm UI: which failed turn's card has its hand-off details open, and who would continue.
+  const [recoveryHandoffOpen, setRecoveryHandoffOpen] = useState<{ messageId: string; target: (typeof RECOVERY_HANDOFF_TARGETS)[number] } | null>(null);
   // iPhone app (ADR 0048 F5): left more than ten minutes ago, it opens on Home; a link to a thread still wins.
   const [reopenHome] = useState(
     () => isIphoneApp() && !threadIdFromSearch(window.location.search) && reopensOnHome(readLeftAt(), Date.now(), reopenLimitMs())
@@ -3659,7 +3665,7 @@ export function App() {
       files?: AttachmentSendFiles & { clientSendId?: string };
       heavySendApproval?: string;
       pictureSecretApprovals?: string[];
-    }) => {
+    } & HandoffOptions) => {
       return await runStreamingTurn(opts);
     },
     [runStreamingTurn]
@@ -3790,6 +3796,20 @@ export function App() {
     (lastHandoffAssistant?.agent && lastHandoffAssistant.agent !== selectedAgent) || handoffIntent !== "continue" ||
     handoffDraft !== undefined
   ));
+
+  // Calm UI: a stopped or failed turn alone no longer opens the strip above the bar. What is sent
+  // is unchanged; the failed turn's card opens the same details (ADR 0066 decision 2).
+  const handoffStripShown = showHandoff && !(calmUi && handoffDraft === undefined &&
+    !(lastHandoffAssistant?.agent && lastHandoffAssistant.agent !== selectedAgent));
+  const lastMessage = messages.at(-1);
+  const failedTurn = calmUi && !busy && activeThread && !activeThread.autoRunId && lastMessage?.role === "assistant" &&
+    (lastMessage.metadata?.error || lastMessage.metadata?.interrupted) ? lastMessage : null;
+  const recoveryTargets = failedTurn ? RECOVERY_HANDOFF_TARGETS.filter((id) => id !== failedTurn.agent) : [];
+  const recoveryOpen = Boolean(failedTurn && recoveryHandoffOpen?.messageId === failedTurn.id);
+  const recoveryTarget = (recoveryOpen && recoveryTargets.find((id) => id === recoveryHandoffOpen?.target)) || recoveryTargets[0];
+  const recoveryKey = failedTurn && recoveryTarget ? `${failedTurn.threadId}:${recoveryTarget}` : "";
+  const recoveryDraft = handoffDrafts[recoveryKey];
+  const recoveryIntent = recoveryDraft?.intent ?? (failedTurn && isUsageLimitStop(failedTurn) ? "continue" : "unstick");
 
   function clearHandoffDraft() {
     if (!handoffDraft) return;
@@ -5303,8 +5323,10 @@ export function App() {
       if (!targetThread || runsByThreadRef.current[targetThread.id]) return;
       const list = messagesByThreadRef.current[targetThread.id] ?? [];
       const stopped = list.findLast((m) => m.role === "assistant" && (m.metadata?.interrupted || m.metadata?.error));
-      const resumeText = interruptedPrompt?.trim()
-        ? `Continue from the interrupted turn. Original request: ${interruptedPrompt.trim().slice(0, 350)}`
+      // A failed turn keeps no copy of its request: the message before it is the request.
+      const request = interruptedPrompt?.trim() || (stopped ? requestBefore(list, stopped.id)?.content?.trim() : "");
+      const resumeText = request
+        ? `Continue from the interrupted turn. Original request: ${request.slice(0, 350)}`
         : "Continue where you left off from the interrupted turn.";
       const turnOpts = {
         promptText: resumeText,
@@ -5366,7 +5388,7 @@ export function App() {
   }, [distillBusy, loadWorkspaceDetails, showToast]);
 
   const handleRunErrorAction = useCallback(
-    async (errMsg: ThreadMessage, action: RunErrorAction) => {
+    async (errMsg: ThreadMessage, action: RunErrorAction, handoff: HandoffOptions = {}) => {
       const targetThread =
         threadsRef.current.find((t) => t.id === errMsg.threadId) ?? activeThread;
       if (!targetThread || runsByThreadRef.current[targetThread.id]) return;
@@ -5421,7 +5443,8 @@ export function App() {
         tidyFrameShown: (prevUser?.metadata?.tidyFrame as { text?: string } | undefined)?.text,
         threadId: targetThread.id,
         workspaceId: targetThread.workspaceId,
-        mode: targetThread.mode
+        mode: targetThread.mode,
+        ...handoff
       };
       const res = await executePromptInThread(turnOpts);
       if (res.code === "heavy_send_confirmation_required") {
@@ -6679,6 +6702,7 @@ export function App() {
       identity={identity}
       theme={theme}
       collapsed={opts.collapsed}
+      calm={calmUi && !narrow}
       onToggleCollapse={opts.onToggleCollapse}
       onGoHome={goHome}
       onSelectWorkspace={(wsId) => {
@@ -7232,7 +7256,7 @@ export function App() {
           </div>
         )}
 
-        {error && !authBlocked && (
+        {error && !authBlocked && !(calmUi && viewMode === "thread" && bannerRepeatsCard(error, messages.findLast((m) => m.role === "assistant"))) && (
           <div className="mx-auto mt-1 flex w-full max-w-3xl px-4 sm:px-6 anim-rise" role="alert">
             <div className="flex flex-1 items-start gap-2.5 rounded-lg bg-surface-raised py-2.5 pl-3.5 pr-1.5 text-ui text-fg-2">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-danger-fg" />
@@ -7427,6 +7451,64 @@ export function App() {
                       distilling={distillBusy}
                       onOpenMascotLab={mascotLabAllowed ? openMascotLab : undefined}
                       onRunErrorAction={handleRunErrorAction}
+                      recoveryHandoff={failedTurn && recoveryTarget ? {
+                        messageId: failedTurn.id,
+                        open: recoveryOpen,
+                        onToggle: () => setRecoveryHandoffOpen(recoveryOpen ? null : { messageId: failedTurn.id, target: recoveryTarget }),
+                        panel: (
+                          <div data-recovery-handoff="" className="mt-3 border-t border-hairline pt-2.5">
+                            {recoveryTargets.length > 1 && (
+                              <div role="group" aria-label="Hand off to" className="mb-1 flex flex-wrap items-center gap-1">
+                                <span className="mr-1 text-meta text-fg-3">To</span>
+                                {recoveryTargets.map((id) => (
+                                  <button
+                                    key={id}
+                                    type="button"
+                                    aria-pressed={id === recoveryTarget}
+                                    onClick={() => setRecoveryHandoffOpen({ messageId: failedTurn.id, target: id })}
+                                    className={`min-h-11 rounded-full px-2.5 text-meta font-medium sm:min-h-8 ${id === recoveryTarget ? "bg-accent-tint text-accent-fg" : "text-fg-2 hover:bg-surface-hover"}`}
+                                  >
+                                    {getAgentVisual(id).shortName}
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+                            <HandoffSeamBar
+                              key={recoveryKey}
+                              embedded
+                              threadId={failedTurn.threadId}
+                              targetAgent={recoveryTarget}
+                              intent={recoveryIntent}
+                              briefOverride={recoveryDraft?.brief}
+                              onIntent={(intent) => setHandoffDrafts((drafts) =>
+                                drafts[recoveryKey]?.intent === intent ? drafts : { ...drafts, [recoveryKey]: { intent } })}
+                              onOverride={(brief) => setHandoffDrafts((drafts) =>
+                                ({ ...drafts, [recoveryKey]: { intent: recoveryIntent, brief } }))}
+                            />
+                            <button
+                              type="button"
+                              data-recovery-action="send-handoff"
+                              className="btn btn-primary btn-sm mt-1.5 min-h-[32px] [@media(hover:none)]:min-h-[44px]"
+                              onClick={() => {
+                                const brief = recoveryDraft?.brief?.trim() || undefined;
+                                setRecoveryHandoffOpen(null);
+                                setHandoffDrafts((drafts) => {
+                                  const next = { ...drafts };
+                                  delete next[recoveryKey];
+                                  return next;
+                                });
+                                void handleRunErrorAction(
+                                  failedTurn,
+                                  { id: "ask_other_agent", label: "Hand off", targetAgent: recoveryTarget },
+                                  { handoffIntent: recoveryIntent, handoffOverrideMarkdown: brief }
+                                );
+                              }}
+                            >
+                              Hand off to {getAgentVisual(recoveryTarget).shortName}
+                            </button>
+                          </div>
+                        )
+                      } : null}
                       quotaTargetFor={quotaTargetFor}
                       onQuotaSend={handleQuotaSend}
                       onQuotaHubSent={handleQuotaHubSent}
@@ -7609,7 +7691,7 @@ export function App() {
                   />
                 )}
 
-                {showHandoff && activeThreadId && isAccountAgent(selectedAgent) && (
+                {handoffStripShown && activeThreadId && isAccountAgent(selectedAgent) && (
                   <HandoffSeamBar
                     key={handoffKey}
                     threadId={activeThreadId}
