@@ -33,11 +33,11 @@ export const CHECKS = {
   "sidebar-row-height": { mode: "enforce", title: "Sidebar rows are 28 px, 34 px with Calm UI, where each thread has one row, a 16 px pose and its state in its accessible name" },
   "auto-run-card": { mode: "enforce", title: "The Auto-runs card at rest (ADR 0065): at most 60 words and 8 things to press, no scrolling at 1440x900 and 390x844, nothing banned on it, no colour but the amber of Needs you" },
   "auto-run-page": { mode: "enforce", title: "A job's page (ADR 0065): the result block first and the conversation only under Details, nothing banned in it, at most one filled button, no colour but the amber of Needs you" },
-  "stream-perf": { mode: "enforce", title: "While a fixture streams: no main-thread task over 50 ms, finished turns never re-render" },
+  "stream-perf": { mode: "enforce", title: "While a fixture streams: no main-thread task over 50 ms, finished turns never re-render; the same through Calm UI's wait, from the send to the first words, with the ribbed line moving" },
   "thread-open": { mode: "enforce", title: "A 500-turn thread shows its newest turn within 500 ms of the click" },
   "composer": { mode: "enforce", title: "Composer: every control keeps its x-position idle, running and dictating, in the original bar and the calm one; ⏎ queues an editable chip; Esc stops the agent within 300 ms" },
   "tidy-stream": { mode: "enforce", title: "Tidy up: the button is pressed and the box dimmed within 100 ms, the first words show within 100 ms of arriving, the box keeps its size and place while the words stream and when they land, no frame over 50 ms; at 1440 and 390 px" },
-  "stream-shift": { mode: "enforce", title: "While scrolled up during a stream: the first visible line moves 0 px; a 1 px wheel up stops following and shows Jump to latest within 100 ms" }
+  "stream-shift": { mode: "enforce", title: "While scrolled up during a stream: the first visible line moves 0 px; a 1 px wheel up stops following and shows Jump to latest within 100 ms; Calm UI's wait: nothing new before 400 ms, the step at 400 ms, the ribbed line at 3 s in a reserved place, and neither it nor the first words move a line (0 px)" }
 };
 
 /** Named groups accepted by `craft.mjs --only`. */

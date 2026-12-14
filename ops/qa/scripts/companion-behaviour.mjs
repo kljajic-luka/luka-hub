@@ -16,8 +16,8 @@ import fs from "node:fs";
  * in the background. Takes about 100 s.
  *
  * Then Calm UI (ADR 0066 slice 05), a 14 s run in On, Quiet and Off, typing from 5 to 8 s:
- * no speech pill, no walking; the running step shows in the one slot on the bar's edge all
- * the way through (Soot beside it in On, a plain capsule in Quiet and Off); "Working" and
+ * no speech pill, no walking; the running step shows in the one slot on the bar's edge from
+ * 400 ms to the end (Soot beside it in On, a plain capsule in Quiet and Off); "Working" and
  * "Done" are each said once and no clock is ever said. Adds about 90 s.
  * QA_COMPANION=calm runs this part alone.
  */
@@ -67,8 +67,9 @@ const WATCH = `(() => {
   return true;
 })()`;
 const CALM_WATCH = `(() => {
-  const log = (window.__qaCalm = { t0: performance.now(), pills: 0, kinds: [], said: [], xs: new Set(), gaps: 0, steps: new Set() });
+  const log = (window.__qaCalm = { t0: performance.now(), pills: 0, kinds: [], said: [], xs: new Set(), gaps: 0, early: 0, sent: null, steps: new Set() });
   let kind = null, said = "";
+  window.addEventListener("keydown", (e) => { if (e.key === "Enter" && log.sent === null) log.sent = Math.round(performance.now() - log.t0); }, { capture: true, once: true });
   const look = () => {
     const t = Math.round(performance.now() - log.t0);
     if (document.querySelector(".buddy-pill")) log.pills += 1;
@@ -77,8 +78,14 @@ const CALM_WATCH = `(() => {
     const s = (document.querySelector('[data-calm-status] [role="status"]')?.textContent ?? "").trim();
     if (s !== said) { if (s) log.said.push([t, s]); said = s; }
     if (k === "working") {
-      const step = (document.querySelector(".calm-step .calm-status-line")?.firstChild?.textContent ?? document.querySelector(".calm-step-fallback")?.textContent ?? "").trim();
-      if (step) log.steps.add(step); else log.gaps += 1;
+      const standIn = document.querySelector(".calm-step-fallback");
+      const shown = standIn && getComputedStyle(standIn).display !== "none" ? standIn.textContent : "";
+      const step = (document.querySelector(".calm-step .calm-status-line")?.firstChild?.textContent ?? shown ?? "").trim();
+      // Slice 08: nothing new shows in the 400 ms after the Enter, so those looks are meant to be empty.
+      const since = t - (log.sent ?? 0);
+      if (since < 400) { if (step) log.early += 1; }
+      else if (step) log.steps.add(step);
+      else if (since > 500) log.gaps += 1;
     }
     const walker = document.querySelector(".calm-lane .buddy-walker");
     if (walker) log.xs.add(Math.round(walker.getBoundingClientRect().left));
@@ -89,7 +96,7 @@ const CALM_WATCH = `(() => {
   look();
   return true;
 })()`;
-const CALM_READ = `(() => { const l = window.__qaCalm; l.mo.disconnect(); clearInterval(l.timer); return { pills: l.pills, kinds: l.kinds, said: l.said, xs: [...l.xs], gaps: l.gaps, steps: [...l.steps] }; })()`;
+const CALM_READ = `(() => { const l = window.__qaCalm; l.mo.disconnect(); clearInterval(l.timer); return { pills: l.pills, kinds: l.kinds, said: l.said, xs: [...l.xs], gaps: l.gaps, early: l.early, steps: [...l.steps] }; })()`;
 const READ = `(() => { const l = window.__qaBuddy; l.mo.disconnect(); return { pills: l.pills, rig: l.rig, said: l.said, keys: l.keys }; })()`;
 
 export default async function ({ page, width, theme, assert, control, agyReplay }) {
@@ -260,9 +267,11 @@ export default async function ({ page, width, theme, assert, control, agyReplay 
       assert.equal(calm.pills, 0, "a speech pill showed");
       assert.ok(calm.xs.length <= 1, `Soot moved: x at ${calm.xs.join(", ")}`);
     });
-    await control(`Calm ${mode}: the running step shows from start to end, typing included`, async () => {
+    await control(`Calm ${mode}: the running step shows from 400 ms to the end, typing included`, async () => {
       assert.deepEqual(calm.kinds.map(([, k]) => k), ["idle", "working", "done"], JSON.stringify(calm.kinds));
       assert.ok(calm.steps.some((x) => /^(Reading|Editing|Running) /.test(x)), JSON.stringify(calm.steps));
+      assert.equal(calm.steps[0], "Starting Antigravity…", `the first words in the slot were "${calm.steps[0]}"`);
+      assert.equal(calm.early, 0, `${calm.early} looks found a step in the first 400 ms`);
       assert.ok(calm.gaps <= 2, `${calm.gaps} looks found the slot empty while working`);
     });
     await control(`Calm ${mode}: "Working" and "Done" are each said once, and never a clock`, async () => {
