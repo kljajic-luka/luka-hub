@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { formatVoiceElapsed, voiceStatusTag } from "../src/components/VoiceButton.tsx";
+import { appendTranscriptText, formatVoiceElapsed, voiceStatusTag } from "../src/components/VoiceButton.tsx";
 import { loadComposerDrafts, saveComposerDrafts } from "../src/utils/composerDrafts.ts";
 
 function makeMemoryStorage(): Storage {
@@ -54,5 +54,12 @@ describe("voice recent recordings helpers", () => {
 
     saveComposerDrafts({});
     expect(loadComposerDrafts()).toEqual({});
+  });
+
+  it("appends transcribed text cleanly onto an existing draft", () => {
+    expect(appendTranscriptText("", "Fix the button")).toBe("Fix the button");
+    expect(appendTranscriptText("   ", "  Fix the button  ")).toBe("Fix the button");
+    expect(appendTranscriptText("Fix the button", "on mobile  ")).toBe("Fix the button on mobile");
+    expect(appendTranscriptText("Existing note   ", "")).toBe("Existing note   ");
   });
 });

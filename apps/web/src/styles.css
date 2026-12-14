@@ -2826,6 +2826,13 @@ button.calm-status-line:hover {
   .glance-add textarea::placeholder {
     color: var(--color-fg-3);
   }
+  .glance-add-actions {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 2px;
+    margin-bottom: 5px;
+  }
   .glance-chip {
     position: relative;
     display: inline-flex;
@@ -2839,6 +2846,9 @@ button.calm-status-line:hover {
     font-size: var(--text-meta);
     color: var(--color-fg-2);
     transition: background-color var(--dur-hover) ease;
+  }
+  .glance-add-actions .glance-chip {
+    margin-bottom: 0;
   }
   @media (hover: hover) {
     .glance-chip:hover {
@@ -2896,9 +2906,16 @@ button.calm-status-line:hover {
       font-size: var(--text-input);
       line-height: 22px;
     }
+    .glance-add-actions {
+      gap: 4px;
+      margin-bottom: 8px;
+    }
     .glance-chip {
       height: 36px;
       margin-bottom: 8px;
+    }
+    .glance-add-actions .glance-chip {
+      margin-bottom: 0;
     }
   }
 }
