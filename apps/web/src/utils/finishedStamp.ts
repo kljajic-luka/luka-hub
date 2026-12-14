@@ -14,7 +14,7 @@ export function finishedAtMs(createdAt: string | null | undefined, lastEventAt?:
   return candidates.length ? Math.max(...candidates) : null;
 }
 
-/** "just now", "1 min ago", "1 h 12 min ago", then by calendar day: "yesterday", "3 days ago". */
+/** "just now", "1 min ago", "1 h 12 min ago", "yesterday", "3 days ago". */
 export function formatAgo(thenMs: number, nowMs: number): string {
   const sec = Math.max(0, Math.floor((nowMs - thenMs) / 1000));
   if (sec < 45) return "just now";
@@ -23,17 +23,8 @@ export function formatAgo(thenMs: number, nowMs: number): string {
   const h = Math.floor(min / 60);
   const m = min % 60;
   if (h < 24) return m ? `${h} h ${m} min ago` : `${h} h ago`;
-  const days = Math.max(1, calendarDaysBetween(thenMs, nowMs));
+  const days = Math.floor(h / 24);
   return days === 1 ? "yesterday" : `${days} days ago`;
-}
-
-/** Whole calendar days from the day of `thenMs` to the day of `nowMs` (local time, DST-safe). */
-function calendarDaysBetween(thenMs: number, nowMs: number): number {
-  const a = new Date(thenMs);
-  const b = new Date(nowMs);
-  const dayA = Date.UTC(a.getFullYear(), a.getMonth(), a.getDate());
-  const dayB = Date.UTC(b.getFullYear(), b.getMonth(), b.getDate());
-  return Math.round((dayB - dayA) / 86_400_000);
 }
 
 function sameDay(a: Date, b: Date): boolean {
