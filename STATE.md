@@ -5,7 +5,7 @@ Updated: 2026-12-14T16:15:00.000Z
 ## Done
 - **Audit slice 1 (2026-12-14, `fix/trustworthy-verification`)** Saved engineering audit; split Calm audit results, strict `--only`, gallery manifest, fast preflight, recovery teardown fix.
 - **Calm 06 (2026-12-14, `feat/calm-finished-replies`)** Calm replies: plain model and duration, Copy and Reply options; Hand off inside. Mac thread 27 controls.
-- **Auto-runs slice 4 (2026-12-14, `feat/auto-run-job-page`)** ADR 0065. A job opens on its result, with one action. Three real runs merged (Claude, Codex, Gemini) and one Undo.
+- **Auto-runs slice 4 (2026-12-14, `feat/auto-run-job-page`)** ADR 0065. A job opens on its result, with one action. Three real runs merged, one Undo.
 
 Older entries and full text: `docs/archive/state-log.md`
 
