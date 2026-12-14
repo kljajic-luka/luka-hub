@@ -107,6 +107,8 @@ export class CheckoutWatch {
   /** A getter, because the state can change across an await. */
   private get over() { return this.state === "stopped"; }
   get readers() { return this.listeners.size; }
+  /** An event is still being looked at, or a notification is due. Tests wait for this instead of sleeping. */
+  get busy() { return this.flushing || this.flushTimer !== undefined || this.notifyTimer !== undefined; }
   mark(): Mark { return this.state === "watching" ? `${this.epoch}:${this.seq}` : null; }
 
   start(allowed: boolean) {

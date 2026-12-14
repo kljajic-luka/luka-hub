@@ -1,41 +1,26 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { accessibilityIssues, settleSurface, visibleControls } from "./calm.mjs";
-import { bootHub } from "../hub.mjs";
+import { accessibilityIssues, visibleControls } from "./calm.mjs";
+import { conversation, RUNNING, setCalm, shots, withCalmPage, withHub, writeReplay } from "./calmPage.mjs";
 import { openSampleThread, setDraft } from "../openThread.mjs";
+import { until } from "../wait.mjs";
 
 // ADR 0066 slice 05: the calm Mac message bar and its one status slot. Five controls at rest
 // that never move; Context from 70% and Tidy up from 40 characters; one status on the bar's
 // edge (Soot and one step, or a plain capsule in Quiet and Off) that says each change once.
 
-const conv = "conv-calm-bar";
-const head = [
-  { replay: { everyTurn: true } },
-  { event: "init", conversation_id: conv, init: { model: "gemini-4-hydrogen", permission_mode: "plan" } },
-  { event: "step_update", step_update: { conversation_id: conv, step_index: 0, state: "DONE", step_type: "user_input" } }
-];
-const tool = (i, name, parameters, ms) => [
-  { replay: { sleep: 250 } },
-  { event: "step_update", step_update: { conversation_id: conv, step_index: i, state: "ACTIVE", step_type: "tool", tool_name: name, tool_info: { name, parameters } } },
-  { replay: { sleep: ms } },
-  { event: "step_update", step_update: { conversation_id: conv, step_index: i, state: "DONE", step_type: "tool", tool_name: name, tool_info: { name, parameters, output: "ok" }, duration_seconds: ms / 1000 } }
-];
-const reply = (text, i) => [
-  { replay: { sleep: 300 } },
-  { event: "step_update", step_update: { conversation_id: conv, step_index: i, state: "ACTIVE", step_type: "agent_response", text_delta: text } },
-  { event: "result", result: { conversation_id: conv, status: "SUCCESS", response: text, duration_seconds: 5, num_turns: 1, usage: { input_tokens: 10, output_tokens: 10, total_tokens: 20 } } }
-];
+const { start, pause, tool, say, result } = conversation("conv-calm-bar");
+const reply = (text, i) => [...pause(300), ...say(i, text), ...result(text, 5)];
 const QUESTION = "Allow one rest day a week?";
 const FIXTURES = {
-  work: [...head, ...tool(1, "read_file", { Path: "src/streaks.ts" }, 900), ...tool(2, "run_command", { CommandLine: "npm test" }, 3200), ...reply("Done. 18 tests pass.", 3)],
+  work: [...start, ...tool(1, "read_file", { Path: "src/streaks.ts" }, 900), ...tool(2, "run_command", { CommandLine: "npm test" }, 3200), ...reply("Done. 18 tests pass.", 3)],
   // No result line: the replay exits 1 and the hub records a failed run.
-  failed: [...head, ...tool(1, "run_command", { CommandLine: "npm run build" }, 900)],
-  question: [...head, ...tool(1, "read_file", { Path: "src/streaks.ts" }, 600), ...reply(["One decision first.", "", "```hub-questions",
+  failed: [...start, ...tool(1, "run_command", { CommandLine: "npm run build" }, 900)],
+  question: [...start, ...tool(1, "read_file", { Path: "src/streaks.ts" }, 600), ...reply(["One decision first.", "", "```hub-questions",
     JSON.stringify({ questions: [{ id: "q1", question: QUESTION, options: [{ label: "No", recommended: true }, { label: "Yes" }] }] }), "```"].join("\n"), 2)]
 };
 
-const RUNNING = `Boolean(document.querySelector('button[aria-label^="Stop"]'))`;
 const KIND = `(document.querySelector("[data-calm-status]")?.dataset.calmStatus ?? null)`;
 const LINE = `(document.querySelector("[data-calm-status] .calm-status-line")?.textContent ?? "").trim()`;
 /** Left edges of the bar's buttons, by what they are. Send and Stop share a place. */
@@ -59,29 +44,7 @@ const LISTEN = `(() => {
   return true;
 })()`;
 
-async function until(page, expression, ms, what) {
-  const end = Date.now() + ms;
-  while (Date.now() < end) {
-    if (await page.evaluate(expression)) return;
-    await page.sleep(50);
-  }
-  assert.fail(`timed out: ${what}`);
-}
-
-async function openCalm(browser, base, { theme = "dark", mode = "on" } = {}) {
-  const page = await browser.page();
-  await page.setViewport({ width: 1440, height: 900, mobile: false, scale: 1 });
-  await page.setMedia({ theme, reducedMotion: false });
-  await page.addInitScript(`try { localStorage.setItem("calmUi", "1"); localStorage.setItem("hub.companion.mode", ${JSON.stringify(mode)}); } catch {}`);
-  await page.cdp("Emulation.setFocusEmulationEnabled", { enabled: true });
-  await page.goto(base);
-  await page.waitFor("#root > *", 15_000);
-  await openSampleThread(page, 1440);
-  await until(page, `!${RUNNING}`, 15_000, "the sample thread is idle");
-  await page.waitFor("[data-calm-status]", 10_000);
-  await settleSurface(page);
-  return page;
-}
+const READY = ["[data-calm-status]"];
 
 const send = async (page, text) => {
   await setDraft(page, text);
@@ -91,21 +54,18 @@ const send = async (page, text) => {
 
 export async function messageBar(browser, scratch, out) {
   fs.mkdirSync(scratch, { recursive: true });
-  if (out) fs.mkdirSync(out, { recursive: true });
-  const shot = async (page, name) => { if (out) await page.screenshot(path.join(out, `message-bar-${name}.png`)); };
+  const shot = shots(out, "message-bar");
   const notes = [];
   const agyReplay = path.join(scratch, "replay.jsonl");
-  const fixture = (name) => fs.writeFileSync(agyReplay, FIXTURES[name].map((l) => JSON.stringify(l)).join("\n") + "\n");
+  const fixture = (name) => writeReplay(agyReplay, FIXTURES[name]);
   fixture("work");
 
   let rest;
   for (const mode of ["on", "quiet", "off"]) {
     // A hub per mode: each pass starts from the same quiet thread.
-    const hub = await bootHub(path.join(scratch, mode), { agyReplay });
-    try {
+    await withHub(path.join(scratch, mode), { agyReplay }, async (hub) => {
       for (const theme of mode === "on" ? ["light", "dark"] : ["dark"]) {
-        const page = await openCalm(browser, hub.base, { theme, mode });
-        try {
+        await withCalmPage(browser, hub.base, { name: `${mode}-${theme}`, shot, theme, companion: mode, ready: READY }, async (page) => {
           const tag = `${mode}-${theme}`;
           // ---- at rest: five controls, Soot a picture, nothing said ----
           const list = await page.evaluate(`(${visibleControls})()`);
@@ -124,7 +84,7 @@ export async function messageBar(browser, scratch, out) {
           const places = await page.evaluate(PLACES);
           rest ??= places;
           assert.deepEqual(places, rest, `${tag}: the controls sit somewhere else in this mode`);
-          if (theme === "light") continue;
+          if (theme === "light") return;
 
           // ---- Tidy up: from 40 characters or a second line, and nothing else moves ----
           const tidy = `Boolean(document.querySelector('[data-craft="composer"] [data-tidy-button]'))`;
@@ -240,24 +200,14 @@ export async function messageBar(browser, scratch, out) {
           assert.deepEqual(kinds, ["working", "done", "working", "failed", "working", "needs-you"], `${tag}: announcements were ${JSON.stringify(said)}`);
           assert.ok(!said.some((s) => /\d:\d\d/.test(s)), `${tag}: a clock was announced: ${JSON.stringify(said)}`);
           notes.push(`${mode}: said ${JSON.stringify(said)}; step "${step}"; "${failedLine}"`);
-        } catch (err) {
-          await shot(page, `failure-${mode}-${theme}`);
-          throw err;
-        } finally {
-          await page.evaluate("localStorage.clear(); sessionStorage.clear()").catch(() => undefined);
-          await page.close();
-        }
+        });
       }
-    } finally {
-      hub.child.kill("SIGKILL");
-    }
+    });
   }
 
   // ---- Context: in the bar from 70%, and the five do not move for it ----
   for (const [fraction, shown] of [[0.69, false], [0.7, true]]) {
-    const hub = await bootHub(path.join(scratch, `context-${fraction}`), { agyReplay, contextFraction: fraction });
-    const page = await openCalm(browser, hub.base);
-    try {
+    await withHub(path.join(scratch, `context-${fraction}`), { agyReplay, contextFraction: fraction }, (hub) => withCalmPage(browser, hub.base, { name: `context-${fraction}`, shot, ready: READY }, async (page) => {
       const ring = await page.evaluate(`document.querySelector('[data-craft="composer"] button[aria-label^="Session context"]')?.getAttribute("aria-label") ?? null`);
       assert.equal(Boolean(ring), shown, `Context at ${fraction * 100}%: ${ring}`);
       assert.deepEqual(await page.evaluate(PLACES), rest, `a control moved at ${fraction * 100}% context`);
@@ -265,20 +215,12 @@ export async function messageBar(browser, scratch, out) {
         assert.deepEqual(await accessibilityIssues(page), [], "axe with Context in the bar");
         await shot(page, "context-70");
       }
-    } catch (err) {
-      await shot(page, `failure-context-${fraction}`);
-      throw err;
-    } finally {
-      await page.close();
-      hub.child.kill("SIGKILL");
-    }
+    }));
   }
 
   // ---- background work: a run in another thread stays out of this thread's slot ----
   fixture("work");
-  const hub = await bootHub(path.join(scratch, "background"), { agyReplay });
-  const page = await openCalm(browser, hub.base);
-  try {
+  await withHub(path.join(scratch, "background"), { agyReplay }, (hub) => withCalmPage(browser, hub.base, { name: "background", shot, ready: READY }, async (page) => {
     await send(page, "Run the tests.");
     await page.clickText("Release checklist");
     await page.waitFor("[data-calm-status]", 10_000);
@@ -289,14 +231,8 @@ export async function messageBar(browser, scratch, out) {
     await openSampleThread(page, 1440);
     await until(page, `${KIND} === "working" || ${KIND} === "done"`, 5000, "back in the running thread, its status shows");
     // Calm UI off: the original lane, pill and waiting line come back at once.
-    await page.evaluate(`(localStorage.setItem("calmUi", "0"), window.dispatchEvent(new Event("luka:calmUi")), true)`);
+    await setCalm(page, false);
     await until(page, `!document.querySelector("[data-calm-status]") && !document.querySelector("[data-calm-engine]")`, 3000, "Calm UI off restores the original bar");
-  } catch (err) {
-    await shot(page, "failure-background");
-    throw err;
-  } finally {
-    await page.close();
-    hub.child.kill("SIGKILL");
-  }
+  }));
   return notes;
 }
