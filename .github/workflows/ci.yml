@@ -20,7 +20,7 @@ jobs:
   verify:
     name: verify
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30 # about 11 on a public repository's runners, 17 to 20 on a private one's
     env:
       GIT_AUTHOR_NAME: ci
       GIT_AUTHOR_EMAIL: ci@localhost

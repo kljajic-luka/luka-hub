@@ -32,14 +32,21 @@ The effort numbers are history, not an experiment. The tasks differed, work done
 
 ## Reusing a result on `main`
 
-Luka first chose to keep every `main` run, because CI is free for a public repository. The same evening he made the repository private, as ADR 0015 had decided, and chose reuse: the last four days used about 530 minutes a day, and a private repository has a monthly allowance. Reuse saves about 215 of them.
+Luka first chose to keep every `main` run, because CI is free for a public repository. The same evening the repository was private for about two hours, as ADR 0015 had decided, and he chose reuse: the last four days used about 530 minutes a day, and a private repository has a monthly allowance. Reuse saves about 215 of them. It stays now that the repository is public again: all 9 red runs on `main` since 11 December were noise, and reuse does not test the same files twice.
 
 - A green PR run saves a small artifact named after the Git tree it tested, as its last step. It is kept for 3 days.
 - The run on `main` looks for the same tree, and checks that the artifact came from a green `verify` of this workflow on a PR of this repository. The same tree means the same content of every file, the workflow and the checks included.
 - A docs-only result never counts for a full run. Nothing found and any error mean a full run. The job needs `actions: read` for this and no write permission.
 - `verify` still reports on every commit on `main`, so the Auto-Run merge train and the integration observer read it as before.
 
-It is not enough alone. Craft is 80% of a run, so the next step is a plan for running it on the Mac mini.
+## Two hours as a private repository
+
+GitHub gives a private repository smaller runners. Tests went from 85 to between 212 and 288 seconds, so a full run no longer fitted in the job's 15 minutes and #291 was cut off. Luka made the repository public again on 2026-12-14, "private once we have a good product". Before that switch, plan craft on the Mac mini: the allowance would last 4 to 7 days at this pace.
+
+Two fixes from those hours stay:
+
+- The job may take 30 minutes, so the next switch does not block every merge.
+- `thread-open` opens the long thread in three fresh pages every time and judges its two timings on the middle one. The limits stay at 50 ms for the longest task and 500 ms for the first paint. Wrong content, a lost reading position or a repeated render fails in any of the three. Before this, one busy moment failed it: 4 of the last 9 red `main` runs, at 51 to 58 ms. A seeded 12 ms delay per message still fails it (middle 185 ms).
 
 ## Alternatives
 
