@@ -553,4 +553,32 @@ describe("Antigravity image profile and scoped --add-dir staging transport (PR 1
     expect(seenEvents[1]!.addDirs).toEqual([]);
     expect(turn1DirExistedOnTurn2).toBe(false);
   });
+
+  it("handles agy --help written to stderr (matching real agy 1.5.30 Go flag output)", async () => {
+    const baseSpawn = createFakeAgyTransport({ version: "1.5.30" });
+    const stderrHelpSpawn: typeof baseSpawn = (cmd, args, opts) => {
+      const child = baseSpawn(cmd, args, opts);
+      if (args.includes("--help")) {
+        // Redirect fake stdout help text to stderr, matching real `agy 1.5.30 --help`.
+        const origOut = child.stdout!;
+        const origErr = child.stderr!;
+        origOut.on("data", (chunk: Buffer | string) => {
+          (origErr as unknown as { write: (d: Buffer | string) => void }).write(chunk);
+        });
+        Object.defineProperty(child, "stdout", {
+          value: { on: () => undefined }
+        });
+      }
+      return child;
+    };
+    const rec = await probeAntigravityCapabilities({
+      model: "gemini-pro-orchestrator-neon",
+      executionMode: "edit",
+      spawnFn: stderrHelpSpawn,
+      visionOnly: true
+    });
+    expect(rec.visionDelivery).toBe("verified");
+    expect(rec.visionTransport).toBe("agy_scoped_image_read");
+    expect(rec.resumeWithAttachment).toBe("verified");
+  });
 });

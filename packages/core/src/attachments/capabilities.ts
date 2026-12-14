@@ -1011,8 +1011,10 @@ export async function probeAntigravityCapabilities(
   try {
     const helpRes = await runTextCli(spawnFn, bin, ["--help"], env, sandbox.workDir);
     const verRes = await runTextCli(spawnFn, bin, ["--version"], env, sandbox.workDir);
-    const cliVersion = verRes.stdout.trim().split(/\s+/)[0] || "unknown";
-    if (helpRes.spawnError || verRes.spawnError || cliVersion === "unknown" || !helpRes.stdout.trim()) {
+    const helpOut = `${helpRes.stdout}\n${helpRes.stderr}`.trim();
+    const verOut = `${verRes.stdout}\n${verRes.stderr}`.trim();
+    const cliVersion = verOut.split(/\s+/)[0] || "unknown";
+    if (helpRes.spawnError || verRes.spawnError || cliVersion === "unknown" || !helpOut) {
       return {
         ...defaultUnverifiedCapability("antigravity", { cliVersion, model, executionMode, probedAt }),
         source,
@@ -1031,7 +1033,7 @@ export async function probeAntigravityCapabilities(
       };
     }
 
-    const support = parseAgyHelp(helpRes.stdout);
+    const support = parseAgyHelp(helpOut);
     const cliMode = executionMode === "edit" ? "accept-edits" : "plan";
     const useStdin = support.inputFormat && support.streamJson;
 
