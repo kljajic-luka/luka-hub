@@ -5,7 +5,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 
-/** The docs-only CI path (ADR 0069): what may skip lint, build and craft, and that nothing else can. */
+/** What CI may skip (ADR 0069): lint, build and craft for documents, and on main what a PR already tested. */
 const ROOT = path.resolve(import.meta.dirname, "../../..");
 const SCRIPT = path.join(ROOT, "ops/qa/ciScope.mjs");
 interface Scope { scope: "docs" | "full"; why: string }
@@ -80,17 +80,79 @@ describe("which CI path a change takes", () => {
   });
 });
 
+describe("reusing a pull request's result on main (ops/qa/ciEvidence.mjs)", () => {
+  const TREE = "a".repeat(40);
+  const REPO = "o/r";
+  type Get = (route: string) => Promise<unknown>;
+  let ev: { evidenceName: (scope: string | undefined, tree: string) => string; findEvidence: (name: string, repo: string, get: Get) => Promise<number | null> };
+  beforeAll(async () => { ev = await import(pathToFileURL(path.join(ROOT, "ops/qa/ciEvidence.mjs")).href); });
+
+  const github = (over: { artifact?: object; run?: object; job?: object } = {}): Get => async (route) => {
+    if (route.startsWith("/actions/artifacts?")) return { artifacts: [{ name: `verified-full-${TREE}`, expired: false, workflow_run: { id: 7 }, ...over.artifact }] };
+    if (route === "/actions/runs/7") return { id: 7, path: ".github/workflows/ci.yml", event: "pull_request", head_repository: { full_name: REPO }, ...over.run };
+    if (route === "/actions/runs/7/jobs") return { jobs: [{ name: "verify", status: "completed", conclusion: "success", ...over.job }] };
+    throw new Error(`unexpected ${route}`);
+  };
+  const find = (get: Get) => ev.findEvidence(`verified-full-${TREE}`, REPO, get);
+
+  it("accepts only a green verify of this workflow, from a pull request of this repository, for the same tree", async () => {
+    expect(await find(github())).toBe(7);
+    for (const over of [
+      { artifact: { name: `verified-full-${"b".repeat(40)}` } }, { artifact: { expired: true } }, { artifact: { workflow_run: null } },
+      { run: { path: ".github/workflows/other.yml" } }, { run: { event: "push" } }, { run: { event: "workflow_dispatch" } }, { run: { head_repository: { full_name: "fork/r" } } }, { run: { head_repository: null } },
+      { job: { conclusion: "failure" } }, { job: { status: "in_progress", conclusion: null } }, { job: { name: "other" } }
+    ]) expect(await find(github(over)), JSON.stringify(over)).toBeNull();
+    expect(await find(async () => ({}))).toBeNull();
+  });
+
+  it("never lets a docs-only result stand in for a full one, and no scope means full", () => {
+    expect(ev.evidenceName("docs", TREE)).toBe(`verified-docs-${TREE}`);
+    for (const scope of ["full", "", undefined]) expect(ev.evidenceName(scope, TREE)).toBe(`verified-full-${TREE}`);
+    expect(() => ev.evidenceName("full", "HEAD")).toThrow("not a tree hash");
+  });
+
+  it("names the tested files by content, and never fails the job when GitHub can't be asked", () => {
+    const { dir, git, commit } = repo();
+    const tree = () => git("rev-parse", "HEAD^{tree}").trim();
+    const run = (args: string[], env = {}) => spawnSync(process.execPath, [path.join(ROOT, "ops/qa/ciEvidence.mjs"), ...args], { cwd: dir, encoding: "utf8", env: { ...process.env, GITHUB_OUTPUT: path.join(dir, ".git/out"), ...env } });
+    const before = run(["name", "full"]).stdout.trim();
+    expect(before).toBe(`verified-full-${tree()}`);
+    git("commit", "-q", "--allow-empty", "-m", "another commit, the same files");
+    expect(run(["name", "full"]).stdout.trim()).toBe(before);
+    commit({ "docs/a.md": "b" });
+    expect(run(["name", "full"]).stdout.trim()).not.toBe(before);
+    const out = path.join(dir, ".git/out");
+    fs.rmSync(out);
+    const asked = run(["find", "full"], { GITHUB_API_URL: "http://127.0.0.1:1", GITHUB_REPOSITORY: REPO, GITHUB_TOKEN: "x" });
+    expect(asked.status).toBe(0);
+    expect(asked.stdout).toContain("running the checks");
+    expect(fs.existsSync(out)).toBe(false);
+  });
+});
+
 describe("the workflow (.github/workflows/ci.yml)", () => {
   const text = fs.readFileSync(path.join(ROOT, ".github/workflows/ci.yml"), "utf8");
-  const steps = new Map(text.split(/\n {6}- /).slice(1).map((s) => [/^name: (.+)/.exec(s)?.[1] ?? s.split("\n")[0]!, /^ {8}if: (.+)$/m.exec(s)?.[1] ?? "always"]));
+  const bodies = new Map(text.split(/\n {6}- /).slice(1).map((s) => [/^name: (.+)/.exec(s)?.[1] ?? s.split("\n")[0]!, s]));
+  const when = (name: string) => /^ {8}if: "?(.+?)"?$/m.exec(bodies.get(name) ?? "")?.[1] ?? "always";
+  const CHECKS = ["Install", "Preflight", "Typecheck", "Lint", "Test", "Build", "Craft gate"];
 
-  it("starts `verify` for every pull request and skips lint, build and craft for documents only", () => {
+  it("starts `verify` for every pull request and skips a check for two reasons only", () => {
     // A path filter or a job condition would leave the required check without an answer.
     expect(text).not.toMatch(/paths(?:-ignore)?:|^ {4}if:/m);
-    expect(text).not.toContain("continue-on-error");
-    for (const name of ["Install", "Typecheck", "Test"]) expect(steps.get(name), name).toBe("always");
-    for (const name of ["Lint", "Build", "Craft gate"]) expect(steps.get(name), name).toBe("steps.scope.outputs.scope != 'docs'");
-    expect(steps.get("Preflight")).toBe("steps.scope.outputs.scope == 'docs'");
+    const reused = "!steps.evidence.outputs.verified";
+    for (const name of ["Install", "Typecheck", "Test"]) expect(when(name), name).toBe(reused);
+    for (const name of ["Lint", "Build", "Craft gate"]) expect(when(name), name).toBe(`steps.scope.outputs.scope != 'docs' && ${reused}`);
+    expect(when("Preflight")).toBe(`steps.scope.outputs.scope == 'docs' && ${reused}`);
+    // Only the run on main may reuse a result; a pull request always runs its checks.
+    expect(when("Evidence")).toBe("github.event_name == 'push'");
+    for (const name of CHECKS) expect(bodies.get(name), name).not.toContain("continue-on-error");
+  });
+
+  it("saves the result last, after every check", () => {
+    const names = [...bodies.keys()];
+    expect(names.slice(-2)).toEqual(["Name the tested files", "Save the result for main"]);
+    for (const name of names.slice(-2)) expect(when(name)).not.toMatch(/always\(\)|failure\(\)|!cancelled/);
+    expect(names.indexOf("Craft gate")).toBe(names.length - 3);
   });
 
   it("gives each commit on main a run of its own", () => {
