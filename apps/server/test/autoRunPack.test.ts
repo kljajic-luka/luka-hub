@@ -112,7 +112,7 @@ describe("the fixer pack", () => {
   it("points a browser finding at its route component and nearest QA script", () => {
     const root = tree({
       ...sources,
-      "apps/web/src/components/AutoRunSupervisor.tsx": `export function AutoRunSheet() {\n${lines(20)}\n  return null;\n}\n`,
+      "apps/web/src/components/AutoRunCard.tsx": `export function AutoRunGlanceControl() {\n${lines(20)}\n  return null;\n}\n`,
       "apps/web/test/qa/auto-runs-overflow.mjs": `export default async function ({ page }) { await page.goto("/?autoRuns=1"); }\n`
     });
     const pack = buildFixerPack({
@@ -125,7 +125,7 @@ describe("the fixer pack", () => {
       }),
       maxChars: TASK_CHAR_BUDGET
     });
-    expect(pack.info.files[0]).toBe("apps/web/src/components/AutoRunSupervisor.tsx");
+    expect(pack.info.files[0]).toBe("apps/web/src/components/AutoRunCard.tsx");
     expect(pack.text).toContain("nearest script: `apps/web/test/qa/auto-runs-overflow.mjs`");
   });
 

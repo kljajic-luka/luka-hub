@@ -29,7 +29,8 @@ import { STAGE_BUDGETS } from "./budget.js";
 import { MIN_QUOTA_HEADROOM, claudeRoom, quotaRoom, readingFromAgyGroups, readingFromClaudeSnapshot, readingFromCodexSnapshot, type QuotaDeltaStatus, type QuotaReading } from "./quota.js";
 import { DEFAULT_DAILY_CAP, FINAL_STATUSES, isValidCap, localDay, type AutoRunRecord } from "./ledger.js";
 import { END_RULES, endOf, endView, runAgent, type AutoRunEndKind, type AutoRunEndView, type RunAgentView } from "./endings.js";
-import { findingLabel, jobTitle, type Finding, type FindingStatus, type JobPick } from "./findings.js";
+import { findingLabel, jobTitle, SHORT_TITLE_MAX, type Finding, type FindingStatus, type JobPick } from "./findings.js";
+import { buildGlance, type AutoRunGlance } from "./glance.js";
 import {
   VERDICT_LABELS,
   ageDaysSince,
@@ -109,6 +110,8 @@ export interface AutoRunServiceOptions {
   codexLane?: Omit<EngineLane, "quota">;
   now?: () => Date;
   log?: (message: string) => void;
+  /** Writes a job's short title with a fast model; resolves to it, or null when the first words stay (ADR 0065). */
+  nameJob?: (id: number, note: string) => Promise<string | null>;
   /** Throttle for state snapshots (ms). */
   changeThrottleMs?: number;
   /** Let the QA kit look at main when it moved (ADR 0032, slice 2; default true). */
@@ -355,8 +358,10 @@ export interface AutoRunState {
   codexSeat: { available: boolean; on: boolean };
   /** Every start on this hub is a dry run (AUTO_RUN_FORCE_DRY_RUN). */
   dryRunOnly?: true;
-  /** Global Pause for self-starting runs (running jobs finish; new jobs wait). */
+  /** Global Pause for self-starting runs (running jobs finish; new jobs wait). True too while the STOP file is there. */
   paused: boolean;
+  /** The card under the pill, line by line (ADR 0065, look B). */
+  glance: AutoRunGlance;
   /** Plain-language reason queued jobs are waiting right now (ADR 0065). */
   waiting: AutoRunWaitingView | null;
   /** Cohort K14 yield, quota/attention denominators and pending verdicts (ADR 0032 slice 5). */
@@ -663,8 +668,35 @@ export class AutoRunService {
     if (recovered.length) this.opts.log?.(`[auto-run] recovered ${recovered.length} orphaned run(s) after a restart.`);
     this.changed(true);
     if (this.opts.autoDispatch !== false) void this.dispatcher.wake("hub_start");
+    this.naming = this.nameOldJobs().catch((err: unknown) => {
+      this.opts.log?.(`[auto-run] naming old jobs failed: ${err instanceof Error ? err.message : String(err)}`);
+      return 0;
+    });
     return recovered;
   }
+
+  /**
+   * Jobs from before short titles existed get one, in code (ADR 0065): the title itself when
+   * it fits the card, otherwise a naming call on Luka's whole note. One at a time, in the
+   * background, at every hub start, so a call that failed is tried again then.
+   */
+  async nameOldJobs(): Promise<number> {
+    const store = this.opts.db.findings;
+    let named = 0;
+    for (const f of store.listUntitled(this.now())) {
+      if (f.title.length <= SHORT_TITLE_MAX && !f.title.endsWith("…")) {
+        if (store.setShortTitle(f.id, f.title)) named += 1;
+        continue;
+      }
+      if (!this.opts.nameJob) continue;
+      if (await this.opts.nameJob(f.id, store.noteOf(f.id) ?? f.title)) named += 1;
+    }
+    if (named > 0) this.changed(true);
+    return named;
+  }
+
+  /** The naming pass of the last `start()`, for tests and shutdown. */
+  naming: Promise<number> = Promise.resolve(0);
 
   /** Stops every running run and waits (up to `timeoutMs`) until each is recorded. */
   async shutdown(timeoutMs = 8_000): Promise<void> {
@@ -715,6 +747,10 @@ export class AutoRunService {
       };
     });
     const { cap, source } = this.cap();
+    const runs = shown.map((r) => this.view(r, today, yesterday, now));
+    // One switch in the app (ADR 0065): the old kill switch reads as Pause, and Resume lifts both.
+    const paused = ledger.paused() || this.runner.killSwitchOn;
+    const waiting = this.dispatcher.waiting();
     return {
       enabled: true,
       at: now.toISOString(),
@@ -724,17 +760,40 @@ export class AutoRunService {
       usedToday: ledger.startedToday().filter((r) => !r.dryRun).length,
       limits: { ...SIZE_LIMITS },
       accounts,
-      runs: shown.map((r) => this.view(r, today, yesterday, now)),
+      runs,
       findings: this.findingsView(),
       sweep: this.runner.lastSweep(),
       start: this.startView ? { ...this.startView, steps: this.startView.steps.map((s) => ({ ...s })), reasons: [...this.startView.reasons], runIds: [...this.startView.runIds] } : null,
       nextSeat: nextSeat(accounts, this.runner.seatChain()),
       codexSeat: this.runner.codexSeat(),
       ...(this.opts.forceDryRun ? { dryRunOnly: true as const } : {}),
-      paused: ledger.paused(),
-      waiting: this.dispatcher.waiting(),
+      paused,
+      waiting,
+      glance: this.glanceView(runs, paused, waiting, now),
       outcomes: this.outcomesView(now)
     };
+  }
+
+  /** The card under the pill (ADR 0065): the lines, decided here, so no view works them out from raw state. */
+  private glanceView(runs: AutoRunView[], paused: boolean, waiting: AutoRunWaitingView | null, now: Date): AutoRunGlance {
+    const store = this.opts.db.findings;
+    const today = localDay(now);
+    const yesterday = localDay(yesterdayOf(now));
+    const queued = store.listQueuedAuto(now, 100);
+    return buildGlance({
+      runs,
+      needsLuka: store.list({ statuses: ["needs-luka"], limit: 50 }).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
+      queued: queued.slice(0, 8),
+      queuedTotal: queued.length,
+      found: store.list({ statuses: ["queued"], limit: 200 }).filter((f) => f.source === "qa-kit" && !f.autoStart).length,
+      paused,
+      waiting,
+      threadOf: (f) => (f.lastRunId ? this.runner.ledger.get(f.lastRunId)?.threadId : undefined),
+      dayOf: (iso) => {
+        const day = localDay(new Date(iso));
+        return day === today ? "today" : day === yesterday ? "yesterday" : "earlier";
+      }
+    });
   }
 
   /** Claude's, Codex's and cached Google readings are available so seats show quota before the first Start too. */
@@ -838,11 +897,13 @@ export class AutoRunService {
   /** Sets the global Pause switch (running jobs finish; new dispatches wait until resumed). */
   setPaused(paused: boolean): { paused: boolean } {
     this.runner.ledger.setPaused(paused);
+    // Resume is the one way back in the app, so it also lifts a STOP file left from the old kill switch.
+    if (!paused && this.runner.killSwitchOn) fs.rmSync(this.runner.stopFile, { force: true });
     this.changed(true);
     if (this.started && this.opts.autoDispatch !== false) {
       void this.dispatcher.wake(paused ? "paused" : "pause_lifted");
     }
-    return { paused: this.runner.ledger.paused() };
+    return { paused: this.runner.ledger.paused() || this.runner.killSwitchOn };
   }
 
   private view(r: AutoRunRecord, today: string, yesterday: string, now: Date): AutoRunView {

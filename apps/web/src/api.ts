@@ -70,11 +70,10 @@ import type {
   WorkspaceContextSummary,
   WorkspaceRolePaths,
   WorkspaceWithMeta,
-  AutoRunAccountView,
   AutoRunCohortView,
   AutoRunFindingView,
   AutoRunOutcomeView,
-  AutoRunStartReason,
+  AutoRunJobPick,
   AutoRunState,
   CommandIssue,
   CommandRunRecord,
@@ -1837,23 +1836,8 @@ export async function followAutoRuns(onState: (state: AutoRunState) => void, sig
 
 type WithState<T> = T & { state?: AutoRunState };
 
-/**
- * One Start click. `max: 1` is "Run next" (one run on the next free seat), `findingId` is Run
- * on one finding, and neither is "Start all". The checks arrive over the state stream.
- */
-export async function startAutoRuns(payload: { accounts?: number[]; findingId?: number; max?: 1; dryRun?: boolean } = {}) {
-  return apiJson<WithState<{ runs: { id: string; slot: number }[]; skipped: string[]; reasons?: AutoRunStartReason[] }>>("/api/auto-runs/start", {
-    method: "POST",
-    body: JSON.stringify(payload)
-  });
-}
-
 export async function stopAutoRun(id: string) {
   return apiJson<WithState<{ phase?: string; waits: boolean }>>(`/api/auto-runs/${encodeURIComponent(id)}/stop`, { method: "POST" });
-}
-
-export async function stopAllAutoRuns() {
-  return apiJson<WithState<{ stopped: string[] }>>("/api/auto-runs/stop-all", { method: "POST" });
 }
 
 export async function steerAutoRun(id: string, message: string, activeMs?: number) {
@@ -1877,35 +1861,28 @@ export async function revertAutoRun(id: string, activeMs?: number) {
   });
 }
 
-export async function pauseAutoRunAccount(slot: number, payload: { hours?: number; resume?: boolean }) {
-  return apiJson<WithState<{ account: AutoRunAccountView }>>(`/api/auto-runs/accounts/${slot}/pause`, {
-    method: "PUT",
-    body: JSON.stringify(payload)
-  });
+/** Pause: running jobs finish, nothing new starts. Resume lifts it (ADR 0065). */
+export async function setAutoRunsPaused(paused: boolean) {
+  return apiJson<WithState<{ paused: boolean }>>("/api/auto-runs/pause", { method: "PUT", body: JSON.stringify({ paused }) });
 }
 
-/** The seat chain's settings: the Codex switch, and the order of the seats. */
-export async function setAutoRunSeats(payload: { codex?: boolean; order?: number[] }) {
-  return apiJson<WithState<{ order: number[]; codexSeat: { available: boolean; on: boolean } }>>("/api/auto-runs/seats", {
-    method: "PUT",
-    body: JSON.stringify(payload)
-  });
+/** Luka accepts what the hub found by itself: those jobs start like his own (ADR 0065, decision 13). */
+export async function approveQaFindings() {
+  return apiJson<WithState<{ approved: AutoRunFindingView[] }>>("/api/findings/approve-qa", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
 }
 
-export async function setAutoRunKillSwitch(on: boolean) {
-  return apiJson<WithState<{ killSwitch: boolean; stopped: string[] }>>("/api/auto-runs/kill-switch", {
-    method: "PUT",
-    body: JSON.stringify({ on })
-  });
-}
-
-export async function setAutoRunCap(cap: number) {
-  return apiJson<WithState<{ cap: number }>>("/api/auto-runs/cap", { method: "PUT", body: JSON.stringify({ cap }) });
-}
-
-/** "This got in my way" (ADR 0032, slice 2): one finding for the auto-run queue. */
-export async function reportFriction(payload: { note: string; route: string; view?: string; width?: number; theme?: string; threadId?: string; messageId?: string }) {
-  return apiJson<{ finding: AutoRunFindingView; created: boolean }>("/api/findings/friction", {
+/** One job for Auto-runs, from the card's input (ADR 0065). `joined`: the same thing is already being worked on. */
+export async function reportFriction(payload: {
+  note: string;
+  route: string;
+  view?: string;
+  width?: number;
+  theme?: string;
+  threadId?: string;
+  messageId?: string;
+  pick?: AutoRunJobPick;
+}) {
+  return apiJson<{ finding: AutoRunFindingView; created: boolean; joined?: boolean; message?: string }>("/api/findings/friction", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload)
@@ -1940,11 +1917,6 @@ export async function declineFinding(id: number, reason = "") {
 
 export async function requeueFinding(id: number) {
   return apiJson<WithState<{ finding: AutoRunFindingView }>>(`/api/findings/${id}/requeue`, { method: "POST" });
-}
-
-export async function markAutoRunsSeen(ids: string[], activeMs?: number): Promise<void> {
-  if (ids.length === 0) return;
-  await apiJson("/api/auto-runs/seen", { method: "POST", body: JSON.stringify({ ids, ...(activeMs ? { activeMs } : {}) }) });
 }
 
 export async function submitFindingVerdict(

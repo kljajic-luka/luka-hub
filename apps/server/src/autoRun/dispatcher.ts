@@ -326,9 +326,10 @@ export class AutoRunDispatcher {
     if (misses.every((m) => m.res.code === "not_signed_in")) {
       return { kind: "sign-in", sentence: "Sign in to start runs" };
     }
-    const until = misses.map((m) => m.res.until).filter((u): u is string => Boolean(u)).sort()[0];
-    if (until) {
-      return { kind: "usage", until, sentence: `Starts at ${formatShortTime(until)}` };
+    const first = misses.filter((m) => Boolean(m.res.until)).sort((a, b) => String(a.res.until).localeCompare(String(b.res.until)))[0];
+    if (first?.res.until) {
+      // Who it waits for, as a family name: the card says "Gemini is first to have usage again".
+      return { kind: "usage", until: first.res.until, agent: familyOf(first.slot), sentence: `Starts at ${formatShortTime(first.res.until)}` };
     }
     if (misses.every((m) => m.res.code === "working")) return null;
     const anySignedIn = misses.some((m) => m.res.code !== "not_signed_in");
