@@ -989,6 +989,11 @@
     align-items: center;
     justify-content: center;
   }
+  /* Calm UI (ADR 0066 decision 3): the slot holds a 16 px mini Soot, one art cell per pixel. */
+  .status-slot-mini {
+    width: 16px;
+    height: 16px;
+  }
   .status-spinner {
     width: var(--status-spinner);
     height: var(--status-spinner);

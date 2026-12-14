@@ -18,6 +18,8 @@ import {
 } from "../utils/sidebarGroups.ts";
 import { showNativeMenu, showNativeMenuFrom, type MenuEntry } from "../commands/nativeMenus.ts";
 import { readFoldedGroups, toggleFolded, writeFoldedGroups } from "../utils/sidebarFold.ts";
+import { calmRowMeta, visibleCalmRows, type CalmRowTone } from "../utils/calmSidebar.ts";
+import { MiniSoot } from "./calm/MiniSoot.tsx";
 
 /** One clock for every row: a second while something is live, half a minute otherwise. */
 function useNow(live: boolean): number {
@@ -34,7 +36,15 @@ function useNow(live: boolean): number {
  * The 12 px status slot (ADR 0048 B1, report 5.2). Marks differ in shape as well as colour,
  * so they read without colour: a grey ring spinner, an amber dot, a white dot, a red "!", none.
  */
-export function StateGlyph({ state }: { state: SidebarRowState }) {
+export function StateGlyph({ state, calm = false }: { state: SidebarRowState; calm?: boolean }) {
+  // Calm UI (ADR 0066 decision 3): a still 16 px Soot per state, and an empty slot at rest.
+  if (calm) {
+    return (
+      <span aria-hidden className="status-slot status-slot-mini">
+        {state !== "idle" && <MiniSoot state={state} />}
+      </span>
+    );
+  }
   switch (state) {
     case "working":
       return (
@@ -82,6 +92,13 @@ export function rowTooltip(row: SidebarRow): string {
   return `${row.thread.title}\n${parts.filter(Boolean).join(" · ")}`;
 }
 
+/** Calm UI: amber never sits on a selected row (report 4.1), so the open thread's words go neutral. */
+export function calmToneClass(tone: CalmRowTone, active: boolean): string {
+  if (tone === "danger") return "text-danger-fg";
+  if (tone === "attention") return active ? "text-fg" : "text-attention";
+  return "text-fg-3";
+}
+
 /** Trailing meta: elapsed while working, nothing while it waits on Luka, else relative time. */
 export function rowMeta(row: SidebarRow, now: number): string {
   if (row.state === "needs-you") return "";
@@ -107,6 +124,8 @@ interface RowProps {
   onToggleArchive?: () => void;
   moveTargets?: ReadonlyArray<{ id: string; name: string }>;
   onMove?: (workspaceId: string) => void;
+  /** Calm UI: mini Soot in the slot and the state in words at the end of the row. */
+  calm?: boolean;
 }
 
 function otherProjects(moveTargets: RowProps["moveTargets"], thread: ThreadRecord) {
@@ -241,7 +260,8 @@ function ThreadRow({
   onTogglePin,
   onToggleArchive,
   moveTargets,
-  onMove
+  onMove,
+  calm = false
 }: RowProps) {
   const t = row.thread;
   const inputRef = useRef<HTMLInputElement>(null);
@@ -258,7 +278,10 @@ function ThreadRow({
     // Only when rename starts; a new model title must not reset what Luka is typing.
   }, [renaming]);
 
-  const meta = rowMeta(row, now);
+  const calmMeta = calm ? calmRowMeta(row, now) : null;
+  const meta = calmMeta ? calmMeta.text : rowMeta(row, now);
+  // The words at the end of a calm row say the state; only a running clock needs a spoken one.
+  const spokenState = !calm || row.state === "working";
   const clampWords = t.titleSource === "prompt" && /\s/.test(t.title);
 
   const finish = (value: string | null) => {
@@ -289,7 +312,7 @@ function ThreadRow({
     >
       {renaming ? (
         <div className="flex h-full min-w-0 flex-1 items-center gap-2 pl-2 pr-1">
-          <StateGlyph state={row.state} />
+          <StateGlyph state={row.state} calm={calm} />
           <FieldWithCopy value={draft} label="thread name" className="min-w-0 flex-1">
             <input
               ref={inputRef}
@@ -320,10 +343,11 @@ function ThreadRow({
           aria-current={active ? "page" : undefined}
           aria-keyshortcuts="F2"
           title={rowTooltip(row)}
+          data-nav-row=""
           className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-sm pl-2 pr-2 text-left"
         >
-          <StateGlyph state={row.state} />
-          <span className="sr-only">{row.stateLabel}: </span>
+          <StateGlyph state={row.state} calm={calm} />
+          {spokenState && <span className="sr-only">{row.stateLabel}: </span>}
           <span
             key={t.title}
             className={`min-w-0 flex-1 animate-[fade-in_240ms_ease-out] truncate text-ui ${rowTitleClass(row.state)} ${clampWords ? "line-clamp-1 whitespace-normal! text-clip!" : ""}`}
@@ -334,11 +358,21 @@ function ThreadRow({
             ) : t.title}
           </span>
           {row.line && <span className="sr-only">. {row.line}</span>}
+          {calm && t.pinnedAt && (
+            <>
+              <span className="sr-only">. Pinned</span>
+              <Pin aria-hidden className="h-3 w-3 shrink-0 text-fg-3 transition-opacity [@media(hover:hover)]:group-focus-within:opacity-0 [@media(hover:hover)]:group-hover:opacity-0" />
+            </>
+          )}
           {meta && (
             <span
-              className="shrink-0 font-mono text-meta tabular-nums text-fg-3 transition-opacity [@media(hover:hover)]:group-focus-within:opacity-0 [@media(hover:hover)]:group-hover:opacity-0"
+              data-row-meta={calmMeta ? row.state : undefined}
+              className={`shrink-0 text-meta tabular-nums transition-opacity [@media(hover:hover)]:group-focus-within:opacity-0 [@media(hover:hover)]:group-hover:opacity-0 ${
+                calmMeta ? calmToneClass(calmMeta.tone, active) : "font-mono text-fg-3"
+              }`}
               aria-hidden={row.live ? true : undefined}
             >
+              {calmMeta && row.state !== "working" && row.state !== "idle" && <span className="sr-only">. </span>}
               {meta}
             </span>
           )}
@@ -402,6 +436,8 @@ interface SidebarThreadListProps {
   headerless?: boolean;
   /** Rows beyond this many hide behind "Show N more" (newest first). */
   limit?: number;
+  /** Calm UI (ADR 0066 slice 11): mini Soot poses, and no urgent row behind "Show N older". */
+  calm?: boolean;
 }
 
 /** The Needs you and Running sections lead with a row-sized summary: glyph, label, count (report 5.2). */
@@ -419,7 +455,8 @@ export function SidebarThreadList({
   onMoveThread,
   moveTargets,
   headerless = false,
-  limit
+  limit,
+  calm = false
 }: SidebarThreadListProps) {
   const [showAll, setShowAll] = useState(false);
   const baseId = useId();
@@ -485,7 +522,7 @@ export function SidebarThreadList({
         const listId = `${headingId}-rows`;
         const isFolded = !headerless && folded.has(group.id);
         const cap = limit !== undefined && !showAll ? limit : Infinity;
-        const visibleRows = group.rows.slice(0, cap);
+        const visibleRows = calm && cap !== Infinity ? visibleCalmRows(group.rows, cap, isThreadView ? activeThreadId : null).visible : group.rows.slice(0, cap);
         const hiddenCount = group.rows.length - visibleRows.length;
         return (
           <div key={group.id} role="group" {...(headerless ? { "aria-label": group.label } : { "aria-labelledby": headingId })}>
@@ -541,6 +578,7 @@ export function SidebarThreadList({
                 {(row) => (
                 <ThreadRow
                   row={row}
+                  calm={calm}
                   now={now}
                   active={isThreadView && row.thread.id === activeThreadId}
                   renaming={renamingId === row.thread.id}
@@ -581,10 +619,11 @@ export function SidebarThreadList({
                 <button
                   type="button"
                   data-craft="sidebar-row"
+                  data-nav-row=""
                   onClick={() => setShowAll(true)}
                   className="mt-0.5 flex h-[var(--tap-min)] w-full items-center gap-2 rounded-sm px-2 text-left text-ui text-fg-3 transition-colors hover:bg-surface-hover hover:text-fg lg:h-[var(--row-h)]"
                 >
-                  <span aria-hidden className="status-slot" />
+                  <span aria-hidden className={calm ? "status-slot status-slot-mini" : "status-slot"} />
                   Show {hiddenCount} older…
                 </button>
               )}

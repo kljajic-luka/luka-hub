@@ -3,12 +3,14 @@ import {
   ChevronsLeft,
   ChevronsRight,
   Home,
+  Inbox,
   ListFilter,
   Loader2,
   Moon,
   MoreHorizontal,
   Plus,
   Search,
+  SquarePen,
   Sun,
   X
 } from "lucide-react";
@@ -46,8 +48,9 @@ import {
 import { MascotSprite } from "./MascotSprite.tsx";
 import { showNativeMenu } from "../commands/nativeMenus.ts";
 import { SidebarThreadList, StateGlyph } from "./SidebarThreadList.tsx";
+import { CalmSidebar } from "./calm/CalmSidebar.tsx";
 
-interface WorkspaceSidebarProps {
+export interface WorkspaceSidebarProps {
   workspaces: WorkspaceWithMeta[];
   threads: ThreadRecord[];
   activeRuns?: RunSnapshot[];
@@ -64,6 +67,8 @@ interface WorkspaceSidebarProps {
   identity: AuthIdentity | null;
   theme: "dark" | "light";
   collapsed?: boolean;
+  /** Calm UI (ADR 0066 slice 11): New thread, Inbox and one row per thread; mini Soot for status. */
+  calm?: boolean;
   onToggleCollapse?: () => void;
   onGoHome: () => void;
   onSelectWorkspace: (workspaceId: string) => void;
@@ -151,7 +156,12 @@ function describeSidebarRun(run: RunSnapshot): { mood: MascotState; line: string
   };
 }
 
-export function WorkspaceSidebar({
+export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
+  if (props.calm && !props.collapsed) return <CalmSidebar {...props} />;
+  return <LegacySidebar {...props} />;
+}
+
+function LegacySidebar({
   workspaces,
   threads,
   activeRuns = [],
@@ -165,6 +175,7 @@ export function WorkspaceSidebar({
   identity,
   theme,
   collapsed = false,
+  calm = false,
   onToggleCollapse,
   onGoHome,
   onSelectWorkspace,
@@ -298,6 +309,10 @@ export function WorkspaceSidebar({
     setChosenOpen((prev) => (prev === null || prev.has(activeWorkspaceId) ? prev : new Set([...prev, activeWorkspaceId])));
   }, [activeWorkspaceId, viewMode]);
 
+  // Calm: the rail lists what the open sidebar lists (Global Brain and Scratch once they hold a thread).
+  const railProjects = calm
+    ? workspaces.filter((w) => w.kind === "repo" || (viewMode === "thread" && w.id === activeWorkspaceId) || threads.some((t) => t.workspaceId === w.id))
+    : workspaces;
   if (collapsed) {
     // The rail shows what needs attention across every project, in the same groups.
     const railGroups = buildSidebarGroups(threads, allGroups.signals).filter((g) => g.id !== "earlier");
@@ -325,28 +340,40 @@ export function WorkspaceSidebar({
 
         {/* Scrollable icons */}
         <div className="mt-2 flex flex-1 flex-col items-center gap-1.5 overflow-y-auto overflow-x-hidden no-scrollbar px-1.5 pb-3">
+          {calm && (
+            <button
+              type="button"
+              onClick={() => onNewThread(defaultNewThreadWsId)}
+              aria-label="New thread"
+              title="New thread"
+              className="flex h-9 w-9 items-center justify-center rounded-md text-fg-3 transition-colors hover:bg-surface-hover hover:text-fg"
+            >
+              <SquarePen className="h-4 w-4" />
+            </button>
+          )}
           <div className="group/rail relative">
             <button
               type="button"
               onClick={onGoHome}
-              aria-label="Home"
-              title="Home"
+              aria-label={calm ? "Inbox" : "Home"}
+              title={calm ? "Inbox" : "Home"}
               className={`flex h-9 w-9 items-center justify-center rounded-md transition-colors ${
                 viewMode === "hub"
                   ? "bg-surface-hover text-fg"
                   : "text-fg-3 hover:bg-surface-hover hover:text-fg"
               }`}
             >
-              <Home className="h-4 w-4" />
+              {calm ? <Inbox className="h-4 w-4" /> : <Home className="h-4 w-4" />}
             </button>
             <RailTooltip label="Home" />
           </div>
 
           <div className="my-1 h-px w-6 bg-hairline" />
 
-          {workspaces.map((ws) => {
+          {railProjects.map((ws) => {
             const active = ws.id === activeWorkspaceId && viewMode === "thread";
-            const wsState = projectState.get(ws.id) ?? "idle";
+            // Calm: the poses below already show each active thread, so the letter stays clean.
+            const wsState = calm ? "idle" : (projectState.get(ws.id) ?? "idle");
             const wsReviewCount = reviewCountByWorkspace.get(ws.id) ?? 0;
             const wsLabel = wsReviewCount > 0 ? `${ws.name} (${wsReviewCount} to review)` : ws.name;
             return (
@@ -369,7 +396,7 @@ export function WorkspaceSidebar({
                   )}
                   {wsState !== "idle" && (
                     <span aria-hidden className="absolute right-0 top-0">
-                      <StateGlyph state={wsState} />
+                      <StateGlyph state={wsState} calm={calm} />
                     </span>
                   )}
                 </button>
@@ -398,7 +425,9 @@ export function WorkspaceSidebar({
                         active ? "bg-surface-hover" : "hover:bg-surface-hover"
                       }`}
                     >
-                      {run ? (
+                      {calm ? (
+                        <StateGlyph state={row.state} calm />
+                      ) : run ? (
                         <MascotSprite
                           state={describeSidebarRun(run).mood}
                           size={24}
@@ -422,8 +451,8 @@ export function WorkspaceSidebar({
           ))}
         </div>
 
-        {/* Bottom controls: Search (⌘K) + Theme */}
-        <div className="safe-pb flex flex-col items-center gap-1 pt-2">
+        {/* Bottom controls: Search (⌘K) + Theme. Calm UI keeps both in ⌘K and the menus. */}
+        {!calm && <div className="safe-pb flex flex-col items-center gap-1 pt-2">
           <div className="group/rail relative">
             <button
               type="button"
@@ -448,7 +477,7 @@ export function WorkspaceSidebar({
             </button>
             <RailTooltip label={theme === "dark" ? "Light theme" : "Dark theme"} />
           </div>
-        </div>
+        </div>}
       </div>
     );
   }
