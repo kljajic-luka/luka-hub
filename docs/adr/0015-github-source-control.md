@@ -18,7 +18,7 @@ The hub had seven local commits on `main`, about 80 uncommitted files, no remote
    - commits follow Conventional Commits (`feat(server): ...`);
    - PRs are squash merged and the branch is deleted after merge.
 3. **First push:** the existing seven commits go up as `main` unchanged. The uncommitted work goes on one branch as a few logical commits (core, server, web, docs, ops, state) and lands through one PR.
-4. **CI** (`.github/workflows/ci.yml`): `npm ci`, typecheck, lint, test, build on Node 22 for every PR and every push to `main`. Read-only token permissions.
+4. **CI** (`.github/workflows/ci.yml`): `npm ci`, typecheck, lint, test, build on Node 22 for every PR and every push to `main`. Read-only token permissions. (Docs-only changes take a shorter path since [0069](0069-docs-only-ci-and-effort.md).)
 5. **Agents** (Claude Code, Antigravity, Grok) commit on branches only. They push a branch and open a PR when Luka asks. Merging into `main` is Luka's decision. No agent force-pushes or pushes to `main` directly.
 6. **Identity:** commits use Luka's personal git identity; `gh` is signed in as `kljajic-luka`.
 

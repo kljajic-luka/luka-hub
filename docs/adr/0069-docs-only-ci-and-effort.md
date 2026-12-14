@@ -1,0 +1,41 @@
+# 0069. Docs-only changes take a short CI path, and small settled work runs at medium effort
+
+- Date: 2026-12-14
+- Status: Accepted (engineering audit slice 4). Luka answered each question on a card.
+- Extends [0015](0015-github-source-control.md) decision 4 and [0048](0048-premium-craft-direction.md) (the craft gate). Adds evidence to [0062](0062-engineering-at-scale.md).
+
+## What was measured
+
+CI from 2026-12-11 12:21 to 2026-12-14 18:40 UTC, and Luka's own Claude session records (counts only, no text).
+
+| Question | Result |
+|---|---|
+| What a full run costs | Craft is now 499 of about 620 seconds. It was 226 of 350 in the audit. |
+| Docs-only merges | 21 of 181. Their runs took 161 minutes, 112 of them in lint, build and craft. |
+| Does `main` repeat the PR's check? | In 154 of 179 merges `main` had not moved since the PR's run started. Git trees agree: of the last 30, 24 landed exactly the tree CI had tested and 6 did not. |
+| What did `main` runs find? | 8 of 180 were red: Chrome did not start (2), a timing limit (5), a test timeout (1). The next run was green each time. None was an integration defect. |
+| Does the integration observer agree with GitHub? | It had never been run. One read-only pass agreed with GitHub on all 9 merged PRs it saw. It has no decisions from before a merge, so it can't vouch for a merge yet. |
+| Can the affected-check selector be trusted? | Not shown. All 5 recorded full runs selected everything and none failed. Replaying it on the 13 red CI runs, 5 had a narrower selection: it covered 4 failures, two of them real (ledger references). The fifth was `thread-open` being slow on a docs-only merge, which no document can cause. |
+| Does lower effort cost less? | Opus PRs under 150 lines: medium used a median 7K output tokens (8 PRs), high 12K (14). 150 to 600 lines: 25K (5) and 35K (8). 600 to 1,500 lines: 50K (13) and 44K (15). Red PR runs: 2 at medium, 0 at high, both a ledger reference that preflight now catches. |
+
+The effort numbers are history, not an experiment. The tasks differed, work done on `main` or on a renamed branch is missing, and later bugs were not counted.
+
+## Decision
+
+1. **A docs-only change skips lint, build and craft in CI**, on the PR and on `main`. It still runs preflight, typecheck (which builds what the tests import) and every test. None of the three skipped checks reads a document.
+2. **`ops/qa/ciScope.mjs` decides, from a fixed list:** `.md`, pictures, PDFs and `.gz` reports under `docs/`, plus `README.md` and `STATE.md`. Agent instructions (`AGENTS.md`, `CLAUDE.md`), scripts, HTML, JSON, `design/`, anything unknown, an empty change and any error run everything. It does not use the affected-check selector.
+3. **`verify` runs and is required on every PR.** There is no path filter and no condition on the job, because a required check that never starts blocks the merge.
+4. **Each commit on `main` gets its own run.** In one shared group GitHub keeps a single waiting run, so a docs-only merge could have replaced a product merge's run and checked less.
+5. **`main` keeps its full run for product changes.** 25 merges were a combination no PR had tested.
+6. **The selector stays in observation.** Rely on it only after 10 recorded full runs with a narrower selection, each failure in them explained, and no real miss.
+7. **Medium effort is the default for small, settled work, high for the rest.** The rule is in `AGENTS.md` rule 7. Luka still picks the model and the effort of every session.
+
+## Alternatives
+
+- **Reuse the PR's result on `main` when the tree is identical.** It would save most `main` runs: the PR run saves its tested tree hash, and the `main` run looks it up. It also adds code that decides when an old result counts. Reopen it when CI minutes start to matter, which a private repository can cause.
+- **Let the selector choose for docs.** It picks about 10 test files instead of all of them and would save about another minute, on a mapping that is not proven.
+- **A controlled effort test** (the same past fixes at both efforts). Cleaner, but it spends quota. Reopen it if medium sessions show more repairs or reverts.
+
+## Going back
+
+Delete the Scope and Preflight steps and the three `if:` lines on lint, build and craft in `.github/workflows/ci.yml`. Go back if a docs-only merge is followed by a lint, build or craft failure that the document caused, or if medium-effort PRs need more repairs than high-effort ones.
