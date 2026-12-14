@@ -259,6 +259,7 @@ function ThreadRow({
   }, [renaming]);
 
   const meta = rowMeta(row, now);
+  const clampWords = t.titleSource === "prompt" && /\s/.test(t.title);
 
   const finish = (value: string | null) => {
     if (finished.current) return;
@@ -323,8 +324,14 @@ function ThreadRow({
         >
           <StateGlyph state={row.state} />
           <span className="sr-only">{row.stateLabel}: </span>
-          <span key={t.title} className={`min-w-0 flex-1 animate-[fade-in_240ms_ease-out] truncate text-ui ${rowTitleClass(row.state)}`}>
-            {t.title}
+          <span
+            key={t.title}
+            className={`min-w-0 flex-1 animate-[fade-in_240ms_ease-out] truncate text-ui ${rowTitleClass(row.state)} ${clampWords ? "line-clamp-1 whitespace-normal! text-clip!" : ""}`}
+          >
+            {/* The line clamp can hide a whole inline box when a word will not fit. */}
+            {clampWords ? t.title.split(/(\s+)/).map((part, index) =>
+              index % 2 === 0 ? <span key={index} className="inline-block whitespace-nowrap">{part}</span> : part
+            ) : t.title}
           </span>
           {row.line && <span className="sr-only">. {row.line}</span>}
           {meta && (
