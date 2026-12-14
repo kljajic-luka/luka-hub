@@ -26,16 +26,34 @@ The effort numbers are history, not an experiment. The tasks differed, work done
 2. **`ops/qa/ciScope.mjs` decides, from a fixed list:** `.md`, pictures, PDFs and `.gz` reports under `docs/`, plus `README.md` and `STATE.md`. Agent instructions (`AGENTS.md`, `CLAUDE.md`), scripts, HTML, JSON, `design/`, anything unknown, an empty change and any error run everything. It does not use the affected-check selector.
 3. **`verify` runs and is required on every PR.** There is no path filter and no condition on the job, because a required check that never starts blocks the merge.
 4. **Each commit on `main` gets its own run.** In one shared group GitHub keeps a single waiting run, so a docs-only merge could have replaced a product merge's run and checked less.
-5. **`main` keeps its full run for product changes.** 25 merges were a combination no PR had tested.
+5. **`main` reuses a PR's result only for identical files** (changed the same evening, below). Otherwise it runs everything: 25 merges were a combination no PR had tested.
 6. **The selector stays in observation.** Rely on it only after 10 recorded full runs with a narrower selection, each failure in them explained, and no real miss.
 7. **Medium effort is the default for small, settled work, high for the rest.** The rule is in `AGENTS.md` rule 7. Luka still picks the model and the effort of every session.
 
+## Reusing a result on `main`
+
+Luka first chose to keep every `main` run, because CI is free for a public repository. The same evening the repository was private for about two hours, as ADR 0015 had decided, and he chose reuse: the last four days used about 530 minutes a day, and a private repository has a monthly allowance. Reuse saves about 215 of them. It stays now that the repository is public again: all 9 red runs on `main` since 11 December were noise, and reuse does not test the same files twice.
+
+- A green PR run saves a small artifact named after the Git tree it tested, as its last step. It is kept for 3 days.
+- The run on `main` looks for the same tree, and checks that the artifact came from a green `verify` of this workflow on a PR of this repository. The same tree means the same content of every file, the workflow and the checks included.
+- A docs-only result never counts for a full run. Nothing found and any error mean a full run. The job needs `actions: read` for this and no write permission.
+- `verify` still reports on every commit on `main`, so the Auto-Run merge train and the integration observer read it as before.
+
+## Two hours as a private repository
+
+GitHub gives a private repository smaller runners. Tests went from 85 to between 212 and 288 seconds, so a full run no longer fitted in the job's 15 minutes and #291 was cut off. Luka made the repository public again on 2026-12-14, "private once we have a good product". Before that switch, plan craft on the Mac mini: the allowance would last 4 to 7 days at this pace.
+
+Two fixes from those hours stay:
+
+- The job may take 30 minutes, so the next switch does not block every merge.
+- `thread-open` opens the long thread in three fresh pages every time and judges its two timings on the middle one. The limits stay at 50 ms for the longest task and 500 ms for the first paint. Wrong content, a lost reading position or a repeated render fails in any of the three. Before this, one busy moment failed it: 4 of the last 9 red `main` runs, at 51 to 58 ms. A seeded 12 ms delay per message still fails it (middle 185 ms).
+
 ## Alternatives
 
-- **Reuse the PR's result on `main` when the tree is identical.** It would save most `main` runs: the PR run saves its tested tree hash, and the `main` run looks it up. It also adds code that decides when an old result counts. Reopen it when CI minutes start to matter, which a private repository can cause.
+
 - **Let the selector choose for docs.** It picks about 10 test files instead of all of them and would save about another minute, on a mapping that is not proven.
 - **A controlled effort test** (the same past fixes at both efforts). Cleaner, but it spends quota. Reopen it if medium sessions show more repairs or reverts.
 
 ## Going back
 
-Delete the Scope and Preflight steps and the three `if:` lines on lint, build and craft in `.github/workflows/ci.yml`. Go back if a docs-only merge is followed by a lint, build or craft failure that the document caused, or if medium-effort PRs need more repairs than high-effort ones.
+Delete the Scope and Preflight steps and the three `if:` lines on lint, build and craft in `.github/workflows/ci.yml`. Delete the Evidence step and its conditions to run everything on `main` again. Go back if a reused result is followed by a failure that a run on `main` would have shown, if a docs-only merge is followed by a lint, build or craft failure that the document caused, or if medium-effort PRs need more repairs than high-effort ones.

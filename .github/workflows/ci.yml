@@ -8,6 +8,7 @@ on:
 
 permissions:
   contents: read
+  actions: read # main looks up the pull request run that tested the same files
 
 # A newer push to a PR replaces its run. Every commit on main keeps its own run: in a shared group
 # a waiting product merge would be dropped when a docs-only merge, which checks less, follows it.
@@ -19,7 +20,7 @@ jobs:
   verify:
     name: verify
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30 # about 11 on a public repository's runners, 17 to 20 on a private one's
     env:
       GIT_AUTHOR_NAME: ci
       GIT_AUTHOR_EMAIL: ci@localhost
@@ -41,28 +42,55 @@ jobs:
         if: github.event_name != 'workflow_dispatch'
         run: node ops/qa/ciScope.mjs
 
+      # On main: did a pull request run already pass on exactly these files? No answer means no.
+      - name: Evidence
+        id: evidence
+        if: github.event_name == 'push'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node ops/qa/ciEvidence.mjs find "${{ steps.scope.outputs.scope }}"
+
       - name: Install
+        if: "!steps.evidence.outputs.verified"
         run: npm ci
 
       - name: Preflight
-        if: steps.scope.outputs.scope == 'docs'
+        if: steps.scope.outputs.scope == 'docs' && !steps.evidence.outputs.verified
         run: npm run preflight
 
       - name: Typecheck
+        if: "!steps.evidence.outputs.verified"
         run: npm run typecheck
 
       - name: Lint
-        if: steps.scope.outputs.scope != 'docs'
+        if: steps.scope.outputs.scope != 'docs' && !steps.evidence.outputs.verified
         run: npm run lint
 
       - name: Test
+        if: "!steps.evidence.outputs.verified"
         run: npm test
 
       - name: Build
-        if: steps.scope.outputs.scope != 'docs'
+        if: steps.scope.outputs.scope != 'docs' && !steps.evidence.outputs.verified
         run: npm run build
 
       - name: Craft gate
-        if: steps.scope.outputs.scope != 'docs'
+        if: steps.scope.outputs.scope != 'docs' && !steps.evidence.outputs.verified
         run: npm run craft
 
+      # Reached only when every check above passed. If saving it fails, main just runs everything.
+      - name: Name the tested files
+        id: tested
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        run: node ops/qa/ciEvidence.mjs name "${{ steps.scope.outputs.scope }}"
+
+      - name: Save the result for main
+        if: github.event_name == 'pull_request' && steps.tested.outputs.name
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.tested.outputs.name }}
+          path: ops/qa/ciEvidence.mjs
+          retention-days: 3
+          overwrite: true

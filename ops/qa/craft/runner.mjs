@@ -155,3 +155,21 @@ export function summarizeCraftResults(results) {
     verdictLine
   };
 }
+
+/**
+ * Three openings of the long thread, each in a fresh page (ADR 0069). One of them can be slow
+ * because the machine was busy, so the two timings are judged on the middle one: slow code is slow
+ * in all three. Anything wrong with the content or the reading position fails in any of them.
+ */
+export function judgeThreadOpen(samples) {
+  const middle = (key) => samples.map((s) => s[key]).sort((a, b) => a - b)[samples.length >> 1];
+  const [ms, longest] = [middle("ms"), middle("longest")];
+  return {
+    ms, longest,
+    problems: [
+      ...samples.flatMap((s, i) => [...s.problems, ...(s.atBottom ? [] : ["did not open at the newest turn"])].map((p) => `opening ${i + 1}: ${p}`)),
+      ...(longest <= 50 ? [] : [`longest task ${samples.map((s) => s.longest).join(", ")} ms, middle ${longest} (max 50)`]),
+      ...(ms <= 500 ? [] : [`took ${samples.map((s) => s.ms).join(", ")} ms, middle ${ms} (max 500)`])
+    ]
+  };
+}

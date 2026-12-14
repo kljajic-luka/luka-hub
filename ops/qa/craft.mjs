@@ -19,7 +19,7 @@ import { replies } from "./craft/calmReplies.mjs";
 import { setCalm } from "./craft/calmPage.mjs";
 import { flourishes } from "./craft/flourishes.mjs";
 import { CHECK_GROUPS, CHECKS } from "./craft/config.mjs";
-import { classifyCraftError, infraError, parseCraftArgs, summarizeCraftResults } from "./craft/runner.mjs";
+import { classifyCraftError, infraError, judgeThreadOpen, parseCraftArgs, summarizeCraftResults } from "./craft/runner.mjs";
 import { BASELINE, compareToBaseline, countByKey, lintTokens, readBaseline } from "./craft/lint.mjs";
 import { CEILING_MS, motionCeiling } from "./craft/motion.mjs";
 import { contrastMatrix, matrixMarkdown } from "./craft/tokens.mjs";
@@ -1106,17 +1106,28 @@ async function runBrowser(chromeBin) {
       record("tidy-stream", problems.length === 0, problems.length ? `${problems.length} problem(s)` : "pressed and dimmed within 100 ms, the box holds its size and place while the words stream and land, no frame over 50 ms", [...problems, ...notes]);
     }
     if (CHECKS["thread-open"].mode !== "skip") {
-      const page = await open("dark");
-      const out = await page.evaluate(`(${threadOpenInPage.toString()})(500, "Release checklist")`);
-      if (out.error) record("thread-open", false, out.error);
+      // The app reopens the last thread on load, and a click on an open thread measures nothing.
+      const LAST = JSON.stringify("luka_last_thread_id");
+      const samples = [];
+      let before;
+      for (let i = 0; i < 3 && !samples.some((s) => s.error); i += 1) {
+        const page = await open("dark");
+        if (i === 0) before = await page.evaluate(`localStorage.getItem(${LAST})`);
+        samples.push(await page.evaluate(`(${threadOpenInPage.toString()})(500, "Release checklist")`));
+        if (i < 2) await page.evaluate(before === null ? `localStorage.removeItem(${LAST})` : `localStorage.setItem(${LAST}, ${JSON.stringify(before)})`);
+        await page.close();
+      }
+      const broken = samples.find((s) => s.error);
+      if (broken) record("thread-open", false, broken.error);
       else {
         const navPage = await open("dark");
         const nav = await navPage.evaluate(`(${threadOpenInPage.toString()})(500, "Release checklist", true)`);
         await navPage.close();
-        const problems = [...out.problems, ...(nav.error ? [nav.error] : nav.problems), ...(out.ms > 500 ? [`took ${out.ms} ms (max 500)`] : []), ...(out.atBottom ? [] : ["did not open at the newest turn"])];
-        record("thread-open", problems.length === 0, `${out.turns}-turn thread: newest turn painted ${out.ms} ms after the click (${out.rendered} turns in the DOM), all mounted by ${out.full} ms, shift ${out.shift}px`, problems.length ? problems : undefined);
+        const out = judgeThreadOpen(samples);
+        const problems = [...out.problems, ...(nav.error ? [nav.error] : nav.problems)];
+        const each = (key) => samples.map((s) => s[key]).join(", ");
+        record("thread-open", problems.length === 0, `${samples[0].turns}-turn thread, 3 openings: newest turn painted ${each("ms")} ms after the click (${samples[0].rendered} turns in the DOM), longest task over 50 ms: ${each("longest")}, all mounted by ${each("full")} ms, shift ${each("shift")} px`, problems.length ? problems : undefined);
       }
-      await page.close();
     }
 
     const proof = opts.calmOut;
