@@ -635,6 +635,91 @@
     border-color: var(--composer-border);
   }
 
+  /* Calm message bar (ADR 0066 decision 1, slice 05): one row. +, the draft, the engine
+     pill, dictate, send. Context and Tidy up appear left of the pill, so the five never move. */
+  .composer-card[data-calm="true"] {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: end;
+    column-gap: 12px;
+    min-height: 58px;
+    padding: 10px 12px 10px;
+    border-color: var(--color-hairline-strong);
+    border-radius: var(--radius-2xl);
+  }
+  .composer-card[data-calm="true"]:focus-within {
+    border-color: color-mix(in srgb, var(--color-accent) 56%, var(--color-hairline-strong));
+    box-shadow: inset 0 1px var(--composer-highlight), var(--shadow-soft);
+  }
+  .composer-card[data-calm="true"] > * {
+    grid-column: 1 / -1;
+  }
+  .composer-card[data-calm="true"] > [data-calm-plus] {
+    grid-column: 1;
+  }
+  .composer-card[data-calm="true"] > [data-calm-field] {
+    grid-column: 2;
+  }
+  .composer-card[data-calm="true"] > [data-composer-controls] {
+    grid-column: 3;
+    gap: 12px;
+    padding: 0;
+  }
+  .composer-card[data-calm="true"] > [data-craft="tidy-row"] {
+    order: 1;
+  }
+  /* The hint stays on one line, so an empty bar is always one row tall. */
+  .composer-card[data-calm="true"] textarea::placeholder {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .composer-card[data-calm="true"] :is(.btn-icon, .calm-send, [aria-label="Stop dictation"]) {
+    width: 34px !important;
+    height: 34px !important;
+  }
+  /* The mock's icons read as clearly as the +. A control that is off stays dim. */
+  .composer-card[data-calm="true"] .btn-icon:not(:disabled) {
+    color: var(--color-fg-2);
+  }
+  .composer-card[data-calm="true"] .btn-icon:not(:disabled):hover {
+    color: var(--color-fg);
+  }
+  .calm-send {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 9999px;
+    background: var(--color-surface-hover);
+    color: var(--color-fg-3);
+  }
+  .calm-send[data-lit="true"] {
+    background: var(--color-accent);
+    color: var(--color-on-accent);
+  }
+  .calm-send[data-lit="true"]:hover {
+    opacity: 0.88;
+  }
+  .calm-engine {
+    display: inline-flex;
+    height: 29px;
+    min-width: 0;
+    max-width: 236px;
+    align-items: center;
+    gap: 6px;
+    padding: 0 10px;
+    border-radius: 9999px;
+    background: var(--color-surface-hover);
+    font-size: var(--text-meta);
+    color: var(--color-fg-2);
+    transition: background-color var(--dur-select) var(--spring-select), color var(--dur-select) var(--spring-select);
+  }
+  .calm-engine:hover,
+  .calm-engine[data-state="open"] {
+    background: var(--color-surface-selected);
+    color: var(--color-fg);
+  }
+
   .eyebrow {
     font-size: var(--text-meta);
     font-weight: 500;
@@ -2169,6 +2254,79 @@ html[data-input="keyboard"] :is(.btn, .btn-icon, .press, .buddy-button, .buddy-p
   right: calc(100% - 4px);
   left: auto;
   flex-direction: row-reverse;
+}
+
+/* ---------- Calm status slot (ADR 0066 decisions 2 and 17) ---------- */
+
+/* One slot on the bar's top edge: Soot and one true step, or a plain capsule in Quiet and Off.
+   The lane keeps its height in every mode, so a status coming or going moves nothing. */
+.calm-lane .buddy-walker {
+  left: 18px;
+}
+/* Measured from the mock: the line starts 74 px into the bar and centres 23 px above it. */
+.calm-lane .buddy-side {
+  bottom: 14px;
+  left: calc(100% + 12px);
+}
+.calm-lane.is-plain {
+  display: flex;
+  align-items: flex-end;
+  padding: 0 0 6px 12px;
+}
+.calm-passive {
+  cursor: default;
+}
+.calm-status {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+}
+.calm-step:not(:empty) + .calm-step-fallback {
+  display: none;
+}
+.calm-step:empty + .calm-step-fallback,
+.calm-status-line {
+  display: inline-flex;
+  max-width: min(420px, 60vw);
+  min-height: 24px;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border-radius: 9999px;
+  font-size: var(--text-ui);
+  line-height: 1.2;
+  white-space: nowrap;
+  color: var(--color-fg-2);
+}
+.calm-step {
+  display: inline-flex;
+  min-width: 0;
+}
+button.calm-status-line:hover {
+  color: var(--color-fg);
+}
+.calm-status[data-calm-status="needs-you"] .calm-status-line {
+  color: var(--color-attention);
+}
+.calm-status[data-calm-status="failed"] .calm-status-line {
+  color: var(--color-danger-fg);
+}
+.calm-status[data-calm-status="done"] .calm-status-line {
+  color: var(--color-success-fg);
+}
+.calm-lane.is-plain .calm-step:empty + .calm-step-fallback,
+.calm-lane.is-plain .calm-status-line {
+  border: 1px solid var(--color-hairline-strong);
+  background: var(--color-surface-raised);
+  box-shadow: var(--shadow-pill);
+  min-height: 26px;
+  padding: 3px 13px;
+}
+/* The clear button over Soot while a status shows. */
+.buddy-button.calm-over {
+  position: absolute;
+  bottom: 0;
+  left: 0;
 }
 
 .buddy-timer {

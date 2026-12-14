@@ -356,9 +356,10 @@ export async function threadOpenInPage(turns, titleMatch, navigation = false) {
 
 /** The composer's controls, left to right, with where each one sits (ADR 0048 C6). */
 export function composerControlsInPage() {
-  const row = document.querySelector('[data-craft="composer"] [data-composer-controls]');
-  if (!row) return null;
-  return [...row.querySelectorAll("button")]
+  const form = document.querySelector('[data-craft="composer"]');
+  if (!form?.querySelector("[data-composer-controls]")) return null;
+  // The calm bar keeps + before the draft, outside the row of the other controls.
+  return [...form.querySelectorAll("[data-calm-plus] button, [data-composer-controls] button")]
     .filter((b) => b.getClientRects().length > 0)
     .map((b) => {
       const r = b.getBoundingClientRect();

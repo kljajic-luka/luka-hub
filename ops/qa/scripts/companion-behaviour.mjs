@@ -1,4 +1,4 @@
-/* global console */
+/* global console, process */
 import fs from "node:fs";
 
 /**
@@ -14,6 +14,12 @@ import fs from "node:fs";
  * announcement. Run 2 (Quiet, set from the right-click menu): only "Done". Then Off from
  * Settings' own store hides the companion. Last: main-thread CPU over 15 s with the window
  * in the background. Takes about 100 s.
+ *
+ * Then Calm UI (ADR 0066 slice 05), a 14 s run in On, Quiet and Off, typing from 5 to 8 s:
+ * no speech pill, no walking; the running step shows in the one slot on the bar's edge all
+ * the way through (Soot beside it in On, a plain capsule in Quiet and Off); "Working" and
+ * "Done" are each said once and no clock is ever said. Adds about 90 s.
+ * QA_COMPANION=calm runs this part alone.
  */
 function fixture(seconds, tag) {
   const conv = `conv-companion-${tag}`;
@@ -60,6 +66,30 @@ const WATCH = `(() => {
   look();
   return true;
 })()`;
+const CALM_WATCH = `(() => {
+  const log = (window.__qaCalm = { t0: performance.now(), pills: 0, kinds: [], said: [], xs: new Set(), gaps: 0, steps: new Set() });
+  let kind = null, said = "";
+  const look = () => {
+    const t = Math.round(performance.now() - log.t0);
+    if (document.querySelector(".buddy-pill")) log.pills += 1;
+    const k = document.querySelector("[data-calm-status]")?.dataset.calmStatus ?? null;
+    if (k !== kind) { log.kinds.push([t, k]); kind = k; }
+    const s = (document.querySelector('[data-calm-status] [role="status"]')?.textContent ?? "").trim();
+    if (s !== said) { if (s) log.said.push([t, s]); said = s; }
+    if (k === "working") {
+      const step = (document.querySelector(".calm-step .calm-status-line")?.firstChild?.textContent ?? document.querySelector(".calm-step-fallback")?.textContent ?? "").trim();
+      if (step) log.steps.add(step); else log.gaps += 1;
+    }
+    const walker = document.querySelector(".calm-lane .buddy-walker");
+    if (walker) log.xs.add(Math.round(walker.getBoundingClientRect().left));
+  };
+  log.mo = new MutationObserver(look);
+  log.mo.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["data-calm-status", "class", "style"] });
+  log.timer = setInterval(look, 100);
+  look();
+  return true;
+})()`;
+const CALM_READ = `(() => { const l = window.__qaCalm; l.mo.disconnect(); clearInterval(l.timer); return { pills: l.pills, kinds: l.kinds, said: l.said, xs: [...l.xs], gaps: l.gaps, steps: [...l.steps] }; })()`;
 const READ = `(() => { const l = window.__qaBuddy; l.mo.disconnect(); return { pills: l.pills, rig: l.rig, said: l.said, keys: l.keys }; })()`;
 
 export default async function ({ page, width, theme, assert, control, agyReplay }) {
@@ -98,6 +128,10 @@ export default async function ({ page, width, theme, assert, control, agyReplay 
     return page.evaluate(READ);
   };
 
+  if (process.env.QA_COMPANION !== "calm") await original();
+  await calmPass();
+
+  async function original() {
   // ---- Run 1: On ---------------------------------------------------------------------
   const on = await run(44, "on", async () => {
     await page.sleep(28_000);
@@ -193,4 +227,65 @@ export default async function ({ page, width, theme, assert, control, agyReplay 
   await control("main-thread CPU with the window in the background is at most 1%", async () => {
     assert.ok(back <= 1, `${back.toFixed(2)}%`);
   });
+  }
+
+  async function calmPass() {
+  // ---- Calm UI: one slot, one announcement per change, in every mode ---------------------
+  await page.cdp("Emulation.setFocusEmulationEnabled", { enabled: true });
+  for (const mode of ["on", "quiet", "off"]) {
+    await page.evaluate(`(() => { localStorage.setItem("calmUi", "1"); localStorage.setItem("hub.companion.mode", ${JSON.stringify(mode)}); location.reload(); return true; })()`);
+    await page.waitFor('aside [data-craft="sidebar-row"]', 15_000);
+    await page.sleep(600);
+    await page.evaluate(`(() => { window.dispatchEvent(new Event("focus")); [...document.querySelectorAll('aside [data-craft="sidebar-row"] button')].find((b) => b.textContent.includes("Practice streaks on the home screen")).click(); return true; })()`);
+    await page.waitFor("[data-calm-status]", 10_000);
+    await idle();
+    await page.sleep(7000); // the last run's "Done" leaves the slot
+    fs.writeFileSync(agyReplay, fixture(14, `calm-${mode}`));
+    await page.type('textarea[aria-label="Message"]', `Calm fixture ${mode}`);
+    await page.evaluate(CALM_WATCH);
+    await page.press("Enter");
+    await page.sleep(5000);
+    for (let i = 0; i < 6; i += 1) {
+      await page.type('textarea[aria-label="Message"]', "x");
+      await page.sleep(500);
+    }
+    await page.evaluate(`(() => { const ta = document.querySelector('textarea[aria-label="Message"]'); ta.focus(); ta.select(); return true; })()`);
+    await page.press("Backspace");
+    await page.sleep(9000);
+    const plain = await page.evaluate(`Boolean(document.querySelector(".calm-lane.is-plain"))`);
+    const calm = await page.evaluate(CALM_READ);
+    console.log(`  Calm ${mode}: status ${calm.kinds.map(([t, k]) => `${(t / 1000).toFixed(1)}s ${k}`).join(", ")}; said ${JSON.stringify(calm.said.map(([, x]) => x))}; steps ${JSON.stringify(calm.steps)}`);
+    await control(`Calm ${mode}: ${mode === "on" ? "Soot stays in the slot and never walks" : "a plain capsule stands in for Soot"}; no speech pill`, async () => {
+      assert.equal(plain, mode !== "on");
+      assert.equal(calm.pills, 0, "a speech pill showed");
+      assert.ok(calm.xs.length <= 1, `Soot moved: x at ${calm.xs.join(", ")}`);
+    });
+    await control(`Calm ${mode}: the running step shows from start to end, typing included`, async () => {
+      assert.deepEqual(calm.kinds.map(([, k]) => k), ["idle", "working", "done"], JSON.stringify(calm.kinds));
+      assert.ok(calm.steps.some((x) => /^(Reading|Editing|Running) /.test(x)), JSON.stringify(calm.steps));
+      assert.ok(calm.gaps <= 2, `${calm.gaps} looks found the slot empty while working`);
+    });
+    await control(`Calm ${mode}: "Working" and "Done" are each said once, and never a clock`, async () => {
+      const said = calm.said.map(([, x]) => x);
+      assert.equal(said.length, 2, JSON.stringify(said));
+      assert.equal(said[0], "Working");
+      assert.match(said[1], /^Done/);
+      assert.ok(!said.some((x) => /\d:\d\d|\d+ ?s\b/.test(x)), JSON.stringify(said));
+    });
+  }
+  // The mode menu stays on Soot (right-click), as before.
+  await page.evaluate(`(() => { localStorage.setItem("hub.companion.mode", "on"); location.reload(); return true; })()`);
+  await page.waitFor('aside [data-craft="sidebar-row"]', 15_000);
+  await page.sleep(600);
+  await page.evaluate(`(() => { [...document.querySelectorAll('aside [data-craft="sidebar-row"] button')].find((b) => b.textContent.includes("Practice streaks on the home screen")).click(); return true; })()`);
+  await page.waitFor(".calm-lane .calm-passive", 10_000);
+  await page.evaluate(`(() => { document.querySelector(".calm-lane .calm-passive").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 })); return true; })()`);
+  await page.waitFor('.buddy-menu [role="menuitemradio"]', 3000);
+  const calmMenu = await page.evaluate(`[...document.querySelectorAll('.buddy-menu button')].map((b) => b.textContent.trim() + (b.getAttribute("aria-checked") === "true" ? "*" : ""))`);
+  await control("Calm: right-click on Soot still offers On / Quiet / Off and Hide for this session", async () => {
+    assert.deepEqual(calmMenu, ["On*", "Quiet", "Off", "Hide for this session"]);
+  });
+  await page.press("Escape");
+  await page.evaluate(`(() => { localStorage.removeItem("calmUi"); return true; })()`);
+  }
 }

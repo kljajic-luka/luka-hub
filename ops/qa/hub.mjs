@@ -5,7 +5,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
-import { seedAccounts, seedAutoRunLedger, seedDatabase, seedGuards, seedProjectRepo } from "./fixtures.mjs";
+import { seedAccounts, seedAutoRunLedger, seedContextFraction, seedDatabase, seedGuards, seedProjectRepo } from "./fixtures.mjs";
 
 /**
  * The QA kit's throwaway hub (ADR 0028): rebuilds when sources are newer than the build,
@@ -98,6 +98,7 @@ export async function bootHub(scratch, o) {
   const dbPath = path.join(stateDir, "hub.sqlite");
   await seedDatabase(ROOT, dbPath, repo, o.calmFixture);
   // A Claude usage reading of the caller's own (ADR 0066 slice 04: 79 and 80%, out, stale).
+  if (o.contextFraction) await seedContextFraction(ROOT, dbPath, o.contextFraction);
   if (o.claudeUsage) fs.writeFileSync(path.join(stateDir, "claude-usage.json"), JSON.stringify(o.claudeUsage));
   if (o.autoRuns) seedAccounts(stateDir);
   if (o.guards) await seedGuards(ROOT, dbPath, stateDir);

@@ -9,10 +9,25 @@ import {
   Plus,
   X
 } from "lucide-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { holdNativeKeyboard } from "../../utils/nativeComposer.ts";
 
+/** One more row of the + menu (Calm UI: Tidy up, Copy draft, Session context). */
+export interface PlusMenuRow {
+  id: string;
+  label: string;
+  icon: ReactNode;
+  shortcut?: string;
+  /** A current value shown at the right, such as "42%". */
+  value?: string;
+  disabled?: boolean;
+  run: () => void;
+}
+
 export interface AttachmentPlusMenuProps {
+  /** False: file attachments are off, so the menu has no picker rows. */
+  attach?: boolean;
+  extra?: PlusMenuRow[];
   touch?: boolean;
   onPickPhotos: () => void;
   onPickCamera: () => void;
@@ -27,6 +42,8 @@ const KEEPS_TYPING = { "data-keeps-typing": true } as const;
  * geometry or stealing typing focus when dismissed.
  */
 export function AttachmentPlusMenu({
+  attach = true,
+  extra,
   touch = false,
   onPickPhotos,
   onPickCamera,
@@ -116,8 +133,8 @@ export function AttachmentPlusMenu({
           data-attachment-plus-menu
           className="menu anim-pop att-plus-menu p-1.5"
         >
-          <div className="flex flex-col gap-0.5">{orderedRows}</div>
-          <div role="separator" className="att-plus-divider" />
+          {attach && <div className="flex flex-col gap-0.5">{orderedRows}</div>}
+          {attach && <div role="separator" className="att-plus-divider" />}
           <button
             type="button"
             role="menuitem"
@@ -129,6 +146,30 @@ export function AttachmentPlusMenu({
             <span className="min-w-0 flex-1 text-left">Actions and review chains</span>
             <span className="text-caption text-fg-3">⌘K</span>
           </button>
+          {extra && extra.length > 0 && (
+            <>
+              <div role="separator" className="att-plus-divider" />
+              <div className="flex flex-col gap-0.5">
+                {extra.map((row) => (
+                  <button
+                    key={row.id}
+                    type="button"
+                    role="menuitem"
+                    data-plus-row={row.id}
+                    aria-disabled={row.disabled || undefined}
+                    onClick={() => {
+                      if (!row.disabled) runAction(row.run);
+                    }}
+                    className="att-plus-item hit-44 aria-disabled:opacity-45"
+                  >
+                    {row.icon}
+                    <span className="min-w-0 flex-1 text-left">{row.label}</span>
+                    {(row.value || row.shortcut) && <span className="text-caption tabular-nums text-fg-3">{row.value ?? row.shortcut}</span>}
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>

@@ -106,6 +106,20 @@ function seedRunOutputs(db, hubDir, ids) {
   }
 }
 
+/** Sets how full the sample thread's context window is (ADR 0066 slice 05: Context shows from 70%). */
+export async function seedContextFraction(root, dbPath, fraction) {
+  const { HubDatabase } = await import(pathToFileURL(path.join(root, "apps", "server", "dist", "db.js")).href);
+  const db = new HubDatabase(dbPath);
+  try {
+    const thread = db.listThreads().find((t) => t.title === "Practice streaks on the home screen");
+    db.updateThread(thread.id, {
+      contextUsage: { usedTokens: Math.round(fraction * 1_000_000), contextWindow: 1_000_000, agent: "antigravity", model: "gemini-4-hydrogen", updatedAt: new Date().toISOString() }
+    });
+  } finally {
+    db.close();
+  }
+}
+
 /** Workspace and threads, written straight into the throwaway hub's database. */
 export async function seedDatabase(root, dbPath, repoDir, calmFixture) {
   const { HubDatabase } = await import(pathToFileURL(path.join(root, "apps", "server", "dist", "db.js")).href);

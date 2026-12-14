@@ -119,6 +119,36 @@ Stop here if a warning, diff, action or drag region is lost, or the threshold pr
 
 ### 05. Composer and unified status
 
+Implemented 2026-12-14, behind `calmUi`, on the Mac thread only. The message bar is one row: +, the draft, one engine pill, dictate and send. The pill names engine and model ("Claude · Opus 5.5"); its menu holds the agents, models, thinking level, Ask or Edit and the worktree, and the level is also in the pill's tooltip and spoken label. Context joins the bar from 70% and Tidy up from 40 characters or a second line; below that both are rows of the + menu, next to Copy draft. The five controls do not move for any of it.
+
+One status sits on the bar's edge. With Soot on it is Soot in its existing pose and one line beside it; in Quiet and Off (and hidden for the session) the same line is a plain capsule, and at idle the capsule collapses while the lane keeps its height. Working shows the true step and, after ten seconds, a clock; needs you, done and failed take the line over, and a failure or a waiting question stays until resolved, also with a draft typed. One live region says Working, No update, Needs you, Done and Failed once each and never the clock.
+
+Where each running indicator went:
+
+| Before | With Calm UI |
+|---|---|
+| Soot walking the bar's edge with speech pills (On it, the step, Done, Needs you, The run failed) | The slot: Soot stands still in the same pose, the line says it |
+| Soot's run timer | The clock at the end of the step line, never spoken |
+| Soot's own live region | The slot's one live region |
+| The waiting line in the transcript, with its stall note | The slot's step line; clicking it still opens the turn's activity; a stall says "No update" once |
+| Send turning into Stop, and Sending | Stays, same place |
+| The live steps inside the reply | Stay (contextual) |
+| "Worked for…" under the reply | Stays until slice 06 |
+| The agent chip's health dot and "N waiting" | Inside the engine pill; the dot only when the agent is not ready |
+| The Auto-runs pill in the title bar | Stays while a run is active; its card hangs under it (ADR 0065) |
+| The sidebar's Running group and row spinner | Stay until slice 11 |
+
+Two things differ from the mock on purpose. Stop stays in place while a run works even when text is typed (the mock shows Queue there; ⏎ still queues and ⌘⏎ still steers). Soot is a picture at idle and opens What's happening only while a status shows; On, Quiet and Off stay on its right-click menu and in Settings.
+
+| Mac Thread, web, 1440×900 | Sidebar | Title bar | Reply | Footer | Message bar | Total |
+|---|---:|---:|---:|---:|---:|---:|
+| Idle after 04 | 18 | 2 | 3 | 1 | 9 | 33 |
+| Idle after 05 | 18 | 2 | 3 | 0 | 5 | 28 |
+| Active after 04 | 20 | 4 | 11 | 3 | 10 | 48 |
+| Active after 05 | 20 | 4 | 11 | 3 | 5 | 43 |
+
+The iPhone thread is unchanged (simulator: 18 at idle, 26 active, as after 04). `npm run craft -- --only calm-message-bar` runs the new check; `composer` and `tidy-stream` repeat their measurements with Calm UI on; `QA_COMPANION=calm` runs the new part of `ops/qa/scripts/companion-behaviour.mjs` alone. Not verified: VoiceOver by ear, and dictation with a real microphone in the calm bar.
+
 ```text
 Run slice 05 of docs/ideas/2026-12-13-calm-and-fun-execution-plan.md only. Fable 5.2, high effort.
 Read ADR 0066, the plan's references and shared checks. Match the chosen boards. Update CU14, CU23, D06.
