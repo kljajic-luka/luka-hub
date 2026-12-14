@@ -2,7 +2,7 @@
 
 - Date: 2026-12-13
 - Author: Claude Code (Opus 5.5), from a brainstorm with Luka
-- Status: being built. Slices 1 (honest endings), 2 (it runs by itself) and 3 (the card) are done; slices 4 (the job page) and 5 (remove and prove) are open. The kickoff for slice 4 is at the end. Decisions: [ADR 0065](../adr/0065-auto-runs-glance.md)
+- Status: being built. Slices 1 (honest endings), 2 (it runs by itself), 3 (the card) and 4 (the job page) are done; slice 5 (remove and prove) is open. The kickoff for slice 5 is at the end. Decisions: [ADR 0065](../adr/0065-auto-runs-glance.md)
 - Replaces: `2026-12-13-auto-run-seat-order-control.md` (seats are no longer a control)
 
 **Acceptance test.** Today, when I add something to fix, I have to press Start, read five screens and guess whether "No change" means done, wrong or stuck. After this change, I can type one line, put the phone away, and later see in one look what was fixed and what needs me.
@@ -108,6 +108,8 @@ One PR per slice, in this order. Each leaves the app working, so it can stop aft
 *Where the build differs from the pictures:* see "Decisions in slice 3" below.
 
 **4. The job page.** The result block, before and after, Undo, the one action per ending, Details.
+*Built (2026-12-14):* The server writes the page line by line (`apps/server/src/autoRun/page.ts`, `run.page`), the app draws it (`apps/web/src/components/AutoRunPage.tsx`, `hooks/useAutoRunPage.ts`). Its rows match `mockup.html` to one pixel, on the Mac (also with Calm UI) and the iPhone. Before and after are the QA kit's own shots of `main` and of the change, cropped to what changed (`pictures.ts`). Every ending has its one action on the page and on the card's button, and the bar above the thread is gone. New on the server: Merge and Close for a pull request that waits, "Fix it in a thread", more detail on a job, follow-up jobs, and a conversation that can go on after its folder was cleaned up. `ops/qa/rehearsals/auto-run-page-pictures.mjs` compares the page with the mockup in numbers, `auto-run-glance.mjs` presses every button for real, and `npm run craft` has the check `auto-run-page`.
+*Where the build differs from the pictures:* see "Decisions in slice 4" below.
 
 **5. Remove and prove.** Ratings and yield leave the app and the Morning Brief (the tables stay). Docs: `docs/auto-run.md` rewritten short, `docs/ui-spec.md`, ADR status, ledger row R12, the seat-order idea closed. Then the real runs.
 
@@ -133,30 +135,45 @@ Decided while building, without a question because the pictures and the plan do 
 - **Light theme** has no approved picture. It uses the same layout with the light tokens.
 - **The failover rehearsal is gone with the seat list** (`auto-run-failover.mjs`). The failover itself is unchanged in the server and is covered by its unit tests; nothing drives it through the app until slice 5 decides what is left of it.
 
-## Kickoff for slice 4 (copy from here)
+## Decisions in slice 4
+
+Luka answered three questions on 2026-12-14 (ADR 0065, decisions 14 to 16):
+
+1. **The PR number stays in "Already fixed in #248"**, as drawn. It is the only number in any result block.
+2. **A message on a finished job starts a follow-up job.** The new job knows the fix it follows and starts by itself.
+3. **After "Fix it in a thread" the job leaves Needs you.** The day's list says "In a thread"; the job's page keeps a button back to that thread.
+
+Decided while building, without a question because the pictures and the plan do not cover them:
+
+- **The message box is the app's own**, so it is wider than the drawn one and keeps Tidy up, the microphone and Send. On a job's page it is one line without the agent and model pickers, because the job's own agent reads it.
+- **On the phone the back arrow leads to the thread Luka came from, else Home.** The pill, the flag and usage stay in the header next to it.
+- **A press on the two pictures makes them big**, one under the other. A press again makes them small.
+- **The page offers "Merge" without a second question.** "Close" and "Undo" ask once, because they take something away.
+- **A job nobody named yet shows Luka's own first words on its page**, with more room than the 40 characters of the card.
+- **Details stays where Luka left the page.** A running job's conversation does not scroll by itself.
+
+## Kickoff for slice 5 (copy from here)
 
 Model: **Opus 5.5**, thinking **high**.
 
 ```text
-Build slice 4 of the Auto-runs rebuild in Luka Hub (repo kljajic-luka/luka-hub, ADR 0065): the job page. Slices 1 to 3 are on main. Do only slice 4, then stop.
+Session title: Auto-runs 05 · Remove and prove
+Section: 3 · Auto-runs · 4/5
+
+Build slice 5, the last one, of the Auto-runs rebuild in Luka Hub (repo kljajic-luka/luka-hub, ADR 0065): remove what is left of the old window and prove the new one. Slices 1 to 4 are on main.
 
 Read first, in this order:
-1. docs/ideas/2026-12-13-auto-runs-glance-plan.md ("The job page", "Every way a job can end", the "Built" notes of slices 1 to 3, "Decisions in slice 3")
-2. docs/adr/0065-auto-runs-glance.md
-3. The pictures in docs/ideas/2026-12-13-auto-runs-glance/: job.png and jobs.png are the target for this slice. mockup.html?v=job and ?v=jobs have the exact sizes.
-4. AGENTS.md, docs/LESSONS.md, the design system part of docs/ui-spec.md, docs/auto-run.md ("The card").
+1. docs/ideas/2026-12-13-auto-runs-glance-plan.md ("Slices", "How it is tested", the "Built" notes, "Decisions in slice 4")
+2. docs/adr/0065-auto-runs-glance.md (decisions 1, 3 and 7, "Consequences")
+3. AGENTS.md, docs/LESSONS.md, docs/auto-run.md, the ledger row R12 in docs/research/2026-12-08-autorun-verified-upgrade-loop/ledger.md
 
-What exists: the card (apps/web/src/components/AutoRunCard.tsx) draws what the server sends as state.glance (apps/server/src/autoRun/glance.ts). A tap on a job opens its thread. The bar above that thread (AutoRunThreadBar in AutoRunControls.tsx) is a stopgap that holds Stop, Undo and Try again. Every button on a "needs you" line except Try again only opens the thread.
+Remove from the app and the Morning Brief: the day-14 ratings and the yield (VerdictButtons.tsx, autoRunDigest's verdict part in apps/server/src/watch/brief.ts, createAttentionTimer and the verdict helpers in apps/web/src/utils/autoRun.ts). The tables and their records stay. Remove from the server what only the old window used: the routes and state fields for seats, cap, kill switch, account pause, Start's checklist, Stop all, seen and attention. First list every caller of each one (the app, the CLI in ops/, the rehearsals, the tests) and keep what the CLI or the dispatcher needs. The daily limit of 12 runs stays in code, and the kill switch file keeps working. Decide what is left of the failover of ADR 0057 and say so in the ADR.
 
-Build: the job page is the run's thread with a result block on top, in this order: one sentence, who and how long, before and after, one action, Details. Every ending of the table gets its one action on the page and on the card's button (Fix, Answer, Look, Add detail, Try again, Still happens). Before and after come from the QA kit's shots on main and on the change, same route, width and theme, cropped to what changed; with nothing visible, one line on what was tested. Details holds the conversation, the PR link, the diff, checks, usage and the proof. Undo asks once in the same button. Then delete the stopgap bar. As on the card, let the server write the page's lines and let the app draw them.
+Docs: rewrite docs/auto-run.md short (what it is, the card, the job page, every ending, the gate, how to test), add the card and the job page to docs/ui-spec.md, set ADR 0065 to built, turn R12 into rejected, and close docs/ideas/2026-12-13-auto-run-seat-order-control.md.
 
-Rules: fetch origin and work in a fresh worktree from origin/main. The main checkout runs the live hub: never build, pull or switch branches there. Do not start, stop or steer runs on the live hub and do not change its queue by hand before the real-run step. Keep the merge gate and the protected paths as strong as they are. Keep edits in App.tsx small. Finding numbers, A1 or A3, emails, tokens, budgets, diff sizes, commit ids and PR numbers stay out of the result block; they belong in Details. Only amber for "needs you" has colour.
+Rules: fetch origin and work in a fresh worktree from origin/main. The main checkout runs the live hub: never build, pull or switch branches there. Keep the merge gate, the proof, the size limits and the protected paths exactly as strong as they are. Old ledger rows still read. No new features.
 
-Compare with numbers, not by eye alone: render mockup.html?v=job in Chrome at 2x, read the rows' rectangles and line heights, and match them (the mock uses line-height 1.4; the app's default is 1.5). ops/qa/autoRunCard.mjs shows how a state is fed to the app in place of the hub's stream, and ops/qa/rehearsals/auto-run-card-pictures.mjs how the shots and the limit checks are made. Extend ops/qa/rehearsals/auto-run-glance.mjs with real clicks for every action on the page.
+Prove it: node ops/qa/checks.mjs, node ops/qa/rehearsals/auto-run-glance.mjs on a scratch hub, node ops/qa/rehearsals/auto-run-page-pictures.mjs. Then, a week after slice 4 went live, read the live hub's jobs without changing them: is any job stuck, lost or wrongly called fixed? List each job with its ending and check three "fixed" ones against main by hand.
 
-Before the PR: node ops/qa/checks.mjs (the craft check "press" can fail under load on the Mac mini; run it alone before you call it red), the rehearsal on a scratch hub, and your screenshots next to job.png and jobs.png at the same size, light and dark, Mac and iPhone. If something clashes with the approved pictures, ask Luka with the question tool, recommended option first.
-
-After the PR is MERGED and the live hub has updated itself: do the real runs of the plan (three small real problems, one picked for Claude, one for Gemini, one for Codex, from adding to merged, then one Undo). Luka agreed to that usage; do it before 2026-12-25. Check on the live hub that old jobs show real short titles. If a run ends badly, fix the cause and repeat it.
-
-Finish: one PR with auto-merge, watched until MERGED. Update STATE.md and the plan's status, write the slice 5 kickoff at the end of the plan, and tell Luka in a few plain sentences what changed and what you could not verify.
+Finish: one PR with auto-merge, watched until MERGED. Update STATE.md and the plan's status, archive the sessions of this workstream and delete its sidebar section, and tell Luka in a few plain sentences what is gone, what is left and what you could not verify.
 ```
