@@ -2,6 +2,7 @@
 // speaks only on real run events, at most once per 30 s, never while Luka types, and sits
 // down on a long run. With Calm UI it also holds the limits every optional effect obeys
 // (ADR 0066 slice 02, at the end of this file). Pure functions: no DOM, no timers, no React.
+import { FIDGETS } from "../mascot/rig/idleSpec.ts";
 
 /** Settings → Companion. Quiet keeps only the pills that matter; Off hides the companion. */
 export type CompanionMode = "on" | "quiet" | "off";
@@ -198,6 +199,8 @@ export const FLOURISHES = {
   "needs-you-wave": { channel: "visual", tier: "small", cooldownMs: 15_000, perEvent: 3 },
   /** Soot walking along the message bar (the phone layout). */
   stroll: { channel: "visual", tier: "small", cooldownMs: 0 },
+  /** One of Soot's eight fidgets at rest, every 2 to 4 minutes (ADR 0066 slice 07). */
+  fidget: { channel: "visual", tier: "small", cooldownMs: 120_000, variants: FIDGETS },
   "finish-tap": { channel: "haptic", tier: "small", cooldownMs: 30_000 },
   "failed-tap": { channel: "haptic", tier: "alert", cooldownMs: 0 },
   "sent-sound": { channel: "sound", tier: "small", cooldownMs: 0 },
@@ -213,6 +216,7 @@ export const FLOURISH_NAMES: Record<FlourishId, string> = {
   "finish-nod": "Soot's nod",
   "needs-you-wave": "Soot's wave",
   stroll: "Soot's walk",
+  fidget: "Soot's fidget",
   "finish-tap": "the done tap",
   "failed-tap": "the failed tap",
   "sent-sound": "the sent sound",

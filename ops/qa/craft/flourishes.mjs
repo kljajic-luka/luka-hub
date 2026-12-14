@@ -5,10 +5,11 @@ import { bootHub } from "../hub.mjs";
 import { openSampleThread } from "../openThread.mjs";
 import { waitInPage } from "../wait.mjs";
 
-// ADR 0066 slices 02 and 03, the live half of `apps/web/test/flourish.test.ts` and
-// `rigScheduler.test.ts`: real key presses and real runs against the flourish limits, and Soot
-// drawing nothing while he is held or hidden. Each held effect is paired with the same run where
-// it plays, so "nothing moved" can't pass by accident, and the status is read every time.
+// ADR 0066 slices 02, 03 and 07, the live half of `apps/web/test/flourish.test.ts`,
+// `rigScheduler.test.ts` and `idleLife.test.ts`: real key presses and real runs against the
+// flourish limits, and Soot drawing nothing while he is held or hidden, at work and at rest. Each
+// held effect is paired with the same run where it plays, so "nothing moved" can't pass by
+// accident, and the status is read every time.
 
 const conv = "conv-flourishes";
 const QUESTION = "Allow one rest day a week?";
@@ -109,8 +110,71 @@ export async function flourishes(browser, scratch, { running, out } = {}) {
       await page.sleep(ms);
       return (await draws()) - before;
     };
+    // Slice 07: at rest he lives. Six seconds hold one breath (two draws) and at most two blinks
+    // of four draws and a glance: 2.05 draws a second, the limit `idleLife.test.ts` holds a minute to.
     const atRest = await during(6000);
-    assert.ok(atRest <= 2, `at rest Soot drew ${atRest} times in 6 s: more than one blink`);
+    assert.ok(atRest >= 2 && atRest <= 12, `at rest Soot drew ${atRest} times in 6 s: a breath is 2, the limit 12`);
+    // His eyes follow the mouse inside 120 px and let go outside it. A blink passes in three ticks
+    // and a breath lifts the eyes for six, so each reading is the one most of three seconds agree on.
+    const EYES = `(() => {
+      const c = document.querySelector(".buddy-lane canvas");
+      const d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
+      let left = c.width, top = c.height;
+      for (let y = 0; y < c.height; y += 1) for (let x = 0; x < c.width; x += 1) if (d[(y * c.width + x) * 4 + 2] > 200) { left = Math.min(left, x); top = Math.min(top, y); }
+      const r = c.getBoundingClientRect();
+      return { left, top, x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    })()`;
+    const eyes = async () => {
+      const seen = new Map();
+      let last;
+      for (let i = 0; i < 20; i += 1) {
+        last = await page.evaluate(EYES);
+        const key = `${last.left},${last.top}`;
+        seen.set(key, (seen.get(key) ?? 0) + 1);
+        await page.sleep(150);
+      }
+      const [left, top] = [...seen].sort((a, b) => b[1] - a[1])[0][0].split(",").map(Number);
+      return { ...last, left, top };
+    };
+    const mouse = async (x, y) => {
+      await page.cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x, y, button: "none", buttons: 0 });
+      await page.sleep(450);
+    };
+    const home = await eyes();
+    await mouse(home.x + 118, home.y);
+    assert.equal((await eyes()).left, home.left + 4, "a mouse 118 px to his right: his eyes did not go two art pixels right");
+    await mouse(home.x - 60, home.y - 60);
+    const upLeft = await eyes();
+    assert.deepEqual([upLeft.left, upLeft.top], [home.left - 4, home.top - 2], "a mouse above left: his eyes did not follow");
+    await mouse(home.x + 122, home.y);
+    assert.equal((await eyes()).left, home.left, "a mouse 122 px away still holds his eyes");
+    // Typing, reading and selecting stop him at rest too. A breath's edge is never more than
+    // 5.25 s away, so a frame changes first and 5.5 s without a draw is the hold's doing.
+    const field = `document.querySelector('textarea[aria-label="Message"]')`;
+    for (const [why, hold, release] of [
+      ["typing", async (ms) => { await page.evaluate(`(${field}.focus(), true)`); for (const end = Date.now() + ms; Date.now() < end; ) { await page.press("x"); await page.sleep(300); } }, () => page.sleep(1500)],
+      ["reading", async (ms) => { for (const end = Date.now() + ms; Date.now() < end; ) { await page.wheel(700, 300, 30); await page.sleep(300); } }, () => page.sleep(3000)],
+      ["selecting", async (ms) => { await page.evaluate(`(${field}.focus(), ${field}.select(), true)`); await page.sleep(ms); }, () => page.evaluate(`(${field}.setSelectionRange(0, 0), document.dispatchEvent(new Event("selectionchange")), true)`)]
+    ]) {
+      const moving = await draws();
+      await until(`window.__flourish.draws > ${moving}`, 7000, `Soot moves at rest, before ${why}`);
+      // The first key settles him once (a blink in progress ends open); nothing after that.
+      await hold(400);
+      const before = await draws();
+      await hold(5500);
+      assert.equal((await draws()) - before, 0, `${why} at rest: Soot drew ${(await draws()) - before} times while held`);
+      await release();
+    }
+    await clearDraft();
+    // Quiet and Off have no Soot to move; On brings him back.
+    const mode = (m) => page.evaluate(`(localStorage.setItem("hub.companion.mode", "${m}"), window.dispatchEvent(new StorageEvent("storage", { key: "hub.companion.mode" })), true)`);
+    for (const m of ["quiet", "off"]) {
+      await mode(m);
+      await until(`!document.querySelector(".buddy-lane canvas")`, 2000, `${m}: Soot is still in the message bar`);
+      assert.equal(await during(800), 0, `${m}: something still draws a Soot`);
+    }
+    await mode("on");
+    await until(`Boolean(document.querySelector(".buddy-lane canvas"))`, 2000, "On brings Soot back");
     fixture("Done. 18 tests pass.", 11_000);
     await page.evaluate(`(document.querySelector('textarea[aria-label="Message"]').focus(), true)`);
     for (const k of ["g", "o"]) await page.press(k);
@@ -142,7 +206,7 @@ export async function flourishes(browser, scratch, { running, out } = {}) {
     const after = await draws();
     await until(`window.__flourish.draws > ${after}`, 4000, "Soot moves again after the last hold");
     await until(`!${RUNNING}`, 20_000, "the long run ended");
-    notes.push(`Soot at rest drew ${atRest} in 6 s, and 0 while unfocused, hidden, on low power, hot or typing`);
+    notes.push(`Soot at rest drew ${atRest} in 6 s, followed the mouse inside 120 px, and drew 0 while typing, reading or selecting at rest, and 0 at work while unfocused, hidden, on low power, hot or typing`);
     await clearDraft();
     await until(`${KIND} === "idle"`, 10_000, "that run's Done line has gone");
     // The finish above used the nod's cooldown: the steps below count from a clean book.

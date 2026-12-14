@@ -1,6 +1,6 @@
 # Calm and fun execution plan
 
-Codex with Luka, 2026-12-13. Design accepted in [ADR 0066](../adr/0066-calm-and-fun.md). Slices 01 to 06 and 11 implemented. Next is 07.
+Codex with Luka, 2026-12-13. Design accepted in [ADR 0066](../adr/0066-calm-and-fun.md). Slices 01 to 07 and 11 implemented. Next is 08.
 
 **Home refinement, 2026-12-14.** [ADR 0067](../adr/0067-home-workspace.md) and [Workspace B](2026-12-14-home-workspace/README.md) refine the Home portions of this plan. For 10 through 13, 16 and 20 use the [scoped kickoffs](2026-12-14-home-workspace/sessions/README.md) in place of the broad prompts below. Retain their checks, ledger rows and stop gates. Complete every sub-slice before advancing. No change to the 05 review gate, intervening work or 21.
 
@@ -116,7 +116,7 @@ Every Soot on the page shares one 125 ms alarm (`apps/web/src/mascot/rig/schedul
 
 `watchDecorationHold` (`apps/web/src/motion/governor.ts`) is the one decision: hidden, unfocused, Low Power Mode, heat from "serious" up, typing, reading or selecting. Held but visible, only news draws, once, as a still pose. Hidden or scrolled away, nothing draws until he can be seen. The Mac and iPhone apps send power and heat (`apps/web/src/utils/powerState.ts`).
 
-For slice 07: use `watchDecorationHold` and the shared clock; keep clips on the grid with `snapKeys`. ADR 0066's blink every 3 to 7 s needs about 0.4 draws a second on its own, so Luka raised the limit at rest from 0.3 to 0.6 for slice 07 (2026-12-14). 07 replaces `RESTING_BLINK_GAP` and the limit in `rigScheduler.test.ts`, and measures idle power against Off again.
+For slice 07: use `watchDecorationHold` and the shared clock; keep clips on the grid with `snapKeys`. ADR 0066's blink every 3 to 7 s does not fit this slice's limit of 0.3 draws a second at rest. Slice 07 settled the limit with Luka: see 07 for the number as built and why it is not the 0.6 first written here.
 
 ```text
 Run slice 03 of docs/ideas/2026-12-13-calm-and-fun-execution-plan.md only. Opus 5.5, high effort.
@@ -225,6 +225,25 @@ Stop here if a hidden action becomes unreachable, an edited file vanishes or rea
 ```
 
 ### 07. Idle life
+
+Implemented 2026-12-14, behind `calmUi`. With Calm UI off, in Quiet and Off, hidden for the session, under Reduce Motion and at the small sizes nothing changed.
+
+The full-size Soot in the message bar lives at rest as Board 1 Idle C does. The poses and numbers are one table (`apps/web/src/mascot/rig/idleSpec.ts`), the schedule is `apps/web/src/mascot/rig/idle.ts`, and the pictures are cut from the same `soot()` the mock draws with (`design/mascot/v2/build-rig.mjs`). `apps/web/test/idleLife.test.ts` runs the mock's own script and compares every tick with the build, pixel for pixel.
+
+**The limit at rest.** Slice 03 allowed 0.3 draws a second. Luka decided on 2026-12-14, with the mock and slice 03 shown side by side, that the mock wins on three points, each of which costs draws:
+
+| What | Luka's call | Draws a second |
+|---|---|---:|
+| Blink | ADR 0066's 3 to 7 s, in the mock's shape: half, shut, half over 375 ms, four draws | at most 1.4 |
+| Breath | as the mock: one pixel taller for 750 ms every 6 s | 0.33 |
+| Glance and fidgets | ADR 0066: 1.5 s every 20 to 40 s, 1.25 s every 2 to 4 minutes | at most 0.3 |
+| Asleep | the mock's Zs, looping: 3 s of every 10 s | 1.4 |
+
+So the limit is **2.05 draws a second in any minute awake, and 1.4 asleep** (`rigScheduler.test.ts`, `idleLife.test.ts`). The average awake is about 1.2. The 0.6 written into slice 03's note before these answers assumed slice 03's two-draw blink and no breath. A question, a finish or a failure at rest keeps slice 03's 0.3 and its blink every 7 to 12 s. Every other limit and freeze of slice 03 is as built.
+
+**Where the ADR decides, not the mock.** A fidget is picked by the flourish limits (`fidget` in `FLOURISHES`), so the order is random with no repeat; the mock plays them in turn. The pointer is read at most every 250 ms, and only a mouse. Any key, click, tap or scroll starts the idle time over and wakes him; the mock listens to its own text field only. On a hold he settles to his rest pose, or stays asleep without the Z, and draws nothing until it ends.
+
+**Not measured:** idle power against Companion Off. It is the open step in `docs/state/next/calm.md`.
 
 ```text
 Run slice 07 of docs/ideas/2026-12-13-calm-and-fun-execution-plan.md only. Fable 5.2, high effort.

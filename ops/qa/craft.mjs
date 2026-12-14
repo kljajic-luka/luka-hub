@@ -16,7 +16,7 @@ import { rollback } from "./craft/calmRollback.mjs";
 import { titleBar } from "./craft/calmTitleBar.mjs";
 import { messageBar } from "./craft/calmMessageBar.mjs";
 import { replies } from "./craft/calmReplies.mjs";
-import { setCalm } from "./craft/calmPage.mjs";
+import { closeCalmPage, openCalmPage, setCalm } from "./craft/calmPage.mjs";
 import { flourishes } from "./craft/flourishes.mjs";
 import { CHECK_GROUPS, CHECKS } from "./craft/config.mjs";
 import { classifyCraftError, infraError, judgeThreadOpen, parseCraftArgs, summarizeCraftResults } from "./craft/runner.mjs";
@@ -672,6 +672,20 @@ async function runBrowser(chromeBin) {
       if (press) problems.push(`under Reduce Motion a press still animates: ${press}`);
       await rm.press("Escape");
       await rm.close();
+      // Slice 07: with Reduce Motion Soot has no life at rest. He is drawn once and stays as he is.
+      const countSoot = `(() => { window.__sootDraws = 0; const clear = CanvasRenderingContext2D.prototype.clearRect; CanvasRenderingContext2D.prototype.clearRect = function (...a) { if (this.canvas.closest?.(".buddy-lane")) window.__sootDraws += 1; return clear.apply(this, a); }; })()`;
+      // The count goes in before the page's first document, so the first draw is counted too.
+      const counting = { ...browser, page: async () => { const p = await browser.page(); await p.addInitScript(countSoot); return p; } };
+      const rest = await openCalmPage(counting, hub.base, { reducedMotion: true });
+      const sootThere = await rest.evaluate(`Boolean(document.querySelector(".buddy-lane canvas"))`);
+      if (!sootThere) problems.push("under Reduce Motion Soot is missing from the calm message bar");
+      const drawnFirst = await rest.evaluate("window.__sootDraws");
+      // A breath every 6 s and the first blink after 3.8 s would both fall inside this.
+      await rest.sleep(6500);
+      const drawnAtRest = (await rest.evaluate("window.__sootDraws")) - drawnFirst;
+      if (drawnAtRest !== 0) problems.push(`under Reduce Motion Soot drew ${drawnAtRest} time(s) in 6.5 s at rest`);
+      await closeCalmPage(rest);
+      notes.push(`under Reduce Motion Soot drew ${drawnFirst} time(s) on load and ${drawnAtRest} in the next 6.5 s`);
       notes.push(`backdrop-filter on ${blurredBefore} element(s) before, ${blurredAfter.length} with Reduce Transparency; native flag applied in ${rtMs} ms`);
       record("a11y-modes", problems.length === 0, problems.length ? `${problems.length} problem(s)` : "flags follow media and bridge live; no backdrop-filter, no transform motion, rings text-tertiary", [...problems, ...notes]);
     }

@@ -156,8 +156,7 @@ describe("the annoying mark", () => {
 /** Effects later slices add, at ADR 0066's numbers, so the shared limits are tried across surfaces. */
 const PLANNED: Record<string, FlourishRule> = {
   "flag-plant": { channel: "visual", tier: "big", group: "finish", cooldownMs: 30_000 },
-  "return-summary": { channel: "visual", tier: "big", group: "finish", cooldownMs: 30_000 },
-  fidget: { channel: "visual", tier: "small", cooldownMs: 2 * MIN, variants: ["tuft", "stretch", "yawn", "look-up", "scratch", "sway", "hop", "wave"] }
+  "return-summary": { channel: "visual", tier: "big", group: "finish", cooldownMs: 30_000 }
 };
 const RULES: Record<string, FlourishRule> = { ...FLOURISHES, ...PLANNED };
 

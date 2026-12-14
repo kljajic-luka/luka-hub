@@ -9,10 +9,12 @@
 // eyes are separate parts so the motion spec (rig/motion.ts) can move them.
 //
 //   node design/mascot/v2/build-rig.mjs
+import { Buffer } from "node:buffer";
 import { writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createImage, encodePng } from "../rive/tools/png.mjs";
+import { IDLE_EYES, baseKey, idleBases } from "../../../apps/web/src/mascot/rig/idleSpec.ts";
 import { INK32, N, RIG_BODIES as BODIES, RIG_POSES as STATES, soot } from "./soot.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -23,7 +25,8 @@ const DY = BASELINE_Y - N * K; // the art's feet are on its last row
 const rgba = (hex) => [parseInt(hex.slice(1, 3), 16), parseInt(hex.slice(3, 5), 16), parseInt(hex.slice(5, 7), 16), 255];
 function colour(c, eye) {
   const [E, e] = INK32.eyes[eye];
-  return rgba(c === "E" ? E : c === "e" ? e : INK32[c]);
+  // Z: the sleep Z, in the dim grey the mock draws it with.
+  return rgba(c === "E" ? E : c === "e" ? e : c === "Z" ? INK32.eyes.dim[0] : INK32[c]);
 }
 
 /** Cells of `grid` that differ from `base` (a layer drawn on top of it), optionally one side only. */
@@ -73,6 +76,44 @@ for (const [name, s] of Object.entries(STATES)) {
     line = add(`eyes_${name}_line`, eyes("blink"));
   }
   states[name] = { body, handL, handR, eyes: { open, half, line }, fx: [], fxReveal: [], keys: null };
+}
+
+// Life at rest (ADR 0066 slice 07): every body with hands that the mock's Idle C draws, cut the
+// same way, plus the four eye frames and the sleep Z. A piece that already exists is reused.
+const byImage = new Map();
+const imageKey = (p) => `${p.img.width}x${p.img.height}:${Buffer.from(p.img.data.buffer, p.img.data.byteOffset, p.img.data.byteLength).toString("base64")}`;
+for (const [name, p] of Object.entries(parts)) if (!byImage.has(imageKey(p))) byImage.set(imageKey(p), name);
+const reuse = (name, p) => {
+  if (!p) return null;
+  const key = imageKey(p);
+  if (!byImage.has(key)) { parts[name] = p; byImage.set(key, name); }
+  return byImage.get(key);
+};
+const slug = (key) => key.replace(/[:.]/g, "_");
+/** The row `soot()` puts the eyes on for a body of height `b`. */
+const eyeRow = (b) => Math.round(31.5 - b - 2.5);
+const idle = { bases: {}, eyes: {}, z: null };
+for (const base of idleBases()) {
+  const key = baseKey(base);
+  const shape = { a: base.a, b: base.b, tufts: base.tufts };
+  const bare = soot({ ...shape, hands: "none", eyes: "none" });
+  const withHands = soot({ ...shape, hands: base.hands, eyes: "none" });
+  const ops = [];
+  const put = (name, p) => { if (p) ops.push({ part: reuse(name, p), x: p.x, y: p.y }); };
+  put(`idle_body_${slug(`${base.a}:${base.b}:${base.tufts}`)}`, part(layer(bare, null)));
+  put(`idle_hand_${slug(key)}_l`, part(layer(withHands, bare, -1)));
+  put(`idle_hand_${slug(key)}_r`, part(layer(withHands, bare, 1)));
+  idle.bases[key] = { ops, eyeY: eyeRow(base.b) };
+}
+{
+  const bare = soot({ hands: "none", eyes: "none" });
+  for (const kind of IDLE_EYES) {
+    const p = part(layer(soot({ hands: "none", eyes: kind }), bare));
+    // `y` is for eye row 0; a pose adds its own row, two rig pixels each.
+    idle.eyes[kind] = { part: reuse(`idle_eyes_${kind}`, p), x: p.x, y: p.y - eyeRow(10.5) * K };
+  }
+  const z = part([[0, 0], [1, 0], [2, 0], [1, 1], [0, 2], [1, 2], [2, 2]].map(([x, y]) => [x + 29, y + 11, "Z"]));
+  idle.z = reuse("idle_z", z);
 }
 
 // Pack the parts in rows, one transparent pixel apart.
@@ -125,6 +166,23 @@ export interface RigStateArt {
   keys: { l: string; r: string } | null;
 }
 
+/** A piece of a pose with its top-left on the 64 grid. */
+export interface RigPlacedPart {
+  part: string;
+  x: number;
+  y: number;
+}
+
+/** Life at rest (ADR 0066 slice 07): the poses of the mock's Idle C, see idleSpec.ts. */
+export interface RigIdleArt {
+  /** A body with its hands, by \`baseKey\`. \`eyeY\` is the art row its eyes sit on. */
+  bases: Record<string, { ops: RigPlacedPart[]; eyeY: number }>;
+  /** The eye frames. \`y\` is for art row 0: add two rig pixels for each row. */
+  eyes: Record<string, RigPlacedPart>;
+  /** The sleep Z. */
+  z: string;
+}
+
 export interface RigArt {
   grid: number;
   baselineY: number;
@@ -132,9 +190,10 @@ export interface RigArt {
   atlas: { width: number; height: number };
   parts: Record<string, RigPart>;
   states: Record<RigState, RigStateArt>;
+  idle: RigIdleArt;
 }
 
-export const RIG_ART: RigArt = ${JSON.stringify({ grid: GRID, baselineY: BASELINE_Y, centreX: CENTRE_X, atlas: { width: atlas.width, height: atlas.height }, parts: sortedRects, states }, null, 2)};
+export const RIG_ART: RigArt = ${JSON.stringify({ grid: GRID, baselineY: BASELINE_Y, centreX: CENTRE_X, atlas: { width: atlas.width, height: atlas.height }, parts: sortedRects, states, idle }, null, 2)};
 `;
 writeFileSync(join(WEB, "parts.ts"), ts);
 console.log(`atlas ${atlas.width}x${atlas.height}, ${names.length} parts -> ${join(WEB, "atlas.png")}`);

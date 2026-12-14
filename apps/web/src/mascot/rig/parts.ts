@@ -25,6 +25,23 @@ export interface RigStateArt {
   keys: { l: string; r: string } | null;
 }
 
+/** A piece of a pose with its top-left on the 64 grid. */
+export interface RigPlacedPart {
+  part: string;
+  x: number;
+  y: number;
+}
+
+/** Life at rest (ADR 0066 slice 07): the poses of the mock's Idle C, see idleSpec.ts. */
+export interface RigIdleArt {
+  /** A body with its hands, by `baseKey`. `eyeY` is the art row its eyes sit on. */
+  bases: Record<string, { ops: RigPlacedPart[]; eyeY: number }>;
+  /** The eye frames. `y` is for art row 0: add two rig pixels for each row. */
+  eyes: Record<string, RigPlacedPart>;
+  /** The sleep Z. */
+  z: string;
+}
+
 export interface RigArt {
   grid: number;
   baselineY: number;
@@ -32,6 +49,7 @@ export interface RigArt {
   atlas: { width: number; height: number };
   parts: Record<string, RigPart>;
   states: Record<RigState, RigStateArt>;
+  idle: RigIdleArt;
 }
 
 export const RIG_ART: RigArt = {
@@ -40,360 +58,440 @@ export const RIG_ART: RigArt = {
   "centreX": 32,
   "atlas": {
     "width": 160,
-    "height": 134
+    "height": 254
   },
   "parts": {
     "body_core": {
       "sx": 1,
-      "sy": 1,
+      "sy": 105,
       "w": 52,
       "h": 46,
       "x": 6,
       "y": 8
     },
     "body_sit": {
-      "sx": 54,
-      "sy": 1,
+      "sx": 1,
+      "sy": 152,
       "w": 56,
       "h": 38,
       "x": 4,
       "y": 16
     },
     "body_slump": {
-      "sx": 1,
-      "sy": 48,
+      "sx": 58,
+      "sy": 152,
       "w": 60,
       "h": 30,
       "x": 2,
       "y": 24
     },
     "eyes_celebrating": {
-      "sx": 1,
-      "sy": 92,
+      "sx": 34,
+      "sy": 204,
       "w": 32,
       "h": 8,
       "x": 16,
       "y": 32
     },
     "eyes_dizzy": {
-      "sx": 1,
-      "sy": 119,
+      "sx": 53,
+      "sy": 235,
       "w": 32,
       "h": 4,
       "x": 16,
       "y": 42
     },
     "eyes_idle": {
-      "sx": 62,
-      "sy": 48,
+      "sx": 119,
+      "sy": 152,
       "w": 32,
       "h": 12,
       "x": 16,
       "y": 30
     },
     "eyes_idle_half": {
-      "sx": 34,
-      "sy": 92,
+      "sx": 67,
+      "sy": 204,
       "w": 32,
       "h": 8,
       "x": 16,
       "y": 34
     },
     "eyes_idle_line": {
-      "sx": 34,
-      "sy": 119,
+      "sx": 86,
+      "sy": 235,
       "w": 32,
       "h": 4,
       "x": 16,
       "y": 36
     },
     "eyes_searching": {
-      "sx": 95,
-      "sy": 48,
+      "sx": 1,
+      "sy": 191,
       "w": 32,
       "h": 12,
       "x": 16,
       "y": 30
     },
     "eyes_searching_half": {
-      "sx": 67,
-      "sy": 92,
+      "sx": 100,
+      "sy": 204,
       "w": 32,
       "h": 8,
       "x": 16,
       "y": 34
     },
     "eyes_searching_line": {
-      "sx": 67,
-      "sy": 119,
+      "sx": 119,
+      "sy": 235,
       "w": 32,
       "h": 4,
       "x": 16,
       "y": 36
     },
     "eyes_sitting": {
-      "sx": 100,
-      "sy": 92,
+      "sx": 1,
+      "sy": 217,
       "w": 32,
       "h": 8,
       "x": 16,
       "y": 38
     },
     "eyes_sitting_half": {
-      "sx": 100,
-      "sy": 119,
+      "sx": 1,
+      "sy": 244,
       "w": 32,
       "h": 4,
       "x": 16,
       "y": 40
     },
     "eyes_sitting_line": {
-      "sx": 1,
-      "sy": 124,
+      "sx": 34,
+      "sy": 244,
       "w": 32,
       "h": 4,
       "x": 16,
       "y": 40
     },
     "eyes_terminal": {
-      "sx": 1,
-      "sy": 79,
+      "sx": 34,
+      "sy": 191,
       "w": 32,
       "h": 12,
       "x": 18,
       "y": 30
     },
     "eyes_terminal_half": {
-      "sx": 1,
-      "sy": 101,
+      "sx": 34,
+      "sy": 217,
       "w": 32,
       "h": 8,
       "x": 18,
       "y": 34
     },
     "eyes_terminal_line": {
-      "sx": 34,
-      "sy": 124,
+      "sx": 67,
+      "sy": 244,
       "w": 32,
       "h": 4,
       "x": 18,
       "y": 36
     },
     "eyes_thinking": {
-      "sx": 34,
-      "sy": 79,
+      "sx": 67,
+      "sy": 191,
       "w": 32,
       "h": 12,
       "x": 16,
       "y": 28
     },
     "eyes_thinking_half": {
-      "sx": 34,
-      "sy": 101,
+      "sx": 67,
+      "sy": 217,
       "w": 32,
       "h": 8,
       "x": 16,
       "y": 32
     },
     "eyes_thinking_line": {
-      "sx": 67,
-      "sy": 124,
+      "sx": 100,
+      "sy": 244,
       "w": 32,
       "h": 4,
       "x": 16,
       "y": 34
     },
     "eyes_typing": {
-      "sx": 67,
-      "sy": 79,
+      "sx": 100,
+      "sy": 191,
       "w": 32,
       "h": 12,
       "x": 16,
       "y": 32
     },
     "eyes_typing_half": {
-      "sx": 67,
-      "sy": 101,
+      "sx": 100,
+      "sy": 217,
       "w": 32,
       "h": 8,
       "x": 16,
       "y": 36
     },
     "eyes_typing_line": {
-      "sx": 100,
-      "sy": 124,
+      "sx": 1,
+      "sy": 249,
       "w": 32,
       "h": 4,
       "x": 16,
       "y": 38
     },
     "eyes_waiting": {
-      "sx": 100,
-      "sy": 79,
+      "sx": 1,
+      "sy": 204,
       "w": 32,
       "h": 12,
       "x": 16,
       "y": 28
     },
     "eyes_waiting_half": {
-      "sx": 100,
-      "sy": 101,
+      "sx": 1,
+      "sy": 226,
       "w": 32,
       "h": 8,
       "x": 16,
       "y": 32
     },
     "eyes_waiting_line": {
-      "sx": 1,
-      "sy": 129,
+      "sx": 34,
+      "sy": 249,
       "w": 32,
       "h": 4,
       "x": 16,
       "y": 34
     },
     "hand_celebrating_l": {
-      "sx": 133,
-      "sy": 101,
+      "sx": 34,
+      "sy": 226,
       "w": 8,
       "h": 8,
       "x": 4,
       "y": 22
     },
     "hand_celebrating_r": {
-      "sx": 142,
-      "sy": 101,
+      "sx": 43,
+      "sy": 226,
       "w": 8,
       "h": 8,
       "x": 52,
       "y": 22
     },
     "hand_dizzy_l": {
-      "sx": 151,
-      "sy": 101,
+      "sx": 52,
+      "sy": 226,
       "w": 8,
       "h": 8,
       "x": 0,
       "y": 46
     },
     "hand_dizzy_r": {
-      "sx": 1,
-      "sy": 110,
+      "sx": 61,
+      "sy": 226,
       "w": 8,
       "h": 8,
       "x": 56,
       "y": 46
     },
     "hand_idle_l": {
-      "sx": 10,
-      "sy": 110,
+      "sx": 70,
+      "sy": 226,
       "w": 8,
       "h": 8,
       "x": 2,
       "y": 42
     },
     "hand_idle_r": {
-      "sx": 19,
-      "sy": 110,
+      "sx": 79,
+      "sy": 226,
       "w": 8,
       "h": 8,
       "x": 54,
       "y": 42
     },
     "hand_searching_l": {
-      "sx": 28,
-      "sy": 110,
+      "sx": 88,
+      "sy": 226,
       "w": 6,
       "h": 8,
       "x": 2,
       "y": 40
     },
     "hand_searching_r": {
-      "sx": 35,
-      "sy": 110,
+      "sx": 95,
+      "sy": 226,
       "w": 6,
       "h": 8,
       "x": 54,
       "y": 44
     },
     "hand_sitting_l": {
-      "sx": 42,
-      "sy": 110,
+      "sx": 102,
+      "sy": 226,
       "w": 8,
       "h": 8,
       "x": 2,
       "y": 46
     },
     "hand_sitting_r": {
-      "sx": 51,
-      "sy": 110,
+      "sx": 111,
+      "sy": 226,
       "w": 8,
       "h": 8,
       "x": 54,
       "y": 46
     },
     "hand_terminal_l": {
-      "sx": 60,
-      "sy": 110,
+      "sx": 120,
+      "sy": 226,
       "w": 8,
       "h": 8,
       "x": 2,
       "y": 42
     },
     "hand_terminal_r": {
-      "sx": 69,
-      "sy": 110,
+      "sx": 129,
+      "sy": 226,
       "w": 8,
       "h": 8,
       "x": 54,
       "y": 42
     },
     "hand_thinking_l": {
-      "sx": 78,
-      "sy": 110,
+      "sx": 138,
+      "sy": 226,
       "w": 8,
       "h": 8,
       "x": 2,
       "y": 42
     },
     "hand_thinking_r": {
-      "sx": 87,
-      "sy": 110,
+      "sx": 147,
+      "sy": 226,
       "w": 8,
       "h": 8,
       "x": 54,
       "y": 42
     },
     "hand_typing_l": {
-      "sx": 96,
-      "sy": 110,
+      "sx": 1,
+      "sy": 235,
       "w": 8,
       "h": 8,
       "x": 2,
       "y": 42
     },
     "hand_typing_r": {
-      "sx": 105,
-      "sy": 110,
+      "sx": 10,
+      "sy": 235,
       "w": 8,
       "h": 8,
       "x": 54,
       "y": 42
     },
     "hand_waiting_l": {
-      "sx": 114,
-      "sy": 110,
+      "sx": 19,
+      "sy": 235,
       "w": 8,
       "h": 8,
       "x": 2,
       "y": 42
     },
     "hand_waiting_r": {
-      "sx": 123,
-      "sy": 110,
+      "sx": 28,
+      "sy": 235,
       "w": 8,
       "h": 8,
       "x": 50,
       "y": 18
+    },
+    "idle_body_11_5_10_5_up": {
+      "sx": 54,
+      "sy": 105,
+      "w": 48,
+      "h": 46,
+      "x": 8,
+      "y": 8
+    },
+    "idle_body_11_5_11_5_up": {
+      "sx": 103,
+      "sy": 1,
+      "w": 48,
+      "h": 50,
+      "x": 8,
+      "y": 4
+    },
+    "idle_body_11_5_11_up": {
+      "sx": 54,
+      "sy": 54,
+      "w": 48,
+      "h": 48,
+      "x": 8,
+      "y": 6
+    },
+    "idle_body_11_5_12_up": {
+      "sx": 1,
+      "sy": 1,
+      "w": 48,
+      "h": 52,
+      "x": 8,
+      "y": 2
+    },
+    "idle_body_12_10_5_droop": {
+      "sx": 103,
+      "sy": 105,
+      "w": 52,
+      "h": 40,
+      "x": 6,
+      "y": 14
+    },
+    "idle_body_12_11_5_up": {
+      "sx": 1,
+      "sy": 54,
+      "w": 52,
+      "h": 50,
+      "x": 6,
+      "y": 4
+    },
+    "idle_body_12_11_up": {
+      "sx": 103,
+      "sy": 54,
+      "w": 52,
+      "h": 48,
+      "x": 6,
+      "y": 6
+    },
+    "idle_body_12_12_up": {
+      "sx": 50,
+      "sy": 1,
+      "w": 52,
+      "h": 52,
+      "x": 6,
+      "y": 2
+    },
+    "idle_hand_11_5_10_5_up_cheer_r": {
+      "sx": 37,
+      "sy": 235,
+      "w": 8,
+      "h": 8,
+      "x": 52,
+      "y": 22
+    },
+    "idle_z": {
+      "sx": 46,
+      "sy": 235,
+      "w": 6,
+      "h": 6,
+      "x": 58,
+      "y": 14
     }
   },
   "states": {
@@ -514,5 +612,372 @@ export const RIG_ART: RigArt = {
       "fxReveal": [],
       "keys": null
     }
+  },
+  "idle": {
+    "bases": {
+      "12:10.5:up:low": {
+        "ops": [
+          {
+            "part": "body_core",
+            "x": 6,
+            "y": 8
+          },
+          {
+            "part": "hand_idle_l",
+            "x": 2,
+            "y": 42
+          },
+          {
+            "part": "hand_idle_r",
+            "x": 54,
+            "y": 42
+          }
+        ],
+        "eyeY": 19
+      },
+      "12:11:up:low": {
+        "ops": [
+          {
+            "part": "idle_body_12_11_up",
+            "x": 6,
+            "y": 6
+          },
+          {
+            "part": "hand_idle_l",
+            "x": 2,
+            "y": 40
+          },
+          {
+            "part": "hand_idle_r",
+            "x": 54,
+            "y": 40
+          }
+        ],
+        "eyeY": 18
+      },
+      "13.5:8.5:up:rest": {
+        "ops": [
+          {
+            "part": "body_sit",
+            "x": 4,
+            "y": 16
+          },
+          {
+            "part": "hand_idle_l",
+            "x": 2,
+            "y": 46
+          },
+          {
+            "part": "hand_idle_r",
+            "x": 54,
+            "y": 46
+          }
+        ],
+        "eyeY": 21
+      },
+      "12:10.5:droop:low": {
+        "ops": [
+          {
+            "part": "idle_body_12_10_5_droop",
+            "x": 6,
+            "y": 14
+          },
+          {
+            "part": "hand_idle_l",
+            "x": 2,
+            "y": 42
+          },
+          {
+            "part": "hand_idle_r",
+            "x": 54,
+            "y": 42
+          }
+        ],
+        "eyeY": 19
+      },
+      "11.5:10.5:up:cheer": {
+        "ops": [
+          {
+            "part": "idle_body_11_5_10_5_up",
+            "x": 8,
+            "y": 8
+          },
+          {
+            "part": "hand_celebrating_l",
+            "x": 4,
+            "y": 22
+          },
+          {
+            "part": "idle_hand_11_5_10_5_up_cheer_r",
+            "x": 52,
+            "y": 22
+          }
+        ],
+        "eyeY": 19
+      },
+      "11.5:11:up:cheer": {
+        "ops": [
+          {
+            "part": "idle_body_11_5_11_up",
+            "x": 8,
+            "y": 6
+          },
+          {
+            "part": "hand_celebrating_l",
+            "x": 4,
+            "y": 20
+          },
+          {
+            "part": "idle_hand_11_5_10_5_up_cheer_r",
+            "x": 52,
+            "y": 20
+          }
+        ],
+        "eyeY": 18
+      },
+      "11.5:11.5:up:cheer": {
+        "ops": [
+          {
+            "part": "idle_body_11_5_11_5_up",
+            "x": 8,
+            "y": 4
+          },
+          {
+            "part": "hand_celebrating_l",
+            "x": 4,
+            "y": 20
+          },
+          {
+            "part": "idle_hand_11_5_10_5_up_cheer_r",
+            "x": 52,
+            "y": 20
+          }
+        ],
+        "eyeY": 18
+      },
+      "11.5:12:up:cheer": {
+        "ops": [
+          {
+            "part": "idle_body_11_5_12_up",
+            "x": 8,
+            "y": 2
+          },
+          {
+            "part": "hand_celebrating_l",
+            "x": 4,
+            "y": 18
+          },
+          {
+            "part": "idle_hand_11_5_10_5_up_cheer_r",
+            "x": 52,
+            "y": 18
+          }
+        ],
+        "eyeY": 17
+      },
+      "12:10.5:up:rest": {
+        "ops": [
+          {
+            "part": "body_core",
+            "x": 6,
+            "y": 8
+          },
+          {
+            "part": "hand_idle_l",
+            "x": 4,
+            "y": 46
+          },
+          {
+            "part": "hand_idle_r",
+            "x": 52,
+            "y": 46
+          }
+        ],
+        "eyeY": 19
+      },
+      "12:11:up:rest": {
+        "ops": [
+          {
+            "part": "idle_body_12_11_up",
+            "x": 6,
+            "y": 6
+          },
+          {
+            "part": "hand_searching_l",
+            "x": 6,
+            "y": 46
+          },
+          {
+            "part": "hand_searching_r",
+            "x": 52,
+            "y": 46
+          }
+        ],
+        "eyeY": 18
+      },
+      "12:11.5:up:rest": {
+        "ops": [
+          {
+            "part": "idle_body_12_11_5_up",
+            "x": 6,
+            "y": 4
+          },
+          {
+            "part": "hand_idle_l",
+            "x": 6,
+            "y": 46
+          },
+          {
+            "part": "hand_idle_r",
+            "x": 50,
+            "y": 46
+          }
+        ],
+        "eyeY": 18
+      },
+      "12:12:up:rest": {
+        "ops": [
+          {
+            "part": "idle_body_12_12_up",
+            "x": 6,
+            "y": 2
+          },
+          {
+            "part": "hand_idle_l",
+            "x": 6,
+            "y": 46
+          },
+          {
+            "part": "hand_idle_r",
+            "x": 50,
+            "y": 46
+          }
+        ],
+        "eyeY": 17
+      },
+      "12:10.5:droop:wave1": {
+        "ops": [
+          {
+            "part": "idle_body_12_10_5_droop",
+            "x": 6,
+            "y": 14
+          },
+          {
+            "part": "hand_idle_l",
+            "x": 2,
+            "y": 42
+          },
+          {
+            "part": "hand_waiting_r",
+            "x": 50,
+            "y": 18
+          }
+        ],
+        "eyeY": 19
+      },
+      "12:10.5:up:wave2": {
+        "ops": [
+          {
+            "part": "body_core",
+            "x": 6,
+            "y": 8
+          },
+          {
+            "part": "hand_idle_l",
+            "x": 2,
+            "y": 42
+          },
+          {
+            "part": "hand_waiting_r",
+            "x": 46,
+            "y": 14
+          }
+        ],
+        "eyeY": 19
+      },
+      "12:10.5:up:step": {
+        "ops": [
+          {
+            "part": "body_core",
+            "x": 6,
+            "y": 8
+          },
+          {
+            "part": "hand_searching_l",
+            "x": 2,
+            "y": 40
+          },
+          {
+            "part": "hand_searching_r",
+            "x": 54,
+            "y": 44
+          }
+        ],
+        "eyeY": 19
+      },
+      "12:10.5:up:cheer": {
+        "ops": [
+          {
+            "part": "body_core",
+            "x": 6,
+            "y": 8
+          },
+          {
+            "part": "hand_celebrating_l",
+            "x": 4,
+            "y": 22
+          },
+          {
+            "part": "hand_celebrating_r",
+            "x": 52,
+            "y": 22
+          }
+        ],
+        "eyeY": 19
+      },
+      "12:10.5:up:wave1": {
+        "ops": [
+          {
+            "part": "body_core",
+            "x": 6,
+            "y": 8
+          },
+          {
+            "part": "hand_idle_l",
+            "x": 2,
+            "y": 42
+          },
+          {
+            "part": "hand_waiting_r",
+            "x": 50,
+            "y": 18
+          }
+        ],
+        "eyeY": 19
+      }
+    },
+    "eyes": {
+      "open": {
+        "part": "eyes_idle",
+        "x": 16,
+        "y": -8
+      },
+      "half": {
+        "part": "eyes_idle_half",
+        "x": 16,
+        "y": -4
+      },
+      "blink": {
+        "part": "eyes_idle_line",
+        "x": 16,
+        "y": -2
+      },
+      "happy": {
+        "part": "eyes_celebrating",
+        "x": 16,
+        "y": -6
+      }
+    },
+    "z": "idle_z"
   }
 };

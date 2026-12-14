@@ -135,17 +135,34 @@ let powerSaving = false;
 /** The page and, in the Mac app, its sidebar pane: one hand types, scrolls and selects in both. */
 const watched = new Set<Window>();
 
+/** Soot's idle time and his sleep end with these (ADR 0066 slice 07). */
+const inputWatchers = new Set<() => void>();
+
+/** Calls `fn` for every key, click, tap and scroll by hand, after the hold below heard of it. */
+export function watchInput(fn: () => void): () => void {
+  inputWatchers.add(fn);
+  return () => {
+    inputWatchers.delete(fn);
+  };
+}
+
+function noteInput(): void {
+  for (const tell of [...inputWatchers]) tell();
+}
+
 /** Luka typed (also for a field the page can't see, such as the iPhone's native message bar). */
 export function noteTyping(at: number = Date.now()): void {
   lastTypedAt = at;
   // Already held for typing: the timer looks again when the last key is old enough.
   if (decorationHold !== "typing") refreshDecorationHold();
+  noteInput();
 }
 
 /** Luka scrolled. The page following a streaming reply is not scrolling. */
 export function noteScrolling(at: number = Date.now()): void {
   lastScrolledAt = at;
   if (decorationHold !== "reading" && decorationHold !== "typing") refreshDecorationHold();
+  noteInput();
 }
 
 /** Low Power Mode or thermal pressure, from the native shells (`utils/powerState.ts`). */
@@ -310,18 +327,22 @@ function watchHands(win: Window): () => void {
     if (!e.isTrusted || MODIFIER_KEYS.has(e.key)) return;
     if (isTextField(e.target)) noteTyping();
     else if (SCROLL_KEYS.has(e.key) && !e.metaKey && !e.ctrlKey && !e.altKey) noteScrolling();
+    else noteInput();
   };
   // Paste, dictation and a soft keyboard change a field without a key press.
   const onInput = (e: Event) => {
-    if (e.isTrusted && isTextField(e.target)) noteTyping();
+    if (!e.isTrusted) return;
+    if (isTextField(e.target)) noteTyping();
+    else noteInput();
   };
   const onWheel = () => noteScrolling();
   const onTouchMove = () => noteScrolling();
   const onTouchEnd = () => {
     liftedAt = Date.now();
   };
-  const onDown = () => {
+  const onDown = (e: Event) => {
     held = true;
+    if (e.isTrusted) noteInput();
   };
   const onUp = () => {
     held = false;
