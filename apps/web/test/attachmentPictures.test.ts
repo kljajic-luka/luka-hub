@@ -343,7 +343,7 @@ describe("native picture delivery, token estimates, and secret hold (PR 13)", ()
     );
     expect(
       pictureTruth(block({ deliveryMode: "inline_text", imageDelivery: "none", image: { secretHeld: true } }), "Claude")
-    ).toBe("Claude gets only the redacted text below — the picture itself is held back because it may contain a secret.");
+    ).toBe("Claude gets only the redacted text below. The picture itself is held back because it may contain a secret.");
     expect(
       pictureTruth(
         block({ deliveryMode: "metadata_only", imageDelivery: "none", image: { reading: true, secretCheckPending: true } }),

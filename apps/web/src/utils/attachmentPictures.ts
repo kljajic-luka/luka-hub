@@ -83,7 +83,7 @@ export function pictureTruth(block: AttachmentPreviewBlock, engineLabel: string)
   }
   if (delivery.kind === "text_only") {
     if (block.image?.secretHeld) {
-      return `${engineLabel} gets only the redacted text below — the picture itself is held back because it may contain a secret.`;
+      return `${engineLabel} gets only the redacted text below. The picture itself is held back because it may contain a secret.`;
     }
     if (block.image?.pictureOmittedReason) {
       return `${engineLabel} gets only the text below. ${block.image.pictureOmittedReason}`;
