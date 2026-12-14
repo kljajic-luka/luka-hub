@@ -827,6 +827,13 @@ function mapRunOutput(row: RunOutputRow): RunOutputRecord {
  */
 export class HubDatabase {
   private readonly db: DatabaseSync;
+  private readonly beforeCloseHooks = new Set<() => void>();
+
+  /** Register cleanup that must run synchronously before the SQLite handle closes. */
+  onBeforeClose(fn: () => void): () => void {
+    this.beforeCloseHooks.add(fn);
+    return () => { this.beforeCloseHooks.delete(fn); };
+  }
   startQuotaChecks(source: ConstructorParameters<typeof QuotaKickoff>[1]) {
     return new QuotaKickoff(this.db, source);
   }
@@ -1457,6 +1464,14 @@ export class HubDatabase {
   }
 
   close(): void {
+    for (const hook of [...this.beforeCloseHooks]) {
+      try {
+        hook();
+      } catch {
+        // Ignore teardown hook errors while closing the database.
+      }
+    }
+    this.beforeCloseHooks.clear();
     try {
       if (this.dbPath !== ":memory:") {
         this.db.exec("PRAGMA wal_checkpoint(TRUNCATE);");

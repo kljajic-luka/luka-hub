@@ -192,9 +192,11 @@ export class ChangeHistory {
   }
 
   /** Reconcile after a restart: end turns nobody will finish, and say which captures are gone. */
-  async recover(): Promise<void> {
+  async recover(signal?: AbortSignal): Promise<void> {
     await this.reviews.settled();
+    if (signal?.aborted) return;
     for (const { threadId } of this.store.all()) {
+      if (signal?.aborted) return;
       const state = this.store.get(threadId);
       if (!state) continue;
       const next: HistoryState = { ...state };
@@ -213,12 +215,15 @@ export class ChangeHistory {
       }
       if (JSON.stringify(next) !== JSON.stringify(state)) await this.save(threadId, next, true);
     }
-    await this.sweep();
+    if (signal?.aborted) return;
+    await this.sweep(signal);
   }
 
   /** Archived copies expire after seven days. A turn in flight keeps its thread. */
-  async sweep(): Promise<void> {
+  async sweep(signal?: AbortSignal): Promise<void> {
+    if (signal?.aborted) return;
     for (const { threadId, archivedAt } of this.store.all()) {
+      if (signal?.aborted) return;
       if (!archivedAt || this.now() - Date.parse(archivedAt) < ARCHIVE_RETENTION_MS) continue;
       const state = this.store.get(threadId);
       if (!state || state.turn || !dirs(state).size) continue;
@@ -229,6 +234,7 @@ export class ChangeHistory {
         ...(state.last ? { last: { ...state.last, capture: undefined, reason: state.last.reason ?? reason } } : {})
       }, true);
     }
+    if (signal?.aborted) return;
     await this.reviews.collect();
   }
 

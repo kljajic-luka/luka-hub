@@ -1,11 +1,11 @@
 # State
 
-Updated: 2026-12-14T16:00:00.000Z
+Updated: 2026-12-14T15:25:00.000Z
 
 ## Done
+- **Audit slice 1 (2026-12-14, `fix/trustworthy-verification`)** Saved engineering audit; split Calm audit results, strict `--only`, gallery manifest, fast preflight, recovery teardown fix.
 - **Calm 06 (2026-12-14, `feat/calm-finished-replies`)** Calm replies: plain model and duration, Copy and Reply options; Hand off inside. Mac thread 27 controls.
 - **Auto-runs slice 4 (2026-12-14, `feat/auto-run-job-page`)** ADR 0065. A job opens on its result: one sentence, before and after, one action, Details.
-- **Calm 05 (2026-12-14, `feat/calm-message-bar`)** Calm Mac message bar: 5 controls, one status slot (Soot or a plain capsule), each change said once.
 
 Older entries and full text: `docs/archive/state-log.md`
 

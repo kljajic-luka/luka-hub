@@ -16,7 +16,8 @@ import { rollback } from "./craft/calmRollback.mjs";
 import { titleBar } from "./craft/calmTitleBar.mjs";
 import { messageBar } from "./craft/calmMessageBar.mjs";
 import { replies } from "./craft/calmReplies.mjs";
-import { CHECKS } from "./craft/config.mjs";
+import { CHECK_GROUPS, CHECKS } from "./craft/config.mjs";
+import { classifyCraftError, infraError, parseCraftArgs, summarizeCraftResults } from "./craft/runner.mjs";
 import { BASELINE, compareToBaseline, countByKey, lintTokens, readBaseline } from "./craft/lint.mjs";
 import { CEILING_MS, motionCeiling } from "./craft/motion.mjs";
 import { contrastMatrix, matrixMarkdown } from "./craft/tokens.mjs";
@@ -41,48 +42,73 @@ process.removeAllListeners("warning");
  * Which checks fail the gate lives in `ops/qa/craft/config.mjs`.
  */
 
-const args = process.argv.slice(2);
-const has = (f) => args.includes(f);
-const valueOf = (f) => (args.includes(f) ? args[args.indexOf(f) + 1] : undefined);
-if (has("--help") || has("-h")) {
+let opts;
+try {
+  opts = parseCraftArgs(process.argv.slice(2), Object.keys(CHECKS), CHECK_GROUPS);
+} catch (err) {
+  console.error(`craft: ${err instanceof Error ? err.message : String(err)}`);
+  process.exit(2);
+}
+if (opts.help) {
   console.log(fs.readFileSync(new URL(import.meta.url)).toString().match(/\/\*\*\n \* The craft gate[\s\S]*?\*\//)[0]);
   process.exit(0);
 }
 
+const browserIds = ["idle-chroma", "webfonts", "mac-conventions", "keyboard-motion", "press", "inspector", "inspector-overview", "changes-review", "review-comments", "files-context", "a11y-modes", "focus-ring", "sidebar-row-height", "auto-run-card", "auto-run-page", "stream-perf", "stream-shift", "composer", "tidy-stream", "thread-open", "calm-rollback", "calm-title-bar", "calm-message-bar", "calm-replies", ...CHECK_GROUPS["calm-audit"]];
+
 // --only a,b runs just those checks (the rest show as skipped), for working on one check.
-const only = valueOf("--only")?.split(",");
-if (only) for (const id of Object.keys(CHECKS)) if (!only.includes(id)) CHECKS[id] = { ...CHECKS[id], mode: "skip", until: "--only" };
+if (opts.only) {
+  for (const id of Object.keys(CHECKS)) {
+    if (!opts.only.includes(id)) CHECKS[id] = { ...CHECKS[id], mode: "skip", until: "--only" };
+  }
+}
+if (opts.staticOnly) {
+  for (const id of browserIds) {
+    if (CHECKS[id].mode !== "skip") CHECKS[id] = { ...CHECKS[id], mode: "skip", until: "--static" };
+  }
+}
 
 const results = [];
-function record(id, pass, summary, details) {
+function record(id, pass, summary, details, extra = {}) {
   const cfg = CHECKS[id];
-  results.push({ id, mode: cfg.mode, until: cfg.until, pass, summary, ...(details ? { details } : {}) });
+  const status = extra.status ?? (cfg.mode === "skip" ? "skipped" : pass ? "passed" : cfg.mode === "report" ? "advisory" : "failed");
+  const failureKind = status === "failed" ? (extra.failureKind ?? "app") : extra.failureKind;
+  results.push({
+    id,
+    mode: cfg.mode,
+    until: cfg.until,
+    status,
+    pass: status === "passed",
+    ...(failureKind ? { failureKind } : {}),
+    summary,
+    ...(details ? { details } : {})
+  });
 }
 
 // ---- static: contrast matrix ----
-if (CHECKS.contrast.mode !== "skip" || has("--matrix")) {
+if (CHECKS.contrast.mode !== "skip" || opts.matrix) {
   const rows = contrastMatrix(ROOT);
   const failing = rows.filter((r) => !r.pass);
   const worst = failing.slice(0, 6).map((r) => `${r.theme} ${r.token} on ${r.surface}: ${r.missing ? `missing ${r.missing}` : `${r.ratio} < ${r.min}`}`);
   record("contrast", failing.length === 0, `${rows.length - failing.length}/${rows.length} pairs pass`, worst.length ? worst : undefined);
-  if (has("--matrix")) console.log(`\n${matrixMarkdown(rows)}`);
+  if (opts.matrix) console.log(`\n${matrixMarkdown(rows)}`);
 }
 
 // ---- static: token lint ----
-{
+if (CHECKS["token-lint"].mode !== "skip" || opts.updateBaseline) {
   const hits = lintTokens(ROOT);
   const baseline = readBaseline(ROOT);
-  if (has("--update-baseline")) {
+  if (opts.updateBaseline) {
     const counts = countByKey(hits);
     const raised = Object.entries(counts).filter(([k, n]) => n > (baseline[k] ?? 0));
-    if (raised.length && Object.keys(baseline).length && !has("--allow-raise")) {
+    if (raised.length && Object.keys(baseline).length && !opts.allowRaise) {
       console.error(`craft: refusing to raise the baseline for ${raised.map(([k]) => k).join(", ")}; fix them or pass --allow-raise with a reason in the PR.`);
       process.exit(1);
     }
     fs.writeFileSync(path.join(ROOT, BASELINE), `${JSON.stringify({ note: "Token-lint violations that existed before their slice cleaned them (ADR 0048). Only ever shrinks.", counts }, null, 2)}\n`);
     console.log(`craft: baseline now ${hits.length} known violation(s).`);
   }
-  const cmp = compareToBaseline(hits, has("--update-baseline") ? countByKey(hits) : baseline);
+  const cmp = compareToBaseline(hits, opts.updateBaseline ? countByKey(hits) : baseline);
   const details = cmp.over.flatMap((o) => o.hits.slice(0, 4).map((h) => `${h.file}:${h.line} ${h.rule} ${h.text}`));
   record("token-lint", cmp.over.length === 0, `${cmp.total} known (baseline ${cmp.baselineTotal}), ${cmp.over.reduce((a, o) => a + o.count - o.baseline, 0)} new`, details.length ? details : undefined);
 }
@@ -94,17 +120,20 @@ if (CHECKS["motion-ceiling"].mode !== "skip") {
 }
 
 // ---- browser checks ----
-const browserIds = ["idle-chroma", "webfonts", "mac-conventions", "keyboard-motion", "press", "inspector", "inspector-overview", "changes-review", "review-comments", "files-context", "a11y-modes", "focus-ring", "sidebar-row-height", "auto-run-card", "auto-run-page", "stream-perf", "stream-shift", "composer", "tidy-stream", "thread-open", "calm-rollback", "calm-title-bar", "calm-message-bar", "calm-replies", "calm-audit"];
-const streamSeconds = Number(valueOf("--stream-seconds") ?? 20);
-const wantBrowser = !has("--static") && browserIds.some((id) => CHECKS[id].mode !== "skip");
+const streamSeconds = opts.streamSeconds;
+const wantBrowser = !opts.staticOnly && browserIds.some((id) => CHECKS[id].mode !== "skip");
 if (wantBrowser) {
   const chromeBin = findChrome();
   if (!chromeBin) {
     if (process.env.CI === "true") {
-      console.error("craft: no Chrome found in CI.");
-      process.exit(1);
+      for (const id of browserIds) {
+        if (CHECKS[id].mode !== "skip") record(id, false, "infra: no Chrome found in CI", undefined, { status: "failed", failureKind: "infra" });
+      }
+    } else {
+      for (const id of browserIds) {
+        if (CHECKS[id].mode !== "skip") record(id, false, "no Chrome on this machine (set CHROME_BIN)", undefined, { status: "unavailable", failureKind: "infra" });
+      }
     }
-    for (const id of browserIds) if (CHECKS[id].mode !== "skip") record(id, true, "not run: no Chrome on this machine (set CHROME_BIN)");
   } else {
     await runBrowser(chromeBin);
   }
@@ -112,7 +141,6 @@ if (wantBrowser) {
 
 async function runBrowser(chromeBin) {
   const out = fs.mkdtempSync(path.join(os.tmpdir(), "luka-hub-craft-out-"));
-  console.log(`craft: build ${ensureBuild(out)}`);
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "luka-hub-craft-"));
   let hub;
   let chrome;
@@ -123,11 +151,29 @@ async function runBrowser(chromeBin) {
   };
   process.on("exit", stop);
   try {
+    try {
+      console.log(`craft: build ${ensureBuild(out)}`);
+    } catch (err) {
+      throw infraError(`ensureBuild failed: ${err instanceof Error ? err.message : String(err)}`, err);
+    }
     // The agy replay streams a long fixture turn for the stream checks (ADR 0048 C2/C3).
     const agyReplay = writeLongStream(path.join(scratch, "long-stream.jsonl"), { seconds: streamSeconds + 25, wordsPerSecond: 30 });
-    hub = await bootHub(scratch, { agyReplay });
-    const { wsUrl } = await launchChrome(chromeBin, path.join(scratch, "chrome"), { onSpawn: (c) => (chrome = c), args: MOUSE_ARGS });
-    browser = await connect(wsUrl);
+    try {
+      hub = await bootHub(scratch, { agyReplay });
+    } catch (err) {
+      throw infraError(`QA hub failed to start: ${err instanceof Error ? err.message : String(err)}`, err);
+    }
+    let wsUrl;
+    try {
+      ({ wsUrl } = await launchChrome(chromeBin, path.join(scratch, "chrome"), { onSpawn: (c) => (chrome = c), args: MOUSE_ARGS }));
+    } catch (err) {
+      throw infraError(`Chrome failed to start: ${err instanceof Error ? err.message : String(err)}`, err);
+    }
+    try {
+      browser = await connect(wsUrl);
+    } catch (err) {
+      throw infraError(`CDP connect failed: ${err instanceof Error ? err.message : String(err)}`, err);
+    }
     const open = async (theme) => {
       const page = await browser.page();
       await page.setViewport({ width: 1440, height: 900, mobile: false, scale: 1 });
@@ -1034,32 +1080,60 @@ async function runBrowser(chromeBin) {
       await page.close();
     }
 
-    const proof = valueOf("--calm-out");
-    if (CHECKS["calm-rollback"].mode !== "skip") {
-      await rollback(browser, path.join(scratch, "rollback"), proof);
-      record("calm-rollback", true, "⌘K twice during a stream, queued chip, draft, selection and Settings reload at both widths");
+    const proof = opts.calmOut;
+    for (const [id, runCalmCheck] of [
+      ["calm-rollback", async () => {
+        await rollback(browser, path.join(scratch, "rollback"), proof);
+        record("calm-rollback", true, "⌘K twice during a stream, queued chip, draft, selection and Settings reload at both widths");
+      }],
+      ["calm-title-bar", async () => {
+        const notes = await titleBar(browser, path.join(scratch, "title-bar"), proof);
+        record("calm-title-bar", true, "2 controls at rest, 8 menu actions by pointer and keys, ⌃O, 79/80% on both windows, out, stale, dirty, and every send went out", notes);
+      }],
+      ["calm-message-bar", async () => {
+        const notes = await messageBar(browser, path.join(scratch, "message-bar"), proof);
+        record("calm-message-bar", true, "5 controls at rest in On, Quiet and Off with 0 px drift; Tidy up at 40 characters, Context at 70%; working, done, failed and needs you each said once; a failure and a question stayed with a draft typed", notes);
+      }],
+      ["calm-replies", async () => {
+        const notes = await replies(browser, path.join(scratch, "replies"), proof);
+        record("calm-replies", true, "model and duration in plain text, Copy and Reply options on the newest reply, older actions on hover and Tab, every old action a row of the menu or the phone's sheet, 44 pt on iPhone, prose and selection untouched", notes);
+      }]
+    ]) {
+      if (CHECKS[id].mode === "skip") continue;
+      try {
+        await runCalmCheck();
+      } catch (err) {
+        const failureKind = classifyCraftError(err);
+        if (failureKind === "infra") throw err;
+        record(id, false, `app: ${err instanceof Error ? err.message.slice(0, 1200) : String(err)}`, undefined, { status: "failed", failureKind: "app" });
+      }
     }
-    if (CHECKS["calm-title-bar"].mode !== "skip") {
-      const notes = await titleBar(browser, path.join(scratch, "title-bar"), proof);
-      record("calm-title-bar", true, "2 controls at rest, 8 menu actions by pointer and keys, ⌃O, 79/80% on both windows, out, stale, dirty, and every send went out", notes);
-    }
-    if (CHECKS["calm-message-bar"].mode !== "skip") {
-      const notes = await messageBar(browser, path.join(scratch, "message-bar"), proof);
-      record("calm-message-bar", true, "5 controls at rest in On, Quiet and Off with 0 px drift; Tidy up at 40 characters, Context at 70%; working, done, failed and needs you each said once; a failure and a question stayed with a draft typed", notes);
-    }
-    if (CHECKS["calm-replies"].mode !== "skip") {
-      const notes = await replies(browser, path.join(scratch, "replies"), proof);
-      record("calm-replies", true, "model and duration in plain text, Copy and Reply options on the newest reply, older actions on hover and Tab, every old action a row of the menu or the phone's sheet, 44 pt on iPhone, prose and selection untouched", notes);
-    }
-    if (CHECKS["calm-audit"].mode !== "skip") {
-      const samples = await auditCalm(browser, scratch, proof);
-      const failures = samples.flatMap(s => s.issues.map(i => `${s.name} ${i.rule} ${i.target.join(" ")}: ${i.reason}`));
-      const rows = samples.map(s => `${s.name} ${s.historical ? "historical " + s.historical.length + ", " : ""}${s.total} visible${s.fixture === "idle" ? ", " + s.fixed + " fixed" : ""}, AX ${s.exposed}, ${JSON.stringify(s.regions)}`);
-      record("calm-audit", !failures.length, `${samples.length} samples, +1 probe, ${failures.length} axe violations`, [...rows, ...failures]);
+    if (CHECK_GROUPS["calm-audit"].some((id) => CHECKS[id].mode !== "skip")) {
+      const audit = await auditCalm(browser, scratch, proof);
+      const integrityKind = audit.errors.length > 0 && audit.errors.every((e) => classifyCraftError(e.error) === "infra") ? "infra" : "app";
+      if (CHECKS["calm-audit-integrity"].mode !== "skip") {
+        record("calm-audit-integrity", audit.integrity.pass, audit.integrity.summary, audit.integrity.details.length ? audit.integrity.details : undefined, { failureKind: integrityKind });
+      }
+      if (CHECKS["calm-audit-a11y"].mode !== "skip") {
+        record("calm-audit-a11y", audit.accessibility.pass, audit.accessibility.summary, audit.accessibility.details.length ? audit.accessibility.details : undefined);
+      }
+      if (CHECKS["calm-audit-historical"].mode !== "skip") {
+        record("calm-audit-historical", audit.historical.pass, audit.historical.summary, audit.historical.details.length ? audit.historical.details : undefined);
+      }
+      if (CHECKS["calm-audit-counts"].mode !== "skip") {
+        record("calm-audit-counts", audit.counts.pass, audit.counts.summary, audit.counts.details.length ? audit.counts.details : undefined);
+      }
+      if (CHECKS["calm-audit-budgets"].mode !== "skip") {
+        record("calm-audit-budgets", audit.budgets.pass, audit.budgets.summary, audit.budgets.details.length ? audit.budgets.details : undefined);
+      }
     }
   } catch (err) {
+    const failureKind = classifyCraftError(err);
+    const msg = `${failureKind}: ${err instanceof Error ? err.message.slice(0, 1200) : String(err)}`;
     for (const id of browserIds) {
-      if (CHECKS[id].mode !== "skip" && !results.some((r) => r.id === id)) record(id, false, `browser run failed: ${err instanceof Error ? err.message.slice(0, 1200) : String(err)}`);
+      if (CHECKS[id].mode !== "skip" && !results.some((r) => r.id === id)) {
+        record(id, false, msg, undefined, { status: "failed", failureKind });
+      }
     }
   } finally {
     await browser?.shutdown();
@@ -1122,17 +1196,29 @@ async function waitInPage(page, expression, ms) {
 
 // ---- summary ----
 for (const [id, cfg] of Object.entries(CHECKS)) {
-  if (cfg.mode === "skip" && !results.some((r) => r.id === id)) results.push({ id, mode: "skip", until: cfg.until, pass: true, summary: `turns on in ${cfg.until}` });
+  if (cfg.mode === "skip" && !results.some((r) => r.id === id)) {
+    const reason = cfg.until === "--only" || cfg.until === "--static" ? `skipped (${cfg.until})` : `turns on in ${cfg.until}`;
+    results.push({ id, mode: "skip", until: cfg.until, status: "skipped", pass: false, summary: reason });
+  }
 }
 results.sort((a, b) => Object.keys(CHECKS).indexOf(a.id) - Object.keys(CHECKS).indexOf(b.id));
-let failed = false;
 for (const r of results) {
-  const status = r.mode === "skip" ? "skip" : r.pass ? "ok" : r.mode === "enforce" ? "FAIL" : "note";
-  if (status === "FAIL") failed = true;
+  const statusLabel =
+    r.status === "skipped"
+      ? "skip"
+      : r.status === "unavailable"
+        ? "unav"
+        : r.status === "passed"
+          ? "ok  "
+          : r.status === "advisory"
+            ? "note"
+            : `FAIL [${r.failureKind ?? "app"}]`;
   const tag = r.mode === "report" ? ` (report until ${r.until})` : "";
-  console.log(`${status.padEnd(4)} ${r.id.padEnd(19)} ${r.summary}${tag}`);
-  if (r.details && status !== "skip") for (const d of r.details) console.log(`       ${d}`);
+  console.log(`${statusLabel.padEnd(12)} ${r.id.padEnd(22)} ${r.summary}${tag}`);
+  if (r.details && r.status !== "skipped" && r.status !== "unavailable") for (const d of r.details) console.log(`               ${d}`);
 }
-if (valueOf("--json")) fs.writeFileSync(path.resolve(valueOf("--json")), `${JSON.stringify({ at: new Date().toISOString(), results }, null, 2)}\n`);
-console.log(failed ? "craft: FAILED" : "craft: passed");
-process.exit(failed ? 1 : 0);
+const summary = summarizeCraftResults(results);
+if (opts.jsonOut) fs.writeFileSync(path.resolve(opts.jsonOut), `${JSON.stringify({ at: new Date().toISOString(), summary, results }, null, 2)}\n`);
+console.log(summary.summaryLine);
+console.log(summary.verdictLine);
+process.exit(summary.ok ? 0 : 1);
