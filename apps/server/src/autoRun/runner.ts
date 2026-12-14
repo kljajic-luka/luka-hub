@@ -1309,6 +1309,15 @@ export class AutoRunner {
   }
 
   private finish(id: string, patch: Partial<AutoRunRecord>, cause: EndCause): AutoRunRecord {
+    // Row 7: once a pull request is open, a run that breaks leaves it for Luka. Another try
+    // would start from main and open a second one next to it.
+    const open = this.ledger.get(id);
+    if (open?.prUrl && !open.dryRun && (cause.cause === "broke" || cause.cause === "usage")) {
+      const how = cause.cause === "broke" ? cause.how : "usage";
+      const why: PrOpenWhy = how === "result" || how === "github" ? how : how === "checks" || how === "proof" || how === "conflict" ? "repairs" : "unfinished";
+      const { stranded: _stranded, ...rest } = patch;
+      return this.finish(id, { ...rest, status: "ready" }, { cause: "pr-open", why, ...(cause.text ? { text: cause.text } : {}) });
+    }
     const end = this.endFor(id, cause);
     const rec = this.patch(id, { ...patch, end, ...(patch.reasons ? {} : { reasons: [end.sentence] }) }) ?? (this.ledger.get(id) as AutoRunRecord);
     this.log(`${laneLabel(rec.slot)} ${id}: ${rec.status}${rec.reasons?.length ? ` (${rec.reasons.join(" ")})` : ""}${rec.prUrl ? ` ${rec.prUrl}` : ""}`);
@@ -1497,7 +1506,7 @@ export class AutoRunner {
           return (result = stopped("during the local checks; nothing was pushed"));
         }
         if (verdict !== "ok") {
-          const next = this.repairOrHold(id, p, verdict, false);
+          const next = this.repairOrHold(id, p, verdict, Boolean(this.ledger.get(id)?.prUrl));
           if ("record" in next) return (result = next.record);
           turn = next.turn;
           continue;

@@ -426,6 +426,39 @@ const ROWS: Row[] = [
     also: (rec) => expect(rec.repairs?.map((r) => r.kind)).toEqual(["review", "review"])
   },
   {
+    // Live, 2026-12-14: this ended as "another try" and left its pull request next to a new one.
+    row: 7,
+    name: "the review sent it back and the local checks then stay red: the pull request waits, no twin starts",
+    hub: {
+      review: (p) => ({ text: block(p) }),
+      shell: (() => {
+        let opened = false;
+        return {
+          on: (cmd: string, args: readonly string[]) => {
+            if (cmd === "gh" && args[0] === "pr" && args[1] === "create") opened = true;
+            return opened && cmd === "npm" && args[0] === "run" && args[1] === "test" ? { code: 1, stdout: "Error: the suite is red" } : undefined;
+          }
+        };
+      })()
+    },
+    run: once(),
+    want: { status: "ready", kind: "pr-open", sentence: "It was still not right after two repairs. The change waits as a pull request.", group: "needs-you", action: "look", job: "needs-luka", pushed: true }
+  },
+  {
+    row: 7,
+    name: "the agent crashed while it answered the review, without a result: the pull request waits",
+    hub: {
+      review: (p) => ({ text: block(p) }),
+      agent: (input, n) => {
+        if (n === 1) return writes()(input);
+        fs.rmSync(path.join(input.addDirs[0], "result.json"));
+        return { errors: ["spawn agy EPIPE"] };
+      }
+    },
+    run: once(),
+    want: { status: "ready", kind: "pr-open", sentence: "The agent stopped before the repair was done. The change waits as a pull request.", group: "needs-you", action: "look", job: "needs-luka", pushed: true }
+  },
+  {
     row: 7,
     name: "merging was off for this run",
     run: once(1, { noMerge: true }),

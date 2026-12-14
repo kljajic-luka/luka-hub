@@ -109,7 +109,7 @@ export function endView(end: AutoRunEnd): AutoRunEndView {
 export const MAX_TRIES = 3;
 
 /** Why a PR was left open (row 7). */
-export type PrOpenWhy = "no-proof" | "review-blocked" | "review-missing" | "answered" | "ci" | "no-merge" | "stopped" | "github" | "result" | "repairs" | "lost" | "restart" | "gate";
+export type PrOpenWhy = "no-proof" | "review-blocked" | "review-missing" | "answered" | "ci" | "no-merge" | "stopped" | "github" | "result" | "repairs" | "unfinished" | "lost" | "restart" | "gate";
 /** How a try broke (rows 8 and 9, and what the table does not name). */
 export type BrokeHow = "result" | "crash" | "timeout" | "budget" | "checks" | "proof" | "conflict" | "setup" | "github" | "rate-limit" | "no-agent";
 
@@ -207,6 +207,7 @@ const PR_OPEN: Record<PrOpenWhy, string> = {
   github: "GitHub did not answer, so the change waits as a pull request.",
   result: "The agent's result could not be read. The change waits as a pull request.",
   repairs: "It was still not right after two repairs. The change waits as a pull request.",
+  unfinished: "The agent stopped before the repair was done. The change waits as a pull request.",
   lost: "Another run took this job over. The change waits as a pull request.",
   restart: "The hub restarted before the merge. The change waits as a pull request.",
   gate: "The merge gate said no, so the change waits for your look."
