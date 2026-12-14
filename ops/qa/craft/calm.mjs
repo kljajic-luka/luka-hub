@@ -30,6 +30,7 @@ export function visibleControls(doc = document, legacy = false) {
   return controls;
 }
 
+/** Counts and axe findings of a page the caller has settled. */
 export async function measure(page, legacy) {
   const controls = await page.evaluate(`(${visibleControls})()`);
   const historical = legacy ? await page.evaluate(`(${visibleControls})(document, true)`) : undefined;
@@ -37,7 +38,7 @@ export async function measure(page, legacy) {
   for (const { region } of controls) regions[region] = (regions[region] ?? 0) + 1;
   const { nodes } = await page.cdp("Accessibility.getFullAXTree");
   const exposed = nodes.filter(n => !n.ignored).length;
-  const issues = await accessibilityIssues(page);
+  const issues = await axeFindings(page);
   const fixed = controls.filter(c => !c.row).length;
   return { total: controls.length, fixed, regions, exposed, controls, historical, issues };
 }
@@ -61,6 +62,10 @@ export async function settleSurface(page) {
 /** Settles first: text halfway through a fade has a contrast nobody is shown. */
 export async function accessibilityIssues(page) {
   await settleSurface(page);
+  return axeFindings(page);
+}
+
+async function axeFindings(page) {
   await page.evaluate(axe.source);
   return page.evaluate(`axe.run(document, {
     runOnly: { type: "tag", values: ["wcag2a","wcag2aa","wcag21a","wcag21aa","wcag22aa"] },
