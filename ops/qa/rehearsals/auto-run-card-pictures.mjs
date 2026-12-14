@@ -84,7 +84,8 @@ for (const view of VIEWS) {
           if (!view.mobile && m.width !== 372) bad.push(`the card is ${m.width} px wide, not 372`);
           for (const re of BANNED_ON_CARD) if (re.test(m.text)) bad.push(`banned on the card: ${re} in "${m.text}"`);
           for (const c of m.coloured) bad.push(`colour that is not "needs you": ${c}`);
-          if (m.amber !== glance.needsYou.length) bad.push(`${m.amber} amber dot(s) for ${glance.needsYou.length} that need Luka`);
+          const dots = glance.needsYou.length + (glance.moreNeedYou > 0 ? 1 : 0);
+          if (m.amber !== dots) bad.push(`${m.amber} amber dot(s), expected ${dots}`);
         }
         for (const b of bad) problems.push(`${id}: ${b}`);
         report.push({ id, words: m?.words, pressables: m?.pressables.length, width: m?.width, height: m?.height, problems: bad });

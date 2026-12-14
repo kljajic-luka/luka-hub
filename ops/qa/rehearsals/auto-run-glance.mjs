@@ -451,32 +451,38 @@ assert.ok((await cardText()).includes("Paused 2 jobs are waiting Resume"), await
 const QUESTION = "Should the input shrink at once, or after a short pause?";
 plan({
   when: [
-    { has: "it must shrink back to one line", turnMs: 9000, result: { outcome: "decision", question: QUESTION, body: "Both fit your note. At once feels faster; a pause avoids a jump while you still type.", notice: "It needs your call." } },
+    { has: "it must shrink back to one line", turnMs: 40_000, result: { outcome: "decision", question: QUESTION, body: "Both fit your note. At once feels faster; a pause avoids a jump while you still type.", notice: "It needs your call." } },
     { has: PICKED, turnMs: 1500, result: { outcome: "protected", paths: ["apps/server/src/autoRun/runner.ts"], body: "The run is marked stopped only after the agent's process is gone. The fix is in the runner's stop().", notice: "The fix is in the runner." } }
   ]
 });
 await openCard(VIEWS[0]);
 const resume = await realClick("Resume", buttonText("Resume"));
 await until("the hub to run again", async () => ((await state()).paused === false ? true : null), 10_000);
-await until("the first job to be building", async () => ((await state()).glance.running[0]?.title === longJob.shortTitle ? true : null), 60_000);
+// The picked job ends first: its fix is in a protected place, so it waits for Luka.
+const blocked = await until("the picked run to end", endedRunOf(pickedJob.id), 120_000, 500);
+assert.deepEqual({ kind: blocked.end.kind, sentence: blocked.end.sentence, action: blocked.end.action }, { kind: "protected", sentence: "The fix is in the auto-runner itself, which a run may not change.", action: "fix" });
+assert.equal(blocked.agent.family, "Gemini", "the picked agent ran it");
+assert.equal(job(pickedJob.id).status, "needs-luka");
+// The moment of the approved picture: one job running, one that needs Luka.
+await until("the long job to be building", async () => {
+  const g = (await state()).glance;
+  return g.running[0]?.title === longJob.shortTitle && g.running[0].step === 0 && g.running[0].now !== "Getting ready" ? true : null;
+}, 60_000);
 await until("the running job to be the card's top", async () => {
   const t = await cardText();
-  return t?.startsWith("Gemini 4 Hydrogen") && t.includes(longJob.shortTitle) && /Building Check Merge|Built Checking Merge/.test(t) ? true : null;
+  return t?.startsWith("Gemini 4 Hydrogen") && t.includes(`${longJob.shortTitle} `) && t.includes("Building Check Merge") && t.includes(`${pickedJob.shortTitle} The fix is in the auto-runner itself Fix`) ? true : null;
 }, 10_000);
-assert.equal(await pill(), "Auto-runs: 1 building");
-await limits("one job running");
-await page.screenshot(path.join(SHOTS, "03-running-1440-dark.png"));
-ok("Resume is one real press, and the first job starts by itself", `button ${resume.w}x${resume.h}; ${await cardText()}`);
+assert.equal(await pill(), "Auto-runs: Needs you", "the pill says the heaviest thing");
+assert.equal((await limits("one job running, one needs Luka")).amber, 1, "one amber dot");
+ok("Resume is one real press; the jobs start by themselves, and the card shows the running job over the one that needs Luka", `button ${resume.w}x${resume.h}; ${await cardText()}`);
+await shootAll("03-running-and-needs-you");
 
 const decided = await until("the decision run to end", endedRunOf(longJob.id), 120_000, 500);
 assert.deepEqual({ status: decided.status, kind: decided.end.kind, sentence: decided.end.sentence, group: decided.end.group, action: decided.end.action }, { status: "held", kind: "decision", sentence: QUESTION, group: "needs-you", action: "answer" });
 assert.deepEqual(decided.agent, { engine: "antigravity", family: "Gemini", model: "Gemini 4 Hydrogen", effort: "high" });
 assert.deepEqual({ status: job(longJob.id).status, end: job(longJob.id).end, attempts: job(longJob.id).attempts }, { status: "needs-luka", end: "decision", attempts: 1 });
 assert.ok(fs.readFileSync(path.join(stateDir, "auto-run", "runs", decided.id, "prompt.md"), "utf8").includes("it must shrink back to one line."), "the whole note reached the agent's prompt");
-const blocked = await until("the picked run to end", endedRunOf(pickedJob.id), 120_000, 500);
-assert.deepEqual({ kind: blocked.end.kind, sentence: blocked.end.sentence, action: blocked.end.action }, { kind: "protected", sentence: "The fix is in the auto-runner itself, which a run may not change.", action: "fix" });
-assert.equal(blocked.agent.family, "Gemini", "the picked agent ran it");
-assert.equal(job(pickedJob.id).status, "needs-luka");
+await openCard(VIEWS[0]);
 await until("both to need Luka on the card", async () => {
   const t = await cardText();
   return t?.includes(`${pickedJob.shortTitle} The fix is in the auto-runner itself Fix`) && t.includes(`${longJob.shortTitle} ${QUESTION} Answer`) ? true : null;
@@ -512,10 +518,10 @@ assert.deepEqual({ status: job(vague.id).status, end: job(vague.id).end, attempt
 await openCard(VIEWS[0]);
 const three = await limits("three need Luka");
 assert.ok(three.text.includes("Gemini couldn't make it happen in two tries Add detail") && three.text.includes("1 more need you"), three.text);
-assert.ok(!three.text.includes(longJob.shortTitle), "the oldest of the three is folded away");
+assert.ok(!three.text.includes(pickedJob.shortTitle), "the one that has waited longest is folded away");
 await page.screenshot(path.join(SHOTS, "05-more-need-you-1440-dark.png"));
 await realClick("1 more need you", within(CARD, "button.glance-row", "1 more need you"));
-await until("the third to unfold in place", async () => ((await cardText())?.includes(`${longJob.shortTitle} ${QUESTION} Answer`) ? true : null), 5_000);
+await until("the third to unfold in place", async () => ((await cardText())?.includes(`${pickedJob.shortTitle} The fix is in the auto-runner itself Fix`) ? true : null), 5_000);
 ok("a claim without proof gets a second try that knows about the first; three that need Luka show as two and a count", three.text);
 
 // 8. Stop in the job's thread, and Try again there. -------------------------------------------
@@ -553,7 +559,7 @@ const hover = await page.evaluate(`(() => { const b = [...document.querySelector
 assert.ok(hover, "a message has a More menu");
 await page.cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x: hover.x, y: hover.y, button: "none", buttons: 0 });
 await realClick("More actions", `[...document.querySelectorAll('button[aria-label="More actions"]')].pop()`);
-await realClick("Queue as Auto Run", `[...document.querySelectorAll('[role="dialog"] button, .menu button')].find((b) => b.textContent.trim() === "Queue as Auto Run")`);
+await realClick("Queue as Auto Run", `[...document.querySelectorAll(".menu button")].find((b) => b.textContent.trim().toLowerCase() === "queue as auto run")`);
 await page.waitFor(".glance-card", 5_000);
 await until("the input to have the focus", inputFocused, 5_000);
 const seeded = await page.evaluate(`${INPUT}.value`);
@@ -668,7 +674,7 @@ await page.screenshot(path.join(SHOTS, "07-undo-asks-1440-dark.png"));
 const undoAt = new Date().toISOString();
 await realClick("Undo it?", `${BAR}.querySelector('button[aria-label^="Undo it"]')`);
 const undo = await until("the hub to take the Undo", async () => (await state()).runs.find((r) => r.id === decided.id)?.revert ?? null, 30_000);
-ok("Undo is in the job's thread, asks once in the same button, and reaches the hub", `on a run marked merged in the scratch ledger; the revert went as far as the stub gh: ${undo.status}${undo.reason ? ` (${undo.reason})` : ""}`);
+ok("Undo is in the job's thread, asks once in the same button, and reaches the hub", `on a run marked merged in the scratch ledger; the hub took the Undo (revert ${undo.status}); a real revert needs GitHub`);
 
 // 14. The phone: the pill opens a bottom sheet with the same card. ----------------------------
 await fresh(VIEWS[2], `${base}/`);
