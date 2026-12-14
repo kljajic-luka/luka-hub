@@ -686,12 +686,13 @@ extension ComposerUITests {
     openThread(title, clear: false)
     wait("the draft's words to load") { self.fieldText == "Compare these two cards in order." }
 
-    // Pick Codex by hand from the agent status menu.
-    let agentBtn = app.webViews.buttons.matching(NSPredicate(format: "label CONTAINS 'Open agent status'")).firstMatch
-    XCTAssertTrue(agentBtn.waitForExistence(timeout: 15), "agent status button missing")
-    agentBtn.tap()
-    let codexChoice = app.webViews.buttons.matching(NSPredicate(format: "label CONTAINS 'Codex'")).firstMatch
-    XCTAssertTrue(codexChoice.waitForExistence(timeout: 10), "Codex option missing in agent picker")
+    // Pick Codex by hand from the ＋ menu's Agent submenu.
+    plus.tap()
+    let agent = app.buttons.containing(NSPredicate(format: "label BEGINSWITH %@", "Agent")).firstMatch
+    XCTAssertTrue(agent.waitForExistence(timeout: 5), "Agent menu row missing in ＋ menu")
+    agent.tap()
+    let codexChoice = app.buttons["Codex"]
+    XCTAssertTrue(codexChoice.waitForExistence(timeout: 5), "Codex option missing in Agent submenu")
     codexChoice.tap()
 
     let tile2 = app.webViews.descendants(matching: .any)
