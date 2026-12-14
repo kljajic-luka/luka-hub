@@ -6,7 +6,7 @@ import type { AgentTurn } from "../src/autoRun/agentTurn.js";
 import { SIZE_LIMITS } from "../src/autoRun/guardrails.js";
 import { CLAUDE_SLOT } from "../src/autoRun/lanes.js";
 import { buildRepairPrompt, clipWords, parseClaim, renderBoard, repairSummary } from "../src/autoRun/prompt.js";
-import { AutoRunner, MAX_REPAIRS, isBehindMain, outputTail, type ClaudeLane, type Shell } from "../src/autoRun/runner.js";
+import { AutoRunner, MAX_REPAIRS, failedTestFiles, isBehindMain, outputTail, type ClaudeLane, type Shell } from "../src/autoRun/runner.js";
 import type { Reviewer } from "../src/autoRun/review.js";
 import type { FindingStore } from "../src/autoRun/findings.js";
 import { HubDatabase } from "../src/db.js";
@@ -240,6 +240,32 @@ describe("repair turns", () => {
     expect(agent.inputs[1].prompt).toContain("src/a.ts:3:1 error no-unused-vars");
     expect(agent.inputs[1].prompt).not.toContain("\u001b[");
     expect(rec.repairs?.map((r) => r.kind)).toEqual(["checks"]);
+  });
+
+  it("a test file that is red only because the Mac is busy gets one more run, alone; a real red still goes back", async () => {
+    const red = "\u001b[31m FAIL \u001b[39m apps/server/test/changesRoutes.test.ts > history > gate\nTestTimeoutError: Test timed out in 5000ms.\n FAIL  apps/web/test/a.test.tsx > b\n FAIL  apps/web/test/a.test.tsx > c\n";
+    const run = async (aloneCode: number) => {
+      let tests = 0;
+      const m = fakeShell({
+        numstat,
+        on: (cmd, args) => {
+          if (cmd === "npm" && args[1] === "test" && ++tests === 1) return { code: 1, stdout: red };
+          if (cmd === "npx" && args.includes("vitest") && args.includes("apps/web/test/a.test.tsx")) return { code: aloneCode, stdout: "" };
+          return undefined;
+        }
+      });
+      const rec = await fixture(m.shell, fakeTurn(writes()).turn).runOne(1, "");
+      return { rec, alone: m.calls.filter((c) => c.cmd === "npx" && c.args.includes("apps/web/test/a.test.tsx")) };
+    };
+    const busy = await run(0);
+    expect(busy.alone.map((c) => c.args)).toEqual([["--no-install", "vitest", "run", "apps/server/test/changesRoutes.test.ts", "apps/web/test/a.test.tsx"]]);
+    expect(busy.rec.repairs ?? []).toEqual([]);
+    expect(busy.rec.status).toBe("merged");
+    const real = await run(1);
+    expect(real.rec.repairs?.map((r) => r.kind)).toEqual(["checks"]);
+    // A run that broke in another way names no file it could try again.
+    expect(failedTestFiles("Error: Cannot find module vitest")).toEqual([]);
+    expect(failedTestFiles(`${red}⎯⎯ Unhandled Errors ⎯⎯\n`)).toEqual([]);
   });
 
   it("holds the run once the repair turns are used up, with the reason", async () => {

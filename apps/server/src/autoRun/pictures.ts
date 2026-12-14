@@ -56,6 +56,9 @@ interface Rect {
 
 /** Summed channel difference below this is anti-aliasing, not a change. */
 const TOLERANCE = 24;
+/** Above this an eye sees a single pixel change. Between the two it takes a patch of them. */
+const CLEAR = 60;
+const PATCH = 0.25;
 /** The grid the change is looked for on, in CSS pixels. */
 const CELL = 8;
 /** Fewer changed cells than this is noise. */
@@ -64,22 +67,30 @@ const PAD = 24;
 const MIN_W = 260;
 const MIN_H = 150;
 
-/** Which cells of two screenshots differ. Null when the sizes are not the same. */
-function diffCells(a: Raster, b: Raster, cell: number): { cols: number; rows: number; on: Uint8Array } | null {
+/**
+ * Which cells of two screenshots differ, or with `seen` only those where an eye would see it.
+ * Null when the sizes are not the same.
+ */
+function diffCells(a: Raster, b: Raster, cell: number, seen = false): { cols: number; rows: number; on: Uint8Array } | null {
   if (a.width !== b.width || a.height !== b.height) return null;
   const cols = Math.ceil(a.width / cell);
   const rows = Math.ceil(a.height / cell);
   const count = new Uint16Array(cols * rows);
+  const clear = new Uint16Array(cols * rows);
   for (let y = 0; y < a.height; y += 1) {
     const row = Math.floor(y / cell) * cols;
     for (let x = 0; x < a.width; x += 1) {
       const p = (y * a.width + x) * a.channels;
       const q = (y * b.width + x) * b.channels;
-      if (Math.abs(a.data[p] - b.data[q]) + Math.abs(a.data[p + 1] - b.data[q + 1]) + Math.abs(a.data[p + 2] - b.data[q + 2]) > TOLERANCE) count[row + Math.floor(x / cell)] += 1;
+      const d = Math.abs(a.data[p] - b.data[q]) + Math.abs(a.data[p + 1] - b.data[q + 1]) + Math.abs(a.data[p + 2] - b.data[q + 2]);
+      if (d <= TOLERANCE) continue;
+      count[row + Math.floor(x / cell)] += 1;
+      if (d > CLEAR) clear[row + Math.floor(x / cell)] += 1;
     }
   }
   const least = Math.max(2, Math.round(cell * cell * 0.03));
-  return { cols, rows, on: Uint8Array.from(count, (n) => (n >= least ? 1 : 0)) };
+  const patch = cell * cell * PATCH;
+  return { cols, rows, on: Uint8Array.from(count, (n, i) => ((seen ? clear[i] >= least || n >= patch : n >= least) ? 1 : 0)) };
 }
 
 /**
@@ -91,7 +102,7 @@ export function changedBox(before: readonly Raster[], after: readonly Raster[], 
   const [b0, b1] = before;
   const [a0, a1] = after;
   if (!b0 || !a0) return null;
-  const first = diffCells(b0, a0, cell);
+  const first = diffCells(b0, a0, cell, true);
   if (!first) return null;
   const { cols, rows } = first;
   const real = first.on.slice();

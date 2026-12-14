@@ -39,6 +39,15 @@ describe("what changed", () => {
     expect(changedBox([before], [image(390, 800, [[80, 400, 160, 40, 220]])])).toEqual({ x: 80, y: 400, w: 160, h: 40 });
   });
 
+  it("a few pixels an eye cannot see are not a change, a whole patch in a slightly new shade is", () => {
+    const before = [image(1440, 900), image(1440, 900)];
+    // The edge of a pulsing dot, as two builds of the hub drew it on 2026-12-14: 4 pixels a cell, 30 of 765 apart.
+    const edge: Box[] = [[24, 136, 4, 1, 30], [24, 144, 4, 1, 30], [24, 200, 4, 1, 30]];
+    expect(changedBox(before, [image(1440, 900, edge), image(1440, 900, edge)])).toBeNull();
+    const shade: Box = [80, 400, 160, 40, 30];
+    expect(changedBox(before, [image(1440, 900, [shade]), image(1440, 900, [shade])])).toEqual({ x: 80, y: 400, w: 160, h: 40 });
+  });
+
   it("a clock that moves by itself is not the change", () => {
     const clock = (shade: number): Box => [16, 16, 24, 16, shade];
     const change: Box = [80, 400, 160, 40, 220];

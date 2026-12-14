@@ -429,6 +429,18 @@ export function outputTail(text: string, maxLines = 40, maxChars = 4000): string
   const lines = plain.split("\n").filter((l) => l.trim());
   return lines.slice(-maxLines).join("\n").slice(-maxChars);
 }
+
+/** More red files than this is not a busy Mac. */
+const RETEST_MAX_FILES = 10;
+
+/** The test files vitest calls failed. None when the run broke in any other way, so it stays red. */
+export function failedTestFiles(output: string): string[] {
+  // eslint-disable-next-line no-control-regex
+  const plain = output.replace(/\u001b\[[0-9;]*m/g, "");
+  if (/Unhandled Errors?\b|Failed Suites/.test(plain)) return [];
+  return [...new Set([...plain.matchAll(/^\s*FAIL\s+([\w@./-]+\.test\.[cm]?[jt]sx?)(?=\s|$)/gm)].map((m) => m[1]))];
+}
+
 const MUTATING_TOOL = /write|replace|edit|create|delete|remove|move|rename|patch|run_command|commit|^bash$/i;
 
 /**
@@ -2691,9 +2703,27 @@ export class AutoRunner {
     for (const script of CHECK_SCRIPTS) {
       const res = await this.sh("npm", ["run", script], opt(STAGE_BUDGETS.checks.timeMs));
       if (res.aborted || signal?.aborted) return { ok: false, reasons: [], aborted: true };
+      if (res.code !== 0 && script === "test") {
+        const alone = await this.retestAlone(`${res.stdout}\n${res.stderr}`, opt(STAGE_BUDGETS.proof.timeMs));
+        if (signal?.aborted) return { ok: false, reasons: [], aborted: true };
+        if (alone) continue;
+      }
       if (res.code !== 0) return { ok: false, reasons: [`npm run ${script} failed (see checks.log).`], tail: outputTail(`${res.stdout}\n${res.stderr}`) };
     }
     return { ok: true, reasons: [] };
+  }
+
+  /**
+   * Several lanes test at the same time on one Mac, and a test with a five-second limit then
+   * fails on a change it has nothing to do with. The red files get one more run, alone. This
+   * only saves a try: the whole suite still has to pass in `verify` before anything merges.
+   */
+  private async retestAlone(output: string, options: ShellOptions): Promise<boolean> {
+    const files = failedTestFiles(output);
+    if (files.length === 0 || files.length > RETEST_MAX_FILES) return false;
+    const res = await this.withProofLock(() => this.sh("npx", ["--no-install", "vitest", "run", ...files], options));
+    if (res.code === 0) this.log(`[auto-run] ${files.length} test file(s) were red under load and passed alone: ${files.join(", ")}`);
+    return res.code === 0 && !res.aborted;
   }
 
   /** Retries transient GitHub/network failures with growing pauses while keeping commits and worktree intact (Row 16). */

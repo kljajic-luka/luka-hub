@@ -392,6 +392,7 @@ const pageLimits = async (name, allowed = "") => {
   for (const re of BANNED_ON_CARD) assert.ok(!re.test(shown), `${name}: banned in the result block (${re}): ${m.text}`);
   assert.deepEqual(m.coloured, [], `${name}: only "needs you" has colour on the page`);
   assert.equal(m.pageScrolls, false, `${name}: the page scrolls`);
+  assert.equal(await page.evaluate(`document.querySelectorAll('[data-review-badge], button[aria-label^="Review and merge"]').length`), 0, `${name}: a job's page offers no git buttons of its own`);
   return m;
 };
 const boxFocused = () => page.evaluate(`document.activeElement === ${BOX} || null`);
