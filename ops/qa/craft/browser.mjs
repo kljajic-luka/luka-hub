@@ -99,13 +99,17 @@ export function sidebarRowHeightsInPage() {
 
 /**
  * The calm sidebar's rows (ADR 0066 slice 11): each mini Soot is 16 px with crisp cells, an
- * active row says its state in words, and no thread has two rows.
+ * active row says its state in its accessible name and shows only an age or a clock, every title
+ * starts under its project's name, and no thread has two rows.
  */
 export function calmSidebarRowsInPage() {
   const problems = [];
   const rows = [...document.querySelectorAll('aside [data-craft="sidebar-row"][data-state]')];
   const titles = rows.map((row) => row.querySelector("button[title]")?.title.split("\n")[0] ?? "");
   for (const title of new Set(titles.filter((t, i) => titles.indexOf(t) !== i))) problems.push(`"${title}" has two rows`);
+  const WORD = { working: "Working", "needs-you": "Needs you", "done-unreviewed": "Done", error: "Failed" };
+  const starts = new Set([...document.querySelectorAll('aside [data-calm-project] .truncate')].map((el) => Math.round(el.getBoundingClientRect().left)));
+  if (starts.size > 1) problems.push(`titles start at ${[...starts].join(", ")} px, not on one line`);
   let poses = 0;
   for (const row of rows) {
     const state = row.dataset.state;
@@ -125,8 +129,9 @@ export function calmSidebarRowsInPage() {
     // Rows sit on rem spacing, so a pose may start between pixels; crisp edges keep each cell one pixel.
     if (pose.getAttribute("shape-rendering") !== "crispEdges") problems.push(`"${name}": pose is not drawn with crisp edges`);
     const words = row.querySelector("[data-row-meta]")?.textContent.trim() ?? "";
-    if (!words) problems.push(`"${name}" is ${state} with a pose and no words`);
-    if (state === "error" && !/Failed/.test(words)) problems.push(`"${name}" failed and says "${words}"`);
+    if (!/^(now|\d.*|[A-Z][a-z]{2} \d+)$/.test(words)) problems.push(`"${name}" shows "${words}", not an age or a clock`);
+    const spoken = row.querySelector("button[title]")?.textContent ?? "";
+    if (!spoken.startsWith(`${WORD[state]}: `)) problems.push(`"${name}" is ${state} and its accessible name does not say so`);
   }
   if (document.querySelector("aside .status-spinner, aside .status-dot-needs, aside .status-dot-done, aside .status-error")) {
     problems.push("an old status glyph is still in the calm sidebar");
