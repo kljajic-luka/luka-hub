@@ -22,6 +22,7 @@ import {
   manifestPaths,
   seedFindings,
   until,
+  untilKilled,
   writes,
   type FakeShellOptions
 } from "./helpers/autoRunFakes.js";
@@ -621,7 +622,7 @@ describe("self-starting auto-run dispatcher (ADR 0065 slice 2)", () => {
         if (cmd === "git" && args[0] === "rev-parse" && args.some((a) => a.includes("^{commit}"))) {
           return { code: 0, stdout: `${fakeCommit}\n` };
         }
-        if (cmd === "git" && args[0] === "rev-list" && args.includes("origin/main..HEAD")) {
+        if (cmd === "git" && args[0] === "rev-list" && args.includes("origin/main..HEAD") && !args.includes("--count")) {
           return { code: 0, stdout: "c1\nc2\n" };
         }
         if (cmd === "git" && args[0] === "diff" && args[1] === "--numstat" && args.includes("origin/main...HEAD")) {
@@ -729,6 +730,23 @@ describe("self-starting auto-run dispatcher (ADR 0065 slice 2)", () => {
     const unfinished = lukaIds.filter((id) => !["resolved", "needs-luka"].includes(env.db.findings.get(id)!.status));
     expect(unfinished).toEqual([]);
 
+    // Nobody pressed Stop, so no job may be parked as stopped (a restart is not a Stop), and
+    // every job ends the way its scenario says, whatever the restarts cut off on the way.
+    const wanted: Record<Scenario, { status: string; end: string[] }> = {
+      merged: { status: "resolved", end: ["merged"] },
+      "already-fixed": { status: "resolved", end: ["already-fixed"] },
+      "second-then-fix": { status: "resolved", end: ["merged"] },
+      "two-cant": { status: "needs-luka", end: ["cant-reproduce"] },
+      protected: { status: "needs-luka", end: ["protected"] },
+      decision: { status: "needs-luka", end: ["decision"] },
+      "triple-fail": { status: "needs-luka", end: ["tries-used"] }
+    };
+    const wrong = lukaIds
+      .map((id) => ({ id, scenario: jobScenario.get(id)!, f: env.db.findings.get(id)! }))
+      .filter((x) => x.f.status !== wanted[x.scenario].status || !wanted[x.scenario].end.includes(String(x.f.end)))
+      .map((x) => `F${x.id} ${x.scenario}: ${x.f.status}/${x.f.end}`);
+    expect(wrong).toEqual([]);
+
     // Assert QA-kit findings were never claimed or run.
     const qaRows = env.db.findings.list({ limit: 100 }).filter((f) => f.source === "qa-kit");
     expect(qaRows).toHaveLength(5);
@@ -756,4 +774,90 @@ describe("self-starting auto-run dispatcher (ADR 0065 slice 2)", () => {
       }
     }
   }, 30_000);
+});
+
+describe("slice 2, checked before the card was built on it (ADR 0065)", () => {
+  it("a hub that shuts down in the middle of a run does not park the job: it runs again by itself, not counted as a try (Row 13)", async () => {
+    let n = 0;
+    const env = createDispatchEnv({
+      claudeConfigured: false,
+      agySlots: [1],
+      agyTurn: (input) => {
+        n += 1;
+        return n === 1 ? untilKilled(input) : writes()(input);
+      }
+    });
+    await env.service.start();
+    const added = await env.call("POST", "/api/findings/friction", { note: "Sidebar forgets its width after a restart", route: "/" });
+    const id = (added.body.finding as { id: number }).id;
+    await until(() => env.agyInputs.length === 1);
+
+    // SIGTERM (launchd, the Mac app quitting, a restart by hand): `index.ts` calls shutdown.
+    await env.service.shutdown(2000);
+    const first = env.service.runner.ledger.runs()[0];
+    expect(first.end).toMatchObject({ kind: "interrupted" });
+    expect(env.db.findings.get(id)).toMatchObject({ status: "queued", attempts: 0 });
+
+    const next = env.makeService();
+    await next.start();
+    await next.dispatcher.idle();
+    expect(next.runner.ledger.runs()).toHaveLength(2);
+    expect(env.db.findings.get(id)).toMatchObject({ status: "resolved", end: "merged", attempts: 1 });
+  });
+
+  it("a job Luka stopped stays stopped through restarts, every wake-up and the next day (Row 17)", async () => {
+    let simNowMs = Date.now();
+    const env = createDispatchEnv({ agySlots: [1, 3], now: () => new Date(simNowMs), claudeTurn: untilKilled, agyTurn: untilKilled });
+    await env.service.start();
+    const added = await env.call("POST", "/api/findings/friction", { note: "Search forgets my last filter", route: "/" });
+    const id = (added.body.finding as { id: number }).id;
+    await until(() => env.claudeInputs.length + env.agyInputs.length === 1);
+    const runId = env.service.runner.ledger.runs()[0].id;
+    expect((await env.call("POST", `/api/auto-runs/${runId}/stop`)).status).toBe(200);
+    await until(() => env.service.runner.ledger.get(runId)?.status === "stopped");
+    expect(env.db.findings.get(id)).toMatchObject({ status: "needs-luka", end: "stopped" });
+
+    let svc = env.service;
+    for (let i = 0; i < 5; i += 1) {
+      for (const reason of ["job_added", "run_ended", "usage_reset", "pause_lifted", "hub_start", "timer", "qa_approved"] as const) void svc.dispatcher.wake(reason);
+      await svc.dispatcher.idle();
+      await env.call("PUT", "/api/auto-runs/pause", { paused: true });
+      await env.call("PUT", "/api/auto-runs/pause", { paused: false });
+      simNowMs += 26 * 3_600_000;
+      await svc.shutdown(500);
+      svc = env.makeService();
+      await svc.start();
+      await svc.dispatcher.idle();
+    }
+    expect(svc.runner.ledger.runs()).toHaveLength(1);
+    expect(env.db.findings.get(id)).toMatchObject({ status: "needs-luka", end: "stopped", attempts: 1 });
+    // The same note added again joins the stopped job and still starts nothing by itself.
+    await env.call("POST", "/api/findings/friction", { note: "Search forgets my last filter", route: "/" });
+    await svc.dispatcher.idle();
+    expect(svc.runner.ledger.runs()).toHaveLength(1);
+  });
+
+  it("the old Start path never swaps a picked agent and never starts a find Luka has not accepted", async () => {
+    const env = createDispatchEnv({ agySlots: [1], claudeLeft: 0, claudeResetsAt: inHours(2) });
+    await env.service.start();
+    // Picked for Claude while Claude is out of usage: it waits for Claude.
+    const picked = await env.call("POST", "/api/findings/friction", { note: "Picked for Claude, which is out of usage", route: "/", pick: { agent: "claude" } });
+    const pickedId = (picked.body.finding as { id: number }).id;
+    const qa = env.db.findings.observe(
+      { source: "qa-kit", journey: "/", action: "overflow on mobile", stateClass: "phone", invariant: "no-horizontal-overflow", title: "Horizontal overflow on / at 390px", route: "/", evidence: "scrollWidth 410 > 390", proofKind: "browser", impact: 3, confidence: 5, effort: 2 },
+      new Date()
+    );
+    await env.service.dispatcher.idle();
+    expect(env.service.runner.ledger.runs()).toHaveLength(0);
+
+    // `npm run auto-run`, and the restart at a usage reset, go through the batch Start.
+    await env.call("POST", "/api/auto-runs/start", { accounts: [1] });
+    await env.call("POST", "/api/auto-runs/start", { max: 1 });
+    await env.service.runner.settle(3000);
+    await env.service.dispatcher.idle();
+    expect(env.agyInputs).toHaveLength(0);
+    expect(env.service.runner.ledger.runs()).toHaveLength(0);
+    expect(env.db.findings.get(pickedId)).toMatchObject({ status: "queued", attempts: 0 });
+    expect(env.db.findings.get(qa.finding.id)).toMatchObject({ status: "queued", attempts: 0 });
+  });
 });
