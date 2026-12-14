@@ -34,6 +34,7 @@ Find the row, search for the symbol, then read about 100 lines around it. `serve
 | Agents: Claude, Antigravity, Codex | `packages/core/src/adapters/claudeCodeAdapter.ts`, `packages/core/src/adapters/antigravityAdapter.ts`, `packages/core/src/adapters/codexAdapter.ts` | `codexAdapter.test.ts` |
 | What an agent may do | `packages/core/src/adapters/agentGuards.ts`, `packages/core/src/adapters/claudeGuard.ts` | `claudeGuard.test.ts` |
 | Context a turn gets (STATE, ADRs, ideas) | `packages/core/src/store/layeredContextStore.ts`, `packages/core/src/store/repoHubStore.ts` | `layeredContextStore.test.ts`, `repoHubStore.test.ts` |
+| The generated state: last merged, next, questions | `packages/core/src/store/stateMarkdown.ts#generateState`, `ops/state.mjs` | `generatedState.test.ts` |
 | The second brain | `packages/core/src/brain/compile.ts`, `packages/core/src/brain/resolver.ts` | `brain.test.ts` |
 
 ## Web (`apps/web/src/`)
@@ -75,4 +76,4 @@ Find the row, search for the symbol, then read about 100 lines around it. `serve
 
 ## Decisions
 
-`docs/adr/` (why), `docs/research/*/ledger.md` (already built, rejected or parked: `grep -ri <term>`), `docs/LESSONS.md` (mistakes not to repeat), `STATE.md` (now), `docs/auto-run.md` (how Auto-runs work).
+`docs/adr/` (why), `docs/research/*/ledger.md` (already built, rejected or parked: `grep -ri <term>`), `docs/LESSONS.md` (mistakes not to repeat), `npm run state` (now), `docs/auto-run.md` (how Auto-runs work).

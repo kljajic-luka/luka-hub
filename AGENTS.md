@@ -13,7 +13,7 @@ Luka Hub is a project, app and product accelerator. The product idea (ADR 0050):
    - Nobody edits `STATE.md`; it is a pointer. Next steps live in `docs/state/next/<workstream>.md` (Luka's own: `luka-<what>.md`), open questions in `docs/state/questions/<name>.md`. One item per file: a first paragraph of at most 280 characters, detail below a blank line.
    - The PR that finishes a piece of work changes only its own workstream's file: the next step with its kickoff path and model, or no file when nothing is left.
    - Say a result once, in the PR description. Set the slice's status in its plan, update the ledger rows it changes, and retell it nowhere else.
-   - Read what the task needs: the kickoff, its ADR sections and ledger rows, the code and its tests, and the lessons for the area (`grep -i <area> docs/LESSONS.md`). Old plans are background unless the kickoff names them. Adjacent slices that need the same context can share a session, each with its own PR.
+   - Read what the task needs: the kickoff, its ADR sections and ledger rows, the code and its tests (`docs/MAP.md` says where each part starts), and the lessons for the area (`grep -i <area> docs/LESSONS.md`). Old plans are background unless the kickoff names them. Adjacent slices that need the same context can share a session, each with its own PR.
 2. **Architecture Decision Records (`docs/adr/`)**
    - Record significant architectural decisions as sequentially numbered Markdown files (`docs/adr/NNNN-slug.md`).
 3. **Ideas (`docs/ideas/`)**
