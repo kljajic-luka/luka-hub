@@ -1,19 +1,19 @@
 # State
 
-Updated: 2026-12-14T15:00:00.000Z
+Updated: 2026-12-14T16:00:00.000Z
 
 ## Done
+- **Calm 06 (2026-12-14, `feat/calm-finished-replies`)** Calm replies: plain model and duration, Copy and Reply options; Hand off inside. Mac thread 27 controls.
 - **Calm 05 (2026-12-14, `feat/calm-message-bar`)** Calm Mac message bar: 5 controls, one status slot (Soot or a plain capsule), each change said once.
 - **Home B (2026-12-14)** ADR 0067. Mock, evidence and Calm 10+ prompts in `docs/ideas/2026-12-14-home-workspace/`. Design only.
-- **Auto-runs slice 3 (2026-12-14, `feat/auto-run-card`)** ADR 0065. One card under the pill (sheet on iPhone) replaces the old window: 60 words, 8 presses.
 
 Older entries and full text: `docs/archive/state-log.md`
 
 ## In flight
-- Calm 06 (finished replies), Fable 5.2 high.
+- Nothing.
 
 ## Next
-- Calm after 06: slice 02 (Opus 5.5 high), then 03, 07, in `docs/ideas/2026-12-13-calm-and-fun-execution-plan.md`. Luka: Calm UI with VoiceOver.
+- Calm: slice 02 next (Opus 5.5 high), then 03, then 07, in `docs/ideas/2026-12-13-calm-and-fun-execution-plan.md`. Luka: Calm UI with VoiceOver.
 - Auto-runs (ADR 0065), Opus 5.5 high: slice 4 kickoff (job page, real runs before 2026-12-25) at the end of `docs/ideas/2026-12-13-auto-runs-glance-plan.md`.
 - Luka, iPhone over Tailscale: Changes after 10 s, 60 s, 10 min in the background; VoiceOver; touch.
 - Luka: on the next genuine Claude sign-in, approve in Anthropic and confirm the personal account. Check phone return. Never force a logout.

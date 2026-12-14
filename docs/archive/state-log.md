@@ -2,6 +2,10 @@
 
 Done entries that left the active `STATE.md`, newest first (ADR 0042 decision 7). The hub moves entries here when it writes the state; agents editing `STATE.md` by hand move the oldest Done entry here too.
 
+## 2026-12-14 (moved by calm 06)
+
+- **Auto-runs slice 3 (2026-12-14, `feat/auto-run-card`)** ADR 0065. One card under the pill (sheet on iPhone) replaces the old window: 60 words, 8 presses.
+
 ## 2026-12-14 (moved by calm 05)
 
 - **Calm 04 (2026-12-14, `feat/calm-title-bar`)** Calm Mac title bar: thread menu plus inspector; usage from 80%. Mocks in the repo.
