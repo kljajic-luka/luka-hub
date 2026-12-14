@@ -6,7 +6,7 @@ import { rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
-import { connect, findChrome, launchChrome } from "./cdp.mjs";
+import { connect, findChrome, launchChrome, MOUSE_ARGS } from "./cdp.mjs";
 import { BANNED_ON_CARD, cardLimitsInPage, glanceInitScript, glanceStates, stateWith } from "./autoRunCard.mjs";
 import { anyWorkspace, jobPageProblems, openJobPage, pageStates } from "./autoRunPage.mjs";
 import { armEscTimerInPage, backdropFiltersInPage, composerControlsInPage, focusStopInPage, detachedAfterWheelInPage, idleChromaInPage, pillTimerInPage, pointerCursorsInPage, ringOnCanvasInPage, runningAnimationsInPage, selectAllTextInPage, sidebarRowHeightsInPage, streamPerfInPage, streamShiftInPage, threadOpenInPage, webfontsInPage } from "./craft/browser.mjs";
@@ -126,7 +126,7 @@ async function runBrowser(chromeBin) {
     // The agy replay streams a long fixture turn for the stream checks (ADR 0048 C2/C3).
     const agyReplay = writeLongStream(path.join(scratch, "long-stream.jsonl"), { seconds: streamSeconds + 25, wordsPerSecond: 30 });
     hub = await bootHub(scratch, { agyReplay });
-    const { wsUrl } = await launchChrome(chromeBin, path.join(scratch, "chrome"), { onSpawn: (c) => (chrome = c) });
+    const { wsUrl } = await launchChrome(chromeBin, path.join(scratch, "chrome"), { onSpawn: (c) => (chrome = c), args: MOUSE_ARGS });
     browser = await connect(wsUrl);
     const open = async (theme) => {
       const page = await browser.page();

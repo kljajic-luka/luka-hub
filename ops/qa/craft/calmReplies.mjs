@@ -187,6 +187,7 @@ export async function replies(browser, scratch, out) {
     notes.push(`a finishing turn moved its prose ${after.moved} px; ${after.picked.length} selected characters stayed selected`);
 
     // The older reply: nothing at rest, both actions on hover, and the selection is untouched.
+    assert.equal(await page.evaluate(`matchMedia("(hover: hover) and (pointer: fine)").matches`), true, "this Chrome reports a mouse (craft.mjs passes MOUSE_ARGS; a CI runner has none)");
     const older = `${REPLIES}[0]`;
     await page.evaluate(`(() => { ${older}.scrollIntoView({ block: "start" }); return true; })()`);
     await page.sleep(400);
