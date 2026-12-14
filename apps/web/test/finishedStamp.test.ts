@@ -52,3 +52,21 @@ describe("finished stamp under an agent reply", () => {
     expect(html).toMatch(/title="Finished .+ · /);
   });
 });
+
+describe("how many days ago counts calendar days", () => {
+  const sunday2300 = new Date(2026, 11, 6, 23, 0, 0).getTime();
+
+  it("does not say yesterday for the day before yesterday", () => {
+    const tuesday2100 = new Date(2026, 11, 8, 21, 0, 0).getTime();
+    expect(formatAgo(sunday2300, tuesday2100), "Sunday 23:00 seen on Tuesday 21:00").toBe("2 days ago");
+    const wed0030 = new Date(2026, 11, 9, 0, 30, 0).getTime();
+    expect(formatAgo(sunday2300, wed0030), "Sunday 23:00 seen on Wednesday 00:30").toBe("3 days ago");
+  });
+
+  it("says yesterday for the calendar day before today", () => {
+    const mon2300 = new Date(2026, 11, 7, 23, 30, 0).getTime();
+    expect(formatAgo(sunday2300, mon2300)).toBe("yesterday");
+    const monMorning = new Date(2026, 11, 7, 8, 0, 0).getTime();
+    expect(formatAgo(new Date(2026, 11, 6, 7, 0, 0).getTime(), monMorning)).toBe("yesterday");
+  });
+});
