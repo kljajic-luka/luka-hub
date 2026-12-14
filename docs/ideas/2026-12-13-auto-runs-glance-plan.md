@@ -2,7 +2,7 @@
 
 - Date: 2026-12-13
 - Author: Claude Code (Opus 5.5), from a brainstorm with Luka
-- Status: being built. Slice 1 (honest endings) is done; slices 2 to 5 are open. Decisions: [ADR 0065](../adr/0065-auto-runs-glance.md)
+- Status: being built. Slices 1 (honest endings), 2 (it runs by itself) and 3 (the card) are done; slices 4 (the job page) and 5 (remove and prove) are open. The kickoff for slice 4 is at the end. Decisions: [ADR 0065](../adr/0065-auto-runs-glance.md)
 - Replaces: `2026-12-13-auto-run-seat-order-control.md` (seats are no longer a control)
 
 **Acceptance test.** Today, when I add something to fix, I have to press Start, read five screens and guess whether "No change" means done, wrong or stuck. After this change, I can type one line, put the phone away, and later see in one look what was fixed and what needs me.
@@ -103,6 +103,9 @@ One PR per slice, in this order. Each leaves the app working, so it can stop aft
 *Built (2026-12-13):* `apps/server/src/autoRun/dispatcher.ts`, `findings.ts` (`autoStart`, `pick`, near-duplicate join), `runner.ts` (picked models/Codex/no-swap, CI repairs, transient GitHub retry, 7d worktree sweep keeping branch commits), `pack.ts` (F1-F5 benchmark), and `apps/server/test/autoRunDispatcher.test.ts` (passes 50-job + 5-restart stress gate).
 
 **3. The card.** The popover and the iPhone sheet from the pictures, the pill, the input with the pick, the flag and "Queue as Auto Run" opening that input. The old sheet, seats, cap, Start panel and kill switch leave the app. `?autoRuns=1` links open the card.
+*Built (2026-12-14, PR #265 and the slice 3 PR):* The server writes the card line by line (`apps/server/src/autoRun/glance.ts`, `state.glance`) and holds it to 60 words and 8 things to press in code: a busy moment sheds its least important lines first. The app draws it (`apps/web/src/components/AutoRunCard.tsx`, `utils/autoRun.ts`): a 372 px popover under the pill, a bottom sheet on the iPhone, the pick behind "Auto". Its rows match `mockup.html` to the pixel (329 px on the Mac, 426 px on the iPhone for the state of `b.png`). Jobs from before short titles get one at hub start (`nameOldJobs`). `AutoRunSupervisor.tsx`, `AutoRunQueue.tsx`, `AutoRunStart.tsx`, `FrictionButton.tsx`, their helpers and the rehearsals that drove them (`auto-run-start.mjs`, `auto-run-failover.mjs`) are deleted. Before it, PR #265 fixed two gaps of slice 2: a hub shutdown parked its jobs as stopped, and Start could swap a picked agent.
+*Left for later, on purpose:* until slice 4 a tap on a job opens its thread, and the bar above that thread holds Stop, Undo (one confirm in the same button) and Try again. The server still has the routes and the state fields of the old window (seats, cap, kill switch, account pause, Start, Stop all); slice 5 removes them. Pause on the card also lifts the kill switch file.
+*Where the build differs from the pictures:* see "Decisions in slice 3" below.
 
 **4. The job page.** The result block, before and after, Undo, the one action per ending, Details.
 
@@ -111,38 +114,49 @@ One PR per slice, in this order. Each leaves the app working, so it can stop aft
 ## How it is tested
 
 1. **Endings on every check:** the fake agent plays all 21 rows in `npm test`. Build its events from each agent's real stream shape (`docs/LESSONS.md`, 2026-12-13).
-2. **Scratch hub rehearsal:** extend `ops/qa/rehearsals/auto-run-start.mjs` or add one beside it. Real clicks: add, pick, pause, resume, stop, undo, fix in a thread, hub killed in the middle. Open every screenshot and look at it.
-3. **Craft gate:** Mac 1440 and iPhone 390, light and dark, Reduce Motion, VoiceOver names, 44 pt targets, the word and button limits above.
+2. **Scratch hub rehearsal:** `node ops/qa/rehearsals/auto-run-glance.mjs`. Real clicks: add, pick, pause, resume, stop, try again, undo, a tap on a job, "Queue as Auto Run", hub killed in the middle. `node ops/qa/rehearsals/auto-run-card-pictures.mjs` shoots the card in the states of the pictures. Open every screenshot and look at it.
+3. **Craft gate:** Mac 1440 and iPhone 390, light and dark, Reduce Motion, VoiceOver names, 44 pt targets, the word and button limits above (the `auto-run-card` check of `npm run craft` measures the limits on every PR).
 4. **Real runs, once:** on the live hub after slice 4, three small real problems, one picked for Claude, one for Gemini, one for Codex, from adding to merged, then one Undo. Luka agreed to this usage. Do it before 2026-12-25, when the ChatGPT trial ends.
 5. **Done when:** all three real jobs end in a true line on the card without anyone touching them, and a week later no job is stuck, lost or wrongly called fixed.
 
-## Kickoff (copy from here)
+## Decisions in slice 3
+
+Luka answered two questions on 2026-12-14, where the build and the pictures disagreed:
+
+1. **The pill with one job building and one that needs him says "Needs you".** `b.png` shows "1 building" in that moment; the order of weight in "The card" above wins. The amber dot tells him something waits while a job runs.
+2. **The iPhone sheet's top corners use the 20 px token.** The picture has 28 px. The sheet matches every other sheet in the hub and no radius token is added.
+
+Decided while building, without a question because the pictures and the plan do not cover them:
+
+- **A busy card sheds lines instead of scrolling.** Order: yesterday's fold, the hub's own finds, the second "needs you" line (it joins "N more need you"), extra running jobs ("N more building"), waiting jobs ("N more waiting"), today's fold. Only then are the longest lines cut to fewer words.
+- **A long reason keeps its first whole clause** ("The fix is in the auto-runner itself") instead of being cut in the middle. A question is never cut this way.
+- **Light theme** has no approved picture. It uses the same layout with the light tokens.
+- **The failover rehearsal is gone with the seat list** (`auto-run-failover.mjs`). The failover itself is unchanged in the server and is covered by its unit tests; nothing drives it through the app until slice 5 decides what is left of it.
+
+## Kickoff for slice 4 (copy from here)
 
 Model: **Opus 5.5**, thinking **high**.
 
 ```text
-Rebuild Auto-runs in Luka Hub (repo kljajic-luka/luka-hub) from a 5-screen control panel into one small card that Luka understands in one look, and make every run end in a true, plain sentence. The design and every product decision are agreed. Your job is to build it and prove that it works.
+Build slice 4 of the Auto-runs rebuild in Luka Hub (repo kljajic-luka/luka-hub, ADR 0065): the job page. Slices 1 to 3 are on main. Do only slice 4, then stop.
 
 Read first, in this order:
-1. docs/ideas/2026-12-13-auto-runs-glance-plan.md (the spec: card, job page, the 21 endings, where the bugs are, slices, tests)
-2. docs/adr/0065-auto-runs-glance.md (what Luka decided, and the defaults)
-3. The pictures in docs/ideas/2026-12-13-auto-runs-glance/. Open each one and look at it: b.png, states.png, job.png, jobs.png. They are the target. mockup.html has the exact sizes.
-4. AGENTS.md, docs/LESSONS.md, the design system part of docs/ui-spec.md, then docs/auto-run.md for how the runner works today.
+1. docs/ideas/2026-12-13-auto-runs-glance-plan.md ("The job page", "Every way a job can end", the "Built" notes of slices 1 to 3, "Decisions in slice 3")
+2. docs/adr/0065-auto-runs-glance.md
+3. The pictures in docs/ideas/2026-12-13-auto-runs-glance/: job.png and jobs.png are the target for this slice. mockup.html?v=job and ?v=jobs have the exact sizes.
+4. AGENTS.md, docs/LESSONS.md, the design system part of docs/ui-spec.md, docs/auto-run.md ("The card").
 
-Why this matters: Luka adds a problem from his phone and walks away. Today he comes back to 83 buttons, the wrong model name, and "No change" for three different truths. Of 19 runs in three days, 3 shipped. He has to be able to trust the card without opening anything.
+What exists: the card (apps/web/src/components/AutoRunCard.tsx) draws what the server sends as state.glance (apps/server/src/autoRun/glance.ts). A tap on a job opens its thread. The bar above that thread (AutoRunThreadBar in AutoRunControls.tsx) is a stopgap that holds Stop, Undo and Try again. Every button on a "needs you" line except Try again only opens the thread.
 
-How to work:
-- Fetch origin/main and work in a fresh worktree. The main checkout runs the live hub: never build, pull or switch branches there. The plan was checked on aba94c4, so check its code notes against today's main first.
-- Build the five slices in order, one PR each, with a <type>/<slug> branch and auto-merge on. Watch each PR until it is MERGED before you start the next slice. Each slice has a "Stop here if" line: take it seriously.
-- Slice 1 starts with the table-driven test for the endings. Write the rows first, see them fail, then build.
-- Delete what the plan removes. Do not hide it, restyle it or leave it behind a flag.
-- Keep the merge gate, the protected paths and the size limits of ADR 0032 exactly as strong as they are. You may edit apps/server/src/autoRun/ because this is a normal session; runs still may not.
-- Never start, stop or steer runs on the live hub before the real-run step, and never change its queue or its ledger by hand. Use scratch hubs.
-- If the spec and the code disagree, or an ending is missing from the table, take the option that asks least of Luka and never lies to him, and note it in the PR. Ask Luka only for a new product decision, with the question tool and the recommended option first.
+Build: the job page is the run's thread with a result block on top, in this order: one sentence, who and how long, before and after, one action, Details. Every ending of the table gets its one action on the page and on the card's button (Fix, Answer, Look, Add detail, Try again, Still happens). Before and after come from the QA kit's shots on main and on the change, same route, width and theme, cropped to what changed; with nothing visible, one line on what was tested. Details holds the conversation, the PR link, the diff, checks, usage and the proof. Undo asks once in the same button. Then delete the stopgap bar. As on the card, let the server write the page's lines and let the app draw them.
 
-The bar for the look: calm, native, instant. Only amber for "needs you" has colour, working is a grey spinner, done is neutral. No text that the pictures don't have. Before each UI PR, put your screenshot next to the picture at the same size and fix what differs, in light and dark, on Mac and iPhone.
+Rules: fetch origin and work in a fresh worktree from origin/main. The main checkout runs the live hub: never build, pull or switch branches there. Do not start, stop or steer runs on the live hub and do not change its queue by hand before the real-run step. Keep the merge gate and the protected paths as strong as they are. Keep edits in App.tsx small. Finding numbers, A1 or A3, emails, tokens, budgets, diff sizes, commit ids and PR numbers stay out of the result block; they belong in Details. Only amber for "needs you" has colour.
 
-Check every slice with: node ops/qa/checks.mjs, the rehearsal on a scratch hub, and your own eyes on the screenshots. After slice 4 is live, do the three real runs (Claude, Gemini, Codex) and one Undo from the plan. Luka agreed to that usage. If one ends badly, fix the cause and repeat it.
+Compare with numbers, not by eye alone: render mockup.html?v=job in Chrome at 2x, read the rows' rectangles and line heights, and match them (the mock uses line-height 1.4; the app's default is 1.5). ops/qa/autoRunCard.mjs shows how a state is fed to the app in place of the hub's stream, and ops/qa/rehearsals/auto-run-card-pictures.mjs how the shots and the limit checks are made. Extend ops/qa/rehearsals/auto-run-glance.mjs with real clicks for every action on the page.
 
-At the end tell Luka in a few plain sentences what is different for him, what you tested with real runs, and what you could not verify. Update STATE.md and the plan's status. If you run out of room between slices, stop after a merged PR and leave a kickoff for the next slice in the plan.
+Before the PR: node ops/qa/checks.mjs (the craft check "press" can fail under load on the Mac mini; run it alone before you call it red), the rehearsal on a scratch hub, and your screenshots next to job.png and jobs.png at the same size, light and dark, Mac and iPhone. If something clashes with the approved pictures, ask Luka with the question tool, recommended option first.
+
+After the PR is MERGED and the live hub has updated itself: do the real runs of the plan (three small real problems, one picked for Claude, one for Gemini, one for Codex, from adding to merged, then one Undo). Luka agreed to that usage; do it before 2026-12-25. Check on the live hub that old jobs show real short titles. If a run ends badly, fix the cause and repeat it.
+
+Finish: one PR with auto-merge, watched until MERGED. Update STATE.md and the plan's status, write the slice 5 kickoff at the end of the plan, and tell Luka in a few plain sentences what changed and what you could not verify.
 ```

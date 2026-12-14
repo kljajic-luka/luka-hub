@@ -1,7 +1,7 @@
 # 0065. Auto-runs become a glance: one card, one line per job, and an honest end for every run
 
 - Date: 2026-12-13
-- Status: Accepted. Nothing is built yet.
+- Status: Accepted. Slices 1 to 3 are built (endings, the queue that starts by itself, the card); the job page and the removals are open. The plan file has the state of each slice.
 - Deciders: Luka (13 interactive answers and the pictures), Claude Code (the defaults below, which Luka can override)
 - Plan and kickoff: [docs/ideas/2026-12-13-auto-runs-glance-plan.md](../ideas/2026-12-13-auto-runs-glance-plan.md)
 - Pictures: [docs/ideas/2026-12-13-auto-runs-glance/](../ideas/2026-12-13-auto-runs-glance/)
