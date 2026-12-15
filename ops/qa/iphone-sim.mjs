@@ -6,6 +6,7 @@
  *   node ops/qa/iphone-sim.mjs                       every UI test
  *   node ops/qa/iphone-sim.mjs --only ComposerUITests/test04_twentyKeyboardCyclesKeepTheThreadOnTheBar
  *   node ops/qa/iphone-sim.mjs --calm idle --appearance dark   legacy, idle or active (ADR 0066)
+ *   node ops/qa/iphone-sim.mjs --calm idle --boundary   the real 9:59 and 10:00 return, about 21 minutes
  *   node ops/qa/iphone-sim.mjs --unit                the unit tests only (no hub)
  *   node ops/qa/iphone-sim.mjs --claude-fake         pictures to a fake Claude (ADR 0064, PR 13)
  *   node ops/qa/iphone-sim.mjs --codex-fake          pictures to a fake Codex (ADR 0064, PR 14)
@@ -39,6 +40,10 @@ function parseArgs(argv) {
     if (a === "--calm") o.calm = next();
     else if (a === "--only") o.only.push(next());
     else if (a === "--unit") o.unit = true;
+    else if (a === "--boundary") o.boundary = true;
+    else if (a === "--content-size") o.contentSize = next();
+    else if (a === "--reduce-motion") o.reduceMotion = true;
+    else if (a === "--reduce-transparency") o.reduceTransparency = true;
     else if (a === "--claude-fake") o.claudeFake = true;
     else if (a === "--codex-fake") o.codexFake = true;
     else if (a === "--agy-fake") o.agyFake = true;
@@ -63,6 +68,26 @@ function ensureDevice(name) {
   if (found) return found.udid;
   if (name !== DEFAULT_DEVICE) throw new Error(`No available simulator named ${name}.`);
   return sh("xcrun", ["simctl", "create", name, "iPhone 17"]).trim();
+}
+
+/**
+ * Dynamic Type, Reduce Motion and Reduce Transparency for this run. Every run sets all three,
+ * so a later run without the options puts the simulator back. The two switches need a reboot.
+ */
+function applyAccessibility(udid, o) {
+  spawnSync("xcrun", ["simctl", "ui", udid, "content_size", o.contentSize ?? "large"]);
+  const want = { ReduceMotionEnabled: Boolean(o.reduceMotion), EnhancedBackgroundContrastEnabled: Boolean(o.reduceTransparency) };
+  let changed = false;
+  for (const [key, on] of Object.entries(want)) {
+    const read = spawnSync("xcrun", ["simctl", "spawn", udid, "defaults", "read", "com.apple.Accessibility", key], { encoding: "utf8" });
+    if ((read.stdout ?? "").trim() === (on ? "1" : "0") || (!on && read.status !== 0)) continue;
+    spawnSync("xcrun", ["simctl", "spawn", udid, "defaults", "write", "com.apple.Accessibility", key, "-bool", on ? "YES" : "NO"]);
+    changed = true;
+  }
+  if (!changed) return;
+  spawnSync("xcrun", ["simctl", "shutdown", udid]);
+  spawnSync("xcrun", ["simctl", "boot", udid]);
+  sh("xcrun", ["simctl", "bootstatus", udid, "-b"]);
 }
 
 function patchForLocalHttp(app, base) {
@@ -125,6 +150,13 @@ async function main() {
       hub = await bootHub(scratch, nativeFixture(ROOT, scratch, o.calm, true));
       env.TEST_RUNNER_QA_CALM = o.calm;
       only.push("HomeUITests/testCalmControls");
+      if (o.calm === "active") only.push("HomeUITests/testCalmRoutes");
+      else only.push("HomeUITests/testCalmRotation");
+      if (o.boundary) {
+        // The real ten-minute rule on a suspended app: about 21 minutes, so only when asked.
+        env.TEST_RUNNER_QA_BOUNDARY = "1";
+        only.splice(0, only.length, "HomeUITests/testCalmReturnBoundary");
+      }
     } else if (o.claudeFake) {
       // Its hub has no replayed Antigravity, so only the Claude picture test can run on it.
       process.env.HUB_ATTACHMENTS_TEST_ONLY = "on";
@@ -149,6 +181,7 @@ async function main() {
     spawnSync("xcrun", ["simctl", "boot", udid]);
     sh("xcrun", ["simctl", "bootstatus", udid, "-b"]);
     spawnSync("xcrun", ["simctl", "ui", udid, "appearance", o.appearance === "dark" ? "dark" : "light"]);
+    applyAccessibility(udid, o);
     // A clean app each run: no drafts or last thread from an earlier run.
     spawnSync("xcrun", ["simctl", "uninstall", udid, BUNDLE_ID]);
     env.TEST_RUNNER_QA_HUB_URL = hub.base;

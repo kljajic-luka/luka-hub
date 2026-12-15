@@ -20,7 +20,7 @@ export function nativeFixture(root, scratch, fixture, phone = false) {
         const controls = window.qaVisibleControls();
         const regions = {};
         for (const {region} of controls) regions[region] = (regions[region] || 0) + 1;
-        const text = "CalmWeb " + controls.length + " " + JSON.stringify(regions) + " flag=" + document.querySelector("[data-calm-ui]")?.dataset.calmUi;
+        const text = "CalmWeb " + controls.length + " " + JSON.stringify(regions) + " flag=" + document.querySelector("[data-calm-ui]")?.dataset.calmUi + " iw=" + innerWidth + " mm=" + matchMedia("(max-width: 767.98px)").matches;
         if (result.textContent !== text) result.textContent = text;
       }, 250);
     }`;
