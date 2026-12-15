@@ -25,7 +25,8 @@ import { AccountsService } from "./accounts.js";
 import { createAttachmentIdentityResolver } from "./attachments/identities.js";
 import { BrainDeliveryService } from "./brainDelivery.js";
 import { createClaudeTurn, createCodexTurn } from "./autoRun/agentTurn.js";
-import { authStartupWarnings } from "./infra/auth.js";
+import { listenOnPrivateSocket, loadOrCreateHubToken } from "./infra/listeners.js";
+import { createMacTailscaleServeVerifier } from "./infra/tailscaleAuth.js";
 import { createAppServer } from "./server.js";
 import { WhisperServerTranscriber, resolveSocketPath } from "./transcribe.js";
 import { LlamaServerModel, LocalComputeLock } from "./localModel.js";
@@ -44,13 +45,19 @@ import { RepoGuardStore } from "./repoGuard.js";
 
 async function main() {
   const config = loadConfig();
+  // Keep the proxy credential in the daemon config and out of child environments.
+  delete process.env.TAILSCALE_PROXY_SECRET;
+  const stateDir = path.join(config.hubDir, ".hub");
+  const hubToken = await loadOrCreateHubToken(stateDir, config.hubToken);
+  const verifyTailscaleServe = config.trustTailscaleHeader && !config.tailscaleProxySecret
+    ? createMacTailscaleServeVerifier()
+    : undefined;
   const contextStore = new LayeredContextStore({
     brainDir: config.brainDir,
     defaultMaxChars: config.contextMaxChars
   });
   await contextStore.ensureSeeded();
 
-  const stateDir = path.join(config.hubDir, ".hub");
   const gitGuardHooksDir = path.join(stateDir, "git-hooks");
   ensureSafeGitPrePushHook(gitGuardHooksDir, config.expectedGithubUser);
   const personalGhConfigDir = path.join(os.homedir(), ".config", "gh");
@@ -278,7 +285,7 @@ async function main() {
   if (config.grokResearchEnabled && !dropMode) {
     console.warn("[luka-ai-hub] HUB_GROK_RESEARCH is on, but HUB_DROP_REPO and HUB_DROP_GITHUB_TOKEN are not set: research runs are off");
   }
-  const { server, db, runs, autoRun, updater, commands, company, builder, stopRetroScheduler, grokDropPoller, researchService, resumeAfterReset, pictures, cancelHistoryRecovery } = createAppServer({
+  const { app, server, db, runs, autoRun, updater, commands, company, builder, stopRetroScheduler, grokDropPoller, researchService, resumeAfterReset, pictures, cancelHistoryRecovery } = createAppServer({
     adapters: [
       claudeAdapter,
       antigravityAdapter,
@@ -294,9 +301,11 @@ async function main() {
     personalGitName: config.personalGitName,
     personalGitEmail: config.personalGitEmail,
     cloudflareMcpUrl: config.cloudflareMcpUrl,
-    hubToken: config.hubToken,
+    hubToken,
     tailscaleAllowedUser: config.tailscaleAllowedUser,
     trustTailscaleHeader: config.trustTailscaleHeader,
+    tailscaleProxySecret: config.tailscaleProxySecret,
+    verifyTailscaleServe,
     allowedHosts: config.allowedHosts,
     alwaysEdit: config.alwaysEdit,
     attachmentsEnabled: config.attachmentsEnabled,
@@ -520,17 +529,16 @@ async function main() {
     lateDb.projects = () => targets.map((target) => projectDigest(target, { stateDir, store: db.companyFindings, now: new Date() }));
   }
 
+  const socketListener = config.unixSocket ? await listenOnPrivateSocket(app, stateDir) : undefined;
+  if (socketListener) console.log(`[luka-ai-hub] local IPC listening on ${socketListener.socketPath}`);
+
   server.listen(config.port, config.host, () => {
     console.log(
       `[luka-ai-hub] server listening on http://${config.host}:${config.port} (brainDir=${config.brainDir}, projectsRoot=${config.projectsRoot})`
     );
-    if (config.host !== "127.0.0.1" && config.host !== "::1" && !config.hubToken) {
-      console.warn(
-        "[luka-ai-hub] WARNING: binding beyond loopback without HUB_TOKEN set!"
-      );
-    }
-    for (const warning of authStartupWarnings(config)) {
-      console.warn(`[luka-ai-hub] WARNING: ${warning}`);
+    if (!config.hubToken?.trim()) console.log("[luka-ai-hub] local access token stored in .hub/token");
+    if (config.trustTailscaleHeader && !config.tailscaleProxySecret && !verifyTailscaleServe) {
+      console.warn("[luka-ai-hub] Tailscale identity authentication requires a trusted proxy secret on this platform");
     }
     if (updater) {
       void updater.start().catch((err: unknown) => console.warn(`[luka-ai-hub] update check failed: ${String(err)}`));
@@ -600,6 +608,7 @@ async function main() {
     // Running agents are killed and recorded as stopped before the hub exits (ADR 0027).
     void Promise.allSettled([autoRun?.shutdown(8_000), company?.stop(8_000), builder?.stop(8_000), commands.shutdown(), cancelHistoryRecovery()]).finally(() => {
       // Open SSE streams would keep close() waiting; the exit can't wait for them.
+      socketListener?.server.close();
       server.close(() => undefined);
       (server as { closeAllConnections?: () => void }).closeAllConnections?.();
       db.close();

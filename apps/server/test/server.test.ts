@@ -228,7 +228,12 @@ describe("HTTP/SSE Hono server", () => {
   });
 
   it("trusts Tailscale-User-Login only via tailscale serve and honors trustTailscaleHeader=false", async () => {
-    const { baseUrl } = await startTestServer({ tailscaleAllowedUser: "kljajic-luka@github" });
+    const { baseUrl } = await startTestServer({
+      hubToken: "existing-hub-token",
+      tailscaleAllowedUser: "kljajic-luka@github",
+      trustTailscaleHeader: true,
+      tailscaleProxySecret: "fixture-proxy-proof"
+    });
     const port = Number(new URL(baseUrl).port);
     const get = (targetPort: number, headers: Record<string, string>) =>
       new Promise<{ status: number; body: string }>((resolve, reject) => {
@@ -248,17 +253,16 @@ describe("HTTP/SSE Hono server", () => {
     const serve = {
       host: "mac-mini.tail1234.ts.net",
       "x-forwarded-for": "100.101.102.103",
-      "tailscale-user-login": "kljajic-luka@github"
+      "tailscale-user-login": "kljajic-luka@github",
+      "x-hub-tailscale-proxy-secret": "fixture-proxy-proof"
     };
 
     // Health stays public
     const health = await fetch(`${baseUrl}/api/health`);
     expect(health.status).toBe(200);
 
-    // Direct local client (the Mac app) with no HUB_TOKEN -> open
-    const local = await fetch(`${baseUrl}/api/me`);
-    expect(local.status).toBe(200);
-    expect(((await local.json()) as { identity: { authMethod: string } }).identity.authMethod).toBe("open");
+    expect((await fetch(`${baseUrl}/api/me`)).status).toBe(401);
+    expect((await get(port, { ...serve, "x-hub-tailscale-proxy-secret": "" })).status).toBe(401);
 
     // Through tailscale serve but no identity header -> 401
     const { "tailscale-user-login": _omit, ...serveNoUser } = serve;
@@ -284,7 +288,8 @@ describe("HTTP/SSE Hono server", () => {
     // Disabled header trust -> 401
     const untrusted = await startTestServer({
       tailscaleAllowedUser: "kljajic-luka@github",
-      trustTailscaleHeader: false
+      trustTailscaleHeader: false,
+      tailscaleProxySecret: "fixture-proxy-proof"
     });
     expect((await get(Number(new URL(untrusted.baseUrl).port), serve)).status).toBe(401);
   });

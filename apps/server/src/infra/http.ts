@@ -3,7 +3,9 @@ import path from "node:path";
 import { createAdaptorServer } from "@hono/node-server";
 import type { Context, MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { checkRequestOrigin, evaluateAuth, type AuthConfig } from "./auth.js";
+import { checkRequestOrigin, evaluateAuth, tailscaleCandidate, type AuthConfig } from "./auth.js";
+import { isLocalSocket } from "./listeners.js";
+import type { TailscaleServeVerifier } from "./tailscaleAuth.js";
 import type { AppEnv, AppHono, SharedRouteDeps } from "./context.js";
 
 const DEFAULT_JSON_BODY_LIMIT_BYTES = 2 * 1024 * 1024;
@@ -161,6 +163,7 @@ async function readStaticFile(reqPath: string, webDistDir: string): Promise<Resp
 }
 
 export interface CoreHttpMiddlewareOptions extends AuthConfig {
+  verifyTailscaleServe?: TailscaleServeVerifier;
   allowedHosts?: readonly string[];
   getRemoteAddress?: (c: Context) => string | undefined;
   pingDb: () => boolean;
@@ -186,7 +189,7 @@ export function registerCoreHttpMiddleware(
   // No CORS: the PWA is served same-origin. Block cross-site browser requests
   // (CSRF) and foreign Host headers (DNS rebinding) before anything else runs.
   app.use("*", async (c, next) => {
-    const rejection = checkRequestOrigin(c.req.raw.headers, opts.allowedHosts ?? []);
+    const rejection = checkRequestOrigin(c.req.raw.headers, opts.allowedHosts, c.req.method);
     if (rejection) {
       return c.json({ error: rejection }, 403);
     }
@@ -226,14 +229,16 @@ export function registerCoreHttpMiddleware(
       await next();
       return;
     }
-    const remoteAddress = opts.getRemoteAddress
-      ? opts.getRemoteAddress(c)
-      : c.env?.incoming?.socket?.remoteAddress;
-    const identity = evaluateAuth(c.req.raw.headers, remoteAddress, {
-      tailscaleAllowedUser: opts.tailscaleAllowedUser,
-      trustTailscaleHeader: opts.trustTailscaleHeader,
-      hubToken: opts.hubToken
-    });
+    const headers = c.req.raw.headers;
+    const socket = c.env?.incoming?.socket;
+    const remoteAddress = opts.getRemoteAddress ? opts.getRemoteAddress(c) : socket?.remoteAddress;
+    let identity = evaluateAuth(headers, remoteAddress, opts, isLocalSocket(socket));
+    if (!identity && socket && opts.verifyTailscaleServe) {
+      const candidate = tailscaleCandidate(headers, remoteAddress, opts);
+      if (candidate?.identity.user && await opts.verifyTailscaleServe(socket, candidate.address, candidate.identity.user)) {
+        identity = candidate.identity;
+      }
+    }
     if (!identity) {
       return c.json({ error: "Unauthorized: valid Tailscale identity or HUB_TOKEN required" }, 401);
     }

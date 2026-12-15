@@ -1,5 +1,4 @@
 export {
-  authStartupWarnings,
   cameThroughTailscaleServe,
   evaluateAuth,
   isTailscaleAddress
