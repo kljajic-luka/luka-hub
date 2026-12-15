@@ -114,6 +114,7 @@ import { filesToSend, HELD_RETRY_MS, isTakenElsewhere, mergeStoredFollowUps, OTH
 import { WorkspaceSidebar } from "./components/WorkspaceSidebar.tsx";
 import { AutoRunGlanceControl } from "./components/AutoRunCard.tsx";
 import { AutoRunPage } from "./components/AutoRunPage.tsx";
+import { CalmUpdateButton } from "./components/calm/CalmUpdateButton.tsx";
 import { useReloadOnNewBuild } from "./components/HubUpdateCard.tsx";
 
 const LazyCommandPalette = lazy(() =>
@@ -5688,6 +5689,7 @@ export function App() {
                 )}
               </button>
               </>}
+              {!booting && workspaceHome && <CalmUpdateButton notify={showToast} />}
             </div>
           </div>
         </header>
