@@ -73,6 +73,8 @@ export interface IdlePose {
   y: number;
   /** The Z's step, 0 to 7, or null. */
   z: number | null;
+  /** The summary card is up (a return only, slice 09). */
+  card?: boolean;
 }
 
 export const REST_POSE: IdlePose = { a: 12, b: 10.5, tufts: "up", hands: "low", eyes: "open", eyeDx: 0, eyeDy: 0, x: 0, y: 0, z: null };
@@ -128,7 +130,7 @@ export function zPlace(u: number): { x: number; y: number } {
 /** The key of a body with its hands: what the builder cuts once. */
 export const baseKey = (p: Pick<IdlePose, "a" | "b" | "tufts" | "hands">): string => `${p.a}:${p.b}:${p.tufts}:${p.hands}`;
 
-/** Every body with hands that Idle C draws. */
+/** Every body with hands that Idle C and Finish A draw. */
 export function idleBases(): Pick<IdlePose, "a" | "b" | "tufts" | "hands">[] {
   const seen = new Map<string, Pick<IdlePose, "a" | "b" | "tufts" | "hands">>();
   const add = (p: IdlePose) => seen.set(baseKey(p), { a: p.a, b: p.b, tufts: p.tufts, hands: p.hands });
@@ -136,7 +138,53 @@ export function idleBases(): Pick<IdlePose, "a" | "b" | "tufts" | "hands">[] {
   add({ ...REST_POSE, b: BREATH_B });
   add(SLEEP_POSE);
   for (const fidget of FIDGETS) for (let g = 0; g < IDLE_TIMING.fidgetTicks; g += 1) add(fidgetPose(fidget, g));
+  for (const clip of ["nod", "return"] as const) for (let g = 0; g <= finishTicks(clip); g += 1) add(finishPose(clip, g));
   return [...seen.values()];
 }
 
 export const IDLE_EYES: readonly SootEyes[] = ["open", "half", "blink", "happy"];
+
+// ---- A finish and a return (ADR 0066 decision 6, slice 09): Board 1 Finish A and Status A ------
+
+/**
+ * `hop`: a long run ended while Luka was here. `nod`: a short one, or the hop is used up (the
+ * mock's Finish C). `return`: he came back to results, so Soot wakes for two ticks, hops, then
+ * holds the summary card for one second.
+ */
+export type FinishClip = "hop" | "nod" | "return";
+
+/** The mock's `hop()`: how high the whole character is on each of the twelve ticks, in art pixels. */
+export const FINISH_HOP_Y = [0, 2, 6, 9, 10, 10, 8, 5, 2, 0, 1, 0] as const;
+export const FINISH_NOD_TICKS = 4;
+export const FINISH_WAKE_TICKS = 2;
+/** One second: eight ticks with the card up. */
+export const FINISH_CARD_TICKS = 8;
+
+/** How many ticks move. After them Soot stands still, pleased, until his state changes. */
+export function finishTicks(clip: FinishClip): number {
+  if (clip === "nod") return FINISH_NOD_TICKS;
+  return clip === "return" ? FINISH_WAKE_TICKS + FINISH_HOP_Y.length + FINISH_CARD_TICKS : FINISH_HOP_Y.length;
+}
+
+/** A finish, standing still: after the clip, and whenever decoration is held. */
+export const PLEASED_POSE: IdlePose = { ...REST_POSE, eyes: "happy" };
+
+/** The pose on tick `g` of a finish, as the mock draws it. */
+export function finishPose(clip: FinishClip, g: number): IdlePose {
+  if (g >= finishTicks(clip)) return PLEASED_POSE;
+  if (clip === "nod") return { ...REST_POSE, b: 10, eyes: g === 1 ? "blink" : "half", eyeDy: 1 };
+  const f = clip === "return" ? g - FINISH_WAKE_TICKS : g;
+  if (f < 0) return f === -FINISH_WAKE_TICKS ? SLEEP_POSE : { ...SLEEP_POSE, eyes: "half" };
+  const y = FINISH_HOP_Y[f] ?? 0;
+  if (f === 0 || f === 9) return { ...REST_POSE, a: 12.5, b: 10, eyes: "half", y };
+  if (f < FINISH_HOP_Y.length) return { ...REST_POSE, hands: "cheer", eyes: "happy", y };
+  return { ...REST_POSE, hands: "wave1", eyes: "happy", card: true };
+}
+
+/** The summary card beside the raised hand: filled boxes on Soot's 32 grid, back to front. */
+export const CARD_BOXES: readonly { x: number; y: number; w: number; h: number; colour: "e" | "E" | "s" }[] = [
+  { x: 28, y: 12, w: 12, h: 9, colour: "e" },
+  { x: 29, y: 13, w: 10, h: 7, colour: "E" },
+  { x: 31, y: 15, w: 6, h: 1, colour: "s" },
+  { x: 31, y: 17, w: 4, h: 1, colour: "s" }
+];

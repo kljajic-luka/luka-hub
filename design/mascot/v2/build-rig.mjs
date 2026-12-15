@@ -14,7 +14,7 @@ import { writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createImage, encodePng } from "../rive/tools/png.mjs";
-import { IDLE_EYES, baseKey, idleBases } from "../../../apps/web/src/mascot/rig/idleSpec.ts";
+import { CARD_BOXES, IDLE_EYES, baseKey, idleBases } from "../../../apps/web/src/mascot/rig/idleSpec.ts";
 import { INK32, N, RIG_BODIES as BODIES, RIG_POSES as STATES, soot } from "./soot.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -92,7 +92,7 @@ const reuse = (name, p) => {
 const slug = (key) => key.replace(/[:.]/g, "_");
 /** The row `soot()` puts the eyes on for a body of height `b`. */
 const eyeRow = (b) => Math.round(31.5 - b - 2.5);
-const idle = { bases: {}, eyes: {}, z: null };
+const idle = { bases: {}, eyes: {}, z: null, card: null };
 for (const base of idleBases()) {
   const key = baseKey(base);
   const shape = { a: base.a, b: base.b, tufts: base.tufts };
@@ -114,6 +114,10 @@ for (const base of idleBases()) {
   }
   const z = part([[0, 0], [1, 0], [2, 0], [1, 1], [0, 2], [1, 2], [2, 2]].map(([x, y]) => [x + 29, y + 11, "Z"]));
   idle.z = reuse("idle_z", z);
+  // The summary card (slice 09): the eyes' two lilacs and the ink, as the mock fills them.
+  const card = new Map();
+  for (const b of CARD_BOXES) for (let j = 0; j < b.h; j++) for (let i = 0; i < b.w; i++) card.set(`${b.x + i},${b.y + j}`, [b.x + i, b.y + j, b.colour]);
+  idle.card = reuse("idle_card", part([...card.values()]));
 }
 
 // Pack the parts in rows, one transparent pixel apart.
@@ -134,6 +138,8 @@ for (const n of names) {
   for (let j = 0; j < img.height; j++) atlas.data.set(img.data.subarray(j * img.width * 4, (j + 1) * img.width * 4), ((r.sy + j) * atlas.width + r.sx) * 4);
 }
 for (const [n, r] of Object.entries(rects)) {
+  // Held out to Soot's right, past the grid: the canvas has room for it (RIG_PAD in renderer.ts).
+  if (n === idle.card) continue;
   if (r.x < 0 || r.y < 0 || r.x + r.w > GRID || r.y + r.h > GRID) throw new Error(`${n} leaves the ${GRID} grid: ${JSON.stringify(r)}`);
 }
 writeFileSync(join(WEB, "atlas.png"), encodePng(atlas));
@@ -181,6 +187,8 @@ export interface RigIdleArt {
   eyes: Record<string, RigPlacedPart>;
   /** The sleep Z. */
   z: string;
+  /** The summary card of a return (slice 09). */
+  card: string;
 }
 
 export interface RigArt {

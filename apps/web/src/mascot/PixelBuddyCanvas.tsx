@@ -97,7 +97,7 @@ export function PixelBuddyCanvas({
   const latest = useRef({ state, reduced, immediate, mode, speedMultiplier, onIdleBehaviour, onUnavailable });
   latest.current = { state, reduced, immediate, mode, speedMultiplier, onIdleBehaviour, onUnavailable };
   const { px, offset } = rigDisplaySize(size);
-  // Room for the sway, the hop and the sleep Z of its life at rest (slice 07). The box keeps its size.
+  // Room for the sway, the hops, the sleep Z and the summary card (slices 07 and 09). The box keeps its size.
   const pad = calm ? RIG_PAD : 0;
   const cells = RIG_ART.grid + 2 * pad;
   const imageRendering = rigImageRendering(px, useDevicePixelRatio());

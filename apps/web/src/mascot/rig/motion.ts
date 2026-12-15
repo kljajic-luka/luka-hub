@@ -229,11 +229,12 @@ export const WORKING_STATES: readonly RigState[] = ["thinking", "typing", "termi
 
 /**
  * On the shared clock, how long a state's loop plays: nothing at rest, whole loops within one
- * burst for news (a question, a finish, a failure), then the still pose, which says the same.
+ * burst for news (a question, a failure), then the still pose, which says the same.
  */
 export function loopPlayFrames(state: RigState, loopLength: number): number {
   if (WORKING_STATES.includes(state)) return Number.POSITIVE_INFINITY;
-  if (state === "idle") return 0;
+  // A finish is one clip the flourish limits allow (idleSpec.ts `finishPose`), never a loop.
+  if (state === "idle" || state === "celebrating") return 0;
   return Math.floor(BURST_FRAMES / loopLength) * loopLength;
 }
 
