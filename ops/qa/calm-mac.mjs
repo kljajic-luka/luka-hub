@@ -34,9 +34,15 @@ try {
         const native = data.native;
         console.log(JSON.stringify({ fixture, surface, total: page.length + sidebar.length + native.length, native, sidebar, page }));
         assert.equal(data.calm, String(fixture !== "legacy"));
-        assert.deepEqual(native, ["Hide Sidebar", "Show Inspector"]);
+        assert.deepEqual(native, surface === "home" && fixture !== "legacy" ? ["Hide Sidebar"] : ["Hide Sidebar", "Show Inspector"]);
         assert(sidebar.length && page.length);
-        assert.equal(page.some(c => c.region === "composer"), surface === "thread");
+        const composer = page.filter(c => c.region === "composer");
+        if (surface === "home" && fixture !== "legacy") {
+          assert.equal(composer.length, 5, "New includes the five Home controls");
+          assert(sidebar.some(c => c.label === "Inbox"));
+          assert.deepEqual(JSON.parse(report.inboxFilters), ["All", "Follow up", "Reviews", "Auto-runs"]);
+          assert.equal(report.inboxClosed, "true");
+        } else assert.equal(composer.length > 0, surface === "thread");
         assert(![...page, ...sidebar].some(c => /^(Collapse sidebar|Show inspector|Hide inspector)/i.test(c.label)));
       }
       // ADR 0066 slice 04: in the Mac app the calm title bar is the title menu and the two AppKit

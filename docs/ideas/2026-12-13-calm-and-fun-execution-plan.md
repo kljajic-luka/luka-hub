@@ -1,6 +1,6 @@
 # Calm and fun execution plan
 
-Codex with Luka, 2026-12-13. Design accepted in [ADR 0066](../adr/0066-calm-and-fun.md). Slices 01 to 09, 10a through 10e2 and 11 implemented. Next is 10f, Mac Inbox and project parity.
+Codex with Luka, 2026-12-13. Design accepted in [ADR 0066](../adr/0066-calm-and-fun.md). Slices 01 to 11 implemented. Next is 12a, iPhone root and sheets.
 
 **Home refinement, 2026-12-14.** [ADR 0067](../adr/0067-home-workspace.md) and [Workspace B](2026-12-14-home-workspace/README.md) refine the Home portions of this plan. For 10 through 13, 16 and 20 use the [scoped kickoffs](2026-12-14-home-workspace/sessions/README.md) in place of the broad prompts below. Retain their checks, ledger rows and stop gates. Complete every sub-slice before advancing. No change to the 05 review gate, intervening work or 21.
 
@@ -317,7 +317,7 @@ Stop here if success is shown on failure, an approval is buried or return replay
 
 ### 10. Mac Home and Inbox
 
-Split into 10a to 10f ([Workspace B sessions](2026-12-14-home-workspace/sessions/README.md)). 10 is complete only when all six pass.
+Split into 10a to 10f ([Workspace B sessions](2026-12-14-home-workspace/sessions/README.md)). All seven parts including 10e2 are built behind `calmUi`.
 
 **10a, one state for Home: built 2026-12-15, behind `calmUi`, nothing on screen changes.** `apps/web/src/utils/homeState.ts` is pure: facts in, Home's lead, the other urgent kinds, the warning, the Inbox rows, filter counts and the kept selection out. `homeSources.ts` reads what the app already holds; nothing new is fetched.
 
@@ -352,11 +352,13 @@ The first send takes one snapshot (project, thread, words, files, engine) and na
 
 **10e, Home B on the Mac: built 2026-12-15, behind `calmUi`.** New (the sidebar row, ⌘N or a project's New thread) opens Home B: the project's draft in a 646 × 130 bar centred on the canvas, its middle on the window's middle, in Inter. Five controls: the words ("Describe a task or ask a question"), the project with its + (its menu starts with where the draft goes, and another project is "Move this draft here"), Engine · Model, dictate and send. Tidy up and Context join left of dictate as in the thread bar, and the five never move. Above the bar is one story from Home's state (`apps/web/src/utils/homeStory.ts#homeStory`): the hub's two answers and Context, a failure with Retry only when the hub vouches for it and Inspect failure, running work as one line beside Soot, the brief with Review plan and Later, other urgent things counted with a route to Inbox, and the usage warning. The story's room is set by the window, never by the story, so nothing it does moves the bar; banners and Tidy up's row go under the bar. A story's button hands the focus back to the words when it goes. Only the drawn Home B claims the morning offer; the old Home under Inbox lists it and claims nothing. The sidebar tints the draft's project. Soot takes the story's pose (raised hand for Needs you, slumped for a failure).
 
-What stays on purpose until 10f: Inbox opens the old Home as its page, and the title bar keeps the draft's menu (Search, Usage, Auto-runs, Sound, This got in my way), Usage and Uncommitted, so no route is lost (B draws none). Not verified: dictation with a real microphone, VoiceOver by ear, and the Mac app's native sidebar pane (the tint is web only).
+During 10e, before the 10f replacements: Inbox opens the old Home as its page, and the title bar keeps the draft's menu (Search, Usage, Auto-runs, Sound, This got in my way), Usage and Uncommitted, so no route is lost (B draws none). Not verified: dictation with a real microphone, VoiceOver by ear, and the Mac app's native sidebar pane (the tint is web only).
 
 **Proof.** `apps/web/test/homeStory.test.ts` (11): silence only when healthy, checking for loading, stale and offline, the hub's answer with nothing chosen on load, the question kept and the options locked while an answer is out, no invented options, Retry only with a verified retry, running as one line, the brief only as this surface showed it, two waits plus a failure, work, a brief and 82% usage (P04), and every action a lead offers has a control. The craft check `calm-home` (`ops/qa/craft/calmHome.mjs`, dark and light at 1440): bar size and centre, five controls, a story 50 px above that moves nothing, two typed lines that move nothing, the destination menu, Inter from this hub only, 0 axe findings, Calm UI off with the draft kept. `ops/qa/scripts/home-composer.mjs` in a real hub with the Claude adapter over the fake CLI: two decisions offer no one-tap answer; with one, a pointer tap answers while a two-line draft, its selection, its project and the focus stay (P03) and the draft reaches no turn; a failure the hub refuses offers Inspect only; Tidy up streams under a still bar, one call, nothing sent, Esc and a cancel half way give back the original (P10, P11); Calm UI off and on keeps the draft (P18); the phone draws no Home B. Its second run, with the watch loop on, shows the brief once, records it shown, and Later writes no verdict and does not bring it back, while Inbox still has the full brief with its verdicts (P07, R03). Seeded mutations: no Context beside the answers, Retry without a verified retry and a brief this surface never showed each fail the unit tests; a story room sized by its story fails `calm-home`.
 
 **10e2, Fuller Soot on Home B.** Built behind `calmUi`. Pixel comparisons in `apps/web/test/mascotRig.test.ts` and `apps/web/test/idleLife.test.ts` cover both bodies. `ops/qa/craft/calmHome.mjs` checks P16 on the Home surface.
+
+**10f, Mac Inbox and project parity.** Built behind `calmUi`. [R01 through R27, proof and rollback](2026-12-14-home-workspace/inbox-proof.md). Tests in `homeState`, `appCommands`, `gitPr`, `workspaces`, `companyRuns` and the `calm-inbox` browser script. The `calm-home` craft check and native Mac probe cover the composer and Inbox together.
 
 ```text
 Run slice 10 of docs/ideas/2026-12-13-calm-and-fun-execution-plan.md only. Fable 5.2, high effort.
@@ -375,7 +377,7 @@ The sidebar keeps Collapse, New thread and Inbox, then a Projects list. Each pro
 | Action | Before | With Calm UI | Keyboard |
 |---|---|---|---|
 | Search | Field in the sidebar | ⌘K | ⌘K |
-| Home | Home row | Inbox row (opens Home until slice 10f builds the Mac Inbox page) | ⌘K, Go menu |
+| Home | Home row | Inbox row (opens the Mac Inbox in 10f) | ⌘K, Go menu |
 | Filter threads | Filter button beside the search field | Button on the Projects label, on hover or focus | Tab, Return; Esc clears |
 | Theme | Button in the footer | ⌘K (the system theme is the default) | ⌘K |
 | Project actions | ⋯ on hover | ⋯ on hover or focus; right-click | Tab to ⋯, Return; → opens, ← closes |

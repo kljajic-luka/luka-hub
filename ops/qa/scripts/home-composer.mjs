@@ -119,7 +119,12 @@ export default async function ({ page, width, theme, assert, control, shot, clau
       assert.notEqual(await story(), "morning", "it does not come back the same day");
       // R03: the full brief, with its verdicts, is still one tap away in Inbox.
       await page.clickText("Inbox");
+      await page.click('[data-inbox-entry^="brief"]');
       await until(`Boolean(document.querySelector('section[aria-label^="Morning brief"]'))`, "Inbox shows the brief with its verdicts");
+      await page.clickText("Reject");
+      await page.waitFor('[data-mac-inbox] form input[required]');
+      assert.ok(await page.evaluate('document.querySelector("[data-mac-inbox] form button[type=submit]").disabled'), "a blank rejection cannot be sent");
+      await page.press("Escape");
       assert.equal((await api(`/api/morning-brief/${feed.date}`)).brief?.status ?? "pending", "pending", "still no verdict");
     });
     return;

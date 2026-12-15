@@ -125,8 +125,10 @@ export async function seedDatabase(root, dbPath, repoDir, calmFixture) {
   const { HubDatabase } = await import(pathToFileURL(path.join(root, "apps", "server", "dist", "db.js")).href);
   const db = new HubDatabase(dbPath);
   try {
-    const ws = db.upsertWorkspace({ id: "qa-rhythm", name: "Rhythm", path: repoDir, kind: "repo" });
-    if (calmFixture === "idle" || calmFixture === "active") {
+    // New uses the project default. Match the agent whose two quota windows seedCalm supplies.
+    const measured = calmFixture === "idle" || calmFixture === "active";
+    const ws = db.upsertWorkspace({ id: "qa-rhythm", name: "Rhythm", path: repoDir, kind: "repo", ...(measured ? { defaultAgent: "claude" } : {}) });
+    if (measured) {
       await seedCalm(db, path.dirname(dbPath), repoDir, ws, calmFixture === "active");
       return;
     }
@@ -416,7 +418,7 @@ async function seedCalm(db, stateDir, repo, rhythm, active) {
   const other = seedProjectRepo(path.join(path.dirname(repo), "studio"));
   git(other, ["restore", "."]);
   if (!active) git(repo, ["restore", "."]);
-  const studio = db.upsertWorkspace({ id: "qa-studio", name: "Studio", path: other, kind: "repo" });
+  const studio = db.upsertWorkspace({ id: "qa-studio", name: "Studio", path: other, kind: "repo", defaultAgent: "claude" });
   for (const [workspaceId, title] of [[studio.id, "Session notes"], [studio.id, "Arrange a rehearsal"], [rhythm.id, "Tap tempo"]]) {
     db.createThread({ workspaceId, title, activeAgent: "claude", mode: "edit" });
   }
