@@ -1,5 +1,5 @@
 import fs from "node:fs/promises";
-import { textForAutomatedWrite } from "@luka-ai-hub/core";
+import { StaleDecisionPredecessorError, textForAutomatedWrite } from "@luka-ai-hub/core";
 import path from "node:path";
 import {
   RepoHubStore,
@@ -670,14 +670,19 @@ export async function approveReviewItem(opts: {
         throw new CaptureHttpError(400, "Decision approval requires non-empty topic and decision");
       }
       nextTitle = topic;
-      written = await opts.store.addDecision({
-        topic,
-        decision,
-        why,
-        supersedes,
-        changeSummary,
-        source: existing.proposedBy ?? existing.origin
-      });
+      written = await opts.store
+        .addDecision({
+          topic,
+          decision,
+          why,
+          supersedes,
+          changeSummary,
+          source: existing.proposedBy ?? existing.origin
+        })
+        .catch((err: unknown) => {
+          if (err instanceof StaleDecisionPredecessorError) throw new CaptureHttpError(409, err.message);
+          throw err;
+        });
     } else if (existing.kind === "idea") {
       const title = asNonEmptyString(mergedPayload.title) || nextTitle;
       const body = asNonEmptyString(mergedPayload.body);

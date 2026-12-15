@@ -52,6 +52,37 @@ export class PathTraversalError extends Error {
   }
 }
 
+/**
+ * Thrown when a decision update names a predecessor that is no longer the
+ * current decision (someone replaced it first), or one that does not exist.
+ * Nothing is written, so a topic never ends up with two current decisions.
+ */
+export class StaleDecisionPredecessorError extends Error {
+  constructor(
+    message: string,
+    readonly predecessorId: string,
+    readonly currentId: string | null
+  ) {
+    super(message);
+    this.name = "StaleDecisionPredecessorError";
+  }
+}
+
+// One writer per decisions folder at a time, across store instances in this process.
+const decisionWriteTails = new Map<string, Promise<unknown>>();
+
+async function withDecisionLock<T>(key: string, work: () => Promise<T>): Promise<T> {
+  const previous = decisionWriteTails.get(key) ?? Promise.resolve();
+  const run = previous.then(work, work);
+  const tail = run.catch(() => undefined);
+  decisionWriteTails.set(key, tail);
+  try {
+    return await run;
+  } finally {
+    if (decisionWriteTails.get(key) === tail) decisionWriteTails.delete(key);
+  }
+}
+
 export function slugify(input: string): string {
   const cleaned = input
     .toLowerCase()
@@ -452,6 +483,10 @@ export class RepoHubStore implements ContextStore {
   }
 
   async addDecision(input: CreateDecisionInput): Promise<AddDecisionResult> {
+    return withDecisionLock(this.resolve(this.decisionsDir), () => this.addDecisionLocked(input));
+  }
+
+  private async addDecisionLocked(input: CreateDecisionInput): Promise<AddDecisionResult> {
     const topic = input.topic.trim() || "Untitled Decision";
     const topicSlug = slugify(topic);
     const date = (input.date?.trim() || new Date().toISOString().slice(0, 10)).slice(0, 10);
@@ -485,6 +520,21 @@ export class RepoHubStore implements ContextStore {
     if (input.supersedes?.trim()) {
       const targetId = input.supersedes.trim().replace(/\.md$/, "");
       prior = existingAll.find((r) => r.id === targetId);
+      if (!prior || prior.status !== "current") {
+        const currentForTopic =
+          existingAll.find(
+            (r) =>
+              r.status === "current" &&
+              (r.topicSlug === (prior?.topicSlug ?? topicSlug) || r.supersedes === targetId)
+          ) ?? null;
+        throw new StaleDecisionPredecessorError(
+          prior
+            ? `Decision ${targetId} was already replaced${currentForTopic ? ` by ${currentForTopic.id}` : ""}. Re-read the current decision and update that one.`
+            : `Decision ${targetId} does not exist.`,
+          targetId,
+          currentForTopic?.id ?? null
+        );
+      }
     } else {
       prior = existingAll.find((r) => r.topicSlug === topicSlug && r.status === "current");
     }
