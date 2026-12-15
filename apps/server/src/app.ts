@@ -54,8 +54,8 @@ export function createAppServer(deps: AppServerDeps) {
     resolveWorkspaceContext, threadWriter: hub.threadWriter
   });
   registerCoreHttpMiddleware(routeInfra, {
-    allowedHosts: deps.allowedHosts, getRemoteAddress: deps.getRemoteAddress, tailscaleAllowedUser: deps.tailscaleAllowedUser,
-    trustTailscaleHeader: deps.trustTailscaleHeader, hubToken: deps.hubToken, pingDb: () => db.ping(), bootId: BOOT_ID,
+    ...deps,
+    allowLocalFixture: deps.hubToken === undefined, pingDb: () => db.ping(), bootId: BOOT_ID,
     getCommit: () => updater?.runningCommit
   });
   const t = createTurnEngine(hub);

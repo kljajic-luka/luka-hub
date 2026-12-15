@@ -11,7 +11,8 @@ import type {
   Orchestrator
 } from "@luka-ai-hub/core";
 import { Hono, type Context } from "hono";
-import type { AuthIdentity } from "./auth.js";
+import type { AuthConfig, AuthIdentity } from "./auth.js";
+import type { TailscaleServeVerifier } from "./tailscaleAuth.js";
 import { DEFAULT_SSE_HEARTBEAT_MS, pipeRunToSSE, type RunStreamSource } from "./sse.js";
 
 export type AppEnv = {
@@ -27,7 +28,7 @@ export type AppHono = Hono<AppEnv>;
  * Core, non-domain server configuration options accepted by `createAppServer`.
  * Extended by `AppServerDeps` in `server.ts` with service/store overrides.
  */
-export interface BaseServerDeps {
+export interface BaseServerDeps extends Omit<AuthConfig, "allowLocalFixture"> {
   adapters: AgentAdapter[];
   /** Storage for saved thread and turn history (ADR 0058, slice 3); default 512 MiB. */
   historyBudgetBytes?: number;
@@ -37,9 +38,7 @@ export interface BaseServerDeps {
   personalGitName?: string;
   personalGitEmail?: string;
   cloudflareMcpUrl?: string;
-  hubToken?: string;
-  tailscaleAllowedUser?: string;
-  trustTailscaleHeader?: boolean;
+  verifyTailscaleServe?: TailscaleServeVerifier;
   /** Extra Host names (exact, or ".suffix") accepted besides loopback and *.ts.net. */
   allowedHosts?: string[];
   /**

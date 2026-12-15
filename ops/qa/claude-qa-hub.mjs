@@ -292,6 +292,7 @@ async function main() {
     grokBotAdapter: grok,
     toolsMonitor: new PersonalToolsMonitor(async () => ({ code: 0, stdout: "", stderr: "" })),
     hubDir,
+    hubToken: process.env.HUB_TOKEN,
     webDistDir,
     brainDir,
     projectsRoot,
