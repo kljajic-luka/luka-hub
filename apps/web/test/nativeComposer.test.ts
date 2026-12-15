@@ -96,6 +96,27 @@ describe("native composer bridge (ADR 0048 F4)", () => {
     expect(origin.shouldSend("t2", "x")).toBe(true); // another thread, same text
     expect(origin.shouldSend("t1", "tidied")).toBe(true);
   });
+
+  it("never sends back an older keystroke when newer typing already reached the page", () => {
+    // Found in the simulator (12a): the page runs its text effect after the next keystroke has
+    // arrived, so the effect sees "Hom" while the bar already holds "Home". Sending "Hom" took
+    // the letter out of the field, and the next key made "Hom draft".
+    const origin = createTextOrigin();
+    expect(origin.shouldSend("t1", "")).toBe(true);
+    origin.typed("t1", "Hom");
+    origin.typed("t1", "Home");
+    expect(origin.shouldSend("t1", "Hom")).toBe(false); // the old echo
+    expect(origin.shouldSend("t1", "Home")).toBe(false); // the newest echo
+    origin.typed("t1", "Home ");
+    origin.typed("t1", "Home d");
+    expect(origin.shouldSend("t1", "Home d")).toBe(false); // one render for both keys
+    expect(origin.shouldSend("t1", "Home ")).toBe(true); // nothing is waiting: a page change, sent
+    // The page clears the field while a keystroke is still unreported: the clear is sent.
+    origin.typed("t1", "a");
+    origin.typed("t1", "ab");
+    expect(origin.shouldSend("t1", "")).toBe(true);
+    expect(origin.shouldSend("t1", "a")).toBe(true); // that keystroke was void once the page wrote
+  });
 });
 
 describe("the ＋ menu", () => {
