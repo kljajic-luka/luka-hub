@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createSheetStack, hasNativeSheet, type SheetWindow } from "../src/utils/nativeSheet.ts";
+import { calmPhoneSupported, createSheetStack, hasNativeSheet, type SheetWindow } from "../src/utils/nativeSheet.ts";
 
 function fakeWindow(opts: { flag?: boolean; bridge?: boolean; width?: number }): SheetWindow {
   return {
@@ -75,5 +75,29 @@ describe("native sheets (ADR 0048 F5)", () => {
     expect(stack.size()).toBe(1);
     stack.suspend(false);
     expect(post).toHaveBeenLastCalledWith({ cmd: "sheet", open: true, id: "inspector", detent: "medium", retarget: true });
+  });
+});
+
+describe("Calm phone root (CU18)", () => {
+  it("uses the browser fallback, requiring a versioned opt-in inside the app", () => {
+    const old = fakeWindow({ bridge: true, flag: true });
+    expect(calmPhoneSupported(fakeWindow({}))).toBe(true);
+    expect(calmPhoneSupported(old)).toBe(false);
+    expect(calmPhoneSupported({ ...old, __lukaCalmRoot: 1 })).toBe(true);
+    expect(calmPhoneSupported({ ...old, __lukaCalmRoot: 2 })).toBe(false);
+    expect(calmPhoneSupported({ ...old, __lukaCalmRoot: 1, __lukaNativeSheet: undefined })).toBe(false);
+  });
+  it("ignores late dismissals under a modal or after replacement", () => {
+    const close = vi.fn();
+    const stack = createSheetStack(vi.fn());
+    stack.open({ id: "inbox", detent: "large", onClose: close });
+    stack.dismissed("projects");
+    stack.suspend(true);
+    stack.dismissed("inbox");
+    expect(close).not.toHaveBeenCalled();
+    stack.suspend(false);
+    stack.dismissed("inbox");
+    stack.dismissed("inbox");
+    expect(close).toHaveBeenCalledTimes(1);
   });
 });

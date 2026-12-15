@@ -1,3 +1,4 @@
+import { useNativeSheet } from "../hooks/useNativeSheet.ts";
 import * as Dialog from "@radix-ui/react-dialog";
 import { ChevronRight, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -12,21 +13,64 @@ import { HubUpdateCard } from "./HubUpdateCard.tsx";
 import { MacProjects, titles, type MacProps, type Selection } from "./MacProjects.tsx";
 
 export function MacInbox(p: MacProps) {
+  const inbox = p.route.view === "inbox";
+  const root = useNativeSheet(!!p.phone, () => p.navigate(null), {
+    id: inbox ? "inbox" : "projects",
+    detent: "large"
+  });
+  const sheet = p.phone ? root : null;
+  const projectDetail = p.phone && !inbox && p.route.view !== "projects";
+  const projectList = useRef<HTMLDivElement>(null);
+  const projectPosition = useRef<{ scroll: number; name: string | null } | null>(null);
+  const navigate: MacProps["navigate"] = (next) => {
+    const list = projectList.current;
+    if (p.phone && list && p.route.view === "projects" && next) {
+      const button = list.ownerDocument.activeElement;
+      projectPosition.current = {
+        scroll: list.scrollTop,
+        name: button?.getAttribute("aria-label") || button?.textContent || null
+      };
+    }
+    p.navigate(next);
+  };
+  useLayoutEffect(() => {
+    const list = projectList.current;
+    if (!list) return;
+    if (projectDetail) {
+      list.scrollTop = 0;
+      list.focus({ preventScroll: true });
+    } else if (projectPosition.current) {
+      const { scroll, name } = projectPosition.current;
+      list.scrollTop = scroll;
+      const target = [...list.querySelectorAll("button")].find((b) => (b.getAttribute("aria-label") || b.textContent) === name);
+      (target ?? list).focus({ preventScroll: true });
+      projectPosition.current = null;
+    }
+  }, [projectDetail, p.route]);
+  const detailBack = useRef<(() => void) | null>(null);
   const invoker = useRef(
     document.activeElement?.closest("[data-attachment-plus-menu]") ? document.querySelector("[data-home-project]") : document.activeElement
   );
-  const inbox = p.route.view === "inbox";
   return (
     <Dialog.Root
       open
+      modal={!sheet}
       onOpenChange={(open) => {
         if (!open) p.navigate(null);
       }}
     >
-      <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/30" />
+      <Dialog.Portal container={sheet ?? undefined}>
+        {!sheet && <Dialog.Overlay className="fixed inset-0 z-50 bg-black/30" />}
         <Dialog.Content
           aria-describedby={undefined}
+          onEscapeKeyDown={(e) => {
+            if (!detailBack.current && !projectDetail) return;
+            e.preventDefault();
+            if (e.isComposing || (e.target as HTMLElement)?.closest?.("input,textarea,[contenteditable]")) return;
+            if (projectDetail) navigate({ view: "projects" });
+            else detailBack.current?.();
+          }}
+          onInteractOutside={sheet ? (e) => e.preventDefault() : undefined}
           data-mac-inbox={inbox ? "queue" : "projects"}
           onCloseAutoFocus={(e) => {
             e.preventDefault();
@@ -40,21 +84,31 @@ export function MacInbox(p: MacProps) {
             )
               return;
             if (target instanceof HTMLElement && target.isConnected && target !== document.body) target.focus({ preventScroll: true });
+            else if (p.phone && document.querySelector('[data-craft="title-menu"]'))
+              document.querySelector<HTMLElement>('[data-craft="title-menu"]')?.focus({ preventScroll: true });
             else document.querySelector<HTMLElement>('textarea[aria-label="Message"]')?.focus({ preventScroll: true });
           }}
           onOpenAutoFocus={(e) => {
-            const el = document.querySelector<HTMLElement>('[data-inbox-entry][tabindex="0"]');
+            const el = (sheet ?? document).querySelector<HTMLElement>('[data-inbox-entry][tabindex="0"]');
             if (el) {
               e.preventDefault();
               el.focus({ preventScroll: true });
             }
           }}
           className={
-            "fixed left-1/2 top-1/2 z-50 flex max-h-[85vh] max-w-[94vw] -translate-x-1/2 -translate-y-1/2 flex-col rounded-2xl bg-surface-raised text-ui text-fg shadow-xl hairline " +
-            (inbox ? "h-[600px] w-[860px]" : "w-[540px]")
+            p.phone
+              ? "flex flex-col overflow-hidden bg-surface-sidebar text-ui text-fg [&_button]:min-h-[44px] [&_button]:min-w-[44px] " +
+                (sheet ? "native-sheet-content" : "safe-pb fixed inset-x-0 bottom-0 z-50 h-[90dvh] rounded-t-2xl")
+              : "fixed left-1/2 top-1/2 z-50 flex max-h-[85vh] max-w-[94vw] -translate-x-1/2 -translate-y-1/2 flex-col rounded-2xl bg-surface-raised text-ui text-fg shadow-xl hairline " +
+                (inbox ? "h-[600px] w-[860px]" : "w-[540px]")
           }
         >
           <div className="flex items-center justify-between px-5 py-3">
+            {projectDetail && (
+              <button className="btn btn-ghost" onClick={() => p.navigate({ view: "projects" })}>
+                Back
+              </button>
+            )}
             <Dialog.Title className="text-title font-semibold">{titles[p.route.view]}</Dialog.Title>
             <Dialog.Close className="btn-icon" aria-label={"Close " + titles[p.route.view]}>
               <X aria-hidden size={17} />
@@ -66,10 +120,14 @@ export function MacInbox(p: MacProps) {
             </p>
           )}
           {inbox ? (
-            <Queue {...p} key={p.route.view === "inbox" ? p.route.key : undefined} />
+            <Queue {...p} detailBack={detailBack} key={p.route.view === "inbox" ? p.route.key : undefined} />
           ) : (
-            <div className="space-y-3 overflow-y-auto px-5 pb-5">
-              <MacProjects {...p} key={JSON.stringify(p.route)} />
+            <div
+              ref={p.phone ? projectList : undefined}
+              tabIndex={p.phone ? -1 : undefined}
+              className="space-y-3 overflow-y-auto px-5 pb-5"
+            >
+              <MacProjects {...p} navigate={navigate} key={JSON.stringify(p.route)} />
             </div>
           )}
         </Dialog.Content>
@@ -79,7 +137,7 @@ export function MacInbox(p: MacProps) {
 }
 
 const filters: Record<HomeFilter, string> = { all: "All", followUp: "Follow up", reviews: "Reviews", autoRuns: "Auto-runs" };
-function Queue(p: MacProps) {
+function Queue(p: MacProps & { detailBack: { current: (() => void) | null } }) {
   const companies = useCompanies();
   const watch = useWatchHistory();
   const glance = p.autoRunState?.glance;
@@ -109,17 +167,23 @@ function Queue(p: MacProps) {
         : (keys.find((k) => k.startsWith("brief")) ?? null)
       : (request ?? last.current?.selected ?? null)
   );
-  const selected = last.current ? reconcileSelection(last.current.keys, keys, choice) : (choice ?? keys[0] ?? null);
+  const [detail, setDetail] = useState(Boolean(p.phone && request));
+  const selected =
+    detail && choice ? choice : last.current ? reconcileSelection(last.current.keys, keys, choice) : (choice ?? keys[0] ?? null);
   const item = rows.find((r) => r.key === selected);
   const focused = useRef(false);
   const restore = useRef(true);
   const focusRow = (key: string | null) => {
     const el = list.current?.querySelector<HTMLElement>(key ? '[data-inbox-entry="' + CSS.escape(key) + '"]' : "[data-inbox-entry]");
     if (el) el.focus();
-    else document.querySelector<HTMLElement>("[data-inbox-filter][aria-pressed=true]")?.focus();
+    else list.current?.ownerDocument.querySelector<HTMLElement>("[data-inbox-filter][aria-pressed=true]")?.focus();
   };
   useLayoutEffect(() => {
     if (!state || !list.current) return;
+    if (detail && last.current) {
+      last.current.selected = selected;
+      return;
+    }
     const el = list.current;
     if (restore.current) {
       el.scrollTop = last.current?.scroll ?? 0;
@@ -132,6 +196,19 @@ function Queue(p: MacProps) {
     memory.filter = filter;
     memory.byFilter ??= {};
     last.current = memory.byFilter[filter] = { keys, selected, scroll: el.scrollTop };
+  });
+  useLayoutEffect(() => {
+    if (detail) preview.current?.focus();
+  }, [detail]);
+  function back() {
+    setDetail(false);
+    requestAnimationFrame(() => focusRow(selected));
+  }
+  useLayoutEffect(() => {
+    p.detailBack.current = detail ? back : null;
+    return () => {
+      p.detailBack.current = null;
+    };
   });
   function change(next: HomeFilter) {
     if (next === filter) return;
@@ -152,7 +229,7 @@ function Queue(p: MacProps) {
           {c.notice}
         </p>
       ))}
-      <div className="mx-5 mb-3 flex rounded-lg bg-surface-canvas p-1 hairline" role="group" aria-label="Inbox filters">
+      <div hidden={detail} className="mx-5 mb-3 flex rounded-lg bg-surface-canvas p-1 hairline" role="group" aria-label="Inbox filters">
         {(Object.keys(filters) as HomeFilter[]).map((f) => (
           <button
             key={f}
@@ -170,7 +247,8 @@ function Queue(p: MacProps) {
       </div>
       <div className="flex min-h-0 flex-1 border-t border-hairline">
         <div
-          className="w-[315px] shrink-0 overflow-y-auto border-r border-hairline p-2 thin-scroll"
+          hidden={detail}
+          className={p.phone ? "w-full overflow-y-auto p-2" : "w-[315px] shrink-0 overflow-y-auto border-r border-hairline p-2 thin-scroll"}
           aria-label="Inbox items"
           role="group"
           ref={list}
@@ -184,7 +262,8 @@ function Queue(p: MacProps) {
             if (e.relatedTarget) focused.current = false;
           }}
           onKeyDown={(e) => {
-            if (e.nativeEvent.isComposing || e.metaKey || e.altKey || e.ctrlKey || e.target !== document.activeElement) return;
+            if (e.nativeEvent.isComposing || e.metaKey || e.altKey || e.ctrlKey || e.target !== e.currentTarget.ownerDocument.activeElement)
+              return;
             const i = keys.indexOf(selected ?? "");
             const key = e.key.toLowerCase();
             if (["arrowup", "arrowdown", "j", "k", "home", "end"].includes(key)) {
@@ -193,6 +272,10 @@ function Queue(p: MacProps) {
               focusRow(keys[Math.max(0, Math.min(keys.length - 1, index))] ?? null);
             } else if (key === "enter" || key === "1" || key === "2") {
               e.preventDefault();
+              if (p.phone) {
+                if (!e.repeat && key === "enter") (e.target as HTMLElement).click();
+                return;
+              }
               if (!e.repeat) open(key === "2" ? "review" : key === "1" ? "resume" : "primary");
             }
           }}
@@ -228,6 +311,7 @@ function Queue(p: MacProps) {
               onFocus={() => choose(r.key)}
               onClick={() => {
                 choose(r.key);
+                if (p.phone) setDetail(true);
                 if (r.date) p.onReadBrief(r.date);
               }}
               className={
@@ -243,16 +327,24 @@ function Queue(p: MacProps) {
             </button>
           ))}
         </div>
-        <div
-          key={selected}
-          tabIndex={-1}
-          ref={preview}
-          role="region"
-          aria-label="Preview"
-          className="min-w-0 flex-1 space-y-4 overflow-y-auto p-6 thin-scroll [overflow-wrap:anywhere]"
-        >
-          {item && <Preview {...p} entry={item} companies={companies} watch={watch} />}
-        </div>
+        {(!p.phone || detail) && (
+          <div
+            key={selected}
+            tabIndex={-1}
+            ref={preview}
+            role="region"
+            aria-label="Preview"
+            className="min-w-0 flex-1 space-y-4 overflow-y-auto p-6 thin-scroll [overflow-wrap:anywhere]"
+          >
+            {detail && (
+              <button className="btn" onClick={back}>
+                Back to Inbox
+              </button>
+            )}
+            {detail && !item && <p role="status">Item unavailable.</p>}
+            {item && <Preview {...p} entry={item} companies={companies} watch={watch} />}
+          </div>
+        )}
       </div>
     </>
   );
