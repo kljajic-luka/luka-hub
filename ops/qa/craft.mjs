@@ -1199,7 +1199,7 @@ async function runBrowser(chromeBin) {
       }],
       ["calm-title-bar", async () => {
         const notes = await titleBar(browser, path.join(scratch, "title-bar"), proof);
-        record("calm-title-bar", true, "2 controls at rest, 8 menu actions by pointer and keys, ⌃O, 79/80% on both windows, out, stale, dirty, and every send went out", notes);
+        record("calm-title-bar", true, "3 controls at rest, 8 menu actions by pointer and keys, ⌃O, 79/80% on both windows, out, stale, dirty, and every send went out", notes);
       }],
       ["calm-message-bar", async () => {
         const notes = await messageBar(browser, path.join(scratch, "message-bar"), proof);
