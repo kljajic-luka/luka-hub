@@ -345,6 +345,21 @@ import { copyToClipboard, getAgentVisual, resolveThreadContextUsage } from "./ut
 import { isMarkdownPath } from "./utils/markdownFile.ts";
 import { handOffReply } from "./utils/handoff.ts";
 import { loadComposerDrafts, saveComposerDrafts } from "./utils/composerDrafts.ts";
+import { DraftDestinationDialog, type DestinationPromptState } from "./components/composer/DraftDestinationDialog.tsx";
+import {
+  LEGACY_HOME_DRAFT,
+  homeDraftKey,
+  homeDraftWorkspace,
+  idsForSend,
+  isHomeDraftKey,
+  isUnboundDraft,
+  loadPendingSends,
+  planDraftMove,
+  resolveDraftKey,
+  savePendingSends,
+  type PendingSend,
+  type SendIntent
+} from "./utils/draftRouting.ts";
 import {
   PERSONA_AGENT,
   detectComposerPersona,
@@ -710,6 +725,8 @@ export function App() {
   const inspectorLayoutMode = useInspectorLayout();
   const desktopInspectorOpen = inspector.open && inspectorLayoutMode !== "sheet";
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  /** The iPhone app's project sheet: a project's threads and New thread. */
+  const [projectSheetId, setProjectSheetId] = useState<string | null>(null);
   const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
   usePrewarmNativeSheet();
   const closeMobileInspector = useCallback(() => setMobileInspectorOpen(false), []);
@@ -895,8 +912,12 @@ export function App() {
     composerTypingTimerRef.current = window.setTimeout(() => setComposerTyping(false), 1500);
   }, []);
 
-  const draftKey = activeThreadId ?? "__hub__";
-  const attachmentStripKey = activeThreadId ?? (activeWorkspaceId ? `${activeWorkspaceId}:__hub__` : "__hub__");
+  // Calm 10b: with Calm UI a new thread's draft is the project's own, keyed like its files.
+  const draftKey = resolveDraftKey({ calm: calmUi, threadId: activeThreadId, workspaceId: activeWorkspaceId, drafts: draftsByThread });
+  const draftKeyRef = useRef(draftKey);
+  draftKeyRef.current = draftKey;
+  const draftUnbound = isUnboundDraft(draftKey, calmUi);
+  const attachmentStripKey = activeThreadId ?? (activeWorkspaceId ? homeDraftKey(activeWorkspaceId) : LEGACY_HOME_DRAFT);
   const [attachmentStripsByKey, setAttachmentStripsByKey] = useState<Record<string, AttachmentStripState>>({});
   const attachmentStripsRef = useRef<Record<string, AttachmentStripState>>({});
   attachmentStripsRef.current = attachmentStripsByKey;
@@ -920,6 +941,7 @@ export function App() {
   const [attachmentPreview, setAttachmentPreview] = useState<AttachmentSendPreview | null>(null);
   const [attachmentPreviewLoading, setAttachmentPreviewLoading] = useState(false);
   const [heavySendPrompt, setHeavySendPrompt] = useState<HeavySendPromptState | null>(null);
+  const [destinationPrompt, setDestinationPrompt] = useState<DestinationPromptState | null>(null);
   const [mobileUploadPrompt, setMobileUploadPrompt] = useState<MobileUploadPromptState | null>(null);
   const attachmentDraftRevisionRef = useRef<Record<string, number>>({});
   /** The words and files the hub and this page last agreed on, per draft. */
@@ -1315,7 +1337,7 @@ export function App() {
 
   const setSelectedAgentForThread = useCallback(
     (threadId: string | null | undefined, agent: string) => {
-      const key = threadId ?? "__hub__";
+      const key = threadId ?? draftKeyRef.current;
       setSelectedAgentByThread((prev) => {
         if (prev[key] === agent) return prev;
         const next = { ...prev, [key]: agent };
@@ -1373,7 +1395,7 @@ export function App() {
 
   const setPrompt = useCallback(
     (nextVal: string | ((cur: string) => string)) => {
-      setPromptForKey(activeThreadIdRef.current ?? "__hub__", nextVal);
+      setPromptForKey(draftKeyRef.current, nextVal);
     },
     [setPromptForKey]
   );
@@ -1540,11 +1562,13 @@ export function App() {
     const pick =
       (activeThreadId && selectedAgentByThread[activeThreadId]) ||
       activeThread?.activeAgent ||
-      selectedAgentByThread["__hub__"] ||
+      (activeThreadId ? undefined : selectedAgentByThread[draftKey]) ||
+      // Calm 10b: a project's new draft starts on the project's default, never another project's pick.
+      (calmUi && !activeThreadId ? workspaces.find((w) => w.id === activeWorkspaceId)?.defaultAgent : selectedAgentByThread[LEGACY_HOME_DRAFT]) ||
       "claude";
     // A thread left on Grok keeps its role and runs it on the local persona engine.
     return grokBotOff && pick === "grok" ? PERSONA_AGENT : pick;
-  }, [activeThread, activeThreadId, selectedAgentByThread, grokBotOff]);
+  }, [activeThread, activeThreadId, selectedAgentByThread, grokBotOff, draftKey, calmUi, workspaces, activeWorkspaceId]);
 
   const loadWorkspaceDetails = useCallback(
     async (
@@ -2224,10 +2248,37 @@ export function App() {
 
   selectThreadRef.current = handleSelectThread;
 
+  /**
+   * New, with Calm UI (Calm 10b): open this project's own unsent draft. Nothing is made on the hub
+   * until the first send, so visiting leaves no empty thread behind.
+   */
+  const openNewDraft = useCallback(
+    (workspaceId: string) => {
+      const ws = workspaces.find((w) => w.id === workspaceId);
+      saveCurrentScrollState();
+      activeWorkspaceIdRef.current = workspaceId;
+      activeThreadIdRef.current = null;
+      viewModeRef.current = "thread";
+      setActiveWorkspaceId(workspaceId);
+      setActiveThreadId(null);
+      setViewMode("thread");
+      setMobileNavOpen(false);
+      setProjectSheetId(null);
+      saveLastThreadId(null);
+      void loadWorkspaceDetails(workspaceId, null, ws?.kind, { onlyIfStale: true }).catch(() => undefined);
+      requestAnimationFrame(() => composerRef.current?.focus());
+    },
+    [workspaces, loadWorkspaceDetails, saveCurrentScrollState]
+  );
+
   const handleNewThread = useCallback(
     /** `draft` starts the thread with that text in its message box, ready to send. */
     async (workspaceId: string, opts?: { draft?: string; title?: string; agent?: string; mode?: ThreadMode }): Promise<string | undefined> => {
       const ws = workspaces.find((w) => w.id === workspaceId);
+      if (calmUi && !opts?.draft && !opts?.title) {
+        openNewDraft(workspaceId);
+        return undefined;
+      }
       try {
         const created = await createThread({
           workspaceId,
@@ -2251,8 +2302,15 @@ export function App() {
         void loadWorkspaceDetails(workspaceId, created.id, ws?.kind, {
           onlyIfStale: true
         }).catch(() => undefined);
+        // Calm UI switched off (Calm 10b rollback): a draft written for this project under Calm UI
+        // moves into the new thread, so no words are left where the old screens cannot show them.
+        const scoped = draftsByThreadRef.current[homeDraftKey(workspaceId)];
         if (opts?.draft) handleEditResend(opts.draft);
-        else composerRef.current?.focus();
+        else if (scoped) {
+          setPromptForKey(created.id, scoped);
+          setPromptForKey(homeDraftKey(workspaceId), "");
+          composerRef.current?.focus();
+        } else composerRef.current?.focus();
         return created.id;
       } catch (err) {
         setError(err instanceof Error ? err.message : "Failed to create thread");
@@ -2260,18 +2318,43 @@ export function App() {
       }
     },
     [
+      calmUi,
       handleEditResend,
+      openNewDraft,
       workspaces,
       loadWorkspaceDetails,
       saveCurrentScrollState,
       setError,
+      setPromptForKey,
       setSelectedAgentForThread,
       updateThreadMessages
     ]
   );
 
+  /**
+   * Browse, with Calm UI (Calm 10b): picking a project shows its threads and nothing else. It
+   * never resumes one and never makes one; New thread and the threads themselves are one tap on.
+   */
+  const [revealProject, setRevealProject] = useState<{ id: string; at: number } | null>(null);
+  const browseWorkspace = useCallback((workspaceId: string) => {
+    if (hasNativeSheet()) {
+      setProjectSheetId(workspaceId);
+      return;
+    }
+    if (narrow) setMobileNavOpen(true);
+    else if (sidebarCollapsed) {
+      setSidebarCollapsed(false);
+      writeSidebarCollapsed(false);
+    }
+    setRevealProject({ id: workspaceId, at: Date.now() });
+  }, [narrow, sidebarCollapsed]);
+
   const handleOpenWorkspace = useCallback(
     async (workspaceId: string) => {
+      if (calmUi) {
+        browseWorkspace(workspaceId);
+        return;
+      }
       const existing = threads.find((t) => t.workspaceId === workspaceId);
       if (existing) {
         await handleSelectThread(existing);
@@ -2279,7 +2362,7 @@ export function App() {
         await handleNewThread(workspaceId);
       }
     },
-    [threads, handleSelectThread, handleNewThread]
+    [calmUi, browseWorkspace, threads, handleSelectThread, handleNewThread]
   );
 
   // ADR 0048 B4: pin, archive and move. Optimistic, rolled back with a plain message if the hub says no.
@@ -2496,13 +2579,22 @@ export function App() {
   const [voiceNote, setVoiceNote] = useState<{ raw: string } | null>(null);
   // ADR 0042: whether the draft was dictated or pasted, sent with the turn as its provenance.
   const draftOriginRef = useRef<DraftOrigin>(emptyDraftOrigin());
-  const [voiceBusy, setVoiceBusy] = useState(false);
+  const [voiceBusy, setVoiceBusyState] = useState(false);
+  /** The draft a recording started in (Calm 10b): its words land there even if he moved on. */
+  const voiceDraftKeyRef = useRef<string | null>(null);
+  const setVoiceBusy = useCallback((busy: boolean) => {
+    if (busy && !voiceDraftKeyRef.current) voiceDraftKeyRef.current = draftKeyRef.current;
+    if (!busy) voiceDraftKeyRef.current = null;
+    setVoiceBusyState(busy);
+  }, []);
 
   const handleVoiceTranscript = useCallback(
     (text: string) => {
+      const key = voiceDraftKeyRef.current ?? draftKeyRef.current;
       draftOriginRef.current = { ...draftOriginRef.current, dictated: true };
       setVoiceNote(text.split(/\s+/).length >= VOICE_TIDY_MIN_WORDS ? { raw: text } : null);
-      setPrompt((cur) => (cur.trim() ? `${cur.replace(/\s+$/, "")} ${text}` : text));
+      setPromptForKey(key, (cur) => (cur.trim() ? `${cur.replace(/\s+$/, "")} ${text}` : text));
+      if (key !== draftKeyRef.current) return;
       requestAnimationFrame(() => {
         const el = composerRef.current;
         if (!el) return;
@@ -2510,7 +2602,7 @@ export function App() {
         el.setSelectionRange(el.value.length, el.value.length);
       });
     },
-    [setPrompt]
+    [setPromptForKey]
   );
 
   // Forget the voice note once its text has left the composer (sent, deleted or tidied).
@@ -2594,7 +2686,7 @@ export function App() {
         for await (const ev of streamTidy(
           {
             text,
-            ...(key === "__hub__" ? { workspaceId: activeWorkspaceIdRef.current } : { threadId: key }),
+            ...(isHomeDraftKey(key) ? { workspaceId: homeDraftWorkspace(key) ?? activeWorkspaceIdRef.current } : { threadId: key }),
             // The guard compares the groups with his own words from before Tidy up.
             ...(state.base ? { mode: "restructure" as const, source: state.base.original } : {})
           },
@@ -3088,6 +3180,8 @@ export function App() {
       pictureSecretApprovals?: string[];
       /** A follow-up the hub holds: it sends its own copy of the words and files. */
       followUp?: { id: string; auto: boolean };
+      /** The composer's own id for this send, words alone included (Calm 10b). */
+      clientSendId?: string;
     } & HandoffOptions): Promise<{ text: string; error?: string; status?: number; code?: string; body?: unknown }> => {
       if (runsByThreadRef.current[opts.threadId]) {
         const msg = "This thread already has an active run in progress.";
@@ -3147,7 +3241,7 @@ export function App() {
       const restorePosition = opts.placeAtTop && activeThreadIdRef.current === opts.threadId && viewModeRef.current === "thread"
         ? placePrompt(opts.threadId, opts.questionReply ? answersPromptKey(opts.questionReply.messageId) : userId) : undefined;
       const observed = opts.observedQuestionId;
-      const clientSendId = opts.followUp?.id ?? opts.files?.clientSendId ?? (observed || opts.questionReply || opts.files ? userId : undefined);
+      const clientSendId = opts.clientSendId ?? opts.followUp?.id ?? opts.files?.clientSendId ?? (observed || opts.questionReply || opts.files ? userId : undefined);
       updateThreadMessages(opts.threadId, (prev) => [
         ...(observed ? prev.map(m => m.id === observed
           ? { ...m, metadata: { ...m.metadata, questionSupersededBy: userId } } : m) : prev),
@@ -3860,7 +3954,25 @@ export function App() {
   }
 
   const joinServerDraftRef = useRef<(key: string, promptKey: string, draft: AttachmentDraftRecord) => void>(() => undefined);
-  const unconfirmedSendRef = useRef<{ signature: string; id: string; draft: SendDraft } | null>(null);
+  /**
+   * Sends whose answer has not come back, by draft key (Calm 10b). Kept on this device so a retry,
+   * also after a reload, uses the same ids: the hub gives back the thread and the turn it already has.
+   */
+  const pendingSendsRef = useRef<Record<string, PendingSend>>(loadPendingSends());
+  const setPendingSend = (keys: readonly string[], pending: PendingSend | null) => {
+    const next = { ...pendingSendsRef.current };
+    for (const key of keys) {
+      if (pending) next[key] = pending;
+      else delete next[key];
+    }
+    pendingSendsRef.current = next;
+    savePendingSends(next);
+  };
+  /** The hub has a turn in this thread from this device: no draft holds a reservation on it any more. */
+  const settlePendingIn = (threadId: string) => {
+    const keys = Object.entries(pendingSendsRef.current).filter(([, p]) => p.threadId === threadId).map(([key]) => key);
+    if (keys.length) setPendingSend(keys, null);
+  };
 
   function markDraftSynced(key: string, draft: AttachmentDraftRecord) {
     attachmentDraftRevisionRef.current[key] = draft.revision;
@@ -4201,6 +4313,48 @@ export function App() {
     }
   }
 
+  /** "Move this draft here" (Calm 10b, R23): the only way a draft changes project. */
+  function moveDraftHere(toWorkspaceId: string) {
+    const from = draftKeyRef.current;
+    if (activeThreadIdRef.current || !isHomeDraftKey(from)) return;
+    const nameOf = (id: string | null) => workspaces.find((w) => w.id === id)?.name ?? "this project";
+    const fromWs = homeDraftWorkspace(from) ?? activeWorkspaceIdRef.current;
+    const tidyNow = tidyRef.current;
+    const busy = sendingKeysRef.current.has(from) || pendingSendsRef.current[from]
+      ? "sending"
+      : tidyNow.phase !== "idle" && tidyNow.key === from
+        ? "tidy"
+        : voiceDraftKeyRef.current === from
+          ? "voice"
+          : null;
+    const move = planDraftMove({
+      drafts: draftsByThreadRef.current,
+      from,
+      toWorkspaceId,
+      fromName: nameOf(fromWs),
+      toName: nameOf(toWorkspaceId),
+      files: attachmentStripsRef.current[activeStripKeyRef.current]?.tiles.length ?? 0,
+      busy
+    });
+    if (move.status === "blocked") return showToast(move.reason, "error");
+    if (move.status === "same") return;
+    // An engine he picked for this draft goes with it; engines are the same in every project.
+    const agent = selectedAgentByThreadRef.current[from];
+    draftsByThreadRef.current = move.drafts;
+    setDraftsByThread(move.drafts);
+    if (agent) setSelectedAgentByThread((prev) => {
+      const next = { ...prev, [move.to]: agent };
+      selectedAgentByThreadRef.current = next;
+      return next;
+    });
+    const ws = workspaces.find((w) => w.id === toWorkspaceId);
+    activeWorkspaceIdRef.current = toWorkspaceId;
+    setActiveWorkspaceId(toWorkspaceId);
+    void loadWorkspaceDetails(toWorkspaceId, null, ws?.kind, { onlyIfStale: true }).catch(() => undefined);
+    showToast(`Draft moved to ${nameOf(toWorkspaceId)}`);
+    requestAnimationFrame(() => composerRef.current?.focus({ preventScroll: true }));
+  }
+
   async function handleSend(e?: FormEvent, opts: { steer?: boolean; heavySendApproval?: string } = {}) {
     e?.preventDefault();
     const trimmed = prompt.trim();
@@ -4211,6 +4365,28 @@ export function App() {
     if ((!trimmed && filePlan.status === "none") || blockedClaude || awaitingHistory || sendingKeysRef.current.has(draftKey) || stoppingRunsRef.current.has(draftKey)) return;
     if (filePlan.status === "waiting" || filePlan.status === "blocked") {
       showToast(filePlan.message, "error");
+      return;
+    }
+    // Calm 10b: a draft written before drafts had a project goes nowhere until he names one.
+    if (draftUnbound && !activeThread) {
+      const name = workspaces.find((w) => w.id === activeWorkspaceId)?.name ?? "this project";
+      setDestinationPrompt({
+        workspaceName: name,
+        onConfirm: () => {
+          setDestinationPrompt(null);
+          const moved = planDraftMove({
+            drafts: draftsByThreadRef.current, from: LEGACY_HOME_DRAFT, toWorkspaceId: activeWorkspaceId,
+            fromName: name, toName: name, files: 0, busy: null
+          });
+          if (moved.status === "blocked") return showToast(moved.reason, "error");
+          if (moved.status === "moved") {
+            draftsByThreadRef.current = moved.drafts;
+            setDraftsByThread(moved.drafts);
+          }
+          composerRef.current?.focus();
+        },
+        onCancel: () => setDestinationPrompt(null)
+      });
       return;
     }
     const files = filePlan.status === "ready" ? filePlan : null;
@@ -4363,12 +4539,56 @@ export function App() {
       setSendingByThread(new Set(sendingKeys));
     };
 
-    let thread = currentThread;
+    // One snapshot of where this goes and what it is (Calm 10b). Nothing below reads the view again.
+    const intent: SendIntent = {
+      workspaceId: activeWorkspaceId,
+      threadId: currentThread && currentThread.workspaceId === activeWorkspaceId ? currentThread.id : null,
+      text: trimmed,
+      fileIds: files?.items.map((i) => i.attachmentId) ?? [],
+      agent: selectedAgent
+    };
+    let pendingHere: PendingSend | undefined = pendingSendsRef.current[draftKey];
+    const mintId = () => `send-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    let ids = idsForSend(pendingHere, intent, mintId);
+    let thread = intent.threadId ? currentThread : null;
+    if (!thread && ids.threadId) {
+      // A thread an earlier try of this draft made: it is the destination, no second one is made.
+      const reserved = threadsRef.current.find((t) => t.id === ids.threadId) ?? (await fetchThread(ids.threadId).then((r) => r.thread).catch((err) => err));
+      if (reserved instanceof ApiError && reserved.status === 404) {
+        setPendingSend([draftKey], null);
+        showToast("The thread for this draft was deleted. Send again to start a new one.");
+        finishSending();
+        return;
+      }
+      if (!reserved || reserved instanceof Error) {
+        showToast("The hub has not said whether your last message arrived. Try again when it answers.", "error");
+        finishSending();
+        return;
+      }
+      thread = reserved;
+    }
+    if (ids.reconcileFirst && thread) {
+      // Other words than the try whose answer was lost: find out what became of that one first.
+      const remote = await fetchThread(thread.id).catch(() => null);
+      if (!remote) {
+        showToast("The hub has not said whether your last message arrived. Try again when it answers.", "error");
+        finishSending();
+        return;
+      }
+      if (remote.messages.some((m) => m.role === "user" && m.metadata?.clientSendId === ids.reconcileFirst?.sendId)) {
+        // That one arrived, so this is a new message: it starts its own thread, as any new draft.
+        showToast("Your earlier message arrived. This one starts its own thread.");
+        settlePendingIn(thread.id);
+        pendingHere = undefined;
+        ids = idsForSend(null, intent, mintId);
+        thread = intent.threadId ? currentThread : null;
+      }
+      // Otherwise the thread made for this draft is still empty of it: the new words go there.
+    }
     const titlePrompt = trimmed || attachmentSendLabel(files?.receipts ?? []);
     let stripKey = attachmentStripKey;
     let promptKey = draftKey;
     let createdHere: ThreadRecord | null = null;
-    const signatureIn = (threadId: string) => JSON.stringify([threadId, trimmed, files?.items.map((i) => i.attachmentId)]);
     /** Another device was first: let go of what it sent, and of the thread made for it here. */
     const settleTaken = async (draft: AttachmentDraftRecord | null) => {
       if (!files) return;
@@ -4385,9 +4605,9 @@ export function App() {
       if (target) await handleSelectThread(target);
     };
     try {
-      const earlier = files && thread ? unconfirmedSendRef.current : null;
-      const resent = earlier && thread && earlier.signature === signatureIn(thread.id) ? earlier : null;
-      const flushed: FlushedDraft | undefined = resent ? { status: "ok", ...resent.draft } : files ? await flushDraftForSend(stripKey, prompt) : undefined;
+      // The same send again: its draft revision was already claimed for it, so it is not saved twice.
+      const resent = files && ids.same && pendingHere?.draft ? (pendingHere.draft as SendDraft) : null;
+      const flushed: FlushedDraft | undefined = resent ? { status: "ok", ...resent } : files ? await flushDraftForSend(stripKey, prompt) : undefined;
       if (flushed?.status === "taken") return await settleTaken(flushed.draft);
       if (flushed?.status === "changed") {
         joinServerDraft(stripKey, promptKey, flushed.draft);
@@ -4399,19 +4619,36 @@ export function App() {
         return;
       }
       const draft: SendDraft | undefined = flushed && { target: flushed.target, revision: flushed.revision, preThreadKey: flushed.preThreadKey };
-      if (!thread || thread.workspaceId !== activeWorkspaceId) {
+      let pending: PendingSend = { intent, sendId: ids.sendId, createId: ids.createId, threadId: thread?.id ?? null, at: pendingHere?.at ?? Date.now() };
+      if (!thread) {
         await waitForSelection(null, selectedAgent);
-        const created = await createThread({
-          workspaceId: activeWorkspaceId,
-          titlePrompt,
-          activeAgent: selectedAgent,
-          mode: "ask",
-          personaEngine: draftPersonaEngine ?? undefined
-        });
+        // Kept before asking, so a reload in between asks again with the same reservation.
+        setPendingSend([draftKey], pending);
+        let created: ThreadRecord;
+        try {
+          created = await createThread({
+            workspaceId: intent.workspaceId,
+            titlePrompt,
+            activeAgent: selectedAgent,
+            mode: "ask",
+            personaEngine: draftPersonaEngine ?? undefined,
+            ...(ids.createId ? { clientCreateId: ids.createId } : {})
+          });
+        } catch (err) {
+          // Only a definite answer settles the reservation; a lost one keeps it for the retry.
+          if (err instanceof ApiError) setPendingSend([draftKey], null);
+          if (errorCode(err) === "thread_request_gone") {
+            showToast("The thread for this draft was deleted. Send again to start a new one.");
+            return;
+          }
+          throw err;
+        }
+        pending = { ...pending, createId: null, threadId: created.id };
+        setPendingSend([draftKey], pending);
         setDraftPersonaEngine(null);
         thread = created;
         createdHere = created;
-        setThreads((prev) => [created, ...prev]);
+        setThreads((prev) => (prev.some((t) => t.id === created.id) ? prev : [created, ...prev]));
         if (draft) {
           if (!(await moveDraftToThread(draft, stripKey, created))) return await settleTaken(null);
           stripKey = created.id;
@@ -4422,6 +4659,7 @@ export function App() {
           viewModeRef.current === "thread"
         ) {
           keys.push(created.id);
+          setPendingSend([created.id], pending);
           promptKey = created.id;
           sendingKeys.add(created.id);
           setSendingByThread(new Set(sendingKeys));
@@ -4439,8 +4677,11 @@ export function App() {
       setThreadError(thread.id, null);
 
       // A send whose answer got lost keeps its id, so sending the same thing again cannot run it twice.
-      const clientSendId = resent?.id ?? `send-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-      if (files && draft) unconfirmedSendRef.current = { signature: signatureIn(thread.id), id: clientSendId, draft };
+      // Words alone carry one too (Calm 10b): the hub keeps it with the attachments switch on or off.
+      const clientSendId = ids.sendId;
+      const sentTo = thread;
+      pending = { ...pending, threadId: thread.id, ...(files && draft ? { draft } : {}) };
+      setPendingSend(keys, pending);
 
       const secretApprovals = files ? filterPictureSecretApprovals(pictureSecretApprovalsRef.current, selectedAgent, files.items) : [];
       const result = await runStreamingTurn({
@@ -4461,6 +4702,7 @@ export function App() {
             }
           : {}),
         placeAtTop: true,
+        clientSendId,
         observedQuestionId: pendingBatch(messages)?.id,
         provenance,
         agent: selectedAgent,
@@ -4476,8 +4718,9 @@ export function App() {
           reportTidied();
           clearHandoffDraft();
           for (const key of keys) setPromptForKey(key, (current) => current === prompt ? "" : current);
+          setPendingSend(keys, null);
+          settlePendingIn(sentTo.id);
           if (files) {
-            unconfirmedSendRef.current = null;
             approvedHeavyKeyRef.current = null;
             const sentIds = new Set(files.items.map((i) => i.attachmentId));
             setPictureSecretApprovals((prev) => prev.filter((k) => !sentIds.has(k.split(":")[3] ?? "")));
@@ -4486,7 +4729,11 @@ export function App() {
           finishSending();
         }
       });
-      if (!accepted && files && result.status !== undefined) unconfirmedSendRef.current = null;
+      // The hub answered and took nothing: the next try saves the draft again, in the same thread.
+      if (!accepted && result.status !== undefined) {
+        const { draft: _claimed, ...kept } = pending;
+        setPendingSend(keys, kept);
+      }
       if (!accepted && result.code === "heavy_send_confirmation_required") {
         const heavyErr = extractHeavySendError(result.body);
         if (heavyErr) {
@@ -6073,7 +6320,7 @@ export function App() {
       if (!target) return;
       attachmentDraftTargetRef.current[key] = target;
       const strip = attachmentStripsRef.current[key];
-      const promptKey = attachmentPromptKeyRef.current[key] ?? (target.threadId ?? "__hub__");
+      const promptKey = attachmentPromptKeyRef.current[key] ?? (target.threadId ?? LEGACY_HOME_DRAFT);
       const text = draftsByThreadRef.current[promptKey] ?? "";
       const baseRevision = attachmentDraftRevisionRef.current[key] ?? 0;
       const items = (strip?.tiles ?? []).map(
@@ -6382,7 +6629,6 @@ export function App() {
   };
 
   const deepLinkAtRef = useRef<number | null>(null);
-  const [projectSheetId, setProjectSheetId] = useState<string | null>(null);
   /** The palette's "Weekly brain digest" bumps this, so Home shows the digest on any day. */
   const [digestRequest, setDigestRequest] = useState(0);
   const goHome = useCallback(() => {
@@ -6451,7 +6697,8 @@ export function App() {
       activeWorkspaceId,
       touch: touchOnly,
       mascotLab: mascotLabAllowed,
-      usage: showAccountControls
+      usage: showAccountControls,
+      draftMovable: calmUi && viewMode === "thread" && !activeThreadId
     },
     {
       openPalette: () => setCommandOpen((v) => !v),
@@ -6505,7 +6752,8 @@ export function App() {
       openAutoRuns: () => setAutoRunSheetOpen(true),
       logFriction: () => openAutoRunInput(),
       markAnnoyingEffect: () => showToast(markLastFlourish()),
-      handOffLatest: () => window.dispatchEvent(new Event(REPLY_HANDOFF_EVENT))
+      handOffLatest: () => window.dispatchEvent(new Event(REPLY_HANDOFF_EVENT)),
+      moveDraft: (wsId) => moveDraftHere(wsId)
     }
   );
 
@@ -6822,6 +7070,7 @@ export function App() {
       onSelectWorkspace={(wsId) => {
         void handleOpenWorkspace(wsId);
       }}
+      revealProject={revealProject}
       onSelectThread={(t) => {
         void handleSelectThread(t);
       }}
@@ -6991,7 +7240,7 @@ export function App() {
         contextDetail={contextDetail}
         runTitleFor={(out) => (out.messageId ? (runTitles.get(out.messageId) ?? null) : null)}
         onSendFeedback={(out) => {
-          const draft = (draftsByThreadRef.current[activeThreadIdRef.current ?? "__hub__"] ?? "").trimEnd();
+          const draft = (draftsByThreadRef.current[draftKeyRef.current] ?? "").trimEnd();
           const text = feedbackPrompt(out);
           handleEditResend(draft ? `${draft}\n\n${text}` : text);
           if (inspectorLayoutMode === "sheet") closeMobileInspector();
@@ -8325,15 +8574,15 @@ export function App() {
             }}
             onUseInComposer={(text) =>
               handleEditResend(
-                (draftsByThreadRef.current[activeThreadIdRef.current ?? "__hub__"] ?? "").trim()
-                  ? `${(draftsByThreadRef.current[activeThreadIdRef.current ?? "__hub__"] ?? "").trimEnd()}\n\n${text}`
+                (draftsByThreadRef.current[draftKeyRef.current] ?? "").trim()
+                  ? `${(draftsByThreadRef.current[draftKeyRef.current] ?? "").trimEnd()}\n\n${text}`
                   : text
               )
             }
           />
         )}
 
-        {projectSheetId && viewMode === "hub" && (
+        {projectSheetId && (viewMode === "hub" || calmUi) && (
           <ProjectThreadsSheet
             workspaceId={projectSheetId}
             workspaceName={workspaces.find((w) => w.id === projectSheetId)?.name ?? "Project"}
@@ -8365,6 +8614,7 @@ export function App() {
           />
         )}
       </Suspense>
+      <DraftDestinationDialog prompt={destinationPrompt} />
       {attachmentsEnabled && (
         <>
           <HeavySendDialog prompt={heavySendPrompt} />

@@ -8,12 +8,12 @@ mode = "enforce"
 hint = "Extract routes/helpers into apps/server/src/infra/ or apps/server/src/modules/* (ADR 0070 slices A2-A8)."
 
 [files."apps/server/src/db.ts"]
-max_lines = 3521
+max_lines = 3519
 mode = "enforce"
 hint = "Place new persistence logic in apps/server/src/infra/db/ or the owning module store (ADR 0070)."
 
 [files."apps/web/src/api.ts"]
-max_lines = 2709
+max_lines = 2707
 mode = "enforce"
 hint = "Place new web API clients in apps/web/src/shared/api/ (ADR 0070 slice A10)."
 
@@ -33,7 +33,7 @@ mode = "report"
 hint = "Report-only during open Calm UI slices (08-20); extract feature CSS in slice A9."
 
 [metrics.jscpd_clone_percent]
-max = 8.00
+max = 7.96
 mode = "enforce"
 hint = "Extract duplicated code into a shared helper instead of copy-pasting (target <= 3% per ADR 0070)."
 

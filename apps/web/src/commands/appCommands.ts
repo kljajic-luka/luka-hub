@@ -69,6 +69,8 @@ export interface CommandState {
   mascotLab: boolean;
   /** The picked agent has a subscription account, so there is usage to show. */
   usage?: boolean;
+  /** Calm 10b: an unsent new-thread draft is open, so it can move to another project. */
+  draftMovable?: boolean;
 }
 
 export interface CommandActions {
@@ -108,6 +110,8 @@ export interface CommandActions {
   markAnnoyingEffect?: () => void;
   /** Calm UI: opens the latest reply's options on Hand off (ADR 0066 slice 06). */
   handOffLatest?: () => void;
+  /** Calm 10b: "Move this draft here", the only way a draft changes project. */
+  moveDraft?: (workspaceId: string) => void;
 }
 
 const cmd = (code: string, mods: Omit<Shortcut, "code" | "cmd"> = {}): Shortcut => ({ code, cmd: true, ...mods });
@@ -134,6 +138,23 @@ export function buildCommands(s: CommandState, actions: () => CommandActions): A
       checked: s.inThread && w.id === s.activeWorkspaceId,
       run: () => actions().selectWorkspace(w.id)
     })),
+
+    // Distinct from opening a project (Calm 10b, R23): only these move the words.
+    ...(s.calmUi && s.draftMovable
+      ? s.workspaces
+          .filter((w) => w.id !== s.activeWorkspaceId)
+          .map((w): AppCommand => ({
+            id: `move-draft-${w.id}`,
+            group: "Projects",
+            label: `Move this draft to ${w.name}`,
+            hint: "Moves the words; files stay with their project",
+            menu: "go",
+            menuTitle: w.name,
+            section: 1,
+            submenu: "Move This Draft To",
+            run: () => actions().moveDraft?.(w.id)
+          }))
+      : []),
 
     { id: "agent-claude", group: "Agents", label: "Switch to Claude", menu: "agent", section: 0, run: () => actions().selectAgent("claude") },
     { id: "agent-agy", group: "Agents", label: "Switch to Antigravity", menu: "agent", section: 0, run: () => actions().selectAgent("antigravity") },

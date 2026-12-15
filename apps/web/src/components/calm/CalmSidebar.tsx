@@ -10,6 +10,7 @@ import { filterThreads } from "../../utils/sidebarSections.ts";
 import { SidebarThreadList, StateGlyph } from "../SidebarThreadList.tsx";
 import type { WorkspaceSidebarProps } from "../WorkspaceSidebar.tsx";
 import { Menu, MenuItem, MenuSeparator } from "./Menu.tsx";
+import { useRevealProject } from "../../hooks/useRevealProject.ts";
 
 /** Newest threads under an open project before "Show N older…". Urgent rows never fold. */
 const PROJECT_ROW_LIMIT = 8;
@@ -69,7 +70,8 @@ export function CalmSidebar({
   onPinThread,
   onArchiveThread,
   onMoveThread,
-  onTrySample
+  onTrySample,
+  revealProject
 }: WorkspaceSidebarProps) {
   const root = useRef<HTMLDivElement>(null);
   const baseId = useId();
@@ -130,6 +132,8 @@ export function CalmSidebar({
     writeOpenProjects(next);
     setChosenOpen(next);
   };
+  useRevealProject(revealProject, autoOpen, setChosenOpen, (id) => root.current?.querySelector(`[data-calm-project="${CSS.escape(id)}"]`));
+
   // Moving to another project's thread opens that project, so the selected row is visible.
   useEffect(() => {
     if (viewMode !== "thread" || !activeWorkspaceId) return;

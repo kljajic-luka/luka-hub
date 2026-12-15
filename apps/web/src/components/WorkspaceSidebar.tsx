@@ -49,6 +49,7 @@ import { MascotSprite } from "./MascotSprite.tsx";
 import { showNativeMenu } from "../commands/nativeMenus.ts";
 import { SidebarThreadList, StateGlyph } from "./SidebarThreadList.tsx";
 import { CalmSidebar } from "./calm/CalmSidebar.tsx";
+import { useRevealProject } from "../hooks/useRevealProject.ts";
 
 export interface WorkspaceSidebarProps {
   workspaces: WorkspaceWithMeta[];
@@ -72,6 +73,8 @@ export interface WorkspaceSidebarProps {
   onToggleCollapse?: () => void;
   onGoHome: () => void;
   onSelectWorkspace: (workspaceId: string) => void;
+  /** Calm 10b: show this project's threads (open its group, scroll to it). The time makes a repeat count. */
+  revealProject?: { id: string; at: number } | null;
   onSelectThread: (thread: ThreadRecord) => void;
   onNewThread: (workspaceId: string) => void;
   onDeleteThread: (threadId: string) => void;
@@ -179,6 +182,7 @@ function LegacySidebar({
   onToggleCollapse,
   onGoHome,
   onSelectWorkspace,
+  revealProject,
   onSelectThread,
   onNewThread,
   onDeleteThread,
@@ -303,6 +307,8 @@ function LegacySidebar({
     writeOpenProjects(next);
     setChosenOpen(next);
   };
+  useRevealProject(revealProject, autoOpen, setChosenOpen, (id) => document.querySelector(`[data-project-id="${CSS.escape(id)}"]`));
+
   // Moving to another project's thread opens that project, so the selected row is visible.
   useEffect(() => {
     if (viewMode !== "thread" || !activeWorkspaceId) return;
@@ -652,7 +658,7 @@ function LegacySidebar({
               const isOpen = openProjects.has(ws.id);
               const rows = projectRows.get(ws.id) ?? [];
               return (
-                <div key={ws.id}>
+                <div key={ws.id} data-project-id={ws.id}>
                 <div
                   data-craft="sidebar-row"
                   data-project-row={ws.kind === "repo" ? ws.id : undefined}

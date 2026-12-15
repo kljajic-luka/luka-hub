@@ -2172,7 +2172,12 @@ describe("HTTP/SSE Hono server", () => {
     expect(db.getMessage(card.id)?.metadata?.questionAnswers).toBeUndefined();
     expect(db.threadStatus.waitOf(threadId)).toBeNull();
     expect(db.listThreadsAwaitingReply()).not.toContain(threadId);
-    expect((await post(path, observed)).status).toBe(409);
+    // The same send again gets the first one back, with the attachments switch on or off (Calm
+    // 10b); a different send is refused.
+    const again = await post(path, observed);
+    expect(again.status).toBe(200);
+    await again.text();
+    expect((await post(path, { ...observed, clientSendId: "local-456" })).status).toBe(409);
     expect((await post(`/api/messages/${card.id}/answers`, { answers: { q: "A" } })).status).toBe(409);
     expect((await post(`/api/needs-you/${threadId}/answer`, { messageId: card.id, choice: "A" })).status).toBe(409);
     expect(db.listMessages(threadId).filter(m => m.role === "user")).toHaveLength(1);
