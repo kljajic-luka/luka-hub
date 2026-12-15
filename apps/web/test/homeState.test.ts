@@ -128,6 +128,13 @@ describe("Home state (ADR 0067, Calm slice 10a)", () => {
       assertIntegrity(p);
     });
 
+    it("gives a wait words, never the status store's kind, when it has no question text (Calm 10e)", () => {
+      const facts = collectHomeFacts(base).facts.filter((f) => f.kind === "wait");
+      expect(facts.find((f) => f.key === "wait:plan")?.detail).toBe("A plan is waiting for your approval");
+      expect(facts.find((f) => f.key === "wait:q-old")?.detail).toBe("A question is waiting for you");
+      for (const f of facts) expect(["plan", "question"]).not.toContain(f.detail);
+    });
+
     it("an agent that cannot run leads even over a waiting question", () => {
       const alert: AgentAlert = { id: "bare", level: "error", title: "Claude runs bare", line: "", since: iso(-1) };
       const p = homeState({ ...base, health: { freshness: "current", alerts: [alert] } });

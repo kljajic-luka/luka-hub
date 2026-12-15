@@ -75,6 +75,8 @@ export interface WorkspaceSidebarProps {
   onSelectWorkspace: (workspaceId: string) => void;
   /** Calm 10b: show this project's threads (open its group, scroll to it). The time makes a repeat count. */
   revealProject?: { id: string; at: number } | null;
+  /** Home B (Calm 10e): the project the draft on screen goes to. Only it gets the iris tint. */
+  draftDestination?: string | null;
   onSelectThread: (thread: ThreadRecord) => void;
   onNewThread: (workspaceId: string) => void;
   onDeleteThread: (threadId: string) => void;
