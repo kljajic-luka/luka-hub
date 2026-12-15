@@ -478,11 +478,9 @@ export interface TurnRouteDeps {
     workspaceId: string;
     runId: string;
     files: PreparedSentAttachments | undefined;
+    workspace?: WorkspaceRecord;
     turn: { clientSendId?: string; observedQuestionId?: string | null } & TurnOrigin;
-  }) => {
-    message: MessageRecord;
-    duplicate: ChatSendRecord | null;
-  };
+  }) => { message: MessageRecord; duplicate: ChatSendRecord | null } | Promise<{ message: MessageRecord; duplicate: ChatSendRecord | null }>;
   selectionForTurn: (thread: ThreadRecord | null, agent: string) => ModelSelection | {
     model: string;
     effort: "low" | "medium" | "high" | "xhigh" | "max" | null;

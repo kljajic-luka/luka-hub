@@ -250,9 +250,9 @@ export function createPersonaTurns(t: TurnEngine): Pick<TurnEngine, "startPerson
       ? null
       : reply
         ? { message: db.addQuestionReply(reply.messageId, thread.id, reply.answers, opts.prompt, opts.clientSendId), duplicate: null }
-        : t.saveUserTurn({
+        : await t.saveUserTurn({
             message: { threadId: thread.id, content: opts.prompt, ...tidyFrameMetadata(opts.tidyFrame, tidyContext) },
-            workspaceId: workspace.id, runId, files,
+            workspace, workspaceId: workspace.id, runId, files,
             turn: { ...opts.origin, clientSendId: opts.clientSendId, observedQuestionId: opts.observedQuestionId }
           });
     if (saved?.duplicate) return { duplicate: saved.duplicate };

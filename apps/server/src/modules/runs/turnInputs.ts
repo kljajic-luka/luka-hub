@@ -11,13 +11,14 @@ import {
   validateAttachmentSendInputs
 } from "../../attachments/send.js";
 import { AttachmentStorageError } from "../../attachments/storage.js";
-import type { ChatSendRecord, MessageRecord, ThreadRecord, WorkspaceRecord } from "../../db.js";
+import type { ChatSendRecord, ThreadRecord, WorkspaceRecord } from "../../db.js";
 import type { InteractiveQuestion } from "../../distill.js";
 import type { SharedRouteDeps } from "../../infra/context.js";
 import { HttpError } from "../../infra/http.js";
 import type { TurnOrigin, TurnRouteDeps } from "../../turnRouteDeps.js";
 import { engineName } from "../../usage/quotaWall.js";
 import { resolveChatRoute, resolveGrokAgentInput, resolvePersonaTarget } from "./agentRouting.js";
+import { createTurnPersistence } from "./turnPersistence.js";
 
 /** Reads and checks what a send carries (prompt, files, draft, earlier sends) for the turn routes. */
 export function createTurnInputs(
@@ -156,7 +157,7 @@ export function createTurnInputs(
     if (!thread) throw new HttpError(400, "Files can only be sent in a thread");
     if (thread.workspaceId !== workspace.id) throw new HttpError(403, "Thread does not belong to workspace");
     await attachmentsReady;
-    return prepareSentAttachments({
+    const prepared = await prepareSentAttachments({
       storage: attachments,
       documents,
       pictures,
@@ -167,6 +168,8 @@ export function createTurnInputs(
       threadId: thread.id,
       sentInOtherThread: (id, threadId) => db.hasAttachmentMessageRefInOtherThread(id, threadId)
     });
+    if (items.some((item) => item.workspaceCopy)) prepared.workspaceInputs = items;
+    return prepared;
   }
 
   /** Grok runs outside this Mac, and files stay with the three local engines (ADR 0064). */
@@ -216,30 +219,6 @@ export function createTurnInputs(
     if (files) db.releaseActiveTurnAttachmentRefs(runId);
   }
 
-  /** Saves Luka's turn: with files or a send id in one transaction, otherwise exactly as before. */
-  function saveUserTurn(opts: Parameters<TurnRouteDeps["saveUserTurn"]>[0]): { message: MessageRecord; duplicate: ChatSendRecord | null } {
-    const { files, turn } = opts;
-    // A named send is kept once, attachments switch on or off (Calm 10b): a retry gets the first turn.
-    if (!files && !turn.clientSendId) {
-      return { message: db.addChatMessage(opts.message, turn.observedQuestionId, turn.clientSendId), duplicate: null };
-    }
-    const { threadId } = opts.message;
-    const draft = files && !turn.queueItemId ? readDraftClaim(opts.workspaceId, threadId, turn) : null;
-    return db.commitUserTurnWithAttachments({
-      message: opts.message,
-      workspaceId: opts.workspaceId,
-      runId: opts.runId,
-      clientSendId: turn.clientSendId,
-      observedQuestionId: turn.observedQuestionId,
-      receipts: files?.receipts ?? [],
-      unassignedBlobIds: files?.unassignedBlobIds ?? [],
-      claim: () => {
-        if (turn.queueItemId && !followUps?.consume(turn.queueItemId, threadId)) throw followUpGone();
-        if (draft) attachmentDrafts?.claimDraftRevision(draft.target, draft.revision);
-      }
-    });
-  }
-
   /** The draft revision a send names. Only one message or queued follow-up can take it. */
   function readDraftClaim(workspaceId: string, threadId: string, origin: TurnOrigin) {
     const { draftRevision, preThreadKey } = origin;
@@ -261,6 +240,10 @@ export function createTurnInputs(
 
   const followUpGone = () =>
     new AttachmentStorageError(409, "follow_up_gone", "This follow-up was already sent or taken back on another device");
+
+  const { saveUserTurn, refuseFailedCopy } = createTurnPersistence(
+    { db, attachments, attachmentDrafts, followUps }, readDraftClaim, followUpGone
+  );
 
   /**
    * The reservation of a thread that another request holds for a moment. When that request is
@@ -314,6 +297,7 @@ export function createTurnInputs(
   }
 
   function earlierSendResponse(send: ChatSendRecord) {
+    refuseFailedCopy(db.getMessage(send.userMessageId));
     const { reply, status } = earlierSendOutcome(send);
     return {
       deduplicated: true,
@@ -338,6 +322,7 @@ export function createTurnInputs(
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
     if (runs.get(send.runId)) return pipeRunToSSE(c, send.runId, 0);
+    refuseFailedCopy(db.getMessage(send.userMessageId));
     return streamSSE(c, async (stream) => {
       const { reply, status } = earlierSendOutcome(send);
       const { runId, userMessageId } = send;

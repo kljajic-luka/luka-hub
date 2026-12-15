@@ -1,3 +1,5 @@
+import { ensureThreadWorktree } from "../../git.js";
+import { inspectWorkspaceCopy } from "../../attachments/workspaceCopy.js";
 import {
   ATTACHMENT_ENGINE_IDS,
   CODEX_DEFAULT_MODEL,
@@ -36,7 +38,7 @@ interface AttachmentRouteConfig extends Pick<BaseServerDeps, "attachmentsEnabled
 
 export interface AttachmentRouteDeps {
   config: AttachmentRouteConfig;
-  db: Pick<HubDatabase, "attachmentCapabilities" | "getThread" | "hasAttachmentMessageRefInOtherThread">;
+  db: Pick<HubDatabase, "attachmentCapabilities" | "getThread" | "updateThread" | "hasAttachmentMessageRefInOtherThread">;
   defaultMode: ExecutionMode;
   requireAttachmentsEnabled: () => void;
   requireAttachmentsStore: () => Promise<AttachmentStorage>;
@@ -180,6 +182,28 @@ export function registerAttachmentRoutes(
       ...(threadId ? { threadId } : {})
     };
   };
+
+  app.post("/api/attachments/workspace-copy", async (c) => {
+    requireAttachmentsEnabled();
+    const body = await readJsonBody<{ workspaceId?: unknown; threadId?: unknown; relPath?: unknown; prepare?: unknown; keepBoth?: unknown }>(c);
+    const scope = resolveRequiredAttachmentScope(c, body);
+    const { workspace } = resolveWorkspaceContext(scope.workspaceId);
+    let thread = scope.threadId ? db.getThread(scope.threadId) : null;
+    if (body.prepare === true && workspace.kind === "repo" && thread && !thread.worktreePath) {
+      if (thread.autoRunId) throw new HttpError(409, "An Auto Run cannot take files.");
+      const result = await ensureThreadWorktree({
+        repoPath: workspace.path, threadId: thread.id, threadTitle: thread.title,
+        preferredBranch: thread.suggestedBranch
+      });
+      thread = db.updateThread(thread.id, {
+        worktreePath: result.worktreePath, worktreeBranch: result.worktreeBranch,
+        ...(result.branchSource ? { branchSource: result.branchSource } : {})
+      });
+    }
+    if (body.relPath != null && typeof body.relPath !== "string") throw new HttpError(400, "relPath must be a string");
+    const relPath = body.relPath ?? null;
+    return c.json((await inspectWorkspaceCopy(workspace, thread, relPath, body.keepBoth === true)).view);
+  });
 
   registerUploadRoutes(app, {
     config, db, pictures, resolveWorkspaceContext,

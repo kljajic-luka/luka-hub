@@ -1,6 +1,6 @@
 import { LazyDiffDrawer, LazyMarkdownFileSheet, LazyOutputPreviewModal, useChangesReview, useChangesState, useInspectorPanel, useInspectorShellState, useWorkspaceFiles } from "./features/changes-inspector/index.ts";
 import { LazyCraftLabPanel, LazyMascotLabModal, useCapacity, useSettings } from "./features/settings/index.ts";
-import { AttachmentInputs, newTileId, updateStripMapForKey, useAttachmentComposer, useAttachmentDraft, useAttachmentQueue, useAttachmentStrip, type FlushedDraft, type SendDraft } from "./features/attachments/index.ts";
+import { AttachmentInputs, newTileId, updateStripMapForKey, useAttachmentComposer, useAttachmentDraft, useAttachmentQueue, useAttachmentStrip, useWorkspaceCopyApprovals, type FlushedDraft, type SendDraft } from "./features/attachments/index.ts";
 import { BrainOverlays, useBrain, useBrainState } from "./features/brain/index.ts";
 import { useAutoRunJobs, useAutoRunState } from "./features/auto-runs/index.ts";
 
@@ -2992,6 +2992,8 @@ export function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, [escStopsRun]);
 
+  const workspaceCopies = useWorkspaceCopyApprovals(activeThreadId, attachmentStripHandlers.onWorkspacePath);
+
   const executePromptInThread = useCallback(
     async (opts: {
       promptText: string;
@@ -3240,6 +3242,16 @@ export function App() {
       return;
     }
     const files = filePlan.status === "ready" ? filePlan : null;
+    const workspaceTiles = stripTiles.map(({ item }) => item).filter((item) => item.destination === "workspace_copy");
+    const confirmWorkspaceCopies = (threadId: string, key: string) => {
+      if (!files) return true;
+      const missing = workspaceCopies.addToSend(threadId, workspaceTiles, files.items);
+      if (!missing) return true;
+      updateStripMapForKey(key, (cur) => ({ state: { ...cur, viewerItemId: missing }, revokedUrls: [] }),
+        attachmentStripsRef, setAttachmentStripsByKey);
+      return false;
+    };
+    if (activeThread && !confirmWorkspaceCopies(activeThread.id, attachmentStripKey)) return;
     // Nothing that cannot carry the files sends the words without them.
     if (files && activeThread?.autoRunId) {
       showToast("An Auto Run cannot take files. Remove them to send your note.", "error");
@@ -3364,6 +3376,7 @@ export function App() {
           Boolean(opts.steer),
           heavySendApproval
         );
+        workspaceCopies.clear(currentThread.id, workspaceTiles);
         return;
       }
       updateQueuedPrompts((prev) => [...prev, queuedItem]);
@@ -3506,7 +3519,7 @@ export function App() {
         if (
           activeThreadIdRef.current === activeThreadId &&
           activeWorkspaceIdRef.current === activeWorkspaceId &&
-          viewModeRef.current === "thread"
+          (viewModeRef.current === "thread" || workspaceTiles.length > 0)
         ) {
           keys.push(created.id);
           setPendingSend([created.id], pending);
@@ -3517,6 +3530,7 @@ export function App() {
           setPromptForKey(draftKey, (current) => current === prompt ? "" : current);
           activeThreadIdRef.current = created.id;
           setActiveThreadId(created.id);
+          if (workspaceTiles.length > 0) setViewMode("thread");
           saveLastThreadId(created.id);
         }
       } else if (thread.title === "New thread") {
@@ -3524,6 +3538,7 @@ export function App() {
         thread = renamed;
         setThreads((prev) => prev.map((t) => (t.id === renamed.id ? renamed : t)));
       }
+      if (!confirmWorkspaceCopies(thread.id, stripKey)) return;
       setThreadError(thread.id, null);
 
       // A send whose answer got lost keeps its id, so sending the same thing again cannot run it twice.
@@ -3570,6 +3585,7 @@ export function App() {
           for (const key of keys) setPromptForKey(key, (current) => current === prompt ? "" : current);
           setPendingSend(keys, null);
           settlePendingIn(sentTo.id);
+          workspaceCopies.clear(sentTo.id, workspaceTiles);
           if (files) {
             approvedHeavyKeyRef.current = null;
             const sentIds = new Set(files.items.map((i) => i.attachmentId));
@@ -3609,6 +3625,18 @@ export function App() {
             onCancel: () => setHeavySendPrompt(null)
           });
           return;
+        }
+      }
+      if (!accepted && result.code?.startsWith("workspace_copy_")) {
+        workspaceCopies.clear(sentTo.id, workspaceTiles);
+        showToast(result.error ?? "Check the workspace copy.", "error");
+        if (result.code === "workspace_copy_failed") {
+          setPendingSend(keys, null);
+          await loadThreadMessages(sentTo.id).catch(() => undefined);
+        } else if (workspaceTiles[0]) {
+          const itemId = workspaceTiles[0].clientItemId;
+          updateStripMapForKey(stripKey, (cur) => ({ state: { ...cur, viewerItemId: itemId }, revokedUrls: [] }),
+            attachmentStripsRef, setAttachmentStripsByKey);
         }
       }
       if (!accepted && isTakenElsewhere(result.code)) await settleTaken(null);
@@ -6130,6 +6158,7 @@ export function App() {
                     chips={chipsHere}
                     onChip={handleScreenshotChip}
                     {...attachmentStripHandlers}
+                    {...workspaceCopies.handlers}
                   />
                 )}
 
@@ -6197,6 +6226,7 @@ export function App() {
                       chips={chipsHere}
                       onChip={handleScreenshotChip}
                       {...attachmentStripHandlers}
+                    {...workspaceCopies.handlers}
                     />
                   )}
                   {missingBytesKey === attachmentStripKey && (

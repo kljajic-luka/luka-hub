@@ -176,6 +176,13 @@ export function useAttachmentStrip({ activeThreadId, activeWorkspaceId, draftKey
         );
         scheduleAttachmentDraftSyncRef.current(key);
       },
+      onWorkspacePath: (clientItemId: string, path: string | null) => {
+        const key = activeStripKeyRef.current;
+        updateStripMapForKey(key, (cur) => updateTileInPlace(cur, clientItemId, {
+          item: { destination: path === null ? "agent_only" : "workspace_copy", workspaceRelPath: path }
+        }), attachmentStripsRef, setAttachmentStripsByKey);
+        scheduleAttachmentDraftSyncRef.current(key);
+      },
       onSelectPages: (clientItemId: string, pages: number[] | null) => {
         const key = activeStripKeyRef.current;
         updateStripMapForKey(

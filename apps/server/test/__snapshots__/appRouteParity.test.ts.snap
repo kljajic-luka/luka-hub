@@ -447,6 +447,7 @@ exports[`app composition parity with the inline server (ADR 0070 A8) > registers
   "GET /api/attachments/capabilities",
   "POST /api/attachments/capabilities/fixtures",
   "POST /api/attachments/capabilities/probe",
+  "POST /api/attachments/workspace-copy",
   "GET /api/attachments/storage",
   "POST /api/attachments/uploads",
   "GET /api/attachments/uploads/:id",

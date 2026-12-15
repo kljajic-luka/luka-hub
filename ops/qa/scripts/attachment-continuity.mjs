@@ -82,7 +82,10 @@ export default async function ({ page, width, theme, assert, control, codexFakeL
 
   await control(`${tag}: a file sent on Claude; a draft tile stays through Codex, Antigravity and back`, async () => {
     await attach(briefName, briefText);
-    await until(`${tiles}.some((t) => t.includes(${JSON.stringify(briefName)}))`, "brief tile appears");
+    await until(
+      `[...document.querySelectorAll('[data-attachment-tile][data-tile-state="ready"]')].some((t) => t.innerText.includes(${JSON.stringify(briefName)}))`,
+      "brief tile is ready to send"
+    );
     const first = `Read the brief ${tag}`;
     await send(first);
     await until(`[...document.querySelectorAll('[data-sent-attachment]')].some((b) => b.innerText.includes(${JSON.stringify(briefName)}))`, "sent chip for the brief");

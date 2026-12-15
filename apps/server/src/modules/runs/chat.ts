@@ -129,9 +129,9 @@ export function registerChatRoute({ app }: Pick<SharedRouteDeps, "app">, d: Turn
         adapter, target, workspace, priorMessages, conversationId: body.conversationId, intent: handoffIntent, override: handoffOverride
       });
       const saved = target.activeThread
-        ? saveUserTurn({
+        ? await saveUserTurn({
             message: { threadId: target.activeThread.id, content: promptText, provenance: chatProvenance },
-            workspaceId: workspace.id, runId: chatRunId, files, turn: { ...body, queueItemId: undefined }
+            workspace, workspaceId: workspace.id, runId: chatRunId, files, turn: { ...body, queueItemId: undefined }
           })
         : null;
       if (saved?.duplicate) return c.json(earlierSendResponse(saved.duplicate));
