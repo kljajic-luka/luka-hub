@@ -1,5 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { nativeSheetRoot, presentNativeSheet, type SheetDetent } from "../utils/nativeSheet.ts";
+import {
+  hasNativeSheet,
+  nativeSheetOpen,
+  type SheetWindow,
+  nativeSheetRoot,
+  presentNativeSheet,
+  type SheetDetent
+} from "../utils/nativeSheet.ts";
 
 /**
  * Shows a phone sheet natively in the iPhone app (ADR 0048 F5). Returns the element to portal
@@ -27,3 +34,33 @@ export function usePrewarmNativeSheet(): void {
     nativeSheetRoot();
   }, []);
 }
+
+/**
+ * A completed native edge swipe is the same command as the web Back button.
+ * Only the current, unobscured thread may consume it, once per presentation.
+ * The shell never gets a thread id, a draft or an independent navigation stack.
+ */
+export function useNativeThreadBack(threadId: string | null, onBack: () => void): void {
+  const back = useRef(onBack);
+  back.current = onBack;
+  useLayoutEffect(() => {
+    if (!threadId || !hasNativeSheet()) return;
+    const win = window as SheetWindow;
+    const handler = win.webkit?.messageHandlers?.lukaApp;
+    if (win.__lukaCalmRoot !== 1 || !handler) return;
+    const revision = ++backRevision;
+    win.__lukaCalmBack = (message) => {
+      if (message?.revision !== revision || document.hidden || nativeSheetOpen() || document.querySelector('[role="dialog"],[role="menu"]'))
+        return;
+      delete win.__lukaCalmBack;
+      back.current();
+    };
+    handler.postMessage({ cmd: "calmBack", enabled: true, revision });
+    return () => {
+      delete win.__lukaCalmBack;
+      handler.postMessage({ cmd: "calmBack", enabled: false, revision });
+    };
+  }, [threadId]);
+}
+
+let backRevision = 0;
