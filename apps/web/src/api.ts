@@ -1816,7 +1816,13 @@ export async function fetchAutoRuns(): Promise<AutoRunStateOrOff> {
  * waiting while the page is hidden (iOS suspends hidden web views). Each snapshot is
  * complete, so nothing has to be replayed. Resolves when `signal` aborts.
  */
-export async function followAutoRuns(onState: (state: AutoRunState) => void, signal: AbortSignal): Promise<void> {
+/**
+ * How the auto-run stream stands, for Home's freshness (Calm slice 10a): `live` once a snapshot
+ * arrives, `off` when this hub has no auto-runs (404), `down` while it cannot be reached.
+ */
+export type AutoRunLink = "live" | "off" | "down";
+
+export async function followAutoRuns(onState: (state: AutoRunState) => void, signal: AbortSignal, onLink?: (link: AutoRunLink) => void): Promise<void> {
   let failures = 0;
   while (!signal.aborted) {
     await waitUntilVisible(signal);
@@ -1825,17 +1831,22 @@ export async function followAutoRuns(onState: (state: AutoRunState) => void, sig
       const res = await fetch("/api/auto-runs/stream", { headers: buildHeaders(), signal });
       if (res.status === 404 || res.status === 401) {
         // Off on this hub, or not signed in: check again much later.
+        onLink?.(res.status === 404 ? "off" : "down");
         await sleep(60_000, signal);
         continue;
       }
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       for await (const frame of readSseFrames(res, signal)) {
         failures = 0;
-        if ((frame.type as string) === "state") onState(frame.data as unknown as AutoRunState);
+        if ((frame.type as string) === "state") {
+          onState(frame.data as unknown as AutoRunState);
+          onLink?.("live");
+        }
       }
     } catch {
       if (signal.aborted) return;
     }
+    onLink?.("down");
     failures += 1;
     await sleep(Math.min(30_000, 1000 * 2 ** Math.min(failures, 5)), signal);
   }
