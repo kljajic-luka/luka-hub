@@ -4,6 +4,14 @@ import { isIphoneApp, readLeftAt, reopenLimitMs, reopensOnHome, REOPEN_HOME_AFTE
 const MIN = 60_000;
 
 describe("where the iPhone app opens (ADR 0048 F5)", () => {
+  it("uses the exact Calm cutoff, defaults cold to Home and respects a link", () => {
+    const home = (left: number | null, now: number, link: number | null = null) =>
+      reopensOnHome(left, now, REOPEN_HOME_AFTER_MS, link, true);
+    expect(home(null, 0)).toBe(true);
+    expect(home(0, 599_000)).toBe(false);
+    expect(home(0, 600_000)).toBe(true);
+    expect(home(0, 600_000, 599_999)).toBe(false);
+  });
   it("returns to the thread within ten minutes and to Home after", () => {
     const left = 1_000_000;
     expect(reopensOnHome(left, left + 2 * MIN)).toBe(false);

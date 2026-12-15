@@ -24,6 +24,8 @@ export interface NativeSheetMessage {
 
 export interface SheetWindow extends Window {
   __lukaNativeSheet?: number;
+  __lukaCalmRoot?: number;
+  __lukaCalmBack?: (message: { revision: number }) => void;
   __lukaSheet?: (message: NativeSheetMessage) => void;
   webkit?: { messageHandlers?: Record<string, { postMessage(body: unknown): unknown } | undefined> };
 }
@@ -31,7 +33,17 @@ export interface SheetWindow extends Window {
 const page = () => window as unknown as SheetWindow;
 
 export function hasNativeSheet(win: SheetWindow | undefined = typeof window === "undefined" ? undefined : page()): boolean {
-  return Boolean(win?.__lukaNativeSheet && win.webkit?.messageHandlers?.lukaApp && win.innerWidth < PHONE_MAX);
+  return Boolean(
+    win?.__lukaNativeSheet && typeof win.webkit?.messageHandlers?.lukaApp?.postMessage === "function" && win.innerWidth < PHONE_MAX
+  );
+}
+
+/** Browsers draw their own dialogs. An embedded app must opt in at document start. */
+export function calmPhoneSupported(win: SheetWindow = page()): boolean {
+  const handlers = win.webkit?.messageHandlers;
+  if (handlers?.lukaMac) return false;
+  if (!handlers?.lukaApp) return true;
+  return win.__lukaCalmRoot === 1 && hasNativeSheet(win);
 }
 
 export interface SheetEntry {
@@ -68,7 +80,8 @@ export function createSheetStack(post: (message: Record<string, unknown>) => voi
       entries = entries.map((e) => (e.id === id ? { ...e, detent } : e));
     },
     /** The sheet was swiped away: everything in it closes. */
-    dismissed(): void {
+    dismissed(id?: string): void {
+      if (suspended || (id && id !== top()?.id)) return;
       const closing = [...entries].reverse();
       entries = [];
       for (const e of closing) e.onClose();
@@ -95,10 +108,20 @@ interface SheetHost {
 let host: SheetHost | null | undefined;
 const stack = createSheetStack((message) => page().webkit?.messageHandlers?.lukaApp?.postMessage(message));
 
+export function nativeSheetOpen(): boolean {
+  return stack.size() > 0;
+}
+
 /** Opens the sheet's window once and makes its document match the page: styles, theme, flags. */
 function openHost(): SheetHost | null {
-  const child = window.open(CHILD_URL, "luka-sheet") as SheetWindow | null;
-  if (!child) return null;
+  let child: SheetWindow | null;
+  try {
+    child = window.open(CHILD_URL, "luka-sheet") as SheetWindow | null;
+    if (!child || child === window || child.closed || !child.document.body) return null;
+  } catch {
+    // A denied popup or inaccessible window leaves the web dialog in charge.
+    return null;
+  }
   const doc = child.document;
   const html = document.documentElement;
   doc.title = "Sheet";
@@ -138,7 +161,7 @@ function openHost(): SheetHost | null {
   root.id = "root";
   doc.body.replaceChildren(root);
   page().__lukaSheet = (message) => {
-    if (message.type === "dismissed") stack.dismissed();
+    if (message.type === "dismissed") stack.dismissed(message.id);
     else if (message.id && message.detent) stack.resized(message.id, message.detent);
   };
   return { root, win: child };
@@ -159,7 +182,11 @@ export function presentNativeSheet(entry: SheetEntry): () => void {
   // Two frames of the sheet's own window: its content is on screen.
   win?.requestAnimationFrame(() =>
     win.requestAnimationFrame(() =>
-      page().webkit?.messageHandlers?.lukaApp?.postMessage({ cmd: "sheetPainted", id: entry.id, ms: Math.round(performance.now() - started) })
+      page().webkit?.messageHandlers?.lukaApp?.postMessage({
+        cmd: "sheetPainted",
+        id: entry.id,
+        ms: Math.round(performance.now() - started)
+      })
     )
   );
   return () => stack.close(entry.id);

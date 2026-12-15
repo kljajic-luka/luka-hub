@@ -15,26 +15,36 @@ interface AppWindow {
 }
 
 /** The iPhone app, not a browser and not the Mac app. */
-export function isIphoneApp(win: AppWindow | undefined = typeof window === "undefined" ? undefined : (window as unknown as AppWindow)): boolean {
+export function isIphoneApp(
+  win: AppWindow | undefined = typeof window === "undefined" ? undefined : (window as unknown as AppWindow)
+): boolean {
   const handlers = win?.webkit?.messageHandlers;
   return Boolean(handlers?.lukaApp) && !handlers?.lukaMac;
 }
 
 /** Ten minutes, or what a UI test asked for. */
-export function reopenLimitMs(win: AppWindow | undefined = typeof window === "undefined" ? undefined : (window as unknown as AppWindow)): number {
+export function reopenLimitMs(
+  win: AppWindow | undefined = typeof window === "undefined" ? undefined : (window as unknown as AppWindow)
+): number {
   const override = win?.__lukaReopenAfterMs;
   return typeof override === "number" && override > 0 ? override : REOPEN_HOME_AFTER_MS;
 }
 
 /**
  * Whether coming back now should land on Home.
- * @param leftAt when the app was last left (ms), null when unknown: then nothing changes
+ * @param leftAt when the app was last left (ms), null when unknown (Calm starts on Home, legacy resumes)
  * @param linkAt when a link to a thread last arrived (ms), if one did
  */
-export function reopensOnHome(leftAt: number | null, now: number, limitMs: number = REOPEN_HOME_AFTER_MS, linkAt: number | null = null): boolean {
-  if (leftAt === null || !Number.isFinite(leftAt)) return false;
+export function reopensOnHome(
+  leftAt: number | null,
+  now: number,
+  limitMs: number = REOPEN_HOME_AFTER_MS,
+  linkAt: number | null = null,
+  calmPhone = false
+): boolean {
   if (linkAt !== null && Math.abs(now - linkAt) <= LINK_WINS_MS) return false;
-  return now - leftAt > limitMs;
+  if (leftAt === null || !Number.isFinite(leftAt)) return calmPhone;
+  return calmPhone ? now - leftAt >= limitMs : now - leftAt > limitMs;
 }
 
 export function readLeftAt(storage: Pick<Storage, "getItem"> | undefined = safeStorage()): number | null {

@@ -5,6 +5,7 @@ import type { MutableRefObject } from "react";
 import { useState } from "react";
 import { ProjectCard, useCompanies } from "./ProjectCards.tsx";
 import { RoleMapForm } from "./CompanyHub.tsx";
+import { projectSheetRows } from "./ProjectThreadsSheet.tsx";
 import { StartProjectCard } from "./StartProjectCard.tsx";
 
 export type MacRoute =
@@ -14,6 +15,7 @@ export type MacRoute =
 export type Selection = { keys: string[]; selected: string | null; scroll: number };
 export type InboxPosition = { filter?: HomeFilter; byFilter?: Partial<Record<HomeFilter, Selection>> };
 export interface MacProps extends CompanyHubProps {
+  phone?: { drawer: () => void; search: () => void; inspector: () => void };
   route: MacRoute;
   navigate: (route: MacRoute | null) => void;
   error: string | null;
@@ -46,7 +48,7 @@ export function MacProjects(p: MacProps) {
   const ws = "id" in route ? workspaces.find((w) => w.id === route.id) : undefined;
   const [pending, register] = useState<string | null>(null);
   const repos = p.discovered.filter((r) => !r.registered && !workspaces.some((w) => w.path === r.path));
-  const back = () => navigate(ws ? { view: "project", id: ws.id } : { view: "projects" });
+  const back = () => navigate(ws && !p.phone ? { view: "project", id: ws.id } : { view: "projects" });
   const start = (
     <StartProjectCard
       prominent
@@ -62,16 +64,22 @@ export function MacProjects(p: MacProps) {
     case "projects":
       return (
         <>
-          {workspaces.map((w) => (
-            <button
-              key={w.id}
-              data-project-choice={w.id}
-              className="btn w-full justify-between"
-              onClick={() => navigate({ view: "project", id: w.id })}
-            >
-              {w.name}
-            </button>
-          ))}
+          {workspaces.map((w) =>
+            p.phone ? (
+              <section key={w.id} className="space-y-2 border-b border-hairline pb-3">
+                <ProjectActions {...p} workspace={w} />
+              </section>
+            ) : (
+              <button
+                key={w.id}
+                data-project-choice={w.id}
+                className="btn w-full justify-between"
+                onClick={() => navigate({ view: "project", id: w.id })}
+              >
+                {w.name}
+              </button>
+            )
+          )}
           {workspaces.some((w) => w.kind === "repo") ? (
             <button className="btn" onClick={() => navigate({ view: "start" })}>
               Start a project
@@ -82,6 +90,24 @@ export function MacProjects(p: MacProps) {
           <button className="btn ml-2" onClick={() => navigate({ view: "register" })}>
             Register repository
           </button>
+          {p.phone && (
+            <div className="flex flex-wrap gap-2">
+              <button className="btn" onClick={p.phone.drawer}>
+                Open drawer
+              </button>
+              <button className="btn" onClick={p.phone.search}>
+                Search or jump to…
+              </button>
+              <button className="btn" onClick={p.phone.inspector}>
+                Inspector
+              </button>
+              {(["brain", "pull", "sync", "push"] as const).map((view) => (
+                <button key={view} className="btn" onClick={() => navigate({ view })}>
+                  {titles[view]}
+                </button>
+              ))}
+            </div>
+          )}
         </>
       );
     case "start":
@@ -107,9 +133,11 @@ export function MacProjects(p: MacProps) {
               {r.name} · {r.path}
             </button>
           ))}
-          <button className="btn" onClick={back}>
-            Projects
-          </button>
+          {!p.phone && (
+            <button className="btn" onClick={back}>
+              Projects
+            </button>
+          )}
         </>
       );
     case "company":
@@ -121,12 +149,14 @@ export function MacProjects(p: MacProps) {
         return (
           <>
             <p>Project unavailable. Your draft has not moved.</p>
-            <button className="btn" onClick={back}>
-              Projects
-            </button>
+            {!p.phone && (
+              <button className="btn" onClick={back}>
+                Projects
+              </button>
+            )}
           </>
         );
-      const threads = p.threads.filter((t) => t.workspaceId === ws.id && !t.archivedAt);
+
       if (route.view === "files")
         return (
           <>
@@ -150,60 +180,88 @@ export function MacProjects(p: MacProps) {
                 Review suggested changes
               </button>
             )}
-            <button className="btn" onClick={back}>
-              Back to project
-            </button>
+            {!p.phone && (
+              <button className="btn" onClick={back}>
+                Back to project
+              </button>
+            )}
           </>
         );
-      return (
-        <>
-          <h2 className="font-semibold">{ws.name}</h2>
-          <div className="flex gap-2">
-            <button className="btn btn-primary" onClick={() => p.onNewThread(ws.id)}>
-              New thread
-            </button>
-            {ws.kind === "repo" && (
-              <>
-                <button data-edit-map className="btn" onClick={() => navigate({ view: "files", id: ws.id })}>
-                  File map
-                </button>
-                <button className="btn" onClick={() => navigate({ view: "proposals", id: ws.id })}>
-                  Proposals
-                </button>
-              </>
-            )}
-          </div>
-          <div
-            className="max-h-[40vh] overflow-auto"
-            onKeyDown={(e) => {
-              if (e.nativeEvent.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
-              const el = e.target as HTMLElement;
-              if (e.key === "ArrowUp" || e.key === "ArrowDown") {
-                e.preventDefault();
-                ((e.key === "ArrowUp" ? el.previousElementSibling : el.nextElementSibling) as HTMLElement | null)?.focus();
-              }
-            }}
-          >
-            {!threads.length && <p>No threads yet.</p>}
-            {threads.map((t) => (
-              <button
-                key={t.id}
-                className="block w-full truncate rounded-lg px-3 py-2 text-left hover:bg-surface-hover"
-                onClick={() => p.onOpenThread?.(t)}
-              >
-                {t.title}
-              </button>
-            ))}
-          </div>
-          <button className="btn btn-ghost" onClick={() => navigate({ view: "projects" })}>
-            All projects
-          </button>
-        </>
-      );
+      return <ProjectActions {...p} workspace={ws} />;
     }
     default:
       return <Brain {...p} />;
   }
+}
+
+function ProjectActions(p: MacProps & { workspace: MacProps["workspaces"][number] }) {
+  const { workspace: ws, navigate } = p;
+  const rows =
+    p.phone && p.statusQueues
+      ? projectSheetRows(p.threads, ws.id, p.statusQueues)
+      : p.threads.filter((t) => t.workspaceId === ws.id && !t.archivedAt).map((thread) => ({ thread, line: undefined }));
+  return (
+    <>
+      <h2 className="font-semibold">{ws.name}</h2>
+      <div className="flex flex-wrap gap-2">
+        <button
+          className="btn btn-primary"
+          aria-label={p.phone ? `New thread in ${ws.name}` : undefined}
+          onClick={() => p.onNewThread(ws.id)}
+        >
+          New thread
+        </button>
+        {ws.kind === "repo" && (
+          <>
+            <button
+              data-edit-map
+              aria-label={p.phone ? `File map for ${ws.name}` : undefined}
+              className="btn"
+              onClick={() => navigate({ view: "files", id: ws.id })}
+            >
+              File map
+            </button>
+            <button
+              className="btn"
+              aria-label={p.phone ? `Proposals for ${ws.name}` : undefined}
+              onClick={() => navigate({ view: "proposals", id: ws.id })}
+            >
+              Proposals
+            </button>
+          </>
+        )}
+      </div>
+      <div
+        data-craft={p.phone ? "sidebar-row" : undefined}
+        className={p.phone ? "" : "max-h-[40vh] overflow-auto"}
+        onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
+          const el = e.target as HTMLElement;
+          if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+            e.preventDefault();
+            ((e.key === "ArrowUp" ? el.previousElementSibling : el.nextElementSibling) as HTMLElement | null)?.focus();
+          }
+        }}
+      >
+        {!rows.length && <p>No threads yet.</p>}
+        {rows.map(({ thread: t, line }) => (
+          <button
+            key={t.id}
+            className="block w-full truncate rounded-lg px-3 py-2 text-left hover:bg-surface-hover"
+            onClick={() => p.onOpenThread?.(t)}
+          >
+            {t.title}
+            {line && <span className="block truncate text-meta text-fg-2">{line}</span>}
+          </button>
+        ))}
+      </div>
+      {!p.phone && (
+        <button className="btn btn-ghost" onClick={() => navigate({ view: "projects" })}>
+          All projects
+        </button>
+      )}
+    </>
+  );
 }
 
 function Proposals({ companyId, workspaceId }: { companyId?: string; workspaceId?: string }) {
