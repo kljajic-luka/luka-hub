@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { buildMorningBrief, briefOutboxMarkdown, localDate, type AutoRunDigest, type CollectorError, type MorningBrief, type WatchSnapshot } from "./brief.js";
@@ -17,6 +18,7 @@ import { findMergedInFlight, parseInFlight, stateDriftObservation } from "./stat
 import { collectSystem, systemObservation, type CommandRunner } from "./system.js";
 import type { ProjectDigest } from "../company/digest.js";
 import type { UpdateReceipt } from "../updateReceipt.js";
+import { offerView, type MorningOfferView } from "./offer.js";
 import type { BriefVerdictInput, MorningBriefRecord, WatchStore } from "./store.js";
 
 /**
@@ -85,6 +87,16 @@ export interface WatchServiceOptions {
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** An unshown claim lapses after this: long enough to draw, short enough that a dead surface frees it. */
+export const OFFER_LEASE_MS = 30_000;
+
+export type OfferAction = "claim" | "present" | "release" | "later" | "read";
+
+export type OfferResult =
+  | { ok: true; outcome: "granted"; token: string; leaseUntil: string; offer: MorningOfferView }
+  | { ok: true; outcome: "presented" | "released" | "later" | "read"; offer: MorningOfferView }
+  | { ok: false; code: "no-brief" | "decided" | "past" | "shown" | "later" | "read" | "claimed" | "stale-token"; offer: MorningOfferView | null };
 
 export class WatchService {
   readonly github: GitHubClient;
@@ -246,6 +258,51 @@ export class WatchService {
 
   latestBrief(): MorningBriefRecord | null {
     return this.opts.store.latestBrief();
+  }
+
+  /** The service's local brief date: the only clock Home's offer goes by. */
+  today(): string {
+    return localDate(this.now());
+  }
+
+  /** The Home offer for a date (default: the newest brief), as every surface sees it. */
+  offer(date?: string): MorningOfferView | null {
+    const store = this.opts.store;
+    const brief = date ? store.getBrief(date) : store.latestBrief();
+    if (!brief) return null;
+    return offerView(brief, store.getOffer(brief.date), store.briefRevision(brief.date), this.today(), this.now().getTime());
+  }
+
+  /** Recent briefs for Inbox history: what each was and how it was decided, no content. */
+  recent(limit = 7): Array<Pick<MorningBriefRecord, "date" | "headline" | "status" | "verdictAt">> {
+    return this.opts.store.recentBriefs(limit).map(({ date, headline, status, verdictAt }) => ({ date, headline, status, verdictAt }));
+  }
+
+  /**
+   * One step of the Home offer (Calm slice 10d). Claiming checks eligibility here, on the
+   * service's clock: today's brief, still pending. Later and read only close the offer.
+   */
+  offerAction(date: string, action: OfferAction, input: { claimant?: string; token?: string }): OfferResult {
+    const store = this.opts.store;
+    const view = () => this.offer(date);
+    if (!store.getBrief(date)) return { ok: false, code: "no-brief", offer: null };
+    if (action === "claim") {
+      const before = view()!;
+      if (before.state === "decided" || before.state === "past") return { ok: false, code: before.state, offer: before };
+      const claim = store.claimOffer(date, input.claimant!, randomUUID(), OFFER_LEASE_MS);
+      if (!claim.granted) return { ok: false, code: claim.code === "no-brief" ? "no-brief" : claim.code, offer: view() };
+      return { ok: true, outcome: "granted", token: claim.token, leaseUntil: claim.leaseUntil, offer: view()! };
+    }
+    if (action === "present") {
+      if (store.presentOffer(date, input.token!) === "refused") return { ok: false, code: "stale-token", offer: view() };
+      return { ok: true, outcome: "presented", offer: view()! };
+    }
+    if (action === "release") {
+      store.releaseOffer(date, input.token!);
+      return { ok: true, outcome: "released", offer: view()! };
+    }
+    store.closeOffer(date, action);
+    return { ok: true, outcome: action, offer: view()! };
   }
 
   /**

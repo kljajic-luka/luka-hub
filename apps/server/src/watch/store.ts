@@ -70,9 +70,34 @@ export interface BriefVerdictInput {
   verdict: BriefVerdict;
   editedMarkdown?: string | null;
   reason?: string | null;
-  /** Where the verdict came from: the hub card or a push action. */
-  via?: "card" | "push";
+  /** Where the verdict came from: the hub card, a push action or Calm Home (slice 10d). */
+  via?: "card" | "push" | "home";
+  /**
+   * The verdict count the caller last saw (`briefRevision`). When given, the verdict lands only if
+   * nobody decided since; otherwise nothing changes and the caller gets the current brief.
+   */
+  expectedRevision?: number;
 }
+
+/**
+ * The day's Home offer (ADR 0067, Calm slice 10d): who may show it now, and whether it was shown,
+ * put off or opened. Apart from the brief, so none of it can ever write a verdict.
+ */
+export interface BriefOfferRecord {
+  date: string;
+  claimant: string | null;
+  token: string | null;
+  claimedAt: string | null;
+  leaseUntil: string | null;
+  presentedAt: string | null;
+  presentedBy: string | null;
+  laterAt: string | null;
+  readAt: string | null;
+}
+
+export type OfferClaim =
+  | { granted: true; token: string; leaseUntil: string }
+  | { granted: false; code: "shown" | "later" | "read" | "claimed" | "no-brief" };
 
 export interface CachedHttpResponse {
   etag: string;
@@ -217,6 +242,20 @@ export class WatchStore {
         reason TEXT,
         via TEXT NOT NULL DEFAULT 'card',
         created_at TEXT NOT NULL
+      );
+
+      -- Calm slice 10d: one Home offer per brief date. Its own table, so a rollback to a build
+      -- without it reads the briefs and verdicts unchanged.
+      CREATE TABLE IF NOT EXISTS morning_brief_offers (
+        date TEXT PRIMARY KEY REFERENCES morning_briefs(date) ON DELETE CASCADE,
+        claimant TEXT,
+        token TEXT,
+        claimed_at TEXT,
+        lease_until TEXT,
+        presented_at TEXT,
+        presented_by TEXT,
+        later_at TEXT,
+        read_at TEXT
       );
     `);
   }
@@ -366,11 +405,13 @@ export class WatchStore {
   /**
    * Records Luka's verdict on the brief, and logs it for Phase 3 scoring. A verdict
    * from the phone push only answers a pending brief, so a late tap on Approve never
-   * overwrites a verdict already given on the card. Returns null when nothing changed.
+   * overwrites a verdict already given on the card. A caller that names the revision it saw
+   * (Home) lands only if nobody decided since. Returns null when nothing changed.
    * The last edit is kept even after a later Approve or Reject; `status` says which applies.
    */
   setVerdict(date: string, input: BriefVerdictInput): MorningBriefRecord | null {
     return this.withWriteTx(() => {
+      if (input.expectedRevision !== undefined && this.briefRevision(date) !== input.expectedRevision) return null;
       const at = this.now().toISOString();
       const onlyPending = input.via === "push" ? " AND status = 'pending'" : "";
       const res = this.db
@@ -386,6 +427,103 @@ export class WatchStore {
         .run(date, input.verdict, input.reason ?? null, input.via ?? "card", at);
       return this.getBrief(date);
     });
+  }
+
+  /** How many verdicts the brief has had: it only grows, so it names the version a caller saw. */
+  briefRevision(date: string): number {
+    const row = this.db.prepare("SELECT COUNT(*) AS n FROM morning_brief_verdicts WHERE date = ?").get(date) as { n: number };
+    return Number(row.n);
+  }
+
+  /** The most recent briefs, newest first, for Inbox history. */
+  recentBriefs(limit: number): MorningBriefRecord[] {
+    const rows = this.db.prepare("SELECT * FROM morning_briefs ORDER BY date DESC LIMIT ?").all(limit) as unknown as BriefRow[];
+    return rows.map(toBrief);
+  }
+
+  // ---- Home offer (Calm slice 10d) -------------------------------------------
+
+  getOffer(date: string): BriefOfferRecord | null {
+    const row = this.db
+      .prepare(
+        `SELECT date, claimant, token, claimed_at AS claimedAt, lease_until AS leaseUntil, presented_at AS presentedAt,
+           presented_by AS presentedBy, later_at AS laterAt, read_at AS readAt
+         FROM morning_brief_offers WHERE date = ?`
+      )
+      .get(date) as unknown as BriefOfferRecord | undefined;
+    return row ? { ...row } : null;
+  }
+
+  /**
+   * Gives one surface the right to show the day's offer, atomically. Refused once it was shown,
+   * put off or opened, or while another surface holds an unexpired lease. The same claimant asking
+   * again keeps its token. An unshown claim lapses after `leaseMs`, so a surface that died before
+   * showing it never takes the day's offer with it.
+   */
+  claimOffer(date: string, claimant: string, token: string, leaseMs: number): OfferClaim {
+    return this.withWriteTx(() => {
+      if (!this.getBrief(date)) return { granted: false, code: "no-brief" } as const;
+      const now = this.now();
+      const offer = this.getOffer(date);
+      // The same order as the offer's state: opened, then put off, then shown.
+      if (offer?.readAt) return { granted: false, code: "read" } as const;
+      if (offer?.laterAt) return { granted: false, code: "later" } as const;
+      if (offer?.presentedAt) return { granted: false, code: "shown" } as const;
+      const live = offer?.leaseUntil && Date.parse(offer.leaseUntil) > now.getTime();
+      if (live && offer?.claimant !== claimant) return { granted: false, code: "claimed" } as const;
+      const kept = live && offer?.token ? offer.token : token;
+      const leaseUntil = new Date(now.getTime() + leaseMs).toISOString();
+      this.db
+        .prepare(
+          `INSERT INTO morning_brief_offers (date, claimant, token, claimed_at, lease_until) VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(date) DO UPDATE SET claimant = excluded.claimant, token = excluded.token,
+             claimed_at = excluded.claimed_at, lease_until = excluded.lease_until`
+        )
+        .run(date, claimant, kept, now.toISOString(), leaseUntil);
+      return { granted: true, token: kept, leaseUntil } as const;
+    });
+  }
+
+  /**
+   * Records that the claimant showed the offer. Once only: asking again with the same token (a lost
+   * answer) says yes without changing anything; any other token is refused.
+   */
+  presentOffer(date: string, token: string): "presented" | "refused" {
+    return this.withWriteTx(() => {
+      const offer = this.getOffer(date);
+      if (!offer || offer.token !== token) return "refused";
+      // Asked again after a lost answer: it is already recorded, once.
+      if (offer.presentedAt) return "presented";
+      if (offer.laterAt || offer.readAt) return "refused";
+      this.db
+        .prepare("UPDATE morning_brief_offers SET presented_at = ?, presented_by = claimant WHERE date = ?")
+        .run(this.now().toISOString(), date);
+      return "presented";
+    });
+  }
+
+  /** Gives back a claim that was never shown (Luka started typing first). Shown stays shown. */
+  releaseOffer(date: string, token: string): boolean {
+    const res = this.db
+      .prepare(
+        `UPDATE morning_brief_offers SET claimant = NULL, token = NULL, claimed_at = NULL, lease_until = NULL
+         WHERE date = ? AND token = ? AND presented_at IS NULL`
+      )
+      .run(date, token);
+    return Number(res.changes) > 0;
+  }
+
+  /** Later or opening the brief: the offer is done for the day. Touches no verdict. */
+  closeOffer(date: string, how: "later" | "read"): boolean {
+    if (!this.getBrief(date)) return false;
+    const column = how === "later" ? "later_at" : "read_at";
+    this.db
+      .prepare(
+        `INSERT INTO morning_brief_offers (date, ${column}) VALUES (?, ?)
+         ON CONFLICT(date) DO UPDATE SET ${column} = COALESCE(${column}, excluded.${column})`
+      )
+      .run(date, this.now().toISOString());
+    return true;
   }
 
   listVerdicts(date: string): Array<{ verdict: BriefVerdict; reason: string | null; via: string; createdAt: string }> {
