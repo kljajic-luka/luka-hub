@@ -13,11 +13,11 @@ import { diagnose, diagnosticLines, plain } from "./diagnostics.mjs";
  * QA kit: the repo checks with a short summary (ADR 0028), plus the craft gate (ADR 0048)
  * and fast preflight (engineering audit slice 1).
  *
- * Runs `preflight`, `typecheck`, `lint`, `test`, `build` and `craft` in order and prints
+ * Runs `preflight`, `typecheck`, `lint`, `check:arch`, `test`, `build` and `craft` in order and prints
  * one line per check. The full output goes to a log file; a failure prints file, line, name
  * and reason (its last lines when the output has no shape `diagnostics.mjs` knows).
  *
- *   node ops/qa/checks.mjs                 all six: the only run that counts as verified
+ *   node ops/qa/checks.mjs                 all seven: the only run that counts as verified
  *   node ops/qa/checks.mjs --plan          what this change can affect, as commands; runs nothing
  *   node ops/qa/checks.mjs --only lint,test
  *   node ops/qa/checks.mjs --keep-going    run the rest after a failure too
@@ -32,7 +32,7 @@ import { diagnose, diagnosticLines, plain } from "./diagnostics.mjs";
  * Waiting and retrying: see `wait.mjs`.
  */
 
-export const ALL = ["preflight", "typecheck", "lint", "test", "build", "craft"];
+export const ALL = ["preflight", "typecheck", "lint", "check:arch", "test", "build", "craft"];
 const ROOT = path.resolve(import.meta.dirname, "..", "..");
 
 export function parseChecksArgs(argv, validIds = ALL, rootDir = ROOT) {

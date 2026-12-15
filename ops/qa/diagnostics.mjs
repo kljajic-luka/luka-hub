@@ -57,11 +57,32 @@ function fromPreflight(out) {
   return [...plain(out).matchAll(/^FAIL\s+(\S+)\s+(.+)$/gm)].map(([, name, message]) => ({ name, message: short(message) }));
 }
 
+function fromArch(out) {
+  const found = [];
+  let section = null;
+  for (const line of plain(out).split("\n")) {
+    const header = /^FAIL\s+(\S+)\s+[\d.]+ s/.exec(line);
+    if (header) {
+      section = header[1];
+      continue;
+    }
+    if (/^ok\s+/.test(line)) {
+      section = null;
+      continue;
+    }
+    if (section && line.startsWith("  ") && line.trim()) {
+      found.push({ name: section, message: short(line) });
+    }
+  }
+  return found;
+}
+
 export function diagnose(id, { out = "", report = null, root = process.cwd() } = {}) {
   if (id === "test") return fromVitest(report, root);
   if (id === "craft") return fromCraft(report);
   if (id === "lint") return fromEslint(out, root);
   if (id === "preflight") return fromPreflight(out);
+  if (id === "check:arch") return fromArch(out);
   return fromTypeScript(out);
 }
 

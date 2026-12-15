@@ -69,6 +69,7 @@ Find the row, search for the symbol, then read about 100 lines around it. `serve
 | Responsibility | Start at |
 |---|---|
 | All checks, and `--plan` for what a change affects | `ops/qa/checks.mjs`, `ops/qa/affected.mjs`, `ops/qa/diagnostics.mjs` |
+| Architecture guard rails and file ratchets | `ops/qa/arch.mjs`, `ops/qa/ratchets.mjs` |
 | What CI skips: docs-only changes, files a PR already tested | `.github/workflows/ci.yml`, `ops/qa/ciScope.mjs`, `ops/qa/ciEvidence.mjs` |
 | When to wait, when to retry | `ops/qa/wait.mjs` |
 | The craft gate: list of checks, then the checks | `ops/qa/craft/config.mjs`, `ops/qa/craft.mjs` |

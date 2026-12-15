@@ -66,6 +66,10 @@ jobs:
         if: steps.scope.outputs.scope != 'docs' && !steps.evidence.outputs.verified
         run: npm run lint
 
+      - name: Architecture
+        if: steps.scope.outputs.scope != 'docs' && !steps.evidence.outputs.verified
+        run: npm run check:arch
+
       - name: Test
         if: "!steps.evidence.outputs.verified"
         run: npm test

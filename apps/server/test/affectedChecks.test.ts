@@ -38,12 +38,12 @@ beforeAll(async () => {
 describe("which checks a change affects", { timeout: 30_000 }, () => {
   it("never narrows shared configuration, the checks themselves, protected areas or paths it does not know", () => {
     for (const file of [
-      "package.json", "package-lock.json", "tsconfig.base.json", "vitest.config.ts", "eslint.config.mjs", "apps/web/vite.config.ts", ".github/workflows/ci.yml",
-      "ops/qa/checks.mjs", "ops/qa/affected.mjs", "ops/qa/craft.mjs", "ops/prompts/autonomous-improvement.md",
+      "package.json", "package-lock.json", "tsconfig.base.json", "vitest.config.ts", "eslint.config.mjs", ".dependency-cruiser.cjs", "knip.json", "ratchets.toml", "apps/web/vite.config.ts", ".github/workflows/ci.yml",
+      "ops/qa/checks.mjs", "ops/qa/affected.mjs", "ops/qa/arch.mjs", "ops/qa/ratchets.mjs", "ops/qa/craft.mjs", "ops/prompts/autonomous-improvement.md",
       "apps/server/src/auth.ts", "apps/server/src/db.ts", "apps/server/src/gitPr.ts", "apps/server/src/autoRun/guardrails.ts", "apps/server/src/attachments/safety.ts",
       "packages/core/src/adapters/claudeGuard.ts", "packages/core/src/store/repoHubStore.ts", "somewhere/new.ts", "packages/other/src/a.ts"
     ]) {
-      expect(plan(file), file).toMatchObject({ checks: ["preflight", "typecheck", "lint", "test", "build", "craft"], tests: "all", craft: "all" });
+      expect(plan(file), file).toMatchObject({ checks: ["preflight", "typecheck", "lint", "check:arch", "test", "build", "craft"], tests: "all", craft: "all" });
       expect(plan(file).full?.[0], file).toContain(file);
     }
     // One such file among many is enough.
@@ -75,7 +75,7 @@ describe("which checks a change affects", { timeout: 30_000 }, () => {
 
   it("keeps documents and tests away from the browser, and gives product code all of craft", () => {
     expect(plan("docs/ui-spec.md")).toMatchObject({ full: null, craft: [], checks: ["preflight", "test"] });
-    expect(plan("apps/web/test/motion.test.ts")).toMatchObject({ craft: [], checks: ["preflight", "lint", "test"] });
+    expect(plan("apps/web/test/motion.test.ts")).toMatchObject({ craft: [], checks: ["preflight", "lint", "check:arch", "test"] });
     // The first two were mapped to a part of craft once, and a seeded crash in each was missed.
     for (const f of ["apps/web/src/components/AutoRunCard.tsx", "apps/web/src/components/inspector/ChangesReview.tsx", "apps/server/src/company/routes.ts", "apps/web/src/App.tsx", "apps/web/src/styles.css", "apps/web/src/utils/format.ts", "apps/server/src/server.ts", "packages/core/src/types.ts", "apps/web/public/manifest.webmanifest", "apps/web/index.html", "ops/qa/openThread.mjs", "ops/qa/craft/calmPage.mjs", "ops/qa/craft/browser.mjs"]) expect(plan(f).craft, f).toBe("all");
     expect(plan("ops/qa/craft/calmReplies.mjs").craft).toEqual(["calm-replies"]);
@@ -126,6 +126,7 @@ describe("what failed, in a few lines", () => {
     expect(d.diagnose("typecheck", { out: "\u001b[31mapps/server/src/a.ts(12,3): error TS2322: Type 'x' is wrong.\u001b[0m\n" })).toEqual([{ file: "apps/server/src/a.ts", line: 12, name: "TS2322", message: "Type 'x' is wrong." }]);
     expect(d.diagnose("lint", { root: "/r", out: "\n/r/ops/a.mjs\n  3:7  error  'x' is not defined  no-undef\n  4:1  warning  meh  other\n\n✖ 2 problems\n" })).toEqual([{ file: "ops/a.mjs", line: 3, name: "no-undef", message: "'x' is not defined" }]);
     expect(d.diagnose("preflight", { out: "ok   ledgers     fine\nFAIL state-cap   STATE.md 2500/2400 chars (+100 over cap)\n" })).toEqual([{ name: "state-cap", message: "STATE.md 2500/2400 chars (+100 over cap)" }]);
+    expect(d.diagnose("check:arch", { out: "ok   ratchets       0.0 s\nFAIL depcruise      1.2 s\n  error core-no-apps: packages/core/src/a.ts -> apps/server/src/b.ts\n" })).toEqual([{ name: "depcruise", message: "error core-no-apps: packages/core/src/a.ts -> apps/server/src/b.ts" }]);
     expect(d.diagnose("craft", { report: { results: [{ id: "press", status: "failed", failureKind: "app", summary: "1 problem(s)", details: ["no spring"] }, { id: "contrast", status: "passed" }] } })).toEqual([{ name: "press", kind: "app", message: "1 problem(s): no spring" }]);
   });
 
