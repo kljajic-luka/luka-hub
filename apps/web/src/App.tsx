@@ -2370,15 +2370,19 @@ export function App() {
         void loadWorkspaceDetails(workspaceId, created.id, ws?.kind, {
           onlyIfStale: true
         }).catch(() => undefined);
-        // Calm UI switched off (Calm 10b rollback): a draft written for this project under Calm UI
-        // moves into the new thread, so no words are left where the old screens cannot show them.
-        const scoped = draftsByThreadRef.current[homeDraftKey(workspaceId)];
-        if (opts?.draft) handleEditResend(opts.draft);
-        else if (scoped) {
-          setPromptForKey(created.id, scoped);
-          setPromptForKey(homeDraftKey(workspaceId), "");
+        if (opts?.draft) {
+          setPromptForKey(created.id, opts.draft);
+          focusNativeComposer();
+          requestAnimationFrame(() => composerRef.current?.focus({ preventScroll: true }));
+        } else {
+          // A project draft from Calm UI still follows the new thread when Calm UI is off.
+          const scoped = draftsByThreadRef.current[homeDraftKey(workspaceId)];
+          if (scoped) {
+            setPromptForKey(created.id, scoped);
+            setPromptForKey(homeDraftKey(workspaceId), "");
+          }
           composerRef.current?.focus();
-        } else composerRef.current?.focus();
+        }
         return created.id;
       } catch (err) {
         setError(err instanceof Error ? err.message : "Failed to create thread");
@@ -2387,7 +2391,6 @@ export function App() {
     },
     [
       calmUi,
-      handleEditResend,
       openNewDraft,
       workspaces,
       loadWorkspaceDetails,
