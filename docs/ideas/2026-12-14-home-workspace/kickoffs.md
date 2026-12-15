@@ -75,6 +75,19 @@ Compare every state with B at true size and the phone counterpart. Record Flow i
 Cover P01 P03 P05 P06 P07 P08 P10 P11 P16 P18 plus affected regressions. Trace CU16, TU08. Apply all shared checks, evidence, rollback and PR rules. Return the PR, proof, remaining gaps and exact next eligible kickoff. Stop after this slice.
 ```
 
+### 10e2 · Fuller Soot and apricot eyes
+
+Fable 5.2, high effort · [Reference pairs](gallery.md#needs) · Requires 10e merged. Split from 10e on 2026-12-15: the rest of 10e is built.
+
+```text
+Execute only Calm 10e2 (Fuller Soot and apricot eyes) in Luka Hub. Fable 5.2, high effort.
+Read docs/ideas/2026-12-14-home-workspace/sessions/README.md and follow its execution protocol including the original slice checks. Verify 10e is merged, earlier gates passed and this work is unclaimed. Stop on a failed prerequisite.
+Read the Soot and motion section of design.md and the slice 10 part of the rollout. Open these Mac frame pairs: clean needs failed running. Compare fuller(frame), drawSoot32 and the 16-grid painter in workspace.html with design/mascot/v2/soot.mjs.
+Give Home B's Soot the Fuller body (radii 14 and 12.5 on the same 32 grid, distinct seated, dim and raised-hand cases, hand and eye pixels kept) through design/mascot/v2/build-rig.mjs and the generated rig, and apricot eyes (#ffae85 and #c87b5b) only for Needs you on Home. The thread keeps the original body and amber. Keep idle life, the shared scheduler and caps, Quiet and Off, Reduce Motion and the 8 fps sprite frames. No fractional scaling or smoothing; snap to the device pixel grid.
+Rebuild every pose from parts in the tests, as mascotRig and idleLife do now, for both bodies. Stop if a thread pose changes, a pixel is smoothed, or a second timer appears.
+Cover P16 plus affected regressions. Apply all shared checks, evidence, rollback and PR rules. Return the PR, proof, remaining gaps and exact next eligible kickoff. Stop after this slice.
+```
+
 ### 10f · Mac Inbox and project parity
 
 Fable 5.2, high effort · [Reference pairs](gallery.md#inbox) · Requires 10e merged
