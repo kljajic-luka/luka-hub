@@ -65,8 +65,12 @@ function ensureDevice(name) {
   return sh("xcrun", ["simctl", "create", name, "iPhone 17"]).trim();
 }
 
-function patchForLocalHttp(app) {
+function patchForLocalHttp(app, base) {
   const plist = path.join(app, "Info.plist");
+  // A cold URL launch may not carry XCUITest's launch arguments. Keep the
+  // scratch app on its disposable server even then.
+  if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(base)) throw new Error("Expected a local QA hub");
+  sh("/usr/libexec/PlistBuddy", ["-c", `Set :LukaHubDefaultURL ${base}`, plist]);
   const buddy = (c) => spawnSync("/usr/libexec/PlistBuddy", ["-c", c, plist]);
   buddy("Add :NSAppTransportSecurity dict");
   buddy("Add :NSAppTransportSecurity:NSAllowsLocalNetworking bool true");
@@ -141,7 +145,7 @@ async function main() {
       only.splice(0, only.length, "ComposerUITests/test16_antigravityGetsThePictureItself");
     } else hub = await liveHub(scratch, { agyReplay });
     const { threads } = await (await fetch(`${hub.base}/api/threads`)).json();
-    patchForLocalHttp(path.join(o.derived, "Build", "Products", "Debug-iphonesimulator", "Luka Hub.app"));
+    patchForLocalHttp(path.join(o.derived, "Build", "Products", "Debug-iphonesimulator", "Luka Hub.app"), hub.base);
     spawnSync("xcrun", ["simctl", "boot", udid]);
     sh("xcrun", ["simctl", "bootstatus", udid, "-b"]);
     spawnSync("xcrun", ["simctl", "ui", udid, "appearance", o.appearance === "dark" ? "dark" : "light"]);
