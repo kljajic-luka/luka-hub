@@ -5,18 +5,18 @@ import { Hono } from "hono";
 import { afterEach, describe, expect, it } from "vitest";
 import type { AgentTurn } from "../src/autoRun/agentTurn.js";
 import { frictionFinding, type FindingInput, type FindingStore } from "../src/autoRun/findings.js";
-import { CLAUDE_SLOT, CODEX_SLOT, SEAT_ORDER, seatOrder } from "../src/autoRun/lanes.js";
+import { AUTO_CHAIN, CLAUDE_SLOT } from "../src/autoRun/lanes.js";
 import { registerAutoRunRoutes, registerFindingRoutes } from "../src/modules/autoRun/index.js";
 import type { AccountsService } from "../src/accounts.js";
-import { AutoRunner, START_STEPS, type ClaudeLane, type QaSweep, type Shell, type ShellOptions, type StartStepReport } from "../src/autoRun/runner.js";
-import { AutoRunService, nextSeat, sweepDue, type AutoRunState } from "../src/autoRun/service.js";
+import { AutoRunner, type ClaudeLane, type QaSweep, type Shell, type ShellOptions } from "../src/autoRun/runner.js";
+import { AutoRunService, sweepDue, type AutoRunState } from "../src/autoRun/service.js";
 import { HubDatabase } from "../src/db.js";
 import { RunManager } from "../src/runs.js";
 import { claudeLane, fakeReviewer, fakeShell, fakeTurn, seedFindings, until, untilKilled, writes } from "./helpers/autoRunFakes.js";
 
 /**
  * "Start tells the truth" (agents plan, slice a; ADR 0057): every Start click ends in a run or
- * in a coded reason, its checks are a checklist in the state, and it never waits for the QA sweep.
+ * in a coded reason, and it never waits for the QA sweep.
  */
 
 const cleanups: (() => void)[] = [];
@@ -205,23 +205,6 @@ describe("start reasons (agents plan, slice a)", () => {
     ]);
   });
 
-  it("reports each check in order as it ends, and stops at the one that failed", async () => {
-    const steps: StartStepReport[] = [];
-    const runner = runnerFixture(shellWith().shell, fakeTurn(writes()).turn);
-    const batch = await runner.startBatch([1, 3], 3, { max: 1, onStep: (s) => steps.push(s) });
-    expect(steps.map((s) => `${s.id}:${s.status}`)).toEqual(START_STEPS.map((id) => `${id}:ok`));
-    expect(steps.at(-1)?.detail).toBe(`A1 took F${batch.runs[0].finding?.id}.`);
-    expect(batch.runs.map((r) => r.slot)).toEqual([1]);
-    await batch.done;
-
-    const paused: StartStepReport[] = [];
-    runner.ledger.pause(1, 2, "luka");
-    runner.ledger.pause(3, 2, "luka");
-    await runner.startBatch([1, 3], 3, { onStep: (s) => paused.push(s) });
-    expect(paused.map((s) => `${s.id}:${s.status}`)).toEqual(["kill_switch:ok", "identity:ok", "seats:failed"]);
-    expect(paused.at(-1)?.detail).toBe("No seat is free.");
-  });
-
   it("one run goes to the first seat in the given order that passes its gates, and reads no further quota", async () => {
     const usageCalls: number[] = [];
     const m = shellWith({
@@ -234,14 +217,14 @@ describe("start reasons (agents plan, slice a)", () => {
     const reading = { at: new Date().toISOString(), group: "Claude", windows: [{ window: "5h" as const, usedFraction: 0.1, resetsAt: null }], headroom: 0.9, limiting: "5h" as const };
     const claude = claudeLane(fakeTurn(writes()).turn, { quota: () => reading });
     const runner = runnerFixture(m.shell, fakeTurn(writes()).turn, { claude, now: () => new Date("2026-12-09T10:00:00Z") });
-    const batch = await runner.startBatch(runner.seatChain(), 3, { max: 1 });
+    const batch = await runner.startBatch([...AUTO_CHAIN], 3, { max: 1 });
     expect(batch.runs.map((r) => r.slot)).toEqual([CLAUDE_SLOT]);
     expect(batch.reasons).toEqual([]);
     expect(usageCalls).toEqual([]);
     await batch.done;
     // With Claude paused the same click moves on: A1 is low, so A3 takes it.
     runner.ledger.pause(CLAUDE_SLOT, 1, "luka");
-    const next = await runner.startBatch(runner.seatChain(), 3, { max: 1 });
+    const next = await runner.startBatch([...AUTO_CHAIN], 3, { max: 1 });
     expect(next.runs.map((r) => r.slot)).toEqual([3]);
     expect(next.reasons.map((r) => `${r.slot}:${r.code}`)).toEqual([`${CLAUDE_SLOT}:paused_by_luka`, "1:low_quota"]);
     await next.done;
@@ -298,40 +281,7 @@ describe("start reasons (agents plan, slice a)", () => {
 });
 
 describe("the start state (agents plan, slice a)", () => {
-  it("is written before the first wait, ticks its steps in order, and ends in the run it started", async () => {
-    // GitHub takes a moment to answer, as it does for real, so the stream gets a turn mid-check.
-    const slowGh = shellWith({ hold: (cmd, args) => (cmd === "gh" && args[0] === "api" ? new Promise<void>((r) => setTimeout(r, 20)) : undefined) });
-    const { service, call } = serviceFixture(slowGh.shell, fakeTurn(untilKilled).turn);
-    const seen: AutoRunState[] = [];
-    const unsubscribe = service.subscribe((s) => seen.push(s));
-    expect(service.state().start).toBeNull();
-    const pending = service.startRuns({ max: 1 });
-    // No await yet: the click already has its first check.
-    const first = service.state().start;
-    expect(first).toMatchObject({ status: "checking", reasons: [], runIds: [] });
-    expect(first?.steps.map((s) => s.id)).toEqual([...START_STEPS]);
-    expect(first?.steps.map((s) => s.status)).toEqual(["ok", "pending", "pending", "pending", "pending", "pending"]);
-    expect(first?.steps[0].detail).toBe("Off.");
-    const batch = await pending;
-    const done = service.state().start;
-    expect(done).toMatchObject({ status: "done", reasons: [], runIds: [batch.runs[0].id] });
-    expect(done?.steps.map((s) => s.status)).toEqual(["ok", "ok", "ok", "ok", "ok", "ok"]);
-    await until(() => seen.some((s) => s.start?.status === "done"));
-    // The stream carried the checklist while it was still checking, kill switch first.
-    const early = seen.find((s) => s.start?.status === "checking")?.start;
-    expect(early?.steps.map((s) => s.status)).toEqual(["ok", "pending", "pending", "pending", "pending", "pending"]);
-    // The next click replaces it.
-    const again = await call("POST", "/api/auto-runs/start", { accounts: [1] });
-    expect(again.body.reasons).toEqual([{ slot: 1, code: "working", text: "A1 is already working." }]);
-    expect(again.body.skipped).toEqual(["A1 is already working."]);
-    expect(again.body.state?.start).toMatchObject({ status: "done", runIds: [], reasons: [{ slot: 1, code: "working" }] });
-    expect(again.body.state?.start?.steps.find((s) => s.id === "seats")).toMatchObject({ status: "failed", detail: "No seat is free." });
-    unsubscribe();
-    service.stopAll();
-    await until(() => service.state().runs.every((r) => r.status !== "running"));
-  });
-
-  it("a check that fails outright is a failed step as well as a 409", async () => {
+  it("returns a 409 when the personal git identity or STOP file blocks the start", async () => {
     const { service, call } = serviceFixture(shellWith().shell, fakeTurn(writes()).turn, {
       resolveGitIdentity: async () => {
         throw new Error("user.email is the work address");
@@ -340,20 +290,15 @@ describe("the start state (agents plan, slice a)", () => {
     const res = await call("POST", "/api/auto-runs/start", {});
     expect(res.status).toBe(409);
     expect(res.body.error).toMatch(/No personal git identity for the runs: user\.email is the work address/);
-    expect(res.body.state?.start).toMatchObject({ status: "done", runIds: [] });
-    expect(res.body.state?.start?.steps.slice(0, 3)).toEqual([
-      { id: "kill_switch", status: "ok", detail: "Off." },
-      { id: "identity", status: "failed", detail: "No personal git identity for the runs: user.email is the work address" },
-      { id: "seats", status: "pending" }
-    ]);
-    service.setKillSwitch(true);
+    fs.mkdirSync(service.runner.autoRunDir, { recursive: true });
+    fs.writeFileSync(service.runner.stopFile, "stop");
     const killed = await call("POST", "/api/auto-runs/start", {});
     expect(killed.status).toBe(409);
-    expect(killed.body.state?.start?.steps[0]).toEqual({ id: "kill_switch", status: "failed", detail: "The kill switch is on." });
+    expect(killed.body.error).toMatch(/Kill switch is on/);
     expect(service.state().runs).toEqual([]);
   });
 
-  it("gh signed in as someone else fails the identity step", async () => {
+  it("gh signed in as someone else blocks a start", async () => {
     const m = shellWith({ on: (cmd, args) => (cmd === "gh" && args[0] === "api" ? { code: 0, stdout: "someone-else\n" } : undefined) });
     const { repoDir, stateDir } = repo();
     const db = new HubDatabase(path.join(repoDir, "hub.db"));
@@ -372,44 +317,25 @@ describe("the start state (agents plan, slice a)", () => {
       resolveGitIdentity: async () => ({ name: "Luka", email: "luka@example.com" })
     });
     await expect(service.startRuns({})).rejects.toThrow(/signed in as someone-else/);
-    expect(service.state().start?.steps[1]).toMatchObject({ id: "identity", status: "failed", detail: expect.stringMatching(/someone-else, not kljajic-luka/) });
   });
 
   it("Run next and Run on one finding look for a seat in the chain's order: Claude Sonnet, A1, A3", async () => {
     const lane = { configured: () => true, available: async () => true, turn: fakeTurn(untilKilled).turn };
     const { service, call, db } = serviceFixture(shellWith().shell, fakeTurn(untilKilled).turn, { claudeLane: lane });
-    expect(service.state().nextSeat).toEqual({ slot: CLAUDE_SLOT });
     const queued = db.findings.list({ statuses: ["queued"] });
     const chosen = queued[2];
     const one = await call("POST", "/api/auto-runs/start", { findingId: `F${chosen.id}` });
     expect(one.status).toBe(202);
     expect((one.body.runs as { slot: number; finding: { id: number } }[])[0]).toMatchObject({ slot: CLAUDE_SLOT, finding: { id: chosen.id } });
-    expect(one.body.state?.start).toMatchObject({ findingId: chosen.id, status: "done" });
     // Claude is working now, so the next single run goes to A1 and takes the top finding.
-    expect(service.state().nextSeat).toEqual({ slot: 1 });
     const next = await call("POST", "/api/auto-runs/start", { max: 1 });
     expect((next.body.runs as { slot: number; finding: { id: number } }[])[0]).toMatchObject({ slot: 1, finding: { id: queued[0].id } });
     // The finding that is being fixed cannot be started twice.
     const taken = await call("POST", "/api/auto-runs/start", { findingId: chosen.id });
     expect(taken.status).toBe(200);
     expect((taken.body.reasons as { code: string; text: string }[]).at(-1)).toMatchObject({ slot: 3, code: "empty_queue", text: "That finding was already taken." });
-    service.stopAll();
+    service.runner.stopAll();
     await until(() => service.state().runs.every((r) => r.status !== "running"));
-  });
-
-  it("judges the Claude seat by its last reading before any Start, so the next-seat line is true from the first look", async () => {
-    const soon = new Date(Date.now() + 2 * 3_600_000).toISOString();
-    const accounts = {
-      claudeQuotaSnapshot: () => ({ observedAt: new Date().toISOString(), windows: [{ window: "5h" as const, usedFraction: 1, resetsAt: soon }, { window: "week" as const, usedFraction: 0.3, resetsAt: soon }] }),
-      claudeFiveHourLeft: () => ({ left: 0, resetsAt: soon })
-    } as unknown as AccountsService;
-    const lane = claudeLane(fakeTurn(writes()).turn);
-    const { service } = serviceFixture(shellWith().shell, fakeTurn(writes()).turn, { claudeLane: { configured: lane.configured, available: lane.available, turn: lane.turn }, accounts });
-    const state = service.state();
-    const claude = state.accounts.find((a) => a.slot === CLAUDE_SLOT)!;
-    expect(claude.quota).toMatchObject({ headroomPercent: 0, limiting: "5h", belowMinimum: true, neededPercent: 0 });
-    // A1 is next: Claude is first in the order and under its minimum.
-    expect(state.nextSeat).toEqual({ slot: 1 });
   });
 
   it("with the dry-run setting on, every start is a dry run whatever the request says", async () => {
@@ -419,7 +345,7 @@ describe("the start state (agents plan, slice a)", () => {
     expect((start.body.runs as { dryRun?: boolean }[])[0].dryRun).toBe(true);
     await until(() => service.state().runs[0]?.status === "held");
     expect(service.state().runs[0].reasons).toEqual(["Dry run: nothing pushed."]);
-    expect(service.state().usedToday).toBe(0);
+    expect(service.runner.ledger.startedToday().filter((r) => !r.dryRun).length).toBe(0);
   });
 
   it("skips unconfirmed Claude without claiming or burning daily cap, and lets A3 take the run", async () => {
@@ -427,19 +353,18 @@ describe("the start state (agents plan, slice a)", () => {
     const agyAgent = fakeTurn(untilKilled);
     const lane = { configured: () => false, signedIn: async () => false, available: async () => true, turn: claudeAgent.turn };
     const { service, call, db } = serviceFixture(shellWith().shell, agyAgent.turn, { claudeLane: lane });
-    service.pause(1, 24);
-    expect(service.state().nextSeat).toEqual({ slot: 3 });
+    service.runner.ledger.pause(1, 24, "luka");
 
     const next = await call("POST", "/api/auto-runs/start", { max: 1 });
     expect(next.status).toBe(202);
     expect((next.body.runs as { slot: number }[]).map((r) => r.slot)).toEqual([3]);
-    expect(next.body.state?.start?.reasons).toEqual([
+    expect(next.body.reasons).toEqual([
       { slot: CLAUDE_SLOT, code: "not_signed_in", text: "Claude is not signed in. Check your personal Claude sign-in in Usage." },
       { slot: 1, code: "paused_by_luka", text: expect.stringMatching(/^A1 is paused until /), until: expect.any(String) }
     ]);
     expect(claudeAgent.inputs).toHaveLength(0);
     expect(db.findings.list({ statuses: ["claimed", "building"] })).toHaveLength(1);
-    expect(service.state().usedToday).toBe(1);
+    expect(service.runner.ledger.startedToday().filter((r) => !r.dryRun).length).toBe(1);
 
     const chosen = db.findings.list({ statuses: ["queued"] })[0];
     const specific = await call("POST", "/api/auto-runs/start", { findingId: chosen.id });
@@ -451,9 +376,9 @@ describe("the start state (agents plan, slice a)", () => {
       "3:working"
     ]);
     expect(db.findings.get(chosen.id)?.status).toBe("queued");
-    expect(service.state().usedToday).toBe(1);
+    expect(service.runner.ledger.startedToday().filter((r) => !r.dryRun).length).toBe(1);
 
-    service.stopAll();
+    service.runner.stopAll();
     await until(() => service.state().runs.every((r) => r.status !== "running"));
   });
 
@@ -471,70 +396,37 @@ describe("the start state (agents plan, slice a)", () => {
       turn: claudeAgent.turn
     };
     const { service, call, db } = serviceFixture(shellWith().shell, agyAgent.turn, { claudeLane: lane });
-    service.pause(1, 24);
+    service.runner.ledger.pause(1, 24, "luka");
 
     const start = await call("POST", "/api/auto-runs/start", { max: 1 });
     expect(start.status).toBe(202);
     expect((start.body.runs as { slot: number }[]).map((r) => r.slot)).toEqual([3]);
-    expect(start.body.state?.start?.reasons).toContainEqual({
+    expect(start.body.reasons).toContainEqual({
       slot: CLAUDE_SLOT,
       code: "not_signed_in",
       text: "Claude is not signed in. Check your personal Claude sign-in in Usage."
     });
     expect(claudeAgent.inputs).toHaveLength(0);
-    expect(start.body.state?.accounts.find((a) => a.slot === CLAUDE_SLOT)?.signedIn).toBe(false);
     expect(db.findings.list({ statuses: ["queued"] })).toHaveLength(2);
     await until(() => service.state().runs.every((r) => r.status !== "running"));
-    expect(service.state().usedToday).toBe(1);
+    expect(service.runner.ledger.startedToday().filter((r) => !r.dryRun).length).toBe(1);
   });
 
-  it("allows a Google slot whose 0% 5-hour window has passed its resetsAt, and reports the active window in quotaView", async () => {
+  it("starts on a Google slot whose 0% 5-hour window has already reset", async () => {
     const fixedNow = new Date("2026-12-10T10:00:00Z");
     const m = shellWith({ quota: { 1: usage(0.75, 0), 3: usage(0.75, 0) } });
     const { service, call } = serviceFixture(m.shell, fakeTurn(writes()).turn, {
       now: () => fixedNow
     });
-    service.pause(3, 24);
+    service.runner.ledger.pause(3, 24, "luka");
     const start = await call("POST", "/api/auto-runs/start", { accounts: [1], max: 1 });
     expect(start.status).toBe(202);
     expect((start.body.runs as { slot: number }[]).map((r) => r.slot)).toEqual([1]);
     await until(() => service.state().runs.every((r) => r.status !== "running"));
-    const a1 = service.state().accounts.find((a) => a.slot === 1)!;
-    expect(a1.quota).toMatchObject({
-      headroomPercent: 75,
-      limiting: "week",
-      resetsAt: "2026-12-13T10:00:00.000Z",
-      belowMinimum: false,
-      neededPercent: 0
-    });
-    expect(service.state().nextSeat).toEqual({ slot: 1 });
   });
 });
 
-describe("next seat and the sweep's own trigger (agents plan, slice a)", () => {
-  const seat = (slot: number, over: Partial<Parameters<typeof nextSeat>[0][number]> = {}) => ({ slot, label: slot === CLAUDE_SLOT ? "Claude" : `A${slot}`, signedIn: true, pausedUntil: null, liveRunId: null, quota: null, ...over });
-  const low = { at: "", headroomPercent: 12, limiting: "5h" as const, resetsAt: null, belowMinimum: true, neededPercent: 40 };
-
-  it("picks the first seat in the order Claude Sonnet, A1, A3 that can take a run", () => {
-    // Codex is in the chain only while its switch is on (slice e).
-    expect(SEAT_ORDER).toEqual([CLAUDE_SLOT, 1, 3, CODEX_SLOT]);
-    expect(seatOrder(undefined, { codex: false })).toEqual([CLAUDE_SLOT, 1, 3]);
-    expect(nextSeat([seat(1), seat(3), seat(CLAUDE_SLOT)])).toEqual({ slot: CLAUDE_SLOT });
-    expect(nextSeat([seat(1), seat(3), seat(CLAUDE_SLOT, { quota: low })])).toEqual({ slot: 1 });
-    expect(nextSeat([seat(1, { pausedUntil: "2026-12-12T19:18:00.000Z" }), seat(3), seat(CLAUDE_SLOT, { liveRunId: "claude-1" })])).toEqual({ slot: 3 });
-    // A hub without the Claude lane starts at A1.
-    expect(nextSeat([seat(1), seat(3)])).toEqual({ slot: 1 });
-  });
-
-  it("says why no seat is free, seat by seat", () => {
-    expect(nextSeat([seat(1, { pausedUntil: "x" }), seat(3, { signedIn: false }), seat(CLAUDE_SLOT, { quota: low })])).toEqual({
-      slot: null,
-      reason: "No seat is free: Claude is low on quota, A1 is paused, A3 is not signed in."
-    });
-    expect(nextSeat([seat(1, { liveRunId: "a1-1" })])).toEqual({ slot: null, reason: "No seat is free: A1 is working." });
-    expect(nextSeat([])).toEqual({ slot: null, reason: "No seat is set up on this hub." });
-  });
-
+describe("the QA sweep", () => {
   it("the sweep is due when main moved, never while a run is live or the kill switch is on", () => {
     const done: QaSweep = { status: "done", at: "", sha: "aaa" };
     const base = { last: done, sha: "bbb", live: false, killSwitch: false };

@@ -1,4 +1,4 @@
-import type { AutoRunDiffSize, AutoRunOutcomeView, AutoRunQuotaReading, AutoRunUsageView } from "./autoRunStats.ts";
+import type { AutoRunDiffSize, AutoRunQuotaReading, AutoRunUsageView } from "./autoRunStats.ts";
 
 // ---- Auto-run supervisor (ADR 0027) ----
 
@@ -99,9 +99,7 @@ export interface AutoRunView {
   now?: { text: string; source: "narrator" | "step" | "phase"; at: string };
   canStop: boolean;
   canSteer: boolean;
-  canDiscard: boolean;
   canRevert: boolean;
-  needsYou: boolean;
   /** Runner repair turns (ADR 0028): conflicts, red checks or guardrails sent back. */
   repairs?: { at: string; kind: "conflict" | "checks" | "guardrails" | "proof" | "review" | "result"; summary: string; endedAt?: string }[];
   /** The repair running now, in one line. */
@@ -118,8 +116,6 @@ export interface AutoRunView {
   breach?: { stage: string; limit: "time" | "input" | "output" | "tools"; ceiling: number; used: number; triage: "released" | "held" | "wrap-up" | "continued"; why: string; autopsy?: string };
   /** The account's quota windows when the run started and ended (account-wide: other use shows up too). */
   quota?: { before?: AutoRunQuotaReading; after?: AutoRunQuotaReading };
-  /** Joined outcome, exposures, active owner time and quota deltas (ADR 0032 slice 5). */
-  outcome?: AutoRunOutcomeView;
   /** The job page, line by line. The server decides every line of it. */
   page?: AutoRunPage;
 }

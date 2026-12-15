@@ -3,7 +3,7 @@ import { describeStep } from "../btw.js";
 import { loadConfig } from "../infra/config.js";
 import { HubDatabase } from "../db.js";
 import { assertPersonalGitIdentity } from "../git.js";
-import { DEFAULT_DAILY_CAP, type AutoRunRecord } from "./ledger.js";
+import { DAILY_RUN_LIMIT, isValidCap, type AutoRunRecord } from "./ledger.js";
 import { laneLabel, parseLane } from "./lanes.js";
 import { AutoRunner } from "./runner.js";
 
@@ -22,7 +22,7 @@ import { AutoRunner } from "./runner.js";
  *   npm run auto-run -- --cap 5            today's cap for a local run (the hub uses its own)
  *   npm run auto-run -- --status           today's runs from the ledger
  *
- * Kill switch: the supervisor's switch, or `touch .hub/auto-run/STOP`.
+ * Kill switch: `touch .hub/auto-run/STOP`.
  */
 
 function arg(name: string): string | undefined {
@@ -97,8 +97,8 @@ async function main() {
   const repoDir = config.hubDir;
   const stateDir = path.join(repoDir, ".hub");
   const flags = new Set(process.argv.slice(2));
-  const capRaw = Number(arg("--cap") ?? process.env.AUTO_RUN_DAILY_CAP ?? DEFAULT_DAILY_CAP);
-  const cap = Number.isInteger(capRaw) && capRaw >= 0 && capRaw <= 15 ? capRaw : DEFAULT_DAILY_CAP;
+  const capRaw = Number(arg("--cap") ?? process.env.AUTO_RUN_DAILY_CAP ?? DAILY_RUN_LIMIT);
+  const cap = isValidCap(capRaw) ? capRaw : DAILY_RUN_LIMIT;
   const requested = arg("--accounts");
   const requestedSlots = requested
     ? requested.split(",").map(parseLane).filter((n) => n !== undefined)
@@ -112,10 +112,9 @@ async function main() {
 
   if (flags.has("--status")) {
     const runner = new AutoRunner({ repoDir, stateDir, agyBin: config.agyBin, gitIdentity: { name: "", email: "" }, findings: db.findings });
-    const appCap = runner.ledger.capSetting();
     const today = runner.ledger.startedToday();
     const q = db.findings.counts();
-    console.log(`Today: ${today.filter((r) => !r.dryRun).length} of ${appCap ?? cap} run(s).`);
+    console.log(`Today: ${today.filter((r) => !r.dryRun).length} of ${cap} run(s).`);
     console.log(
       `Findings: ${q.queued - q.waitingForBrowser} ready to claim${q.waitingForBrowser ? `, ${q.waitingForBrowser} waiting for browser proofs` : ""}, ${q["needs-luka"]} waiting for Luka.`
     );
@@ -190,7 +189,7 @@ async function main() {
     return;
   }
 
-  const runs = await runner.runAll(slots, runner.ledger.capSetting() ?? cap);
+  const runs = await runner.runAll(slots, cap);
   if (runs.length === 0) console.log("Nothing started.");
   for (const r of runs) printRun(r);
   if (runs.some((r) => r.status === "failed")) process.exitCode = 1;

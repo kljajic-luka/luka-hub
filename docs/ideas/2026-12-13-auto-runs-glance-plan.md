@@ -2,7 +2,7 @@
 
 - Date: 2026-12-13
 - Author: Claude Code (Opus 5.5), from a brainstorm with Luka
-- Status: being built. Slices 1 (honest endings), 2 (it runs by itself), 3 (the card) and 4 (the job page) are done; slice 5 (remove and prove) is open. The kickoff for slice 5 is at the end. Decisions: [ADR 0065](../adr/0065-auto-runs-glance.md)
+- Status: All five slices built. The read-only live audit is due on or after 2026-12-21. Decisions: [ADR 0065](../adr/0065-auto-runs-glance.md)
 - Replaces: `2026-12-13-auto-run-seat-order-control.md` (seats are no longer a control)
 
 **Acceptance test.** Today, when I add something to fix, I have to press Start, read five screens and guess whether "No change" means done, wrong or stuck. After this change, I can type one line, put the phone away, and later see in one look what was fixed and what needs me.

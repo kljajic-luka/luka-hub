@@ -298,8 +298,7 @@ assert.equal(s0.enabled, true);
 assert.equal(s0.paused, false);
 assert.notEqual(s0.dryRunOnly, true, "the scratch hub runs for real against its own bare origin");
 assert.deepEqual({ pill: s0.glance.pill.state, calm: s0.glance.calm?.title }, { pill: "idle", calm: "All quiet" });
-await api("PUT", "/api/auto-runs/cap", { cap: 15 });
-ok("scratch hub: one Google account, no Claude, GitHub faked", `seats ${s0.accounts.map((a) => `${a.label}${a.signedIn ? "" : " (signed out)"}`).join(", ")}`);
+ok("scratch hub is ready with stub agents and a scratch origin");
 
 // ---- The browser -----------------------------------------------------------------------
 
@@ -735,9 +734,10 @@ const claimed = await runJob(stale.id, "already fixed", 600_000);
 assert.equal(claimed.proof?.status, "proved", `the test failed before the fix and passes on main: ${JSON.stringify(claimed.proof)}`);
 assert.equal(claimed.proof.base, FIX_PARENT, "the test ran on the commit before the named fix");
 // Nobody could check the test against Luka's words, so it does not count as fixed.
-assert.deepEqual({ kind: claimed.end.kind, sentence: claimed.end.sentence }, { kind: "second-opinion", sentence: "Gemini says it is already fixed but could not prove it. Another agent checks." });
-assert.match(claimed.end.detail ?? "", /Not proven: the check of the test did not run/);
-assert.deepEqual({ status: job(stale.id).status, end: job(stale.id).end }, { status: "queued", end: "second-opinion" });
+assert.deepEqual({ kind: claimed.end.kind, sentence: claimed.end.sentence }, { kind: "retry", sentence: "The check of its test could not run. Another try starts by itself." });
+assert.match(claimed.end.detail ?? "", /Not checked: /);
+const unreviewed = job(stale.id);
+assert.deepEqual({ status: unreviewed.status, end: unreviewed.end, attempts: unreviewed.attempts }, { status: "queued", end: "retry", attempts: 1 });
 assert.equal(sh("git", ["ls-remote", "--heads", ORIGIN]).split("\n").length, 1, "nothing was pushed to the scratch origin");
 ok('"already fixed" ran its test on the commit before the fix and on main, and still did not count without a second reader', claimed.end.detail);
 

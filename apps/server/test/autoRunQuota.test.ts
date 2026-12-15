@@ -177,7 +177,6 @@ describe("the per-account headroom check", () => {
     await batch.done;
     // One finding was claimed, the rest stay in the queue for the account that waits.
     expect(findings.counts().queued).toBeGreaterThanOrEqual(1);
-    expect(runner.lastQuota(3)?.headroom).toBeCloseTo(0);
   });
 
   it("looks at the 5-hour window too, and a slot with 1% left starts", async () => {

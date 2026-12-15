@@ -34,7 +34,6 @@ import { WatchService, parseBriefTime } from "./watch/service.js";
 import { WatchStore } from "./watch/store.js";
 import { AutoRunLedger } from "./autoRun/ledger.js";
 import { autoRunDigest } from "./watch/brief.js";
-import type { OutcomeStore } from "./autoRun/outcomes.js";
 import { DEFAULT_UPDATE_TIME, detectSupervisor, RESTART_EXIT_CODE } from "./selfUpdate.js";
 import { readReceipt } from "./updateReceipt.js";
 import { retireSweepLaunchdJobs } from "./company/launchd.js";
@@ -238,7 +237,7 @@ async function main() {
 
   // ADR 0024 Phase 1: the watch loop and the 07:15 brief run only on the Mac mini.
   const watchStore = config.morningBrief ? new WatchStore(config.watchDbPath) : undefined;
-  const lateDb: { pendingReviewItems?: () => number; outcomes?: OutcomeStore; projects?: () => ProjectDigest[] } = {};
+  const lateDb: { pendingReviewItems?: () => number; projects?: () => ProjectDigest[] } = {};
   // One ntfy sender for the brief and the auto-run pushes (ADR 0024, ADR 0027).
   const push =
     config.ntfyUrl && config.ntfyTopic
@@ -258,7 +257,7 @@ async function main() {
         agyQuota: () => accounts.cachedAgyQuota(),
         pendingReviewItems: () => lateDb.pendingReviewItems?.() ?? 0,
         push,
-        autoRuns: () => autoRunDigest(new AutoRunLedger(autoRunLedgerFile), new Date(), lateDb.outcomes),
+        autoRuns: () => autoRunDigest(new AutoRunLedger(autoRunLedgerFile), new Date()),
         publicUrl: config.publicUrl,
         pushOpen: config.pushOpen,
         projects: () => lateDb.projects?.() ?? [],
@@ -439,7 +438,6 @@ async function main() {
             push,
             publicUrl: config.publicUrl,
             pushOpen: config.pushOpen,
-            defaultCap: config.autoRunDailyCap,
             ciPollMs: config.autoRunCiPollSeconds * 1000,
             ...(config.autoRunForceDryRun ? { forceDryRun: true } : {}),
             log: (message: string) => console.warn(`[luka-ai-hub] ${message}`)
@@ -518,7 +516,6 @@ async function main() {
     if (event.phase === "start") accounts.noteActivity(runs.get(event.runId)?.agent ?? "");
   });
   lateDb.pendingReviewItems = () => db.countPendingReviewItems();
-  lateDb.outcomes = db.outcomes;
   if (company) {
     lateDb.projects = () => targets.map((target) => projectDigest(target, { stateDir, store: db.companyFindings, now: new Date() }));
   }

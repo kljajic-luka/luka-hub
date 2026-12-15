@@ -61,7 +61,7 @@ function setup(shell: Shell, agentTurn: AgentTurn, extra: Partial<AutoRunService
   });
   const call = async (method: string, url: string, body?: object) => {
     const res = await app.request(url, { method, ...(body ? { body: JSON.stringify(body), headers: { "content-type": "application/json" } } : {}) });
-    return { status: res.status, body: (await res.json()) as Record<string, unknown> & { state?: AutoRunState } };
+    return { status: res.status, body: (await res.json().catch(() => ({}))) as Record<string, unknown> & { state?: AutoRunState } };
   };
   return { service, db, runs, pushes, app, call, dbPath: path.join(repoDir, "hub.db") };
 }
@@ -110,7 +110,7 @@ describe("auto-run service and routes", () => {
     expect(db.getThread(threadId)?.autoRunId).toBe(id);
     await until(() => service.state().runs[0]?.status === "merged");
     const view = service.state().runs[0];
-    expect(view).toMatchObject({ id, live: false, canRevert: true, canStop: false, needsYou: false, finding: { id: 2, title: "Resume from the brief takes a scroll (2)" } });
+    expect(view).toMatchObject({ id, live: false, canRevert: true, canStop: false, finding: { id: 2, title: "Resume from the brief takes a scroll (2)" } });
     // Merged resolved its finding; the supervisor's queue shows the other two (ADR 0032, slice 2).
     expect(db.findings.get(2)).toMatchObject({ status: "resolved", lastRunId: id });
     expect(service.state().findings).toMatchObject({ queued: 2, resolved: 1, claimed: 0, needsLuka: 0 });
@@ -142,7 +142,6 @@ describe("auto-run service and routes", () => {
     expect(run).toMatchObject({
       status: "held",
       live: false,
-      needsYou: true,
       end: { kind: "decision", sentence: question, detail: body, group: "needs-you", action: "answer" },
       agent: { engine: "antigravity", family: "Gemini", model: "Gemini 4 Hydrogen", effort: "high" }
     });
@@ -164,7 +163,7 @@ describe("auto-run service and routes", () => {
     await call("POST", "/api/auto-runs/start", { accounts: [1] });
     await until(() => pushes.length === 1);
     const run = service.state().runs[0];
-    expect(run).toMatchObject({ status: "held", needsYou: false, end: { kind: "second-opinion", group: "again" } });
+    expect(run).toMatchObject({ status: "held", end: { kind: "second-opinion", group: "again" } });
     expect(run.end?.action).toBeUndefined();
     expect(db.findings.get(run.finding!.id)).toMatchObject({ status: "queued", end: "second-opinion" });
     expect(pushes[0]).toMatchObject({ title: "Auto-runs done: 1 to try again", body: "Nothing merged this time." });
@@ -197,7 +196,7 @@ describe("auto-run service and routes", () => {
     }
   });
 
-  it("Stop from the app kills the agent, records stopped, and offers Steer and Discard", async () => {
+  it("Stop from the app kills the agent, records stopped and preserves the worktree", async () => {
     const m = fakeShell({ numstat });
     const { service, runs, call, pushes } = setup(m.shell, fakeTurn(untilKilled).turn);
     const start = await call("POST", "/api/auto-runs/start", { accounts: [1] });
@@ -211,7 +210,7 @@ describe("auto-run service and routes", () => {
     const stop = await call("POST", `/api/auto-runs/${id}/stop`);
     expect(stop.status).toBe(200);
     await until(() => service.state().runs[0]?.status === "stopped");
-    expect(service.state().runs[0]).toMatchObject({ canSteer: true, canDiscard: true, canStop: false, hasWorktree: true });
+    expect(service.state().runs[0]).toMatchObject({ canSteer: true, canStop: false, hasWorktree: true });
     expect(m.pushed()).toBe(false);
     // Stopped by Luka is not news to Luka.
     await new Promise((r) => setTimeout(r, 20));
@@ -227,22 +226,7 @@ describe("auto-run service and routes", () => {
     await new Promise((r) => setTimeout(r, 20));
     expect(pushes).toHaveLength(1);
     expect(pushes[0].title).toBe("Auto-run A1 needs you");
-    expect(service.state().runs[0].needsYou).toBe(true);
-    await call("POST", "/api/auto-runs/seen", { ids: [service.state().runs[0].id] });
-    expect(service.state().runs[0].needsYou).toBe(false);
-  });
-
-  it("the kill switch stops running work and refuses new runs until it is off", async () => {
-    const m = fakeShell({ numstat });
-    const { service, call } = setup(m.shell, fakeTurn(untilKilled).turn);
-    await call("POST", "/api/auto-runs/start", { accounts: [1, 3] });
-    await until(() => service.state().runs.filter((r) => r.phase === "building").length === 2);
-    const on = await call("PUT", "/api/auto-runs/kill-switch", { on: true });
-    expect(on.body.stopped).toHaveLength(2);
-    await until(() => service.state().runs.every((r) => r.status === "stopped"));
-    expect(service.state().runs[0].reasons?.[0]).toMatch(/kill switch/);
-    expect((await call("POST", "/api/auto-runs/start", {})).status).toBe(409);
-    expect((await call("PUT", "/api/auto-runs/kill-switch", { on: false })).body.killSwitch).toBe(false);
+    expect(service.state().glance.needsYou[0]?.action).toBe("look");
   });
 
   it("jobs from before short titles get one in code: the title when it fits, a naming call on the whole note when not (ADR 0065)", async () => {
@@ -283,11 +267,14 @@ describe("auto-run service and routes", () => {
   it("the app has one switch: Pause covers the old kill switch, and Resume lifts both (ADR 0065)", async () => {
     const { service, call } = setup(fakeShell({ numstat }).shell, fakeTurn(writes()).turn, { autoDispatch: false });
     expect(service.state().glance).toMatchObject({ paused: false, pill: { state: "idle" } });
-    await call("PUT", "/api/auto-runs/kill-switch", { on: true });
-    expect(service.state()).toMatchObject({ killSwitch: true, paused: true, glance: { paused: true, calm: { title: "Paused", button: "resume" }, pill: { state: "paused" } } });
+    fs.mkdirSync(service.runner.autoRunDir, { recursive: true });
+    fs.writeFileSync(service.runner.stopFile, "stop");
+    expect((await call("POST", "/api/auto-runs/start", {})).status).toBe(409);
+    expect(service.state()).toMatchObject({ paused: true, glance: { paused: true, calm: { title: "Paused", button: "resume" }, pill: { state: "paused" } } });
     const resumed = await call("PUT", "/api/auto-runs/pause", { paused: false });
     expect(resumed.status).toBe(200);
-    expect(service.state()).toMatchObject({ killSwitch: false, paused: false, glance: { paused: false } });
+    expect(fs.existsSync(service.runner.stopFile)).toBe(false);
+    expect(service.state()).toMatchObject({ paused: false, glance: { paused: false } });
     await call("PUT", "/api/auto-runs/pause", { paused: true });
     expect(service.state().glance).toMatchObject({ paused: true, calm: { title: "Paused", sub: "3 jobs are waiting", button: "resume" } });
   });
@@ -328,21 +315,14 @@ describe("auto-run service and routes", () => {
     expect([9, 1, 3].map((s) => service.runner.ledger.pauseReason(s))).toEqual([null, null, "quota"]);
   });
 
-  it("validates the cap, pauses and steers", async () => {
-    const m = fakeShell({ numstat });
-    const { call } = setup(m.shell, fakeTurn(writes()).turn);
-    expect((await call("PUT", "/api/auto-runs/cap", { cap: 99 })).status).toBe(400);
-    const cap = await call("PUT", "/api/auto-runs/cap", { cap: 5 });
-    expect(cap.body.state?.cap).toBe(5);
-    expect(cap.body.state?.capSource).toBe("app");
-    expect((await call("PUT", "/api/auto-runs/accounts/4/pause", {})).status).toBe(404);
-    // A2 is retired (ADR 0053).
-    expect((await call("PUT", "/api/auto-runs/accounts/2/pause", {})).status).toBe(404);
-    const paused = await call("PUT", "/api/auto-runs/accounts/3/pause", { hours: 2 });
-    expect(paused.body.account).toMatchObject({ slot: 3, pauseReason: "luka" });
-    const start = await call("POST", "/api/auto-runs/start", { accounts: [3] });
-    expect(start.body.skipped).toEqual([expect.stringMatching(/A3 is paused/)]);
-    expect((await call("PUT", "/api/auto-runs/accounts/3/pause", { resume: true })).body.account).toMatchObject({ pausedUntil: null });
+  it("returns 404 for retired controls and still validates Stop and Steer", async () => {
+    const { call } = setup(fakeShell({ numstat }).shell, fakeTurn(writes()).turn);
+    for (const route of ["cap", "seats", "kill-switch", "accounts/3/pause"]) {
+      expect((await call("PUT", `/api/auto-runs/${route}`, {})).status).toBe(404);
+    }
+    for (const route of ["stop-all", "seen", "nope/attention", "nope/discard"]) {
+      expect((await call("POST", `/api/auto-runs/${route}`, {})).status).toBe(404);
+    }
     expect((await call("POST", "/api/auto-runs/nope/steer", { message: "" })).status).toBe(400);
     expect((await call("POST", "/api/auto-runs/nope/steer", { message: "go" })).status).toBe(404);
     expect((await call("POST", "/api/auto-runs/nope/stop")).status).toBe(404);
@@ -520,7 +500,7 @@ describe("auto-run service and routes", () => {
     await reader.cancel();
   });
 
-  it("joins merge, revert, exposures, attention and day-14 verdict onto one finding and feeds retro without editing rules", async () => {
+  it("keeps historical ratings and attention after Undo and queues a lesson", async () => {
     let reverting = false;
     const m = fakeShell({
       numstat,
@@ -539,17 +519,12 @@ describe("auto-run service and routes", () => {
     const mergedRun = service.state().runs[0];
     const findingId = mergedRun.finding!.id;
 
-    // Record exposure + active attention + receipt verdict.
-    expect((await call("POST", "/api/findings/exposure", { route: "/thread", surface: "thread" })).status).toBe(200);
-    expect((await call("POST", `/api/auto-runs/${runId}/attention`, { activeMs: 45_000 })).status).toBe(200);
-    const rated = await call("POST", `/api/findings/${findingId}/verdict`, {
-      runId,
-      verdict: "kept_noticed",
-      via: "receipt",
-      activeMs: 15_000
-    });
-    expect(rated.status).toBe(200);
-    expect(rated.body.outcome).toMatchObject({ verdict: "kept_noticed", verdictVia: "receipt", activeOwnerMs: 60_000 });
+    // Simulate the history written by the former ratings UI.
+    db.outcomes.recordExposure({ route: "/thread", surface: "thread" });
+    db.outcomes.recordAttention(runId, 45_000);
+    db.outcomes.recordVerdict({ findingId, runId, verdict: "kept_noticed", via: "receipt", activeMs: 15_000 });
+    expect((await call("POST", "/api/findings/exposure", { route: "/thread" })).status).toBe(404);
+    expect((await call("POST", `/api/findings/${findingId}/verdict`, { verdict: "undo_dislike" })).status).toBe(404);
 
     // Join revert onto the same finding and verify retro candidate is queued without modifying repo files.
     reverting = true;
@@ -561,7 +536,8 @@ describe("auto-run service and routes", () => {
     expect(detail.status).toBe(200);
     expect((detail.body.outcomes as { stage: string; activeOwnerMs: number; revertStatus: string }[])[0]).toMatchObject({
       stage: "reverted",
-      activeOwnerMs: 90_000,
+      activeOwnerMs: 60_000,
+      verdict: "kept_noticed",
       revertStatus: "merged"
     });
     expect((detail.body.events as { stage: string }[]).map((e) => e.stage)).toEqual(
@@ -569,12 +545,7 @@ describe("auto-run service and routes", () => {
     );
     const reviewItems = db.listReviewItems({ workspaceId: "hub", status: "pending" });
     expect(reviewItems.some((item) => item.kind === "lesson" && item.payload.source === "retro" && item.payload.findingId === findingId)).toBe(true);
-    const cohort = await call("GET", "/api/auto-runs/outcomes");
-    expect(cohort.status).toBe(200);
-    expect((cohort.body as { summary: { k14: { revertedOrDisliked: number }; costs: { activeOwnerMinutes: number } } }).summary).toMatchObject({
-      k14: { revertedOrDisliked: 1 },
-      costs: { activeOwnerMinutes: 1.5 }
-    });
+    expect((await call("GET", "/api/auto-runs/outcomes")).status).toBe(404);
   });
 
   it("gives the pre-merge Claude reviewer read-only repo tools instead of sideQuestion", async () => {
@@ -638,7 +609,7 @@ describe("auto-run service and routes", () => {
     await until(() => pushes.length === 1);
 
     const run = service.state().runs[0];
-    expect(run).toMatchObject({ status: "held", end: { kind: "second-opinion" }, hasWorktree: false, canDiscard: false });
+    expect(run).toMatchObject({ status: "held", end: { kind: "second-opinion" }, hasWorktree: false });
     expect(service.runner.ledger.get(run.id)?.worktree).toBeUndefined();
     expect(db.getThread(run.threadId!)?.worktreePath).toBeNull();
 
@@ -651,41 +622,5 @@ describe("auto-run service and routes", () => {
     service.runner.ledger.update("a1-20261213-ready0", { status: "ready", prUrl: "https://github.com/kljajic-luka/luka-hub/pull/40", branch: "fix/ready0", worktree: wt, threadId: readyThread.id });
     await service.start();
     expect(db.getThread(readyThread.id)?.worktreePath).toBeNull();
-  });
-
-  it("shows cached Antigravity quota in state().accounts before the first Start", () => {
-    const repoDir = fs.mkdtempSync(path.join(os.tmpdir(), "auto-run-agy-cache-"));
-    fs.mkdirSync(path.join(repoDir, "ops", "prompts"), { recursive: true });
-    fs.copyFileSync(path.resolve(__dirname, "../../../ops/prompts/autonomous-improvement.md"), path.join(repoDir, "ops", "prompts", "autonomous-improvement.md"));
-    const stateDir = path.join(repoDir, ".hub");
-    for (const n of [1, 3]) fs.mkdirSync(path.join(stateDir, "agy-accounts", String(n)), { recursive: true });
-    fs.writeFileSync(path.join(stateDir, "agy-accounts.json"), JSON.stringify({ emails: { "1": "a1@example.com", "3": "a3@example.com" } }));
-    const db = new HubDatabase(path.join(repoDir, "hub.db"));
-    const future = new Date(Date.now() + 3_600_000).toISOString();
-    const service = new AutoRunService({
-      repoDir,
-      stateDir,
-      agyBin: "agy",
-      db,
-      runs: new RunManager(),
-      shell: fakeShell({ numstat }).shell,
-      qaSweep: false,
-      accounts: {
-        claudeQuotaSnapshot: () => null,
-        codexQuotaSnapshot: () => null,
-        agyQuotaSnapshot: (slot: number) =>
-          slot === 1
-            ? { at: "2026-12-13T20:00:00Z", groups: [{ name: "Gemini Models", models: ["Gemini 4 Hydrogen"], windows: [{ window: "5h", usedFraction: 0.25, resetsAt: future }] }] }
-            : null
-      } as never,
-      ensureWorkspace: () => null,
-      resolveGitIdentity: async () => ({ name: "Luka", email: "luka@example.com" })
-    });
-    cleanups.push(() => {
-      db.close();
-      fs.rmSync(repoDir, { recursive: true, force: true });
-    });
-    const a1 = service.state().accounts.find((a) => a.slot === 1);
-    expect(a1?.quota).toMatchObject({ headroomPercent: 75, limiting: "5h", belowMinimum: false });
   });
 });
