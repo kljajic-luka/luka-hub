@@ -1,0 +1,131 @@
+import type { GrokRequestRecord, PersonaInfo } from "../types/agents.ts";
+import type { PersonalToolsSnapshot, TelemetryPayload } from "../types/context.ts";
+import type { RunOutputKind, RunOutputRecord, ThreadMessage } from "../types/messages.ts";
+import { ApiError, apiJson, buildHeaders, getSavedToken, readErrorText } from "./client.ts";
+
+export async function fetchOutputs(opts: {
+  workspaceId?: string;
+  threadId?: string;
+  kind?: RunOutputKind;
+}): Promise<RunOutputRecord[]> {
+  const params = new URLSearchParams();
+  if (opts.workspaceId) params.set("workspaceId", opts.workspaceId);
+  if (opts.threadId) params.set("threadId", opts.threadId);
+  if (opts.kind) params.set("kind", opts.kind);
+  const data = await apiJson<{ outputs: RunOutputRecord[] }>(`/api/outputs?${params.toString()}`);
+  return data.outputs;
+}
+
+export function getOutputContentUrl(id: string): string {
+  return `/api/outputs/${encodeURIComponent(id)}/content`;
+}
+
+function notifyMissing(id: string) {
+  window.dispatchEvent(new CustomEvent("hub-output-missing", { detail: id }));
+}
+
+// Image errors do not expose the HTTP status. Check before treating a decode
+// failure as deletion. HEAD also guards iframe and download-only previews.
+export async function outputAvailable(id: string): Promise<boolean> {
+  try {
+    const res = await fetch(getOutputContentUrl(id), { method: "HEAD", headers: buildHeaders(), cache: "no-store" });
+    if (res.status === 404) notifyMissing(id);
+    return res.status !== 404;
+  } catch {
+    return true; // A network failure is not evidence that the file disappeared.
+  }
+}
+
+export async function fetchOutputText(id: string): Promise<string> {
+  const token = getSavedToken();
+  const res = await fetch(getOutputContentUrl(id), {
+    cache: "no-store",
+    headers: token ? { authorization: `Bearer ${token}` } : undefined
+  });
+  if (res.status === 404) notifyMissing(id);
+  if (!res.ok) {
+    throw new ApiError(res.status, await readErrorText(res));
+  }
+  return res.text();
+}
+
+export async function deleteOutput(id: string): Promise<void> {
+  await apiJson(`/api/outputs/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+export async function fetchTelemetry(
+  workspaceId: string,
+  refreshTools = false
+): Promise<TelemetryPayload> {
+  const params = new URLSearchParams({ workspaceId });
+  if (refreshTools) params.set("refresh", "1");
+  return apiJson<TelemetryPayload>(`/api/telemetry?${params.toString()}`);
+}
+
+export async function fetchTools(refresh = false): Promise<PersonalToolsSnapshot> {
+  const data = await apiJson<{ tools: PersonalToolsSnapshot }>(
+    `/api/tools${refresh ? "?refresh=1" : ""}`
+  );
+  return data.tools;
+}
+
+export async function fetchPersonas(workspaceId: string): Promise<PersonaInfo[]> {
+  const data = await apiJson<{ personas: PersonaInfo[] }>(
+    `/api/personas?workspaceId=${encodeURIComponent(workspaceId)}`
+  );
+  return data.personas;
+}
+
+export async function fetchGrokPending(opts: {
+  workspaceId?: string;
+  threadId?: string;
+  status?: "pending" | "replied" | "all";
+}): Promise<GrokRequestRecord[]> {
+  const params = new URLSearchParams();
+  if (opts.workspaceId) params.set("workspaceId", opts.workspaceId);
+  if (opts.threadId) params.set("threadId", opts.threadId);
+  if (opts.status) params.set("status", opts.status);
+  const data = await apiJson<{ requests: GrokRequestRecord[] }>(
+    `/api/agents/grok/pending?${params.toString()}`
+  );
+  return data.requests;
+}
+
+/** "Copy Grok-Safe Pack" (ADR 0042 decision 11): the redacted core for a Grok Private Chat. */
+export async function fetchGrokSafePack(): Promise<{ text: string; tokens: number; maxTokens: number }> {
+  return apiJson("/api/brain/grok-pack");
+}
+
+export async function packGrokPrompt(payload: {
+  prompt: string;
+  persona?: string;
+  workspaceId: string;
+  threadId?: string;
+  createRequest?: boolean;
+}): Promise<{
+  persona: PersonaInfo;
+  packedPrompt: string;
+  request?: GrokRequestRecord | null;
+}> {
+  return apiJson("/api/agents/grok/pack", {
+    method: "POST",
+    body: JSON.stringify(payload)
+  });
+}
+
+export async function submitGrokReply(payload: {
+  id: string;
+  reply: string;
+  workspaceId?: string;
+  threadId?: string;
+  personaId?: string;
+}): Promise<{
+  response: { text: string };
+  request: GrokRequestRecord | null;
+  message: ThreadMessage | null;
+}> {
+  return apiJson("/api/agents/grok/reply", {
+    method: "POST",
+    body: JSON.stringify(payload)
+  });
+}

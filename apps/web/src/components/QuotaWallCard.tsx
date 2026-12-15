@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { cancelResetWait, fetchQuotaWall, waitForReset } from "../api.ts";
 import type { AccountAgentId } from "../types.ts";
-import { wallCard, type QuotaWallView, type WallAction, type WallTarget } from "../utils/quotaWall.ts";
+import type { QuotaWallView } from "../shared/types/accounts.ts";
+import { wallCard, type WallAction, type WallTarget } from "../utils/quotaWall.ts";
 import { RUN_ERROR_BUTTON, RunErrorFrame } from "./RunErrorFrame.tsx";
 
 /** What the thread hands the card: where it sits, who can carry on, and how a request is sent. */
