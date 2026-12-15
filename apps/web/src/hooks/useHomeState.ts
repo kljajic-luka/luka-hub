@@ -58,7 +58,8 @@ export function useHomeState(enabled: boolean, inputs: Omit<HomeInputs, "now">):
       inputs.health,
       inputs.usage,
       inputs.brief,
-      inputs.editing
+      inputs.editing,
+      inputs.commands
     ]
   );
   useEffect(() => {

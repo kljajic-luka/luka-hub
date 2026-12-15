@@ -12,7 +12,7 @@ Use the 12 prompts below in place of the broad 10, 11, 12, 13, 16 and 20 prompts
 |---|---|---|---|---|
 | 10a | Unified Home state | 09 | Opus 5.5 | Built 2026-12-15 behind `calmUi`, no visible change. One projection over every Home source; see the plan's slice 10 |
 | 10b | Draft routing and first dispatch | 10a | Opus 5.5 | Built 2026-12-15 behind `calmUi`. Per-project drafts, Browse and New make nothing, explicit move, one thread and one turn per first send; see the plan's slice 10 |
-| 10c | Safe answers and retries | 10b | Opus 5.5 | Planned |
+| 10c | Safe answers and retries | 10b | Opus 5.5 | Built 2026-12-15 behind `calmUi`, not drawn yet. Hub-decided one-tap answer (reply-only, read-only turn) and verified retry; see the plan's slice 10 |
 | 10d | Morning delivery and verdicts | 10c | Opus 5.5 | Planned |
 | 10e | Mac Home composer and Flow | 10d | Fable 5.2 | Planned |
 | 10f | Mac Inbox and project parity | 10e | Fable 5.2 | Planned |

@@ -18,6 +18,8 @@ import type {
   ThreadRecord,
   ThreadWorktreeSummary
 } from "../types.ts";
+import type { HomeOffers } from "../shared/types/homeActions.ts";
+import type { HomeCommandState } from "./homeCommands.ts";
 import { threadStateOf } from "./sidebarGroups.ts";
 import { usageSignal } from "./usageWarning.ts";
 import {
@@ -64,6 +66,8 @@ export interface HomeInputs {
     awaitingReply: ReadonlySet<string>;
     unseen: readonly UnseenThreadUpdate[];
     pendingReviews: readonly PendingReviewSummary[];
+    /** What the hub offers Home in one tap (slice 10c). Missing: an older hub, Context only. */
+    home?: HomeOffers | null;
   };
   /** Finished in the background and not opened on this device. */
   unreadDone: ReadonlySet<string>;
@@ -75,6 +79,8 @@ export interface HomeInputs {
   /** Slice 10d: the day's brief while it waits for a verdict. */
   brief?: { freshness: Freshness; date: string; pending: boolean } | null;
   editing?: boolean;
+  /** This device's one-tap commands (slice 10c). */
+  commands?: readonly HomeCommandState[];
   now: number;
 }
 
@@ -117,6 +123,10 @@ export function collectHomeFacts(inputs: HomeInputs): {
   };
   const threadTarget = (threadId: string, workspaceId?: string) => ({ ...(workspaceId ? { workspaceId } : {}), threadId });
 
+  // The hub's one-tap offers, by thread. Only the hub decides what is safe (slice 10c).
+  const answers = new Map((act.home?.answers ?? []).map((o) => [o.threadId, o]));
+  const retries = new Map((act.home?.retries ?? []).map((o) => [o.threadId, o]));
+
   // The hub's five-state status plus live runs: waits, failures, work and finished turns.
   const running = new Map<string, RunSnapshot>();
   for (const run of act.runs) if (run.status === "running" && run.threadId) running.set(run.threadId, run);
@@ -131,10 +141,31 @@ export function collectHomeFacts(inputs: HomeInputs): {
     if (state === "needs-you") {
       const since = ms(view?.since);
       const question = act.questions?.get(id)?.question;
-      facts.push({ ...base, key: `wait:${id}`, kind: "wait", revision: since, since, actions: ["answer-in-thread"], ...(clean(question ?? view?.reason) ? { detail: clean(question ?? view?.reason) } : {}) });
+      const answer = answers.get(id);
+      facts.push({
+        ...base,
+        key: `wait:${id}`,
+        kind: "wait",
+        revision: since,
+        since,
+        actions: answer ? ["answer-on-home", "answer-in-thread"] : ["answer-in-thread"],
+        ...(answer ? { answer } : {}),
+        ...(clean(question ?? view?.reason) ? { detail: clean(question ?? view?.reason) } : {})
+      });
     } else if (state === "error") {
       const since = ms(view?.since);
-      facts.push({ ...base, key: `failure:${id}`, kind: "failure", revision: since, since, actions: ["open-thread"], ...(clean(view?.reason) ? { detail: clean(view?.reason) } : {}) });
+      const retry = retries.get(id);
+      facts.push({
+        ...base,
+        key: `failure:${id}`,
+        kind: "failure",
+        revision: since,
+        since,
+        // Without a verified retry the failure's own view is the only action (ADR 0065 keeps auto-run retries).
+        actions: retry ? ["retry-turn", "inspect-failure"] : ["inspect-failure"],
+        ...(retry ? { retry } : {}),
+        ...(clean(view?.reason) ? { detail: clean(view?.reason) } : {})
+      });
     } else if (state === "working") {
       const run = running.get(id);
       const since = ms(run?.startedAt ?? view?.since);
@@ -321,5 +352,14 @@ export function collectHomeFacts(inputs: HomeInputs): {
 /** The whole path: the app's state in, Home's one state out. */
 export function homeState(inputs: HomeInputs, previous?: { keys: readonly string[]; selectedKey: string | null } | null): HomeProjection {
   const { facts, sources, providers, unhydrated, unlisted } = collectHomeFacts(inputs);
-  return projectHome({ facts, sources, providers, unhydrated, unlisted, ...(inputs.editing ? { editing: true } : {}), ...(previous ? { previous } : {}) });
+  return projectHome({
+    facts,
+    sources,
+    providers,
+    unhydrated,
+    unlisted,
+    ...(inputs.editing ? { editing: true } : {}),
+    ...(previous ? { previous } : {}),
+    ...(inputs.commands ? { commands: inputs.commands } : {})
+  });
 }

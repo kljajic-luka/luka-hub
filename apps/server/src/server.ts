@@ -118,6 +118,7 @@ import {
   createSharedRouteDeps,
   resolveHubDir,
   resolveNotificationStateDir,
+  type AppEnv,
   type BaseServerDeps
 } from "./infra/context.js";
 import {
@@ -185,7 +186,8 @@ import {
   type CaptureRequestBody,
   type ResolvedWorkspaceContext
 } from "./capture.js";
-import { listNeedsYou, menuAnswerTurn } from "./needsYou.js";
+import { listNeedsYou } from "./needsYou.js";
+import { homeOffers, registerHomeActionRoutes, type HomeActionDeps } from "./modules/homeActions/index.js";
 import {
   HubDatabase,
   QuestionConflict,
@@ -3044,6 +3046,8 @@ export function createAppServer(deps: AppServerDeps) {
       /** "Send and continue on" (ADR 0057 decision 3): the thread moves to `agent` with this turn. */
       switchAgent?: boolean;
       questionReply?: { messageId?: string; answers?: Record<string, string | string[]> };
+      /** This turn runs read-only whatever the thread's mode (a Home answer, Calm 10c). Only ever narrows. */
+      readOnly?: boolean;
       /** Who wrote this turn (ADR 0042): dictated, typed or pasted. Missing: not captured. */
       provenance?: string;
       clientSendId?: string;
@@ -3105,6 +3109,7 @@ export function createAppServer(deps: AppServerDeps) {
 
     const handoffIntent = readHandoffIntent(body.handoffIntent);
     const handoffOverride = readHandoffOverride(body.handoffOverrideMarkdown);
+    const readOnly = handoffIntent === "critique" || body.readOnly === true;
 
     const thread = body.threadId ? db.getThread(body.threadId) : null;
     if (body.threadId && !thread) {
@@ -3165,7 +3170,7 @@ export function createAppServer(deps: AppServerDeps) {
               thread,
               requestedMode: body.mode,
               adapterIsStub: Boolean(previewAdapter?.stub),
-              forceReadOnly: Boolean(localPersonaEngine) || handoffIntent === "critique"
+              forceReadOnly: Boolean(localPersonaEngine) || readOnly
             }),
             thread,
             modelOverride: localPersonaEngine
@@ -3234,7 +3239,7 @@ export function createAppServer(deps: AppServerDeps) {
         requestedMode: body.mode,
         adapterIsStub: adapter.stub,
         prompt: promptText,
-        forceReadOnly: handoffIntent === "critique"
+        forceReadOnly: readOnly
       });
 
       const priorMessages = target.activeThread ? db.listMessages(target.activeThread.id) : [];
@@ -4024,56 +4029,33 @@ export function createAppServer(deps: AppServerDeps) {
     return c.json({ count: items.length + alerts.length, items, alerts });
   });
 
-  // One-click answer from the Mac menu bar (ADR 0048 B3): a plan approval or a short
-  // single-choice question, sent as the same turn the app would send, without opening it.
-  app.post("/api/needs-you/:threadId/answer", async (c) => {
-    const threadId = c.req.param("threadId");
-    const body = await readJsonBody<{ messageId?: string; choice?: string }>(c);
-    const thread = db.getThread(threadId);
-    if (!thread) throw new HttpError(404, `Unknown thread: ${threadId}`);
-    refuseAutoRunThread(thread.id, "a menu bar answer");
-    const message = lastAssistantMessage(thread.id);
-    if (!message || message.id !== body.messageId || !db.threadStatus.waitOf(threadId)) {
-      throw new HttpError(409, "This thread has moved on. Open it to see the latest reply.");
+  // Home's answer and retry, and the menu bar's answer: one owner (Calm 10c, ADR 0048 B3).
+  const homeActionDeps: HomeActionDeps = {
+    getThread: (id) => db.getThread(id),
+    listMessages: (id) => db.listMessages(id),
+    getMessage: (id) => db.getMessage(id),
+    statuses: () => db.threadStatus.list(),
+    statusOf: (id) => db.threadStatus.get(id),
+    waitOf: (id) => db.threadStatus.waitOf(id),
+    activeRun: (id) => runs.activeForThread(id),
+    earlierSend: (id, sendId) => db.getChatSendIdempotency(id, sendId),
+    isUsageLimit: isUsageLimitCode,
+    isResearchDecision: (id) => Boolean(db.researchRuns.findByDecisionMessageId(id)),
+    recordsDecision: async (thread, question) => {
+      const { workspace, store } = resolveWorkspaceContext(thread.workspaceId);
+      return workspace.kind === "repo" && Boolean(resolveQuestionsInState(await store.readState(), [{ question, answer: "-" }]));
+    },
+    isRepo: (id) => db.listWorkspaces().some((w) => w.id === id && w.kind === "repo"),
+    availableAgents: () => orchestrator.getAvailableAgentIds(),
+    refuseAutoRun: refuseAutoRunThread,
+    dispatch: (c, payload) => {
+      const headers = new Headers(c.req.raw.headers);
+      headers.set("content-type", "application/json");
+      headers.delete("content-length");
+      return Promise.resolve(app.request("/api/chat/stream", { method: "POST", headers, body: JSON.stringify(payload) }, c.env as AppEnv["Bindings"]));
     }
-    const workspace = db.listWorkspaces().find((w) => w.id === thread.workspaceId);
-    const repo = workspace?.kind === "repo";
-    const turn = typeof body.choice === "string" ? menuAnswerTurn(message, body.choice, { repo }) : null;
-    if (!turn) throw new HttpError(400, "Answer this one in the app.");
-
-    let agent: string = thread.activeAgent;
-    if (turn.kind === "plan" && agent !== "claude" && agent !== "antigravity") {
-      // Building needs a coding agent, as "Start building" picks in the app.
-      const available = await orchestrator.getAvailableAgentIds();
-      const coder = available.find((id) => id === "antigravity" || id === "claude");
-      if (!coder) throw new HttpError(409, "Sign in to Antigravity or Claude first to edit code.");
-      agent = coder;
-    }
-    const payload = {
-      prompt: turn.prompt,
-      threadId: thread.id,
-      workspaceId: thread.workspaceId,
-      agent,
-      mode: turn.kind === "plan" ? "edit" : thread.mode,
-      explicitTarget: true,
-      ...(turn.kind === "question" ? { questionReply: { messageId: message.id, answers: turn.answers } } : {})
-    };
-    const headers = new Headers(c.req.raw.headers);
-    headers.set("content-type", "application/json");
-    headers.delete("content-length");
-    const res = await app.request(
-      "/api/chat/stream",
-      { method: "POST", headers, body: JSON.stringify(payload) },
-      c.env
-    );
-    if (!res.ok) {
-      const err = (await res.json().catch(() => ({}))) as { error?: string };
-      throw new HttpError(res.status, err.error ?? "Could not send the answer");
-    }
-    // The run lives on in the hub; closing the stream only stops watching it.
-    await res.body?.cancel().catch(() => undefined);
-    return c.json({ ok: true, threadId: thread.id });
-  });
+  };
+  registerHomeActionRoutes(app, homeActionDeps);
 
   app.get("/api/runs/active", (c) => {
     // Auto-run turns are watched in the supervisor (ADR 0027): keeping them out of the
@@ -4101,6 +4083,7 @@ export function createAppServer(deps: AppServerDeps) {
       unseenUpdates: db.listUnseenUpdates().filter((u) => !isAutoRun(u.threadId)),
       batonThreads: db.listActiveThreadBatons().filter((b) => !isAutoRun(b.threadId)),
       ...(followUps ? { followUps: followUps.list() } : {}),
+      home: homeOffers(homeActionDeps),
       pendingReviewItems: db
         .listReviewItems({ status: "pending" })
         .filter((item) => !isAutoRun(item.threadId))
