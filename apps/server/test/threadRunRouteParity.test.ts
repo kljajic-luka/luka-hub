@@ -129,6 +129,8 @@ async function start(options: (root: string) => Partial<AppServerDeps> = () => (
   // Keep field names and values while normalizing machine paths, clocks and opaque IDs.
   const snapshot = (body: unknown): unknown => JSON.parse(JSON.stringify(body, (key, value: unknown) => {
     if (typeof value === "number" && /(?:At|Ms|ms|Time|Since|elapsed|duration|startedAt|resetsAt)$/i.test(key)) return "<n>";
+    // Briefs carry the temporary folder's path, whose length differs between machines.
+    if (typeof value === "number" && key === "estimatedTokens") return "<tokens>";
     if (typeof value !== "string") return value;
     if (/^(?:sha|mergeSha|baseSha|head)$/.test(key) && /^[0-9a-f]{7,64}$/.test(value)) return "<hash>";
     return value.replaceAll(root, "<tmp>")

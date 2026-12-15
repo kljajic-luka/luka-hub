@@ -1020,7 +1020,7 @@ exports[`thread, run, Tidy and handoff route parity with the inline handlers (AD
   "brief": {
     "body": {
       "decisionReason": "antigravity_requires_fresh",
-      "estimatedTokens": 378,
+      "estimatedTokens": "<tokens>",
       "fromAgent": "claude",
       "intent": "continue",
       "markdown": "## Goal
@@ -1130,7 +1130,7 @@ Draft ready",
   "preview": {
     "body": {
       "budget": {
-        "estimatedTokens": 193,
+        "estimatedTokens": "<tokens>",
         "maxTokens": 6000,
       },
       "cacheState": "fresh",
@@ -1182,7 +1182,7 @@ Implement the first step
   },
   "switchedSeam": {
     "budget": {
-      "estimatedTokens": 378,
+      "estimatedTokens": "<tokens>",
       "maxTokens": 6000,
     },
     "cacheState": "fresh",
