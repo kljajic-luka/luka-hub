@@ -1,6 +1,6 @@
 # Where things live
 
-Find the row, search for the symbol, then read about 100 lines around it. `App.tsx` (8,300) and `styles.css` (2,100) are never worth reading whole. Feature CSS (markdown, inspector, Auto-runs, attachments, sheets) and the tokens live in `apps/web/src/styles/`.
+Find the row, search for the symbol, then read about 100 lines around it. `App.tsx` (6,550) and `styles.css` (2,100) are never worth reading whole. Feature CSS (markdown, inspector, Auto-runs, attachments, sheets) and the tokens live in `apps/web/src/styles/`.
 
 `path#symbol` means: search for that text in that file. A test keeps every path and symbol here true (`apps/server/test/affectedChecks.test.ts`), so there are no line numbers. Keep it under 70 rows: one row per responsibility, not per file.
 
@@ -26,7 +26,7 @@ Find the row, search for the symbol, then read about 100 lines around it. `App.t
 | Auto-runs: start, run, proof, merge | `apps/server/src/modules/autoRun/routes.ts#registerAutoRunRoutes`, `apps/server/src/autoRun/service.ts`, `apps/server/src/autoRun/runner.ts`, `apps/server/src/autoRun/proof.ts`, `apps/server/src/autoRun/guardrails.ts` | `autoRunFlow.test.ts`, `autoRunProof.test.ts` |
 | Auto-runs: the card and a job's page | `apps/server/src/autoRun/glance.ts`, `apps/server/src/autoRun/page.ts` | `autoRunGlance.test.ts` |
 | Tidy up: prompt, stream, checks on the result | `apps/server/src/modules/tidy/routes.ts#registerTidyRoutes`, `apps/server/src/tidy/engine.ts`, `apps/server/src/tidy/guard.ts`, `apps/server/src/promptTidy.ts` | `tidyGate.test.ts`, `tidyStream.test.ts` |
-| Hand off to another agent | `apps/server/src/modules/handoff/routes.ts#registerHandoffRoute`, preview and sent briefs: `apps/server/src/modules/handoff/routes.ts#registerHandoffBriefRoutes`, `apps/server/src/handoff/service.ts` | `handoff.test.ts`, `handoffProtected.test.ts` |
+| Hand off to another agent | `apps/server/src/modules/handoff/routes.ts#registerHandoffRoute`, preview and sent briefs: `apps/server/src/modules/handoff/routes.ts#registerHandoffBriefRoutes`, `apps/server/src/handoff/service.ts`, files sent earlier: `apps/server/src/handoff/sentFiles.ts` | `handoff.test.ts`, `handoffProtected.test.ts`, `attachmentContinuity.test.ts` |
 | Brain sync, context, personas, decisions, lessons and review items | `apps/server/src/modules/brain/routes.ts#createBrainModule`, `apps/server/src/modules/brain/contextRoutes.ts#registerContextRoutes`, `apps/server/src/modules/brain/learningRoutes.ts#registerLearningRoutes` | `brainResearchRouteParity.test.ts`, `server.test.ts` |
 | Research runs and ledgers | `apps/server/src/modules/research/routes.ts#registerResearchRoutes`, `apps/server/src/research/service.ts`, `ops/research/research.mjs` | `research.test.ts`, `researchLibrary.test.ts`, `brainResearchRouteParity.test.ts` |
 | Project company (MaliRitam) | `apps/server/src/company/scheduler.ts`, `apps/server/src/modules/company/routes.ts#registerCompanyRoutes` | `company.test.ts` |
@@ -47,7 +47,7 @@ Find the row, search for the symbol, then read about 100 lines around it. `App.t
 
 | Responsibility | Start at | Tests and craft checks |
 |---|---|---|
-| App state and layout | `apps/web/src/App.tsx#export function App` | most craft checks |
+| App state and layout; the auto-runs, brain, changes and inspector, settings and attachments hooks are in `apps/web/src/features/brain/index.ts` and its four sibling folders | `apps/web/src/App.tsx#export function App` | most craft checks |
 | Sending and streaming a turn | `apps/web/src/App.tsx#runStreamingTurn`, `apps/web/src/App.tsx#consumeRunEvents`, `apps/web/src/utils/streamReducer.ts` | craft `stream-perf`, `stream-shift` |
 | Waiting for a reply: the step, the clock, the stall, the ribbed line | `apps/web/src/utils/waitingTimeline.ts#waitingLine`, `apps/web/src/components/thread/WaitingLine.tsx#ReplyPlaceholder` | `apps/web/test/waitingTimeline.test.ts`, `ops/qa/scripts/waiting-timeline.mjs`, craft `stream-shift` |
 | The queue of follow-ups | `apps/web/src/App.tsx#sendQueuedPrompt`, `apps/web/src/utils/followUps.ts` | craft `composer`, `calm-rollback` |

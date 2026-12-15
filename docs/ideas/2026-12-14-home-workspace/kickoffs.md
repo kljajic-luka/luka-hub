@@ -168,6 +168,8 @@ Cover P09 P15 P16 P17 P18 plus affected regressions. Trace D07. Apply all shared
 
 ### 20 · Release audit and rollout
 
+> 2026-12-15: the default and its window moved to 20a (built early, [ADR 0071](../../adr/0071-calm-default-on-the-mac.md)). Skip "enable the default" below. 20b is the old legacy-layout removal, in the plan as slice 21.
+
 Opus 5.5, high effort · [Reference pairs](gallery.md#clean) · Requires 19 merged
 
 ```text
@@ -177,4 +179,20 @@ Read the matching sections of design.md, contracts.md, routes.md and proof.md in
 Only after 17 through 19. Apply all original slice 20 gates. Run full R01 through R27 and P01 through P20 against both layers. Enforce calibrated limits and negative fixtures. Keep D16 off. Review aggregate counters, missed warnings, tucked actions and annoyance above one per 50 fires. Cut or halve noisy effects. Enable the default only after release evidence is green, respecting explicit choices.
 Prove rollback across restart, positive and negative gates, no missing device proof, no cap hiding a critical signal. Record full-use start, owner and reset conditions. Stop for missing evidence. Leave legacy removal and its 14 clean days to separate slice 21.
 Cover P01–P20 plus affected regressions. Trace CU21. Apply all shared checks, evidence, rollback and PR rules. Return the PR, proof, remaining gaps and exact next eligible kickoff. Stop after this slice.
+```
+
+### 20b · Remove the Mac legacy layout
+
+Opus 5.5, high effort · Plan slice 21 · Not before 2026-12-18, and only after Luka says he has used the Mac default for three days
+
+```text
+Session title: Calm UI 20b · Remove Mac legacy
+Section: Calm UI
+
+Execute only Calm 20b (remove the Mac legacy layout) in Luka Hub. Opus 5.5, high effort. This is plan slice 21, shortened by ADR 0071.
+Read AGENTS.md, docs/LESSONS.md, ADR 0066 decisions 17 and 18, ADR 0071, the plan's slices 20 and 21 and docs/ideas/2026-12-14-home-workspace/sessions/README.md. Start from fresh origin/main in a worktree.
+Gate first. Do not start before 2026-12-18. Luka must have said in chat that he used the Mac Calm default for three days. Check the local counters for rollbacks, palette zero-result rate (below 2%), unwarned quota hits and access loss. A rollback in those days restarts the three days. Stop with the evidence if any gate fails, and say which.
+Then, in one reviewable PR: remove the Mac legacy layout and the branches it alone used. Keep the `calmUi` switch and its storage key working for the iPhone and narrow windows, which stay legacy until 12b and 13 are merged. A stored `calmUi` of 0 on a wide window must still resolve to the layout it names or, if the legacy layout is gone, be migrated once to Calm without losing the draft, queue or selection. Test the upgrade with an old stored value and a retained draft.
+Retire the `--legacy` QA flag for the Mac path only. Keep permanent checks. Update ledger rows CU11 and CU21, the plan and the sessions README. Propose any AGENTS.md change in the PR description, never apply it.
+Run `node ops/qa/checks.mjs` in full. Say what was not verified (the iPhone app, VoiceOver). Return the PR, proof, remaining gaps and the next kickoff. Stop after this slice.
 ```

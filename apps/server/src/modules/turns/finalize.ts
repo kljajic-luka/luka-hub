@@ -6,6 +6,7 @@ import type { UsageStatus } from "../../db.js";
 import { extractHubQuestions } from "../../distill.js";
 import { isHandoffAgent } from "../../handoff/capture.js";
 import { isUsageLimitCode, warmWindowSec } from "../../handoff/router.js";
+import { extractFileRequest } from "../../handoff/sentFiles.js";
 import { captureHandoffLedger, seamMessageMeta } from "../../handoff/service.js";
 import { indexRunOutputs } from "../../outputs.js";
 import { parseKickoffReply, toKickoffPlanMeta } from "../../projects.js";
@@ -45,7 +46,14 @@ export function createFinalize(t: TurnEngine): Pick<TurnEngine, "finalizeComplet
       !opts.errorMsg && !opts.pending && extractedBaton.cleanedText
         ? extractResearchLandingBlocks(extractedBaton.cleanedText)
         : { cleanedText: extractedBaton.cleanedText, readmeMarkdown: null, ledgerRowsMarkdown: null };
-    const cleanedText = extractedLanding.cleanedText;
+    // An engine asks to read files sent earlier in this thread (ADR 0064 decision 15).
+    const extractedFiles =
+      t.deps.attachmentsEnabled && threadId && !opts.errorMsg && !opts.pending && !opts.cancelled &&
+      extractedLanding.cleanedText?.includes("```hub-files")
+        ? extractFileRequest(extractedLanding.cleanedText, db.listMessages(threadId), (ids) => db.handoffs.sentFileStates(threadId, ids))
+        : { cleanedText: extractedLanding.cleanedText };
+    const cleanedText = extractedFiles.cleanedText;
+    const fileRequest = extractedFiles.request;
     const questions = opts.cancelled ? [] : extractedQuestions.questions;
     const baton = opts.cancelled ? null : extractedBaton.baton;
     const invalidCard = opts.cancelled ? null : extractedBaton.invalidCard;
@@ -141,6 +149,7 @@ export function createFinalize(t: TurnEngine): Pick<TurnEngine, "finalizeComplet
                 : {}),
               ...(outputs.length > 0 ? { outputs } : {}),
               ...(questions.length > 0 ? { questions } : {}),
+              ...(fileRequest ? { fileRequest } : {}),
               ...(opts.activity && opts.activity.length > 0 ? { activity: opts.activity } : {}),
               ...(opts.todos && opts.todos.length > 0 ? { todos: opts.todos } : {}),
               ...(opts.runSummary ? { runSummary: opts.runSummary } : {}),

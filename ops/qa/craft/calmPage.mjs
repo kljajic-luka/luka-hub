@@ -36,7 +36,8 @@ function seedStorage({ theme, calm, companion }) {
     luka_hub_theme_v2: "1",
     luka_hub_theme: theme,
     luka_hub_sidebar_open_projects: '["qa-rhythm","qa-studio"]',
-    ...(calm ? { calmUi: "1" } : {}),
+    // "default" stores nothing, so the page shows what the app picks for an absent setting (ADR 0071).
+    ...(calm === "default" ? {} : { calmUi: calm ? "1" : "0" }),
     ...(companion ? { "hub.companion.mode": companion } : {})
   };
   return `try {
@@ -49,10 +50,12 @@ function seedStorage({ theme, calm, companion }) {
 }
 
 /**
- * Opens the app at 1440 or 390 px. `thread` also opens the sample thread and waits until nothing
- * runs in it; `ready` are selectors that must be there before the page counts as settled.
+ * Opens the app at 1440 or 390 px. `calm` is true, false (an explicit legacy choice) or "default"
+ * (nothing stored; `expected` is the layout the default must give at this width). `thread` also
+ * opens the sample thread and waits until nothing runs in it; `ready` are selectors that must be
+ * there before the page counts as settled.
  */
-export async function openCalmPage(browser, base, { theme = "dark", width = 1440, scale = 1, reducedMotion = false, calm = true, companion, thread = true, ready = [] } = {}) {
+export async function openCalmPage(browser, base, { theme = "dark", width = 1440, scale = 1, reducedMotion = false, calm = true, expected = calm === "default" ? width >= 900 : calm, companion, thread = true, ready = [] } = {}) {
   const mobile = width < 900;
   const page = await browser.page();
   try {
@@ -61,7 +64,7 @@ export async function openCalmPage(browser, base, { theme = "dark", width = 1440
     await page.addInitScript(seedStorage({ theme, calm, companion }));
     await page.cdp("Emulation.setFocusEmulationEnabled", { enabled: true });
     await page.goto(base);
-    await page.waitFor(`[data-calm-ui="${calm}"] [data-craft="home"]`, 15_000);
+    await page.waitFor(`[data-calm-ui="${expected}"] [data-craft="home"]`, 15_000);
     if (thread) {
       await openSampleThread(page, width);
       await until(page, `!${RUNNING}`, 15_000, `the sample thread is idle at ${width} px`);

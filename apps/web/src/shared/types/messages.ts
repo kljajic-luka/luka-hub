@@ -1,4 +1,4 @@
-import type { MessageAttachmentReceipt } from "@luka-ai-hub/core/attachments";
+import type { MessageAttachmentReceipt, MessageFileRequest } from "@luka-ai-hub/core/attachments";
 import type { AccountAgentId } from "./accounts.ts";
 import type { ResearchRunStatus } from "./hub.ts";
 
@@ -176,6 +176,8 @@ export interface MessageMetadata {
   clientSendId?: string;
   /** On Luka's message: the files it carried, in order (ADR 0064). */
   attachments?: MessageAttachmentReceipt[];
+  /** Earlier files of the thread this reply asks to read (ADR 0064 decision 15). */
+  fileRequest?: MessageFileRequest;
   /** The page's own copy of `attachments`, until the hub's receipts arrive with the saved message. */
   attachmentsPending?: boolean;
   /** The repo preflight card (ADR 0051 decision 4): a repo's hooks and MCP servers the hub has not seen. */

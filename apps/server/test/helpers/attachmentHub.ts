@@ -31,6 +31,10 @@ export class MockAdapter implements AgentAdapter {
   fails: string | null = null;
   /** Runs when that error comes. */
   onFail: (() => void) | null = null;
+  /** The next answers, in order; then the usual one. */
+  readonly replies: string[] = [];
+  /** Answers with a session to resume, as a CLI does. */
+  session: string | null = null;
   constructor(
     readonly id: string,
     readonly displayName: string
@@ -55,9 +59,9 @@ export class MockAdapter implements AgentAdapter {
       yield { type: "error", agent: this.id, error, usage: classifyUsageSignal({ agentId: this.id, error }) };
       return;
     }
-    const text = `${this.id} read it`;
+    const text = this.replies.shift() ?? `${this.id} read it`;
     yield { type: "message", agent: this.id, text };
-    yield { type: "done", agent: this.id, text };
+    yield { type: "done", agent: this.id, text, ...(this.session ? { conversationId: this.session } : {}) };
   }
   async handoff(from: AgentId, payload: HandoffPayload): Promise<AgentResponse> {
     return { agent: this.id, text: `handoff(${from}):${payload.output}` };

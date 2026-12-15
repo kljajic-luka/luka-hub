@@ -263,6 +263,8 @@ export default async function ({ page, width, theme, assert, control, agyFakeLog
       ],
       "neutral ordered 0600 files inside 0700 staging dir"
     );
+    // The adapter deletes the folder in `finally`, just after the reply reaches the page.
+    for (let i = 0; i < 50 && fs.existsSync(firstCall.stagingDirs[0]); i += 1) await page.sleep(100);
     assert.equal(fs.existsSync(firstCall.stagingDirs[0]), false, "per-turn staging dir cleaned up after turn");
     const photoPos = firstCall.text.indexOf(photoName);
     const cardPos = firstCall.text.indexOf(cardName);

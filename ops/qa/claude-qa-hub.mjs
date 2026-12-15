@@ -29,6 +29,21 @@ const { AccountsService } = await import(serverUrl("accounts.js"));
 const { createAppServer } = await import(serverUrl("server.js"));
 const { PersonalToolsMonitor } = await import(serverUrl("tools.js"));
 
+/**
+ * PR 16: a fake engine that got the list of earlier files says how many it sees, and with
+ * "read-earlier" in the request asks for the newest one again with a `hub-files` block.
+ */
+function earlierFilesReply(engine, text) {
+  const at = text.indexOf("## Files sent earlier in this thread");
+  if (at < 0) return undefined;
+  const ids = [...text.slice(at).matchAll(/^- (att_[a-z0-9_-]+) "/gm)].map((match) => match[1]);
+  const seen = `${engine} sees ${ids.length} earlier file${ids.length === 1 ? "" : "s"} listed, no contents.`;
+  // Only his request counts: the brief's digest of earlier turns may hold the word too.
+  const request = text.slice(text.lastIndexOf("User request:") + 1);
+  if (!/\bread-earlier\b/.test(request) || ids.length === 0) return seen;
+  return `${seen} I need the newest one again.\n\`\`\`hub-files\n${JSON.stringify({ read: [ids.at(-1)] })}\n\`\`\``;
+}
+
 const pngChunk = (type, data) => {
   const chunk = Buffer.alloc(12 + data.length);
   chunk.writeUInt32BE(data.length);
@@ -193,6 +208,8 @@ async function main() {
         });
         fs.writeFileSync(codexFakeLog, `${JSON.stringify(existing, null, 2)}\n`);
       }
+      const earlier = event.imageCount === 0 ? earlierFilesReply("Codex", event.text) : undefined;
+      if (earlier) return earlier;
       if (event.imageCount > 0) {
         return `I saw ${event.imageCount} picture${event.imageCount === 1 ? "" : "s"} (${event.imageMimeTypes.join(", ")}) via Codex app-server.`;
       }
@@ -239,6 +256,8 @@ async function main() {
         fs.writeFileSync(agyFakeLog, `${JSON.stringify(existing, null, 2)}\n`);
       }
       if (!isStreamTurn) return "Reading picture.";
+      const earlier = event.stagedFiles.length === 0 ? earlierFilesReply("Antigravity", event.text) : undefined;
+      if (earlier) return earlier;
       if (event.stagedFiles.length > 0) {
         const summary = event.stagedFiles.map((f) => `${f.basename} ${f.mimeType}`).join(", ");
         return `I saw ${event.stagedFiles.length} picture${event.stagedFiles.length === 1 ? "" : "s"} (${summary}) via Antigravity scoped --add-dir.`;

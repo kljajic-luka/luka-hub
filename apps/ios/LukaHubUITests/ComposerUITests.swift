@@ -805,6 +805,65 @@ extension ComposerUITests {
     shot("agy-picture-resumed")
   }
 
+  /// A file sent on Claude follows the thread when he switches engines on the iPhone: Codex gets its
+  /// name and id, not its text, and asks for it; one tap puts it back in his message; the earlier
+  /// chip still opens (PR 16 / ADR 0064 decision 15). Run with `--agy-fake`.
+  func test17_sentFilesFollowAnEngineSwitch() throws {
+    try XCTSkipIf(ProcessInfo.processInfo.environment["QA_AGY_FAKE"] == nil, "Run with --agy-fake.")
+    let title = "Onboarding copy for the first lesson"
+    let thread = try XCTUnwrap(threads[title])
+    let notes = (1...12).map { "Continuity line \($0): the lesson keeps a steady tempo." }.joined(separator: "\n")
+    draftFiles(thread, files: [("continuity-notes.md", Data(notes.utf8), "text/markdown")], words: "Read these notes.")
+    launch()
+    openThread(title, clear: false)
+    wait("the draft's words to load") { self.fieldText == "Read these notes." }
+
+    pickAgent("Claude")
+    wait("Send to be ready") { self.send.exists && self.send.isHittable }
+    send.tap()
+    let chip = app.webViews.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Open continuity-notes.md' AND label CONTAINS 'Text sent'")).firstMatch
+    XCTAssertTrue(chip.waitForExistence(timeout: 30), "the sent chip does not say what Claude got")
+    wait("the Claude turn to end", timeout: 30) { self.send.label != "Stop generation" }
+
+    pickAgent("Codex")
+    field.tap()
+    field.typeText("Codex, go on read-earlier")
+    send.tap()
+    XCTAssertTrue(pageText("listed, no contents. I need the newest one again.").waitForExistence(timeout: 30), "Codex did not get the list")
+    XCTAssertTrue(pageText("Codex asks to read a file you sent earlier").waitForExistence(timeout: 10), "no request card")
+    XCTAssertFalse(pageElement("hub-files").exists, "the request block shows as text")
+    wait("the Codex turn to end", timeout: 30) { self.send.label != "Stop generation" }
+    shot("continuity-request-card")
+
+    let add = app.webViews.buttons["Add to message"].firstMatch
+    for _ in 0..<4 where !add.isHittable { app.webViews.firstMatch.swipeUp(velocity: .slow) }
+    XCTAssertTrue(add.waitForExistence(timeout: 10), "Add to message is missing")
+    add.tap()
+    let added = app.webViews.buttons.matching(NSPredicate(format: "label CONTAINS 'Added to your message'")).firstMatch
+    XCTAssertTrue(added.waitForExistence(timeout: 10), "the button does not say it was added")
+    let tile = app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'continuity-notes.md' AND NOT label BEGINSWITH 'Open'")).firstMatch
+    XCTAssertTrue(tile.waitForExistence(timeout: 15), "the file did not join his draft")
+    shot("continuity-file-added")
+
+    // The earlier chip still opens after the switch, with the original text.
+    for _ in 0..<6 where !chip.isHittable { app.webViews.firstMatch.swipeDown(velocity: .slow) }
+    chip.tap()
+    XCTAssertTrue(pageText("Continuity line 1: the lesson keeps a steady tempo.").waitForExistence(timeout: 15), "the earlier file does not open")
+    shot("continuity-chip-opened")
+    app.webViews.buttons["Close file"].firstMatch.tap()
+  }
+
+  /// Picks an engine from the ＋ menu's Agent submenu.
+  private func pickAgent(_ name: String) {
+    plus.tap()
+    let agent = app.buttons.containing(NSPredicate(format: "label BEGINSWITH %@", "Agent")).firstMatch
+    XCTAssertTrue(agent.waitForExistence(timeout: 5), "Agent menu row missing in ＋ menu")
+    agent.tap()
+    let choice = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch
+    XCTAssertTrue(choice.waitForExistence(timeout: 5), "\(name) missing in the Agent submenu")
+    choice.tap()
+  }
+
   /// What an iPhone stores when it is held upright: the pixels lie on their side, and a note says so.
   private func sidewaysPhoto(_ lines: [String]) throws -> Data {
     let format = UIGraphicsImageRendererFormat()
