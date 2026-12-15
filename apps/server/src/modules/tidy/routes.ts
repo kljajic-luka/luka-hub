@@ -16,9 +16,10 @@ import { adapterTidyRunner, runTidyClean, type TidyCleanRunner, type TidyStreamE
 import type { TurnRouteDeps } from "../../turnRouteDeps.js";
 
 /** Tidy up (ADR 0061): the streamed clean, its outcome and the week line for Home. */
-export function registerTidyRoutes(infra: Pick<SharedRouteDeps, "app">, ctx: TurnRouteDeps) {
-  const { app } = infra;
-  const { adapterMap, db, deps, resolveWorkspaceContext, tidyIndexFor } = ctx;
+export function registerTidyRoutes(
+  { app }: Pick<SharedRouteDeps, "app">,
+  { adapterMap, db, deps, resolveWorkspaceContext, tidyIndexFor }: TurnRouteDeps
+) {
   /**
    * Tidy up v3 (ADR 0061), server side: one streamed call that only cleans Luka's words.
    * Events: `runner` (an attempt starts; earlier text is void), `delta` (cleaned words),

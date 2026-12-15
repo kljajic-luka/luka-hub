@@ -7,24 +7,17 @@ import { HttpError } from "../../infra/http.js";
 import type { QuotaClock, QuotaJob } from "../../quotaClock.js";
 import type { TurnRouteDeps } from "../../turnRouteDeps.js";
 import {
-  engineName,
-  FILES_ONLY_REQUEST,
-  readInterruptedWork,
-  readResumePayload,
-  resetWaitView,
-  resumePrompt,
-  resumeRefusal,
-  wallReading
+  engineName, FILES_ONLY_REQUEST, readInterruptedWork, readResumePayload, resetWaitView, resumePrompt,
+  resumeRefusal, wallReading
 } from "../../usage/quotaWall.js";
 
 /** Out-of-usage cards and the waits that resend after a reset (ADR 0057 decision 4). */
 export function createQuotaWall(
-  ctx: Pick<TurnRouteDeps, "adapterMap" | "attachments" | "db" | "deps" | "dispatchBatonToCodingAgent" | "notifications" | "prepareTurnFiles" | "resolvePictureDeliveryPolicy" | "resolveTurnExecutionMode" | "resolveWorkspaceContext" | "runs" | "saveUserTurn">
-) {
-  const {
+  {
     adapterMap, attachments, db, deps, dispatchBatonToCodingAgent, notifications, prepareTurnFiles,
     resolvePictureDeliveryPolicy, resolveTurnExecutionMode, resolveWorkspaceContext, runs, saveUserTurn
-  } = ctx;
+  }: Pick<TurnRouteDeps, "adapterMap" | "attachments" | "db" | "deps" | "dispatchBatonToCodingAgent" | "notifications" | "prepareTurnFiles" | "resolvePictureDeliveryPolicy" | "resolveTurnExecutionMode" | "resolveWorkspaceContext" | "runs" | "saveUserTurn">
+) {
   /** The failed reply a card sits on, with what the clock knows about the limit that stopped it. */
   function quotaWallOf(threadId: string, messageId: string) {
     const thread = db.getThread(threadId);
@@ -191,9 +184,10 @@ export function createQuotaWall(
 }
 
 /** The out-of-usage card and its wait (ADR 0057 decision 4). */
-export function registerQuotaWallRoutes(infra: Pick<SharedRouteDeps, "app">, ctx: TurnRouteDeps) {
-  const { app } = infra;
-  const { db, dropResetWait, quotaWallOf, quotaWallView, refuseAutoRunThread } = ctx;
+export function registerQuotaWallRoutes(
+  { app }: Pick<SharedRouteDeps, "app">,
+  { db, dropResetWait, quotaWallOf, quotaWallView, refuseAutoRunThread }: TurnRouteDeps
+) {
   app.get("/api/threads/:id/quota-wall/:messageId", (c) => {
     return c.json(quotaWallView(quotaWallOf(c.req.param("id"), c.req.param("messageId"))));
   });

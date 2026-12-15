@@ -1,15 +1,8 @@
 import type { AgentActivityItem, AgentAdapter, AgentResponse } from "@luka-ai-hub/core";
 import { isAccountAgent } from "../../accounts.js";
 import {
-  btwAgentName,
-  type BtwModelCatalog,
-  type BtwPreset,
-  btwPresetQuestion,
-  buildBtwModelPrompt,
-  buildInstantBtwSummary,
-  extractRunActivitySnapshot,
-  friendlyBtwError,
-  resolveFastBtwModel
+  btwAgentName, type BtwModelCatalog, type BtwPreset, btwPresetQuestion, buildBtwModelPrompt,
+  buildInstantBtwSummary, extractRunActivitySnapshot, friendlyBtwError, resolveFastBtwModel
 } from "../../btw.js";
 import type { SharedRouteDeps } from "../../infra/context.js";
 import { HttpError, readJsonBody } from "../../infra/http.js";
@@ -23,9 +16,10 @@ function isValidBtwPreset(value: unknown): value is BtwPreset {
 }
 
 /** `POST /api/btw`: a side question that never enters the thread. */
-export function registerBtwRoute(infra: Pick<SharedRouteDeps, "app">, ctx: TurnRouteDeps) {
-  const { app } = infra;
-  const { adapterMap, db, deps, resolveWorkspaceContext, runs } = ctx;
+export function registerBtwRoute(
+  { app }: Pick<SharedRouteDeps, "app">,
+  { adapterMap, db, deps, resolveWorkspaceContext, runs }: TurnRouteDeps
+) {
   app.post("/api/btw", async (c) => {
     const body = await readJsonBody<{
       threadId?: string;

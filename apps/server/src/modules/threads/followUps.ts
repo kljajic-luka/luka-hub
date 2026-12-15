@@ -8,14 +8,15 @@ import { personaModelPick } from "../../personaTurn.js";
 import type { TurnRouteDeps } from "../../turnRouteDeps.js";
 
 /** Follow-ups with files that wait for the running turn (ADR 0064), and a thread's live run. */
-export function registerFollowUpRoutes(infra: Pick<SharedRouteDeps, "app">, ctx: TurnRouteDeps) {
-  const { app } = infra;
-  const {
+export function registerFollowUpRoutes(
+  { app }: Pick<SharedRouteDeps, "app">,
+  {
     adapterMap, attachmentDrafts, db, followUps, prepareTurnFiles, readDraftClaim, readHandoffIntent,
     readHandoffOverride, readPictureSecretApprovals, readSendAttachments, readSendPrompt, refuseAutoRunThread,
     refuseFilesForAgent, requireAttachmentsStore, resolvePictureDeliveryPolicy, resolveTurnAgentRoute,
     resolveTurnExecutionMode, resolveWorkspaceContext, runs, selectionForTurn
-  } = ctx;
+  }: TurnRouteDeps
+) {
   const requireFollowUps = async (threadId: string) => {
     await requireAttachmentsStore();
     const thread = db.getThread(threadId);

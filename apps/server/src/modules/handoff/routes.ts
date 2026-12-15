@@ -10,12 +10,13 @@ import type { TurnRouteDeps } from "../../turnRouteDeps.js";
 import { isGrokPersonaAgent, resolveGrokAgentInput, resolvePersonaMeta } from "../runs/index.js";
 
 /** `POST /api/handoff`: one agent's output handed to another. */
-export function registerHandoffRoute(infra: Pick<SharedRouteDeps, "app">, ctx: TurnRouteDeps) {
-  const { app } = infra;
-  const {
+export function registerHandoffRoute(
+  { app }: Pick<SharedRouteDeps, "app">,
+  {
     adapterMap, db, defaultAutonomousTurnBudget, deps, editing, refuseAutoRunThread, resolveExecutionTarget,
     resolveWorkspaceContext, runs, selectionForTurn, writerLabel
-  } = ctx;
+  }: TurnRouteDeps
+) {
   app.post("/api/handoff", async (c) => {
     const body = await readJsonBody<{
       from?: string;
@@ -112,9 +113,10 @@ export function registerHandoffRoute(infra: Pick<SharedRouteDeps, "app">, ctx: T
 }
 
 /** The handoff preview and the brief a turn was sent (ADR 0057). */
-export function registerHandoffBriefRoutes(infra: Pick<SharedRouteDeps, "app" | "hubDir">, ctx: TurnRouteDeps) {
-  const { app, hubDir } = infra;
-  const { claudeOnUsageCredits, db, readHandoffIntent, refuseAutoRunThread, resolveWorkspaceContext } = ctx;
+export function registerHandoffBriefRoutes(
+  { app, hubDir }: Pick<SharedRouteDeps, "app" | "hubDir">,
+  { claudeOnUsageCredits, db, readHandoffIntent, refuseAutoRunThread, resolveWorkspaceContext }: TurnRouteDeps
+) {
   app.get("/api/threads/:id/handoff-preview", async (c) => {
     const thread = db.getThread(c.req.param("id"));
     if (!thread) throw new HttpError(404, "Unknown thread");

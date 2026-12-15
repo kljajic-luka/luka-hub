@@ -8,12 +8,13 @@ import { fallbackThreadTitle } from "../../threadNaming.js";
 import type { TurnRouteDeps } from "../../turnRouteDeps.js";
 
 /** List, create and open threads. */
-export function registerThreadRoutes(infra: Pick<SharedRouteDeps, "app" | "hubDir">, ctx: TurnRouteDeps) {
-  const { app, hubDir } = infra;
-  const {
+export function registerThreadRoutes(
+  { app, hubDir }: Pick<SharedRouteDeps, "app" | "hubDir">,
+  {
     adapterMap, createExecutionThread, db, defaultAutonomousTurnBudget, deps, readPersonaEngine, runs,
     startCodexAhead, workspaces
-  } = ctx;
+  }: TurnRouteDeps
+) {
   app.get("/api/threads", (c) => {
     const workspaceId = c.req.query("workspaceId") || undefined;
     const threads = db.listThreads(workspaceId);
@@ -78,9 +79,10 @@ export function registerThreadRoutes(infra: Pick<SharedRouteDeps, "app" | "hubDi
 }
 
 /** A thread's shared state and its baton. */
-export function registerThreadStateRoutes(infra: Pick<SharedRouteDeps, "app">, ctx: TurnRouteDeps) {
-  const { app } = infra;
-  const { db, defaultAutonomousTurnBudget, runs, threadStateView } = ctx;
+export function registerThreadStateRoutes(
+  { app }: Pick<SharedRouteDeps, "app">,
+  { db, defaultAutonomousTurnBudget, runs, threadStateView }: TurnRouteDeps
+) {
   app.get("/api/threads/:id/state", (c) => {
     const id = c.req.param("id");
     if (!db.getThread(id)) {
@@ -164,12 +166,13 @@ export function registerThreadStateRoutes(infra: Pick<SharedRouteDeps, "app">, c
 }
 
 /** Thread status, review mark, edits and delete. */
-export function registerThreadEditRoutes(infra: Pick<SharedRouteDeps, "app">, ctx: TurnRouteDeps) {
-  const { app } = infra;
-  const {
+export function registerThreadEditRoutes(
+  { app }: Pick<SharedRouteDeps, "app">,
+  {
     attachmentDrafts, attachments, autoRun, commands, db, deps, history, readPersonaEngine,
     refuseAutoRunThread, runs, workspaces
-  } = ctx;
+  }: TurnRouteDeps
+) {
   /** Thread status events from the client (ADR 0048 A5): the run footer was seen, or Luka dismissed it. */
   app.post("/api/threads/:id/status", async (c) => {
     const id = c.req.param("id");

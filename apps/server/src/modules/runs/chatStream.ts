@@ -1,23 +1,9 @@
 import {
-  type AgentActivityItem,
-  appendProgressText,
-  buildUserPromptWithAttachments,
-  classifyUsageSignal,
-  coerceTidyFrameChoice,
-  type ContextWindowUsage,
-  type FileChangeSummary,
-  finalTurnText,
-  formatGrokPackedPrompt,
-  type GrokBatonContext,
-  type GrokTranscriptMode,
-  type HandoffIntentMode,
-  inferContextWindow,
-  isTurnProvenance,
-  type PlanTodoItem,
-  sanitizeContextUsage,
-  TurnRequestMeter,
-  type UsageSignal,
-  withTidyFrame
+  type AgentActivityItem, appendProgressText, buildUserPromptWithAttachments, classifyUsageSignal,
+  coerceTidyFrameChoice, type ContextWindowUsage, type FileChangeSummary, finalTurnText,
+  formatGrokPackedPrompt, type GrokBatonContext, type GrokTranscriptMode, type HandoffIntentMode,
+  inferContextWindow, isTurnProvenance, type PlanTodoItem, sanitizeContextUsage, TurnRequestMeter,
+  type UsageSignal, withTidyFrame
 } from "@luka-ai-hub/core";
 import { randomUUID } from "node:crypto";
 import { isAccountAgent } from "../../accounts.js";
@@ -43,11 +29,8 @@ const MUTATING_TOOL_RE = /edit|write|replace|patch|create|delete|command|bash|ru
 
 /** `POST /api/chat/stream`: one detached turn, streamed over SSE. */
 export function registerChatStreamRoute(
-  infra: Pick<SharedRouteDeps, "app" | "hubDir" | "pipeRunToSSE">,
-  ctx: TurnRouteDeps
-) {
-  const { app, hubDir, pipeRunToSSE } = infra;
-  const {
+  { app, hubDir, pipeRunToSSE }: Pick<SharedRouteDeps, "app" | "hubDir" | "pipeRunToSSE">,
+  {
     adapterMap, buildResumeFallbackContext, buildTurnContext, checkClaude, db, defaultAutonomousTurnBudget,
     deps, dispatchBatonIfNeeded, dropResetWaits, editing, finalizeCompletedTurn, findEarlierSend,
     followUpGone, followUpHold, followUps, getGrokDropPoller, grokThreadFields, onResearchDecisionAnswered,
@@ -58,7 +41,8 @@ export function registerChatStreamRoute(
     runs, saveUserTurn, selectionForTurn, shouldInjectBatonHint, startCodexAhead, startPersonaChatTurn,
     syncResolvedQuestionsToState, threadNamer, tidyFrameContext, turnAttachmentFields, validateQuestionReply,
     waitNarration, writerLabel
-  } = ctx;
+  }: TurnRouteDeps
+) {
   app.post("/api/chat/stream", async (c) => {
     const body = await readJsonBody<{
       agent?: string;

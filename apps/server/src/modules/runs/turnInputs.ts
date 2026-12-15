@@ -1,28 +1,17 @@
 import {
-  ATTACHMENT_MAX_FILES_PER_MESSAGE,
-  type AttachmentSendItemInput,
-  CODEX_DEFAULT_MODEL,
-  type ExecutionMode,
-  getEngineImageProfile,
-  isAttachmentEngineId,
-  isValidPreThreadKey,
-  type LayeredContextStore,
-  type MessageAttachmentReceipt,
-  type QueuedFollowUp,
-  resolveImageDeliveryStrategy
+  ATTACHMENT_MAX_FILES_PER_MESSAGE, type AttachmentSendItemInput, CODEX_DEFAULT_MODEL, type ExecutionMode,
+  getEngineImageProfile, isAttachmentEngineId, isValidPreThreadKey, type MessageAttachmentReceipt,
+  type QueuedFollowUp, resolveImageDeliveryStrategy
 } from "@luka-ai-hub/core";
 import type { Context } from "hono";
 import { streamSSE } from "hono/streaming";
 import { isAccountAgent } from "../../accounts.js";
 import {
-  hubSupportsNativeImages,
-  type PictureDeliveryPolicy,
-  type PreparedSentAttachments,
-  prepareSentAttachments,
+  hubSupportsNativeImages, type PictureDeliveryPolicy, type PreparedSentAttachments, prepareSentAttachments,
   validateAttachmentSendInputs
 } from "../../attachments/send.js";
 import { AttachmentStorageError } from "../../attachments/storage.js";
-import type { ChatSendRecord, HubDatabase, MessageRecord, ThreadRecord, WorkspaceRecord } from "../../db.js";
+import type { ChatSendRecord, MessageRecord, ThreadRecord, WorkspaceRecord } from "../../db.js";
 import type { InteractiveQuestion } from "../../distill.js";
 import type { SharedRouteDeps } from "../../infra/context.js";
 import { HttpError } from "../../infra/http.js";
@@ -32,14 +21,12 @@ import { resolveChatRoute, resolveGrokAgentInput, resolvePersonaTarget } from ".
 
 /** Reads and checks what a send carries (prompt, files, draft, earlier sends) for the turn routes. */
 export function createTurnInputs(
-  infra: Pick<SharedRouteDeps, "orchestrator" | "pipeRunToSSE">,
-  ctx: Pick<TurnRouteDeps, "attachmentDrafts" | "attachments" | "attachmentsReady" | "buildAgentRouteHealth" | "db" | "defaultMode" | "deps" | "documents" | "followUps" | "pictures" | "runs" | "selectionForTurn">
-) {
-  const { orchestrator, pipeRunToSSE } = infra;
-  const {
+  { orchestrator, pipeRunToSSE }: Pick<SharedRouteDeps, "orchestrator" | "pipeRunToSSE">,
+  {
     attachmentDrafts, attachments, attachmentsReady, buildAgentRouteHealth, db, defaultMode, deps, documents,
     followUps, pictures, runs, selectionForTurn
-  } = ctx;
+  }: Pick<TurnRouteDeps, "attachmentDrafts" | "attachments" | "attachmentsReady" | "buildAgentRouteHealth" | "db" | "defaultMode" | "deps" | "documents" | "followUps" | "pictures" | "runs" | "selectionForTurn">
+) {
   async function checkClaude(agent: string) {
     if (agent === "claude" && deps.connection && !await deps.connection.allowed()) {
       throw new HttpError(409, "Check your personal Claude sign-in in Usage.");
@@ -76,13 +63,7 @@ export function createTurnInputs(
     return [...seen];
   }
 
-  function resolveTurnExecutionMode(opts: {
-    workspace: WorkspaceRecord;
-    thread: ThreadRecord | null;
-    requestedMode?: string;
-    adapterIsStub: boolean;
-    forceReadOnly?: boolean;
-  }): ExecutionMode {
+  function resolveTurnExecutionMode(opts: Parameters<TurnRouteDeps["resolveTurnExecutionMode"]>[0]): ExecutionMode {
     const requested = opts.requestedMode ?? opts.thread?.mode ?? defaultMode;
     if (requested !== "ask" && requested !== "edit") {
       throw new HttpError(400, "mode must be 'ask' or 'edit'");
@@ -97,14 +78,7 @@ export function createTurnInputs(
     return rawMode === "ask" || opts.adapterIsStub ? "ask" : "edit";
   }
 
-  async function resolvePictureDeliveryPolicy(opts: {
-    engine: string;
-    executionMode: ExecutionMode;
-    thread: ThreadRecord | null;
-    modelOverride?: string;
-    secretApprovals?: readonly string[];
-    isPreview?: boolean;
-  }): Promise<PictureDeliveryPolicy> {
+  async function resolvePictureDeliveryPolicy(opts: Parameters<TurnRouteDeps["resolvePictureDeliveryPolicy"]>[0]): Promise<PictureDeliveryPolicy> {
     if (!hubSupportsNativeImages(opts.engine) || !isAttachmentEngineId(opts.engine)) {
       return { engine: opts.engine, hubSupportsNative: false, canSendNativeImage: false };
     }
@@ -203,15 +177,7 @@ export function createTurnInputs(
   }
 
   /** Resolves the target engine and route using the same rules across preview, queue, and send. */
-  async function resolveTurnAgentRoute(opts: {
-    workspace: WorkspaceRecord;
-    store: LayeredContextStore;
-    thread: ThreadRecord | null;
-    promptText: string;
-    agent?: string;
-    persona?: string;
-    skipMentions?: boolean;
-  }) {
+  async function resolveTurnAgentRoute(opts: Parameters<TurnRouteDeps["resolveTurnAgentRoute"]>[0]) {
     const [availableAgents, personas] = await Promise.all([
       orchestrator.getAvailableAgentIds(),
       opts.store.listPersonas()
@@ -250,15 +216,8 @@ export function createTurnInputs(
     if (files) db.releaseActiveTurnAttachmentRefs(runId);
   }
 
-
   /** Saves Luka's turn: with files or a send id in one transaction, otherwise exactly as before. */
-  function saveUserTurn(opts: {
-    message: Parameters<HubDatabase["addChatMessage"]>[0];
-    workspaceId: string;
-    runId: string;
-    files: PreparedSentAttachments | undefined;
-    turn: { clientSendId?: string; observedQuestionId?: string | null } & TurnOrigin;
-  }): { message: MessageRecord; duplicate: ChatSendRecord | null } {
+  function saveUserTurn(opts: Parameters<TurnRouteDeps["saveUserTurn"]>[0]): { message: MessageRecord; duplicate: ChatSendRecord | null } {
     const { files, turn } = opts;
     // A named send is kept once, attachments switch on or off (Calm 10b): a retry gets the first turn.
     if (!files && !turn.clientSendId) {

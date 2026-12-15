@@ -6,9 +6,10 @@ import { startOfLocalDay } from "../../usage/kinds.js";
 import { homeOffers } from "../homeActions/index.js";
 
 /** `POST /api/route`: the agent the router would pick for a prompt. */
-export function registerRoutingRoute(infra: Pick<SharedRouteDeps, "app" | "orchestrator">, ctx: TurnRouteDeps) {
-  const { app, orchestrator } = infra;
-  const { buildAgentRouteHealth, resolveWorkspaceContext } = ctx;
+export function registerRoutingRoute(
+  { app, orchestrator }: Pick<SharedRouteDeps, "app" | "orchestrator">,
+  { buildAgentRouteHealth, resolveWorkspaceContext }: TurnRouteDeps
+) {
   app.post("/api/route", async (c) => {
     const body = await readJsonBody<{ prompt?: string; workspaceId?: string }>(c);
     if (!body.prompt?.trim()) {
@@ -29,9 +30,10 @@ export function registerRoutingRoute(infra: Pick<SharedRouteDeps, "app" | "orche
 }
 
 /** `/api/runs/*`: the activity feed, a run's state, its replay from a cursor and cancel. */
-export function registerRunRoutes(infra: Pick<SharedRouteDeps, "app" | "pipeRunToSSE">, ctx: TurnRouteDeps) {
-  const { app, pipeRunToSSE } = infra;
-  const { db, followUps, homeActionDeps, runs, threadNamer } = ctx;
+export function registerRunRoutes(
+  { app, pipeRunToSSE }: Pick<SharedRouteDeps, "app" | "pipeRunToSSE">,
+  { db, followUps, homeActionDeps, runs, threadNamer }: TurnRouteDeps
+) {
   app.get("/api/runs/active", (c) => {
     // Auto-run turns are watched in the supervisor (ADR 0027): keeping them out of the
     // activity feed avoids a "finished" notification and sound for every agent turn.
@@ -105,9 +107,7 @@ export function registerRunRoutes(infra: Pick<SharedRouteDeps, "app" | "pipeRunT
 }
 
 /** `/api/usage`: agent usage, and the usage of background work. */
-export function registerUsageRoutes(infra: Pick<SharedRouteDeps, "app">, ctx: TurnRouteDeps) {
-  const { app } = infra;
-  const { db } = ctx;
+export function registerUsageRoutes({ app }: Pick<SharedRouteDeps, "app">, { db }: TurnRouteDeps) {
   app.get("/api/usage", (c) => {
     const workspaceId = c.req.query("workspaceId") || undefined;
     const summary = db.getUsageSummary(workspaceId);

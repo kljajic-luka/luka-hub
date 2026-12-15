@@ -1,41 +1,13 @@
 import type {
-  AgentActivityItem,
-  AgentAdapter,
-  AgentEvent,
-  AgentResponse,
-  AttachmentEngineId,
-  AttachmentSendItemInput,
-  ContextBundleResult,
-  ContextWindowUsage,
-  EffortLevel,
-  ExecutionMode,
-  FileChangeSummary,
-  GrokBotAdapter,
-  GrokPersonaMeta,
-  GrokTranscriptMode,
-  HandoffIntentMode,
-  LayeredContextStore,
-  MessageAttachmentReceipt,
-  ModelSelection,
-  PersonaEngine,
-  PersonaEntry,
-  PlanTodoItem,
-  QueuedFollowUp,
-  RoleCard,
-  RouteDecision,
-  RunSummaryData,
-  TidyFrameChoice,
-  TidyFrameContext,
-  TurnRequestUsage,
-  UsageSignal
+  AgentActivityItem, AgentAdapter, AgentEvent, AgentResponse, AttachmentEngineId, AttachmentSendItemInput,
+  ContextBundleResult, ContextWindowUsage, EffortLevel, ExecutionMode, FileChangeSummary, GrokBotAdapter,
+  GrokPersonaMeta, GrokTranscriptMode, HandoffIntentMode, LayeredContextStore, MessageAttachmentReceipt,
+  ModelSelection, PersonaEngine, PersonaEntry, PlanTodoItem, QueuedFollowUp, RoleCard, RouteDecision,
+  RunSummaryData, TidyFrameChoice, TidyFrameContext, TurnRequestUsage, UsageSignal
 } from "@luka-ai-hub/core";
 import type { Context } from "hono";
 import type {
-  AccountAgentId,
-  AccountModelOption,
-  AccountQuotaGroup,
-  AccountsService,
-  AgyAccountInfo
+  AccountAgentId, AccountModelOption, AccountQuotaGroup, AccountsService, AgyAccountInfo
 } from "./accounts.js";
 import type { DocumentReader } from "./attachments/documents.js";
 import type { AttachmentDraftStore } from "./attachments/draftStore.js";
@@ -52,15 +24,8 @@ import type { ChangeHistory, TurnReview } from "./changeHistory.js";
 import type { ClaudeConnection } from "./claudeConnection.js";
 import type { CommandRunner } from "./commandRuns.js";
 import type {
-  ChatSendRecord,
-  CreateThreadInput,
-  GrokRequestRecord,
-  HubDatabase,
-  MessageRecord,
-  RunOutputRecord,
-  ThreadMode,
-  ThreadRecord,
-  WorkspaceRecord
+  ChatSendRecord, CreateThreadInput, GrokRequestRecord, HubDatabase, MessageRecord, RunOutputRecord,
+  ThreadMode, ThreadRecord, WorkspaceRecord
 } from "./db.js";
 import type { InteractiveQuestion } from "./distill.js";
 import type { EditingTurns } from "./editingTurns.js";
@@ -140,6 +105,7 @@ export interface TurnRouteDeps {
     cwd?: string;
     includeContext?: boolean;
     adapterIsStub: boolean;
+    /** The engine that runs the turn: decides which rules file it reads natively. */
     agentId?: string;
     runId: string;
     resumedSession?: boolean;
@@ -147,9 +113,13 @@ export interface TurnRouteDeps {
     priorThreadContext?: string | null;
     handoffMarkdown?: string;
     batonHint?: string;
+    /** Thread whose shared state goes ahead of any transcript. Grok takes it as its own field. */
     stateThreadId?: string;
+    /** What personas said since this session's last turn (ADR 0041). */
     personaReplies?: string;
+    /** Luka's own turn in this thread: a brainstorm gets the partner mode (ADR 0042 decision 11). */
     brainstormThreadId?: string;
+    /** Who wrote this turn: a `third_party` paste gets the source-trust note (ADR 0042 decision 12). */
     turnProvenance?: string | null;
   }) => Promise<{
     context?: string;
@@ -167,21 +137,27 @@ export interface TurnRouteDeps {
     currentSpeaker: string;
     replyText: string;
     directive: ParsedBatonDirective | null;
+    /** A turn card was present but unreadable: repair once, then hand back (ADR 0041). */
     invalidCard?: InvalidTurnCard | null;
     hasQuestionsForLuka: boolean;
     notifyOnHandback?: boolean;
   }) => Promise<void>;
   dispatchBatonToCodingAgent: (opts: {
     thread: ThreadRecord;
+    /** Codex only for a request Luka himself left waiting on it (ADR 0057 decision 4). */
     agentId: "claude" | "antigravity" | "codex";
     fromSpeaker: string;
     replyText: string;
     note: string | null;
+    /** Replaces the handoff prompt (turn-card repair, ADR 0041). */
     promptOverride?: string;
+    /** Run one system-triggered turn without consuming the baton budget (ADR 0044 landing). */
     bypassBatonBudget?: boolean;
     skipBatonChaining?: boolean;
     extraMessageMetadata?: Record<string, unknown>;
+    /** Files that go with the prompt (a request that waited for a reset, ADR 0064). */
     files?: PreparedSentAttachments;
+    /** Runs right before the turn starts; throwing stops it. */
     onStarting?: (runId: string) => void;
     onFinalized?: (res: {
       messageId: string | null;
@@ -214,6 +190,7 @@ export interface TurnRouteDeps {
     agentId: string;
     adapterIsStub: boolean;
     personaMeta?: GrokPersonaMeta;
+    /** Set when a role card ran on a local engine: no session, ledger or context-ring updates. */
     personaEngine?: LocalPersonaEngine;
     promptText: string;
     rawText: string;
@@ -227,6 +204,7 @@ export interface TurnRouteDeps {
     grokRequestId?: string;
     packedPrompt?: string;
     changedFiles?: FileChangeSummary[];
+    /** The turn's own evidence (ADR 0058, slice 3). */
     review?: TurnReview;
     worktreePath?: string;
     worktreeBranch?: string;
@@ -241,6 +219,7 @@ export interface TurnRouteDeps {
     handoffErrorTrace?: string;
     sessionCompacted?: boolean;
     contextUsage?: ContextWindowUsage;
+    /** The turn's model requests (agents plan, slice c); absent when the engine did not show them. */
     requests?: TurnRequestUsage;
     activity?: AgentActivityItem[];
     todos?: PlanTodoItem[];
@@ -249,7 +228,9 @@ export interface TurnRouteDeps {
     effort?: string;
     suppressDoneNotification?: boolean;
     extraMessageMetadata?: Record<string, unknown>;
+    /** The seam this turn started with, kept on the reply so the timeline can draw it (ADR 0057). */
     handoffSeam?: HandoffSeamPayload;
+    /** The engine refused the saved session, so the full brief was sent instead of the delta. */
     handoffFellBack?: boolean;
   }) => Promise<{
     messageId: string | null;
@@ -496,10 +477,7 @@ export interface TurnRouteDeps {
     workspaceId: string;
     runId: string;
     files: PreparedSentAttachments | undefined;
-    turn: {
-      clientSendId?: string;
-      observedQuestionId?: string | null;
-    } & TurnOrigin;
+    turn: { clientSendId?: string; observedQuestionId?: string | null } & TurnOrigin;
   }) => {
     message: MessageRecord;
     duplicate: ChatSendRecord | null;
@@ -521,6 +499,7 @@ export interface TurnRouteDeps {
     clientSendId?: string;
     observedQuestionId?: string | null;
     reply?: ReturnType<TurnRouteDeps["validateQuestionReply"]>;
+    /** Tidy up's frame (ADR 0061): follows his words to the persona, never saved as his words. */
     tidyFrame?: TidyFrameChoice | null;
     files?: PreparedSentAttachments;
     runId: string;

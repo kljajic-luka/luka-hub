@@ -1,5 +1,5 @@
 import { Reviews } from "./uncommitted.js";
-import { ChangeHistory, type TurnReview } from "./changeHistory.js";
+import { ChangeHistory } from "./changeHistory.js";
 import { EditingTurns } from "./editingTurns.js";
 import { WriterBusy, WriterQueue, type Writer } from "./writers.js";
 import { CheckoutWatches, type WatchOptions } from "./checkoutWatch.js";
@@ -29,20 +29,15 @@ import {
   type AgentActivityItem,
   type AgentAdapter,
   type EffortLevel,
-  type AgentEvent,
   type HandoffIntentMode,
   type AgentResponse,
   type ContextWindowUsage,
   type ExecutionMode,
   type FileChangeSummary,
   type GrokBotAdapter,
-  type GrokPersonaMeta,
-  type GrokTranscriptMode,
   type PersonaEngine,
   type RoleCard,
   type PlanTodoItem,
-  type RunSummaryData,
-  type TurnRequestUsage,
   type UsageSignal,
   brainstormStandingPrompt,
   brainstormTurnLine,
@@ -51,8 +46,7 @@ import {
   agyImageStagingRoot,
   buildUserPromptWithAttachments,
   sweepStaleAgyImageStagingDirs,
-  type AttachmentEngineId,
-  type TidyFrameChoice
+  type AttachmentEngineId
 } from "@luka-ai-hub/core";
 import { AttachmentStorageError } from "./attachments/storage.js";
 import type { AttachmentEngineIdentity } from "./attachments/identities.js";
@@ -85,15 +79,9 @@ import {
   clampBatonTurnBudget,
   extractHubBaton,
   resolveBatonTransition,
-  type ParsedBatonDirective,
   type ThreadBatonRecord
 } from "./baton.js";
-import {
-  buildTurnCardRepairPrompt,
-  isTurnCardRepairReply,
-  originalReplyForRepair,
-  type InvalidTurnCard
-} from "./turnCard.js";
+import { buildTurnCardRepairPrompt, isTurnCardRepairReply, originalReplyForRepair } from "./turnCard.js";
 import {
   emptyThreadState,
   hasThreadStateContent,
@@ -138,7 +126,6 @@ import {
   HubDatabase,
   QuestionConflict,
   type MessageRecord,
-  type RunOutputRecord,
   type CreateThreadInput,
   type ThreadMode,
   type ThreadRecord,
@@ -156,8 +143,7 @@ import {
   parseKickoffReply,
   resolveQuestionsInState,
   toKickoffPlanMeta,
-  type KickoffPlan,
-  type KickoffPlanMeta
+  type KickoffPlan
 } from "./projects.js";
 import { startRetroScheduler } from "./retro.js";
 import { detectIosProject, ensureRunOutputsDir, indexRunOutputs, trackRunOutputs } from "./outputs.js";
@@ -185,7 +171,7 @@ import {
   prepareHandoff,
   seamMessageMeta
 } from "./handoff/service.js";
-import type { HandoffSeamPayload } from "./handoff/types.js";
+
 import { isUsageLimitCode, warmWindowSec } from "./handoff/router.js";
 import { classifyCacheBreak, threadCacheState } from "./usage/cacheBreak.js";
 import { interruptedWork } from "./usage/quotaWall.js";
@@ -248,7 +234,7 @@ import {
   registerThreadStateRoutes
 } from "./modules/threads/index.js";
 import { createTidyFrame, registerTidyRoutes, tidyFrameMetadata } from "./modules/tidy/index.js";
-import type { PersonaTurnResult, TurnOrigin, TurnRouteDeps } from "./turnRouteDeps.js";
+import type { PersonaTurnResult, TurnRouteDeps } from "./turnRouteDeps.js";
 
 export interface AppServerDeps extends BaseServerDeps {
   /** Timings of the Changes watcher (tests). */
@@ -628,14 +614,7 @@ export function createAppServer(deps: AppServerDeps) {
     });
   }
 
-  const resolveExecutionTarget = async (opts: {
-    workspace: WorkspaceRecord;
-    thread: ThreadRecord | null;
-    requestedMode?: string;
-    adapterIsStub: boolean;
-    prompt?: string;
-    forceReadOnly?: boolean;
-  }): Promise<{
+  const resolveExecutionTarget = async (opts: Parameters<TurnRouteDeps["resolveExecutionTarget"]>[0]): Promise<{
     executionMode: ExecutionMode;
     cwd?: string;
     worktreePath?: string;
@@ -805,29 +784,7 @@ export function createAppServer(deps: AppServerDeps) {
     return { ...result, bundle, usedChars: bundle.length };
   };
 
-  const buildTurnContext = async (opts: {
-    store: LayeredContextStore;
-    workspace: WorkspaceRecord;
-    cwd?: string;
-    includeContext?: boolean;
-    adapterIsStub: boolean;
-    /** The engine that runs the turn: decides which rules file it reads natively. */
-    agentId?: string;
-    runId: string;
-    resumedSession?: boolean;
-    compactedSummary?: string | null;
-    priorThreadContext?: string | null;
-    handoffMarkdown?: string;
-    batonHint?: string;
-    /** Thread whose shared state goes ahead of any transcript. Grok takes it as its own field. */
-    stateThreadId?: string;
-    /** What personas said since this session's last turn (ADR 0041). */
-    personaReplies?: string;
-    /** Luka's own turn in this thread: a brainstorm gets the partner mode (ADR 0042 decision 11). */
-    brainstormThreadId?: string;
-    /** Who wrote this turn: a `third_party` paste gets the source-trust note (ADR 0042 decision 12). */
-    turnProvenance?: string | null;
-  }): Promise<{ context?: string; usedChars: number }> => {
+  const buildTurnContext = async (opts: Parameters<TurnRouteDeps["buildTurnContext"]>[0]): Promise<{ context?: string; usedChars: number }> => {
     const checkDir = opts.cwd || opts.workspace.path;
     const injectionMode = resolveContextInjectionMode({
       workspaceKind: opts.workspace.kind,
@@ -917,17 +874,7 @@ export function createAppServer(deps: AppServerDeps) {
    * the adapter reruns the turn fresh with this context: the thread's handoff brief
    * plus the normal workspace context bundle.
    */
-  const buildResumeFallbackContext = async (opts: {
-    adapter: AgentAdapter;
-    savedConversationId: string | undefined;
-    thread: ThreadRecord | null | undefined;
-    store: LayeredContextStore;
-    workspace: WorkspaceRecord;
-    includeContext?: boolean;
-    runId: string;
-    cwd?: string;
-    handoffMarkdown?: string;
-  }): Promise<string | undefined> => {
+  const buildResumeFallbackContext = async (opts: Parameters<TurnRouteDeps["buildResumeFallbackContext"]>[0]): Promise<string | undefined> => {
     if (opts.adapter.stub || !opts.savedConversationId || !opts.thread) {
       return undefined;
     }
@@ -976,16 +923,7 @@ export function createAppServer(deps: AppServerDeps) {
     return value.trim();
   }
 
-  const prepareChatHandoff = async (opts: {
-    thread: ThreadRecord | null;
-    adapter: AgentAdapter;
-    cwd?: string;
-    repoRoot?: string;
-    messages: MessageRecord[];
-    conversationId?: string;
-    intent?: HandoffIntentMode;
-    override?: string;
-  }) => {
+  const prepareChatHandoff = async (opts: Parameters<TurnRouteDeps["prepareChatHandoff"]>[0]) => {
     if (!opts.thread || !isHandoffAgent(opts.adapter.id)) {
       if (opts.intent || opts.override !== undefined) {
         throw new HttpError(400, "Handoff options require a Claude or Antigravity thread");
@@ -1020,66 +958,7 @@ export function createAppServer(deps: AppServerDeps) {
     return prepared;
   };
 
-  const finalizeCompletedTurn = async (opts: {
-    workspace: WorkspaceRecord;
-    store: LayeredContextStore;
-    thread?: ThreadRecord | null;
-    agentId: string;
-    adapterIsStub: boolean;
-    personaMeta?: GrokPersonaMeta;
-    /** Set when a role card ran on a local engine: no session, ledger or context-ring updates. */
-    personaEngine?: LocalPersonaEngine;
-    promptText: string;
-    rawText: string;
-    errorMsg?: string;
-    cancelled?: boolean;
-    runId: string;
-    pending?: boolean;
-    resultPath?: string;
-    requestPath?: string;
-    transcriptMode?: GrokTranscriptMode;
-    grokRequestId?: string;
-    packedPrompt?: string;
-    changedFiles?: FileChangeSummary[];
-    /** The turn's own evidence (ADR 0058, slice 3). */
-    review?: TurnReview;
-    worktreePath?: string;
-    worktreeBranch?: string;
-    usageSignal: UsageSignal;
-    contextChars: number;
-    durationMs: number;
-    sessionConversationId?: string;
-    usedSavedSessionId?: string;
-    cwd?: string;
-    baseHead?: string | null;
-    toolEvidence?: AgentEvent[];
-    handoffErrorTrace?: string;
-    sessionCompacted?: boolean;
-    contextUsage?: ContextWindowUsage;
-    /** The turn's model requests (agents plan, slice c); absent when the engine did not show them. */
-    requests?: TurnRequestUsage;
-    activity?: AgentActivityItem[];
-    todos?: PlanTodoItem[];
-    runSummary?: RunSummaryData;
-    model?: string;
-    effort?: string;
-    suppressDoneNotification?: boolean;
-    extraMessageMetadata?: Record<string, unknown>;
-    /** The seam this turn started with, kept on the reply so the timeline can draw it (ADR 0057). */
-    handoffSeam?: HandoffSeamPayload;
-    /** The engine refused the saved session, so the full brief was sent instead of the delta. */
-    handoffFellBack?: boolean;
-  }): Promise<{
-    messageId: string | null;
-    cleanedText: string;
-    questions: InteractiveQuestion[];
-    baton: ParsedBatonDirective | null;
-    invalidCard: InvalidTurnCard | null;
-    outputs: RunOutputRecord[];
-    kickoffPlan: KickoffPlanMeta | null;
-    readmeMarkdown: string | null;
-    ledgerRowsMarkdown: string | null;
-  }> => {
+  const finalizeCompletedTurn: TurnRouteDeps["finalizeCompletedTurn"] = async (opts) => {
     const threadId = opts.thread?.id ?? null;
     const messageId = threadId ? randomUUID() : null;
     const extractedQuestions =
@@ -1474,13 +1353,7 @@ export function createAppServer(deps: AppServerDeps) {
     }
   }
 
-  async function syncResolvedQuestionsToState(opts: {
-    workspace: WorkspaceRecord;
-    store: LayeredContextStore;
-    thread?: ThreadRecord | null;
-    questions: InteractiveQuestion[];
-    answers: Record<string, string | string[]>;
-  }) {
+  async function syncResolvedQuestionsToState(opts: Parameters<TurnRouteDeps["syncResolvedQuestionsToState"]>[0]) {
     if (opts.workspace.kind !== "repo" || opts.questions.length === 0) return;
     const resolved = opts.questions.flatMap((q) => {
       const val = opts.answers[q.id];
@@ -2067,23 +1940,7 @@ export function createAppServer(deps: AppServerDeps) {
   }
 
   /** Luka's message to a persona on a local engine: saves it, then starts the turn. */
-  async function startPersonaChatTurn(opts: {
-    workspace: WorkspaceRecord;
-    store: LayeredContextStore;
-    thread: ThreadRecord | null;
-    card: RoleCard;
-    cards: RoleCard[];
-    engine: LocalPersonaEngine;
-    prompt: string;
-    clientSendId?: string;
-    observedQuestionId?: string | null;
-    reply?: ReturnType<typeof validateQuestionReply>;
-    /** Tidy up's frame (ADR 0061): follows his words to the persona, never saved as his words. */
-    tidyFrame?: TidyFrameChoice | null;
-    files?: PreparedSentAttachments;
-    runId: string;
-    origin: TurnOrigin;
-  }) {
+  async function startPersonaChatTurn(opts: Parameters<TurnRouteDeps["startPersonaChatTurn"]>[0]) {
     const { workspace, store, thread, card, reply, files, runId } = opts;
     const target = await resolveExecutionTarget({
       workspace,
@@ -2399,31 +2256,7 @@ export function createAppServer(deps: AppServerDeps) {
     });
   }
 
-  async function dispatchBatonToCodingAgent(opts: {
-    thread: ThreadRecord;
-    /** Codex only for a request Luka himself left waiting on it (ADR 0057 decision 4). */
-    agentId: "claude" | "antigravity" | "codex";
-    fromSpeaker: string;
-    replyText: string;
-    note: string | null;
-    /** Replaces the handoff prompt (turn-card repair, ADR 0041). */
-    promptOverride?: string;
-    /** Run one system-triggered turn without consuming the baton budget (ADR 0044 landing). */
-    bypassBatonBudget?: boolean;
-    skipBatonChaining?: boolean;
-    extraMessageMetadata?: Record<string, unknown>;
-    /** Files that go with the prompt (a request that waited for a reset, ADR 0064). */
-    files?: PreparedSentAttachments;
-    /** Runs right before the turn starts; throwing stops it. */
-    onStarting?: (runId: string) => void;
-    onFinalized?: (res: {
-      messageId: string | null;
-      cleanedText: string;
-      questions: InteractiveQuestion[];
-      readmeMarkdown: string | null;
-      ledgerRowsMarkdown: string | null;
-    }) => Promise<void> | void;
-  }): Promise<boolean> {
+  async function dispatchBatonToCodingAgent(opts: Parameters<TurnRouteDeps["dispatchBatonToCodingAgent"]>[0]): Promise<boolean> {
     const adapter = adapterMap.get(opts.agentId);
     if (!adapter || adapter.stub) {
       if (!opts.bypassBatonBudget) {
@@ -2863,16 +2696,7 @@ export function createAppServer(deps: AppServerDeps) {
     }
   }
 
-  async function dispatchBatonIfNeeded(opts: {
-    threadId: string;
-    currentSpeaker: string;
-    replyText: string;
-    directive: ParsedBatonDirective | null;
-    /** A turn card was present but unreadable: repair once, then hand back (ADR 0041). */
-    invalidCard?: InvalidTurnCard | null;
-    hasQuestionsForLuka: boolean;
-    notifyOnHandback?: boolean;
-  }) {
+  async function dispatchBatonIfNeeded(opts: Parameters<TurnRouteDeps["dispatchBatonIfNeeded"]>[0]) {
     const thread = db.getThread(opts.threadId);
     if (!thread || thread.autoRunId) return;
     const { workspace, store } = resolveWorkspaceContext(thread.workspaceId);
@@ -3089,17 +2913,7 @@ export function createAppServer(deps: AppServerDeps) {
     }
   }
 
-  async function ingestGrokReply(params: {
-    id: string;
-    reply: string;
-    workspaceId?: string;
-    threadId?: string;
-    personaId?: string;
-    source?: "manual" | "hub-drop";
-    filePath?: string;
-    baton?: ParsedBatonDirective | null;
-    invalidCard?: InvalidTurnCard | null;
-  }) {
+  async function ingestGrokReply(params: Parameters<TurnRouteDeps["ingestGrokReply"]>[0]) {
     const grok = deps.grokBotAdapter ?? (adapterMap.get("grok") as GrokBotAdapter | undefined);
     const existingReq = db.getGrokRequest(params.id);
     if (params.source === "hub-drop" && existingReq?.status === "replied") {
@@ -3505,13 +3319,7 @@ export function createAppServer(deps: AppServerDeps) {
     timer.unref?.();
   }
 
-  async function onResearchDecisionAnswered(opts: {
-    messageId: string;
-    workspace: WorkspaceRecord;
-    thread?: ThreadRecord | null;
-    questions: InteractiveQuestion[];
-    answers: Record<string, string | string[]>;
-  }) {
+  async function onResearchDecisionAnswered(opts: Parameters<TurnRouteDeps["onResearchDecisionAnswered"]>[0]) {
     if (!researchService) return;
     const run = db.researchRuns.findByDecisionMessageId(opts.messageId);
     if (!run) return;

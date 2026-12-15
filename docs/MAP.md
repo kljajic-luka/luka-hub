@@ -1,6 +1,6 @@
 # Where things live
 
-Find the row, search for the symbol, then read about 100 lines around it. `server.ts` (4,036 lines), `App.tsx` (8,300) and `styles.css` (4,100) are never worth reading whole.
+Find the row, search for the symbol, then read about 100 lines around it. `server.ts` (3,844 lines), `App.tsx` (8,300) and `styles.css` (4,100) are never worth reading whole.
 
 `path#symbol` means: search for that text in that file. A test keeps every path and symbol here true (`apps/server/test/affectedChecks.test.ts`), so there are no line numbers. Keep it under 70 rows: one row per responsibility, not per file.
 

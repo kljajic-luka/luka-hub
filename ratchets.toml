@@ -3,7 +3,7 @@
 # Report-only files warn without blocking open Calm UI slices (08-20) until slices A9/A11.
 
 [files."apps/server/src/server.ts"]
-max_lines = 4036
+max_lines = 3844
 mode = "enforce"
 hint = "Extract routes/helpers into apps/server/src/infra/ or apps/server/src/modules/* (ADR 0070 slices A2-A8)."
 

@@ -1,26 +1,35 @@
 import { isAccountAgent, SelectionError } from "../../accounts.js";
 import { compactThreadSession } from "../../compact.js";
+import type { ThreadRecord } from "../../db.js";
 import type { SharedRouteDeps } from "../../infra/context.js";
 import { HttpError, readJsonBody } from "../../infra/http.js";
 import type { TurnRouteDeps } from "../../turnRouteDeps.js";
 
 /** Reset or compact a thread's session, and the capacity switch (ADR 0012, ADR 0013). */
-export function registerThreadSessionRoutes(infra: Pick<SharedRouteDeps, "app" | "hubDir">, ctx: TurnRouteDeps) {
-  const { app, hubDir } = infra;
-  const {
-    db, deps, refuseAutoRunThread, requireAccounts, resolveWorkspaceContext, runs, saveThreadSelection
-  } = ctx;
-  app.post("/api/threads/:id/reset-session", async (c) => {
-    const id = c.req.param("id");
-    refuseAutoRunThread(id, "resetting its session");
+export function registerThreadSessionRoutes(
+  { app, hubDir }: Pick<SharedRouteDeps, "app" | "hubDir">,
+  { db, deps, refuseAutoRunThread, requireAccounts, resolveWorkspaceContext, runs, saveThreadSelection }: TurnRouteDeps
+) {
+  /** Runs `work` on a thread no run holds, after the auto-run and unknown-thread refusals. */
+  async function onIdleThread<T>(id: string, what: string, busy: string, work: (thread: ThreadRecord) => Promise<T>): Promise<T> {
+    refuseAutoRunThread(id, what);
     const existing = db.getThread(id);
     if (!existing) {
       throw new HttpError(404, `Unknown thread: ${id}`);
     }
     if (!runs.tryReserveThread(id)) {
-      throw new HttpError(409, "Cannot reset session while a run is active on this thread.");
+      throw new HttpError(409, busy);
     }
     try {
+      return await work(existing);
+    } finally {
+      runs.releaseReservation(id);
+    }
+  }
+
+  app.post("/api/threads/:id/reset-session", (c) => {
+    const id = c.req.param("id");
+    return onIdleThread(id, "resetting its session", "Cannot reset session while a run is active on this thread.", async (existing) => {
       const body = await readJsonBody<{ agent?: string }>(c).catch(() => ({ agent: undefined }));
       const nextSessions = { ...existing.agentSessions };
       const nextAgentContextUsage = { ...existing.agentContextUsage };
@@ -43,22 +52,11 @@ export function registerThreadSessionRoutes(infra: Pick<SharedRouteDeps, "app" |
         });
       });
       return c.json({ thread });
-    } finally {
-      runs.releaseReservation(id);
-    }
+    });
   });
 
-  app.post("/api/threads/:id/compact", async (c) => {
-    const id = c.req.param("id");
-    refuseAutoRunThread(id, "compacting it");
-    const existing = db.getThread(id);
-    if (!existing) {
-      throw new HttpError(404, `Unknown thread: ${id}`);
-    }
-    if (!runs.tryReserveThread(id)) {
-      throw new HttpError(409, "Cannot compact session while a run is active on this thread.");
-    }
-    try {
+  app.post("/api/threads/:id/compact", (c) =>
+    onIdleThread(c.req.param("id"), "compacting it", "Cannot compact session while a run is active on this thread.", async (existing) => {
       const body = await readJsonBody<{ agent?: string }>(c).catch(() => ({ agent: undefined }));
       const { workspace } = resolveWorkspaceContext(existing.workspaceId);
       const result = await compactThreadSession({
@@ -70,10 +68,8 @@ export function registerThreadSessionRoutes(infra: Pick<SharedRouteDeps, "app" |
         agyEnv: () => deps.accounts?.agyTurnEnv() ?? process.env
       });
       return c.json(result);
-    } finally {
-      runs.releaseReservation(id);
-    }
-  });
+    })
+  );
 
   /**
    * Smart Capacity Switcher (ADR 0012 + 0013). Never automatic: the UI calls this on Luka's click.

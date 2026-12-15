@@ -7,12 +7,13 @@ import { runSessionRetro } from "../../retro.js";
 import type { TurnRouteDeps } from "../../turnRouteDeps.js";
 
 /** `POST /api/messages/:id/answers`: answers to a question card. */
-export function registerAnswerRoute(infra: Pick<SharedRouteDeps, "app">, ctx: TurnRouteDeps) {
-  const { app } = infra;
-  const {
+export function registerAnswerRoute(
+  { app }: Pick<SharedRouteDeps, "app">,
+  {
     db, onResearchDecisionAnswered, resolveWorkspaceContext, syncResolvedQuestionsToState,
     validateQuestionReply
-  } = ctx;
+  }: TurnRouteDeps
+) {
   app.post("/api/messages/:id/answers", async (c) => {
     const id = c.req.param("id");
     const existing = db.getMessage(id);
@@ -58,9 +59,10 @@ export function registerAnswerRoute(infra: Pick<SharedRouteDeps, "app">, ctx: Tu
 }
 
 /** Distill, and the end-of-walk Say-Back (ADR 0042). */
-export function registerSayBackRoutes(infra: Pick<SharedRouteDeps, "app">, ctx: TurnRouteDeps) {
-  const { app } = infra;
-  const { adapterMap, brainCapture, db, deps, resolveWorkspaceContext } = ctx;
+export function registerSayBackRoutes(
+  { app }: Pick<SharedRouteDeps, "app">,
+  { adapterMap, brainCapture, db, deps, resolveWorkspaceContext }: TurnRouteDeps
+) {
   app.post("/api/threads/:id/distill", async (c) => {
     const threadId = c.req.param("id");
     const thread = db.getThread(threadId);
@@ -135,9 +137,10 @@ export function registerSayBackRoutes(infra: Pick<SharedRouteDeps, "app">, ctx: 
 }
 
 /** The session retro, run now or read (ADR 0025). */
-export function registerRetroRoutes(infra: Pick<SharedRouteDeps, "app">, ctx: TurnRouteDeps) {
-  const { app } = infra;
-  const { db, refuseAutoRunThread, runRetroForThread, runs } = ctx;
+export function registerRetroRoutes(
+  { app }: Pick<SharedRouteDeps, "app">,
+  { db, refuseAutoRunThread, runRetroForThread, runs }: TurnRouteDeps
+) {
   app.post("/api/threads/:id/retro", async (c) => {
     const threadId = c.req.param("id");
     const thread = db.getThread(threadId);

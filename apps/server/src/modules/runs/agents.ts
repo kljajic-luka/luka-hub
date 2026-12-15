@@ -8,12 +8,13 @@ import type { TurnRouteDeps } from "../../turnRouteDeps.js";
 import { resolvePersonaMeta } from "./agentRouting.js";
 
 /** `POST /api/plan` and the Grok persona list. */
-export function registerPlanRoutes(infra: Pick<SharedRouteDeps, "app">, ctx: TurnRouteDeps) {
-  const { app } = infra;
-  const {
+export function registerPlanRoutes(
+  { app }: Pick<SharedRouteDeps, "app">,
+  {
     adapterMap, db, deps, editing, refuseAutoRunThread, resolveExecutionTarget, resolveWorkspaceContext, runs,
     selectionForTurn
-  } = ctx;
+  }: TurnRouteDeps
+) {
   app.post("/api/plan", async (c) => {
     const body = await readJsonBody<
       Plan & { workspaceId?: string; threadId?: string; mode?: string }
@@ -86,12 +87,13 @@ export function registerPlanRoutes(infra: Pick<SharedRouteDeps, "app">, ctx: Tur
 }
 
 /** Grok Bot requests that wait for a reply, and the pack sent to it. */
-export function registerGrokPackRoutes(infra: Pick<SharedRouteDeps, "app">, ctx: TurnRouteDeps) {
-  const { app } = infra;
-  const {
+export function registerGrokPackRoutes(
+  { app }: Pick<SharedRouteDeps, "app">,
+  {
     adapterMap, buildBundleForAgent, db, defaultAutonomousTurnBudget, deps, grokThreadFields,
     resolveWorkspaceContext
-  } = ctx;
+  }: TurnRouteDeps
+) {
   app.get("/api/agents/grok/pending", (c) => {
     const workspaceId = c.req.query("workspaceId") || undefined;
     const threadId = c.req.query("threadId") || undefined;
@@ -198,9 +200,10 @@ export function registerGrokPackRoutes(infra: Pick<SharedRouteDeps, "app">, ctx:
 }
 
 /** Grok Bot replies: the hub-drop poll and a pasted reply. */
-export function registerGrokReplyRoutes(infra: Pick<SharedRouteDeps, "app">, ctx: TurnRouteDeps) {
-  const { app } = infra;
-  const { adapterMap, deps, grokDropPoller, ingestGrokReply } = ctx;
+export function registerGrokReplyRoutes(
+  { app }: Pick<SharedRouteDeps, "app">,
+  { adapterMap, deps, grokDropPoller, ingestGrokReply }: TurnRouteDeps
+) {
   app.post("/api/agents/grok/poll", async (c) => {
     if (!grokDropPoller) {
       return c.json({ configured: false, polled: false, ingested: 0, skipped: 0, notModified: false });

@@ -1,11 +1,6 @@
 import {
-  composeTidyFrame,
-  tidyChoiceQuestion,
-  type TidyFrameChoice,
-  type TidyFrameContext,
-  type TidyFrameQuestion,
-  type TidyRefChip,
-  type TidyRefChoice
+  composeTidyFrame, tidyChoiceQuestion, type TidyFrameChoice, type TidyFrameContext, type TidyFrameQuestion,
+  type TidyRefChip, type TidyRefChoice
 } from "@luka-ai-hub/core";
 import path from "node:path";
 import type { TidyChipQuestion } from "../../tidy/cleanPrompt.js";
@@ -24,8 +19,7 @@ export function tidyFrameMetadata(choice: TidyFrameChoice | null | undefined, co
 }
 
 /** Tidy up's file index and the frame lookups a send needs (ADR 0061). */
-export function createTidyFrame(ctx: Pick<TurnRouteDeps, "db" | "hubDir">) {
-  const { db, hubDir } = ctx;
+export function createTidyFrame({ db, hubDir }: Pick<TurnRouteDeps, "db" | "hubDir">) {
   // Tidy up's derived index of each workspace's files (ADR 0061 decision 3).
   const tidyIndexes = new TidyIndexes(path.join(hubDir, ".hub", "tidy-index"));
   /** The workspace's index, brought up to date. Null where there is no repository to read. */

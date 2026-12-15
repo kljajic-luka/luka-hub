@@ -1,13 +1,6 @@
 import {
-  type AgentResponse,
-  buildUserPromptWithAttachments,
-  classifyUsageSignal,
-  type FileChangeSummary,
-  formatGrokPackedPrompt,
-  type GrokBatonContext,
-  type HandoffIntentMode,
-  inferContextWindow,
-  isTurnProvenance,
+  type AgentResponse, buildUserPromptWithAttachments, classifyUsageSignal, type FileChangeSummary,
+  formatGrokPackedPrompt, type GrokBatonContext, type HandoffIntentMode, inferContextWindow, isTurnProvenance,
   sanitizeContextUsage
 } from "@luka-ai-hub/core";
 import { randomUUID } from "node:crypto";
@@ -24,9 +17,9 @@ import type { TurnRouteDeps } from "../../turnRouteDeps.js";
 import { resolvePersonaMeta } from "./agentRouting.js";
 
 /** `POST /api/chat`: one turn, answered when it ends. */
-export function registerChatRoute(infra: Pick<SharedRouteDeps, "app">, ctx: TurnRouteDeps) {
-  const { app } = infra;
-  const {
+export function registerChatRoute(
+  { app }: Pick<SharedRouteDeps, "app">,
+  {
     adapterMap, buildResumeFallbackContext, buildTurnContext, checkClaude, db, defaultAutonomousTurnBudget,
     dispatchBatonIfNeeded, dropResetWaits, earlierSendResponse, editing, finalizeCompletedTurn,
     findEarlierSend, getGrokDropPoller, grokThreadFields, pinSelectionForTurn, prepareChatHandoff,
@@ -35,7 +28,8 @@ export function registerChatRoute(infra: Pick<SharedRouteDeps, "app">, ctx: Turn
     resolvePictureDeliveryPolicy, resolveTurnAgentRoute, resolveTurnExecutionMode, resolveWorkspaceContext,
     runs, saveUserTurn, selectionForTurn, shouldInjectBatonHint, startPersonaChatTurn, threadNamer,
     turnAttachmentFields, writerLabel
-  } = ctx;
+  }: TurnRouteDeps
+) {
   app.post("/api/chat", async (c) => {
     const body = await readJsonBody<{
       agent?: string;
