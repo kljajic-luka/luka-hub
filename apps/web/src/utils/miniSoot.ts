@@ -77,8 +77,9 @@ const INK: Record<string, string> = { b: "#4b4b54", s: "#383840", l: "#62626c", 
 const EYES: Record<EyeTone, string> = { lilac: "#b3b1fc", amber: "#fdbe45", dim: "#97979e" };
 
 /** One SVG path per colour, each pixel run a 1 px tall rectangle on whole pixels. */
-export function miniSootPaths(state: MiniSootState): Array<{ fill: string; d: string }> {
+export function miniSootPaths(state: MiniSootState, home = false): Array<{ fill: string; d: string }> {
   const { grid, eye } = MINI_SOOT[state];
+  const eyeFill = home && eye === "amber" ? "#ffae85" : EYES[eye];
   const byFill = new Map<string, string>();
   grid.forEach((row, y) => {
     let x = 0;
@@ -87,7 +88,7 @@ export function miniSootPaths(state: MiniSootState): Array<{ fill: string; d: st
       let end = x + 1;
       while (end < SIZE && row[end] === c) end += 1;
       if (c !== ".") {
-        const fill = c === "E" ? EYES[eye] : INK[c]!;
+        const fill = c === "E" ? eyeFill : INK[c]!;
         byFill.set(fill, `${byFill.get(fill) ?? ""}M${x} ${y}h${end - x}v1h-${end - x}z`);
       }
       x = end;

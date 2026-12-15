@@ -134,6 +134,9 @@ describe("mini Soot (ADR 0066 decision 3)", () => {
 
   it("paints whole pixels only", () => {
     const paths = miniSootPaths("needs-you");
+    expect(paths.some((p) => p.fill === "#fdbe45")).toBe(true);
+    expect(miniSootPaths("needs-you", true)).toEqual(paths.map((p) => p.fill === "#fdbe45" ? { ...p, fill: "#ffae85" } : p));
+    for (const state of ["working", "done-unreviewed", "error"] as const) expect(miniSootPaths(state, true)).toEqual(miniSootPaths(state));
     expect(paths.length).toBeGreaterThan(2);
     for (const { d } of paths) expect(d).toMatch(/^(M\d+ \d+h\d+v1h-\d+z)+$/);
     // The poses differ, so a state is never a recolour of another.

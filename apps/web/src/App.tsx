@@ -125,6 +125,7 @@ import { emptyDraftOrigin, notePaste, turnProvenance, type DraftOrigin, type Tur
 import { changesSummary, contextSummary, healthSummary } from "./utils/inspectorOverview.ts";
 import { contextBreakdown, feedbackPrompt, filesReadTokens, loadedMemoryFiles } from "./utils/contextBreakdown.ts";
 import { LineTotals } from "./components/LineTotals.tsx";
+import { HomeSoot } from "./mascot/homeSoot.ts";
 import { LivingBuddy } from "./components/LivingBuddy.tsx";
 import { MessageList } from "./components/MessageList.tsx";
 import { useAutoRunPage } from "./hooks/useAutoRunPage.ts";
@@ -7402,9 +7403,11 @@ export function App() {
         ref={sidebarRef}
         className={`safe-pt relative z-20 hidden shrink-0 flex-col min-[900px]:flex ${nativeSidebar.native ? "" : "bg-surface-sidebar hairline-r"}`}
       >
-        {nativeSidebar.native
-          ? nativeSidebar.root && createPortal(renderSidebar({ collapsed: false }), nativeSidebar.root)
-          : renderSidebar({ collapsed: sidebarCollapsed, onToggleCollapse: handleToggleSidebarRail })}
+        <HomeSoot.Provider value={homeB}>
+          {nativeSidebar.native
+            ? nativeSidebar.root && createPortal(renderSidebar({ collapsed: false }), nativeSidebar.root)
+            : renderSidebar({ collapsed: sidebarCollapsed, onToggleCollapse: handleToggleSidebarRail })}
+        </HomeSoot.Provider>
         {!nativeSidebar.native && !sidebarCollapsed && (
           <SidebarResizeHandle
             width={sidebarWidth}
@@ -8179,7 +8182,7 @@ export function App() {
                 )}
 
                 {selectedAgent === "claude" && <ClaudeRecovery />}
-                {!blockedClaude && !jobPage && renderLivingBuddy()}
+                {!blockedClaude && !jobPage && <HomeSoot.Provider value={homeB}>{renderLivingBuddy()}</HomeSoot.Provider>}
 
                 {nativeComposer && tidyHere && <TidyRow {...tidyRowProps} state={tidyHere} placement="dock" />}
                 {nativeComposer && missingBytesKey === attachmentStripKey && (

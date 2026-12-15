@@ -1,3 +1,4 @@
+import { fullerReference } from "./fullerReference.ts";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
@@ -18,9 +19,9 @@ import {
 import { FIDGETS, FIDGET_LABELS, IDLE_TIMING, PLEASED_POSE, REST_POSE, SLEEP_POSE, fidgetPose, finishPose, finishTicks, type Fidget, type FinishClip, type IdlePose } from "../src/mascot/rig/idleSpec.ts";
 import { createSeededRandom } from "../src/mascot/rig/life.ts";
 import { TICK_MS, type RigState } from "../src/mascot/rig/motion.ts";
-import { RIG_ART } from "../src/mascot/rig/parts.ts";
+import { HOME_ART, RIG_ART } from "../src/mascot/rig/parts.ts";
 import type { DrawOp } from "../src/mascot/rig/pose.ts";
-import { PixelBuddy, RIG_PAD, type BuddyHold, type PixelBuddyOptions } from "../src/mascot/rig/renderer.ts";
+import { PixelBuddy, HOME_PAD, RIG_PAD, type BuddyHold, type PixelBuddyOptions } from "../src/mascot/rig/renderer.ts";
 import { createRigClock, type RigClock } from "../src/mascot/rig/scheduler.ts";
 import { createFlourishBook, decideFlourish, FLOURISHES, type FlourishContext } from "../src/utils/companionPolicy.ts";
 // Dependency-free PNG codec from the art tools.
@@ -79,7 +80,7 @@ interface Mock {
 }
 
 /** The mock's bar canvas: 56 x 48, one canvas pixel per art pixel, feet on the bottom edge. */
-function runMock(random: () => number = Math.random): Mock {
+function runMock(random: () => number = Math.random, home = false): Mock {
   const pixels = new Map<string, string>();
   const ctx = {
     fillStyle: "",
@@ -90,7 +91,17 @@ function runMock(random: () => number = Math.random): Mock {
   };
   const el = { width: 56, height: 48, dataset: {} as Record<string, string>, getContext: () => ctx, getBoundingClientRect: () => ({ left: 0, top: 0, width: 56, height: 48, bottom: 48, right: 56 }) };
   const sandbox: Record<string, unknown> = { __random: random, __el: el };
-  vm.runInNewContext(MOCK_SCRIPT, sandbox);
+  if (home) {
+    // Apply Idle C's stretch, breath and tuft changes to the Fuller silhouette.
+    sandbox.__home = (frame: { g: string[]; eye: string }, pose: Partial<IdlePose> | string, draw: (shape: object) => string[]) => {
+      const seated = pose === "sit" || pose === "sitBlink";
+      const g = fullerReference(frame, seated, (shape) => typeof pose === "string" ? draw(shape) :
+        draw({ ...shape, a: (pose.a ?? 12) + 2, b: (pose.b ?? 10.5) + 2, tufts: pose.tufts }));
+      return { ...frame, g };
+    };
+  }
+  const frame = "p||art.get(JSON.stringify(pose))";
+  vm.runInNewContext(home ? MOCK_SCRIPT.replace(frame, `__home(${frame},pose,soot)`) : MOCK_SCRIPT, sandbox);
   const call = (name: string) => sandbox[name] as (...args: unknown[]) => unknown;
   return {
     set: (name, value) => void call("__set")(name, value),
@@ -139,72 +150,76 @@ function differences(a: Picture, b: Picture): number {
   return n;
 }
 
-describe("the poses of Idle C, pixel for pixel", () => {
+describe.each([["Thread", RIG_ART], ["Home", HOME_ART]] as const)("%s poses of Idle C, pixel for pixel", (surface, art) => {
+  const render = (pose: IdlePose) => idleOps(pose, art);
   it("draws all eight fidgets as the mock does, on each of their ten ticks", () => {
-    const mock = runMock();
+    const mock = runMock(Math.random, surface === "Home");
     for (const fidget of FIDGETS) {
       for (let g = 0; g < IDLE_TIMING.fidgetTicks; g += 1) {
         mock.set("gesture", FIDGET_LABELS[fidget]);
         mock.set("gestureAt", 0);
         mock.set("now", g * 125);
         mock.draw();
-        const ours = rigPicture(idleOps(fidgetPose(fidget, g)));
+        const ours = rigPicture(render(fidgetPose(fidget, g)));
         expect(ours.size, `${fidget} ${g}`).toBeGreaterThan(300);
         expect(differences(ours, mock.picture()), `${fidget}, tick ${g}`).toBe(0);
       }
     }
   });
 
-  it("draws the rest pose, the blink, the breath, the glance and the eyes on the pointer as the mock does", () => {
-    const mock = runMock();
+  it.each([6000, 6125, 6625, 6750, 9000])("matches rest, blink, breath, glance and pointer at %i ms", (now) => {
+    const mock = runMock(Math.random, surface === "Home");
     const life = (extra: Partial<IdleLife>): IdleLife => ({ ...createIdleLife(0), ...extra });
     let checked = 0;
-    for (const now of [6000, 6125, 6625, 6750, 9000]) {
-      for (const blinkTick of [-1, 0, 1, 2, 3]) {
-        for (const glance of [false, true]) {
-          for (const [px, py] of [[-999, -999], [0, 0], [-40, 0], [40, 0], [0, -40], [0, 40], [60, -60], [-8, 8], [9, -9], [84, 84], [85, 85], [119, 0], [0, 120]] as const) {
-            const blinkAt = blinkTick < 0 ? -2000 : now - blinkTick * 125;
-            const lookAt = glance ? now - 500 : -2000;
-            mock.set("gesture", "");
-            mock.set("gestureAt", -2000);
-            mock.set("idleTime", 5000);
-            mock.set("now", now);
-            mock.set("blinkAt", blinkAt);
-            mock.set("lookAt", lookAt);
-            // The mock measures from the middle of its canvas, a quarter up from the bottom.
-            mock.set("pointer", [28 + px, 36 + py]);
-            mock.draw();
-            const pose = idlePoseAt(life({ blinkAt, glanceAt: lookAt, cursor: cursorGaze(px, py) }), now);
-            expect(differences(rigPicture(idleOps(pose)), mock.picture()), `now ${now}, blink ${blinkTick}, glance ${glance}, pointer ${px},${py}`).toBe(0);
-            checked += 1;
-          }
+    // Several pointer positions map to one gaze. Rasterise each distinct pose once,
+    // but still compare every input against the board at this clock sample.
+    const pictures = new Map<string, Picture>();
+    for (const blinkTick of [-1, 0, 1, 2, 3]) {
+      for (const glance of [false, true]) {
+        for (const [px, py] of [[-999, -999], [0, 0], [-40, 0], [40, 0], [0, -40], [0, 40], [60, -60], [-8, 8], [9, -9], [84, 84], [85, 85], [119, 0], [0, 120]] as const) {
+          const blinkAt = blinkTick < 0 ? -2000 : now - blinkTick * 125;
+          const lookAt = glance ? now - 500 : -2000;
+          mock.set("gesture", "");
+          mock.set("gestureAt", -2000);
+          mock.set("idleTime", 5000);
+          mock.set("now", now);
+          mock.set("blinkAt", blinkAt);
+          mock.set("lookAt", lookAt);
+          // The mock measures from the middle of its canvas, a quarter up from the bottom.
+          mock.set("pointer", [28 + px, 36 + py]);
+          mock.draw();
+          const pose = idlePoseAt(life({ blinkAt, glanceAt: lookAt, cursor: cursorGaze(px, py) }), now);
+          const key = JSON.stringify(pose);
+          if (!pictures.has(key)) pictures.set(key, rigPicture(render(pose)));
+          expect(differences(pictures.get(key)!, mock.picture()), `now ${now}, blink ${blinkTick}, glance ${glance}, pointer ${px},${py}`).toBe(0);
+          checked += 1;
         }
       }
     }
-    expect(checked).toBe(5 * 5 * 2 * 13);
+    expect(checked).toBe(5 * 2 * 13);
   });
 
   it("draws sleep as the mock does on all 80 ticks of its cycle: the pose and each step of the Z", () => {
-    const mock = runMock();
+    const mock = runMock(Math.random, surface === "Home");
     const seen = new Set<string>();
     for (let t = 0; t < 2 * IDLE_TIMING.sleepCycleTicks; t += 1) {
       mock.set("idleTime", IDLE_TIMING.sleepAfterMs + t * 125);
       mock.draw();
       const pose = idlePoseAt({ ...createIdleLife(0), asleepAt: 0 }, t * 125);
-      expect(differences(rigPicture(idleOps(pose)), mock.picture()), `asleep, tick ${t}`).toBe(0);
+      expect(differences(rigPicture(render(pose)), mock.picture()), `asleep, tick ${t}`).toBe(0);
       seen.add(String(pose.z));
     }
     expect([...seen].sort()).toEqual(["0", "1", "2", "3", "4", "5", "6", "7", "null"]);
   });
 
   it("draws Finish A as the mock does: the hop, the nod, and the return with its wake and its card", () => {
-    const mock = runMock();
+    const mock = runMock(Math.random, surface === "Home");
     const check = (clip: FinishClip, kind: "card" | "hop" | "nod", first: number) => {
       for (let g = 0; g <= finishTicks(clip); g += 1) {
         // After its nod the mock goes back to rest; ours stays pleased, as its Status A does.
         if (clip === "nod" && g === finishTicks(clip)) continue;
         mock.finish(kind, first + g);
-        const ours = rigPicture(idleOps(finishPose(clip, g)));
+        const ours = rigPicture(render(finishPose(clip, g)));
         expect(ours.size, `${clip} ${g}`).toBeGreaterThan(300);
         expect(differences(ours, mock.picture()), `${clip}, tick ${g}`).toBe(0);
       }
@@ -224,12 +239,13 @@ describe("the poses of Idle C, pixel for pixel", () => {
     for (const fidget of FIDGETS) for (let g = 0; g < 10; g += 1) poses.push(fidgetPose(fidget, g));
     for (const clip of ["hop", "nod", "return"] as const) for (let g = 0; g <= finishTicks(clip); g += 1) poses.push(finishPose(clip, g));
     for (const pose of poses) {
-      const ops = idleOps(pose);
-      expect(ops.length).toBeGreaterThanOrEqual(3);
+      const ops = render(pose);
+      const pad = surface === "Home" ? HOME_PAD : RIG_PAD;
+      expect(ops.length).toBeGreaterThanOrEqual(surface === "Home" ? 2 : 3);
       for (const op of ops) {
         const p = RIG_ART.parts[op.part]!;
         expect(op.x % 2 === 0 && op.y % 2 === 0, `${op.part} on whole art pixels`).toBe(true);
-        expect(op.x >= -RIG_PAD && op.y >= -RIG_PAD && op.x + p.w <= 64 + RIG_PAD && op.y + p.h <= 64 + RIG_PAD, `${op.part} at ${op.x},${op.y}`).toBe(true);
+        expect(op.x >= -pad && op.y >= -pad && op.x + p.w <= 64 + pad && op.y + p.h <= 64 + pad, `${op.part} at ${op.x},${op.y}`).toBe(true);
       }
       expect([...rigPicture(ops).values()].includes("torn")).toBe(false);
     }
@@ -606,10 +622,10 @@ describe("Soot at rest on the shared clock", () => {
     expect(buddy.idlePose).toBeNull();
   });
 
-  it("stands still under every hold, awake or asleep, with no timer left", () => {
+  it.each([false, true])("stands still under every hold, awake or asleep, with no timer left (Home %s)", (home) => {
     for (const hold of ["still", "unseen"] as BuddyHold[]) {
       for (const sleeping of [false, true]) {
-        const buddy = make();
+        const buddy = make("idle", { home });
         if (sleeping) buddy.sleepNow();
         // A changing picture first, or "nothing drew" would prove nothing.
         expect(during(20 * SECOND), `moves before ${hold}`).toBeGreaterThan(3);

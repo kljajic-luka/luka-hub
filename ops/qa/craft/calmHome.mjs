@@ -18,6 +18,39 @@ const rect = (page, selector) =>
 const controls = (page) =>
   page.evaluate(`[...document.querySelector(${JSON.stringify(BAR)}).querySelectorAll("button, textarea")].filter((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; }).map((e) => e.getAttribute("aria-label") || e.textContent.trim())`);
 
+// Read the real backing pixels. A filtered atlas edge, a thread eye or a fractional
+// device scale must fail even when the story text and layout are correct.
+async function checkSoot(page, mode) {
+  const result = await page.evaluate(`(() => {
+    const lane = document.querySelector("[data-home-dock] .buddy-lane");
+    const status = [...lane.querySelectorAll('[role="status"]')].map(e => e.textContent);
+    const canvas = lane.querySelector("canvas");
+    if (!canvas) return { status };
+    const ctx = canvas.getContext("2d");
+    const { width, height } = canvas;
+    const pixels = ctx.getImageData(0, 0, width, height).data;
+    const colours = new Set();
+    for (let i = 0; i < pixels.length; i += 4) {
+      if (pixels[i + 3]) colours.add([...pixels.slice(i, i + 4)].join(","));
+    }
+    return { status, colours: [...colours].sort(), smoothing: ctx.imageSmoothingEnabled,
+      css: getComputedStyle(canvas).imageRendering, width,
+      deviceWidth: Math.round(canvas.getBoundingClientRect().width * devicePixelRatio),
+      decorative: !!canvas.closest('[aria-hidden="true"]') };
+  })()`);
+  assert.equal(result.status.length, 1, "one Home announcement");
+  assert.match(result.status[0], /^Needs you/);
+  if (mode !== "on") {
+    assert.equal(result.width, undefined, mode + " keeps the story without a canvas");
+    return;
+  }
+  assert.equal(result.decorative, true);
+  assert.equal(result.smoothing, false);
+  assert.equal(result.css, "pixelated");
+  assert.equal(result.width, result.deviceWidth);
+  assert.deepEqual(result.colours, ["75,75,84,255", "56,56,64,255", "98,98,108,255", "255,255,255,255", "255,174,133,255", "200,123,91,255"].sort());
+}
+
 export async function home(browser, scratch, out) {
   fs.mkdirSync(scratch, { recursive: true });
   const shot = shots(out, "home");
@@ -47,6 +80,10 @@ export async function home(browser, scratch, out) {
         assert.deepEqual(await rect(page, BAR), bar, `${theme}: the story moved the bar`);
         const story = await rect(page, "[data-home-story]");
         assert.ok(bar[1] - (story[1] + story[3]) >= 49, `${theme}: the story ends 50 above the bar (${story} / ${bar})`);
+        const footer = await rect(page, "[data-home-footer]");
+        const box = await rect(page, "[data-home-dock] .calm-passive");
+        assert.ok(box && box[1] >= footer[1] && box[1] + box[3] === bar[1], "the full 40 px companion and status fit above the bar without clipping");
+        await checkSoot(page, "on");
         await shot(page, `story-${theme}`);
         assert.deepEqual(await accessibilityIssues(page), [], `${theme}: Home B with a story`);
 
@@ -72,6 +109,14 @@ export async function home(browser, scratch, out) {
         assert.equal(await page.evaluate(`Boolean(document.querySelector('[data-home="b"]'))`), false, `${theme}: no Home B with Calm UI off`);
         assert.equal(await page.evaluate(`document.querySelector(${JSON.stringify(COMPOSER)})?.value ?? null`), "Two lines for Rhythm,\nand a second one.", `${theme}: the draft survived Calm UI off`);
         notes.push(`${theme}: bar ${bar.join(",")}, 5 controls, story ends ${bar[1] - (story[1] + story[3])} px above`);
+      });
+    }
+    for (const [companion, scale] of [["on", 1.25], ["on", 2], ["quiet", 1], ["off", 1]]) {
+      await withCalmPage(browser, hub.base, { thread: false, companion, scale, reducedMotion: true }, async (page) => {
+        await page.press("Meta+n");
+        await page.waitFor('[data-home-story="needs"]');
+        await page.sleep(400);
+        await checkSoot(page, companion);
       });
     }
   });

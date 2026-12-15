@@ -24,10 +24,10 @@
 
 [data-home="b"] {
   /* Geometry of the reference (1200 × 740): the bar is 130 high, its middle on the window's
-     middle; the story ends 50 above it; Soot's lane overlaps the bar's edge by 3. */
+     middle; the story ends 50 above it; the footer must show the full 40 px companion box. */
   --home-bar-h: 130px;
   --home-bar-w: 646px;
-  --home-lane: 27px;
+  --home-lane: 40px;
   --home-story-gap: 50px;
   --home-write: 17px;
   --home-question: 22px;
@@ -85,6 +85,18 @@
   top: 0;
   right: 0;
   left: 0;
+  height: var(--home-lane);
+}
+/* Centre the sprite 36 px in, as in B. Keep the 44 px hit area and never scale the pixels. */
+[data-home="b"] .calm-lane .buddy-walker {
+  left: 14px;
+  will-change: auto;
+}
+[data-home="b"] .calm-lane .buddy-side {
+  bottom: 11px;
+}
+[data-home="b"] .calm-lane .buddy-button:active {
+  scale: 1;
 }
 /* Banners and hints go under the bar: the bar's place is the same in every state. */
 [data-home="b"] [data-home-dock] > form {

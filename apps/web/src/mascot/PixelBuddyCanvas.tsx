@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type Ref } from "react";
+import { HomeSoot } from "./homeSoot.ts";
+import { useContext, useEffect, useRef, useState, type Ref } from "react";
 import { askFlourish, watchDecorationHold, watchInput } from "../motion/governor.ts";
 import type { MascotState } from "../types.ts";
 import { useCalmUi } from "../utils/calmUi.ts";
@@ -14,7 +15,7 @@ import { cursorGaze } from "./rig/idle.ts";
 import { IDLE_TIMING, type Fidget } from "./rig/idleSpec.ts";
 import type { IdleBehaviour } from "./rig/life.ts";
 import { RIG_ART } from "./rig/parts.ts";
-import { loadRigAtlas, PixelBuddy, RIG_PAD, type BuddyMode, type PixelBuddyControls } from "./rig/renderer.ts";
+import { loadRigAtlas, HOME_PAD, PixelBuddy, RIG_PAD, type BuddyMode, type PixelBuddyControls } from "./rig/renderer.ts";
 import { rigClock } from "./rig/scheduler.ts";
 
 /** Reduce Motion from the media query or the native shell (`data-reduce-motion`, ADR 0048 E2). */
@@ -98,9 +99,15 @@ export function PixelBuddyCanvas({
   latest.current = { state, reduced, immediate, mode, speedMultiplier, onIdleBehaviour, onUnavailable };
   const { px, offset } = rigDisplaySize(size);
   // Room for the sway, the hops, the sleep Z and the summary card (slices 07 and 09). The box keeps its size.
-  const pad = calm ? RIG_PAD : 0;
+  const home = useContext(HomeSoot) && mode === "full";
+  const pad = home ? HOME_PAD : calm ? RIG_PAD : 0;
   const cells = RIG_ART.grid + 2 * pad;
-  const imageRendering = rigImageRendering(px, useDevicePixelRatio());
+  const dpr = useDevicePixelRatio();
+  // One art pixel spans two rig cells. Rasterise Home directly at whole device pixels,
+  // keeping the feet and centre anchored even at fractional browser zoom.
+  const unit = home ? Math.max(1, Math.floor(dpr)) / 2 : 1;
+  const extent = home ? cells * unit / dpr : (cells * px) / RIG_ART.grid;
+  const imageRendering = home ? "pixelated" : rigImageRendering(px, dpr);
 
   // Create the renderer once the shared atlas has loaded.
   useEffect(() => {
@@ -117,7 +124,9 @@ export function PixelBuddyCanvas({
     loadRigAtlas()
       .then((atlas) => {
         if (cancelled) return;
+        ctx.setTransform(unit, 0, 0, unit, 0, 0);
         const buddy = new PixelBuddy(ctx, atlas, {
+          home,
           state: latest.current.state,
           reducedMotion: latest.current.reduced,
           mode: latest.current.mode,
@@ -160,8 +169,7 @@ export function PixelBuddyCanvas({
       buddyRef.current = null;
       assignRef(controlsRef, null);
     };
-    // Once per clock; controlsRef is a stable ref object from the caller.
-  }, [calm]);
+  }, [calm, home, unit, pad]);
 
   // State changes go through the driver's minimum hold.
   useEffect(() => {
@@ -291,14 +299,14 @@ export function PixelBuddyCanvas({
     >
       <canvas
         ref={canvasRef}
-        width={cells}
-        height={cells}
+        width={cells * unit}
+        height={cells * unit}
         style={{
           position: "absolute",
-          left: offset - (pad * px) / RIG_ART.grid,
-          top: offset - (pad * px) / RIG_ART.grid,
-          width: (cells * px) / RIG_ART.grid,
-          height: (cells * px) / RIG_ART.grid,
+          left: home ? (size - extent) / 2 : offset - (pad * px) / RIG_ART.grid,
+          top: home ? size - (pad + RIG_ART.baselineY) * unit / dpr : offset - (pad * px) / RIG_ART.grid,
+          width: extent,
+          height: extent,
           imageRendering,
           pointerEvents: "none"
         }}
