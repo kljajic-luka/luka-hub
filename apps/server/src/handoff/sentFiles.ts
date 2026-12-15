@@ -100,11 +100,11 @@ export function extractFileRequest(text: string, messages: readonly MessageRecor
   if (!found) return { cleanedText: text };
   const latest = latestReceipts(messages);
   const unique = [...new Map(asked.map((entry) => [entry.id, entry])).values()];
-  const states_ = states(unique.map((entry) => entry.id).filter((id) => latest.has(id)));
+  const known = states(unique.map((entry) => entry.id).filter((id) => latest.has(id)));
   const files: MessageAttachmentReceipt[] = [];
   for (const entry of unique) {
     const sent = latest.get(entry.id)?.receipt;
-    if (!sent || unavailableReason(states_.get(entry.id)) || files.length >= SENT_FILE_REQUEST_MAX) continue;
+    if (!sent || unavailableReason(known.get(entry.id)) || files.length >= SENT_FILE_REQUEST_MAX) continue;
     const pages = entry.pages && sent.document?.pageCount ? parsePageRange(entry.pages) : null;
     const inRange = pages?.filter((page) => page <= (sent.document?.pageCount ?? 0));
     files.push(inRange?.length ? { ...sent, selection: withSelectedPages(sent.selection ?? null, inRange) } : sent);

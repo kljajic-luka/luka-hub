@@ -48,7 +48,8 @@ export function createFinalize(t: TurnEngine): Pick<TurnEngine, "finalizeComplet
         : { cleanedText: extractedBaton.cleanedText, readmeMarkdown: null, ledgerRowsMarkdown: null };
     // An engine asks to read files sent earlier in this thread (ADR 0064 decision 15).
     const extractedFiles =
-      t.deps.attachmentsEnabled && threadId && !opts.errorMsg && !opts.pending && !opts.cancelled && extractedLanding.cleanedText
+      t.deps.attachmentsEnabled && threadId && !opts.errorMsg && !opts.pending && !opts.cancelled &&
+      extractedLanding.cleanedText?.includes("```hub-files")
         ? extractFileRequest(extractedLanding.cleanedText, db.listMessages(threadId), (ids) => db.handoffs.sentFileStates(threadId, ids))
         : { cleanedText: extractedLanding.cleanedText };
     const cleanedText = extractedFiles.cleanedText;
