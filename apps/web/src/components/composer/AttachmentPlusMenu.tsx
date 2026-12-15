@@ -1,6 +1,8 @@
 import * as Popover from "@radix-ui/react-popover";
 import {
   Camera,
+  Check,
+  ChevronDown,
   Command,
   Folder,
   FolderOpen,
@@ -24,10 +26,21 @@ export interface PlusMenuRow {
   run: () => void;
 }
 
+/**
+ * Home B (Calm slice 10e): the + and the draft's project are one control. Its menu starts with
+ * where the draft goes; another project is "Move this draft here" (R23), never "open it" (R17).
+ */
+interface PlusMenuProject {
+  name: string;
+  destinations: Array<{ id: string; name: string; current: boolean }>;
+  onMove: (workspaceId: string) => void;
+}
+
 export interface AttachmentPlusMenuProps {
   /** False: file attachments are off, so the menu has no picker rows. */
   attach?: boolean;
   extra?: PlusMenuRow[];
+  project?: PlusMenuProject;
   touch?: boolean;
   onPickPhotos: () => void;
   onPickCamera: () => void;
@@ -44,6 +57,7 @@ const KEEPS_TYPING = { "data-keeps-typing": true } as const;
 export function AttachmentPlusMenu({
   attach = true,
   extra,
+  project,
   touch = false,
   onPickPhotos,
   onPickCamera,
@@ -112,15 +126,30 @@ export function AttachmentPlusMenu({
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger asChild>
-        <button
-          type="button"
-          data-attachment-plus-trigger
-          aria-label="Attach files or open actions"
-          title="Attach files or open actions (⌘K)"
-          className="btn-icon btn-icon-sm !h-8 !w-8 shrink-0 data-[state=open]:bg-surface-hover"
-        >
-          <Plus className="h-[18px] w-[18px]" />
-        </button>
+        {project ? (
+          <button
+            type="button"
+            data-attachment-plus-trigger
+            data-home-project
+            aria-label={`${project.name}: where this draft goes. Move it, attach files or open actions`}
+            title={`${project.name}: move this draft, attach files or open actions`}
+            className="home-project press"
+          >
+            <Plus aria-hidden className="h-4 w-4 shrink-0" strokeWidth={1.9} />
+            <span className="truncate">{project.name}</span>
+            <ChevronDown aria-hidden className="h-3.5 w-3.5 shrink-0 text-fg-3" strokeWidth={1.9} />
+          </button>
+        ) : (
+          <button
+            type="button"
+            data-attachment-plus-trigger
+            aria-label="Attach files or open actions"
+            title="Attach files or open actions (⌘K)"
+            className="btn-icon btn-icon-sm !h-8 !w-8 shrink-0 data-[state=open]:bg-surface-hover"
+          >
+            <Plus className="h-[18px] w-[18px]" />
+          </button>
+        )}
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Content
@@ -129,10 +158,34 @@ export function AttachmentPlusMenu({
           sideOffset={8}
           collisionPadding={12}
           role="menu"
-          aria-label="Attach files or open actions"
+          aria-label={project ? "Project and actions" : "Attach files or open actions"}
           data-attachment-plus-menu
           className="menu anim-pop att-plus-menu p-1.5"
         >
+          {project && (
+            <>
+              <div role="group" aria-label="Where this draft goes" className="flex flex-col gap-0.5">
+                {project.destinations.map((d) => (
+                  <button
+                    key={d.id}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={d.current}
+                    data-destination={d.id}
+                    onClick={() => runAction(() => (d.current ? undefined : project.onMove(d.id)))}
+                    className="att-plus-item hit-44 !h-auto !py-1.5"
+                  >
+                    {d.current ? <Check aria-hidden className="h-4 w-4 shrink-0 text-fg-2" /> : <Folder aria-hidden className="h-4 w-4 shrink-0 text-fg-2" />}
+                    <span className="flex min-w-0 flex-1 flex-col text-left">
+                      <span className="truncate">{d.name}</span>
+                      <span className="text-caption text-fg-3">{d.current ? "Current destination" : "Move this draft here"}</span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+              <div role="separator" className="att-plus-divider" />
+            </>
+          )}
           {attach && <div className="flex flex-col gap-0.5">{orderedRows}</div>}
           {attach && <div role="separator" className="att-plus-divider" />}
           <button
