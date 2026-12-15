@@ -1,12 +1,11 @@
-import { Reviews, type Selection } from "./uncommitted.js";
+import { Reviews } from "./uncommitted.js";
 import { ChangeHistory, type TurnReview } from "./changeHistory.js";
 import { EditingTurns, type EditingTurn } from "./editingTurns.js";
 import { WriterBusy, WriterQueue, type Writer } from "./writers.js";
 import { CheckoutWatches, type WatchOptions } from "./checkoutWatch.js";
 import { LiveChanges } from "./liveChanges.js";
-import { streamChanges } from "./changesStream.js";
 import { CraftLabError, saveCraftTokens, validateCraftSave } from "./craftLab.js";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import fsSync from "node:fs";
 import os from "node:os";
@@ -29,7 +28,6 @@ import {
   LayeredContextStore,
   Orchestrator,
   parseStateMarkdown,
-  resolveSafePath,
   routePrompt,
   sanitizeContextUsage,
   type AgentActivityItem,
@@ -168,13 +166,14 @@ import { registerResearchRoutes } from "./modules/research/index.js";
 import { registerNeedsYouRoutes, registerNotificationRoutes } from "./modules/notifications/index.js";
 import { registerAttachmentRoutes, registerOutputRoutes } from "./modules/attachments/index.js";
 import { createVoiceModule } from "./modules/voice/index.js";
+import { createChangesModule } from "./modules/changes/index.js";
+import { registerPrRoutes, registerRepoGuardRoute, registerWorkspaceRoutes } from "./modules/repos/index.js";
+import { createWorktreeModule } from "./modules/worktrees/index.js";
 import {
   HubDatabase,
   QuestionConflict,
   isClientSendId,
-  isProjectColor,
   MAX_BOT_TURNS_PER_USER_MESSAGE,
-  PROJECT_COLORS,
   type ChatSendRecord,
   type MessageRecord,
   type RunOutputRecord,
@@ -182,8 +181,7 @@ import {
   type ThreadMode,
   type ThreadRecord,
   type UsageStatus,
-  type WorkspaceRecord,
-  type WorkspaceRolePaths
+  type WorkspaceRecord
 } from "./db.js";
 import { threadCreateReply } from "./infra/db/createReservations.js";
 import {
@@ -194,9 +192,7 @@ import {
   type InteractiveQuestion
 } from "./distill.js";
 import {
-  MAX_INTENTION_CHARS,
   applyKickoffPlanToState,
-  createProjectRepo,
   parseKickoffReply,
   resolveQuestionsInState,
   toKickoffPlanMeta,
@@ -213,25 +209,15 @@ import {
 } from "./outputs.js";
 import {
   assertPersonalGitIdentity,
-  batchAheadCommits,
-  commitGitChanges,
   commitLocalFileIfClean,
-  countAheadCommits,
-  discardGitChanges,
   ensureThreadWorktree,
-  getBranchDiff,
-  getGitDiff,
-  getGitStatus,
   getHeadBranch,
-  getWorktreeActivity,
   GitError,
   invalidateGitCache,
   isGitRepoWithHead,
-  mergeThreadWorktreeToMain,
   renameWorktreeBranch,
   isBranchPublished,
-  resolveUniqueBranchName,
-  type ThreadWorktreeSummary
+  resolveUniqueBranchName
 } from "./git.js";
 import { ACCOUNT_AGENTS, SelectionError, isAccountAgent, type AccountsService } from "./accounts.js";
 import { wantsCodexAhead } from "./codexAhead.js";
@@ -273,17 +259,15 @@ import { startOfLocalDay } from "./usage/kinds.js";
 import { RunManager, upsertRunActivity, type RunSnapshot } from "./runs.js";
 import {
   RolePathError,
-  assertRolePathsInsideRoot,
   isFileRolePath,
   resolveContextInjectionMode,
   resolveRolePath,
   resolveWorkspaceRoles,
-  rootHasAgentsMd,
-  validateRolePaths
+  rootHasAgentsMd
 } from "./workspaceMap.js";
 import { PersonalToolsMonitor } from "./tools.js";
 import type { Transcriber } from "./transcribe.js";
-import { isPathWithinRoot, WorkspaceRegistry, WorkspaceSecurityError } from "./workspaces.js";
+import { WorkspaceRegistry, WorkspaceSecurityError } from "./workspaces.js";
 import { registerWatchRoutes } from "./watch/routes.js";
 import { registerAutoRunRoutes, registerFindingRoutes } from "./autoRun/routes.js";
 import { createJobNamer } from "./autoRun/jobTitle.js";
@@ -295,16 +279,11 @@ import { CommandRunner, type CommandRunnerOptions } from "./commandRuns.js";
 import { CompanyBuilder, type CompanyBuilderOptions } from "./company/builder.js";
 import { craftNoteFinding } from "./autoRun/findings.js";
 import { AutoRunService, findingView, type AutoRunServiceOptions } from "./autoRun/service.js";
-import {
-  getBranchPrStatus,
-  mergeBranchPr,
-  publishBranchPr,
-  type PrCommandRunner
-} from "./gitPr.js";
+import { publishBranchPr, type PrCommandRunner } from "./gitPr.js";
 import { HubNotificationService } from "./notifications.js";
 import type { PushSender } from "./watch/push.js";
 import type { WatchService } from "./watch/service.js";
-import type { RepoGuardCard, RepoGuardDecision, RepoGuardStore } from "./repoGuard.js";
+import type { RepoGuardStore } from "./repoGuard.js";
 import type { BrainDeliveryService } from "./brainDelivery.js";
 import { BrainCaptureService, SayBackError, shouldStartAsBrainstorm } from "./brainCapture.js";
 import { BrainReviewService } from "./brainReview.js";
@@ -1013,31 +992,6 @@ export function createAppServer(deps: AppServerDeps) {
       gitIdentity,
       activeThread
     };
-  };
-
-  const resolveRepoGitDir = async (opts: {
-    workspaceId?: string;
-    threadId?: string;
-  }): Promise<{ workspace: WorkspaceRecord; thread: ThreadRecord | null; targetDir: string }> => {
-    const thread = opts.threadId ? db.getThread(opts.threadId) : null;
-    if (opts.threadId && !thread) {
-      throw new HttpError(404, `Unknown thread: ${opts.threadId}`);
-    }
-    const resolvedWsId = opts.workspaceId || thread?.workspaceId;
-    if (!resolvedWsId) {
-      throw new HttpError(400, "workspaceId or threadId is required");
-    }
-    const { workspace } = resolveWorkspaceContext(resolvedWsId);
-    if (workspace.kind !== "repo") {
-      throw new HttpError(400, "Git worktree operations are only valid for repo workspaces");
-    }
-    if (thread && thread.workspaceId !== workspace.id) throw new HttpError(409, "Thread belongs to a different workspace.");
-    const targetDir = thread?.worktreePath ?? workspace.path;
-    if (Boolean(thread?.worktreePath) !== Boolean(thread?.worktreeBranch) ||
-        !(await fs.lstat(targetDir).catch(() => null))?.isDirectory()) {
-      throw new HttpError(409, "Checkout unavailable. Reload Changes.");
-    }
-    return { workspace, thread, targetDir };
   };
 
   const buildAgentRouteHealth = (workspaceId: string) => {
@@ -3879,38 +3833,7 @@ export function createAppServer(deps: AppServerDeps) {
     return pipeRunToSSE(c, run.id, 0);
   });
 
-  // ADR 0051 decision 4: a repo's hooks and servers the hub has not seen are off for hub
-  // turns and shown once, as a card in the thread whose turn found them.
-  deps.repoGuard?.setAskListener((threadId, card) => {
-    if (!db.getThread(threadId)) return;
-    const what = [
-      card.items.some((i) => i.kind === "hooks") ? "hooks" : null,
-      ...card.items.filter((i) => i.kind === "mcp").map((i) => `the MCP server ${i.name}`)
-    ].filter(Boolean).join(" and ");
-    db.addMessage({
-      threadId,
-      role: "system",
-      agent: "hub",
-      content: `${card.repoName} has ${what} that Claude would run. They stay off for hub turns until you allow them.`,
-      metadata: { repoGuard: card }
-    });
-  });
-
-  app.post("/api/repo-guard/decide", async (c) => {
-    const store = deps.repoGuard;
-    if (!store) throw new HttpError(404, "The repo preflight is off");
-    const body = await readJsonBody<{ messageId?: string; itemId?: string; decision?: string }>(c);
-    const message = typeof body.messageId === "string" ? db.getMessage(body.messageId) : null;
-    const card = message?.metadata?.repoGuard as RepoGuardCard | undefined;
-    const item = card?.items?.find((i) => i.id === body.itemId);
-    if (!message || !card || !item) throw new HttpError(404, "This card could not be found");
-    if (body.decision !== "allow" && body.decision !== "block") throw new HttpError(400, "decision must be allow or block");
-    const decision: RepoGuardDecision = body.decision;
-    store.decide(card.repoRoot, item, decision);
-    const previous = (message.metadata?.repoGuardDecisions ?? {}) as Record<string, RepoGuardDecision>;
-    const updated = db.updateMessageMetadata(message.id, { repoGuardDecisions: { ...previous, [item.id]: decision } });
-    return c.json({ message: updated });
-  });
+  registerRepoGuardRoute(routeInfra, db, deps.repoGuard);
 
   // What waits on Luka, oldest first, for the Mac Dock badge and menu bar (ADR 0048 B2/B3).
   registerNeedsYouRoutes(routeInfra, { db, adapters: deps.adapters, brainDelivery: deps.brainDelivery });
@@ -6701,214 +6624,9 @@ export function createAppServer(deps: AppServerDeps) {
 
   brain.registerCaptureRoute();
 
-  // Phase 1 & 2: Workspaces (with live context summaries), Threads, Usage
-
-  app.get("/api/workspaces", async (c) => {
-    const list = workspaces.listWorkspaces();
-    const enriched = await Promise.all(
-      list.map(async (ws) => {
-        const pendingGrokCount = db.countPendingGrokRequests(ws.id);
-        let summary;
-        try {
-          const { store } = resolveWorkspaceContext(ws.id);
-          summary = await store.getSummary();
-        } catch {
-          summary = {
-            stateHeadline: "Unavailable",
-            openQuestionsCount: 0,
-            ideasCount: 0,
-            adrsCount: 0,
-            decisionsCount: 0,
-            lessonsCount: 0,
-            lastUpdated: null
-          };
-        }
-        let gitChangedCount = 0;
-        let worktrees: ThreadWorktreeSummary[] = [];
-        if (ws.kind === "repo") {
-          try {
-            if (await isGitRepoWithHead(ws.path)) {
-              const [gitStatus, targetBranch] = await Promise.all([
-                getGitStatus(ws.path),
-                getHeadBranch(ws.path)
-              ]);
-              const wtThreads = db
-                .listThreads(ws.id)
-                .filter((t) => !t.autoRunId && t.worktreePath && t.worktreeBranch);
-              const aheadMap = wtThreads.length > 0 ? await batchAheadCommits(ws.path, targetBranch) : null;
-              const wtResults = await Promise.all(
-                wtThreads.map((t) =>
-                  getWorktreeActivity({
-                    repoPath: ws.path,
-                    threadId: t.id,
-                    worktreePath: t.worktreePath!,
-                    worktreeBranch: t.worktreeBranch!,
-                    targetBranch,
-                    ...(aheadMap ? { precomputedAheadCommits: aheadMap.get(t.worktreeBranch!) ?? 0 } : {})
-                  }).catch(() => null)
-                )
-              );
-              worktrees = wtResults.filter(
-                (w): w is ThreadWorktreeSummary =>
-                  Boolean(w && (w.changedCount > 0 || w.aheadCommits > 0))
-              );
-              gitChangedCount =
-                gitStatus.changedCount +
-                worktrees.reduce((sum, w) => sum + w.changedCount, 0);
-            }
-          } catch {
-            gitChangedCount = 0;
-            worktrees = [];
-          }
-        }
-        const { roles, source: rolesSource } = resolveWorkspaceRoles(ws);
-        return {
-          ...ws,
-          roles,
-          rolesSource,
-          summary,
-          pendingGrokCount,
-          gitChangedCount,
-          unmergedWorktreeCount: worktrees.length,
-          worktrees
-        };
-      })
-    );
-    const discover = c.req.query("discover") === "1";
-    if (discover) {
-      return c.json({ workspaces: enriched, discovered: workspaces.discoverRepos() });
-    }
-    return c.json({ workspaces: enriched });
-  });
-
-  app.post("/api/workspaces", async (c) => {
-    const body = await readJsonBody<{
-      name?: string;
-      path?: string;
-      defaultAgent?: string;
-    }>(c);
-    if (!body.path?.trim()) {
-      throw new HttpError(400, "path is required");
-    }
-    try {
-      const workspace = workspaces.registerWorkspace({
-        name: body.name,
-        path: body.path,
-        defaultAgent: body.defaultAgent
-      });
-      return c.json({ workspace }, 201);
-    } catch (err) {
-      if (err instanceof WorkspaceSecurityError) {
-        return c.json({ error: err.message }, 403);
-      }
-      throw new HttpError(400, err instanceof Error ? err.message : "Invalid workspace");
-    }
-  });
-
-  /**
-   * Day one: one sentence of intention becomes a project (git repo with a seeded STATE.md under the
-   * projects root), a registered workspace and a kickoff thread. The caller sends `kickoffPrompt`
-   * as the first turn so progress streams like any other run.
-   */
-  app.post("/api/projects", async (c) => {
-    const body = await readJsonBody<{ intention?: string; name?: string; defaultAgent?: string }>(c);
-    const intention = body.intention?.trim() ?? "";
-    if (!intention) {
-      throw new HttpError(400, "Say what you want to start, in a sentence or two.");
-    }
-    if (intention.length > MAX_INTENTION_CHARS) {
-      throw new HttpError(400, `Keep the intention under ${MAX_INTENTION_CHARS} characters.`);
-    }
-    const requestedAgent = body.defaultAgent?.trim();
-    if (requestedAgent && !adapterMap.has(requestedAgent)) {
-      throw new HttpError(400, `Unknown agent: ${requestedAgent}`);
-    }
-    let project;
-    try {
-      project = await createProjectRepo({
-        projectsRoot: workspaces.projectsRoot,
-        intention,
-        name: body.name,
-        personalGitName: deps.personalGitName,
-        personalGitEmail: deps.personalGitEmail
-      });
-    } catch (err) {
-      throw new HttpError(
-        err instanceof GitError ? 400 : 500,
-        err instanceof Error ? err.message : "Could not create the project"
-      );
-    }
-    try {
-      const workspace = workspaces.registerWorkspace({
-        name: project.name,
-        path: project.path,
-        defaultAgent: requestedAgent
-      });
-      const thread = createExecutionThread({
-        workspaceId: workspace.id,
-        title: `Kickoff: ${project.name}`,
-        activeAgent: workspace.defaultAgent,
-        mode: deps.alwaysEdit ? "edit" : "ask"
-      });
-      return c.json({ workspace, thread, kickoffPrompt: project.kickoffPrompt }, 201);
-    } catch (err) {
-      await fs.rm(project.path, { recursive: true, force: true });
-      if (err instanceof WorkspaceSecurityError) {
-        return c.json({ error: err.message }, 403);
-      }
-      throw new HttpError(400, err instanceof Error ? err.message : "Could not register the project");
-    }
-  });
-
-  /**
-   * Edits a repo workspace's role map (ADR 0014). `roles: null` clears the saved map so the
-   * workspace falls back to its preset or the hub conventions.
-   */
-  app.patch("/api/workspaces/:id", async (c) => {
-    const id = c.req.param("id");
-    const body = await readJsonBody<{ roles?: unknown; color?: unknown }>(c);
-    const workspace = workspaces.getWorkspace(id);
-    if (!workspace) {
-      throw new HttpError(404, `Unknown workspace: ${id}`);
-    }
-    if ("color" in body && !("roles" in body)) {
-      // The optional sidebar dot (ADR 0048 B1): one of the project colours, or null to clear.
-      if (body.color !== null && !isProjectColor(body.color)) {
-        throw new HttpError(400, `color must be one of ${PROJECT_COLORS.join(", ")}, or null`);
-      }
-      const updated = db.updateWorkspaceColor(id, body.color ?? null)!;
-      const { roles, source: rolesSource } = resolveWorkspaceRoles(updated);
-      return c.json({ workspace: { ...updated, roles, rolesSource } });
-    }
-    if (workspace.kind !== "repo") {
-      throw new HttpError(400, "The Global Brain layout is fixed; only repo workspaces have a file map");
-    }
-    if (!("roles" in body)) {
-      throw new HttpError(400, "roles is required (or null to reset)");
-    }
-    const root = workspaces.assertWorkspaceAllowed(workspace);
-    let nextRoles: WorkspaceRolePaths | null = null;
-    if (body.roles !== null) {
-      nextRoles = validateRolePaths(body.roles);
-      assertRolePathsInsideRoot(root, nextRoles);
-    }
-    const updated = db.updateWorkspaceRolePaths(id, nextRoles)!;
-    const { roles, source: rolesSource } = resolveWorkspaceRoles(updated);
-    return c.json({ workspace: { ...updated, roles, rolesSource } });
-  });
-
-  app.delete("/api/workspaces/:id", async (c) => {
-    const id = c.req.param("id");
-    if (id === "global") {
-      throw new HttpError(400, "Cannot remove the global workspace");
-    }
-    const removed = workspaces.removeWorkspace(id);
-    if (!removed) {
-      throw new HttpError(404, `Unknown workspace: ${id}`);
-    }
-    attachmentDrafts?.deleteWorkspaceDrafts(id);
-    await attachments?.releaseWorkspaceRefs(id);
-    return c.json({ ok: true });
+  registerWorkspaceRoutes(routeInfra, {
+    db, workspaces, resolveWorkspaceContext, createExecutionThread, attachments, attachmentDrafts,
+    personalGitName: deps.personalGitName, personalGitEmail: deps.personalGitEmail
   });
 
   app.get("/api/threads", (c) => {
@@ -7648,608 +7366,21 @@ export function createAppServer(deps: AppServerDeps) {
 
   // Phase 3: Git / Worktree, Brain Sync, Host Tools & Honest Telemetry
 
-  app.use("/api/git/*", async (c, next) => {
-    if (c.req.method === "POST") {
-      let threadId: string | undefined;
-      try {
-        const parsed = JSON.parse((await c.req.text()) || "{}") as { threadId?: unknown };
-        threadId = typeof parsed.threadId === "string" ? parsed.threadId : undefined;
-      } catch {
-        threadId = undefined;
-      }
-      refuseAutoRunThread(threadId, "changing its branch");
-    }
-    await next();
+  const worktreeRoutes = createWorktreeModule(routeInfra, {
+    db, runs, reviews, writers, watches, resolveWorkspaceContext, refuseAutoRunThread,
+    personalGitName: deps.personalGitName, personalGitEmail: deps.personalGitEmail
   });
-
-  const selection = ({ workspace, thread, targetDir }: Awaited<ReturnType<typeof resolveRepoGitDir>>): Selection => ({
-    workspaceId: workspace.id, threadId: thread?.id ?? null, root: workspace.path,
-    cwd: targetDir, branch: thread?.worktreeBranch ?? null
+  const changesRoutes = createChangesModule(routeInfra, {
+    checkout: worktreeRoutes.checkout, db, editing, history, historyListeners, live,
+    resolveWorkspaceContext, reviews, runs, watches, writers
   });
-
-  app.get("/api/git/uncommitted", async (c) => {
-    c.header("Cache-Control", "no-store");
-    const s = selection(await resolveRepoGitDir(c.req.query()));
-    const result = await reviews.summary(s);
-    if (!s.branch) return c.json(result);
-    const targetBranch = await getHeadBranch(s.root);
-    const aheadCommits = await countAheadCommits(s.root, targetBranch, result.head);
-    return c.json({ ...result, targetBranch, aheadCommits });
-  });
-
-  /**
-   * The checkout a Changes request means (ADR 0058, slice 3). A thread with its own worktree reads
-   * that worktree; `folder=main` and a thread without one read the main folder. A worktree that
-   * vanished is reported, never replaced by the main folder.
-   */
-  const changesSelection = async (q: { workspaceId?: string; threadId?: string; folder?: string }) => {
-    const thread = q.threadId ? db.getThread(q.threadId) : null;
-    if (q.threadId && !thread) throw new HttpError(404, `Unknown thread: ${q.threadId}`);
-    const { workspace } = resolveWorkspaceContext(q.workspaceId || thread?.workspaceId);
-    if (workspace.kind !== "repo") throw new HttpError(400, "Changes are only available for repository workspaces");
-    if (thread && thread.workspaceId !== workspace.id) throw new HttpError(409, "Thread belongs to a different workspace.");
-    const main = !thread || q.folder === "main";
-    const own = !main && thread?.worktreePath && thread.worktreeBranch ? thread.worktreePath : null;
-    const s: Selection = {
-      workspaceId: workspace.id, threadId: main ? null : thread!.id, root: workspace.path,
-      cwd: own ?? workspace.path, branch: own ? thread!.worktreeBranch : null
-    };
-    const present = await fs.lstat(s.cwd).then((st) => st.isDirectory(), () => false);
-    return { s, thread, workspace, unavailable: present ? undefined : own ? "This thread's folder is gone. Its saved changes are still here." : "Checkout unavailable." };
-  };
-
-  // One publication for every comparison of a thread (ADR 0058, slice 3).
-  app.get("/api/git/changes", async (c) => {
-    c.header("Cache-Control", "no-store");
-    const { s, thread, unavailable } = await changesSelection(c.req.query());
-    const targetBranch = s.branch ? await getHeadBranch(s.root).catch(() => undefined) : undefined;
-    const { publication, mark } = await live.publish(s, {
-      ...(c.req.query("branch") === "1" && targetBranch ? { branch: targetBranch } : {}),
-      legacy: Boolean(s.threadId && thread && !history.state(thread.id) && editing.editedBefore(thread.id)),
-      unavailable
-    }, c.req.query("fresh") === "1");
-    const writer = unavailable ? null : await writers.holder(s.cwd).catch(() => null);
-    const head = publication.uncommitted?.head;
-    const aheadCommits = head && targetBranch ? await countAheadCommits(s.root, targetBranch, head).catch(() => 0) : 0;
-    const body = JSON.stringify({
-      ...publication,
-      folder: s.threadId && s.branch ? "thread" : "main",
-      ...(targetBranch ? { targetBranch, aheadCommits } : {}),
-      writer: writer ? { label: writer.label } : null
-    });
-    // The mark travels beside the content, so an event that changed nothing costs a few bytes.
-    const etag = `"${createHash("sha1").update(body).digest("base64url")}"`;
-    c.header("ETag", etag);
-    c.header("X-Changes-Mark", mark ?? "");
-    if (c.req.header("if-none-match") === etag) return c.body(null, 304);
-    return c.body(body, 200, { "content-type": "application/json; charset=UTF-8" });
-  });
-
-  // Says when to look again. It never carries content, so a missed event cannot show a wrong number.
-  app.get("/api/git/changes/stream", (c) => {
-    const q = c.req.query();
-    return streamChanges(c, {
-      watches,
-      heartbeatMs: Math.min(heartbeatMs, 10_000),
-      folder: async () => {
-        const { s, unavailable } = await changesSelection(q);
-        return unavailable ? null : s.cwd;
-      },
-      onThread: (fn) => {
-        const listener = (id: string) => { if (id === q.threadId) fn(); };
-        historyListeners.add(listener);
-        return () => historyListeners.delete(listener);
-      }
-    });
-  });
-
-  // A page names the captures it shows, so they stay readable for as long as it shows them.
-  app.post("/api/git/changes/hold", async (c) => {
-    const body = await readJsonBody<{ client?: string; ids?: unknown; parked?: boolean }>(c);
-    const held = Array.isArray(body.ids) ? body.ids.filter((id): id is string => typeof id === "string").slice(0, 16) : [];
-    if (!body.client || typeof body.client !== "string" || body.client.length > 64) throw new HttpError(400, "client is required");
-    return c.json({ missing: reviews.hold(body.client, held, body.parked === true) });
-  });
-
-  // Track from now: an explicit fresh start of This thread, from the files as they are.
-  app.post("/api/git/track", async (c) => {
-    const body = await readJsonBody<{ threadId?: string }>(c);
-    const thread = body.threadId ? db.getThread(body.threadId) : null;
-    if (!thread) throw new HttpError(404, "Unknown thread");
-    if (runs.activeForThread(thread.id)) throw new HttpError(409, "Wait for the active run on this thread to finish first.");
-    const { s, unavailable } = await changesSelection({ threadId: thread.id });
-    if (!s.threadId || !s.branch || unavailable) {
-      await history.track(null, thread.id);
-    } else {
-      await writers.now(s.cwd, { label: "Starting fresh", threadId: thread.id }, () => history.track(s, thread.id));
-      await watches.touch(s.cwd);
-    }
-    return c.json({ ok: true });
-  });
-
-  app.get("/api/git/body", async (c) => {
-    c.header("Cache-Control", "no-store");
-    // Saved history stays readable after its folder is gone; live rows still verify the folder.
-    const { s } = await changesSelection(c.req.query());
-    return c.json(await reviews.body(s, c.req.query("id") ?? "", c.req.query("key") ?? "", c.req.query("whole") === "1"));
-  });
-
-  /** Git actions a person clicks: refused with the reason while an agent edits the folder. */
-  const gitAction = <T>(dir: string, threadId: string | null | undefined, fn: () => Promise<T>) =>
-    writers.now(dir, { label: "Your Git action", threadId }, fn).finally(() => watches.touch(dir));
-
-  function checkWrite(s: Selection) {
-    const current = s.threadId && db.getThread(s.threadId);
-    if (!current || current.workspaceId !== s.workspaceId || (current.worktreePath ?? s.root) !== s.cwd ||
-        (current.worktreeBranch ?? null) !== s.branch || current.autoRunId || runs.activeForThread(current.id)) {
-      throw new HttpError(409, "Checkout changed or a run is active. Reload Changes.");
-    }
-  }
-
-  app.get("/api/git/status", async (c) => {
-    const workspaceId = c.req.query("workspaceId") || undefined;
-    const threadId = c.req.query("threadId") || undefined;
-    const { workspace, thread, targetDir } = await resolveRepoGitDir({ workspaceId, threadId });
-    const hasActiveWorktree = Boolean(
-      thread?.worktreePath && thread?.worktreeBranch && targetDir === thread.worktreePath
-    );
-    const status = await getGitStatus(targetDir, {
-      worktreePath: hasActiveWorktree ? thread?.worktreePath ?? null : null,
-      worktreeBranch: hasActiveWorktree ? thread?.worktreeBranch ?? null : null
-    });
-    let aheadCommits = 0;
-    let targetBranch: string | undefined;
-    if (hasActiveWorktree && thread?.worktreeBranch) {
-      targetBranch = await getHeadBranch(workspace.path);
-      aheadCommits = await countAheadCommits(workspace.path, targetBranch, thread.worktreeBranch);
-    }
-    return c.json({
-      workspaceId: workspace.id,
-      threadId: thread?.id ?? null,
-      ...status,
-      ...(targetBranch ? { targetBranch, aheadCommits } : {})
-    });
-  });
-
-  app.get("/api/git/diff", async (c) => {
-    const workspaceId = c.req.query("workspaceId") || undefined;
-    const threadId = c.req.query("threadId") || undefined;
-    const filePath = c.req.query("filePath") || undefined;
-    const staged = c.req.query("staged") === "1" || c.req.query("staged") === "true";
-    const { workspace, thread, targetDir } = await resolveRepoGitDir({ workspaceId, threadId });
-    // Branch scope (ADR 0048 D3): everything committed on this branch since it left the default branch.
-    if (c.req.query("scope") === "branch") {
-      const baseBranch = await getHeadBranch(workspace.path);
-      const sourceBranch =
-        thread?.worktreePath && thread.worktreeBranch && targetDir === thread.worktreePath
-          ? thread.worktreeBranch
-          : (await getGitStatus(targetDir)).branch;
-      const same = !sourceBranch || sourceBranch === baseBranch || sourceBranch === "HEAD";
-      const committed = same
-        ? { diff: "", files: [] as FileChangeSummary[], truncated: false }
-        : await getBranchDiff({ repoPath: workspace.path, targetBranch: baseBranch, sourceBranch, filePath });
-      return c.json({
-        workspaceId: workspace.id,
-        threadId: thread?.id ?? null,
-        scope: "branch",
-        baseBranch,
-        sourceBranch: sourceBranch ?? null,
-        ...committed
-      });
-    }
-    const diff = await getGitDiff(targetDir, { filePath, staged });
-    const hasActiveWorktree = Boolean(
-      thread?.worktreePath && thread?.worktreeBranch && targetDir === thread.worktreePath
-    );
-    let branchDiff:
-      | {
-          baseBranch: string;
-          aheadCommits: number;
-          diff: string;
-          files: FileChangeSummary[];
-          truncated: boolean;
-        }
-      | undefined;
-    if (hasActiveWorktree && thread?.worktreeBranch && diff.files.length === 0 && !staged) {
-      const baseBranch = await getHeadBranch(workspace.path);
-      const aheadCommits = await countAheadCommits(
-        workspace.path,
-        baseBranch,
-        thread.worktreeBranch
-      );
-      if (aheadCommits > 0) {
-        const committed = await getBranchDiff({
-          repoPath: workspace.path,
-          targetBranch: baseBranch,
-          sourceBranch: thread.worktreeBranch,
-          filePath
-        });
-        branchDiff = { baseBranch, aheadCommits, ...committed };
-      }
-    }
-    return c.json({
-      workspaceId: workspace.id,
-      threadId: thread?.id ?? null,
-      worktreePath: hasActiveWorktree ? thread?.worktreePath ?? null : null,
-      worktreeBranch: hasActiveWorktree ? thread?.worktreeBranch ?? null : null,
-      ...diff,
-      ...(branchDiff ? { branchDiff } : {})
-    });
-  });
-
-  app.get("/api/git/file", async (c) => {
-    const workspaceId = c.req.query("workspaceId") || undefined;
-    const threadId = c.req.query("threadId") || undefined;
-    const rawPath = c.req.query("filePath")?.trim() ?? "";
-    if (!rawPath || rawPath.includes("\0")) {
-      throw new HttpError(400, "filePath is required.");
-    }
-    if (
-      path.isAbsolute(rawPath) ||
-      rawPath.startsWith("\\") ||
-      rawPath.split(/[/\\]+/).some((seg) => seg === ".." || seg === ".git" || seg === ".hub")
-    ) {
-      throw new HttpError(400, "Invalid workspace filePath.");
-    }
-    if (!/\.(md|markdown)$/i.test(rawPath)) {
-      throw new HttpError(400, "Only Markdown (.md / .markdown) files can be read here.");
-    }
-
-    const { workspace, thread, targetDir } = await resolveRepoGitDir({ workspaceId, threadId });
-    let absPath: string;
-    try {
-      absPath = resolveSafePath(targetDir, rawPath);
-    } catch {
-      throw new HttpError(400, "filePath escapes workspace root.");
-    }
-
-    let lstat;
-    try {
-      lstat = await fs.lstat(absPath);
-    } catch (err) {
-      const code = (err as NodeJS.ErrnoException).code;
-      if (code === "ENOENT") {
-        throw new HttpError(404, `File not found: ${rawPath}`);
-      }
-      throw err;
-    }
-
-    const [realTargetDir, realFile] = await Promise.all([
-      fs.realpath(targetDir),
-      fs.realpath(absPath).catch(() => absPath)
-    ]);
-    if (!isPathWithinRoot(realFile, realTargetDir)) {
-      throw new HttpError(400, "filePath symlink escapes workspace root.");
-    }
-    if (!lstat.isFile()) {
-      throw new HttpError(400, "Requested path is not a regular file.");
-    }
-    const MAX_GIT_MARKDOWN_BYTES = 2 * 1024 * 1024;
-    if (lstat.size > MAX_GIT_MARKDOWN_BYTES) {
-      throw new HttpError(413, "Markdown file exceeds 2 MB preview limit.");
-    }
-
-    const content = await fs.readFile(realFile, "utf8");
-    return c.json({
-      workspaceId: workspace.id,
-      threadId: thread?.id ?? null,
-      path: rawPath,
-      content,
-      sizeBytes: lstat.size
-    });
-  });
-
-  app.post("/api/git/worktree", async (c) => {
-    const body = await readJsonBody<{
-      workspaceId?: string;
-      threadId?: string;
-      prompt?: string;
-      branch?: string;
-    }>(c);
-    if (!body.threadId) {
-      throw new HttpError(400, "threadId is required");
-    }
-    const thread = db.getThread(body.threadId);
-    if (!thread) {
-      throw new HttpError(404, `Unknown thread: ${body.threadId}`);
-    }
-    const { workspace } = resolveWorkspaceContext(body.workspaceId ?? thread.workspaceId);
-    if (workspace.kind !== "repo") {
-      throw new HttpError(400, "Worktrees are only supported for repository workspaces");
-    }
-    const wt = await ensureThreadWorktree({
-      repoPath: workspace.path,
-      threadId: thread.id,
-      threadTitle: thread.title,
-      prompt: body.prompt,
-      requestedBranch: body.branch,
-      preferredBranch: thread.branchSource === "manual" ? null : thread.suggestedBranch,
-      existingWorktreePath: thread.worktreePath,
-      existingWorktreeBranch: thread.worktreeBranch
-    });
-    const updatedThread = db.updateThread(thread.id, {
-      mode: "edit",
-      worktreePath: wt.worktreePath,
-      worktreeBranch: wt.worktreeBranch,
-      ...(wt.branchSource ? { branchSource: wt.branchSource } : {})
-    });
-    return c.json({
-      workspaceId: workspace.id,
-      thread: updatedThread,
-      ...wt
-    });
-  });
-
-  app.post("/api/git/branch/rename", async (c) => {
-    const body = await readJsonBody<{
-      workspaceId?: string;
-      threadId?: string;
-      branch?: string;
-    }>(c);
-    if (!body.threadId) {
-      throw new HttpError(400, "threadId is required");
-    }
-    if (!body.branch?.trim()) {
-      throw new HttpError(400, "branch is required");
-    }
-    const thread = db.getThread(body.threadId);
-    if (!thread) {
-      throw new HttpError(404, `Unknown thread: ${body.threadId}`);
-    }
-    const { workspace } = resolveWorkspaceContext(body.workspaceId ?? thread.workspaceId);
-    if (workspace.kind !== "repo") {
-      throw new HttpError(400, "Branch rename is only supported for repository workspaces");
-    }
-    if (!thread.worktreePath || !thread.worktreeBranch) {
-      throw new HttpError(400, "Thread does not have an active worktree branch to rename");
-    }
-    const { worktreePath, worktreeBranch } = thread;
-    const newBranch = body.branch;
-    const res = await gitAction(worktreePath, thread.id, () => renameWorktreeBranch({
-      repoPath: workspace.path,
-      worktreePath,
-      currentBranch: worktreeBranch,
-      newBranch
-    }));
-    const updatedThread =
-      db.updateThread(thread.id, { worktreeBranch: res.branch, branchSource: "manual" }) ?? thread;
-    return c.json({
-      ok: true,
-      workspaceId: workspace.id,
-      threadId: thread.id,
-      oldBranch: res.oldBranch,
-      branch: res.branch,
-      renamed: res.renamed,
-      thread: updatedThread
-    });
-  });
-
-  app.post("/api/git/discard", async (c) => {
-    const body = await readJsonBody<{
-      id: string;
-      workspaceId?: string;
-      threadId?: string;
-      paths?: string[];
-      all?: boolean;
-      includeUntracked?: boolean;
-    }>(c);
-    if (!body.threadId) {
-      throw new HttpError(400, "threadId is required so git discard never mutates the main repository checkout directly");
-    }
-    if (runs.activeForThread(body.threadId)) {
-      throw new HttpError(409, "Wait for the active run on this thread to finish before discarding changes.");
-    }
-    const { workspace, thread, targetDir } = await resolveRepoGitDir({
-      workspaceId: body.workspaceId,
-      threadId: body.threadId
-    });
-    if (!thread?.worktreePath || targetDir !== thread.worktreePath) {
-      throw new HttpError(400, "Thread does not have an isolated edit worktree");
-    }
-    const status = await gitAction(targetDir, thread.id, () => discardGitChanges(targetDir, {
-      guard: async () => {
-        const s = selection({ workspace, thread, targetDir });
-        await reviews.guard(s, body.id);
-        checkWrite(s);
-      },
-      paths: body.paths,
-      all: body.all,
-      includeUntracked: body.includeUntracked
-    }));
-    return c.json({ workspaceId: workspace.id, threadId: thread.id, ...status });
-  });
-
-  // Per-hunk stage, unstage and revert, and Undo for a revert (ADR 0048 D4).
-  app.post("/api/git/hunk", async (c) => {
-    const body = await readJsonBody<Parameters<Reviews["apply"]>[1] & { workspaceId?: string; threadId: string }>(c);
-    if (!body.threadId || !body.filePath || !body.hunkHeader || !Number.isInteger(body.hunkIndex) ||
-        !["stage", "unstage", "revert"].includes(body.action)) throw new HttpError(400, "Invalid hunk request.");
-    const s = selection(await resolveRepoGitDir(body));
-    checkWrite(s);
-    return c.json(await gitAction(s.cwd, s.threadId, () => reviews.apply(s, body, () => checkWrite(s))));
-  });
-
-  app.post("/api/git/hunk/undo", async (c) => {
-    const body = await readJsonBody<{ workspaceId?: string; threadId: string; token: string }>(c);
-    const s = selection(await resolveRepoGitDir(body));
-    checkWrite(s);
-    await gitAction(s.cwd, s.threadId, () => reviews.undo(s, body.token, () => checkWrite(s)));
-    return c.json({ ok: true });
-  });
-
-  app.post("/api/git/commit", async (c) => {
-    const body = await readJsonBody<{
-      id: string;
-      workspaceId?: string;
-      threadId?: string;
-      message?: string;
-      paths?: string[];
-      all?: boolean;
-    }>(c);
-    if (!body.threadId) {
-      throw new HttpError(400, "threadId is required so git commit never mutates the main repository checkout directly");
-    }
-    if (!body.message?.trim()) {
-      throw new HttpError(400, "message is required");
-    }
-    if (runs.activeForThread(body.threadId)) {
-      throw new HttpError(409, "Wait for the active run on this thread to finish before committing changes.");
-    }
-    const { workspace, thread, targetDir } = await resolveRepoGitDir({
-      workspaceId: body.workspaceId,
-      threadId: body.threadId
-    });
-    if (!thread?.worktreePath || targetDir !== thread.worktreePath) {
-      throw new HttpError(400, "Thread does not have an isolated edit worktree");
-    }
-    const message = body.message;
-    const result = await gitAction(targetDir, thread.id, () => commitGitChanges(targetDir, {
-      guard: async () => {
-        const s = selection({ workspace, thread, targetDir });
-        await reviews.guard(s, body.id);
-        checkWrite(s);
-      },
-      message,
-      paths: body.paths,
-      all: body.all,
-      personalGitName: deps.personalGitName,
-      personalGitEmail: deps.personalGitEmail
-    }));
-    return c.json({ workspaceId: workspace.id, threadId: thread.id, ...result });
-  });
-
-  app.post("/api/git/merge", async (c) => {
-    const body = await readJsonBody<{
-      workspaceId?: string;
-      threadId?: string;
-      message?: string;
-      cleanupWorktree?: boolean;
-    }>(c);
-    if (!body.threadId) {
-      throw new HttpError(400, "threadId is required");
-    }
-    const thread = db.getThread(body.threadId);
-    if (!thread) {
-      throw new HttpError(404, `Unknown thread: ${body.threadId}`);
-    }
-    const { workspace } = resolveWorkspaceContext(body.workspaceId ?? thread.workspaceId);
-    if (workspace.kind !== "repo") {
-      throw new HttpError(400, "Merge is only valid for repository workspaces");
-    }
-    if (!thread.worktreePath || !thread.worktreeBranch) {
-      throw new HttpError(400, "Thread does not have an active isolated worktree to merge");
-    }
-    const { worktreePath, worktreeBranch } = thread;
-    const mergeResult = await gitAction(worktreePath, thread.id, () => gitAction(workspace.path, thread.id, () => mergeThreadWorktreeToMain({
-      repoPath: workspace.path,
-      worktreePath,
-      worktreeBranch,
-      message: body.message,
-      cleanupWorktree: body.cleanupWorktree,
-      personalGitName: deps.personalGitName,
-      personalGitEmail: deps.personalGitEmail
-    })));
-    if (mergeResult.cleanedUp) {
-      db.updateThread(thread.id, { worktreePath: null, worktreeBranch: null });
-    }
-    return c.json({
-      workspaceId: workspace.id,
-      threadId: thread.id,
-      ...mergeResult
-    });
-  });
-
-  app.get("/api/git/pr", async (c) => {
-    const workspaceId = c.req.query("workspaceId") || undefined;
-    const threadId = c.req.query("threadId") || undefined;
-    const { targetDir } = await resolveRepoGitDir({ workspaceId, threadId });
-    const status = await getBranchPrStatus(targetDir, expectedGithubUser, deps.prRunner);
-    return c.json(status);
-  });
-
-  app.post("/api/git/pr/publish", async (c) => {
-    const body = await readJsonBody<{
-      workspaceId?: string;
-      threadId?: string;
-      title?: string;
-      body?: string;
-      draft?: boolean;
-    }>(c);
-    const { workspace, thread, targetDir } = await resolveRepoGitDir({
-      workspaceId: body.workspaceId,
-      threadId: body.threadId
-    });
-    const result = await publishBranchPr(targetDir, {
-      expectedUser: expectedGithubUser,
-      title: body.title,
-      body: body.body,
-      draft: Boolean(body.draft),
-      runCmd: deps.prRunner
-    });
-    if (result.pr.checkStatus === "failing") {
-      void notifications.notifyPrCiFailed({
-        workspaceName: workspace.name,
-        threadId: thread?.id ?? null,
-        prNumber: result.pr.number,
-        prUrl: result.pr.url,
-        failingChecks: result.pr.failingChecks
-      });
-    } else if (result.created || result.pr.checkStatus === "passing") {
-      void notifications.notifyPrReady({
-        workspaceId: workspace.id,
-        workspaceName: workspace.name,
-        threadId: thread?.id ?? null,
-        prNumber: result.pr.number,
-        prUrl: result.pr.url,
-        prTitle: result.pr.title,
-        checkStatus: result.pr.checkStatus
-      });
-    }
-    return c.json({ workspaceId: workspace.id, threadId: thread?.id ?? null, ...result });
-  });
-
-  app.post("/api/git/pr/merge", async (c) => {
-    const body = await readJsonBody<{
-      workspaceId?: string;
-      threadId?: string;
-      prNumber?: number;
-      waitForChecks?: boolean;
-    }>(c);
-    const { workspace, thread, targetDir } = await resolveRepoGitDir({
-      workspaceId: body.workspaceId,
-      threadId: body.threadId
-    });
-    try {
-      const result = await mergeBranchPr(targetDir, {
-        expectedUser: expectedGithubUser,
-        prNumber: typeof body.prNumber === "number" ? body.prNumber : undefined,
-        waitForChecks: body.waitForChecks,
-        runCmd: deps.prRunner
-      });
-      if (result.status === "merged") {
-        void notifications.notifyPrMerged({
-          workspaceName: workspace.name,
-          threadId: thread?.id ?? null,
-          prNumber: result.pr.number,
-          prTitle: result.pr.title
-        });
-      }
-      return c.json({ workspaceId: workspace.id, threadId: thread?.id ?? null, ...result });
-    } catch (err) {
-      if (err instanceof GitError && err.status === 409) {
-        const current = await getBranchPrStatus(targetDir, expectedGithubUser, deps.prRunner).catch(() => null);
-        if (current?.pr) {
-          void notifications.notifyPrCiFailed({
-            workspaceName: workspace.name,
-            threadId: thread?.id ?? null,
-            prNumber: current.pr.number,
-            prUrl: current.pr.url,
-            failingChecks: current.pr.failingChecks
-          });
-        }
-      }
-      throw err;
-    }
+  worktreeRoutes.registerGitMiddleware();
+  changesRoutes.registerChangesRoutes();
+  worktreeRoutes.registerWorktreeRoutes();
+  changesRoutes.registerHunkRoutes();
+  worktreeRoutes.registerWorktreeFinishRoutes();
+  registerPrRoutes(routeInfra, {
+    resolveRepoGitDir: worktreeRoutes.checkout.resolveRepoGitDir, notifications, prRunner: deps.prRunner
   });
 
   registerNotificationRoutes(routeInfra, notifications);
