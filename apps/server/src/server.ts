@@ -118,6 +118,7 @@ import {
 } from "./attachments/send.js";
 import { Hono, type Context } from "hono";
 import { streamSSE } from "hono/streaming";
+import type { ClaudeConnection } from "./claudeConnection.js";
 import { checkRequestOrigin, evaluateAuth, type AuthIdentity } from "./auth.js";
 import {
   buildBatonAugmentationHint,
@@ -432,7 +433,7 @@ export interface AppServerDeps {
   /** Override 7-day retention for `.hub/voice/` recordings (mainly for tests). */
   voiceRetentionMs?: number;
   /** Subscription usage + model/thinking pickers (Claude Code, Antigravity). */
-  connection?: import("./claudeConnection.js").ClaudeConnection;
+  connection?: ClaudeConnection;
   accounts?: AccountsService;
   /** Mac mini watch loop + morning brief (ADR 0024). Absent: the brief is off on this hub. */
   watch?: WatchService;
