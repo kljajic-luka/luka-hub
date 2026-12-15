@@ -18,6 +18,7 @@
  */
 import type { HomeCommandPhase, HomeCommandState } from "./homeCommands.ts";
 import type { HomeAnswerOffer, HomeRetryOffer } from "../shared/types/homeActions.ts";
+import type { BriefActionLine } from "../shared/types/morningOffer.ts";
 
 /** How much a source's last answer can be trusted right now. */
 export type Freshness = "loading" | "current" | "stale" | "offline" | "unavailable";
@@ -59,8 +60,10 @@ export type HomeFactKind =
   | "failure"
   | "working"
   | "auto-run-working"
-  // The morning brief waits for a verdict (ADR 0024). Wired by slice 10d.
+  // The day's brief, offered on Home by this surface (slice 10d): it may lead.
   | "brief"
+  // A brief still waiting for a verdict, in Inbox only: never an interruption.
+  | "brief-inbox"
   | "proposal"
   | "uncommitted"
   | "ready-to-merge"
@@ -84,6 +87,8 @@ export type HomeAction =
   | "open-usage"
   | "open-health"
   | "open-brief"
+  // Slice 10d: put the offered brief off for the day. Never a verdict.
+  | "brief-later"
   | "resume-draft"
   // Slice 10c: what the hub offered in one tap, and the failure's own view when it did not.
   | "answer-on-home"
@@ -108,6 +113,8 @@ export interface HomeFact {
   answer?: HomeAnswerOffer;
   /** The hub's retry for this failure, when it verified the failed turn did nothing. */
   retry?: HomeRetryOffer;
+  /** The offered brief's words (slice 10d): its headline and up to two project actions. */
+  brief?: { headline: string; lines: readonly BriefActionLine[]; stale: boolean };
 }
 
 /**
@@ -161,6 +168,11 @@ export interface HomeProjection {
   inline: HomeInline | null;
   /** This device's commands the hub has not settled: never dropped from view. */
   pending: HomeCommandState[];
+  /**
+   * Whether the day's brief may take the lead (slice 10d): nothing more urgent, no work running,
+   * no typing, and every required source current. Only then may a surface claim the offer.
+   */
+  briefSlotFree: boolean;
 }
 
 /** Urgent first (0 to 2), then work, the brief, reviews, follow-ups and reading. */
@@ -182,7 +194,8 @@ export const HOME_TIER: Record<HomeFactKind, number> = {
   "needs-reply": 6,
   stopped: 6,
   "review-update": 7,
-  "unsent-draft": 7
+  "unsent-draft": 7,
+  "brief-inbox": 7
 };
 
 const URGENT_TIER = 2;
@@ -203,6 +216,7 @@ const FILTER_KINDS: Record<Exclude<HomeFilter, "all">, ReadonlySet<HomeFactKind>
     "wait",
     "failure",
     "brief",
+    "brief-inbox",
     "needs-reply",
     "stopped",
     "ready-to-merge",
@@ -385,6 +399,7 @@ export function projectHome(input: ProjectInput): HomeProjection {
 
   const leads = facts.filter((f) => HOME_TIER[f.kind] <= PRIMARY_TIER && !(f.kind === "brief" && input.editing));
   const primary = leads[0] ?? null;
+  const aheadOfBrief = facts.some((f) => HOME_TIER[f.kind] < HOME_TIER.brief);
 
   const urgent = facts.filter((f) => HOME_TIER[f.kind] <= URGENT_TIER);
   const others = new Map<HomeFactKind, number>();
@@ -428,7 +443,8 @@ export function projectHome(input: ProjectInput): HomeProjection {
     checking,
     providers: [...(input.providers ?? [])],
     inline: inlineOf(primary, decisions, commands),
-    pending: commands.filter((c) => c.phase === "pending" || c.phase === "unknown")
+    pending: commands.filter((c) => c.phase === "pending" || c.phase === "unknown"),
+    briefSlotFree: !aheadOfBrief && !input.editing && checking.length === 0 && unlistedNeeds + unlistedRunning === 0
   };
 }
 
@@ -446,6 +462,8 @@ export function homeStateSummary(p: HomeProjection): string {
     `autoRuns=${p.counts.autoRuns}`,
     `checking=${p.checking.join("+") || "none"}`,
     `inline=${p.inline ? `${p.inline.kind}:${p.inline.phase}` : "none"}`,
-    `pending=${p.pending.length}`
+    `pending=${p.pending.length}`,
+    `brief=${p.rows.some((r) => r.facts.some((f) => f.kind === "brief")) ? "offered" : p.rows.some((r) => r.facts.some((f) => f.kind === "brief-inbox")) ? "inbox" : "none"}`,
+    `briefSlot=${p.briefSlotFree ? "free" : "held"}`
   ].join(";");
 }

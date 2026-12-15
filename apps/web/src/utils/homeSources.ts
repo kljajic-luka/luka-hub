@@ -2,8 +2,8 @@
  * Adapters from the app's existing state to Home facts (Calm slice 10a). Each source keeps its one
  * owner (`HOME_SOURCE_OWNERS`); this file only reads what they already hold. Nothing new is fetched.
  *
- * Still owned by their cards, and not facts yet: the morning brief (MorningBriefCard, slice 10d
- * wires `brief`), the hub update (HubUpdateCard), the brain digest (BrainDigestCard), the weekly
+ * The morning brief is read by `useMorningOffer` (slice 10d); the old MorningBriefCard keeps its own
+ * read for the old Home. Still owned by their cards, and not facts yet: the hub update (HubUpdateCard), the brain digest (BrainDigestCard), the weekly
  * tidy line (TidyWeekLine) and each project's company proposals (ProjectCards). Slice 10f moves
  * them before any card is retired, so no subscription disappears with its card.
  */
@@ -19,6 +19,8 @@ import type {
   ThreadWorktreeSummary
 } from "../types.ts";
 import type { HomeOffers } from "../shared/types/homeActions.ts";
+import type { MorningFeed, MorningOfferView } from "../shared/types/morningOffer.ts";
+import type { OfferShown } from "./morningOffer.ts";
 import type { HomeCommandState } from "./homeCommands.ts";
 import { threadStateOf } from "./sidebarGroups.ts";
 import { usageSignal } from "./usageWarning.ts";
@@ -40,7 +42,7 @@ export const HOME_SOURCE_OWNERS: Record<HomeSourceId, string> = {
   autoRuns: "followAutoRuns ← GET /api/auto-runs/stream",
   health: "App telemetry ← GET /api/telemetry",
   usage: "useAccounts ← GET /api/accounts",
-  brief: "MorningBriefCard ← GET /api/morning-brief"
+  brief: "useMorningOffer ← GET /api/morning-brief"
 };
 
 const REQUIRED: Record<HomeSourceId, boolean> = {
@@ -76,8 +78,16 @@ export interface HomeInputs {
   autoRuns: { freshness: Freshness; state: AutoRunState | null };
   health: { freshness: Freshness; alerts: readonly AgentAlert[] };
   usage: { freshness: Freshness; accounts: readonly AccountSnapshot[] | null };
-  /** Slice 10d: the day's brief while it waits for a verdict. */
-  brief?: { freshness: Freshness; date: string; pending: boolean } | null;
+  /**
+   * Slice 10d: the hub's brief offer and recent briefs, and the offer this surface showed. Null
+   * when the watch loop is off: then there is no brief to offer, and nothing says so.
+   */
+  brief?: {
+    freshness: Freshness;
+    offer: MorningOfferView | null;
+    recent: NonNullable<MorningFeed["recent"]>;
+    shown: OfferShown | null;
+  } | null;
   editing?: boolean;
   /** This device's one-tap commands (slice 10c). */
   commands?: readonly HomeCommandState[];
@@ -325,8 +335,32 @@ export function collectHomeFacts(inputs: HomeInputs): {
     }
   }
 
-  if (inputs.brief?.pending) {
-    facts.push({ source: "brief", freshness: inputs.brief.freshness, key: `brief:${inputs.brief.date}`, kind: "brief", target: { briefDate: inputs.brief.date }, revision: 0, since: 0, actions: ["open-brief"] });
+  // The brief: on Home only as this surface showed it; in Inbox while any recent one waits for a
+  // verdict. One key per date, so the same brief is one row.
+  const brief = inputs.brief;
+  // A brief's time is its local date, so the newest waiting one sorts first.
+  const dayOf = (date: string) => ms(`${date}T00:00:00`);
+  if (brief) {
+    const shown = brief.shown;
+    const waiting = new Set(brief.recent.filter((r) => r.status === "pending").map((r) => r.date));
+    if (brief.offer && brief.offer.status === "pending") waiting.add(brief.offer.date);
+    if (shown) waiting.delete(shown.date);
+    if (shown) {
+      facts.push({
+        source: "brief",
+        freshness: shown.stale ? "stale" : brief.freshness,
+        key: `brief:${shown.date}`,
+        kind: "brief",
+        target: { briefDate: shown.date },
+        revision: brief.offer?.revision ?? 0,
+        since: dayOf(shown.date),
+        actions: ["open-brief", "brief-later"],
+        brief: { headline: shown.headline, lines: shown.lines, stale: shown.stale }
+      });
+    }
+    for (const date of [...waiting].sort().reverse()) {
+      facts.push({ source: "brief", freshness: brief.freshness, key: `brief:${date}`, kind: "brief-inbox", target: { briefDate: date }, revision: 0, since: dayOf(date), actions: ["open-brief"] });
+    }
   }
 
   const fresh: Record<HomeSourceId, Freshness> = {

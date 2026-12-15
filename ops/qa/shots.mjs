@@ -41,6 +41,7 @@ const HELP = `Usage: node ops/qa/shots.mjs [options]
                        animated PNG per width and theme to DIR (a no-op without --record)
   --auto-runs          seed the auto-run ledger with sample runs
   --calm-fixture NAME  seed the Calm UI sample (idle, active or legacy): a second project, Studio
+  --morning-brief      turn the watch loop on with the brief due at once (no GitHub, no push)
   --guards             seed a turn that ran out of usage, a cold thread and a warm one (slice d)
   --agy-replay FILE    replay an agy stream-json JSONL fixture instead of /usr/bin/false
   --claude-fake        boot the fake-Claude QA hub with native picture delivery enabled
@@ -84,6 +85,7 @@ function parseArgs(argv) {
     else if (a === "--guards") o.guards = true;
     else if (a === "--agy-replay") o.agyReplay = path.resolve(next());
     else if (a === "--claude-fake") o.claudeFake = true;
+    else if (a === "--morning-brief") o.morningBrief = true;
     else if (a === "--codex-fake") o.codexFake = true;
     else if (a === "--agy-fake") o.agyFake = true;
     else if (a === "--receipt-shots") o.receiptShots = path.resolve(next());
