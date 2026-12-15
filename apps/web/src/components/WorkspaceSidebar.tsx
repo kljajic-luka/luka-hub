@@ -71,6 +71,7 @@ export interface WorkspaceSidebarProps {
   /** Calm UI (ADR 0066 slice 11): New thread, Inbox and one row per thread; mini Soot for status. */
   calm?: boolean;
   onToggleCollapse?: () => void;
+  onProjectTools?: (id: string, view: "files" | "proposals" | "project") => void;
   onGoHome: () => void;
   onSelectWorkspace: (workspaceId: string) => void;
   /** Calm 10b: show this project's threads (open its group, scroll to it). The time makes a repeat count. */
@@ -373,7 +374,7 @@ function LegacySidebar({
             >
               {calm ? <Inbox className="h-4 w-4" /> : <Home className="h-4 w-4" />}
             </button>
-            <RailTooltip label="Home" />
+            <RailTooltip label={calm ? "Inbox" : "Home"} />
           </div>
 
           <div className="my-1 h-px w-6 bg-hairline" />

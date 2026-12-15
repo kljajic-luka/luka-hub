@@ -15,39 +15,58 @@ type Decision = "go" | "later" | "never";
 /** A screenshot the hub took itself: no remote images. */
 const own = (url: string | undefined) => (url?.startsWith("/api/company/") ? url : undefined);
 
-export function ProjectCards() {
+export function useCompanies() {
+  const revision = useRef(0);
+  const [status, setStatus] = useState("Loading proposals…");
   const [projects, setProjects] = useState<ProjectCompany[]>([]);
   const timer = useRef(0);
+  const mounted=useRef(false);
 
   const load = useCallback(async () => {
+    if(!mounted.current)return;
     window.clearTimeout(timer.current);
+    const ticket = ++revision.current;
     let next = 5 * 60_000;
     try {
       const res = await fetchCompany();
+      if (ticket !== revision.current) return;
+      setStatus(res.enabled ? "No proposals for this project." : "Project proposals unavailable.");
       setProjects(res.projects);
       next = companyPollDelay(res.projects);
     } catch {
+      if (ticket !== revision.current) return;
+      setStatus("Could not refresh proposals.");
       next = 30_000;
     }
     timer.current = window.setTimeout(() => void load(), next);
   }, []);
 
   useEffect(() => {
+    mounted.current=true;
     void load();
     const onVisible = () => document.visibilityState === "visible" && void load();
     document.addEventListener("visibilitychange", onVisible);
     return () => {
+      mounted.current=false;
+      revision.current++;
       window.clearTimeout(timer.current);
       document.removeEventListener("visibilitychange", onVisible);
     };
   }, [load]);
 
   const replace = (next: ProjectCompany) => {
+    if(!mounted.current)return;
+    revision.current++;
     setProjects((all) => all.map((p) => (p.id === next.id ? next : p)));
     window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => void load(), 3_000);
   };
 
+  return { projects, status, replace, load };
+}
+
+export function ProjectCards() {
+  const { projects, replace, load } = useCompanies();
   return (
     <>
       {projects.map((project) => (
@@ -57,7 +76,7 @@ export function ProjectCards() {
   );
 }
 
-function ProjectCard({ project, onChanged, onStale }: { project: ProjectCompany; onChanged: (p: ProjectCompany) => void; onStale: () => void }) {
+export function ProjectCard({ project, onChanged, onStale }: { project: ProjectCompany; onChanged: (p: ProjectCompany) => void; onStale: () => void }) {
   const ref = useRef<HTMLElement>(null);
   const [busy, setBusy] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);

@@ -112,6 +112,7 @@ describe("gitPr helpers", () => {
             isDraft: false,
             mergeable: "MERGEABLE",
             headRefName: "feat/iphone-ux",
+            headRefOid: "a".repeat(40),
             baseRefName: "main",
             statusCheckRollup:
               checkStatus === "passing"
@@ -144,6 +145,19 @@ describe("gitPr helpers", () => {
     expect(published.created).toBe(true);
     expect(published.pr.number).toBe(81);
 
+    // P20. A stale confirmation must not merge the new head or silently enable auto-merge.
+    const reviewed = { head: "a".repeat(40), base: "main", checks: "passing" };
+    const mergeReviewed = (expected: typeof reviewed) => mergeBranchPr("/tmp", {
+      expectedUser: "kljajic-luka", prNumber:81, runCmd:runner, reviewed:expected
+    });
+    await expect(mergeReviewed({...reviewed,head:"b".repeat(40)})).rejects.toThrow(/changed/);
+    await expect(mergeReviewed({...reviewed,base:"other"})).rejects.toThrow(/changed/);
+    checkStatus = "pending";
+    await expect(mergeReviewed(reviewed)).rejects.toThrow(/changed/);
+    expect(calls.some(c=>c.includes("gh pr merge"))).toBe(false);
+    checkStatus = "passing";
+    await mergeReviewed(reviewed);
+    expect(calls.some(c=>c.includes("--match-head-commit "+reviewed.head))).toBe(true);
     checkStatus = "failing";
     await expect(mergeBranchPr("/tmp", { expectedUser: "kljajic-luka", runCmd: runner })).rejects.toThrow(/verify/);
 

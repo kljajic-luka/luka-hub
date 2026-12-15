@@ -40,6 +40,19 @@ const key = (code: string, mods: Partial<Record<"altKey" | "metaKey" | "ctrlKey"
 });
 
 describe("app commands (ADR 0048 F1)", () => {
+  it("routes ⌘1 through one Inbox command only on Calm Mac and retains the Inspector menu", () => {
+    const combo = key("Digit1", { metaKey: true });
+    const calls: string[] = [];
+    const actions = {goHome:()=>calls.push("Inbox")} as unknown as CommandActions;
+    const commands = buildCommands({...state,calmUi:true,macInbox:true,draftMovable:true},()=>actions);
+    const chosen = commandForKey(commands, combo);
+    chosen?.run("keyboard");
+    expect(calls).toEqual(["Inbox"]);
+    expect(wireCommands(commands).find(c=>c.id==="home")).toMatchObject({title:"Inbox",shortcuts:[{cmd:true,key:"1"}]});
+    expect(wireCommands(commands).find(c=>c.id==="toggle-inspector")).toMatchObject({hideToolbarButton:true});
+    expect(commandForKey(recorder().commands,combo)).toBeNull();
+  });
+
   it("puts every palette command in the Mac menus, and nothing else but Search", () => {
     const { commands } = recorder();
     const menu = wireCommands(commands).map((c) => c.id).sort();

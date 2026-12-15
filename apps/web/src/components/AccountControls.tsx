@@ -848,6 +848,7 @@ export function UsageHeaderPill({
   capacityOptions = [],
   capacityBusyId = null,
   onPickCapacity,
+  anchorOnly = false,
   openSignal = 0,
   calm = false
 }: {
@@ -861,6 +862,8 @@ export function UsageHeaderPill({
   calm?: boolean;
   /** Counts up when something else asks for the popover (the supervisor's "Open Usage"). */
   openSignal?: number;
+  /** Home already shows this exact warning with a route to the same recovery controls. */
+  anchorOnly?: boolean;
   /** Ranked recovery options for the selected agent (see utils/capacity.ts). */
   capacityOptions?: CapacityOption[];
   capacityBusyId?: string | null;
@@ -918,7 +921,7 @@ export function UsageHeaderPill({
     .join(" · ");
 
   const signal = calm ? usageSignal(snap) : null;
-  const quiet = calm && !signal;
+  const quiet = anchorOnly || (calm && !signal);
 
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>

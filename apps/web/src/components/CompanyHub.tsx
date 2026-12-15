@@ -36,7 +36,7 @@ import { BrainDigestCard } from "./BrainDigestCard.tsx";
 import { TidyWeekLine } from "./TidyWeekLine.tsx";
 import { homeStateSummary, type HomeProjection } from "../utils/homeState.ts";
 
-interface CompanyHubProps {
+export interface CompanyHubProps {
   workspaces: WorkspaceWithMeta[];
   discovered: DiscoveredRepo[];
   threads: ThreadRecord[];
@@ -90,7 +90,7 @@ const ROLES_SOURCE_LABEL: Record<string, string> = {
 };
 
 /** Inline editor for where a repo keeps its state, handoff, decisions and lessons. */
-function RoleMapForm({
+export function RoleMapForm({
   workspace,
   onSave,
   onClose

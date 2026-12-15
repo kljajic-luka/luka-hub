@@ -2,6 +2,7 @@ import type { AppServerDeps } from "../../appServerDeps.js";
 import { CompanyBuilder } from "../../company/builder.js";
 import { CompanySweeps } from "../../company/scheduler.js";
 import type { HubDatabase } from "../../db.js";
+import type { CompanyRoutesOptions } from "./routes.js";
 
 /**
  * Nightly project sweeps (ADR 0046) and the runs a Go starts (ADR 0045, slice 2). One at a time,
@@ -27,8 +28,8 @@ export function createCompanyServices(deps: AppServerDeps, db: HubDatabase, isUp
         holdOff: () => (isUpdating() ? "The hub is updating." : builder?.busy().length ? "A project run is using the simulator." : null)
       })
     : undefined;
-  const routes = deps.companySweeps
-    ? { targets: deps.companySweeps.targets, stateDir: deps.companySweeps.stateDir, store: db.companyFindings, builder: () => builder }
+  const routes: CompanyRoutesOptions | undefined = deps.companySweeps
+    ? { targets: deps.companySweeps.targets, workspaceFor: (dir) => db.listWorkspaces().find((w) => w.kind === "repo" && w.path === dir)?.id, stateDir: deps.companySweeps.stateDir, store: db.companyFindings, builder: () => builder }
     : undefined;
   return { builder, company, routes };
 }

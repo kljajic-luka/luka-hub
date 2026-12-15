@@ -186,6 +186,8 @@
 }
 
 .att-plus-menu {
+  max-height: min(80vh, var(--radix-popover-content-available-height, 80vh));
+  overflow-y: auto;
   width: min(17rem, calc(100vw - 16px));
 }
 

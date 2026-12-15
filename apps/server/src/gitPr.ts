@@ -26,6 +26,7 @@ export interface BranchPrInfo {
   state: "OPEN" | "CLOSED" | "MERGED" | string;
   isDraft: boolean;
   mergeable: string;
+  headRefOid?: string;
   headRefName: string;
   baseRefName: string;
   checkStatus: PrCheckStatus;
@@ -209,6 +210,7 @@ function parsePrJson(raw: string): BranchPrInfo {
     state: string;
     isDraft?: boolean;
     mergeable?: string;
+    headRefOid?: string;
     headRefName?: string;
     baseRefName?: string;
     statusCheckRollup?: unknown;
@@ -221,6 +223,7 @@ function parsePrJson(raw: string): BranchPrInfo {
     state: data.state,
     isDraft: Boolean(data.isDraft),
     mergeable: data.mergeable ?? "UNKNOWN",
+    ...(data.headRefOid ? { headRefOid: data.headRefOid } : {}),
     headRefName: data.headRefName ?? "",
     baseRefName: data.baseRefName ?? "main",
     ...summary
@@ -228,7 +231,7 @@ function parsePrJson(raw: string): BranchPrInfo {
 }
 
 const PR_VIEW_FIELDS =
-  "number,url,title,state,isDraft,mergeable,headRefName,baseRefName,statusCheckRollup";
+  "number,url,title,state,isDraft,mergeable,headRefOid,headRefName,baseRefName,statusCheckRollup";
 
 export async function getBranchPrStatus(
   cwd: string,
@@ -300,6 +303,7 @@ export async function mergeBranchPr(
   opts: {
     expectedUser: string;
     prNumber?: number;
+    reviewed?: { head: string; base: string; checks: string };
     waitForChecks?: boolean;
     runCmd?: PrCommandRunner;
   }
@@ -327,6 +331,19 @@ export async function mergeBranchPr(
     throw new GitError(404, "No open pull request found for this branch.");
   }
 
+  // A Calm review is bound to the head and merge mode the user confirmed.
+  // Recheck after verifying the personal account and repository, then pin the
+  // GitHub write too. Clients predating this guard keep their existing API.
+  const review = opts.reviewed;
+  if (review !== undefined && (
+    !review || !/^[0-9a-f]{40}$/i.test(review.head) || pr.headRefOid !== review.head ||
+    pr.number !== opts.prNumber || pr.headRefName !== branch || pr.baseRefName !== review.base ||
+    pr.isDraft || pr.mergeable !== "MERGEABLE" || pr.checkStatus !== review.checks ||
+    (pr.checkStatus !== "passing" && pr.checkStatus !== "pending")
+  )) {
+    throw new GitError(409, "The pull request or checks changed. Reopen the review before merging.");
+  }
+  const pin = review ? ["--match-head-commit", review.head] : [];
   if (pr.checkStatus === "failing") {
     throw new GitError(
       409,
@@ -335,7 +352,7 @@ export async function mergeBranchPr(
   }
 
   const enableAutoMerge = () =>
-    runCmd("gh", ["pr", "merge", String(pr.number), "--squash", "--delete-branch", "--auto"], cwd);
+    runCmd("gh", ["pr", "merge", String(pr.number), "--squash", "--delete-branch", "--auto", ...pin], cwd);
 
   // Right after `gh pr create` GitHub has not registered the checks yet ("none"), so a
   // required check (branch protection) would refuse a direct merge: hand it to auto-merge.
@@ -362,13 +379,13 @@ export async function mergeBranchPr(
 
   const mergeRes = await runCmd(
     "gh",
-    ["pr", "merge", String(pr.number), "--squash", "--delete-branch"],
+    ["pr", "merge", String(pr.number), "--squash", "--delete-branch", ...pin],
     cwd
   );
   if (mergeRes.exitCode !== 0) {
     const why = mergeRes.stderr.trim() || mergeRes.stdout.trim();
     // A branch policy (required check or review) refuses the merge: leave it to auto-merge.
-    if (/base branch policy|not mergeable|required status check/i.test(why) && opts.waitForChecks !== false) {
+    if (!review && /base branch policy|not mergeable|required status check/i.test(why) && opts.waitForChecks !== false) {
       const autoRes = await enableAutoMerge();
       if (autoRes.exitCode === 0) {
         return {

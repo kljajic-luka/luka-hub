@@ -38,6 +38,14 @@ final class NativeProbe {
             "web": await js("JSON.stringify(window.qaVisibleControls(document))") ?? "",
             "sidebar": await js("JSON.stringify(__side() === document ? [] : window.qaVisibleControls(__side()))") ?? ""
           ]
+          if surface == "home", await js("String(!!document.querySelector('[data-home-project]'))") == "true" {
+            _ = await js("window.__lukaRunCommand('home')")
+            await pause(600)
+            out["inboxFilters"] = await js("JSON.stringify([...document.querySelectorAll('[data-inbox-filter]')].map(el => el.textContent))")
+            _ = await js("document.querySelector('[data-mac-inbox] button')?.click()")
+            await pause(400)
+            out["inboxClosed"] = await js("String(!document.querySelector('[data-mac-inbox]'))")
+          }
           if surface == "thread" { out["titleBar"] = await calmTitleBar() }
         }
         write(out)

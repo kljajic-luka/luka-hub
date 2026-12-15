@@ -33,6 +33,7 @@ export interface PlusMenuRow {
 interface PlusMenuProject {
   name: string;
   destinations: Array<{ id: string; name: string; current: boolean }>;
+  onBrowse: (workspaceId:string)=>void;
   onMove: (workspaceId: string) => void;
 }
 
@@ -171,8 +172,9 @@ export function AttachmentPlusMenu({
                     type="button"
                     role="menuitemradio"
                     aria-checked={d.current}
+                    title={d.current ? "Browse project threads" : undefined}
                     data-destination={d.id}
-                    onClick={() => runAction(() => (d.current ? undefined : project.onMove(d.id)))}
+                    onClick={() => runAction(() => (d.current ? project.onBrowse(d.id) : project.onMove(d.id)))}
                     className="att-plus-item hit-44 !h-auto !py-1.5"
                   >
                     {d.current ? <Check aria-hidden className="h-4 w-4 shrink-0 text-fg-2" /> : <Folder aria-hidden className="h-4 w-4 shrink-0 text-fg-2" />}
@@ -196,7 +198,7 @@ export function AttachmentPlusMenu({
             className="att-plus-item hit-44"
           >
             <Command aria-hidden className="h-4 w-4 shrink-0 text-fg-2" />
-            <span className="min-w-0 flex-1 text-left">Actions and review chains</span>
+            <span className="min-w-0 flex-1 text-left">{project ? "Search or jump to" : "Actions and review chains"}</span>
             <span className="text-caption text-fg-3">⌘K</span>
           </button>
           {extra && extra.length > 0 && (

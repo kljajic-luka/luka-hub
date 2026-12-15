@@ -1,3 +1,4 @@
+import type { BranchPrInfo } from "./shared/types/branchPr.ts";
 import type { TidyFrameChoice } from "@luka-ai-hub/core/tidyFrame";
 import type {
   AttachmentBlobSummary,
@@ -1739,11 +1740,11 @@ export async function markThreadReviewed(threadId: string): Promise<void> {
 
 // ---- Morning brief (ADR 0024) -------------------------------------------------
 
-export async function fetchMorningBrief(date?: string): Promise<{ enabled: boolean; brief: MorningBriefRecord | null }> {
+export async function fetchMorningBrief(date?: string): Promise<{ enabled: boolean; brief: MorningBriefRecord | null; revision?: number }> {
   if (!date) return apiJson("/api/morning-brief");
   try {
-    const data = await apiJson<{ brief: MorningBriefRecord }>(`/api/morning-brief/${encodeURIComponent(date)}`);
-    return { enabled: true, brief: data.brief };
+    const data = await apiJson<{ brief: MorningBriefRecord; revision?: number }>(`/api/morning-brief/${encodeURIComponent(date)}`);
+    return { enabled: true, brief: data.brief, revision: data.revision };
   } catch (error) {
     if (error instanceof ApiError && error.status === 404) return { enabled: true, brief: null };
     throw error;
@@ -2004,22 +2005,7 @@ export async function fetchAutoRunOutcomes(): Promise<AutoRunCohortView | { enab
 
 // ---- Branch Pull Requests (ADR 0039) ----
 
-export type PrCheckStatus = "passing" | "pending" | "failing" | "none";
-
-export interface BranchPrInfo {
-  number: number;
-  url: string;
-  title: string;
-  state: "OPEN" | "CLOSED" | "MERGED" | string;
-  isDraft: boolean;
-  mergeable: string;
-  headRefName: string;
-  baseRefName: string;
-  checkStatus: PrCheckStatus;
-  failingChecks: string[];
-  totalChecks: number;
-  passedChecks: number;
-}
+export type { BranchPrInfo, PrCheckStatus } from "./shared/types/branchPr.ts";
 
 export async function fetchBranchPr(workspaceId: string, threadId?: string | null): Promise<{
   branch: string;
@@ -2053,6 +2039,7 @@ export async function mergeBranchPr(payload: {
   workspaceId: string;
   threadId?: string | null;
   prNumber?: number;
+  reviewed?: {head: string; base: string; checks: string};
   waitForChecks?: boolean;
 }): Promise<{
   workspaceId: string;
