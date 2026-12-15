@@ -42,7 +42,7 @@ const RANGE = 110;
 const ROUTE_COMPONENTS: readonly { match: (route: string, keys: readonly string[]) => boolean; paths: readonly string[] }[] = [
   { match: (r, keys) => keys.includes("autoRuns") || r.includes("autoRuns="), paths: ["apps/web/src/components/AutoRunCard.tsx", "apps/web/src/utils/autoRun.ts", "apps/server/src/autoRun/glance.ts", "apps/server/src/autoRun/runner.ts"] },
   { match: (r, keys) => keys.includes("brief") || r.startsWith("/brief"), paths: ["apps/web/src/components/MorningBriefCard.tsx"] },
-  { match: (r) => r === "/thread" || r.startsWith("/thread/"), paths: ["apps/web/src/components/MessageList.tsx", "apps/web/src/App.tsx", "apps/server/src/server.ts", "apps/server/src/modules/runs/chatStream.ts"] },
+  { match: (r) => r === "/thread" || r.startsWith("/thread/"), paths: ["apps/web/src/components/MessageList.tsx", "apps/web/src/App.tsx", "apps/server/src/modules/runs/turnPrep.ts", "apps/server/src/modules/runs/chatStream.ts"] },
   { match: (r) => r === "/", paths: ["apps/web/src/components/CompanyHub.tsx", "apps/web/src/App.tsx"] }
 ];
 
@@ -482,7 +482,7 @@ export function buildFixerPack(o: {
       lines.push(`Handler for \`${routeParts(o.finding.route).path}\`: ${routes.slice(0, 2).map((r) => `\`${r.file}:${r.line}\` (${r.method} ${r.path})`).join(", ")}.`, "");
     }
     if (files.length === 0) {
-      lines.push(`No file matched this finding's route or words. Start from \`${o.finding.route && o.finding.route.startsWith("/api/") ? "apps/server/src/server.ts" : "apps/web/src/App.tsx"}\` with \`grep -n\` on a word from the finding.`, "");
+      lines.push(`No file matched this finding's route or words. Start from \`${o.finding.route && o.finding.route.startsWith("/api/") ? "apps/server/src/app.ts" : "apps/web/src/App.tsx"}\` with \`grep -n\` on a word from the finding.`, "");
     } else {
       lines.push("Files, best first:");
       for (const s of files.slice(0, nFiles)) {

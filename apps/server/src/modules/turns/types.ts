@@ -1,14 +1,13 @@
-import type { AgentAdapter, LayeredContextStore, RoleCard } from "@luka-ai-hub/core";
+import type { LayeredContextStore, RoleCard } from "@luka-ai-hub/core";
 import type { PreparedSentAttachments } from "../../attachments/send.js";
 import type { ThreadBatonRecord } from "../../baton.js";
 import type { MessageRecord, ThreadRecord, WorkspaceRecord } from "../../db.js";
 import type { InteractiveQuestion } from "../../distill.js";
-import type { createToolEvidenceCollector } from "../../handoff/capture.js";
 import type { LocalPersonaEngine } from "../../personaTurn.js";
 import type { KickoffPlan } from "../../projects.js";
 import type { ResearchService } from "../../research/service.js";
 import type { RunExecutor } from "../../runs.js";
-import type { TurnRouteDeps } from "../../turnRouteDeps.js";
+import type { PreparedTurn, TurnRouteDeps } from "../../turnRouteDeps.js";
 import type { AttachmentRouteDeps } from "../attachments/index.js";
 import type { HubServices } from "../hub/index.js";
 import type { createQuotaWall } from "../threads/index.js";
@@ -78,21 +77,9 @@ interface TurnExtras {
 export type TurnEngine = HubServices & Omit<TurnRouteDeps, keyof HubServices> & TurnExtras;
 
 /** What a coding agent's baton turn carries from its dispatch into the run. */
-export interface CodingTurn {
+export interface CodingTurn extends PreparedTurn {
   opts: Parameters<TurnEngine["dispatchBatonToCodingAgent"]>[0];
-  adapter: AgentAdapter;
-  target: Awaited<ReturnType<TurnEngine["resolveExecutionTarget"]>>;
-  workspace: WorkspaceRecord;
-  store: LayeredContextStore;
-  streamRunId: string;
-  handoff: Awaited<ReturnType<TurnEngine["prepareChatHandoff"]>>;
-  savedSelection: ReturnType<TurnEngine["pinSelectionForTurn"]>;
-  toolEvidence: ReturnType<typeof createToolEvidenceCollector>;
   handoffPrompt: string;
-  context: string | undefined;
-  contextChars: number;
-  savedConversationId: string | undefined;
-  resumeFallbackContext: string | undefined;
 }
 
 export type RunCodingTurn = (turn: CodingTurn, ...run: Parameters<RunExecutor>) => Promise<void>;

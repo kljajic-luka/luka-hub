@@ -281,6 +281,12 @@ export default tseslint.config(
         }
       ]
     }
+  },
+  {
+    // ADR 0070 A8: a server module file stays small enough to read whole; split it before it grows past this.
+    files: ["apps/server/src/modules/**/*.ts"],
+    rules: {
+      "max-lines": ["error", { max: 400 }]
+    }
   }
 );
-
