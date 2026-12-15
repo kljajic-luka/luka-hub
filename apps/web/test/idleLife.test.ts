@@ -167,33 +167,36 @@ describe.each([["Thread", RIG_ART], ["Home", HOME_ART]] as const)("%s poses of I
     }
   });
 
-  it("draws the rest pose, the blink, the breath, the glance and the eyes on the pointer as the mock does", () => {
+  it.each([6000, 6125, 6625, 6750, 9000])("matches rest, blink, breath, glance and pointer at %i ms", (now) => {
     const mock = runMock(Math.random, surface === "Home");
     const life = (extra: Partial<IdleLife>): IdleLife => ({ ...createIdleLife(0), ...extra });
     let checked = 0;
-    for (const now of [6000, 6125, 6625, 6750, 9000]) {
-      for (const blinkTick of [-1, 0, 1, 2, 3]) {
-        for (const glance of [false, true]) {
-          for (const [px, py] of [[-999, -999], [0, 0], [-40, 0], [40, 0], [0, -40], [0, 40], [60, -60], [-8, 8], [9, -9], [84, 84], [85, 85], [119, 0], [0, 120]] as const) {
-            const blinkAt = blinkTick < 0 ? -2000 : now - blinkTick * 125;
-            const lookAt = glance ? now - 500 : -2000;
-            mock.set("gesture", "");
-            mock.set("gestureAt", -2000);
-            mock.set("idleTime", 5000);
-            mock.set("now", now);
-            mock.set("blinkAt", blinkAt);
-            mock.set("lookAt", lookAt);
-            // The mock measures from the middle of its canvas, a quarter up from the bottom.
-            mock.set("pointer", [28 + px, 36 + py]);
-            mock.draw();
-            const pose = idlePoseAt(life({ blinkAt, glanceAt: lookAt, cursor: cursorGaze(px, py) }), now);
-            expect(differences(rigPicture(render(pose)), mock.picture()), `now ${now}, blink ${blinkTick}, glance ${glance}, pointer ${px},${py}`).toBe(0);
-            checked += 1;
-          }
+    // Several pointer positions map to one gaze. Rasterise each distinct pose once,
+    // but still compare every input against the board at this clock sample.
+    const pictures = new Map<string, Picture>();
+    for (const blinkTick of [-1, 0, 1, 2, 3]) {
+      for (const glance of [false, true]) {
+        for (const [px, py] of [[-999, -999], [0, 0], [-40, 0], [40, 0], [0, -40], [0, 40], [60, -60], [-8, 8], [9, -9], [84, 84], [85, 85], [119, 0], [0, 120]] as const) {
+          const blinkAt = blinkTick < 0 ? -2000 : now - blinkTick * 125;
+          const lookAt = glance ? now - 500 : -2000;
+          mock.set("gesture", "");
+          mock.set("gestureAt", -2000);
+          mock.set("idleTime", 5000);
+          mock.set("now", now);
+          mock.set("blinkAt", blinkAt);
+          mock.set("lookAt", lookAt);
+          // The mock measures from the middle of its canvas, a quarter up from the bottom.
+          mock.set("pointer", [28 + px, 36 + py]);
+          mock.draw();
+          const pose = idlePoseAt(life({ blinkAt, glanceAt: lookAt, cursor: cursorGaze(px, py) }), now);
+          const key = JSON.stringify(pose);
+          if (!pictures.has(key)) pictures.set(key, rigPicture(render(pose)));
+          expect(differences(pictures.get(key)!, mock.picture()), `now ${now}, blink ${blinkTick}, glance ${glance}, pointer ${px},${py}`).toBe(0);
+          checked += 1;
         }
       }
     }
-    expect(checked).toBe(5 * 5 * 2 * 13);
+    expect(checked).toBe(5 * 2 * 13);
   });
 
   it("draws sleep as the mock does on all 80 ticks of its cycle: the pose and each step of the Z", () => {
