@@ -113,7 +113,12 @@ final class WindowChrome: NSObject, NSToolbarDelegate {
   /// The tooltips follow the menu titles: "Hide Sidebar", "Show Inspector".
   func update(_ commands: [MenuCommand]) {
     for (b, id) in [(sidebarButton, "toggle-sidebar"), (inspectorButton, "toggle-inspector")] {
-      guard let title = commands.first(where: { $0.id == id })?.title else { continue }
+      guard let command = commands.first(where: { $0.id == id }) else { continue }
+      let title = command.title
+      if b.isHidden != command.hideToolbarButton {
+        b.isHidden = command.hideToolbarButton
+        publishInsets()
+      }
       b.toolTip = title
       b.setAccessibilityLabel(title)
     }

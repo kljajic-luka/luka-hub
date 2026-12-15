@@ -27,6 +27,7 @@ struct MenuCommand {
   let menu: String
   let section: Int
   let submenu: String?
+  let hideToolbarButton: Bool
   let checked: Bool
   let shortcuts: [MenuShortcut]
 
@@ -37,6 +38,7 @@ struct MenuCommand {
     self.menu = menu
     section = raw["section"] as? Int ?? 0
     submenu = raw["submenu"] as? String
+    hideToolbarButton = raw["hideToolbarButton"] as? Bool ?? false
     checked = raw["checked"] as? Bool ?? false
     shortcuts = (raw["shortcuts"] as? [[String: Any]] ?? []).compactMap(MenuShortcut.init)
   }

@@ -19,6 +19,7 @@ export interface Shortcut {
 export type MenuId = "file" | "view" | "go" | "agent";
 
 export interface AppCommand {
+  hideToolbarButton?: boolean;
   id: string;
   /** Palette heading. */
   group: PaletteGroup;
@@ -70,6 +71,7 @@ export interface CommandState {
   /** The picked agent has a subscription account, so there is usage to show. */
   usage?: boolean;
   /** Calm 10b: an unsent new-thread draft is open, so it can move to another project. */
+  macInbox?: boolean;
   draftMovable?: boolean;
 }
 
@@ -123,7 +125,7 @@ export function buildCommands(s: CommandState, actions: () => CommandActions): A
 
     ...s.chains.map((c): AppCommand => ({ id: `chain-${c.id}`, group: "Review chains", label: c.label, hint: c.description, menuTitle: `${c.label}…`, menu: "agent", section: 2, submenu: "Review Chains", run: () => actions().openChain(c.id) })),
 
-    { id: "home", group: "Navigation", label: "Go home", menuTitle: "Home", menu: "go", section: 0, run: () => actions().goHome() },
+    { id: "home", group: "Navigation", label: s.macInbox ? "Inbox" : "Go home", menuTitle: s.macInbox ? "Inbox" : "Home", ...(s.macInbox ? { shortcut: cmd("Digit1") } : {}), menu: "go", section: 0, run: () => actions().goHome() },
     { id: "new-thread", group: "Navigation", label: "New thread", menuTitle: "New Thread", menu: "file", section: 0, shortcut: cmd("KeyN"), run: () => actions().newThread() },
     { id: "auto-runs", group: "Navigation", label: "Auto-runs", hint: "Background runs and their queue", menuTitle: "Auto-Runs", menu: "go", section: 0, run: () => actions().openAutoRuns?.() },
     { id: "next-needs-you", group: "Navigation", label: "Next thread that needs you", menuTitle: "Next Thread That Needs You", menu: "go", section: 0, shortcut: cmd("KeyA", { alt: true }), run: () => actions().nextNeedsYou() },
@@ -198,7 +200,7 @@ export function buildCommands(s: CommandState, actions: () => CommandActions): A
           // ⌃⌘S is the Mac convention; ⌘B is what code editors use.
           { id: "toggle-sidebar", group: "View", label: s.sidebarCollapsed ? "Show sidebar" : "Hide sidebar", menuTitle: s.sidebarCollapsed ? "Show Sidebar" : "Hide Sidebar", menu: "view", section: 1, shortcut: cmd("KeyS", { ctrl: true }), aliases: [cmd("KeyB")], run: () => actions().toggleSidebar() } satisfies AppCommand
         ]),
-    { id: "toggle-inspector", group: "View", label: s.inspectorOpen ? "Hide inspector" : "Show inspector", menuTitle: s.inspectorOpen ? "Hide Inspector" : "Show Inspector", menu: "view", section: 1, shortcut: cmd("KeyI", { alt: true }), run: (via) => actions().toggleInspector(via) },
+    { id: "toggle-inspector", hideToolbarButton: !!(s.macInbox && s.draftMovable && !s.inspectorOpen), group: "View", label: s.inspectorOpen ? "Hide inspector" : "Show inspector", menuTitle: s.inspectorOpen ? "Hide Inspector" : "Show Inspector", menu: "view", section: 1, shortcut: cmd("KeyI", { alt: true }), run: (via) => actions().toggleInspector(via) },
     { id: "open-outputs", group: "View", label: "Show files", menuTitle: "Files", menu: "view", section: 2, shortcut: cmd("Digit2", { alt: true }), run: () => actions().openInspector("files") },
     { id: "open-context", group: "View", label: "Show context", menuTitle: "Context", menu: "view", section: 2, shortcut: cmd("Digit3", { alt: true }), run: () => actions().openInspector("context") },
     { id: "open-health", group: "View", label: "Show health", menuTitle: "Health", menu: "view", section: 2, shortcut: cmd("Digit4", { alt: true }), run: () => actions().openInspector("health") },

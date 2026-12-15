@@ -112,7 +112,10 @@ import { isUsageLimitStop, wallTargetFor } from "./utils/quotaWall.ts";
 import { BatonStrip } from "./components/BatonStrip.tsx";
 import { ThreadStatePanel } from "./components/ThreadStatePanel.tsx";
 import { ChainStrip } from "./components/ChainStrip.tsx";
-import { CompanyHub } from "./components/CompanyHub.tsx";
+import { MacInbox } from "./components/MacInbox.tsx";
+import type { MacRoute, InboxPosition } from "./components/MacProjects.tsx";
+import { homeStateSummary } from "./utils/homeState.ts";
+import { CompanyHub, type CompanyHubProps } from "./components/CompanyHub.tsx";
 import { ContextRing } from "./components/ContextRing.tsx";
 import { InspectorShell } from "./components/inspector/InspectorShell.tsx";
 import { markLastFlourish, noteTyping } from "./motion/governor.ts";
@@ -633,9 +636,19 @@ export function App() {
 
   const [activeWorkspaceId, setActiveWorkspaceId] = useState<string>("global");
   const [activeThreadId, setActiveThreadId] = useState<string | null>(() => initialSavedThreadId);
-  const [viewMode, setViewMode] = useState<"hub" | "thread">(() =>
+  const narrow = useMediaQuery("(max-width: 899.98px)");
+  const calmUi = useCalmUi();
+  // The Mac keeps the thread or draft mounted under Inbox. Closing it restores the same editor.
+  const macHome = calmUi && !narrow;
+  const linkRequest = useRef(0);
+  const [macRoute, setMacRoute] = useState<MacRoute | null>(() =>
+    !macHome ? null : openedBriefDate ? {view:"inbox", key:"brief"} : openedProject ? {view:"company", id:openedProject} : null);
+  const inboxPosition = useRef<InboxPosition>({});
+  useEffect(() => { if (!macHome) setMacRoute(null); }, [macHome]);
+  const [requestedMode, setViewMode] = useState<"hub" | "thread">(() =>
     initialSavedThreadId ? "thread" : "hub"
   );
+  const viewMode = macHome ? "thread" : requestedMode;
   const [threadsAwaitingReply, setThreadsAwaitingReply] = useState<ReadonlySet<string>>(new Set());
   // ADR 0038: the first open question per waiting thread, for the sidebar's "Asks:" line.
   const [threadQuestions, setThreadQuestions] = useState<ReadonlyMap<string, { question: string; askedAt: string }>>(
@@ -717,7 +730,6 @@ export function App() {
   // The rail toggle springs the width (ADR 0048 E1); dragging the edge and key presses are instant.
   const sidebarRef = useRef<HTMLElement | null>(null);
   const titlebarRow = useTitlebarRow();
-  const narrow = useMediaQuery("(max-width: 899.98px)");
   // In the Mac app macOS draws the sidebar and this page leaves its width free (ADR 0048 F3).
   const nativeSidebar = useNativeSidebar({
     collapsed: sidebarCollapsed || narrow,
@@ -817,7 +829,6 @@ export function App() {
       return false;
     }
   });
-  const calmUi = useCalmUi();
   // Calm slice 10a: how current the activity poll is, for Home's one state. Off with Calm UI off.
   const { freshness: activityFreshness, note: noteActivity } = useSourceFreshness(calmUi);
   // Calm slice 10c: the hub's one-tap answers and retries, and this device's commands for them.
@@ -1754,12 +1765,14 @@ export function App() {
           const threadsPromise = fetchThreads();
 
           // A dated notification opens on Home without waiting for repo summaries or thread history.
-          if (opensOnHome) setBooting(false);
+          if (opensOnHome && !macHome) setBooting(false);
 
           // Prioritize the saved thread directly so UI renders cleanly in one frame
           // without waiting on a potentially slow repo git-status sweep.
-          const fastThreadData = savedId ? await fetchThread(savedId).catch(() => null) : null;
-          if (fastThreadData) {
+          const notification = macHome && threadIdFromSearch(window.location.search);
+          const missing = notification && !(await threadsPromise).some(t => t.id === notification && !t.archivedAt);
+          const fastThreadData = savedId && !missing ? await fetchThread(savedId).catch(() => null) : null;
+          if (fastThreadData && !(macHome && fastThreadData.thread.archivedAt)) {
             const t = fastThreadData.thread;
             activeWorkspaceIdRef.current = t.workspaceId;
             activeThreadIdRef.current = t.id;
@@ -1805,11 +1818,12 @@ export function App() {
           setDiscovered(discList);
           setThreads(threadList);
           if (opensOnHome) {
+            if(macHome) void loadWorkspaceDetails("global",null,"brain").catch(()=>undefined);
             setError(null);
             return;
           }
 
-          const savedThread = threadList.find((t) => t.id === savedId);
+          const savedThread = threadList.find((t) => t.id === savedId && !(macHome && t.archivedAt));
           if (savedThread) {
             activeWorkspaceIdRef.current = savedThread.workspaceId;
             activeThreadIdRef.current = savedThread.id;
@@ -1823,16 +1837,19 @@ export function App() {
               loadWorkspaceDetails(savedThread.workspaceId, savedThread.id)
             ]);
           } else {
-            activeWorkspaceIdRef.current = "global";
+            const destination = macHome ? wsList.find(w => w.kind === "repo") : undefined;
+            const id = destination?.id ?? "global";
+            activeWorkspaceIdRef.current = id;
             activeThreadIdRef.current = null;
-            viewModeRef.current = "hub";
-            setActiveWorkspaceId("global");
+            viewModeRef.current = macHome ? "thread" : "hub";
+            setActiveWorkspaceId(id);
             setActiveThreadId(null);
             setViewMode("hub");
-            saveLastThreadId(null);
-            void loadWorkspaceDetails("global", null, "brain").catch(() => undefined);
+            if (!notification || savedId === getSavedLastThreadId()) saveLastThreadId(null);
+            void loadWorkspaceDetails(id, null, destination?.kind ?? "brain").catch(() => undefined);
+            if(macHome && !destination) setMacRoute({view:"projects"});
           }
-          setError(null);
+          setError(macHome && savedId && !savedThread ? "That thread is unavailable. Choose a thread or start a new draft." : null);
           return;
         }
 
@@ -1864,7 +1881,7 @@ export function App() {
         }
       }
     },
-    [loadThreadMessages, loadWorkspaceDetails, opensOnHome, setError, setSelectedAgentForThread, updateThreadMessages]
+    [macHome, loadThreadMessages, loadWorkspaceDetails, opensOnHome, setError, setSelectedAgentForThread, updateThreadMessages]
   );
 
   const initialBootedRef = useRef(false);
@@ -2042,7 +2059,7 @@ export function App() {
       void poll();
     };
     schedulePoll();
-    const shouldPollFast = anyRunBusy || viewMode === "hub" || homeB;
+    const shouldPollFast = anyRunBusy || viewMode === "hub" || homeB || macRoute?.view === "inbox";
     const interval = window.setInterval(schedulePoll, shouldPollFast ? 3500 : 12000);
     const onVisibility = () => {
       if (typeof document !== "undefined" && !document.hidden) {
@@ -2060,7 +2077,7 @@ export function App() {
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener(POLL_RUNS_EVENT, onAsked);
     };
-  }, [anyRunBusy, viewMode, homeB, loadThreadMessages, applyStoredFollowUps, noteHomeOffers]);
+  }, [anyRunBusy, viewMode, homeB, macRoute, loadThreadMessages, applyStoredFollowUps, noteHomeOffers]);
 
   const hasWaitingBatonGrok = Object.values(batonByThread).some((b) => b.status === "waiting_grok");
   const hasPendingGrok = pendingGrokRequests.length > 0 || hasWaitingBatonGrok;
@@ -2242,7 +2259,9 @@ export function App() {
   }, [activeViewKey, mainScrollRef, messages.length, navigateToHistory, threadLoad]);
 
   const handleSelectThread = useCallback(
-    async (thread: ThreadRecord, question?: { focus: boolean }) => {
+    async (thread: ThreadRecord, question?: { focus: boolean }, review = false) => {
+      linkRequest.current++;
+      setMacRoute(null);
       resumedQuestionRef.current = question ? { threadId: thread.id, focus: question.focus } : null;
       if (pendingJumpMessageRef.current && pendingJumpMessageRef.current.threadId !== thread.id) {
         pendingJumpMessageRef.current = null;
@@ -2254,6 +2273,11 @@ export function App() {
       viewModeRef.current = "thread";
       // A click on another thread: the header title settles over 250 ms (report 4.6).
       withHeaderTransition(() => {
+        if (activeThreadIdRef.current !== thread.id) return;
+        if (review) {
+          setDiffInitialFile(null);
+          setDiffDrawerOpen(true);
+        }
         setActiveWorkspaceId(thread.workspaceId);
         setActiveThreadId(thread.id);
         setSelectedAgentForThread(
@@ -2296,11 +2320,13 @@ export function App() {
       setViewMode("thread");
       setMobileNavOpen(false);
       setProjectSheetId(null);
-      saveLastThreadId(null);
+      linkRequest.current++;
+      setMacRoute(null);
+      if (!macHome) saveLastThreadId(null);
       void loadWorkspaceDetails(workspaceId, null, ws?.kind, { onlyIfStale: true }).catch(() => undefined);
       requestAnimationFrame(() => composerRef.current?.focus());
     },
-    [workspaces, loadWorkspaceDetails, saveCurrentScrollState]
+    [macHome, workspaces, loadWorkspaceDetails, saveCurrentScrollState]
   );
 
   const handleNewThread = useCallback(
@@ -2606,6 +2632,7 @@ export function App() {
   const accountsState = useAccounts({ busy: anyRunBusy, selectedAgent, thread: viewMode === "thread" ? activeThread : null, onError: showToast });
   const { waitForSelection } = accountsState;
   const showAccountControls = isAccountAgent(selectedAgent);
+  const usageAvailable = showAccountControls && accountsState.accounts?.some(a => a.agent === selectedAgent);
 
   // ADR 0021: after a long voice note, the composer offers Tidy up for it.
   const [voiceNote, setVoiceNote] = useState<{ raw: string } | null>(null);
@@ -5297,6 +5324,7 @@ export function App() {
         defaultAgent: "antigravity"
       });
       await refreshAll();
+      if (macHome) setMacRoute(current=>current?.view==="register"?{view:"project",id:created.id}:current);
       showToast(`Registered ${created.name}`, "success");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to register repository");
@@ -5954,7 +5982,7 @@ export function App() {
   // Home's one state (ADR 0067, Calm slice 10a): every source joined by identity, behind Calm UI.
   // Home B draws its story from it (slice 10e); the old Home under Inbox carries a content-free
   // summary for checks.
-  const homeOn = calmUi && (viewMode === "hub" || homeB);
+  const homeOn = calmUi && (viewMode === "hub" || homeB || macRoute?.view === "inbox");
   const homeThreads = useMemo(() => ({ freshness: (booting ? "loading" : "current") as Freshness, list: threads }), [booting, threads]);
   const homeActivity = useMemo(
     () => ({
@@ -5985,10 +6013,10 @@ export function App() {
     [accountsState.accounts]
   );
   // The morning brief (Calm slice 10d). Only a drawn Home B can show the offer (slice 10e): the
-  // old Home under Inbox reads and lists it, and claims nothing.
+  // Inbox reads and lists it, and claims nothing.
   const homeEditing = homeOn && prompt.trim().length > 0;
   const [briefSlotFree, setBriefSlotFree] = useState(false);
-  const morning = useMorningOffer(homeOn, { surfaceReady: homeB && !booting, editing: homeEditing, slotFree: briefSlotFree });
+  const morning = useMorningOffer(homeOn, { surfaceReady: homeB && !macRoute && !booting, editing: homeEditing, slotFree: briefSlotFree });
   const homeBrief = useMemo(() => (morning.feed ? { ...morning.feed, shown: morning.shown } : null), [morning.feed, morning.shown]);
   const homeProjection = useHomeState(homeOn, {
     brief: homeBrief,
@@ -6695,6 +6723,7 @@ export function App() {
   /** The palette's "Weekly brain digest" bumps this, so Home shows the digest on any day. */
   const [digestRequest, setDigestRequest] = useState(0);
   const goHome = useCallback(() => {
+    if(macHome) { setMacRoute({view:"inbox"}); return; }
     saveCurrentScrollState();
     saveLastThreadId(null);
     viewModeRef.current = "hub";
@@ -6705,7 +6734,7 @@ export function App() {
         if (viewModeRef.current === "hub") setWorkspaces(wsList);
       })
       .catch(() => undefined);
-  }, [saveCurrentScrollState]);
+  }, [macHome, saveCurrentScrollState]);
 
   // The Brainstorm chip (ADR 0042): a walk gets the End-of-Walk Say-Back; a wrong guess is one tap.
   const toggleBrainstorm = async () => {
@@ -6761,6 +6790,7 @@ export function App() {
       touch: touchOnly,
       mascotLab: mascotLabAllowed,
       usage: showAccountControls,
+      macInbox: macHome,
       draftMovable: calmUi && viewMode === "thread" && !activeThreadId
     },
     {
@@ -6798,6 +6828,7 @@ export function App() {
       toggleReExplained: () => void toggleReExplained(),
       syncBrain: () => void handleSyncBrain("sync", false),
       openBrainDigest: () => {
+        if(macHome) return setMacRoute({view:"inbox",key:"digest"});
         goHome();
         setDigestRequest((n) => n + 1);
       },
@@ -6823,6 +6854,7 @@ export function App() {
   useEffect(() => {
     const win = window as Window & { __lukaDeepLink?: (rawUrl: string) => void };
     win.__lukaDeepLink = (rawUrl: string) => {
+      const ticket=++linkRequest.current;
       deepLinkAtRef.current = Date.now();
       try {
         const parsed = new URL(rawUrl);
@@ -6832,13 +6864,14 @@ export function App() {
         } else if (route === "home" || route === "") {
           goHome();
         } else if (route.startsWith("project/")) {
+          if(macHome) return setMacRoute({view:"company",id:decodeURIComponent(route.slice("project/".length))});
           requestProjectFocus(decodeURIComponent(route.slice("project/".length)));
           goHome();
         } else if (route.startsWith("brief/")) {
           const date = route.slice("brief/".length);
           if (/^\d{4}-\d{2}-\d{2}$/.test(date)) {
             setOpenedBriefDate(date);
-            goHome();
+            if(macHome) setMacRoute({view:"inbox",key:"brief"}); else goHome();
           }
         } else if (route.startsWith("workspace/")) {
           const wsId = decodeURIComponent(route.slice("workspace/".length));
@@ -6846,14 +6879,17 @@ export function App() {
         } else if (route.startsWith("thread/")) {
           const tid = decodeURIComponent(route.slice("thread/".length));
           const found = threadsRef.current.find((t) => t.id === tid);
+          if(macHome && found?.archivedAt) return setError("That thread is archived. Restore it from the sidebar.");
           if (found) {
             void selectThreadRef.current(found);
           } else if (tid) {
             void fetchThread(tid)
               .then((res) => {
-                if (res?.thread) void selectThreadRef.current(res.thread);
+                if (ticket!==linkRequest.current) return;
+                if (res?.thread && !(macHome && res.thread.archivedAt)) void selectThreadRef.current(res.thread);
+                else if(macHome) setError("That thread is unavailable.");
               })
-              .catch(() => undefined);
+              .catch(() => { if(macHome && ticket===linkRequest.current) setError("That thread is unavailable. Choose another thread."); });
           }
         }
       } catch {
@@ -6863,7 +6899,7 @@ export function App() {
     return () => {
       delete win.__lukaDeepLink;
     };
-  }, [goHome, handleOpenWorkspace]);
+  }, [goHome, handleOpenWorkspace, macHome]);
 
   // iPhone app (ADR 0048 F5): note when the app is left; back after more than ten minutes, show Home.
   useEffect(() => {
@@ -6902,7 +6938,19 @@ export function App() {
   const calmContextShown = showCalmContext(contextFraction);
   const calmTidyShown = showCalmTidy(prompt, Boolean(tidyHere));
   const composerPlusButton = () => document.querySelector<HTMLElement>("[data-attachment-plus-trigger]");
+  const homeTools: Array<[string, MacRoute]> = [
+    ["Projects", {view:"projects"}], ["Start a project", {view:"start"}], ["Register repository", {view:"register"}],
+    ["Inspect Global Brain", {view:"brain"}], ["Pull Global Brain", {view:"pull"}],
+    ["Sync Global Brain", {view:"sync"}], ["Push Global Brain", {view:"push"}]
+  ];
   const calmPlusRows: PlusMenuRow[] = [
+    ...(homeB ? homeTools.map(([label,route]) => ({id: route.view, label, icon:null, run: () => setMacRoute(route)})) : []),
+    ...(homeB ? [
+      {id:"inspector",label:desktopInspectorOpen?"Hide inspector":"Show inspector",icon:null,run:()=>toggleInspectorCommand("pointer")},
+      {id:"sound",label:soundEnabled?"Turn sound off":"Turn sound on",icon:null,run:toggleSound},
+      ...(autoRunState?.glance ? [{id:"friction",label:"This got in my way",icon:null,run:()=>openAutoRunInput()}] : []),
+      ...(showChangesBadge || aheadCommits>0 ? [{id:"changes",label:"Review changes",icon:null,run:()=>openChanges(null)}] : [])
+    ]:[]),
     {
       id: "tidy",
       label: "Tidy up",
@@ -6958,13 +7006,13 @@ export function App() {
         // Opening is not a verdict: the full brief, with Approve, Edit and Reject, is in Inbox.
         morning.open(command.date);
         setOpenedBriefDate(command.date);
-        return goHome();
+        return setMacRoute({view:"inbox",key:"brief"});
       case "later":
         morning.later();
         return backToWords();
       case "usage":
-        if (showAccountControls) return setUsageOpenSignal((n) => n + 1);
-        return goHome();
+        if (usageAvailable) return setUsageOpenSignal((n) => n + 1);
+        return setMacRoute({view:"inbox",key:"usage"});
       case "inbox":
         return goHome();
     }
@@ -6983,6 +7031,7 @@ export function App() {
                             ? {
                                 name: activeWorkspace.name,
                                 destinations: workspaces.map((w) => ({ id: w.id, name: w.name, current: w.id === activeWorkspaceId })),
+                                onBrowse: (id) => setMacRoute({view:"project",id}),
                                 onMove: moveDraftHere
                               }
                             : undefined
@@ -7131,7 +7180,9 @@ export function App() {
       // Home B: the slot says Home's story, not the empty draft's (slice 10e).
       if (story) {
         calmSlot = <HomeSlotLine story={story} onCommand={runHomeStory} />;
-        calmActive = story.kind !== "clear";
+        // Home has no current run. Its story opens the owning thread or Inbox.
+        // The thread-only What's happening card would describe the empty draft.
+        calmActive = false;
         returned = null;
       }
     }
@@ -7174,6 +7225,60 @@ export function App() {
     );
   };
 
+  const hubProps: CompanyHubProps = {
+    workspaces,
+    discovered,
+    threads: visibleThreads,
+    resumableThreads: inboxThreads,
+    statusQueues: statusQueue,
+    homeState: homeProjection,
+    onOpenThread: (t) => {
+      void handleSelectThread(t);
+    },
+    onSearch: () => setCommandOpen(true),
+    digestRequest,
+    pendingReviewItems,
+    openedBriefDate,
+    autoRunState,
+    onOpenAutoRuns: () => setAutoRunSheetOpen(true),
+    onBriefVerdictSaved: showBriefVerdictSaved,
+    onResumeThread: (thread, reason, focusConversation) => {
+      if (reason !== "Unsent draft") forgetScrollPosition(thread.id);
+      focusResumedThreadRef.current = focusConversation;
+      void handleSelectThread(thread, reason === "Needs reply" ? { focus: focusConversation } : undefined);
+    },
+    onReviewWorktree: (thread) => {
+      forgetScrollPosition(thread.id);
+      focusResumedThreadRef.current = false;
+      void handleSelectThread(thread, undefined, true);
+    },
+    onReviewProposals: (scope) => void openReviewForScope(scope),
+    brainSyncStatus,
+    brainSyncBusy,
+    lastBrainSyncResult,
+    onSyncBrain: handleSyncBrain,
+    onOpenWorkspace: (wsId) => {
+      // iPhone app: pick the thread in a native sheet; elsewhere open the latest one.
+      if (hasNativeSheet() && visibleThreads.some((t) => t.workspaceId === wsId)) setProjectSheetId(wsId);
+      else void handleOpenWorkspace(wsId);
+    },
+    onNewThread: (wsId) => void handleNewThread(wsId),
+    onRegisterRepo: handleRegisterRepo,
+    onStartProject: handleStartProject,
+    agents: telemetry?.agents,
+    accounts: accountsState.accounts,
+    onSaveRoles: handleSaveWorkspaceRoles,
+    onOpenBrainTab: () => {
+      saveCurrentScrollState();
+      activeWorkspaceIdRef.current = "global";
+      activeThreadIdRef.current = null;
+      setActiveWorkspaceId("global");
+      setActiveThreadId(null);
+      void loadWorkspaceDetails("global", null, "brain");
+      openInspector("context");
+    }
+  };
+
   const renderSidebar = (opts: { collapsed: boolean; onToggleCollapse?: () => void }) => (
     <WorkspaceSidebar
       workspaces={workspaces}
@@ -7190,6 +7295,7 @@ export function App() {
       calm={calmUi && !narrow}
       onToggleCollapse={opts.onToggleCollapse}
       onGoHome={goHome}
+      onProjectTools={macHome ? (id,view) => setMacRoute({view,id}) : undefined}
       onSelectWorkspace={(wsId) => {
         void handleOpenWorkspace(wsId);
       }}
@@ -7440,6 +7546,8 @@ export function App() {
       {/* Center canvas */}
       <div
         className="relative flex min-w-0 flex-1 flex-col"
+        data-craft={homeB ? "home" : undefined}
+        data-home-state={homeB && homeProjection ? homeStateSummary(homeProjection) : undefined}
         data-home={homeB ? "b" : undefined}
         onDragEnter={(e) => {
           if (!attachmentsEnabled || viewMode !== "thread") return;
@@ -7498,7 +7606,7 @@ export function App() {
             </button>
             )}
 
-            {jobPage && narrow ? null : calmThread && !booting ? (
+            {homeB || (jobPage && narrow) ? null : calmThread && !booting ? (
               <ThreadTitleMenu
                 project={activeWorkspace.name}
                 // A job's page carries its own title.
@@ -7592,6 +7700,7 @@ export function App() {
                   capacityOptions={capacityOptions}
                   capacityBusyId={capacityBusyId}
                   onPickCapacity={(o) => void handlePickCapacity(o)}
+                  anchorOnly={homeB && story?.warning?.command.type === "usage" && story.warning.command.agent === selectedAgent}
                   openSignal={usageOpenSignal}
                   calm={calmThread}
                 />
@@ -7617,7 +7726,7 @@ export function App() {
                 </span>
               )}
 
-              {showChangesBadge && (
+              {!homeB && showChangesBadge && (
                 <button
                   type="button"
                   onClick={() => openChanges(null)}
@@ -7646,7 +7755,7 @@ export function App() {
                   </>}
                 </button>
               )}
-              {viewMode === "thread" && !jobPage && gitStatus?.clean && !gitError && aheadCommits > 0 && (
+              {!homeB && viewMode === "thread" && !jobPage && gitStatus?.clean && !gitError && aheadCommits > 0 && (
                 <button
                   type="button"
                   onClick={() => openChanges(null, "branch")}
@@ -7674,7 +7783,8 @@ export function App() {
                 </button>
               )}
 
-              {/* Inspector: sheet below lg, side panel on lg+ */}
+              {/* Home keeps Inspector in the project menu and View. Keep its close button while open. */}
+              {(!homeB || desktopInspectorOpen) && <>
               <button
                 type="button"
                 onClick={() => setMobileInspectorOpen(true)}
@@ -7727,6 +7837,7 @@ export function App() {
                   />
                 )}
               </button>
+              </>}
             </div>
           </div>
         </header>
@@ -7786,59 +7897,7 @@ export function App() {
             </div>
           </div>
         ) : viewMode === "hub" ? (
-          <CompanyHub
-            workspaces={workspaces}
-            discovered={discovered}
-            threads={visibleThreads}
-            resumableThreads={inboxThreads}
-            statusQueues={statusQueue}
-            homeState={homeProjection}
-            onOpenThread={(t) => {
-              void handleSelectThread(t);
-            }}
-            onSearch={() => setCommandOpen(true)}
-            digestRequest={digestRequest}
-            pendingReviewItems={pendingReviewItems}
-            openedBriefDate={openedBriefDate}
-            autoRunState={autoRunState}
-            onOpenAutoRuns={() => setAutoRunSheetOpen(true)}
-            onBriefVerdictSaved={showBriefVerdictSaved}
-            onResumeThread={(thread, reason, focusConversation) => {
-              if (reason !== "Unsent draft") forgetScrollPosition(thread.id);
-              focusResumedThreadRef.current = focusConversation;
-              void handleSelectThread(thread, reason === "Needs reply" ? { focus: focusConversation } : undefined);
-            }}
-            onReviewWorktree={(thread) => {
-              forgetScrollPosition(thread.id);
-              focusResumedThreadRef.current = false;
-              void handleSelectThread(thread);
-              openDiffDrawer(null);
-            }}
-            onReviewProposals={(scope) => void openReviewForScope(scope)}
-            brainSyncStatus={brainSyncStatus}
-            brainSyncBusy={brainSyncBusy}
-            lastBrainSyncResult={lastBrainSyncResult}
-            onSyncBrain={handleSyncBrain}
-            onOpenWorkspace={(wsId) => {
-              // iPhone app: pick the thread in a native sheet; elsewhere open the latest one.
-              if (hasNativeSheet() && visibleThreads.some((t) => t.workspaceId === wsId)) setProjectSheetId(wsId);
-              else void handleOpenWorkspace(wsId);
-            }}
-            onNewThread={(wsId) => void handleNewThread(wsId)}
-            onRegisterRepo={handleRegisterRepo}
-            onStartProject={handleStartProject}
-            agents={telemetry?.agents}
-            accounts={accountsState.accounts}
-            onSaveRoles={handleSaveWorkspaceRoles}
-            onOpenBrainTab={() => {
-              activeWorkspaceIdRef.current = "global";
-              activeThreadIdRef.current = null;
-              setActiveWorkspaceId("global");
-              setActiveThreadId(null);
-              void loadWorkspaceDetails("global", null, "brain");
-              openInspector("context");
-            }}
-          />
+          <CompanyHub {...hubProps} />
         ) : (
           <>
             <div className="relative flex min-h-0 flex-1 flex-col" data-home-content={homeB || undefined}>
@@ -8130,7 +8189,7 @@ export function App() {
                   )
                 )}
 
-                {showCapacityBanner && capacityAlert && capacityStrip && (
+                {showCapacityBanner && capacityAlert && capacityStrip && !(homeB && usageAvailable && story?.warning?.command.type === "usage" && story.warning.command.agent === capacityAlert.agent) && (
                   <CapacitySwitcherBanner
                     trigger={capacityAlert}
                     options={capacityStrip.options}
@@ -8528,6 +8587,7 @@ export function App() {
       <Suspense fallback={null}>
         {diffDrawerOpen && (
           <LazyDiffDrawer
+            calmReview={macHome}
             open={diffDrawerOpen}
             onOpenChange={setDiffDrawerOpen}
             workspaceId={activeWorkspaceId}
@@ -8714,6 +8774,12 @@ export function App() {
           />
         )}
 
+        {macHome && macRoute && !booting && <MacInbox {...hubProps} route={macRoute} position={inboxPosition}
+          navigate={setMacRoute} error={error} onArchive={handleArchiveThread}
+          onHealth={()=>openInspector("health")} recent={morning.feed?.recent.map(b=>b.date)??[]} verdict={morning.verdict}
+          onUsage={usageAvailable ? () => setUsageOpenSignal(n => n+1) : undefined}
+          onReadBrief={openMorningBrief}
+        />}
         {projectSheetId && (viewMode === "hub" || calmUi) && (
           <ProjectThreadsSheet
             workspaceId={projectSheetId}

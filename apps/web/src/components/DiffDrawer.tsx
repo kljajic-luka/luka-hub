@@ -47,6 +47,7 @@ import { Markdown } from "./Markdown.tsx";
 import { SheetGrabber } from "./SheetGrabber.tsx";
 
 interface DiffDrawerProps {
+  calmReview?: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   workspaceId: string;
@@ -62,6 +63,7 @@ interface DiffDrawerProps {
 }
 
 export function DiffDrawer({
+  calmReview = false,
   open,
   onOpenChange,
   workspaceId,
@@ -86,6 +88,9 @@ export function DiffDrawer({
   const [hunkCursor, setHunkCursor] = useState(0);
   const [mdViewMode, setMdViewMode] = useState<"diff" | "reader">("diff");
   const [prInfo, setPrInfo] = useState<BranchPrInfo | null>(null);
+  const [confirmPr, setConfirmPr] = useState<BranchPrInfo | null>(null);
+  const reviewable = prInfo && prInfo.headRefOid && !prInfo.isDraft && prInfo.mergeable === "MERGEABLE" &&
+    (prInfo.checkStatus === "passing" || prInfo.checkStatus === "pending");
   const [prBusy, setPrBusy] = useState(false);
   const [copyStatus, setCopyStatus] = useState<"idle" | "copying" | "copied" | "error">("idle");
   const diffScrollRef = useRef<HTMLDivElement>(null);
@@ -236,7 +241,15 @@ export function DiffDrawer({
   }
 
   async function handleMergePr() {
-    if (prBusy || busy) return;
+    if (prBusy || busy || !prInfo) return;
+    if (calmReview) {
+      if (!reviewable) return;
+      if (confirmPr !== prInfo) {
+        setConfirmPr(prInfo);
+        return;
+      }
+      setConfirmPr(null);
+    }
     setPrBusy(true);
     setError(null);
     setNotice(null);
@@ -244,7 +257,8 @@ export function DiffDrawer({
       const res = await mergeBranchPr({
         workspaceId,
         threadId,
-        prNumber: prInfo?.number,
+        prNumber: prInfo.number,
+        ...(calmReview ? {reviewed:{head:prInfo.headRefOid!,base:prInfo.baseRefName,checks:prInfo.checkStatus}} : {}),
         waitForChecks: true
       });
       setPrInfo(res.pr);
@@ -597,19 +611,19 @@ export function DiffDrawer({
                       rel="noreferrer"
                       className="inline-flex items-center gap-1 font-medium text-fg underline decoration-hairline-strong underline-offset-2"
                     >
-                      PR #{prInfo.number}
+                      PR #{prInfo.number}{calmReview && prInfo.headRefOid && " · " + prInfo.headRefOid.slice(0, 8) + " → " + prInfo.baseRefName}
                       <ExternalLink className="h-3 w-3" />
                     </a>
                     <span
                       className={`rounded-full px-2 py-0.5 text-caption font-medium ${
                         prInfo.checkStatus === "failing"
                           ? "bg-diff-del-bg text-danger-fg"
-                          : prInfo.checkStatus === "pending"
+                          : prInfo.checkStatus === "pending" || (calmReview && prInfo.checkStatus === "none")
                             ? "bg-surface-selected text-attention"
                             : "bg-diff-add-bg text-success-fg"
                       }`}
                     >
-                      {prInfo.checkStatus === "none" ? "Ready" : `Checks: ${prInfo.checkStatus}`}
+                      {prInfo.checkStatus === "none" ? (calmReview ? "Checks unknown" : "Ready") : `Checks: ${prInfo.checkStatus}`}
                     </span>
                   </>
                 ) : (
@@ -626,15 +640,17 @@ export function DiffDrawer({
                   <GitPullRequest className="h-3.5 w-3.5" />
                   {prInfo ? "Push update" : "Open PR"}
                 </button>
+                {calmReview && prInfo && !reviewable && <span>Check the latest status on GitHub before merging.</span>}
+                {calmReview && prInfo && confirmPr === prInfo && <button type="button" className="btn btn-sm" onClick={()=>setConfirmPr(null)}>Cancel</button>}
                 {prInfo && prInfo.state === "OPEN" && (
                   <button
                     type="button"
-                    disabled={prBusy || busy || prInfo.checkStatus === "failing"}
+                    disabled={prBusy || busy || prInfo.checkStatus === "failing" || (calmReview && !reviewable)}
                     onClick={() => void handleMergePr()}
                     className="btn btn-primary btn-sm min-h-[44px] sm:min-h-0"
                   >
                     <GitMerge className="h-3.5 w-3.5" />
-                    {prInfo.checkStatus === "pending" ? "Auto-merge" : "Squash & merge"}
+                    {calmReview && confirmPr === prInfo ? "Confirm " : ""}{prInfo.checkStatus === "pending" ? "Auto-merge" : "Squash & merge"}
                   </button>
                 )}
               </div>

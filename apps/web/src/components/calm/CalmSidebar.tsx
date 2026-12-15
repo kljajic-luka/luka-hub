@@ -61,7 +61,7 @@ export function CalmSidebar({
   viewMode,
   identity,
   onToggleCollapse,
-  onGoHome,
+  onGoHome, onProjectTools,
   onSelectThread,
   onNewThread,
   onDeleteThread,
@@ -214,11 +214,12 @@ export function CalmSidebar({
             <SquarePen aria-hidden size={17} strokeWidth={1.8} className="shrink-0" />
             New thread
           </button>
-          {/* Home holds the Inbox until the Home batch gives it a page of its own (ADR 0067). */}
+
           <button
             type="button"
             data-craft="sidebar-row"
             data-nav-row=""
+            aria-keyshortcuts="Meta+1"
             onClick={onGoHome}
             aria-current={viewMode === "hub" ? "page" : undefined}
             className={`${ROW} ${viewMode === "hub" ? "bg-surface-selected font-medium text-fg" : "font-[450] text-fg-2 hover:bg-surface-hover hover:text-fg"}`}
@@ -292,7 +293,15 @@ export function CalmSidebar({
                 const states = isOpen ? [] : calmProjectStates(state, failed);
                 const notes = projectNotes(ws, reviewCount.get(ws.id) ?? 0);
                 const describedBy = `${baseId}-${ws.id}`;
+                const tools = onProjectTools ? [
+                  {label: "Browse threads", run: () => onProjectTools(ws.id,"project")},
+                  ...(ws.kind === "repo" ? [
+                    {label: "File map", run: () => onProjectTools(ws.id,"files")},
+                    {label: "Proposals", run: () => onProjectTools(ws.id,"proposals")}
+                  ] : [])
+                ] : [];
                 const entries: MenuEntry[] = [
+                  ...tools,
                   { label: "New Thread", run: () => onNewThread(ws.id) },
                   { label: isOpen ? "Close Project" : "Open Project", run: () => toggleProject(ws.id) },
                   ...(onSetProjectColor
@@ -374,6 +383,7 @@ export function CalmSidebar({
                         }
                       >
                         <MenuItem data-menu-item="new-thread" onSelect={() => onNewThread(ws.id)}>New thread</MenuItem>
+                        {tools.map(tool => <MenuItem key={tool.label} onSelect={tool.run}>{tool.label}</MenuItem>)}
                         <MenuItem data-menu-item="fold" onSelect={() => toggleProject(ws.id)}>{isOpen ? "Close project" : "Open project"}</MenuItem>
                         {onSetProjectColor && (
                           <>
