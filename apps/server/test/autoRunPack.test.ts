@@ -260,7 +260,7 @@ describe("through the runner", () => {
 describe("real F1-F5 benchmark (ADR 0065 slice 2)", () => {
   const realCases = [
     { label: "F1", title: "Picking Claude Code does not refresh its usage automatically when free read is offered", route: "/", expected: "apps/web/src/utils/capacity.ts", protectedTarget: false },
-    { label: "F2", title: "A thread stops showing the model it ran on after picking another model in a new chat", route: "/thread", expected: "apps/server/src/server.ts", protectedTarget: false },
+    { label: "F2", title: "A thread stops showing the model it ran on after picking another model in a new chat", route: "/thread", expected: "apps/server/src/modules/runs/chatStream.ts", protectedTarget: false },
     { label: "F3", title: "Claude Code usage refresh fails when the /usage reader dies once", route: "/", expected: "apps/server/src/claudeKickoff.ts", protectedTarget: false },
     { label: "F4", title: "Auto-run held when result file is malformed JSON", route: "/?autoRuns=1", expected: "apps/server/src/autoRun/runner.ts", protectedTarget: true },
     { label: "F5", title: "The composer input box stays tall after a tidied prompt is deleted", route: "/thread", expected: "apps/web/src/utils/promptTidy.ts", protectedTarget: false }

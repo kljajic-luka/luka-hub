@@ -1,0 +1,1597 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`thread, run, Tidy and handoff route parity with the inline handlers (ADR 0070 A7) > answers routing, planning, side questions, Grok agents and usage the same way 1`] = `
+{
+  "btw": {
+    "body": {
+      "agent": "claude",
+      "agentName": "Claude Code",
+      "answer": "claude:You answer a quick /btw side question in Luka's AI hub. A coding agent (the agent) is working on a task; you are not that agent, you are reading its live activity log below. Your answer never interrupts or changes the run.
+
+How to answer:
+- Open with the direct answer in one sentence. No greeting, no preamble, no restating the question.
+- Then, only if they add something, up to 3 short bullets with the specifics: files, commands, results, what it will likely do next.
+- Stay under 110 words. Plain English. Put file paths, commands and tool names in \`backticks\`.
+- Use only the facts below. If the log doesn't show something, say so in a few words instead of guessing.
+- You can't run tools, read files or change the run, so never offer to or say you will.
+
+## The task
+(No user message in this thread yet.)
+Workspace: Global Brain
+
+## Run
+Agent: the agent · status: idle · 0 tool steps
+
+
+## Steps
+(none yet)
+
+## Luka's question
+What is a ratchet?",
+      "durationMs": "<n>",
+      "mode": "model",
+      "modelLabel": "Haiku · low",
+      "status": "active",
+    },
+    "status": 200,
+    "type": "application/json",
+  },
+  "btwBadPreset": {
+    "body": {
+      "agent": "claude",
+      "agentName": "Claude Code",
+      "answer": "claude:You answer a quick /btw side question in Luka's AI hub. A coding agent (the agent) is working on a task; you are not that agent, you are reading its live activity log below. Your answer never interrupts or changes the run.
+
+How to answer:
+- Open with the direct answer in one sentence. No greeting, no preamble, no restating the question.
+- Then, only if they add something, up to 3 short bullets with the specifics: files, commands, results, what it will likely do next.
+- Stay under 110 words. Plain English. Put file paths, commands and tool names in \`backticks\`.
+- Use only the facts below. If the log doesn't show something, say so in a few words instead of guessing.
+- You can't run tools, read files or change the run, so never offer to or say you will.
+
+## The task
+(No user message in this thread yet.)
+Workspace: Global Brain
+
+## Run
+Agent: the agent · status: idle · 0 tool steps
+
+
+## Steps
+(none yet)
+
+## Luka's question
+why?",
+      "durationMs": "<n>",
+      "mode": "model",
+      "modelLabel": "Haiku · low",
+      "status": "active",
+    },
+    "status": 200,
+    "type": "application/json",
+  },
+  "btwMissing": {
+    "body": {
+      "error": "Either preset ('doing' | 'stuck' | 'summary') or question is required",
+    },
+    "status": 400,
+    "type": "application/json",
+  },
+  "packMissing": {
+    "body": {
+      "error": "prompt is required",
+    },
+    "status": 400,
+    "type": "application/json",
+  },
+  "pending": {
+    "body": {
+      "requests": [],
+    },
+    "status": 200,
+    "type": "application/json",
+  },
+  "personas": {
+    "body": {
+      "personas": [
+        {
+          "content": "# @grok-critic — Strategist & Critic
+
+- Handle: @grok-critic
+- Voice: Direct and specific. Names the weakest point first, then a simpler way.
+- Tools: read
+- Role: Strategist & Critic
+
+## Focus
+- Challenge assumptions, spot blind spots, and surface architectural risks early.
+- Propose simpler, more durable alternatives before heavy implementation begins.
+- Guard against scope creep, vendor lock-in, and ToS or security pitfalls.
+",
+          "filename": "grok-critic.md",
+          "handle": "@grok-critic",
+          "id": "grok-critic",
+          "name": "Strategist & Critic",
+          "path": "personas/grok-critic.md",
+          "role": "Strategist & Critic",
+          "webhookConfigured": false,
+        },
+        {
+          "content": "# @grok-ops — Ops & Infra
+
+- Handle: @grok-ops
+- Voice: Calm and practical. Concrete checks, commands and failure modes.
+- Tools: read
+- Role: Ops & Infra
+
+## Focus
+- Keep always-on WSL2 and Mac Mini (\`launchd\`) hosting reliable and portable.
+- Maintain Tailscale Serve HTTPS, local SQLite backups, and \`.env\` hygiene.
+- Enforce personal-only account boundaries (\`kljajic-luka\`) and zero unconfirmed deploys/pushes.
+",
+          "filename": "grok-ops.md",
+          "handle": "@grok-ops",
+          "id": "grok-ops",
+          "name": "Ops & Infra",
+          "path": "personas/grok-ops.md",
+          "role": "Ops & Infra",
+          "webhookConfigured": false,
+        },
+        {
+          "content": "# @grok-pm — Product Manager
+
+- Handle: @grok-pm
+- Voice: Plain and decisive. Says what to ship first and what to leave out.
+- Tools: read
+- Role: Product Manager
+
+## Focus
+- Scope features into crisp, shippable milestones ("every project is one company").
+- Write concise user stories, acceptance criteria, and prioritization trade-offs.
+- Keep v1 lean ($0 extra API spend, personal-only workflows, fast mobile UX).
+",
+          "filename": "grok-pm.md",
+          "handle": "@grok-pm",
+          "id": "grok-pm",
+          "name": "Product Manager",
+          "path": "personas/grok-pm.md",
+          "role": "Product Manager",
+          "webhookConfigured": false,
+        },
+      ],
+    },
+    "status": 200,
+    "type": "application/json",
+  },
+  "plan": {
+    "body": {
+      "finalOutput": "antigravity:Check it",
+      "ok": true,
+      "results": [
+        {
+          "prompt": "Outline it",
+          "requestedAgent": "claude",
+          "resolvedAgent": "claude",
+          "response": {
+            "agent": "claude",
+            "conversationId": "claude-1",
+            "text": "claude:Outline it",
+          },
+          "stepIndex": 0,
+        },
+        {
+          "prompt": "Check it",
+          "requestedAgent": "antigravity",
+          "resolvedAgent": "antigravity",
+          "response": {
+            "agent": "antigravity",
+            "conversationId": "antigravity-1",
+            "text": "antigravity:Check it",
+          },
+          "stepIndex": 1,
+        },
+      ],
+    },
+    "status": 200,
+    "type": "application/json",
+  },
+  "planMissing": {
+    "body": {
+      "error": "steps array is required",
+    },
+    "status": 400,
+    "type": "application/json",
+  },
+  "poll": {
+    "body": {
+      "configured": false,
+      "ingested": 0,
+      "notModified": false,
+      "polled": false,
+      "skipped": 0,
+    },
+    "status": 200,
+    "type": "application/json",
+  },
+  "replyMissing": {
+    "body": {
+      "error": "GrokBotAdapter not registered",
+    },
+    "status": 404,
+    "type": "application/json",
+  },
+  "route": {
+    "body": {
+      "agentId": "antigravity",
+      "explicitOverride": false,
+      "reason": "Matched antigravity cues (coding/implementation/repo-scan; score 5)",
+      "scores": {
+        "antigravity": 5,
+        "claude": 0,
+        "grok": 0,
+      },
+    },
+    "status": 200,
+    "type": "application/json",
+  },
+  "routeMissing": {
+    "body": {
+      "error": "prompt is required",
+    },
+    "status": 400,
+    "type": "application/json",
+  },
+  "usage": {
+    "body": {
+      "summary": [
+        {
+          "agent": "antigravity",
+          "errorCount": 0,
+          "lastCooldownUntil": null,
+          "lastHint": null,
+          "lastSignalCode": "ok",
+          "lastStatus": "ok",
+          "lastUsedAt": "<time>",
+          "rateLimitedCount": 0,
+          "suggestedHandoffTo": null,
+          "totalContextChars": 0,
+          "totalOutputChars": 20,
+          "turns": 1,
+        },
+        {
+          "agent": "claude",
+          "errorCount": 0,
+          "lastCooldownUntil": null,
+          "lastHint": null,
+          "lastSignalCode": "ok",
+          "lastStatus": "ok",
+          "lastUsedAt": "<time>",
+          "rateLimitedCount": 0,
+          "suggestedHandoffTo": null,
+          "totalContextChars": 0,
+          "totalOutputChars": 1919,
+          "turns": 3,
+        },
+      ],
+    },
+    "status": 200,
+    "type": "application/json",
+  },
+  "usageBackground": {
+    "body": {
+      "rows": [
+        {
+          "agent": "claude",
+          "calls": 2,
+          "kind": "side_question",
+          "models": [
+            "haiku",
+          ],
+          "tokens": null,
+        },
+        {
+          "agent": "antigravity",
+          "calls": 1,
+          "kind": "plan",
+          "models": [],
+          "tokens": null,
+        },
+        {
+          "agent": "claude",
+          "calls": 1,
+          "kind": "plan",
+          "models": [],
+          "tokens": null,
+        },
+      ],
+      "since": "<time>",
+    },
+    "status": 200,
+    "type": "application/json",
+  },
+}
+`;
+
+exports[`thread, run, Tidy and handoff route parity with the inline handlers (ADR 0070 A7) > cancels a running turn and replays its events from a cursor 1`] = `
+{
+  "active": {
+    "runIds": [
+      "<id1>",
+    ],
+    "status": 200,
+  },
+  "after": {
+    "body": {
+      "run": {
+        "agent": "claude",
+        "finishedAt": "<time>",
+        "id": "<id1>",
+        "lastSeq": 5,
+        "startedAt": "<time>",
+        "state": {
+          "activity": [],
+          "outputs": [],
+          "partialText": "Partial answer",
+        },
+        "status": "cancelled",
+        "threadId": "<id3>",
+        "userMessageId": "<id2>",
+        "workspaceId": "global",
+      },
+    },
+    "status": 200,
+    "type": "application/json",
+  },
+  "cancel": {
+    "body": {
+      "ok": true,
+    },
+    "status": 200,
+    "type": "application/json",
+  },
+  "cancelAgain": {
+    "body": {
+      "ok": false,
+    },
+    "status": 200,
+    "type": "application/json",
+  },
+  "live": [
+    {
+      "data": {
+        "lastSeq": 0,
+        "runId": "<id1>",
+        "status": "running",
+        "userMessageId": "<id2>",
+      },
+      "event": "run",
+    },
+    {
+      "data": {
+        "agentId": "claude",
+        "explicitOverride": true,
+        "reason": "Explicit selection",
+        "scores": {},
+      },
+      "event": "route",
+      "id": "1",
+    },
+    {
+      "data": {
+        "agent": "claude",
+        "type": "start",
+      },
+      "event": "start",
+      "id": "2",
+    },
+    {
+      "data": {
+        "agent": "claude",
+        "text": "Partial answer",
+        "type": "delta",
+      },
+      "event": "delta",
+      "id": "3",
+    },
+    {
+      "data": {
+        "outputs": [],
+      },
+      "event": "outputs",
+      "id": "4",
+    },
+    {
+      "data": {
+        "runId": "<id1>",
+        "status": "cancelled",
+      },
+      "event": "end",
+      "id": "5",
+    },
+  ],
+  "replay": {
+    "frames": [
+      {
+        "data": {
+          "lastSeq": 5,
+          "runId": "<id1>",
+          "status": "cancelled",
+          "userMessageId": "<id2>",
+        },
+        "event": "run",
+      },
+      {
+        "data": {
+          "agent": "claude",
+          "text": "Partial answer",
+          "type": "delta",
+        },
+        "event": "delta",
+        "id": "3",
+      },
+      {
+        "data": {
+          "outputs": [],
+        },
+        "event": "outputs",
+        "id": "4",
+      },
+      {
+        "data": {
+          "runId": "<id1>",
+          "status": "cancelled",
+        },
+        "event": "end",
+        "id": "5",
+      },
+    ],
+    "status": 200,
+  },
+  "reply": {
+    "agent": "claude",
+    "content": "Partial answer",
+    "createdAt": "<time>",
+    "id": "<id4>",
+    "metadata": {
+      "cancelled": true,
+      "durationMs": "<n>",
+      "usage": {
+        "code": "ok",
+        "label": "Ready",
+        "status": "ok",
+      },
+    },
+    "provenance": null,
+    "role": "assistant",
+    "threadId": "<id3>",
+  },
+  "running": {
+    "body": {
+      "run": {
+        "agent": "claude",
+        "id": "<id1>",
+        "lastSeq": 3,
+        "startedAt": "<time>",
+        "state": {
+          "activity": [],
+          "partialText": "Partial answer",
+        },
+        "status": "running",
+        "threadId": "<id3>",
+        "userMessageId": "<id2>",
+        "workspaceId": "global",
+      },
+    },
+    "status": 200,
+    "type": "application/json",
+  },
+  "unknown": {
+    "body": {
+      "error": "Unknown or expired run: nope",
+    },
+    "status": 404,
+    "type": "application/json",
+  },
+  "unknownStream": {
+    "body": {
+      "error": "Unknown or expired run: nope",
+    },
+    "status": 404,
+    "type": "application/json",
+  },
+}
+`;
+
+exports[`thread, run, Tidy and handoff route parity with the inline handlers (ADR 0070 A7) > creates, reads, edits and deletes a thread with the same bodies and refusals 1`] = `
+{
+  "answers": {
+    "body": {
+      "error": "Unknown message: nope",
+    },
+    "status": 404,
+    "type": "application/json",
+  },
+  "baton": {
+    "body": {
+      "baton": {
+        "currentHolder": null,
+        "enabled": true,
+        "lastNote": null,
+        "lastSpeaker": null,
+        "lastStopReason": null,
+        "pendingGrokRequestId": null,
+        "sessionAgent": "claude",
+        "status": "idle",
+        "threadId": "<id1>",
+        "turnBudget": 8,
+        "turnsUsed": 0,
+        "updatedAt": "<time>",
+        "userMessageId": null,
+      },
+    },
+    "status": 200,
+    "type": "application/json",
+  },
+  "batonBad": {
+    "body": {
+      "error": "turnBudget must be an integer between 1 and 20",
+    },
+    "status": 400,
+    "type": "application/json",
+  },
+  "batonSet": {
+    "body": {
+      "baton": {
+        "currentHolder": null,
+        "enabled": true,
+        "lastNote": null,
+        "lastSpeaker": null,
+        "lastStopReason": null,
+        "pendingGrokRequestId": null,
+        "sessionAgent": "claude",
+        "status": "idle",
+        "threadId": "<id1>",
+        "turnBudget": 3,
+        "turnsUsed": 0,
+        "updatedAt": "<time>",
+        "userMessageId": null,
+      },
+    },
+    "status": 200,
+    "type": "application/json",
+  },
+  "batonStop": {
+    "body": {
+      "baton": {
+        "currentHolder": null,
+        "enabled": false,
+        "lastNote": null,
+        "lastSpeaker": null,
+        "lastStopReason": "stopped_by_user",
+        "pendingGrokRequestId": null,
+        "sessionAgent": "claude",
+        "status": "stopped",
+        "threadId": "<id1>",
+        "turnBudget": 3,
+        "turnsUsed": 0,
+        "updatedAt": "<time>",
+        "userMessageId": null,
+      },
+      "cancelledRun": false,
+    },
+    "status": 200,
+    "type": "application/json",
+  },
+  "compact": {
+    "body": {
+      "message": {
+        "agent": "hub",
+        "content": "## Goal
+Renamed
+
+## Workspace and Git truth
+Git evidence unavailable.",
+        "createdAt": "<time>",
+        "id": "<id3>",
+        "metadata": {
+          "compacted": true,
+          "compactedAgent": "claude",
+          "compactedBy": "hub",
+          "method": "deterministic",
+        },
+        "provenance": null,
+        "role": "system",
+        "threadId": "<id1>",
+      },
+      "method": "deterministic",
+      "summary": "## Goal
+Renamed
+
+## Workspace and Git truth
+Git evidence unavailable.",
+      "thread": {
+        "activeAgent": "claude",
+        "agentContextUsage": {},
+        "agentSessions": {},
+        "archivedAt": null,
+        "branchSource": null,
+        "compactedAt": "<time>",
+        "compactedSummary": "## Goal
+Renamed
+
+## Workspace and Git truth
+Git evidence unavailable.",
+        "contextUsage": null,
+        "createdAt": "<time>",
+        "id": "<id1>",
+        "mode": "ask",
+        "participants": null,
+        "personaEngine": null,
+        "pinnedAt": null,
+        "preferenceCorrectionAt": null,
+        "suggestedBranch": null,
+        "threadKind": "execution",
+        "title": "Renamed",
+        "titleSource": "manual",
+        "updatedAt": "<time>",
+        "workspaceId": "global",
+        "worktreeBranch": null,
+        "worktreePath": null,
+      },
+    },
+    "status": 200,
+    "type": "application/json",
+  },
+  "created": {
+    "body": {
+      "thread": {
+        "activeAgent": "claude",
+        "agentContextUsage": {},
+        "agentSessions": {},
+        "archivedAt": null,
+        "branchSource": null,
+        "compactedAt": null,
+        "compactedSummary": null,
+        "contextUsage": null,
+        "createdAt": "<time>",
+        "id": "<id1>",
+        "mode": "ask",
+        "participants": null,
+        "personaEngine": null,
+        "pinnedAt": null,
+        "preferenceCorrectionAt": null,
+        "suggestedBranch": null,
+        "threadKind": "execution",
+        "title": "Parity thread",
+        "titleSource": "manual",
+        "updatedAt": "<time>",
+        "workspaceId": "global",
+        "worktreeBranch": null,
+        "worktreePath": null,
+      },
+    },
+    "status": 201,
+    "type": "application/json",
+  },
+  "createdMissing": {
+    "body": {
+      "error": "Unknown workspace: nope",
+    },
+    "status": 404,
+    "type": "application/json",
+  },
+  "delete": {
+    "body": {
+      "ok": true,
+    },
+    "status": 200,
+    "type": "application/json",
+  },
+  "deleteAgain": {
+    "body": {
+      "error": "Unknown thread: <id1>",
+    },
+    "status": 404,
+    "type": "application/json",
+  },
+  "deleteAuto": {
+    "body": {
+      "ok": true,
+    },
+    "status": 200,
+    "type": "application/json",
+  },
+  "distill": {
+    "body": {
+      "error": "Thread has no messages to distill yet",
+    },
+    "status": 400,
+    "type": "application/json",
+  },
+  "followUpDelete": {
+    "body": {
+      "error": "Attachments feature is disabled",
+    },
+    "status": 404,
+    "type": "application/json",
+  },
+  "followUpTakeBack": {
+    "body": {
+      "error": "Attachments feature is disabled",
+    },
+    "status": 404,
+    "type": "application/json",
+  },
+  "followUps": {
+    "body": {
+      "error": "Attachments feature is disabled",
+    },
+    "status": 404,
+    "type": "application/json",
+  },
+  "list": {
+    "body": {
+      "threads": [
+        {
+          "activeAgent": "claude",
+          "agentContextUsage": {},
+          "agentSessions": {},
+          "archivedAt": null,
+          "autoRunId": "a1-20260101-abcdef",
+          "branchSource": null,
+          "compactedAt": null,
+          "compactedSummary": null,
+          "contextUsage": null,
+          "createdAt": "<time>",
+          "id": "<id2>",
+          "mode": "ask",
+          "participants": null,
+          "personaEngine": null,
+          "pinnedAt": null,
+          "preferenceCorrectionAt": null,
+          "suggestedBranch": null,
+          "threadKind": "execution",
+          "title": "A1 · Day",
+          "titleSource": null,
+          "updatedAt": "<time>",
+          "workspaceId": "global",
+          "worktreeBranch": null,
+          "worktreePath": null,
+        },
+        {
+          "activeAgent": "claude",
+          "agentContextUsage": {},
+          "agentSessions": {},
+          "archivedAt": null,
+          "branchSource": null,
+          "compactedAt": null,
+          "compactedSummary": null,
+          "contextUsage": null,
+          "createdAt": "<time>",
+          "id": "<id1>",
+          "mode": "ask",
+          "participants": null,
+          "personaEngine": null,
+          "pinnedAt": null,
+          "preferenceCorrectionAt": null,
+          "suggestedBranch": null,
+          "threadKind": "execution",
+          "title": "Parity thread",
+          "titleSource": "manual",
+          "updatedAt": "<time>",
+          "workspaceId": "global",
+          "worktreeBranch": null,
+          "worktreePath": null,
+        },
+      ],
+    },
+    "status": 200,
+    "type": "application/json",
+  },
+  "one": {
+    "body": {
+      "activeRun": null,
+      "baton": {
+        "currentHolder": null,
+        "enabled": true,
+        "lastNote": null,
+        "lastSpeaker": null,
+        "lastStopReason": null,
+        "pendingGrokRequestId": null,
+        "sessionAgent": "claude",
+        "status": "idle",
+        "threadId": "<id1>",
+        "turnBudget": 8,
+        "turnsUsed": 0,
+        "updatedAt": "<time>",
+        "userMessageId": null,
+      },
+      "messages": [],
+      "thread": {
+        "activeAgent": "claude",
+        "agentContextUsage": {},
+        "agentSessions": {},
+        "archivedAt": null,
+        "branchSource": null,
+        "compactedAt": null,
+        "compactedSummary": null,
+        "contextUsage": null,
+        "createdAt": "<time>",
+        "id": "<id1>",
+        "mode": "ask",
+        "participants": null,
+        "personaEngine": null,
+        "pinnedAt": null,
+        "preferenceCorrectionAt": null,
+        "suggestedBranch": null,
+        "threadKind": "execution",
+        "title": "Parity thread",
+        "titleSource": "manual",
+        "updatedAt": "<time>",
+        "workspaceId": "global",
+        "worktreeBranch": null,
+        "worktreePath": null,
+      },
+    },
+    "status": 200,
+    "type": "application/json",
+  },
+  "quotaWait": {
+    "body": {
+      "error": "No stopped turn here",
+    },
+    "status": 404,
+    "type": "application/json",
+  },
+  "quotaWaitDrop": {
+    "body": {
+      "error": "No stopped turn here",
+    },
+    "status": 404,
+    "type": "application/json",
+  },
+  "quotaWall": {
+    "body": {
+      "error": "No stopped turn here",
+    },
+    "status": 404,
+    "type": "application/json",
+  },
+  "rename": {
+    "body": {
+      "thread": {
+        "activeAgent": "claude",
+        "agentContextUsage": {},
+        "agentSessions": {},
+        "archivedAt": null,
+        "branchSource": null,
+        "compactedAt": null,
+        "compactedSummary": null,
+        "contextUsage": null,
+        "createdAt": "<time>",
+        "id": "<id1>",
+        "mode": "ask",
+        "participants": null,
+        "personaEngine": null,
+        "pinnedAt": null,
+        "preferenceCorrectionAt": null,
+        "suggestedBranch": null,
+        "threadKind": "execution",
+        "title": "Renamed",
+        "titleSource": "manual",
+        "updatedAt": "<time>",
+        "workspaceId": "global",
+        "worktreeBranch": null,
+        "worktreePath": null,
+      },
+    },
+    "status": 200,
+    "type": "application/json",
+  },
+  "renameBad": {
+    "body": {
+      "error": "body.title?.trim is not a function",
+    },
+    "status": 500,
+    "type": "application/json",
+  },
+  "resetAuto": {
+    "body": {
+      "error": "This is an auto-run thread, so resetting its session goes through the runner (ADR 0027). Use Steer, Stop or Discard in the supervisor.",
+    },
+    "status": 409,
+    "type": "application/json",
+  },
+  "resetSession": {
+    "body": {
+      "thread": {
+        "activeAgent": "claude",
+        "agentContextUsage": {},
+        "agentSessions": {},
+        "archivedAt": null,
+        "branchSource": null,
+        "compactedAt": null,
+        "compactedSummary": null,
+        "contextUsage": null,
+        "createdAt": "<time>",
+        "id": "<id1>",
+        "mode": "ask",
+        "participants": null,
+        "personaEngine": null,
+        "pinnedAt": null,
+        "preferenceCorrectionAt": null,
+        "suggestedBranch": null,
+        "threadKind": "execution",
+        "title": "Renamed",
+        "titleSource": "manual",
+        "updatedAt": "<time>",
+        "workspaceId": "global",
+        "worktreeBranch": null,
+        "worktreePath": null,
+      },
+    },
+    "status": 200,
+    "type": "application/json",
+  },
+  "retro": {
+    "body": {
+      "retro": null,
+      "threadId": "<id1>",
+    },
+    "status": 200,
+    "type": "application/json",
+  },
+  "reviewed": {
+    "body": {
+      "ok": true,
+    },
+    "status": 200,
+    "type": "application/json",
+  },
+  "run": {
+    "body": {
+      "run": null,
+    },
+    "status": 200,
+    "type": "application/json",
+  },
+  "sayBack": {
+    "body": {
+      "card": null,
+      "filing": false,
+      "model": null,
+    },
+    "status": 200,
+    "type": "application/json",
+  },
+  "sayBackAction": {
+    "body": {
+      "error": "Unknown Say-Back action",
+    },
+    "status": 404,
+    "type": "application/json",
+  },
+  "state": {
+    "body": {
+      "state": null,
+    },
+    "status": 200,
+    "type": "application/json",
+  },
+  "status": {
+    "body": {
+      "error": "event must be reviewed or dismissed",
+    },
+    "status": 400,
+    "type": "application/json",
+  },
+  "statusBad": {
+    "body": {
+      "error": "event must be reviewed or dismissed",
+    },
+    "status": 400,
+    "type": "application/json",
+  },
+  "switchBad": {
+    "body": {
+      "error": "targetAgent is required",
+    },
+    "status": 400,
+    "type": "application/json",
+  },
+  "switchUnknown": {
+    "body": {
+      "error": "Unknown thread: nope",
+    },
+    "status": 404,
+    "type": "application/json",
+  },
+  "unknown": {
+    "body": {
+      "error": "Unknown thread: nope",
+    },
+    "status": 404,
+    "type": "application/json",
+  },
+}
+`;
+
+exports[`thread, run, Tidy and handoff route parity with the inline handlers (ADR 0070 A7) > hands off, previews and shows a sent brief with the same bodies and protection 1`] = `
+{
+  "brief": {
+    "body": {
+      "decisionReason": "antigravity_requires_fresh",
+      "estimatedTokens": "<tokens>",
+      "fromAgent": "claude",
+      "intent": "continue",
+      "markdown": "## Goal
+Implement the first step
+
+## Workspace and Git truth
+Branch main · base <hash> · HEAD <hash>
+
+## Evidence pointers
+<tmp>/hub/.hub/threads/<id1>/patches/thread_cumulative.diff (0 lines — cumulative Git patch)
+<tmp>/hub/.hub/threads/<id1>/turns/0001_claude.md (4 lines — the whole turn)
+<tmp>/hub/.hub/threads/<id1>/patches/turn_0001.diff (0 lines — Git patch from start-of-turn HEAD)
+
+## Last exchange
+Claude replied:
+claude:Implement the first step",
+      "maxTokens": 6000,
+      "syncMode": "fresh_ledger",
+      "toAgent": "antigravity",
+      "turnSeq": 2,
+    },
+    "status": 200,
+    "type": "application/json",
+  },
+  "briefBad": {
+    "body": {
+      "error": "turnSeq must be a turn number",
+    },
+    "status": 400,
+    "type": "application/json",
+  },
+  "briefMissing": {
+    "body": {
+      "error": "The brief for this turn is no longer on disk.",
+    },
+    "status": 404,
+    "type": "application/json",
+  },
+  "briefUnknown": {
+    "body": {
+      "error": "Unknown thread",
+    },
+    "status": 404,
+    "type": "application/json",
+  },
+  "handoff": {
+    "body": {
+      "finalOutput": "antigravity:Handoff from agent "claude":
+Review it
+
+--- Previous agent output ---
+Draft ready",
+      "ok": true,
+      "results": [
+        {
+          "prompt": "Handoff from agent "claude":
+Review it
+
+--- Previous agent output ---
+Draft ready",
+          "requestedAgent": "antigravity",
+          "resolvedAgent": "antigravity",
+          "response": {
+            "agent": "antigravity",
+            "conversationId": "antigravity-2",
+            "text": "antigravity:Handoff from agent "claude":
+Review it
+
+--- Previous agent output ---
+Draft ready",
+          },
+          "stepIndex": 0,
+        },
+      ],
+    },
+    "status": 200,
+    "type": "application/json",
+  },
+  "handoffAuto": {
+    "body": {
+      "error": "This is an auto-run thread, so a hand-off goes through the runner (ADR 0027). Use Steer, Stop or Discard in the supervisor.",
+    },
+    "status": 409,
+    "type": "application/json",
+  },
+  "handoffMissing": {
+    "body": {
+      "error": "from, to, and output are required",
+    },
+    "status": 400,
+    "type": "application/json",
+  },
+  "handoffUnknownAgent": {
+    "body": {
+      "error": "Unknown agent: nobody",
+    },
+    "status": 404,
+    "type": "application/json",
+  },
+  "handoffUnknownThread": {
+    "body": {
+      "error": "Unknown thread: nope",
+    },
+    "status": 404,
+    "type": "application/json",
+  },
+  "preview": {
+    "body": {
+      "budget": {
+        "estimatedTokens": "<tokens>",
+        "maxTokens": 6000,
+      },
+      "cacheState": "fresh",
+      "decisionReason": "critique_requires_fresh",
+      "editableBriefMarkdown": "## Independent audit
+Review the cumulative change against the user's goal and decisions. Inspect the patch and relevant files, verify independently, and report concrete findings with file and line references.
+
+## Goal
+Implement the first step
+
+## Cumulative diff
+<tmp>/hub/.hub/threads/<id1>/patches/thread_cumulative.diff (0 lines — cumulative Git patch)",
+      "intent": "critique",
+      "invalidatedFiles": [],
+      "pointerManifestPath": "<tmp>/hub/.hub/threads/<id1>/manifest.json",
+      "provenance": {
+        "fromAgent": "antigravity",
+        "ledgerVersion": 2,
+        "synthesisStatus": "deterministic_only",
+        "toAgent": "claude",
+        "turnSeq": 3,
+      },
+      "suggestedIntent": "continue",
+      "syncMode": "fresh_ledger",
+    },
+    "status": 200,
+    "type": "application/json",
+  },
+  "previewAuto": {
+    "body": {
+      "error": "This is an auto-run thread, so previewing a handoff goes through the runner (ADR 0027). Use Steer, Stop or Discard in the supervisor.",
+    },
+    "status": 409,
+    "type": "application/json",
+  },
+  "previewBad": {
+    "body": {
+      "error": "to must be claude, antigravity or codex",
+    },
+    "status": 400,
+    "type": "application/json",
+  },
+  "previewUnknown": {
+    "body": {
+      "error": "Unknown thread",
+    },
+    "status": 404,
+    "type": "application/json",
+  },
+  "switchedSeam": {
+    "budget": {
+      "estimatedTokens": "<tokens>",
+      "maxTokens": 6000,
+    },
+    "cacheState": "fresh",
+    "decisionReason": "antigravity_requires_fresh",
+    "editableBriefMarkdown": "## Goal
+Implement the first step
+
+## Workspace and Git truth
+Branch main · base <hash> · HEAD <hash>
+
+## Evidence pointers
+<tmp>/hub/.hub/threads/<id1>/patches/thread_cumulative.diff (0 lines — cumulative Git patch)
+<tmp>/hub/.hub/threads/<id1>/turns/0001_claude.md (4 lines — the whole turn)
+<tmp>/hub/.hub/threads/<id1>/patches/turn_0001.diff (0 lines — Git patch from start-of-turn HEAD)
+
+## Last exchange
+Claude replied:
+claude:Implement the first step",
+    "intent": "continue",
+    "invalidatedFiles": [],
+    "pointerManifestPath": "<tmp>/hub/.hub/threads/<id1>/manifest.json",
+    "provenance": {
+      "fromAgent": "claude",
+      "ledgerVersion": 1,
+      "synthesisStatus": "deterministic_only",
+      "toAgent": "antigravity",
+      "turnSeq": 2,
+    },
+    "suggestedIntent": "continue",
+    "syncMode": "fresh_ledger",
+  },
+}
+`;
+
+exports[`thread, run, Tidy and handoff route parity with the inline handlers (ADR 0070 A7) > keeps each route between the same neighboring registrations 1`] = `
+[
+  "GET /api/me",
+  "GET /api/agents",
+  "POST /api/route",
+  "POST /api/chat",
+  "POST /api/chat/stream",
+  "POST /api/repo-guard/decide",
+  "POST /api/needs-you/:threadId/answer",
+  "GET /api/runs/active",
+  "GET /api/runs/:id/stream",
+  "GET /api/runs/:id",
+  "POST /api/runs/:id/cancel",
+  "POST /api/threads/:id/follow-ups",
+  "POST /api/threads/:id/follow-ups/:itemId/take-back",
+  "DELETE /api/threads/:id/follow-ups/:itemId",
+  "GET /api/threads/:id/run",
+  "POST /api/btw",
+  "POST /api/prompt/tidy/stream",
+  "POST /api/prompt/tidy/runs/:id/outcome",
+  "GET /api/prompt/tidy/week",
+  "POST /api/handoff",
+  "POST /api/plan",
+  "GET /api/agents/grok/personas",
+  "GET /api/personas",
+  "GET /api/agents/grok/pending",
+  "POST /api/agents/grok/pack",
+  "GET /api/research/runs",
+  "GET /api/research/runs/:id/assets/:name",
+  "POST /api/agents/grok/poll",
+  "POST /api/agents/grok/reply",
+  "POST /api/messages/:id/answers",
+  "GET /api/context",
+  "POST /api/review-items",
+  "POST /api/threads/:id/distill",
+  "GET /api/threads/:id/say-back",
+  "POST /api/threads/:id/say-back",
+  "POST /api/threads/:id/say-back/:action",
+  "GET /api/brain/grok-pack",
+  "POST /api/brain/lint",
+  "POST /api/threads/:id/retro",
+  "GET /api/threads/:id/retro",
+  "POST /api/review-items/:id/approve",
+  "DELETE /api/workspaces/:id",
+  "GET /api/threads",
+  "POST /api/threads",
+  "GET /api/threads/:id",
+  "GET /api/threads/:id/quota-wall/:messageId",
+  "POST /api/threads/:id/quota-wall/:messageId/wait",
+  "DELETE /api/threads/:id/quota-wall/:messageId/wait",
+  "GET /api/threads/:id/state",
+  "GET /api/threads/:id/baton",
+  "PATCH /api/threads/:id/baton",
+  "POST /api/threads/:id/baton/stop",
+  "POST /api/findings/craft-note",
+  "POST /api/craft/save",
+  "POST /api/threads/:id/status",
+  "POST /api/threads/:id/reviewed",
+  "PATCH /api/threads/:id",
+  "DELETE /api/threads/:id",
+  "GET /api/threads/:id/handoff-preview",
+  "GET /api/threads/:id/handoffs/:turnSeq",
+  "POST /api/threads/:id/reset-session",
+  "POST /api/threads/:id/compact",
+  "POST /api/threads/:id/switch-capacity",
+  "GET /api/usage",
+  "GET /api/usage/background",
+  "GET /api/git/uncommitted",
+  "POST /api/auto-runs/:id/revert",
+  "GET /api/threads/:id/commands",
+  "POST /api/threads/:id/commands",
+  "GET /api/commands/:id/output",
+]
+`;
+
+exports[`thread, run, Tidy and handoff route parity with the inline handlers (ADR 0070 A7) > runs a chat turn and streams one with the same bodies, frames and refusals 1`] = `
+{
+  "chat": {
+    "body": {
+      "response": {
+        "agent": "claude",
+        "conversationId": "claude-1",
+        "outputs": [],
+        "text": "claude:Hello there",
+        "usage": {
+          "code": "ok",
+          "label": "Ready",
+          "status": "ok",
+        },
+      },
+      "route": {
+        "agentId": "claude",
+        "explicitOverride": true,
+        "reason": "Explicit selection",
+        "scores": {},
+      },
+    },
+    "status": 200,
+    "type": "application/json",
+  },
+  "chatAuto": {
+    "body": {
+      "error": "This is an auto-run thread, so a new turn goes through the runner (ADR 0027). Use Steer, Stop or Discard in the supervisor.",
+    },
+    "status": 409,
+    "type": "application/json",
+  },
+  "chatMissing": {
+    "body": {
+      "error": "prompt is required",
+    },
+    "status": 400,
+    "type": "application/json",
+  },
+  "chatUnknownAgent": {
+    "body": {
+      "error": "Unknown agent: nobody",
+    },
+    "status": 404,
+    "type": "application/json",
+  },
+  "chatUnknownThread": {
+    "body": {
+      "error": "Unknown thread: nope",
+    },
+    "status": 404,
+    "type": "application/json",
+  },
+  "messages": [
+    {
+      "agent": null,
+      "content": "Hello there",
+      "role": "user",
+    },
+    {
+      "agent": "claude",
+      "content": "claude:Hello there",
+      "role": "assistant",
+    },
+    {
+      "agent": null,
+      "content": "Stream a longer reply please",
+      "role": "user",
+    },
+    {
+      "agent": "claude",
+      "content": "claude:Stream a longer reply please",
+      "role": "assistant",
+    },
+  ],
+  "stream": {
+    "frames": [
+      {
+        "data": {
+          "lastSeq": 0,
+          "runId": "<id1>",
+          "status": "running",
+          "userMessageId": "<id2>",
+        },
+        "event": "run",
+      },
+      {
+        "data": {
+          "agentId": "claude",
+          "explicitOverride": true,
+          "reason": "Explicit selection",
+          "scores": {},
+        },
+        "event": "route",
+        "id": "1",
+      },
+      {
+        "data": {
+          "agent": "claude",
+          "type": "start",
+        },
+        "event": "start",
+        "id": "2",
+      },
+      {
+        "data": {
+          "agent": "claude",
+          "text": "claude:Strea",
+          "type": "delta",
+        },
+        "event": "delta",
+        "id": "3",
+      },
+      {
+        "data": {
+          "agent": "claude",
+          "text": "m a longer r",
+          "type": "delta",
+        },
+        "event": "delta",
+        "id": "4",
+      },
+      {
+        "data": {
+          "agent": "claude",
+          "text": "eply please",
+          "type": "delta",
+        },
+        "event": "delta",
+        "id": "5",
+      },
+      {
+        "data": {
+          "agent": "claude",
+          "conversationId": "claude-1",
+          "messageId": "<id3>",
+          "outputs": [],
+          "text": "claude:Stream a longer reply please",
+          "type": "done",
+          "usage": {
+            "code": "ok",
+            "label": "Ready",
+            "status": "ok",
+          },
+        },
+        "event": "done",
+        "id": "6",
+      },
+      {
+        "data": {
+          "runId": "<id1>",
+          "status": "done",
+        },
+        "event": "end",
+        "id": "7",
+      },
+    ],
+    "status": 200,
+    "type": "text/event-stream",
+  },
+  "streamAuto": {
+    "frames": [],
+    "status": 409,
+    "type": "application/json",
+  },
+  "streamMissing": {
+    "frames": [],
+    "status": 400,
+    "type": "application/json",
+  },
+}
+`;
+
+exports[`thread, run, Tidy and handoff route parity with the inline handlers (ADR 0070 A7) > streams Tidy up and records its outcome with the same frames and refusals 1`] = `
+{
+  "badMode": {
+    "body": {
+      "error": "mode must be clean or restructure",
+    },
+    "status": 400,
+    "type": "application/json",
+  },
+  "empty": {
+    "body": {
+      "error": "text is required",
+    },
+    "status": 400,
+    "type": "application/json",
+  },
+  "outcome": {
+    "body": {
+      "ok": true,
+    },
+    "status": 200,
+    "type": "application/json",
+  },
+  "outcomeAgain": {
+    "body": {
+      "error": "This tidy run already has an outcome",
+    },
+    "status": 409,
+    "type": "application/json",
+  },
+  "outcomeBad": {
+    "body": {
+      "error": "outcome must be one of sent_as_is, edited, undone",
+    },
+    "status": 400,
+    "type": "application/json",
+  },
+  "outcomeUnknown": {
+    "body": {
+      "error": "Unknown tidy run",
+    },
+    "status": 404,
+    "type": "application/json",
+  },
+  "tidy": {
+    "frames": [
+      {
+        "data": {
+          "agent": "claude",
+          "agentName": "Claude Sonnet",
+          "attempt": 1,
+          "modelLabel": "Sonnet · low",
+        },
+        "event": "runner",
+      },
+      {
+        "data": {
+          "text": "Make the str",
+        },
+        "event": "delta",
+      },
+      {
+        "data": {
+          "text": "eam calm.",
+        },
+        "event": "delta",
+      },
+      {
+        "data": {
+          "ambition": "solid",
+          "kind": "plan",
+          "parsed": true,
+          "questions": [],
+          "refs": [],
+        },
+        "event": "trailer",
+      },
+      {
+        "data": {
+          "hits": [],
+        },
+        "event": "guard",
+      },
+      {
+        "data": {
+          "agent": "claude",
+          "agentName": "Claude Sonnet",
+          "firstWordMs": "<n>",
+          "modelLabel": "Sonnet · low",
+          "runId": "<id1>",
+          "status": "done",
+          "text": "Make the stream calm.",
+          "totalMs": "<n>",
+        },
+        "event": "done",
+      },
+    ],
+    "status": 200,
+    "type": "text/event-stream",
+  },
+  "tooLong": {
+    "body": {
+      "error": "This prompt is too long to tidy.",
+    },
+    "status": 413,
+    "type": "application/json",
+  },
+  "week": {
+    "body": {
+      "clashes": {
+        "dismissed": 0,
+        "shown": 0,
+      },
+      "firstWordMs": "<n>",
+      "line": "1 tidied · 100% sent as is · 0% undone · first words 0.0 s",
+      "questions": {
+        "answered": 0,
+        "dismissed": 0,
+        "open": 0,
+      },
+      "runs": 1,
+      "sentAsIs": 1,
+      "settled": 1,
+      "undone": 0,
+    },
+    "status": 200,
+    "type": "application/json",
+  },
+}
+`;
