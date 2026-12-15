@@ -1,1 +1,1 @@
-Architecture (ADR 0070). Slice A10 splits `apps/web/src/api.ts` and `apps/web/src/types.ts` into domain modules under `apps/web/src/shared/`, medium effort. See the A10 row in `docs/ideas/2026-12-14-target-architecture-plan.md`.
+Architecture (ADR 0070). Slice A11 moves the five non-Calm feature domains (auto-runs, brain, changes inspector, settings, attachments) out of `App.tsx` into `apps/web/src/features/`, Opus 5.5 high. See the A11 row in `docs/ideas/2026-12-14-target-architecture-plan.md`.
