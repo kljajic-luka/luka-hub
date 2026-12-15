@@ -1,5 +1,5 @@
 import { ArrowDownToLine, ArrowUpRight, LoaderCircle, RotateCw, TriangleAlert } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { createContext, useContext, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, applyHubUpdate, fetchHealthBoot, fetchHubUpdate } from "../api.ts";
 import type { HubUpdateState } from "../types.ts";
 import { changeLabel, hubUpdateView, pollDelay } from "../utils/hubUpdate.ts";
@@ -52,9 +52,6 @@ export function useReloadOnNewBuild(canReload?: () => boolean) {
     void fetchHealthBoot()
       .then((b) => (boot = b))
       .catch(() => undefined);
-    void fetchHubUpdate()
-      .then((s) => rememberLoaded(s.enabled ? s : null))
-      .catch(() => undefined);
     const onVisible = async () => {
       if (document.visibilityState !== "visible" || !boot || !loadedRunning) return;
       if (canReloadRef.current && !canReloadRef.current()) return;
@@ -79,9 +76,8 @@ export function useReloadOnNewBuild(canReload?: () => boolean) {
   }, []);
 }
 
-export function HubUpdateCard({ explicit = false }: { explicit?: boolean }) {
+function useHubUpdate() {
   const [state, setState] = useState<HubUpdateState | null>(null);
-  const [showAll, setShowAll] = useState(false);
   const [applying, setApplying] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [lost, setLost] = useState(false);
@@ -131,19 +127,40 @@ export function HubUpdateCard({ explicit = false }: { explicit?: boolean }) {
     };
   }, [show]);
 
-  const apply = async () => {
+  const apply = async (onError?: (message: string) => void) => {
     setApplying(true);
     setError(null);
     try {
       show(await applyHubUpdate());
     } catch (err) {
-      setError(err instanceof ApiError || err instanceof Error ? err.message : String(err));
+      const message = err instanceof ApiError || err instanceof Error ? err.message : String(err);
+      setError(message);
+      onError?.(message);
     } finally {
       setApplying(false);
       kick.current();
     }
   };
 
+  return { state, applying, apply, error, lost };
+}
+
+const UpdateContext = createContext<ReturnType<typeof useHubUpdate> | null>(null);
+
+export function HubUpdateProvider({ children }: { children: ReactNode }) {
+  const update = useHubUpdate();
+  return <UpdateContext.Provider value={update}>{children}</UpdateContext.Provider>;
+}
+
+export function useSharedHubUpdate() {
+  return useContext(UpdateContext);
+}
+
+export function HubUpdateCard({ explicit = false }: { explicit?: boolean }) {
+  const update = useSharedHubUpdate();
+  const [showAll, setShowAll] = useState(false);
+  if (!update) return null;
+  const { state, applying, apply, error, lost } = update;
   const view = hubUpdateView(state, loadedRunning ?? null);
   if (view.kind === "hidden" || !state) return explicit ? <p>{state?.running ? "Running " + state.running + ". No update available." : "Update information unavailable."}</p> : null;
 
