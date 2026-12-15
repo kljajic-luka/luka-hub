@@ -1,6 +1,6 @@
 import path from "node:path";
 import { describeStep } from "../btw.js";
-import { loadConfig } from "../config.js";
+import { loadConfig } from "../infra/config.js";
 import { HubDatabase } from "../db.js";
 import { assertPersonalGitIdentity } from "../git.js";
 import { DEFAULT_DAILY_CAP, type AutoRunRecord } from "./ledger.js";

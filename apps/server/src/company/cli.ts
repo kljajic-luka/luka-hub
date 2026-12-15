@@ -1,5 +1,5 @@
 import path from "node:path";
-import { loadConfig } from "../config.js";
+import { loadConfig } from "../infra/config.js";
 import { HubDatabase } from "../db.js";
 import { realShell } from "../autoRun/runner.js";
 import type { CompanyFindingStatus } from "./findings.js";

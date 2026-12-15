@@ -1,7 +1,7 @@
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import type { HubDatabase, WorkspaceRecord } from "./db.js";
+import { expandHome } from "./infra/config.js";
 
 export class WorkspaceSecurityError extends Error {
   readonly status = 403;
@@ -43,18 +43,6 @@ export interface WorkspaceRegistryOptions {
 }
 
 export const SCRATCH_WORKSPACE_ID = "scratch";
-
-/**
- * Expands leading `~` or `~/` to the current user's home directory.
- */
-export function expandHome(inputPath: string): string {
-  const trimmed = inputPath.trim();
-  if (trimmed === "~") return os.homedir();
-  if (trimmed.startsWith("~/") || trimmed.startsWith(`~${path.sep}`)) {
-    return path.join(os.homedir(), trimmed.slice(2));
-  }
-  return trimmed;
-}
 
 function resolveRealOrNearest(targetPath: string): string {
   const resolved = path.resolve(expandHome(targetPath));

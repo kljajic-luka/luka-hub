@@ -17,7 +17,7 @@ import {
   probeClaudeCapabilities,
   probeCodexCapabilities
 } from "@luka-ai-hub/core";
-import { grokDropMode, loadConfig } from "./config.js";
+import { grokDropMode, loadConfig } from "./infra/config.js";
 import os from "node:os";
 import path from "node:path";
 import { codexTurn, isolated, personalEnv, readCodex } from "./kickoffTurns.js";
@@ -25,7 +25,7 @@ import { AccountsService } from "./accounts.js";
 import { createAttachmentIdentityResolver } from "./attachments/identities.js";
 import { BrainDeliveryService } from "./brainDelivery.js";
 import { createClaudeTurn, createCodexTurn } from "./autoRun/agentTurn.js";
-import { authStartupWarnings } from "./auth.js";
+import { authStartupWarnings } from "./infra/auth.js";
 import { createAppServer } from "./server.js";
 import { WhisperServerTranscriber, resolveSocketPath } from "./transcribe.js";
 import { LlamaServerModel, LocalComputeLock } from "./localModel.js";
