@@ -1,0 +1,1054 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`repository route parity with the inline handlers (ADR 0070 A6) > changes a temporary worktree through the same write responses and review guards 1`] = `
+{
+  "before": {
+    "body": {
+      "ahead": 0,
+      "aheadCommits": 0,
+      "behind": 0,
+      "branch": "feat/edited",
+      "capturedAt": "<time>",
+      "changedCount": 1,
+      "checkout": "<hash>",
+      "clean": false,
+      "files": [
+        {
+          "additions": 1,
+          "bodyKey": "<hash>",
+          "deletions": 1,
+          "label": null,
+          "left": "<hash>",
+          "mode": "100644",
+          "oldMode": "100644",
+          "oldPath": null,
+          "path": "README.md",
+          "right": "<hash>",
+          "side": "net",
+          "size": 9,
+          "staged": false,
+          "status": "M",
+          "unstaged": true,
+          "untracked": false,
+        },
+      ],
+      "generation": "<id>",
+      "head": "<hash>",
+      "id": "<id>",
+      "index": "<hash>",
+      "isWorktree": true,
+      "policy": "uncommitted-myers-50-v1",
+      "revision": "<revision>",
+      "scope": "Uncommitted",
+      "staged": [],
+      "target": "<hash>",
+      "targetBranch": "main",
+      "threadId": "test-thread",
+      "totalAdditions": 1,
+      "totalDeletions": 1,
+      "work": [],
+      "workspaceId": "sample",
+      "worktreeBranch": "feat/edited",
+      "worktreePath": "<tmp>/projects/sample/.hub/worktrees/test-thread",
+    },
+    "cache": "no-store",
+    "status": 200,
+  },
+  "body": {
+    "body": {
+      "content": "# Edited
+",
+      "diff": "diff --git a/README.md b/README.md
+index <hash>..<hash> 100644
+--- a/README.md
++++ b/README.md
+@@ -1 +1 @@
+-# Sample
++# Edited
+",
+      "id": "<id>",
+      "key": "<hash>",
+    },
+    "cache": "no-store",
+    "status": 200,
+  },
+  "branchDiff": {
+    "body": {
+      "baseBranch": "main",
+      "diff": "diff --git a/README.md b/README.md
+index cf2f291..1262162 100644
+--- a/README.md
++++ b/README.md
+@@ -1 +1 @@
+-# Sample
++# Edited
+",
+      "files": [
+        {
+          "additions": 1,
+          "deletions": 1,
+          "path": "README.md",
+          "staged": true,
+          "status": "M",
+          "unstaged": false,
+          "untracked": false,
+        },
+      ],
+      "scope": "branch",
+      "sourceBranch": "feat/edited",
+      "threadId": "test-thread",
+      "truncated": false,
+      "workspaceId": "sample",
+    },
+    "cache": null,
+    "status": 200,
+  },
+  "commit": {
+    "body": {
+      "branch": "feat/edited",
+      "message": "Edit readme",
+      "sha": "<hash>",
+      "summary": "[feat/edited <hash>] Edit readme
+ 1 file changed, 1 insertion(+), 1 deletion(-)",
+      "threadId": "test-thread",
+      "workspaceId": "sample",
+    },
+    "cache": null,
+    "status": 200,
+  },
+  "created": {
+    "body": {
+      "baseBranch": "main",
+      "branchSource": "manual",
+      "created": true,
+      "thread": {
+        "activeAgent": "claude",
+        "agentContextUsage": {},
+        "agentSessions": {},
+        "archivedAt": null,
+        "branchSource": "manual",
+        "compactedAt": null,
+        "compactedSummary": null,
+        "contextUsage": null,
+        "createdAt": "<time>",
+        "id": "test-thread",
+        "mode": "edit",
+        "participants": null,
+        "personaEngine": null,
+        "pinnedAt": null,
+        "preferenceCorrectionAt": null,
+        "suggestedBranch": null,
+        "threadKind": "execution",
+        "title": "Sample edit",
+        "titleSource": null,
+        "updatedAt": "<time>",
+        "workspaceId": "sample",
+        "worktreeBranch": "feat/initial",
+        "worktreePath": "<tmp>/projects/sample/.hub/worktrees/test-thread",
+      },
+      "workspaceId": "sample",
+      "worktreeBranch": "feat/initial",
+      "worktreePath": "<tmp>/projects/sample/.hub/worktrees/test-thread",
+    },
+    "cache": null,
+    "status": 200,
+  },
+  "diff": {
+    "body": {
+      "diff": "diff --git a/README.md b/README.md
+index cf2f291..1262162 100644
+--- a/README.md
++++ b/README.md
+@@ -1 +1 @@
+-# Sample
++# Edited
+",
+      "files": [
+        {
+          "additions": 1,
+          "deletions": 1,
+          "path": "README.md",
+          "staged": false,
+          "status": "M",
+          "unstaged": true,
+          "untracked": false,
+        },
+      ],
+      "threadId": "test-thread",
+      "truncated": false,
+      "workspaceId": "sample",
+      "worktreeBranch": "feat/edited",
+      "worktreePath": "<tmp>/projects/sample/.hub/worktrees/test-thread",
+    },
+    "cache": null,
+    "status": 200,
+  },
+  "discard": {
+    "body": {
+      "ahead": 0,
+      "behind": 0,
+      "branch": "feat/edited",
+      "changedCount": 0,
+      "clean": true,
+      "files": [],
+      "isWorktree": false,
+      "threadId": "test-thread",
+      "totalAdditions": 0,
+      "totalDeletions": 0,
+      "workspaceId": "sample",
+      "worktreeBranch": null,
+      "worktreePath": null,
+    },
+    "cache": null,
+    "status": 200,
+  },
+  "merge": {
+    "body": {
+      "cleanedUp": true,
+      "mergeSha": "<hash>",
+      "merged": true,
+      "sourceBranch": "feat/edited",
+      "targetBranch": "main",
+      "threadId": "test-thread",
+      "workspaceId": "sample",
+    },
+    "cache": null,
+    "status": 200,
+  },
+  "renamed": {
+    "body": {
+      "branch": "feat/edited",
+      "ok": true,
+      "oldBranch": "feat/initial",
+      "renamed": true,
+      "thread": {
+        "activeAgent": "claude",
+        "agentContextUsage": {},
+        "agentSessions": {},
+        "archivedAt": null,
+        "branchSource": "manual",
+        "compactedAt": null,
+        "compactedSummary": null,
+        "contextUsage": null,
+        "createdAt": "<time>",
+        "id": "test-thread",
+        "mode": "edit",
+        "participants": null,
+        "personaEngine": null,
+        "pinnedAt": null,
+        "preferenceCorrectionAt": null,
+        "suggestedBranch": null,
+        "threadKind": "execution",
+        "title": "Sample edit",
+        "titleSource": null,
+        "updatedAt": "<time>",
+        "workspaceId": "sample",
+        "worktreeBranch": "feat/edited",
+        "worktreePath": "<tmp>/projects/sample/.hub/worktrees/test-thread",
+      },
+      "threadId": "test-thread",
+      "workspaceId": "sample",
+    },
+    "cache": null,
+    "status": 200,
+  },
+  "revert": {
+    "body": {
+      "expires": "<time>",
+      "token": "<id>",
+    },
+    "cache": null,
+    "status": 200,
+  },
+  "stale": {
+    "body": {
+      "error": "Checkout changed. Reload Changes before trying again.",
+    },
+    "cache": null,
+    "status": 409,
+  },
+  "status": {
+    "body": {
+      "ahead": 0,
+      "aheadCommits": 0,
+      "behind": 0,
+      "branch": "feat/edited",
+      "changedCount": 1,
+      "clean": false,
+      "files": [
+        {
+          "additions": 1,
+          "deletions": 1,
+          "path": "README.md",
+          "staged": false,
+          "status": "M",
+          "unstaged": true,
+          "untracked": false,
+        },
+      ],
+      "isWorktree": true,
+      "targetBranch": "main",
+      "threadId": "test-thread",
+      "totalAdditions": 1,
+      "totalDeletions": 1,
+      "workspaceId": "sample",
+      "worktreeBranch": "feat/edited",
+      "worktreePath": "<tmp>/projects/sample/.hub/worktrees/test-thread",
+    },
+    "cache": null,
+    "status": 200,
+  },
+  "track": {
+    "body": {
+      "ok": true,
+    },
+    "cache": null,
+    "status": 200,
+  },
+  "undo": {
+    "body": {
+      "ok": true,
+    },
+    "cache": null,
+    "status": 200,
+  },
+}
+`;
+
+exports[`repository route parity with the inline handlers (ADR 0070 A6) > keeps Changes cache validation and the hello, ping and dirty SSE frames 1`] = `
+{
+  "hold": {
+    "body": {
+      "missing": [
+        "unknown",
+      ],
+    },
+    "cache": null,
+    "status": 200,
+  },
+  "initial": {
+    "body": {
+      "branch": null,
+      "capturedAt": "<time>",
+      "error": null,
+      "folder": "main",
+      "generation": "<id>",
+      "last": null,
+      "revision": "<revision>",
+      "thread": null,
+      "threadId": null,
+      "uncommitted": {
+        "ahead": 0,
+        "behind": 0,
+        "branch": "main",
+        "capturedAt": "<time>",
+        "changedCount": 0,
+        "checkout": "<hash>",
+        "clean": true,
+        "files": [],
+        "generation": "<id>",
+        "head": "<hash>",
+        "id": "<id>",
+        "index": "<hash>",
+        "isWorktree": false,
+        "policy": "uncommitted-myers-50-v1",
+        "revision": "<revision>",
+        "scope": "Uncommitted",
+        "staged": [],
+        "target": "<hash>",
+        "threadId": null,
+        "totalAdditions": 0,
+        "totalDeletions": 0,
+        "work": [],
+        "workspaceId": "sample",
+        "worktreeBranch": null,
+        "worktreePath": null,
+      },
+      "workspaceId": "sample",
+      "writer": null,
+    },
+    "cache": "no-store",
+    "status": 200,
+  },
+  "invalidHold": {
+    "body": {
+      "error": "client is required",
+    },
+    "cache": null,
+    "status": 400,
+  },
+  "stream": {
+    "cache": "no-cache",
+    "frames": [
+      "event: hello
+data: {"mark":"<mark>"}
+
+",
+      "event: ping
+data: {}
+
+",
+      "event: git_dirty
+data: {"mark":"<mark>"}
+
+",
+    ],
+    "status": 200,
+    "type": "text/event-stream",
+  },
+  "unchanged": {
+    "cache": "no-store",
+    "status": 304,
+    "text": "",
+  },
+}
+`;
+
+exports[`repository route parity with the inline handlers (ADR 0070 A6) > keeps checkout validation and auto-run refusals ahead of Git writes 1`] = `
+{
+  "absentCheckout": {
+    "body": {
+      "error": "Checkout unavailable. Reload Changes.",
+    },
+    "cache": null,
+    "status": 409,
+  },
+  "absentCheckoutChanges": {
+    "body": {
+      "aheadCommits": 0,
+      "branch": null,
+      "capturedAt": "<time>",
+      "error": "This thread's folder is gone. Its saved changes are still here.",
+      "folder": "thread",
+      "generation": "<id>",
+      "last": {
+        "state": "none",
+        "view": null,
+      },
+      "revision": "<revision>",
+      "targetBranch": "main",
+      "thread": {
+        "state": "none",
+        "view": null,
+      },
+      "threadId": "test-thread",
+      "uncommitted": null,
+      "workspaceId": "sample",
+      "writer": null,
+    },
+    "cache": "no-store",
+    "status": 200,
+  },
+  "autoRunPost": {
+    "/api/git/branch/rename": {
+      "body": {
+        "error": "This is an auto-run thread, so changing its branch goes through the runner (ADR 0027). Use Steer, Stop or Discard in the supervisor.",
+      },
+      "cache": null,
+      "status": 409,
+    },
+    "/api/git/changes/hold": {
+      "body": {
+        "error": "This is an auto-run thread, so changing its branch goes through the runner (ADR 0027). Use Steer, Stop or Discard in the supervisor.",
+      },
+      "cache": null,
+      "status": 409,
+    },
+    "/api/git/commit": {
+      "body": {
+        "error": "This is an auto-run thread, so changing its branch goes through the runner (ADR 0027). Use Steer, Stop or Discard in the supervisor.",
+      },
+      "cache": null,
+      "status": 409,
+    },
+    "/api/git/discard": {
+      "body": {
+        "error": "This is an auto-run thread, so changing its branch goes through the runner (ADR 0027). Use Steer, Stop or Discard in the supervisor.",
+      },
+      "cache": null,
+      "status": 409,
+    },
+    "/api/git/hunk": {
+      "body": {
+        "error": "This is an auto-run thread, so changing its branch goes through the runner (ADR 0027). Use Steer, Stop or Discard in the supervisor.",
+      },
+      "cache": null,
+      "status": 409,
+    },
+    "/api/git/hunk/undo": {
+      "body": {
+        "error": "This is an auto-run thread, so changing its branch goes through the runner (ADR 0027). Use Steer, Stop or Discard in the supervisor.",
+      },
+      "cache": null,
+      "status": 409,
+    },
+    "/api/git/merge": {
+      "body": {
+        "error": "This is an auto-run thread, so changing its branch goes through the runner (ADR 0027). Use Steer, Stop or Discard in the supervisor.",
+      },
+      "cache": null,
+      "status": 409,
+    },
+    "/api/git/pr/merge": {
+      "body": {
+        "error": "This is an auto-run thread, so changing its branch goes through the runner (ADR 0027). Use Steer, Stop or Discard in the supervisor.",
+      },
+      "cache": null,
+      "status": 409,
+    },
+    "/api/git/pr/publish": {
+      "body": {
+        "error": "This is an auto-run thread, so changing its branch goes through the runner (ADR 0027). Use Steer, Stop or Discard in the supervisor.",
+      },
+      "cache": null,
+      "status": 409,
+    },
+    "/api/git/track": {
+      "body": {
+        "error": "This is an auto-run thread, so changing its branch goes through the runner (ADR 0027). Use Steer, Stop or Discard in the supervisor.",
+      },
+      "cache": null,
+      "status": 409,
+    },
+    "/api/git/worktree": {
+      "body": {
+        "error": "This is an auto-run thread, so changing its branch goes through the runner (ADR 0027). Use Steer, Stop or Discard in the supervisor.",
+      },
+      "cache": null,
+      "status": 409,
+    },
+  },
+  "autoRunRead": {
+    "body": {
+      "ahead": 0,
+      "behind": 0,
+      "branch": "main",
+      "changedCount": 0,
+      "clean": true,
+      "files": [],
+      "isWorktree": false,
+      "threadId": "auto",
+      "totalAdditions": 0,
+      "totalDeletions": 0,
+      "workspaceId": "sample",
+      "worktreeBranch": null,
+      "worktreePath": null,
+    },
+    "cache": null,
+    "status": 200,
+  },
+  "mainCommit": {
+    "body": {
+      "error": "threadId is required so git commit never mutates the main repository checkout directly",
+    },
+    "cache": null,
+    "status": 400,
+  },
+  "mainDiscard": {
+    "body": {
+      "error": "threadId is required so git discard never mutates the main repository checkout directly",
+    },
+    "cache": null,
+    "status": 400,
+  },
+  "malformed": {
+    "body": {
+      "error": "Invalid JSON request body",
+    },
+    "cache": null,
+    "status": 400,
+  },
+  "markdown": {
+    "body": {
+      "content": "# Sample
+",
+      "path": "README.md",
+      "sizeBytes": 9,
+      "threadId": null,
+      "workspaceId": "sample",
+    },
+    "cache": null,
+    "status": 200,
+  },
+  "mismatchedWorkspace": {
+    "body": {
+      "error": "Thread belongs to a different workspace.",
+    },
+    "cache": null,
+    "status": 409,
+  },
+  "protectedPath": {
+    "body": {
+      "error": "Invalid workspace filePath.",
+    },
+    "cache": null,
+    "status": 400,
+  },
+}
+`;
+
+exports[`repository route parity with the inline handlers (ADR 0070 A6) > keeps each route and the Git middleware between the same neighboring registrations 1`] = `
+[
+  "POST /api/chat/stream",
+  "POST /api/repo-guard/decide",
+  "GET /api/needs-you",
+  "POST /api/context/capture",
+  "GET /api/workspaces",
+  "POST /api/workspaces",
+  "POST /api/projects",
+  "PATCH /api/workspaces/:id",
+  "DELETE /api/workspaces/:id",
+  "GET /api/threads",
+  "GET /api/usage/background",
+  "ALL /api/git/*",
+  "GET /api/git/uncommitted",
+  "GET /api/git/changes",
+  "GET /api/git/changes/stream",
+  "POST /api/git/changes/hold",
+  "POST /api/git/track",
+  "GET /api/git/body",
+  "GET /api/git/status",
+  "GET /api/git/diff",
+  "GET /api/git/file",
+  "POST /api/git/worktree",
+  "POST /api/git/branch/rename",
+  "POST /api/git/discard",
+  "POST /api/git/hunk",
+  "POST /api/git/hunk/undo",
+  "POST /api/git/commit",
+  "POST /api/git/merge",
+  "GET /api/git/pr",
+  "POST /api/git/pr/publish",
+  "POST /api/git/pr/merge",
+  "GET /api/notifications/settings",
+]
+`;
+
+exports[`repository route parity with the inline handlers (ADR 0070 A6) > records a decision on the original repo guard card 1`] = `
+{
+  "allowed": {
+    "body": {
+      "message": {
+        "agent": "hub",
+        "content": "sample has hooks that Claude would run. They stay off for hub turns until you allow them.",
+        "createdAt": "<time>",
+        "id": "<id>",
+        "metadata": {
+          "repoGuard": {
+            "items": [
+              {
+                "files": [
+                  ".claude/settings.json",
+                ],
+                "id": "hooks:98e7898e62d5",
+                "kind": "hooks",
+                "lines": [
+                  "Stop: true",
+                ],
+                "name": "Hooks",
+              },
+            ],
+            "repoName": "sample",
+            "repoRoot": "<tmp>/projects/sample",
+          },
+          "repoGuardDecisions": {
+            "hooks:98e7898e62d5": "allow",
+          },
+        },
+        "provenance": null,
+        "role": "system",
+        "threadId": "test-thread",
+      },
+    },
+    "cache": null,
+    "status": 200,
+  },
+  "invalid": {
+    "body": {
+      "error": "decision must be allow or block",
+    },
+    "cache": null,
+    "status": 400,
+  },
+  "missing": {
+    "body": {
+      "error": "This card could not be found",
+    },
+    "cache": null,
+    "status": 404,
+  },
+}
+`;
+
+exports[`repository route parity with the inline handlers (ADR 0070 A6) > registers and configures a workspace, seeds a project, and removes the workspace record 1`] = `
+{
+  "brainRoles": {
+    "body": {
+      "error": "The Global Brain layout is fixed; only repo workspaces have a file map",
+    },
+    "cache": null,
+    "status": 400,
+  },
+  "color": {
+    "body": {
+      "workspace": {
+        "color": "teal",
+        "createdAt": "<time>",
+        "defaultAgent": "antigravity",
+        "id": "sample",
+        "kind": "repo",
+        "name": "sample",
+        "path": "<tmp>/projects/sample",
+        "rolePaths": null,
+        "roles": {
+          "decisions": "docs/decisions",
+          "handoff": null,
+          "lessons": "docs/lessons",
+          "state": "STATE.md",
+        },
+        "rolesSource": "default",
+        "updatedAt": "<time>",
+      },
+    },
+    "cache": null,
+    "status": 200,
+  },
+  "list": {
+    "body": {
+      "discovered": [
+        {
+          "name": "sample",
+          "path": "<tmp>/projects/sample",
+          "registered": true,
+          "workspaceId": "sample",
+        },
+      ],
+      "workspaces": [
+        {
+          "color": null,
+          "createdAt": "<time>",
+          "defaultAgent": "claude",
+          "gitChangedCount": 0,
+          "id": "global",
+          "kind": "brain",
+          "name": "Global Brain",
+          "path": "<tmp>/brain",
+          "pendingGrokCount": 0,
+          "rolePaths": null,
+          "roles": {
+            "decisions": "decisions",
+            "handoff": null,
+            "lessons": "lessons",
+            "state": "STATE.md",
+          },
+          "rolesSource": "default",
+          "summary": {
+            "adrsCount": 0,
+            "decisionsCount": 0,
+            "ideasCount": 0,
+            "lastUpdated": null,
+            "lessonsCount": 0,
+            "openQuestionsCount": 0,
+            "stateHeadline": "No active state yet",
+          },
+          "unmergedWorktreeCount": 0,
+          "updatedAt": "<time>",
+          "worktrees": [],
+        },
+        {
+          "color": null,
+          "createdAt": "<time>",
+          "defaultAgent": "antigravity",
+          "gitChangedCount": 0,
+          "id": "sample",
+          "kind": "repo",
+          "name": "sample",
+          "path": "<tmp>/projects/sample",
+          "pendingGrokCount": 0,
+          "rolePaths": null,
+          "roles": {
+            "decisions": "docs/decisions",
+            "handoff": null,
+            "lessons": "docs/lessons",
+            "state": "STATE.md",
+          },
+          "rolesSource": "default",
+          "summary": {
+            "adrsCount": 0,
+            "decisionsCount": 0,
+            "ideasCount": 0,
+            "lastUpdated": null,
+            "lessonsCount": 0,
+            "openQuestionsCount": 0,
+            "stateHeadline": "No active state yet",
+          },
+          "unmergedWorktreeCount": 0,
+          "updatedAt": "<time>",
+          "worktrees": [],
+        },
+        {
+          "color": null,
+          "createdAt": "<time>",
+          "defaultAgent": "claude",
+          "gitChangedCount": 0,
+          "id": "scratch",
+          "kind": "scratch",
+          "name": "Scratch",
+          "path": "<tmp>/.hub/scratch",
+          "pendingGrokCount": 0,
+          "rolePaths": null,
+          "roles": {
+            "decisions": "docs/decisions",
+            "handoff": null,
+            "lessons": "docs/lessons",
+            "state": "STATE.md",
+          },
+          "rolesSource": "default",
+          "summary": {
+            "adrsCount": 0,
+            "decisionsCount": 0,
+            "ideasCount": 0,
+            "lastUpdated": null,
+            "lessonsCount": 0,
+            "openQuestionsCount": 0,
+            "stateHeadline": "No active state yet",
+          },
+          "unmergedWorktreeCount": 0,
+          "updatedAt": "<time>",
+          "worktrees": [],
+        },
+      ],
+    },
+    "cache": null,
+    "status": 200,
+  },
+  "project": {
+    "body": {
+      "kickoffPrompt": "I'm starting a new project, "Bread". My intention:
+
+Build a bakery website
+
+Be my first teammate on this. Don't write code yet. In your reply:
+1. Say back what "done for a first version" looks like, in one or two sentences.
+2. Propose the first three steps, smallest first, and mark which one you would start with.
+3. Ask only the questions that block those steps (at most three), with your recommended answer for each.",
+      "thread": {
+        "activeAgent": "antigravity",
+        "agentContextUsage": {},
+        "agentSessions": {},
+        "archivedAt": null,
+        "branchSource": null,
+        "compactedAt": null,
+        "compactedSummary": null,
+        "contextUsage": null,
+        "createdAt": "<time>",
+        "id": "<id>",
+        "mode": "ask",
+        "participants": null,
+        "personaEngine": null,
+        "pinnedAt": null,
+        "preferenceCorrectionAt": null,
+        "suggestedBranch": null,
+        "threadKind": "execution",
+        "title": "Kickoff: Bread",
+        "titleSource": null,
+        "updatedAt": "<time>",
+        "workspaceId": "bread",
+        "worktreeBranch": null,
+        "worktreePath": null,
+      },
+      "workspace": {
+        "color": null,
+        "createdAt": "<time>",
+        "defaultAgent": "antigravity",
+        "id": "bread",
+        "kind": "repo",
+        "name": "Bread",
+        "path": "<tmp>/projects/bread",
+        "rolePaths": null,
+        "updatedAt": "<time>",
+      },
+    },
+    "cache": null,
+    "status": 201,
+  },
+  "projectMissingIntention": {
+    "body": {
+      "error": "Say what you want to start, in a sentence or two.",
+    },
+    "cache": null,
+    "status": 400,
+  },
+  "remove": {
+    "body": {
+      "ok": true,
+    },
+    "cache": null,
+    "status": 200,
+  },
+  "removeAgain": {
+    "body": {
+      "error": "Unknown workspace: sample",
+    },
+    "cache": null,
+    "status": 404,
+  },
+  "removeGlobal": {
+    "body": {
+      "error": "Cannot remove the global workspace",
+    },
+    "cache": null,
+    "status": 400,
+  },
+  "roles": {
+    "body": {
+      "workspace": {
+        "color": "teal",
+        "createdAt": "<time>",
+        "defaultAgent": "antigravity",
+        "id": "sample",
+        "kind": "repo",
+        "name": "sample",
+        "path": "<tmp>/projects/sample",
+        "rolePaths": {
+          "decisions": "docs/decisions",
+          "handoff": null,
+          "lessons": "docs/lessons",
+          "state": "notes/STATE.md",
+        },
+        "roles": {
+          "decisions": "docs/decisions",
+          "handoff": null,
+          "lessons": "docs/lessons",
+          "state": "notes/STATE.md",
+        },
+        "rolesSource": "saved",
+        "updatedAt": "<time>",
+      },
+    },
+    "cache": null,
+    "status": 200,
+  },
+  "workspace": {
+    "body": {
+      "workspace": {
+        "color": null,
+        "createdAt": "<time>",
+        "defaultAgent": "antigravity",
+        "id": "sample",
+        "kind": "repo",
+        "name": "sample",
+        "path": "<tmp>/projects/sample",
+        "rolePaths": null,
+        "updatedAt": "<time>",
+      },
+    },
+    "cache": null,
+    "status": 201,
+  },
+  "workspaceMissingPath": {
+    "body": {
+      "error": "path is required",
+    },
+    "cache": null,
+    "status": 400,
+  },
+  "workspaceOutside": {
+    "body": {
+      "error": "Path "<tmp>/projects/outside-link" is outside allowed personal workspace roots",
+    },
+    "cache": null,
+    "status": 403,
+  },
+  "wrongColor": {
+    "body": {
+      "error": "color must be one of iris, blue, teal, green, rose, slate, or null",
+    },
+    "cache": null,
+    "status": 400,
+  },
+}
+`;
+
+exports[`repository route parity with the inline handlers (ADR 0070 A6) > returns PR status, publication and merge responses using the configured runner and checkout 1`] = `
+{
+  "after": {
+    "body": {
+      "branch": "feat/pr",
+      "pr": {
+        "baseRefName": "main",
+        "checkStatus": "passing",
+        "failingChecks": [],
+        "headRefName": "feat/pr",
+        "isDraft": true,
+        "mergeable": "UNKNOWN",
+        "number": 17,
+        "passedChecks": 1,
+        "state": "OPEN",
+        "title": "Sample PR",
+        "totalChecks": 1,
+        "url": "https://github.com/example/sample/pull/17",
+      },
+    },
+    "cache": null,
+    "status": 200,
+  },
+  "before": {
+    "body": {
+      "branch": "feat/pr",
+      "pr": null,
+    },
+    "cache": null,
+    "status": 200,
+  },
+  "merge": {
+    "body": {
+      "branch": "feat/pr",
+      "message": "PR #17 squash-merged and branch deleted.",
+      "pr": {
+        "baseRefName": "main",
+        "checkStatus": "passing",
+        "failingChecks": [],
+        "headRefName": "feat/pr",
+        "isDraft": true,
+        "mergeable": "UNKNOWN",
+        "number": 17,
+        "passedChecks": 1,
+        "state": "MERGED",
+        "title": "Sample PR",
+        "totalChecks": 1,
+        "url": "https://github.com/example/sample/pull/17",
+      },
+      "status": "merged",
+      "threadId": "test-thread",
+      "workspaceId": "sample",
+    },
+    "cache": null,
+    "status": 200,
+  },
+  "publish": {
+    "body": {
+      "branch": "feat/pr",
+      "created": true,
+      "pr": {
+        "baseRefName": "main",
+        "checkStatus": "passing",
+        "failingChecks": [],
+        "headRefName": "feat/pr",
+        "isDraft": true,
+        "mergeable": "UNKNOWN",
+        "number": 17,
+        "passedChecks": 1,
+        "state": "OPEN",
+        "title": "Sample PR",
+        "totalChecks": 1,
+        "url": "https://github.com/example/sample/pull/17",
+      },
+      "threadId": "test-thread",
+      "workspaceId": "sample",
+    },
+    "cache": null,
+    "status": 200,
+  },
+}
+`;
