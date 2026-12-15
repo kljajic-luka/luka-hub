@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/* global console, performance, AbortSignal */
+/* global Buffer, console, performance, AbortSignal */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -32,7 +32,8 @@ const { HubDatabase } = await import("../apps/server/dist/db.js");
 const { compactThreadSession } = await import("../apps/server/dist/compact.js");
 const { captureHandoffLedger, prepareHandoff } = await import("../apps/server/dist/handoff/service.js");
 const { chooseHandoffSyncMode } = await import("../apps/server/dist/handoff/router.js");
-const { BRIEF_TOKEN_LIMIT, DELTA_TOKEN_LIMIT, estimateHandoffTokens, renderLivingHandoffLedger } = await import("../apps/server/dist/handoff/render.js");
+const { BRIEF_TOKEN_LIMIT, DELTA_TOKEN_LIMIT, SENT_FILES_HEADER, SENT_FILES_TOKEN_CAP, estimateHandoffTokens, renderLivingHandoffLedger } =
+  await import("../apps/server/dist/handoff/render.js");
 const { makeLivingHandoffLedger } = await import("../apps/server/dist/handoff/capture.js");
 
 const scratch = await mkdtemp(path.join(os.tmpdir(), "hub-handoff-eval-"));
@@ -81,7 +82,7 @@ try {
   const workspace = db.upsertWorkspace({ id: "eval", name: "Handoff replay", kind: "repo", path: cwd });
   let thread = db.createThread({ workspaceId: workspace.id, title: "Handoff replay" });
   const turn = async (agent, prompt, result, opts = {}) => {
-    db.addMessage({ threadId: thread.id, role: "user", content: prompt });
+    db.addMessage({ threadId: thread.id, role: "user", content: prompt, ...(opts.files ? { metadata: { attachments: opts.files } } : {}) });
     const saved = db.addMessage({ threadId: thread.id, role: "assistant", agent, content: result,
       metadata: opts.metadata ?? (opts.error ? { error: opts.error } : undefined) });
     if (opts.sessionId) {
@@ -211,6 +212,59 @@ try {
   const turnFile = /The whole text: (\S+turns\/0004_claude\.md)/.exec(build.editableBriefMarkdown)[1];
   assert.ok((await readFile(turnFile, "utf8")).includes(longPlan), "The turn file must hold the whole reply");
   pass("A reply over its cap keeps its start and end and points at the whole turn");
+
+  // ADR 0064 decision 15: files sent earlier reach the next engine as a bounded list, never as contents.
+  const storage = db.openAttachmentStorage(path.join(hubDir, ".hub", "attachments"));
+  thread = db.createThread({ workspaceId: workspace.id, title: "Files across engines" });
+  const sendable = async (name) => {
+    const bytes = Buffer.from(`FILEBODY ${name}\n`.repeat(40));
+    const { upload } = await storage.initUpload({
+      workspaceId: workspace.id, threadId: thread.id, filename: name, mimeType: "text/markdown", expectedBytes: bytes.length
+    });
+    await storage.appendChunk(upload.id, 0, bytes);
+    const { blob } = await storage.completeUpload(upload.id);
+    return { attachmentId: blob.id, position: 1, filename: name, mimeType: "text/markdown", sizeBytes: bytes.length,
+      sha256: blob.sha256, kind: "text", deliveryMode: "inline_text" };
+  };
+  const files = [];
+  for (let i = 0; i < 24; i += 1) files.push(await sendable(`report-${String(i).padStart(2, "0")}.md`));
+  const filesSection = (markdown) => {
+    const at = markdown.indexOf(SENT_FILES_HEADER);
+    return at < 0 ? "" : markdown.slice(at).split("\n\n## ")[0];
+  };
+  await turn("claude", goal, plan, {
+    sessionId: "claude-files", files: files.map((file, index) => ({ ...file, position: index + 1 })), metadata: {
+      questions: [{ id: "order", question: "Which part first?" }], questionAnswers: { order: cardPin }
+    }
+  });
+  const withFiles = (await prepare("codex")).payload;
+  checkBrief(withFiles, "no_cursor_session", [], cardPin);
+  const listed = filesSection(withFiles.editableBriefMarkdown);
+  assert.ok(estimateHandoffTokens(listed) <= SENT_FILES_TOKEN_CAP + estimateHandoffTokens(SENT_FILES_HEADER) + 1, "The list is over its share");
+  assert.match(listed, /- \d+ earlier files are listed in \S+turns\/handoff_0002\.md/);
+  assert.ok(listed.includes('"report-23.md"') && !listed.includes('"report-00.md"'), "The newest files come first to stay");
+  for (const part of [goal, plan, cardPin]) assert.ok(withFiles.editableBriefMarkdown.includes(part), `The list crowded out ${part.slice(0, 30)}`);
+  assert.ok(!withFiles.editableBriefMarkdown.includes("FILEBODY"), "A file's contents were replayed");
+  // Everything above the list is what the same thread would get without files.
+  const bare = renderLivingHandoffLedger({ ...db.handoffs.ledger(thread.id).data, sentFiles: undefined }, "continue");
+  const before = withFiles.editableBriefMarkdown.slice(0, withFiles.editableBriefMarkdown.indexOf(SENT_FILES_HEADER));
+  assert.ok(bare.startsWith(before), "The list changed the brief above it");
+  console.log(`     Sent files: 24 on Claude, ${listed.split("\n").filter((line) => line.startsWith("- att_")).length} listed in ${estimateHandoffTokens(listed)} tokens, brief ${withFiles.budget.estimatedTokens}/${BRIEF_TOKEN_LIMIT}`);
+  pass("Files sent earlier: a bounded list after the essentials, newest first, never their contents");
+
+  const extra = await sendable("codex-notes.md");
+  await turn("codex", "Build it", "Codex built it.", { sessionId: "codex-files", files: [extra] });
+  const filesDelta = await prepare("claude");
+  checkBrief(filesDelta.payload, "claude_warm_delta", ["dirty.ts"], "Codex built it.");
+  const deltaList = filesSection(filesDelta.payload.editableBriefMarkdown);
+  assert.match(deltaList, /"codex-notes\.md" \(text, \d+ B\), Codex got: Text sent/);
+  assert.ok(!deltaList.includes("report-23.md"), "A warm return repeated files its session already has");
+  pass("A warm return lists only the files sent since that engine last spoke");
+
+  const compactedFiles = await compactThreadSession({ db, hubDir, workspace, thread, agent: "claude" });
+  assertBudget(compactedFiles.summary);
+  assert.ok(compactedFiles.summary.includes('"codex-notes.md"') && !compactedFiles.summary.includes("FILEBODY"));
+  pass("Compaction keeps the list within the brief, not the files");
   thread = mainThread;
 
   const started = performance.now();
