@@ -94,6 +94,9 @@ export interface HomeInputs {
   now: number;
 }
 
+/** A wait's kind from the hub's status store, in words, for a wait with no question text. */
+const WAIT_WORDS: Record<string, string> = { question: "A question is waiting for you", plan: "A plan is waiting for your approval" };
+
 const ms = (iso: string | null | undefined): number => {
   const t = iso ? Date.parse(iso) : Number.NaN;
   return Number.isFinite(t) ? t : 0;
@@ -160,7 +163,8 @@ export function collectHomeFacts(inputs: HomeInputs): {
         since,
         actions: answer ? ["answer-on-home", "answer-in-thread"] : ["answer-in-thread"],
         ...(answer ? { answer } : {}),
-        ...(clean(question ?? view?.reason) ? { detail: clean(question ?? view?.reason) } : {})
+        // The status store's reason is the wait's kind, not words: never show "plan" as a title.
+        ...(clean(question ?? WAIT_WORDS[view?.reason ?? ""]) ? { detail: clean(question ?? WAIT_WORDS[view?.reason ?? ""]) } : {})
       });
     } else if (state === "error") {
       const since = ms(view?.since);

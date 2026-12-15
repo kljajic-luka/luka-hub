@@ -3,6 +3,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App.tsx";
 import "./styles.css";
+import "./home.css";
 import { installBeepGuard } from "./utils/macKeys.ts";
 import { postFirstPaint } from "./utils/firstPaint.ts";
 import { installA11yFlags } from "./utils/a11yFlags.ts";

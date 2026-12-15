@@ -71,7 +71,8 @@ export function CalmSidebar({
   onArchiveThread,
   onMoveThread,
   onTrySample,
-  revealProject
+  revealProject,
+  draftDestination
 }: WorkspaceSidebarProps) {
   const root = useRef<HTMLDivElement>(null);
   const baseId = useId();
@@ -323,9 +324,10 @@ export function CalmSidebar({
                         type="button"
                         data-nav-row=""
                         data-project-toggle={ws.id}
+                        data-draft-destination={draftDestination === ws.id || undefined}
                         onClick={() => toggleProject(ws.id)}
                         aria-expanded={isOpen}
-                        aria-label={[isOpen ? `Close ${ws.name}` : `Open ${ws.name}`, ...states.map((s) => CALM_STATE_WORD[s])].join(", ")}
+                        aria-label={[isOpen ? `Close ${ws.name}` : `Open ${ws.name}`, ...(draftDestination === ws.id ? ["the draft goes here"] : []), ...states.map((s) => CALM_STATE_WORD[s])].join(", ")}
                         aria-describedby={describedBy}
                         title={[ws.name, ...notes].join("\n")}
                         className="flex h-full min-w-0 flex-1 items-center gap-[6px] rounded-sm px-[9px] text-left text-ui"

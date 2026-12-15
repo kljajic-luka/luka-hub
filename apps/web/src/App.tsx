@@ -451,6 +451,8 @@ import { answersPromptKey } from "./utils/questionCard.ts";
 import { DensityToggle } from "./components/thread/DensityToggle.tsx";
 import { ThreadTitleMenu } from "./components/calm/ThreadTitleMenu.tsx";
 import { CalmStatus, CalmStatusHostsContext, type CalmStatusHosts } from "./components/calm/CalmStatus.tsx";
+import { HomeSlotLine, HomeStory } from "./components/calm/HomeStory.tsx";
+import { homeStory, type HomeStoryCommand } from "./utils/homeStory.ts";
 import { WAIT_CALM_QUIET_MS } from "./utils/waitingTimeline.ts";
 import { calmStatus } from "./utils/calmStatus.ts";
 import { composeReturn, returnAnimates, type ReturnOutcome } from "./utils/returnResult.ts";
@@ -488,6 +490,10 @@ const COMPOSER_TEXT = "px-4 pb-1 pt-3.5 text-input leading-[1.5] sm:text-title";
 /** Who a failed turn can be handed to from its card. Codex stays a choice made in the picker. */
 const RECOVERY_HANDOFF_TARGETS = ["claude", "antigravity"] as const;
 
+/** Home B's one hint, word for word (ADR 0067). */
+const HOME_PLACEHOLDER = "Describe a task or ask a question";
+/** Soot's pose for Home B's story: the raised hand only for Needs you. */
+const HOME_POSE = { idle: "idle", needs: "waiting", failed: "dizzy", working: "thinking" } as const;
 /** The calm bar's one-line field: 15 px text, 34 px tall like the buttons beside it. */
 const CALM_COMPOSER_TEXT = "px-0 py-[6px] text-title leading-[22px]";
 const THEME_KEY = "luka_hub_theme";
@@ -823,6 +829,9 @@ export function App() {
   // The calm Mac thread (ADR 0066 slices 04 to 06). Home and the phone's top bar keep the old
   // layout until slices 10 and 12.
   const calmThread = calmUi && !narrow && viewMode === "thread";
+  // Home B (ADR 0067, Calm slice 10e): the calm Mac draft that has no thread yet is Home. Inbox
+  // keeps the old Home as its page until slice 10f gives every capability its own place.
+  const homeB = calmThread && !activeThreadId;
   const [soundEnabled, setSoundEnabledState] = useState<boolean>(() => soundsEnabled());
   // The iPhone app's Settings → Sounds switch, and this page's own switch, in one state.
   useEffect(() => installSoundsBridge(setSoundEnabledState), []);
@@ -2018,7 +2027,7 @@ export function App() {
       void poll();
     };
     schedulePoll();
-    const shouldPollFast = anyRunBusy || viewMode === "hub";
+    const shouldPollFast = anyRunBusy || viewMode === "hub" || homeB;
     const interval = window.setInterval(schedulePoll, shouldPollFast ? 3500 : 12000);
     const onVisibility = () => {
       if (typeof document !== "undefined" && !document.hidden) {
@@ -2036,7 +2045,7 @@ export function App() {
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener(POLL_RUNS_EVENT, onAsked);
     };
-  }, [anyRunBusy, viewMode, loadThreadMessages, applyStoredFollowUps, noteHomeOffers]);
+  }, [anyRunBusy, viewMode, homeB, loadThreadMessages, applyStoredFollowUps, noteHomeOffers]);
 
   const hasWaitingBatonGrok = Object.values(batonByThread).some((b) => b.status === "waiting_grok");
   const hasPendingGrok = pendingGrokRequests.length > 0 || hasWaitingBatonGrok;
@@ -5925,8 +5934,9 @@ export function App() {
   }, [resumableThreads, statusQueue]);
 
   // Home's one state (ADR 0067, Calm slice 10a): every source joined by identity, behind Calm UI.
-  // Nothing on screen reads it yet; Home carries a content-free summary for checks.
-  const homeOn = calmUi && viewMode === "hub";
+  // Home B draws its story from it (slice 10e); the old Home under Inbox carries a content-free
+  // summary for checks.
+  const homeOn = calmUi && (viewMode === "hub" || homeB);
   const homeThreads = useMemo(() => ({ freshness: (booting ? "loading" : "current") as Freshness, list: threads }), [booting, threads]);
   const homeActivity = useMemo(
     () => ({
@@ -5956,11 +5966,11 @@ export function App() {
     () => ({ freshness: (accountsState.accounts ? "current" : "loading") as Freshness, accounts: accountsState.accounts }),
     [accountsState.accounts]
   );
-  // The morning brief (Calm slice 10d). `surfaceReady` stays false until a drawn calm Home (slice
-  // 10e) can show the offer: until then it is read and listed, never claimed or presented.
+  // The morning brief (Calm slice 10d). Only a drawn Home B can show the offer (slice 10e): the
+  // old Home under Inbox reads and lists it, and claims nothing.
   const homeEditing = homeOn && prompt.trim().length > 0;
   const [briefSlotFree, setBriefSlotFree] = useState(false);
-  const morning = useMorningOffer(homeOn, { surfaceReady: false, editing: homeEditing, slotFree: briefSlotFree });
+  const morning = useMorningOffer(homeOn, { surfaceReady: homeB && !booting, editing: homeEditing, slotFree: briefSlotFree });
   const homeBrief = useMemo(() => (morning.feed ? { ...morning.feed, shown: morning.shown } : null), [morning.feed, morning.shown]);
   const homeProjection = useHomeState(homeOn, {
     brief: homeBrief,
@@ -5976,6 +5986,17 @@ export function App() {
     commands: homeCommands.commands
   });
   useEffect(() => setBriefSlotFree(homeProjection?.briefSlotFree ?? false), [homeProjection?.briefSlotFree]);
+  const story = useMemo(
+    () =>
+      homeB
+        ? homeStory(homeProjection, morning.shown, {
+            project: (id) => (id ? (workspaces.find((w) => w.id === id)?.name ?? null) : null),
+            thread: (id) => (id ? (threads.find((t) => t.id === id)?.title ?? null) : null),
+            agent: (id) => (id ? getAgentVisual(id).shortName : null)
+          })
+        : null,
+    [homeB, homeProjection, morning.shown, workspaces, threads]
+  );
   // A brief opened from the push or a link counts as read: no offer interrupts that day after it.
   const openMorningBrief = morning.open;
   useEffect(() => {
@@ -6300,7 +6321,7 @@ export function App() {
       : null),
     [attachmentsEnabled, readyPreviewItems.length, attachmentPreviewMatchesReady, attachmentPreview, agentDisplayName]
   );
-  const composerPlaceholderText = composerPlaceholder({
+  const composerPlaceholderText = homeB ? HOME_PLACEHOLDER : composerPlaceholder({
     job: activeThread?.autoRunId ? (activeAutoRun?.page?.input.placeholder ?? "Ask or change something…") : null,
     busy,
     persona: isPersonaSelection(selectedAgent),
@@ -6888,13 +6909,66 @@ export function App() {
     }
   ];
 
+  /**
+   * Home B's story actions (Calm slice 10e), each to the owner that already does it: the hub's
+   * one-tap answer and retry (slice 10c), the brief's Later and opening (slice 10d), the thread,
+   * the auto-run sheet, usage and the Inbox. Nothing here sends the draft or touches it.
+   */
+  const runHomeStory = (command: HomeStoryCommand) => {
+    const openThread = (threadId: string) => {
+      const thread = threads.find((t) => t.id === threadId);
+      if (thread) void handleSelectThread(thread);
+      else goHome();
+    };
+    const inline = homeProjection?.inline;
+    // The story's button goes away with its story: the words keep the focus, never the page.
+    const backToWords = () => requestAnimationFrame(() => composerRef.current?.focus({ preventScroll: true }));
+    switch (command.type) {
+      case "answer":
+        if (inline?.kind === "answer") homeCommands.run({ kind: "answer", offer: inline.offer, optionId: command.optionId });
+        return backToWords();
+      case "retry":
+        if (inline?.kind === "retry") homeCommands.run({ kind: "retry", offer: inline.offer });
+        return backToWords();
+      case "context":
+      case "open-thread":
+      case "inspect":
+        return openThread(command.threadId);
+      case "auto-runs":
+        return setAutoRunSheetOpen(true);
+      case "review-plan":
+        // Opening is not a verdict: the full brief, with Approve, Edit and Reject, is in Inbox.
+        morning.open(command.date);
+        setOpenedBriefDate(command.date);
+        return goHome();
+      case "later":
+        morning.later();
+        return backToWords();
+      case "usage":
+        if (showAccountControls) return setUsageOpenSignal((n) => n + 1);
+        return goHome();
+      case "inbox":
+        return goHome();
+    }
+  };
+
   // The + and the engine chip, placed by each layout: the calm bar puts + before the draft and
-  // the engine pill among the right-hand controls (ADR 0066 slice 05).
+  // the engine pill among the right-hand controls (ADR 0066 slice 05). On Home B the + carries
+  // the draft's project and the engine pill sits beside it (ADR 0067, slice 10e).
   const renderComposerPlus = () =>
     attachmentsEnabled || calmThread ? (
                       <AttachmentPlusMenu
                         attach={attachmentsEnabled}
                         extra={calmThread ? calmPlusRows : undefined}
+                        project={
+                          homeB
+                            ? {
+                                name: activeWorkspace.name,
+                                destinations: workspaces.map((w) => ({ id: w.id, name: w.name, current: w.id === activeWorkspaceId })),
+                                onMove: moveDraftHere
+                              }
+                            : undefined
+                        }
                         touch={Boolean(touchOnly || narrow)}
                         onPickPhotos={() => openAttachmentPicker("photos")}
                         onPickCamera={() => openAttachmentPicker("camera")}
@@ -7036,12 +7110,19 @@ export function App() {
       calmSlot = <CalmStatus status={status} onHosts={setCalmHosts} action={action} down={away && !open}
         onExtra={open ? openReturned : null} returned={returnResult ? { id: returnResult.id, announce } : null}
         quietUntil={Number.isFinite(sentAt) ? sentAt + WAIT_CALM_QUIET_MS : null} />;
+      // Home B: the slot says Home's story, not the empty draft's (slice 10e).
+      if (story) {
+        calmSlot = <HomeSlotLine story={story} onCommand={runHomeStory} />;
+        calmActive = story.kind !== "clear";
+        returned = null;
+      }
     }
 
     return (
       <LivingBuddy
         calm={calmThread}
         calmSlot={calmSlot}
+        pose={story ? HOME_POSE[story.pose] : undefined}
         calmActive={calmActive}
         returned={returned}
         streaming={Boolean(streamingMsg)}
@@ -7095,6 +7176,7 @@ export function App() {
         void handleOpenWorkspace(wsId);
       }}
       revealProject={revealProject}
+      draftDestination={homeB ? activeWorkspaceId : null}
       onSelectThread={(t) => {
         void handleSelectThread(t);
       }}
@@ -7338,6 +7420,7 @@ export function App() {
       {/* Center canvas */}
       <div
         className="relative flex min-w-0 flex-1 flex-col"
+        data-home={homeB ? "b" : undefined}
         onDragEnter={(e) => {
           if (!attachmentsEnabled || viewMode !== "thread") return;
           if (!hasFileDragPayload(e.dataTransfer)) return;
@@ -7738,7 +7821,7 @@ export function App() {
           />
         ) : (
           <>
-            <div className="relative flex min-h-0 flex-1 flex-col">
+            <div className="relative flex min-h-0 flex-1 flex-col" data-home-content={homeB || undefined}>
               {threadLoad?.status === "error" && activeThreadId && (
                 <div className="mx-auto mt-2 w-full max-w-3xl px-4 sm:px-6">
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg bg-surface-raised px-3.5 py-2.5 hairline">
@@ -7775,7 +7858,9 @@ export function App() {
                   {jobPage && (
                     <AutoRunPage job={jobPage} onState={setAutoRunState} onOpenThread={(id) => void openAutoRunThread(id)} onFix={fixInThread} onWrite={focusMessageBox} />
                   )}
-                  {jobPage && !jobPage.open ? null : awaitingHistory ? (
+                  {homeB && story ? (
+                    <HomeStory story={story} onCommand={runHomeStory} />
+                  ) : jobPage && !jobPage.open ? null : awaitingHistory ? (
                     <div role="status" className="flex h-full items-center justify-center gap-2 px-6 text-ui text-fg-3">
                       {threadLoad?.status === "loading" && (
                         <>
@@ -7938,8 +8023,8 @@ export function App() {
             </div>
 
             {/* Composer */}
-            <footer className={`${nativeComposer ? "" : "safe-pb "}shrink-0 px-3 sm:px-6`}>
-              <div className="relative mx-auto max-w-3xl">
+            <footer data-home-footer={homeB || undefined} className={`${nativeComposer ? "" : "safe-pb "}shrink-0 px-3 sm:px-6`}>
+              <div className="relative mx-auto max-w-3xl" data-home-dock={homeB || undefined}>
 
                 {activeThreadId && !jobPage && (
                   <ThreadStatePanel
@@ -8169,6 +8254,7 @@ export function App() {
                   data-job={jobPage && !calmThread ? "" : undefined}
                   data-mode={isEditMode ? "edit" : "ask"}
                   data-calm={calmThread ? "true" : undefined}
+                  data-home={homeB ? "b" : undefined}
                 >
                   {stripHere && (stripHere.tiles.length > 0 || stripHere.undo) && (
                     <AttachmentTileStrip
@@ -8190,7 +8276,7 @@ export function App() {
                       onDismiss={() => setMissingBytesKey(null)}
                     />
                   )}
-                  {calmThread && !jobPage && <div data-calm-plus className="flex">{renderComposerPlus()}</div>}
+                  {calmThread && !jobPage && <div data-calm-plus className="flex min-w-0 items-center gap-[8px]">{renderComposerPlus()}{homeB && renderAgentBar()}</div>}
                   <div className="relative" data-calm-field={calmThread ? "" : undefined}>
                   <textarea
                     ref={composerRef}
@@ -8272,7 +8358,7 @@ export function App() {
                     />
                   )}
                   </div>
-                  {tidyHere && <TidyRow {...tidyRowProps} state={tidyHere} />}
+                  {tidyHere && !homeB && <TidyRow {...tidyRowProps} state={tidyHere} />}
 
                   <div data-composer-controls className={calmThread ? "flex items-center" : "flex items-center gap-1 px-2 pb-2"}>
                     {/* A job's own agent reads the message, so there is nothing to attach or pick. */}
@@ -8310,7 +8396,7 @@ export function App() {
                       >
                         <Sparkles className="h-[17px] w-[17px]" />
                       </button>}
-                      {calmThread && !jobPage && renderAgentBar()}
+                      {calmThread && !jobPage && !homeB && renderAgentBar()}
                       <VoiceButton
                         onTranscript={handleVoiceTranscript}
                         onError={showToast}
@@ -8357,6 +8443,8 @@ export function App() {
                   </div>
                 </form>
                 )}
+                {/* Home B: Tidy up's row under the bar, so the bar keeps its place (slice 10e). */}
+                {tidyHere && homeB && <TidyRow {...tidyRowProps} state={tidyHere} />}
               </div>
             </footer>
           </>

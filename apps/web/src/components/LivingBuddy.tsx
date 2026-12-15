@@ -116,6 +116,8 @@ interface LivingBuddyProps {
   calmActive?: boolean;
   /** Luka is back and the line says what ended meanwhile (slice 09): its worst outcome, one id per return. */
   returned?: { id: string; kind: ReturnOutcome; animates: boolean } | null;
+  /** Home B (Calm slice 10e): the pose of Home's story, not of the empty draft. */
+  pose?: MascotState;
 }
 
 /** Buddy hit box; the 32 px sprite sits at its bottom, feet on the composer edge. */
@@ -206,6 +208,7 @@ export function LivingBuddy({
   calm = false,
   calmSlot = null,
   calmActive = false,
+  pose,
   returned = null
 }: LivingBuddyProps) {
   const reducedMotion = usePrefersReducedMotion();
@@ -292,7 +295,7 @@ export function LivingBuddy({
 
   // A long run: sit and blink, progress lives in the status line (report 5.5).
   const sits = calm ? wait?.phase === "sitting" : sitting;
-  const ownState: MascotState = sits && streaming && !hasError ? "sitting" : mood.state;
+  const ownState: MascotState = pose ?? (sits && streaming && !hasError ? "sitting" : mood.state);
   // Back after a while: his pose is the worst of what the line says, unless a run works here.
   const liveState: MascotState = returned && !streaming ? RETURN_POSE[returned.kind] : ownState;
   const shownStateRef = useRef<MascotState>(liveState);

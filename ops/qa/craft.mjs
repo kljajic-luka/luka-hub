@@ -16,6 +16,7 @@ import { rollback } from "./craft/calmRollback.mjs";
 import { titleBar } from "./craft/calmTitleBar.mjs";
 import { messageBar } from "./craft/calmMessageBar.mjs";
 import { replies } from "./craft/calmReplies.mjs";
+import { home } from "./craft/calmHome.mjs";
 import { closeCalmPage, openCalmPage, setCalm } from "./craft/calmPage.mjs";
 import { flourishes } from "./craft/flourishes.mjs";
 import { CHECK_GROUPS, CHECKS } from "./craft/config.mjs";
@@ -57,7 +58,7 @@ if (opts.help) {
   process.exit(0);
 }
 
-const browserIds = ["idle-chroma", "webfonts", "mac-conventions", "keyboard-motion", "press", "inspector", "inspector-overview", "changes-review", "review-comments", "files-context", "a11y-modes", "focus-ring", "sidebar-row-height", "auto-run-card", "auto-run-page", "stream-perf", "stream-shift", "composer", "tidy-stream", "thread-open", "calm-rollback", "calm-title-bar", "calm-message-bar", "calm-replies", ...CHECK_GROUPS["calm-audit"]];
+const browserIds = ["idle-chroma", "webfonts", "mac-conventions", "keyboard-motion", "press", "inspector", "inspector-overview", "changes-review", "review-comments", "files-context", "a11y-modes", "focus-ring", "sidebar-row-height", "auto-run-card", "auto-run-page", "stream-perf", "stream-shift", "composer", "tidy-stream", "thread-open", "calm-rollback", "calm-title-bar", "calm-message-bar", "calm-replies", "calm-home", ...CHECK_GROUPS["calm-audit"]];
 
 // --only a,b runs just those checks (the rest show as skipped), for working on one check.
 if (opts.only) {
@@ -1191,6 +1192,10 @@ async function runBrowser(chromeBin) {
       ["calm-message-bar", async () => {
         const notes = await messageBar(browser, path.join(scratch, "message-bar"), proof);
         record("calm-message-bar", true, "5 controls at rest in On, Quiet and Off with 0 px drift; Tidy up at 40 characters, Context at 70%; working, done, failed and needs you each said once; a failure and a question stayed with a draft typed", notes);
+      }],
+      ["calm-home", async () => {
+        const notes = await home(browser, path.join(scratch, "home"), proof);
+        record("calm-home", true, "Home B: a 646 × 130 bar centred on the canvas, 5 controls, a story 50 px above that moves nothing, the draft's project marked, Inter from this hub only, dark and light", notes);
       }],
       ["calm-replies", async () => {
         const notes = await replies(browser, path.join(scratch, "replies"), proof);
