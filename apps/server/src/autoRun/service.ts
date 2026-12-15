@@ -19,53 +19,38 @@ import { createRunNarrator, type RunNarratorController } from "../narrator.js";
 import { upsertRunActivity, type RunManager } from "../runs.js";
 import { hubLink, type PushMessage, type PushOpen, type PushSender } from "../watch/push.js";
 import type { AgentTurn } from "./agentTurn.js";
-import { AUTO_RUN_MODEL_LABEL, SIZE_LIMITS, type SizeLimits } from "./guardrails.js";
 import { isAgyAccountSlot } from "../agyAccounts.js";
 import type { QuotaJob } from "../quotaClock.js";
 import { AutoRunDispatcher, type AutoRunWaitingView, type WakeReason } from "./dispatcher.js";
 import { readRestartPayload, restartView, restartWindow, type RestartPayload, type RestartView, type SeatWindows } from "./failover.js";
-import { AUTO_RUN_SLOTS, CLAUDE_SLOT, CODEX_SLOT, SEAT_ORDER, laneEngine, laneLabel, seatOrderProblem } from "./lanes.js";
+import { laneEngine, laneLabel } from "./lanes.js";
 import { STAGE_BUDGETS } from "./budget.js";
-import { MIN_QUOTA_HEADROOM, claudeRoom, quotaRoom, readingFromAgyGroups, readingFromClaudeSnapshot, readingFromCodexSnapshot, type QuotaDeltaStatus, type QuotaReading } from "./quota.js";
-import { DEFAULT_DAILY_CAP, FINAL_STATUSES, isValidCap, localDay, type AutoRunRecord } from "./ledger.js";
+import { readingFromClaudeSnapshot, readingFromCodexSnapshot } from "./quota.js";
+import { DAILY_RUN_LIMIT, FINAL_STATUSES, localDay, type AutoRunRecord } from "./ledger.js";
 import { END_RULES, endOf, endView, runAgent, type AutoRunEndKind, type AutoRunEndView, type RunAgentView } from "./endings.js";
 import { buildPage, fixDraft, type AutoRunPage } from "./page.js";
 import { findingLabel, jobTitle, MAX_NOTE, SHORT_TITLE_MAX, type Finding, type FindingStatus, type JobPick } from "./findings.js";
 import { buildGlance, type AutoRunGlance } from "./glance.js";
-import {
-  VERDICT_LABELS,
-  ageDaysSince,
-  isMatureMerge,
-  type AutoRunCohortSummary,
-  type FindingOutcomeRecord,
-  type OutcomeStage,
-  type OutcomeVerdict,
-  type VerdictCandidate
-} from "./outcomes.js";
 import { syncAutoRunOutcomeToRetro } from "../retro.js";
 import { clipWords } from "./prompt.js";
 import type { ReviewerReply, ReviewerUsage } from "./review.js";
 import {
   AutoRunner,
   RunnerError,
-  START_STEPS,
   phaseWords,
   type BatchStart,
   type ClaudeLane,
   type EngineLane,
   type QaSweep,
   type Shell,
-  type StartReason,
-  type StartStepId,
-  type StartStepReport,
   type TurnSink
 } from "./runner.js";
 
 const REVIEW_TIMEOUT_MS = STAGE_BUDGETS.review.timeMs;
 
 /**
- * The auto-run supervisor's server side (ADR 0027). Owns the `AutoRunner` inside the hub,
- * so the app can start, stop, steer, pause and revert runs, and keeps one hidden hub
+ * The hub's auto-run service (ADR 0027). Owns the `AutoRunner` inside the hub,
+ * so the app can stop, steer, pause and undo runs, and keeps one hidden hub
  * thread per run: every agy turn is registered in the hub's `RunManager` with that
  * thread's id, so opening the thread shows the live activity, the narrator and `/btw`
  * like any other run. State goes to the app as small snapshots over SSE.
@@ -96,8 +81,6 @@ export interface AutoRunServiceOptions {
   publicUrl?: string;
   /** Open links go to the LukaHub app or the browser (HUB_PUSH_OPEN). */
   pushOpen?: PushOpen;
-  /** AUTO_RUN_DAILY_CAP; the app's own setting wins. */
-  defaultCap?: number;
   ciPollMs?: number;
   agentTimeoutMs?: number;
   shell?: Shell;
@@ -105,8 +88,7 @@ export interface AutoRunServiceOptions {
   /** The Claude lane's engine (ADR 0053); its quota comes from `accounts`. Unset: no Claude lane. */
   claudeLane?: Omit<ClaudeLane, "quota">;
   /**
-   * The Codex seat's engine (ADR 0057, slice e); its quota comes from `accounts`. It is a
-   * seat only while Luka's switch is on. Unset: this hub has no Codex, and the switch says so.
+   * The Codex engine for jobs that explicitly pick it; its quota comes from `accounts`.
    */
   codexLane?: Omit<EngineLane, "quota">;
   now?: () => Date;
@@ -119,7 +101,7 @@ export interface AutoRunServiceOptions {
   qaSweep?: boolean;
   /**
    * AUTO_RUN_FORCE_DRY_RUN: every start from this hub is a dry run, whatever the request says.
-   * For a scratch hub that rehearses the supervisor; nothing is pushed and the cap is not used.
+   * For scratch rehearsals. Nothing is pushed or counted toward the daily limit.
    */
   forceDryRun?: boolean;
   /** Enables self-starting job dispatch once `start()` has run (ADR 0065 slice 2; default true). */
@@ -143,7 +125,7 @@ export interface AutoRunShot {
   theme?: "light" | "dark";
 }
 
-export interface AutoRunView extends Omit<AutoRunRecord, "owner" | "agentPid" | "log" | "worktree" | "end"> {
+export interface AutoRunView extends Omit<AutoRunRecord, "owner" | "agentPid" | "log" | "worktree" | "end" | "seenAt"> {
   /**
    * How it ended (ADR 0065): one value, one sentence, where it belongs and the one thing Luka
    * can do. The server decides it; a view draws it and never reads `status` and `reasons` for it.
@@ -165,9 +147,7 @@ export interface AutoRunView extends Omit<AutoRunRecord, "owner" | "agentPid" | 
   now?: AutoRunNow;
   canStop: boolean;
   canSteer: boolean;
-  canDiscard: boolean;
   canRevert: boolean;
-  needsYou: boolean;
   /** In the publish queue: 1 is publishing now, 2 is next (ADR 0028). */
   queuePosition?: number;
   /** The repair turn running now, in one line. */
@@ -176,159 +156,10 @@ export interface AutoRunView extends Omit<AutoRunRecord, "owner" | "agentPid" | 
   shots?: AutoRunShot[];
   /** The job page, line by line (ADR 0065, slice 4). */
   page?: AutoRunPage;
-  /** Joined outcome, exposures, active owner time and quota deltas (ADR 0032 slice 5). */
-  outcome?: AutoRunOutcomeView;
   /** A run that stopped at a quota wall with no seat to move to: the restart that waits, or why none does. */
   restart?: RestartView;
 }
 
-export interface AutoRunOutcomeView {
-  findingId: number;
-  stage: OutcomeStage;
-  exposures: number;
-  activeOwnerMs: number;
-  verdict: OutcomeVerdict | null;
-  verdictLabel: string | null;
-  verdictAt: string | null;
-  verdictVia: "receipt" | "brief" | "override" | null;
-  partialReversal: boolean;
-  mature: boolean;
-  ageDays: number;
-  qgPoints: number | null;
-  qgStatus: QuotaDeltaStatus;
-  qcPoints: number | null;
-  qcStatus: QuotaDeltaStatus;
-  claudeUsage?: { input: number; output: number; cacheRead: number; durationMs: number };
-  timing?: {
-    fixMs: number;
-    proofMs: number;
-    proofRuns: number;
-    trainWaitMs: number;
-    trainServiceMs: number;
-    ciWaitMs: number;
-    ciExecutions: number;
-    mainCiExecutions: number;
-    ciWallMs: number;
-    ciBilledMinutes: number;
-  };
-}
-
-export interface AutoRunCohortView {
-  summary: AutoRunCohortSummary;
-  awaitingVerdict: VerdictCandidate[];
-}
-
-function quotaView(r: QuotaReading | undefined, slot: number, now: Date): AutoRunAccountView["quota"] {
-  if (!r) return null;
-  const { blocking } = laneEngine(slot).agent === "antigravity" ? quotaRoom(r, MIN_QUOTA_HEADROOM, now) : claudeRoom(r, now);
-  if (blocking) {
-    const resetsAt = r.windows.find((w) => w.window === blocking.window)?.resetsAt ?? null;
-    return {
-      at: r.at,
-      headroomPercent: Math.round(blocking.left * 100),
-      limiting: blocking.window,
-      resetsAt,
-      belowMinimum: true,
-      neededPercent: Math.round(blocking.min * 100)
-    };
-  }
-  const active = r.windows.filter((w) => !w.resetsAt || !(Date.parse(w.resetsAt) <= now.getTime()));
-  let limiting = r.limiting;
-  let left = r.headroom;
-  let resetsAt = r.windows.find((w) => w.window === limiting)?.resetsAt ?? null;
-  if (active.length > 0) {
-    let minLeft = 1;
-    let minWindow: QuotaReading["limiting"] = null;
-    for (const w of active) {
-      const wLeft = 1 - w.usedFraction;
-      if (minWindow === null || wLeft < minLeft) {
-        minLeft = wLeft;
-        minWindow = w.window;
-      }
-    }
-    limiting = minWindow;
-    left = minLeft;
-    resetsAt = active.find((w) => w.window === limiting)?.resetsAt ?? null;
-  } else if (resetsAt !== null && Date.parse(resetsAt) <= now.getTime()) {
-    left = 1;
-    resetsAt = null;
-  }
-  return {
-    at: r.at,
-    headroomPercent: Math.round(left * 100),
-    limiting,
-    resetsAt,
-    belowMinimum: false,
-    neededPercent: MIN_QUOTA_HEADROOM * 100
-  };
-}
-
-export interface AutoRunAccountView {
-  slot: number;
-  label: string;
-  email: string | null;
-  signedIn: boolean;
-  /** The finding the account's live run claimed (ADR 0032, slice 2). */
-  finding: { id: number; label: string; title: string } | null;
-  pausedUntil: string | null;
-  pauseReason: "quota" | "luka" | null;
-  liveRunId: string | null;
-  /** The newest quota reading for the auto-run model (slice 3): what is left in the limiting window. */
-  quota: { at: string; headroomPercent: number; limiting: "5h" | "week" | null; resetsAt: string | null; belowMinimum: boolean; neededPercent: number } | null;
-}
-
-/** One line of the start checklist. */
-export interface AutoRunStartStep {
-  id: StartStepId;
-  status: "pending" | "ok" | "failed";
-  detail?: string;
-}
-
-/**
- * What the last Start click did: the checks as they tick, then the runs it started or the
- * reason each seat did not. Kept in memory only; the next Start replaces it.
- */
-export interface AutoRunStartView {
-  at: string;
-  status: "checking" | "done";
-  /** Set when Luka tapped Run on one finding. */
-  findingId?: number;
-  steps: AutoRunStartStep[];
-  reasons: StartReason[];
-  runIds: string[];
-}
-
-/** Where the next single run would go, or why no seat can take it. */
-export type AutoRunNextSeat = { slot: number } | { slot: null; reason: string };
-
-type SeatFacts = Pick<AutoRunAccountView, "slot" | "label" | "signedIn" | "pausedUntil" | "liveRunId" | "quota">;
-
-function seatBlock(a: SeatFacts): string | null {
-  if (!a.signedIn) return "is not signed in";
-  if (a.pausedUntil) return "is paused";
-  if (a.liveRunId) return "is working";
-  if (a.quota?.belowMinimum) return "is low on quota";
-  return null;
-}
-
-/**
- * The seat a single run goes to: the first in `order` that is signed in, not paused, not
- * working and not under its minimum on the last reading. The start reads the quota again,
- * so this is what the sheet promises, not the gate.
- */
-export function nextSeat(accounts: readonly SeatFacts[], order: readonly number[] = SEAT_ORDER): AutoRunNextSeat {
-  const seats = order.map((slot) => accounts.find((a) => a.slot === slot)).filter((a): a is SeatFacts => Boolean(a));
-  const free = seats.find((a) => seatBlock(a) === null);
-  if (free) return { slot: free.slot };
-  if (seats.length === 0) return { slot: null, reason: "No seat is set up on this hub." };
-  return { slot: null, reason: `No seat is free: ${seats.map((a) => `${a.label} ${seatBlock(a)}`).join(", ")}.` };
-}
-
-/**
- * Whether the QA kit should look at main now. Never while a run is live or the kill switch
- * is on, and only when main moved since the last sweep; a failed sweep of the same main is
- * tried again only when Luka's own Start found the queue empty.
- */
 export function sweepDue(i: { last: QaSweep | null; sha: string; live: boolean; killSwitch: boolean; retryFailed?: boolean }): boolean {
   if (i.killSwitch || i.live || !i.sha) return false;
   if (!i.last) return true;
@@ -340,25 +171,12 @@ export function sweepDue(i: { last: QaSweep | null; sha: string; live: boolean; 
 export interface AutoRunState {
   enabled: true;
   at: string;
-  killSwitch: boolean;
-  cap: number;
-  capSource: "app" | "env" | "default";
-  usedToday: number;
-  /** The size policy's limits, for the budget meter (guardrails.ts, ADR 0032). */
-  limits: SizeLimits;
-  accounts: AutoRunAccountView[];
   /** Today's and yesterday's runs (plus any still running), newest first. */
   runs: AutoRunView[];
   /** The finding queue the runs claim from (ADR 0032, slice 2). */
   findings: AutoRunFindingsView;
   /** The QA kit's last sweep of main, or the one running now. */
   sweep: QaSweep | null;
-  /** The last Start click: its checklist, then its runs or its reasons. Null before the first one. */
-  start: AutoRunStartView | null;
-  /** Where "Run next" would go. */
-  nextSeat: AutoRunNextSeat;
-  /** The Codex seat's switch (ADR 0057, slice e): off unless Luka turned it on. `accounts` is already in the chain's order. */
-  codexSeat: { available: boolean; on: boolean };
   /** Every start on this hub is a dry run (AUTO_RUN_FORCE_DRY_RUN). */
   dryRunOnly?: true;
   /** Global Pause for self-starting runs (running jobs finish; new jobs wait). True too while the STOP file is there. */
@@ -367,11 +185,9 @@ export interface AutoRunState {
   glance: AutoRunGlance;
   /** Plain-language reason queued jobs are waiting right now (ADR 0065). */
   waiting: AutoRunWaitingView | null;
-  /** Cohort K14 yield, quota/attention denominators and pending verdicts (ADR 0032 slice 5). */
-  outcomes?: AutoRunCohortView;
 }
 
-/** A finding as the supervisor lists it. */
+/** A finding as the hub API presents it. */
 export interface AutoRunFindingView {
   id: number;
   label: string;
@@ -516,8 +332,6 @@ export class AutoRunService {
   private readonly pushedNeedsYou = new Set<string>();
   private started = false;
   private ledgerUnsubscribe?: () => void;
-  /** The last Start click (memory only). */
-  private startView: AutoRunStartView | null = null;
   /** A sweep trigger is fetching main: a second trigger does not start another. */
   private sweepStarting = false;
 
@@ -578,7 +392,6 @@ export class AutoRunService {
     this.dispatcher = new AutoRunDispatcher({
       runner: this.runner,
       findings: opts.db.findings,
-      cap: () => this.cap().cap,
       now: opts.now,
       isDryRun: () => Boolean(this.opts.forceDryRun),
       log: (line) => opts.log?.(line),
@@ -731,13 +544,6 @@ export class AutoRunService {
 
   // ---- State ----
 
-  cap(): { cap: number; source: "app" | "env" | "default" } {
-    const app = this.runner.ledger.capSetting();
-    if (app !== undefined) return { cap: app, source: "app" };
-    if (isValidCap(this.opts.defaultCap)) return { cap: this.opts.defaultCap, source: "env" };
-    return { cap: DEFAULT_DAILY_CAP, source: "default" };
-  }
-
   state(): AutoRunState {
     const now = this.now();
     const today = localDay(now);
@@ -750,47 +556,20 @@ export class AutoRunService {
         return day === today || day === yesterday || r.status === "running" || r.revert?.status === "running";
       })
       .reverse();
-    const accounts = this.runner.accounts().map((a): AutoRunAccountView => {
-      const liveRun = shown.find((r) => r.slot === a.slot && r.status === "running");
-      const f = liveRun?.finding;
-      return {
-        slot: a.slot,
-        label: laneLabel(a.slot),
-        email: a.email,
-        signedIn: a.signedIn,
-        finding: f ? { id: f.id, label: findingLabel(f.id), title: f.title } : null,
-        pausedUntil: ledger.pausedUntil(a.slot)?.toISOString() ?? null,
-        pauseReason: ledger.pauseReason(a.slot),
-        liveRunId: liveRun?.id ?? null,
-        // Claude's reading is always at hand (the status line), so its seat is judged before the first Start too.
-        quota: quotaView(this.planReading(a.slot) ?? this.runner.lastQuota(a.slot), a.slot, now)
-      };
-    });
-    const { cap, source } = this.cap();
     // One switch in the app (ADR 0065): the old kill switch reads as Pause, and Resume lifts both.
     const paused = ledger.paused() || this.runner.killSwitchOn;
     const waiting = this.dispatcher.waiting();
-    const runs = shown.map((r) => this.withPage(this.view(r, today, yesterday, now), waiting));
+    const runs = shown.map((r) => this.withPage(this.view(r, today, yesterday), waiting));
     return {
       enabled: true,
       at: now.toISOString(),
-      killSwitch: this.runner.killSwitchOn,
-      cap,
-      capSource: source,
-      usedToday: ledger.startedToday().filter((r) => !r.dryRun).length,
-      limits: { ...SIZE_LIMITS },
-      accounts,
       runs,
       findings: this.findingsView(),
       sweep: this.runner.lastSweep(),
-      start: this.startView ? { ...this.startView, steps: this.startView.steps.map((s) => ({ ...s })), reasons: [...this.startView.reasons], runIds: [...this.startView.runIds] } : null,
-      nextSeat: nextSeat(accounts, this.runner.seatChain()),
-      codexSeat: this.runner.codexSeat(),
       ...(this.opts.forceDryRun ? { dryRunOnly: true as const } : {}),
       paused,
       waiting,
-      glance: this.glanceView(runs, paused, waiting, now),
-      outcomes: this.outcomesView(now)
+      glance: this.glanceView(runs, paused, waiting, now)
     };
   }
 
@@ -821,7 +600,7 @@ export class AutoRunService {
     const rec = this.runner.ledger.get(id);
     if (!rec) return null;
     const now = this.now();
-    return this.withPage(this.view(rec, localDay(now), localDay(yesterdayOf(now)), now), this.dispatcher.waiting());
+    return this.withPage(this.view(rec, localDay(now), localDay(yesterdayOf(now))), this.dispatcher.waiting());
   }
 
   private withPage(view: AutoRunView, waiting: AutoRunWaitingView | null): AutoRunView {
@@ -839,70 +618,6 @@ export class AutoRunService {
   }
 
   /** Claude's, Codex's and cached Google readings are available so seats show quota before the first Start too. */
-  private planReading(slot: number): QuotaReading | null {
-    if (slot === CLAUDE_SLOT) return readingFromClaudeSnapshot(this.opts.accounts?.claudeQuotaSnapshot());
-    if (slot === CODEX_SLOT) return readingFromCodexSnapshot(this.opts.accounts?.codexQuotaSnapshot());
-    if (isAgyAccountSlot(slot)) {
-      const snap = this.opts.accounts?.agyQuotaSnapshot?.(slot);
-      return snap ? readingFromAgyGroups(snap.groups, AUTO_RUN_MODEL_LABEL, snap.at) : null;
-    }
-    return null;
-  }
-
-  outcomesView(now: Date = this.now()): AutoRunCohortView {
-    return {
-      summary: this.opts.db.outcomes.cohortSummary(now),
-      awaitingVerdict: this.opts.db.outcomes.verdictCandidates(now, { onlyMature: false, limit: 20 })
-    };
-  }
-
-  private outcomeView(o: FindingOutcomeRecord | null, now: Date): AutoRunOutcomeView | undefined {
-    if (!o) return undefined;
-    return {
-      findingId: o.findingId,
-      stage: o.stage,
-      exposures: o.exposures,
-      activeOwnerMs: o.activeOwnerMs,
-      verdict: o.verdict,
-      verdictLabel: o.verdict ? VERDICT_LABELS[o.verdict] : null,
-      verdictAt: o.verdictAt,
-      verdictVia: o.verdictVia,
-      partialReversal: o.partialReversal,
-      mature: isMatureMerge(o.mergedAt, now),
-      ageDays: ageDaysSince(o.mergedAt, now),
-      qgPoints: o.qgPoints,
-      qgStatus: o.qgStatus,
-      qcPoints: o.qcPoints,
-      qcStatus: o.qcStatus,
-      ...(o.claudeReviewed
-        ? {
-            claudeUsage: {
-              input: o.claudeInputTokens,
-              output: o.claudeOutputTokens,
-              cacheRead: o.claudeCacheReadTokens,
-              durationMs: o.claudeDurationMs
-            }
-          }
-        : {}),
-      ...(o.fixMs > 0 || o.trainServiceMs > 0 || o.ciExecutions > 0 || o.proofRuns > 0
-        ? {
-            timing: {
-              fixMs: o.fixMs,
-              proofMs: o.proofMs,
-              proofRuns: o.proofRuns,
-              trainWaitMs: o.trainWaitMs,
-              trainServiceMs: o.trainServiceMs,
-              ciWaitMs: o.ciWaitMs,
-              ciExecutions: o.ciExecutions,
-              mainCiExecutions: o.mainCiExecutions,
-              ciWallMs: o.ciWallMs,
-              ciBilledMinutes: o.ciBilledMinutes
-            }
-          }
-        : {})
-    };
-  }
-
   findingsView(): AutoRunFindingsView {
     const store = this.opts.db.findings;
     const c = store.counts();
@@ -953,12 +668,13 @@ export class AutoRunService {
     return { paused: this.runner.ledger.paused() || this.runner.killSwitchOn };
   }
 
-  private view(r: AutoRunRecord, today: string, yesterday: string, now: Date): AutoRunView {
-    const { owner: _owner, agentPid: _pid, log: _log, end: _end, worktree, ...rest } = r;
+  private view(r: AutoRunRecord, today: string, yesterday: string): AutoRunView {
+    const { owner: _owner, agentPid: _pid, log: _log, end: _end, seenAt: _seenAt, worktree, ...rest } = r;
     void _owner;
     void _pid;
     void _log;
     void _end;
+    void _seenAt;
     const end = endOf(r);
     const job = r.finding ? this.opts.db.findings.get(r.finding.id) : null;
     const day = localDay(new Date(r.startedAt));
@@ -966,7 +682,6 @@ export class AutoRunService {
     const turn = this.turns.get(r.id);
     const hasWorktree = Boolean(worktree && fs.existsSync(worktree));
     const running = r.status === "running";
-    const outcome = this.outcomeView(this.opts.db.outcomes.get(r.id), now);
     return {
       ...rest,
       end: end ? endView(end) : null,
@@ -981,15 +696,11 @@ export class AutoRunService {
       ...(this.runner.queuePosition(r.id) ? { queuePosition: this.runner.queuePosition(r.id) } : {}),
       ...(running && r.repairs?.length && !r.repairs[r.repairs.length - 1].endedAt ? { repairing: r.repairs[r.repairs.length - 1].summary } : {}),
       ...this.shotsOf(r.id),
-      ...(outcome ? { outcome } : {}),
-      ...(r.stranded && !running ? { restart: this.restartOf(r) } : {}),
+      ...(!running && (r.stranded?.restartJobId || r.stranded?.restartRefused) ? { restart: this.restartOf(r) } : {}),
       canStop: live && r.phase !== "merging",
       canSteer:
         (live && (r.phase === "preparing" || r.phase === "building" || r.phase === "checking")) || (!running && this.runner.canResume(r)),
-      canDiscard: !running && hasWorktree && r.status !== "merged",
-      canRevert: r.status === "merged" && Boolean(r.mergeCommit) && (!r.revert || r.revert.status === "failed"),
-      // The ending says whether Luka has to act; a failed run still counts until the hub retries by itself.
-      needsYou: !r.seenAt && !r.dryRun && ((end ? END_RULES[end.kind].group === "needs-you" : false) || r.status === "failed")
+      canRevert: r.status === "merged" && Boolean(r.mergeCommit) && (!r.revert || r.revert.status === "failed")
     };
   }
 
@@ -1092,73 +803,33 @@ export class AutoRunService {
 
   // ---- Actions ----
 
-  /**
-   * One Start click. The start state is written before the first wait, so the sheet shows
-   * the first check at once; each later check reaches it over the state stream. It ends in
-   * runs or in a reason per seat, and a check that fails outright is a failed step as well
-   * as the 409 the command line reads. It never waits for the QA sweep.
-   */
+  /** A manual start answers the CLI with runs or coded reasons and leaves the sweep in the background. */
   async startRuns(input: { accounts?: number[]; dryRun?: boolean; noMerge?: boolean; findingId?: number; max?: number }): Promise<Omit<BatchStart, "done">> {
-    const start: AutoRunStartView = {
-      at: this.now().toISOString(),
-      status: "checking",
-      ...(input.findingId !== undefined ? { findingId: input.findingId } : {}),
-      steps: START_STEPS.map((id) => ({ id, status: "pending" as const })),
-      reasons: [],
-      runIds: []
-    };
-    this.startView = start;
-    const current = () => this.startView === start;
-    const step = (report: StartStepReport) => {
-      const s = start.steps.find((x) => x.id === report.id);
-      if (!s || !current()) return;
-      s.status = report.status;
-      s.detail = report.detail;
-      this.changed(true);
-    };
-    const failAt = (id: StartStepId, detail: string): RunnerError => {
-      step({ id, status: "failed", detail });
-      return new RunnerError(409, detail);
-    };
-    const killed = this.runner.killSwitchOn;
-    step({ id: "kill_switch", status: killed ? "failed" : "ok", detail: killed ? "The kill switch is on." : "Off." });
-    try {
-      if (killed) throw new RunnerError(409, `Kill switch is on (${this.runner.stopFile}). Turn it off to allow runs.`);
-      const identity = await this.opts.resolveGitIdentity().catch((err: unknown) => {
-        throw failAt("identity", `No personal git identity for the runs: ${err instanceof Error ? err.message : String(err)}`);
-      });
-      this.runner.setGitIdentity(identity);
-      const single = input.findingId !== undefined || input.max === 1;
-      const seats = this.runner.accounts().map((a) => a.slot);
-      // One run looks for a seat in the chain's order; "Start all" takes every signed-in seat.
-      const slots = input.accounts?.length ? input.accounts : single ? seats : this.runner.signedInSlots();
-      if (slots.length === 0) throw failAt("seats", "No seat is ready: sign in a Google account or confirm your personal Claude sign-in in Usage.");
-      const { done, ...batch } = await this.runner.startBatch(slots, this.cap().cap, {
-        dryRun: this.opts.forceDryRun || input.dryRun,
-        noMerge: input.noMerge,
-        ...(input.findingId !== undefined ? { findingId: input.findingId } : {}),
-        ...(input.max !== undefined ? { max: input.max } : {}),
-        onStep: step
-      });
-      void done.catch((err: unknown) => this.opts.log?.(`[auto-run] batch failed: ${String(err)}`));
-      if (current()) {
-        start.reasons = batch.reasons;
-        start.runIds = batch.runs.map((r) => r.id);
-      }
-      // Luka asked for a run and the queue had nothing: let the QA kit look at main now.
-      if (batch.runs.length === 0 && input.findingId === undefined && batch.reasons.some((r) => r.code === "empty_queue")) {
-        void this.sweepIfDue({ retryFailed: true });
-      }
-      return batch;
-    } finally {
-      if (current()) start.status = "done";
-      this.changed(true);
+    if (this.runner.killSwitchOn) throw new RunnerError(409, `Kill switch is on (${this.runner.stopFile}). Turn it off to allow runs.`);
+    const identity = await this.opts.resolveGitIdentity().catch((err: unknown) => {
+      throw new RunnerError(409, `No personal git identity for the runs: ${err instanceof Error ? err.message : String(err)}`);
+    });
+    this.runner.setGitIdentity(identity);
+    const single = input.findingId !== undefined || input.max === 1;
+    const slots = input.accounts?.length ? input.accounts : single ? this.runner.accounts().map((a) => a.slot) : this.runner.signedInSlots();
+    if (slots.length === 0) throw new RunnerError(409, "No seat is ready: sign in a Google account or confirm your personal Claude sign-in in Usage.");
+    const { done, ...batch } = await this.runner.startBatch(slots, DAILY_RUN_LIMIT, {
+      dryRun: this.opts.forceDryRun || input.dryRun,
+      noMerge: input.noMerge,
+      findingId: input.findingId,
+      max: input.max
+    });
+    void done.catch((err: unknown) => this.opts.log?.(`[auto-run] batch failed: ${String(err)}`));
+    if (!batch.runs.length && input.findingId === undefined && batch.reasons.some((r) => r.code === "empty_queue")) {
+      void this.sweepIfDue({ retryFailed: true });
     }
+    this.changed(true);
+    return batch;
   }
 
   /**
    * Starts the QA sweep of main in the background when it is due (`sweepDue`): after a
-   * batch settles, and when Start found the queue empty. Resolves once it is known whether
+   * batch settles, and when a manual start finds the queue empty. Resolves once it is known whether
    * a sweep started; the sweep itself is never awaited.
    */
   async sweepIfDue(o: { retryFailed?: boolean } = {}): Promise<boolean> {
@@ -1185,13 +856,7 @@ export class AutoRunService {
     return { ...(phase ? { phase } : {}), waits: phase === "merging" };
   }
 
-  stopAll(): string[] {
-    const ids = this.runner.stopAll();
-    this.changed(true);
-    return ids;
-  }
-
-  async steer(id: string, message: string, activeMs?: number): Promise<{ mode: "live" | "resumed" }> {
+  async steer(id: string, message: string): Promise<{ mode: "live" | "resumed" }> {
     const rec = this.runner.ledger.get(id);
     if (rec && !this.runner.isLive(id)) {
       this.runner.setGitIdentity(
@@ -1200,7 +865,6 @@ export class AutoRunService {
         })
       );
     }
-    if (activeMs) this.opts.db.outcomes.recordAttention(id, activeMs, this.now());
     const { mode, done } = this.runner.steer(id, message);
     // A folder that was cleaned up comes back at the same path, and the thread shows it again.
     const now = this.runner.ledger.get(id);
@@ -1209,13 +873,6 @@ export class AutoRunService {
     void done?.catch(() => undefined);
     this.changed(true);
     return { mode };
-  }
-
-  async discard(id: string, activeMs?: number): Promise<AutoRunRecord> {
-    if (activeMs) this.opts.db.outcomes.recordAttention(id, activeMs, this.now());
-    const rec = await this.runner.discard(id);
-    this.changed(true);
-    return rec;
   }
 
   // ---- The job page's actions (ADR 0065, slice 4) ----
@@ -1287,12 +944,11 @@ export class AutoRunService {
     return { runId, text: `"${what}"${where}.${about}`, route: rec.finding?.route ?? "/" };
   }
 
-  revert(id: string, activeMs?: number): { status: "running" } {
+  revert(id: string): { status: "running" } {
     const rec = this.runner.ledger.get(id);
     if (!rec) throw new RunnerError(404, "Unknown run.");
     if (rec.status !== "merged" || !rec.mergeCommit) throw new RunnerError(409, "Only a merged run can be reverted.");
     if (rec.revert && rec.revert.status !== "failed") throw new RunnerError(409, "This run was already reverted, or the revert is running.");
-    if (activeMs) this.opts.db.outcomes.recordAttention(id, activeMs, this.now());
     void (async () => {
       const identity = await this.opts.resolveGitIdentity().catch(() => null);
       if (identity) this.runner.setGitIdentity(identity);
@@ -1320,58 +976,6 @@ export class AutoRunService {
     return { status: "running" };
   }
 
-  pause(slot: number, input: { hours?: number; resume?: boolean }): AutoRunAccountView {
-    if (!AUTO_RUN_SLOTS.includes(slot)) throw new RunnerError(404, "Unknown account.");
-    if (input.resume) this.runner.ledger.resume(slot);
-    else {
-      const hours = input.hours ?? 24;
-      if (!Number.isFinite(hours) || hours <= 0 || hours > 24 * 30) throw new RunnerError(400, "hours must be between 0 and 720.");
-      this.runner.ledger.pause(slot, hours, "luka");
-    }
-    this.changed(true);
-    if (input.resume && this.started && this.opts.autoDispatch !== false) {
-      void this.dispatcher.wake("pause_lifted");
-    }
-    return this.state().accounts.find((a) => a.slot === slot) as AutoRunAccountView;
-  }
-
-  /** On: stop every running run and block new ones. Off: allow new runs. */
-  setKillSwitch(on: boolean): { killSwitch: boolean; stopped: string[] } {
-    const file = this.runner.stopFile;
-    let stopped: string[] = [];
-    if (on) {
-      fs.mkdirSync(this.runner.autoRunDir, { recursive: true, mode: 0o700 });
-      fs.writeFileSync(file, `Kill switch turned on from the hub at ${this.now().toISOString()}.\n`, { mode: 0o600 });
-      stopped = this.runner.stopAll("Stopped by the kill switch");
-    } else {
-      fs.rmSync(file, { force: true });
-      if (this.started && this.opts.autoDispatch !== false) {
-        void this.dispatcher.wake("pause_lifted");
-      }
-    }
-    this.changed(true);
-    return { killSwitch: this.runner.killSwitchOn, stopped };
-  }
-
-  /**
-   * The seat chain's settings (ADR 0057, slice e): Luka's order, and the Codex switch. The
-   * switch only adds or removes the seat; a run on Codex still needs his ChatGPT sign-in.
-   */
-  setSeats(input: { order?: unknown; codex?: unknown }): { order: number[]; codexSeat: { available: boolean; on: boolean } } {
-    if (input.order !== undefined) {
-      const problem = seatOrderProblem(input.order);
-      if (problem) throw new RunnerError(400, problem);
-      this.runner.ledger.setSeatOrder(input.order as number[]);
-    }
-    if (input.codex !== undefined) {
-      if (typeof input.codex !== "boolean") throw new RunnerError(400, "codex must be true or false.");
-      if (input.codex && !this.runner.codexSeat().available) throw new RunnerError(409, "Codex is not set up on this hub, so it cannot be a seat.");
-      this.runner.ledger.setCodexSeat(input.codex);
-    }
-    this.changed(true);
-    return { order: this.runner.seatChain(), codexSeat: this.runner.codexSeat() };
-  }
-
   // ---- Restart after a reset (ADR 0057, slice e) ----
 
   /** The reset clock's rows for each signed-in seat's own account. */
@@ -1386,12 +990,13 @@ export class AutoRunService {
   }
 
   /**
-   * A run stopped at a quota wall with no seat to move to: one job on the reset clock starts
-   * the next run a minute after the earliest reported reset. With no reported reset nothing
-   * waits, and the run's card says so.
+   * The dispatcher handles resets for its own jobs. Other jobs retain one legacy retry on the
+   * reset clock, a minute after the earliest reported reset.
    */
   private scheduleRestart(rec: AutoRunRecord): void {
     if (!rec.stranded || rec.stranded.restartJobId || rec.stranded.restartRefused) return;
+    const finding = rec.finding ? this.opts.db.findings.get(rec.finding.id) : null;
+    if (finding?.autoStart && this.opts.autoDispatch !== false) return;
     const clock = this.opts.accounts?.quotaClock;
     const note = (patch: { restartJobId?: string; restartRefused?: string }) => this.runner.ledger.update(rec.id, { stranded: { ...rec.stranded!, ...patch } });
     if (!clock) return void note({ restartRefused: "The reset clock is not running on this hub." });
@@ -1427,10 +1032,15 @@ export class AutoRunService {
     };
     try {
       if (this.runner.killSwitchOn) throw new RunnerError(409, "The kill switch is on.");
-      if (this.started && this.opts.autoDispatch !== false) {
+      if (this.runner.ledger.paused()) throw new RunnerError(409, "Auto-runs are paused.");
+      const previous = this.runner.ledger.get(payload.runId);
+      const finding = previous?.finding ? this.opts.db.findings.get(previous.finding.id) : null;
+      if (finding?.autoStart && this.opts.autoDispatch !== false) {
         await this.dispatcher.wake("usage_reset");
+        return "The dispatcher checked the queued jobs.";
       }
-      const batch = await this.startRuns({ max: 1, ...(payload.dryRun ? { dryRun: true } : {}), ...(payload.noMerge ? { noMerge: true } : {}) });
+      if (!finding || finding.status !== "queued") throw new RunnerError(409, "The original job is no longer waiting.");
+      const batch = await this.startRuns({ findingId: finding.id, ...(payload.dryRun ? { dryRun: true } : {}), ...(payload.noMerge ? { noMerge: true } : {}) });
       const [run] = batch.runs;
       if (!run) throw new RunnerError(409, batch.reasons.map((r) => r.text).join(" ") || "No seat was free.");
       const at = this.now();
@@ -1446,29 +1056,7 @@ export class AutoRunService {
     }
   }
 
-  setCap(cap: number): { cap: number } {
-    if (!isValidCap(cap)) throw new RunnerError(400, "The cap must be a whole number from 0 to 15.");
-    this.runner.ledger.setCap(cap);
-    this.changed(true);
-    return { cap };
-  }
-
-  markSeen(ids: string[], activeMs?: number): void {
-    this.runner.ledger.markSeen(ids);
-    if (activeMs && ids.length > 0) {
-      const each = Math.round(activeMs / ids.length);
-      for (const id of ids) this.opts.db.outcomes.recordAttention(id, each, this.now());
-    }
-    this.changed(true);
-  }
-
-  recordAttention(id: string, activeMs: number): FindingOutcomeRecord | null {
-    const out = this.opts.db.outcomes.recordAttention(id, activeMs, this.now());
-    if (out) this.changed(true);
-    return out;
-  }
-
-  syncOutcomeRetro(findingId: number | undefined, runId?: string): void {
+  private syncOutcomeRetro(findingId: number | undefined, runId?: string): void {
     if (!findingId) return;
     try {
       const ws = this.opts.ensureWorkspace();
@@ -1808,7 +1396,7 @@ export class AutoRunService {
       void this.pushNeedsYou(
         rec,
         paused
-          ? `${(rec.reasons ?? []).join(" ")}${latest.stranded ? ` ${this.restartOf(latest).text}` : ""}`
+          ? `${(rec.reasons ?? []).join(" ")}${latest.stranded?.restartJobId || latest.stranded?.restartRefused ? ` ${this.restartOf(latest).text}` : ""}`
           : `${what}: ${end?.sentence ?? rec.reasons?.[0] ?? ""}`
       );
     }

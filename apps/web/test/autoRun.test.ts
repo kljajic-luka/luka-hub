@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import type { AutoRunPickOption, AutoRunState, AutoRunView } from "../src/types.ts";
 import {
   actionReducer,
-  createAttentionTimer,
   elapsed,
   foundLine,
   noteProblem,
@@ -14,8 +13,7 @@ import {
   queueNoteFrom,
   runFrom,
   runsKey,
-  tookLine,
-  VERDICT_OPTIONS
+  tookLine
 } from "../src/utils/autoRun.ts";
 import { composerPlaceholder } from "../src/utils/composerPlaceholder.ts";
 
@@ -126,28 +124,5 @@ describe("shared helpers", () => {
     s = actionReducer(s, { type: "start", key: "stop:a1" });
     s = actionReducer(s, { type: "done", key: "stop:a1" });
     expect(s).toEqual({});
-  });
-
-  it("keeps the four verdict labels of the morning brief", () => {
-    expect(VERDICT_OPTIONS.map((v) => v.label)).toEqual(["Kept & noticed", "Kept, no difference noticed", "Undo / dislike", "Haven't seen yet"]);
-  });
-
-  it("accumulates visible active owner attention while ignoring hidden tabs and long idle gaps", () => {
-    let clock = 10_000;
-    let isVis = true;
-    const timer = createAttentionTimer({ now: () => clock, idleMs: 60_000, visible: () => isVis });
-    timer.start();
-    clock += 20_000;
-    timer.touch();
-    // Hidden gap of 5 minutes is paused on visibilitychange and ignored.
-    isVis = false;
-    timer.pause();
-    clock += 300_000;
-    isVis = true;
-    timer.touch();
-    // Idle gap of 5 minutes caps at idleMs (60_000).
-    clock += 300_000;
-    expect(timer.take()).toBe(80_000);
-    expect(timer.take()).toBe(0);
   });
 });

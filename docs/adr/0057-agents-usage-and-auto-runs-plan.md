@@ -108,10 +108,14 @@ Luka can override any of these.
 - **A ping can work on both engines** without touching the thread. On Codex it is an ephemeral `thread/fork`: the `thread/rollback` the plan named is gone from Codex 0.175.0. The numbers are in the plan's section 9.
 - **Codex may not need one.** A thread that was not pinged was still 99.7% warm after 40 minutes, past the 25-minute window of decision 2. One clean run; the 14 days of numbers decide, and the window stays as it is until then.
 
+## What ADR 0065 keeps from slice e
+
+Auto uses Claude, A1, then A3. An automatic job can move once at a quota wall with the same worktree, claim, budget and proof. A picked Gemini job can continue on the other eligible Google account. A picked Claude or Codex job waits for its engine. Codex is chosen per job. The stored seat order and Codex switch are retired.
+
+The dispatcher owns usage waits for self-starting jobs. It wakes at reset and rechecks Pause, sign-in, quota and the daily limit. A saved reset for a self-starting job only wakes the dispatcher. The legacy reset path for other jobs can retry its original queued finding through the same gates. The STOP file still blocks starts.
+
 ## Consequences
 
 - The auto-run loop is not rewritten. The report's separate jobs and attempts tables, a Tauri shell, native question tools and an MCP history tool are not built.
 - A larger brief can carry noise from the last reply. Its cap, the head-and-tail rule and `npm run eval:handoff` guard that, and slice b stops if the evals get worse.
 - Keep-warm may never ship. That is an accepted outcome when the numbers do not justify it.
-- The seat order Claude Sonnet, A1, A3 was fixed in code after slice a. Since slice e it is stored, Codex can join it behind its switch, and a run can move one seat down it at a quota wall.
-- The sheet has no per-seat Start button any more. Run next and Run on a finding choose the seat by the order above; Start all uses every free seat.

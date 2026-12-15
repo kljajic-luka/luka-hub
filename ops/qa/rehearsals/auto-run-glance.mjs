@@ -298,8 +298,7 @@ assert.equal(s0.enabled, true);
 assert.equal(s0.paused, false);
 assert.notEqual(s0.dryRunOnly, true, "the scratch hub runs for real against its own bare origin");
 assert.deepEqual({ pill: s0.glance.pill.state, calm: s0.glance.calm?.title }, { pill: "idle", calm: "All quiet" });
-await api("PUT", "/api/auto-runs/cap", { cap: 15 });
-ok("scratch hub: one Google account, no Claude, GitHub faked", `seats ${s0.accounts.map((a) => `${a.label}${a.signedIn ? "" : " (signed out)"}`).join(", ")}`);
+ok("scratch hub is ready with stub agents and a scratch origin");
 
 // ---- The browser -----------------------------------------------------------------------
 

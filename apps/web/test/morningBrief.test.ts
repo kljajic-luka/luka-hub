@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { MorningBriefRecord } from "../src/types.ts";
-import { briefDateFromSearch, lineLevel, shouldShowBrief, verdictLabel } from "../src/utils/morningBrief.ts";
+import { briefDateFromSearch, isRetiredAutoRunLine, lineLevel, shouldShowBrief, verdictLabel } from "../src/utils/morningBrief.ts";
 
 function brief(overrides: Partial<MorningBriefRecord> = {}): MorningBriefRecord {
   return {
@@ -36,6 +36,11 @@ describe("morning brief card logic", () => {
     expect(shouldShowBrief(brief(), { openedDate: null, dismissedDate: "2026-12-09" })).toBe(false);
     expect(shouldShowBrief(brief({ status: "approved" }), none)).toBe(false);
     expect(shouldShowBrief(brief({ status: "approved" }), { openedDate: "2026-12-09", dismissedDate: "2026-12-09" })).toBe(true);
+  });
+
+  it("hides generated ratings from archived briefs and keeps the run summary", () => {
+    const lines = ["✓ A1 merged: Fixed the title", "! Day-14 verdict for F1: Fixed the title", "· Cohort K14: 2 kept & noticed"];
+    expect(lines.filter((line) => !isRetiredAutoRunLine(line))).toEqual(["✓ A1 merged: Fixed the title"]);
   });
 
   it("labels verdicts and colours lines by their mark", () => {

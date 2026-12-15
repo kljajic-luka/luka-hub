@@ -5,7 +5,7 @@ import { Hono } from "hono";
 import { afterEach, describe, expect, it } from "vitest";
 import type { AgentTurnInput, AgentTurnResult } from "../src/autoRun/agentTurn.js";
 import { CLAUDE_SLOT, CODEX_SLOT, laneEngine } from "../src/autoRun/lanes.js";
-import { DEFAULT_DAILY_CAP } from "../src/autoRun/ledger.js";
+import { DAILY_RUN_LIMIT } from "../src/autoRun/ledger.js";
 import { isTransientGitHubError } from "../src/autoRun/runner.js";
 import { registerAutoRunRoutes, registerFindingRoutes } from "../src/modules/autoRun/index.js";
 import { AutoRunService, type AutoRunState } from "../src/autoRun/service.js";
@@ -60,7 +60,6 @@ interface EnvOptions {
   claudeResetsAt?: string;
   reviewReply?: (req: Record<string, unknown>) => { text?: string; error?: string; usage?: { status: string; code: string; label: string } };
   initialFindings?: number;
-  cap?: number;
   githubBackoffMs?: number[];
   githubRetryDelaysMs?: number[];
   now?: () => Date;
@@ -171,7 +170,6 @@ function createDispatchEnv(opts: EnvOptions = {}) {
       now: opts.now,
       githubBackoffMs: opts.githubBackoffMs ?? [40, 80, 160],
       githubRetryDelaysMs: opts.githubRetryDelaysMs ?? [5, 10],
-      defaultCap: opts.cap,
       accounts: {
         claudeQuotaSnapshot: claudeQuota,
         codexQuotaSnapshot: () => ({ observedAt: new Date().toISOString(), windows: [{ window: "5h" as const, usedFraction: 0.1, resetsAt: inHours(3) }] }),
@@ -254,7 +252,7 @@ describe("self-starting auto-run dispatcher (ADR 0065 slice 2)", () => {
     expect(env.db.findings.get(id)).toMatchObject({ status: "resolved", end: "merged" });
   });
 
-  it("obeys per-job picks (including Opus reviewed by Sonnet, Codex with switch off, and Row 11 wait without swap)", async () => {
+  it("obeys per-job picks (including Opus reviewed by Sonnet, explicit Codex, and Row 11 wait without swap)", async () => {
     const env = createDispatchEnv({ codexConfigured: true, agySlots: [1] });
     await env.service.start();
 
@@ -271,7 +269,7 @@ describe("self-starting auto-run dispatcher (ADR 0065 slice 2)", () => {
     expect(env.reviewReqs[0]).toMatchObject({ model: "sonnet" });
 
     // 2. Pick Codex even when codexSeat switch is OFF; meanwhile Auto job never touches Codex.
-    expect(env.service.runner.codexSeat()).toEqual({ available: true, on: false });
+
     await env.call("POST", "/api/findings/friction", {
       note: "Codex picked fix for parser boundary",
       route: "/",
@@ -429,7 +427,7 @@ describe("self-starting auto-run dispatcher (ADR 0065 slice 2)", () => {
   });
 
   it("enforces daily cap 12 ('Starts tomorrow'), sign-in wait (Row 12), duplicate join (Row 21), and QA approval gate (Decision 13)", async () => {
-    expect(DEFAULT_DAILY_CAP).toBe(12);
+    expect(DAILY_RUN_LIMIT).toBe(12);
 
     // 1. Daily cap 12 -> 13th job waits for tomorrow (Row 20).
     const capEnv = createDispatchEnv({ claudeConfigured: false, agySlots: [1] });
@@ -652,7 +650,6 @@ describe("self-starting auto-run dispatcher (ADR 0065 slice 2)", () => {
     let simNowMs = Date.now();
     const env = createDispatchEnv({
       agySlots: [1, 3],
-      cap: 15,
       now: () => new Date(simNowMs),
       agyTurn: runScenarioTurn,
       claudeTurn: runScenarioTurn,
@@ -680,7 +677,6 @@ describe("self-starting auto-run dispatcher (ADR 0065 slice 2)", () => {
       }
     });
     svc = env.service;
-    env.service.setCap(15);
 
     // Seed 5 QA-kit findings that must NEVER auto-start.
     for (let q = 1; q <= 5; q += 1) {
@@ -756,7 +752,7 @@ describe("self-starting auto-run dispatcher (ADR 0065 slice 2)", () => {
     }
 
     await svc.dispatcher.idle(400);
-    // Advance across simulated local days whenever today's daily cap (15) fills up until all 50 jobs finish.
+    // Advance across simulated local days whenever today's daily cap (12) fills up until all 50 jobs finish.
     for (let day = 0; day < 10; day += 1) {
       if (lukaIds.every((id) => ["resolved", "needs-luka"].includes(env.db.findings.get(id)!.status))) break;
       simNowMs += 26 * 3_600_000;

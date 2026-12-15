@@ -86,7 +86,6 @@ import {
   updateThread,
   updateThreadBaton,
   followAutoRuns,
-  reportFindingExposure,
   reportNotificationPresence,
   steerAutoRun,
   addJobDetail,
@@ -3662,21 +3661,6 @@ export function App() {
     const query = params.toString();
     window.history.replaceState(null, "", `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`);
   }, []);
-
-  // Record post-merge exposures for Home, Thread, and Auto-runs (deduped per 30 min).
-  const exposureAtRef = useRef(new Map<string, number>());
-  useEffect(() => {
-    if (booting || authBlocked) return;
-    const surface = autoRunSheetOpen ? "auto-runs" : viewMode === "thread" && activeThreadId ? "thread" : "home";
-    const route = autoRunSheetOpen ? "/?autoRuns=1" : viewMode === "thread" ? "/thread" : "/";
-    const nowMs = Date.now();
-    const last = exposureAtRef.current.get(surface) ?? 0;
-    if (nowMs - last < 30 * 60_000) return;
-    exposureAtRef.current.set(surface, nowMs);
-    void reportFindingExposure({ route, surface }).catch(() => {
-      exposureAtRef.current.delete(surface);
-    });
-  }, [booting, authBlocked, autoRunSheetOpen, viewMode, activeThreadId]);
 
   // An open auto-run thread follows each new agent turn (a steer starts one) and picks up
   // the receipt when the run finishes.

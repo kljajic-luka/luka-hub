@@ -488,15 +488,7 @@ describe("AutoRunner", () => {
   });
 });
 
-describe("ledger cap and pauses", () => {
-  it("stores the app's cap and validates it", () => {
-    const ledger = new AutoRunLedger(path.join(tmp(), "ledger.json"));
-    expect(ledger.capSetting()).toBeUndefined();
-    ledger.setCap(5);
-    expect(ledger.capSetting()).toBe(5);
-    expect(() => ledger.setCap(16)).toThrow();
-  });
-
+describe("ledger pauses", () => {
   it("records who paused an account and resumes it", () => {
     const ledger = new AutoRunLedger(path.join(tmp(), "ledger.json"));
     ledger.pause(2, 2, "luka");

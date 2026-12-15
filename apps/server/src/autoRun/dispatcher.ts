@@ -1,6 +1,7 @@
+import { DAILY_RUN_LIMIT } from "./ledger.js";
 import { familyOf } from "./endings.js";
 import type { Finding, FindingStore } from "./findings.js";
-import { CLAUDE_SLOT, CODEX_SLOT, laneEngine, slotsForPick } from "./lanes.js";
+import { AUTO_CHAIN, CLAUDE_SLOT, laneEngine, slotsForPick } from "./lanes.js";
 import type { AutoRunRecord } from "./ledger.js";
 import type { AutoRunner, SlotAvailability } from "./runner.js";
 
@@ -18,7 +19,6 @@ export interface AutoRunWaitingView {
 export interface DispatcherDeps {
   runner: AutoRunner;
   findings: FindingStore;
-  cap: () => number;
   now?: () => Date;
   isDryRun?: () => boolean;
   isNoMerge?: () => boolean;
@@ -196,7 +196,7 @@ export class AutoRunDispatcher {
     }
     const dryRun = this.deps.isDryRun?.() ?? false;
     const noMerge = this.deps.isNoMerge?.() ?? false;
-    let remaining = dryRun ? Number.MAX_SAFE_INTEGER : this.deps.runner.ledger.remainingToday(this.deps.cap());
+    let remaining = dryRun ? Number.MAX_SAFE_INTEGER : this.deps.runner.ledger.remainingToday(DAILY_RUN_LIMIT);
     if (remaining <= 0) {
       const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 1, 0);
       this.setWaiting({ kind: "cap", sentence: "Starts tomorrow", until: midnight.toISOString() });
@@ -224,7 +224,6 @@ export class AutoRunDispatcher {
       return probed;
     };
 
-    const autoSlots = this.deps.runner.seatChain().filter((s) => s !== CODEX_SLOT);
     let refreshedMain = false;
     let startedAny = false;
     let earliestWakeAt: number | null = null;
@@ -257,7 +256,7 @@ export class AutoRunDispatcher {
         continue;
       }
 
-      const candidateSlots = await this.slotsForJob(job, autoSlots, busySlots, getProbe);
+      const candidateSlots = await this.slotsForJob(job, AUTO_CHAIN, busySlots, getProbe);
       let chosen: { slot: number; probe: Extract<SlotAvailability, { ok: true }> } | null = null;
       const misses: { slot: number; res: Extract<SlotAvailability, { ok: false }> }[] = [];
 
@@ -289,7 +288,14 @@ export class AutoRunDispatcher {
         quota: chosen.probe.reading ?? undefined,
         skipRefreshMain: true
       });
-      if (!started) continue;
+      if (!started) {
+        // A manual batch can use the last slot in today's allowance while this job is checking.
+        if (!dryRun && !this.deps.runner.ledger.remainingToday(DAILY_RUN_LIMIT)) {
+          this.dirty = true;
+          return;
+        }
+        continue;
+      }
 
       startedAny = true;
       busySlots.add(chosen.slot);
