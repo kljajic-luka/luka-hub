@@ -10,6 +10,7 @@ import process from "node:process";
 import { pathToFileURL } from "node:url";
 import { writeApng } from "./apng.mjs";
 import { connect, findChrome, launchChrome } from "./cdp.mjs";
+import { qaUi, uiInitScript } from "./ui.mjs";
 
 // node:sqlite (used to seed the sample data) prints an ExperimentalWarning; keep output short.
 process.removeAllListeners("warning");
@@ -40,6 +41,7 @@ const HELP = `Usage: node ops/qa/shots.mjs [options]
   --record DIR         let the script's record(name, { seconds, fps, selector }) write an
                        animated PNG per width and theme to DIR (a no-op without --record)
   --auto-runs          seed the auto-run ledger with sample runs
+  --legacy             show the legacy layout instead of Calm (the default; ADR 0071). Same as QA_UI=legacy
   --calm-fixture NAME  seed the Calm UI sample (idle, active or legacy): a second project, Studio
   --morning-brief      turn the watch loop on with the brief due at once (no GitHub, no push)
   --guards             seed a turn that ran out of usage, a cold thread and a warm one (slice d)
@@ -82,6 +84,7 @@ function parseArgs(argv) {
     else if (a === "--record") o.record = path.resolve(next());
     else if (a === "--auto-runs") o.autoRuns = true;
     else if (a === "--calm-fixture") o.calmFixture = next();
+    else if (a === "--legacy") o.legacy = true;
     else if (a === "--guards") o.guards = true;
     else if (a === "--agy-replay") o.agyReplay = path.resolve(next());
     else if (a === "--claude-fake") o.claudeFake = true;
@@ -351,6 +354,7 @@ async function main() {
             try {
               await page.setViewport({ width, height: width >= 1024 ? 900 : width <= 340 ? 640 : 844, mobile, scale: mobile ? 2 : 1 });
               await page.setMedia({ theme, reducedMotion: o.reducedMotion });
+              await page.addInitScript(uiInitScript(qaUi(process.env, o.legacy)));
               await page.goto(`${hub.base}${route === "/thread" ? "/" : route}`);
               await page.waitFor("#root > *", 15_000);
               await page.evaluate("document.fonts ? document.fonts.ready.then(() => true) : true");
@@ -415,6 +419,7 @@ async function main() {
                     await other.cdp("Emulation.setFocusEmulationEnabled", { enabled: true });
                     await other.setViewport({ width, height: 900, mobile, scale: 1 });
                     await other.setMedia({ theme, reducedMotion: o.reducedMotion });
+                    await other.addInitScript(uiInitScript(qaUi(process.env, o.legacy)));
                     await other.goto(url);
                     return other;
                   };

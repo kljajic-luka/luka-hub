@@ -8,3 +8,5 @@ Set `window.__lukaCalmRoot = 1` at document start only with `__lukaNativeSheet =
 Verify all Swift, cold and warm launch, notification priority, 9:59 and 10:00, VoiceOver, interrupted swipes and safe-area changes. Recheck Board 2 Thread C, native keyboard, focus, detents, rollback and the older bridge. Stop before 12b.
 
 Open from slice 07: measure idle power against Companion Off in the Mac app, on a quiet Mac. Soot at rest now draws about 1.2 times a second (slice 03: 0.2), and slice 03's minutes were too noisy to prove 10%.
+
+Waiting on Luka (not before 2026-12-18): 20b, remove the Mac legacy layout, after Luka confirms three days of daily use of the Mac Calm default (ADR 0071). Kickoff: `docs/ideas/2026-12-14-home-workspace/kickoffs.md`, section "20b". Opus 5.5 high. The iPhone and narrow windows stay legacy until 12b and 13.

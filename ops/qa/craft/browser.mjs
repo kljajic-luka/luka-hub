@@ -1,4 +1,4 @@
-/* global document, window, getComputedStyle, performance, SVGElement, DOMMatrixReadOnly, setTimeout, PerformanceObserver, requestAnimationFrame, MutationObserver, ResizeObserver, fetch, Response */
+/* global document, window, location, URL, getComputedStyle, performance, SVGElement, DOMMatrixReadOnly, setTimeout, PerformanceObserver, requestAnimationFrame, MutationObserver, ResizeObserver, fetch, Response */
 
 /**
  * In-page craft checks (ADR 0048). Each function runs inside the hub page through CDP
@@ -39,6 +39,10 @@ export function idleChromaInPage() {
   const hits = [];
   for (const el of document.querySelectorAll("body *")) {
     if (el.closest("[data-craft-allow-color]")) continue;
+    // Calm UI (ADR 0066, checked by calm-home): the Needs you story's eyebrow is the attention colour,
+    // the project a draft goes to is marked with the accent, and so is Home B's Send. All three are the design,
+    // not stray chroma.
+    if (el.closest('[data-draft-destination], [data-home-story="needs"] .home-story-eyebrow, [data-home-story="blocker"] .home-story-eyebrow, [data-home="b"] button[aria-label="Send message"]')) continue;
     const rect = el.getBoundingClientRect();
     if (rect.width < 1 || rect.height < 1 || rect.bottom < 0 || rect.top > window.innerHeight) continue;
     const st = getComputedStyle(el);
@@ -66,11 +70,15 @@ export function idleChromaInPage() {
 
 /** Webfont requests and non-system faces in use (report 4.2: 0 webfont requests). */
 export function webfontsInPage() {
+  // Calm Home bundles Inter with the app and serves it from this hub (ADR 0066, checked by calm-home):
+  // that one face from this origin is not a webfont request. Anything else still counts.
+  const own = (n) => new URL(n, location.href).origin === location.origin && /\/assets\/inter-latin(-ext)?-[\w-]+\.woff2$/.test(new URL(n, location.href).pathname);
   const requests = performance
     .getEntriesByType("resource")
     .map((e) => e.name)
-    .filter((n) => /\.(woff2?|ttf|otf)(\?|$)/i.test(n) || /fonts\.(googleapis|gstatic)\.com/.test(n));
-  const faces = [...(document.fonts || [])].filter((f) => f.status === "loaded").map((f) => f.family);
+    .filter((n) => /\.(woff2?|ttf|otf)(\?|$)/i.test(n) || /fonts\.(googleapis|gstatic)\.com/.test(n))
+    .filter((n) => !own(n));
+  const faces = [...(document.fonts || [])].filter((f) => f.status === "loaded" && f.family.replace(/["']/g, "") !== "Inter Home").map((f) => f.family);
   return { requests, faces };
 }
 

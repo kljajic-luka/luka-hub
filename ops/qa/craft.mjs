@@ -178,10 +178,12 @@ async function runBrowser(chromeBin) {
     } catch (err) {
       throw infraError(`CDP connect failed: ${err instanceof Error ? err.message : String(err)}`, err);
     }
-    const open = async (theme) => {
+    // `legacy` stores an explicit off first, only when nothing is stored, so a check that flips the layout keeps its choice; otherwise the page starts as the app does (Calm on a wide window, ADR 0071).
+    const open = async (theme, { legacy = false } = {}) => {
       const page = await browser.page();
       await page.setViewport({ width: 1440, height: 900, mobile: false, scale: 1 });
       await page.setMedia({ theme, reducedMotion: false });
+      if (legacy) await page.addInitScript(`try { if (localStorage.getItem("calmUi") === null) localStorage.setItem("calmUi", "0"); } catch {}`);
       await page.goto(`${hub.base}/`);
       await page.waitFor("#root > *", 15_000);
       await page.sleep(900);
@@ -197,19 +199,27 @@ async function runBrowser(chromeBin) {
 
     if (CHECKS["idle-chroma"].mode !== "skip") {
       const found = [];
-      for (const theme of ["dark", "light"]) {
-        const page = await open(theme);
-        for (const h of await page.evaluate(fn(idleChromaInPage))) found.push(`${theme} ${h.what} C=${h.chroma} ${h.el} "${h.text}"`);
-        await page.close();
+      for (const legacy of [false, true]) {
+        for (const theme of ["dark", "light"]) {
+          const page = await open(theme, { legacy });
+          for (const h of await page.evaluate(fn(idleChromaInPage))) found.push(`${legacy ? "legacy " : ""}${theme} ${h.what} C=${h.chroma} ${h.el} "${h.text}"`);
+          await page.close();
+        }
       }
       record("idle-chroma", found.length === 0, `${found.length} saturated region(s) at rest`, found.length ? found.slice(0, 12) : undefined);
     }
 
     if (CHECKS.webfonts.mode !== "skip") {
-      const page = await open("dark");
-      const { requests, faces } = await page.evaluate(fn(webfontsInPage));
+      const requests = [];
+      const faces = [];
+      for (const legacy of [false, true]) {
+        const page = await open("dark", { legacy });
+        const seen = await page.evaluate(fn(webfontsInPage));
+        requests.push(...seen.requests.map((r) => (legacy ? `legacy ${r}` : r)));
+        faces.push(...seen.faces);
+        await page.close();
+      }
       record("webfonts", requests.length === 0, `${requests.length} webfont request(s)`, requests.length || faces.length ? [...requests, ...faces.map((f) => `face ${f}`)] : undefined);
-      await page.close();
     }
 
     if (CHECKS["mac-conventions"].mode !== "skip") {
@@ -322,7 +332,7 @@ async function runBrowser(chromeBin) {
     if (CHECKS.inspector.mode !== "skip") {
       // ADR 0048 D1 (report slice 16): the shell's keyboard toggle is instant, the toolbar's animates,
       // and {open, width} are remembered per project across a reload.
-      const page = await open("dark");
+      const page = await open("dark", { legacy: true });
       const problems = [];
       // Earlier checks share this profile's storage (keyboard-motion presses ⌥⌘I): start clean.
       await page.evaluate(`(() => { for (const k of Object.keys(localStorage)) if (k.startsWith("luka_hub_inspector:")) localStorage.removeItem(k); setTimeout(() => location.reload(), 0); return true; })()`);
@@ -436,7 +446,7 @@ async function runBrowser(chromeBin) {
     if (CHECKS["changes-review"].mode !== "skip") {
       // ADR 0048 D3 and ADR 0058. "Practice streaks" changed src/streaks.ts before the hub kept
       // turn history, so its start and its turn are unknown; the repo has two uncommitted files.
-      const page = await open("dark");
+      const page = await open("dark", { legacy: true });
       const problems = [];
       const clean = `(() => { for (const k of Object.keys(localStorage)) if (k.startsWith("luka_hub_inspector:") || k.startsWith("luka_hub_viewed:")) localStorage.removeItem(k); return true; })()`;
       await page.evaluate(clean);
@@ -697,7 +707,7 @@ async function runBrowser(chromeBin) {
       const problems = [];
       const notes = [];
       for (const theme of ["dark", "light"]) {
-        const page = await open(theme);
+        const page = await open(theme, { legacy: true });
         const clean = `(() => { for (const k of Object.keys(localStorage)) if (/^luka_hub_(inspector|viewed|review_comments):/.test(k)) localStorage.removeItem(k); return true; })()`;
         await page.evaluate(clean);
         notes.push(`${theme}: ring on canvas ${await page.evaluate(fn(ringOnCanvasInPage))}:1`);
@@ -759,7 +769,7 @@ async function runBrowser(chromeBin) {
     }
 
     if (CHECKS["sidebar-row-height"].mode !== "skip") {
-      const page = await open("dark");
+      const page = await open("dark", { legacy: true });
       const heights = await page.evaluate(fn(sidebarRowHeightsInPage));
       const off = heights.filter((h) => Math.abs(h - 28) > 0.5);
       // The same gate with Calm UI on (ADR 0066 slice 11): the mock's 34 px rows, 16 px poses, one row per thread.
@@ -843,7 +853,7 @@ async function runBrowser(chromeBin) {
     }
 
     if (CHECKS["stream-perf"].mode !== "skip") {
-      const page = await open("dark");
+      const page = await open("dark", { legacy: true });
       const res = await sendFixtureStream(page);
       const out = await page.evaluate(`(${streamPerfInPage.toString()})(${streamSeconds}, ${JSON.stringify(res.finishedIds)})`);
       await stopRun(page);
@@ -853,7 +863,7 @@ async function runBrowser(chromeBin) {
         // Calm UI's wait (ADR 0066 slice 08): the same two rules from the send on, through the
         // step at 400 ms, the ribbed line's burst from 3 s and the first words in its place.
         writeLongStream(agyReplay, { seconds: streamSeconds + 25, wordsPerSecond: 30, leadMs: 4600 });
-        const calmPage = await open("dark");
+        const calmPage = await open("dark", { legacy: true });
         await calmPage.cdp("Emulation.setFocusEmulationEnabled", { enabled: true });
         await setCalm(calmPage, true);
         await calmPage.sleep(300);
@@ -889,7 +899,7 @@ async function runBrowser(chromeBin) {
       // The second pass is the calm reply (ADR 0066 slice 06): no line above the prose while it
       // streams, and its footer with Copy and Reply options arrives at the finish.
       for (const calm of [false, true]) {
-      const page = await open("dark");
+      const page = await open("dark", { legacy: true });
       if (calm) {
         // Silent for 3.6 s first, so the ribbed line shows and the first words take its place.
         writeLongStream(agyReplay, { seconds: streamSeconds + 45, wordsPerSecond: 60, toolEvery: 20, edits: true, leadMs: 3600 });
@@ -974,6 +984,8 @@ async function runBrowser(chromeBin) {
       const page = await browser.page();
       await page.setViewport({ width: 1440, height: 900, mobile: false, scale: 1 });
       await page.setMedia({ theme: "dark", reducedMotion: false });
+      // This first pass is the original layout (an explicit off); the Calm pass is below.
+      await page.addInitScript(`try { localStorage.setItem("calmUi", "0"); } catch {}`);
       const TRANSCRIBE_STUB = `(() => {
         const real = window.fetch.bind(window);
         window.fetch = (input, init) => {
@@ -1117,7 +1129,7 @@ async function runBrowser(chromeBin) {
         const page = await browser.page();
         await page.setViewport({ width, height: mobile ? 844 : 900, mobile, scale: mobile ? 2 : 1 });
         await page.setMedia({ theme: "dark", reducedMotion: false });
-        if (calm) await page.addInitScript(`try { localStorage.setItem("calmUi", "1"); } catch {}`);
+        await page.addInitScript(`try { localStorage.setItem("calmUi", "${calm ? 1 : 0}"); } catch {}`);
         await page.goto(`${hub.base}/`);
         await page.waitFor("#root > *", 15_000);
         await page.sleep(900);
@@ -1183,7 +1195,7 @@ async function runBrowser(chromeBin) {
     for (const [id, runCalmCheck] of [
       ["calm-rollback", async () => {
         await rollback(browser, path.join(scratch, "rollback"), proof);
-        record("calm-rollback", true, "⌘K twice during a stream, queued chip, draft, selection and Settings reload at both widths");
+        record("calm-rollback", true, "⌘K twice during a stream, queued chip, draft, selection and Settings reload at both widths; the default is on at 1440 and off at 390, an explicit off or on is kept, Settings and ⌘K roll back from the default");
       }],
       ["calm-title-bar", async () => {
         const notes = await titleBar(browser, path.join(scratch, "title-bar"), proof);
