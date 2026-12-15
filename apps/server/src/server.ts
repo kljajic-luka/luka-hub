@@ -9,7 +9,6 @@ import { CraftLabError, saveCraftTokens, validateCraftSave } from "./craftLab.js
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import fsSync from "node:fs";
-import { MemoryConflictError, MemoryJournal, memoryJournalView, safeMemoryPath, type MemoryRoot, type MemoryWriteSource } from "./memoryJournal.js";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -23,7 +22,6 @@ import {
   findRoleCard,
   isPersonaEngine,
   rolePersonaMeta,
-  endSession,
   finalTurnText,
   formatCooldownLabel,
   formatGrokPackedPrompt,
@@ -34,8 +32,6 @@ import {
   resolveSafePath,
   routePrompt,
   sanitizeContextUsage,
-  STATE_ITEMS_DIR,
-  type AdrInput,
   type AgentActivityItem,
   type AgentAdapter,
   type EffortLevel,
@@ -44,21 +40,18 @@ import {
   type HandoffIntentMode,
   type AgentResponse,
   type ContextWindowUsage,
-  type DecisionStatus,
   type ExecutionMode,
   type FileChangeSummary,
   type GrokBotAdapter,
   type GrokBatonContext,
   type GrokPersonaMeta,
   type GrokTranscriptMode,
-  type IdeaInput,
   type PersonaEngine,
   type PersonaEntry,
   type RoleCard,
   type Plan,
   type PlanTodoItem,
   type RunSummaryData,
-  type SessionSummary,
   type TurnRequestUsage,
   type UsageSignal,
   isTurnProvenance,
@@ -167,14 +160,11 @@ import {
   resolvePersonaEngine,
   type LocalPersonaEngine
 } from "./personaTurn.js";
-import {
-  CaptureHttpError,
-  handleContextCapture,
-  type CaptureRequestBody,
-  type ResolvedWorkspaceContext
-} from "./capture.js";
+import { CaptureHttpError, type ResolvedWorkspaceContext } from "./capture.js";
 import { homeOffers, registerHomeActionRoutes, type HomeActionDeps } from "./modules/homeActions/index.js";
 import { createAccountSelections, registerAccountRoutes } from "./modules/accounts/index.js";
+import { createBrainModule } from "./modules/brain/index.js";
+import { registerResearchRoutes } from "./modules/research/index.js";
 import { registerNeedsYouRoutes, registerNotificationRoutes } from "./modules/notifications/index.js";
 import { registerAttachmentRoutes, registerOutputRoutes } from "./modules/attachments/index.js";
 import { createVoiceModule } from "./modules/voice/index.js";
@@ -187,7 +177,6 @@ import {
   PROJECT_COLORS,
   type ChatSendRecord,
   type MessageRecord,
-  type ReviewItemStatus,
   type RunOutputRecord,
   type CreateThreadInput,
   type ThreadMode,
@@ -198,16 +187,12 @@ import {
 } from "./db.js";
 import { threadCreateReply } from "./infra/db/createReservations.js";
 import {
-  approveReviewItem,
   buildInteractiveQuestionsHint,
   buildTurnAugmentation,
   distillThread,
-  evaluateReviewItemCandidate,
   extractHubQuestions,
-  graduateReviewItem,
   type InteractiveQuestion
 } from "./distill.js";
-import { MAX_ACTIVE_LESSONS, MAX_ACTIVE_LESSON_TOKENS } from "./autoRun/lessonGovernance.js";
 import {
   MAX_INTENTION_CHARS,
   applyKickoffPlanToState,
@@ -220,7 +205,6 @@ import {
 } from "./projects.js";
 import { runSessionRetro, startRetroScheduler } from "./retro.js";
 import {
-  classifyOutputFile,
   detectIosProject,
   ensureRunOutputsDir,
   indexRunOutputs,
@@ -235,7 +219,6 @@ import {
   countAheadCommits,
   discardGitChanges,
   ensureThreadWorktree,
-  getBrainSyncStatus,
   getBranchDiff,
   getGitDiff,
   getGitStatus,
@@ -248,7 +231,6 @@ import {
   renameWorktreeBranch,
   isBranchPublished,
   resolveUniqueBranchName,
-  syncGlobalBrain,
   type ThreadWorktreeSummary
 } from "./git.js";
 import { ACCOUNT_AGENTS, SelectionError, isAccountAgent, type AccountsService } from "./accounts.js";
@@ -293,14 +275,11 @@ import {
   RolePathError,
   assertRolePathsInsideRoot,
   isFileRolePath,
-  parseLessonsMarkdown,
-  readRoleFile,
   resolveContextInjectionMode,
   resolveRolePath,
   resolveWorkspaceRoles,
   rootHasAgentsMd,
-  validateRolePaths,
-  type RoleSourceView
+  validateRolePaths
 } from "./workspaceMap.js";
 import { PersonalToolsMonitor } from "./tools.js";
 import type { Transcriber } from "./transcribe.js";
@@ -328,7 +307,7 @@ import type { WatchService } from "./watch/service.js";
 import type { RepoGuardCard, RepoGuardDecision, RepoGuardStore } from "./repoGuard.js";
 import type { BrainDeliveryService } from "./brainDelivery.js";
 import { BrainCaptureService, SayBackError, shouldStartAsBrainstorm } from "./brainCapture.js";
-import { BrainReviewError, BrainReviewService } from "./brainReview.js";
+import { BrainReviewService } from "./brainReview.js";
 import type { LocalChatModel } from "./localModel.js";
 
 interface PersonaTurnResult {
@@ -916,72 +895,6 @@ export function createAppServer(deps: AppServerDeps) {
       defaultMaxChars
     });
     return { workspace, store };
-  };
-
-  // Memory journal (ADR 0048 D5): every hub write to a memory or instruction file, with the
-  // file's previous content, for the inspector's "Learned this session" and its Undo.
-  const memoryJournal = new MemoryJournal(path.join(hubDir, ".hub", "memory-journal.jsonl"));
-  const memoryRootsFor = (store: LayeredContextStore): MemoryRoot[] => {
-    const roots: MemoryRoot[] = [
-      { layer: "global", dir: store.brainDir, entries: ["PROFILE.md", "AGENTS.md", "STATE.md", "ideas", "adr", "decisions", "lessons"] }
-    ];
-    const ps = store.projectStore;
-    if (store.projectDir && ps) {
-      const entries = [
-        "AGENTS.md",
-        "CLAUDE.md",
-        ps.statePath,
-        STATE_ITEMS_DIR,
-        ps.handoffPath,
-        ps.ideasDir,
-        ps.adrDir,
-        ps.decisionsFilePath ?? ps.decisionsDir,
-        ps.lessonsFilePath ?? ps.lessonsDir
-      ].filter((e): e is string => Boolean(e));
-      roots.push({ layer: "project", dir: store.projectDir, entries: [...new Set(entries)] });
-    }
-    return roots;
-  };
-  const journaled = async <T>(
-    store: LayeredContextStore,
-    workspaceId: string,
-    source: MemoryWriteSource,
-    threadId: string | null,
-    fn: () => Promise<T>
-  ): Promise<T> => {
-    const { result } = await memoryJournal.around({ workspaceId, threadId, source, roots: memoryRootsFor(store) }, fn);
-    return result;
-  };
-  /** The absolute path of an editable memory file, or a 403 when the path is not one. */
-  const memoryFilePath = (store: LayeredContextStore, layer: string, relPath: string): string => {
-    const root = memoryRootsFor(store).find((r) => r.layer === layer);
-    if (!root) throw new HttpError(404, `No ${layer} memory for this workspace`);
-    const clean = relPath.replace(/\\/g, "/").replace(/^\.\//, "");
-    const allowed =
-      /\.(md|markdown)$/i.test(clean) &&
-      root.entries.some((e) => clean === e || clean.startsWith(`${e}/`));
-    if (!allowed) throw new HttpError(403, `${relPath} is not a memory file`);
-    try {
-      return safeMemoryPath(root.dir, clean);
-    } catch {
-      throw new HttpError(403, `${relPath} is not a memory file`);
-    }
-  };
-
-  /**
-   * Where a workspace's decisions or lessons live: a single Markdown file read from the
-   * workspace root, or a folder of records (ADR 0009 store).
-   */
-  const describeRoleSource = async (
-    workspace: WorkspaceRecord,
-    role: "decisions" | "lessons"
-  ): Promise<RoleSourceView> => {
-    const { roles } = resolveWorkspaceRoles(workspace);
-    const rel = roles[role];
-    if (workspace.kind === "repo" && isFileRolePath(rel)) {
-      return readRoleFile(workspace.path, rel, role);
-    }
-    return { kind: "dir", role, path: rel };
   };
 
   /**
@@ -2051,6 +1964,18 @@ export function createAppServer(deps: AppServerDeps) {
     runs
   });
   const { app, heartbeatMs, pipeRunToSSE, listAgentSummaries } = routeInfra;
+  const brain = createBrainModule(routeInfra, {
+    db,
+    adapterMap,
+    brainDir: workspaces.brainDir,
+    brainReview,
+    brainDelivery: deps.brainDelivery,
+    grokBotAdapter: deps.grokBotAdapter,
+    personalGitName: deps.personalGitName,
+    personalGitEmail: deps.personalGitEmail,
+    resolveWorkspaceContext,
+    threadWriter
+  });
   // Five-state thread status (ADR 0048 A5): a restart ends every live run, and each run's
   // start and end move its thread. The end reads the reply the run saved.
   db.threadStatus.settleAfterRestart();
@@ -4683,19 +4608,7 @@ export function createAppServer(deps: AppServerDeps) {
     });
   });
 
-  /** Role cards (ADR 0041): who can speak, separate from the engine that runs them. */
-  app.get("/api/personas", async (c) => {
-    const { store } = resolveWorkspaceContext(c.req.query("workspaceId") || undefined);
-    const grok = deps.grokBotAdapter ?? (adapterMap.get("grok") as GrokBotAdapter | undefined);
-    return c.json({
-      personas: buildRoleCards(await store.listPersonas()).map(
-        ({ content: _content, instructions: _instructions, ...card }) => ({
-          ...card,
-          webhookConfigured: grok?.hasWebhookForPersona?.(`grok-${card.id}`) ?? false
-        })
-      )
-    });
-  });
+  brain.registerPersonaRoutes();
 
   app.get("/api/agents/grok/pending", (c) => {
     const workspaceId = c.req.query("workspaceId") || undefined;
@@ -6280,8 +6193,6 @@ export function createAppServer(deps: AppServerDeps) {
     }
   }
 
-  const RESEARCH_ASSET_NAME = /^[A-Za-z0-9_][A-Za-z0-9_.-]*\.(?:png|jpe?g|gif|webp|svg)$/i;
-
   function announceResearch(run: ResearchRunRecord, event: ResearchEvent) {
     if (!run.threadId || !db.getThread(run.threadId)) return;
     const text: Record<ResearchEvent, string> = {
@@ -6580,94 +6491,10 @@ export function createAppServer(deps: AppServerDeps) {
     });
   }
 
-  app.get("/api/research/runs", (c) => {
-    const threadId = c.req.query("threadId")?.trim();
-    if (!researchService) return c.json({ enabled: false, runs: [], weeklyRuns: 0 });
-    if (!threadId) throw new HttpError(400, "threadId is required");
-    return c.json({
-      enabled: true,
-      problem: researchService.problem,
-      runs: researchService.list(threadId),
-      weeklyRuns: researchService.weeklyRunCount()
-    });
-  });
-
-  // Connection check (no research, no Gemini usage): wake, then poll the bot's status.json.
-  app.post("/api/research/check", async (c) => {
-    if (!researchService) throw new HttpError(404, "Deep Research is disabled");
-    return c.json(await researchService.startCheck());
-  });
-
-  app.get("/api/research/check/:id", async (c) => {
-    if (!researchService) throw new HttpError(404, "Deep Research is disabled");
-    const id = c.req.param("id");
-    if (!/^check-[A-Za-z0-9-]+$/.test(id)) throw new HttpError(400, "Invalid connection check id");
-    const read = await researchService.readCheck(id);
-    if (!read) return c.json({ id, answered: false });
-    return read.ok ? c.json({ id, answered: true, status: read.status }) : c.json({ id, answered: true, error: read.reason });
-  });
-
-  app.post("/api/research/runs/:id/collect", async (c) => {
-    if (!researchService) {
-      throw new HttpError(404, "Deep Research is disabled");
-    }
-    const id = c.req.param("id");
-    const existing = researchService.get(id);
-    if (!existing) {
-      throw new HttpError(404, `Unknown research run: ${id}`);
-    }
-    const run = await researchService.collectAgain(id);
-    return c.json({ run, weeklyRuns: researchService.weeklyRunCount() });
-  });
-
-  // Decision cards for a landed report that has none yet (it waits if the thread is busy).
-  app.post("/api/research/runs/:id/decide", async (c) => {
-    if (!researchService) throw new HttpError(404, "Deep Research is disabled");
-    const run = researchService.get(c.req.param("id"));
-    if (!run) throw new HttpError(404, "Unknown research run");
-    if (run.status !== "ready" || !run.stagedPath) throw new HttpError(409, "The report has not landed yet");
-    if (run.decisionMessageId) return c.json({ outcome: "done", decisionMessageId: run.decisionMessageId });
-    const outcome = await startResearchDecisionTurn(run.id);
-    if (outcome === "busy") waitThenStartResearchDecisionTurn(run.id, Date.now());
-    return c.json({ outcome: outcome === "busy" ? "queued" : outcome });
-  });
-
-  app.get("/api/research/runs/:id/assets/:name", async (c) => {
-    if (!researchService) {
-      throw new HttpError(404, "Deep Research is disabled");
-    }
-    const id = c.req.param("id");
-    const name = c.req.param("name");
-    if (!RESEARCH_ASSET_NAME.test(name)) {
-      throw new HttpError(400, "Invalid research asset name");
-    }
-    const run = researchService.get(id);
-    if (!run || !run.stagedPath) {
-      throw new HttpError(404, "Research asset not found");
-    }
-    const absPath = resolveSafePath(path.join(run.stagedPath, "assets"), name);
-    let content: Buffer;
-    try {
-      const stat = await fs.lstat(absPath);
-      if (stat.isSymbolicLink() || !stat.isFile()) {
-        throw new HttpError(403, "Asset must be a regular file");
-      }
-      content = await fs.readFile(absPath);
-    } catch (err) {
-      if (err instanceof HttpError) throw err;
-      throw new HttpError(404, "Research asset file not found");
-    }
-    const { mimeType } = classifyOutputFile(name);
-    const headers: Record<string, string> = {
-      "content-type": mimeType,
-      "content-length": String(content.length),
-      "x-content-type-options": "nosniff",
-      "cache-control": "private, max-age=3600"
-    };
-    if (mimeType.startsWith("image/svg+xml")) {
-      headers["content-security-policy"] = "sandbox allow-scripts; default-src 'self' 'unsafe-inline' data: blob:;";
-    }
-    return new Response(new Uint8Array(content), { status: 200, headers });
+  registerResearchRoutes(routeInfra, {
+    researchService,
+    startResearchDecisionTurn,
+    waitThenStartResearchDecisionTurn
   });
 
   app.post("/api/agents/grok/poll", async (c) => {
@@ -6752,358 +6579,7 @@ export function createAppServer(deps: AppServerDeps) {
     return c.json({ message });
   });
 
-  app.get("/api/context", async (c) => {
-    const workspaceId = c.req.query("workspaceId") || undefined;
-    const maxCharsParam = c.req.query("maxChars");
-    let maxChars: number | undefined;
-    if (maxCharsParam !== undefined) {
-      const parsed = Number.parseInt(maxCharsParam, 10);
-      if (!Number.isFinite(parsed) || parsed <= 0) {
-        throw new HttpError(400, "maxChars must be a positive integer");
-      }
-      maxChars = parsed;
-    }
-
-    const { workspace, store } = resolveWorkspaceContext(workspaceId);
-    const [rules, profile, state, ideas, adrs, decisions, lessons, personas, summary, bundleResult] =
-      await Promise.all([
-        store.readRules(),
-        store.readProfile(),
-        store.readState(),
-        store.listIdeas(),
-        store.listAdrs(),
-        store.listDecisions({ status: "current" }),
-        store.listLessons(),
-        store.listPersonas(),
-        store.getSummary(),
-        store.buildContextBundleWithMeta(maxChars)
-      ]);
-    return c.json({
-      workspaceId: workspace.id,
-      workspace,
-      rules,
-      profile,
-      state,
-      ideas,
-      adrs,
-      decisions,
-      lessons,
-      personas,
-      summary,
-      bundle: bundleResult.bundle,
-      bundleMeta: {
-        usedChars: bundleResult.usedChars,
-        maxChars: bundleResult.maxChars,
-        truncated: bundleResult.truncated,
-        sources: bundleResult.sources
-      }
-    });
-  });
-
-  app.get("/api/context/bundle", async (c) => {
-    const workspaceId = c.req.query("workspaceId") || undefined;
-    const maxCharsParam = c.req.query("maxChars");
-    let maxChars: number | undefined;
-    if (maxCharsParam !== undefined) {
-      const parsed = Number.parseInt(maxCharsParam, 10);
-      if (!Number.isFinite(parsed) || parsed <= 0) {
-        throw new HttpError(400, "maxChars must be a positive integer");
-      }
-      maxChars = parsed;
-    }
-
-    const { workspace, store } = resolveWorkspaceContext(workspaceId);
-    const bundleResult = await store.buildContextBundleWithMeta(maxChars);
-    return c.json({
-      workspaceId: workspace.id,
-      ...bundleResult
-    });
-  });
-
-  app.get("/api/context/memory-file", async (c) => {
-    const { workspace, store } = resolveWorkspaceContext(c.req.query("workspaceId") || undefined);
-    const layer = c.req.query("layer") ?? "";
-    const relPath = c.req.query("path") ?? "";
-    const abs = memoryFilePath(store, layer, relPath);
-    let content: string | null = null;
-    try {
-      content = await fs.readFile(abs, "utf8");
-    } catch {
-      content = null;
-    }
-    return c.json({ workspaceId: workspace.id, layer, path: relPath, exists: content !== null, content: content ?? "" });
-  });
-
-  app.put("/api/context/memory-file", async (c) => {
-    const body = await readJsonBody<{ workspaceId?: string; threadId?: string | null; layer?: string; path?: string; content?: string }>(c);
-    if (typeof body.content !== "string") throw new HttpError(400, "content is required");
-    const { workspace, store } = resolveWorkspaceContext(body.workspaceId);
-    const abs = memoryFilePath(store, body.layer ?? "", body.path ?? "");
-    const content = body.content;
-    const { entries } = await memoryJournal.around(
-      { workspaceId: workspace.id, threadId: body.threadId ?? null, source: "edit", roots: memoryRootsFor(store) },
-      async () => {
-        await fs.mkdir(path.dirname(abs), { recursive: true });
-        await fs.writeFile(abs, content);
-      }
-    );
-    return c.json({ workspaceId: workspace.id, entry: entries[0] ? memoryJournalView(entries[0]) : null });
-  });
-
-  app.get("/api/context/journal", async (c) => {
-    const { workspace } = resolveWorkspaceContext(c.req.query("workspaceId") || undefined);
-    const entries = await memoryJournal.list({ workspaceId: workspace.id, since: c.req.query("since") ?? null });
-    return c.json({ workspaceId: workspace.id, entries });
-  });
-
-  app.post("/api/context/journal/:id/undo", async (c) => {
-    const id = c.req.param("id");
-    const entry = await memoryJournal.get(id);
-    if (!entry) throw new HttpError(404, "That change is no longer in the journal.");
-    const { store } = resolveWorkspaceContext(entry.workspaceId);
-    const roots = memoryRootsFor(store);
-    try {
-      const undone = await memoryJournal.undo(id, (layer) => roots.find((r) => r.layer === layer)?.dir ?? null);
-      return c.json({ entry: memoryJournalView(undone) });
-    } catch (err) {
-      if (err instanceof MemoryConflictError) throw new HttpError(409, err.message);
-      throw err;
-    }
-  });
-
-  app.post("/api/context/state", async (c) => {
-    const body = await readJsonBody<
-      Partial<SessionSummary> & { adr?: AdrInput; workspaceId?: string; threadId?: string }
-    >(c);
-    const workspaceId = body.workspaceId ?? c.req.query("workspaceId") ?? undefined;
-    const { workspace, store } = resolveWorkspaceContext(workspaceId);
-    const summary: SessionSummary = {
-      done: Array.isArray(body.done) ? body.done : [],
-      inFlight: Array.isArray(body.inFlight) ? body.inFlight : [],
-      next: Array.isArray(body.next) ? body.next : [],
-      openQuestions: Array.isArray(body.openQuestions) ? body.openQuestions : []
-    };
-    const result = await journaled(store, workspace.id, "state", body.threadId ?? null, () => endSession(store, summary, body.adr));
-    return c.json({
-      workspaceId: workspace.id,
-      ...result,
-      summary: await store.getSummary()
-    });
-  });
-
-  app.post("/api/context/ideas", async (c) => {
-    const body = await readJsonBody<Partial<IdeaInput> & { workspaceId?: string }>(c);
-    if (!body.title?.trim() || !body.body?.trim()) {
-      throw new HttpError(400, "title and body are required");
-    }
-    const workspaceId = body.workspaceId ?? c.req.query("workspaceId") ?? undefined;
-    const { workspace, store } = resolveWorkspaceContext(workspaceId);
-    const created = await journaled(store, workspace.id, "idea", null, () => store.appendIdea({
-      agent: body.agent || "user",
-      title: body.title!,
-      body: body.body!
-    }));
-    return c.json({ workspaceId: workspace.id, ...created }, 201);
-  });
-
-  app.post("/api/context/adr", async (c) => {
-    const body = await readJsonBody<Partial<AdrInput> & { workspaceId?: string }>(c);
-    if (!body.title?.trim() || !body.context?.trim() || !body.decision?.trim()) {
-      throw new HttpError(400, "title, context, and decision are required");
-    }
-    const workspaceId = body.workspaceId ?? c.req.query("workspaceId") ?? undefined;
-    const { workspace, store } = resolveWorkspaceContext(workspaceId);
-    const created = await journaled(store, workspace.id, "adr", null, () => store.addAdr({
-      title: body.title!,
-      context: body.context!,
-      decision: body.decision!,
-      consequences: body.consequences || "None noted."
-    }));
-    return c.json({ workspaceId: workspace.id, ...created }, 201);
-  });
-
-  // ---- Step 3: Decision Records (with supersede history) & Lessons ----
-
-  app.get("/api/decisions", async (c) => {
-    const workspaceId = c.req.query("workspaceId") || undefined;
-    const statusParam = c.req.query("status");
-    const status: DecisionStatus | "all" =
-      statusParam === "all" || statusParam === "superseded" ? statusParam : "current";
-    const { workspace, store } = resolveWorkspaceContext(workspaceId);
-    const source = await describeRoleSource(workspace, "decisions");
-    if (source.kind === "file") {
-      // One Markdown file (e.g. ios/DECISIONS.md) is shown as written, not parsed.
-      return c.json({ workspaceId: workspace.id, decisions: [], source });
-    }
-    const [decisions, allDecisions] = await Promise.all([
-      store.listDecisions({ status }),
-      store.listDecisions({ status: "all" })
-    ]);
-
-    const topicCounts = new Map<string, { total: number; superseded: number }>();
-    for (const rec of allDecisions) {
-      const counts = topicCounts.get(rec.topicSlug) ?? { total: 0, superseded: 0 };
-      counts.total += 1;
-      if (rec.status === "superseded") counts.superseded += 1;
-      topicCounts.set(rec.topicSlug, counts);
-    }
-
-    return c.json({
-      workspaceId: workspace.id,
-      decisions: decisions.map((d) => ({
-        ...d,
-        historyCount: topicCounts.get(d.topicSlug)?.total ?? 1,
-        supersededCount: topicCounts.get(d.topicSlug)?.superseded ?? 0
-      })),
-      source
-    });
-  });
-
-  app.get("/api/decisions/history", async (c) => {
-    const workspaceId = c.req.query("workspaceId") || undefined;
-    const topic = c.req.query("topic")?.trim();
-    if (!topic) {
-      throw new HttpError(400, "topic query parameter is required");
-    }
-    const { workspace, store } = resolveWorkspaceContext(workspaceId);
-    const records = await store.getDecisionHistory(topic);
-    return c.json({ workspaceId: workspace.id, topic, records });
-  });
-
-  app.post("/api/decisions", async (c) => {
-    const body = await readJsonBody<{
-      workspaceId?: string;
-      topic?: string;
-      decision?: string;
-      why?: string;
-      supersedes?: string | null;
-      changeSummary?: string | null;
-      source?: string | null;
-    }>(c);
-    if (!body.topic?.trim() || !body.decision?.trim()) {
-      throw new HttpError(400, "topic and decision are required");
-    }
-    const { workspace, store } = resolveWorkspaceContext(body.workspaceId);
-    const decisionsSource = await describeRoleSource(workspace, "decisions");
-    if (decisionsSource.kind === "file") {
-      throw new HttpError(
-        409,
-        `Decisions for ${workspace.name} live in ${decisionsSource.path}; edit that file in the repo.`
-      );
-    }
-    const result = await journaled(store, workspace.id, "decision", null, () => store.addDecision({
-      topic: body.topic!,
-      decision: body.decision!,
-      why: body.why?.trim() || "Recorded in hub.",
-      supersedes: body.supersedes ?? null,
-      changeSummary: body.changeSummary ?? null,
-      source: body.source ?? "luka"
-    }));
-    return c.json(
-      {
-        workspaceId: workspace.id,
-        ...result,
-        summary: await store.getSummary()
-      },
-      201
-    );
-  });
-
-  app.get("/api/lessons", async (c) => {
-    const workspaceId = c.req.query("workspaceId") || undefined;
-    const { workspace, store } = resolveWorkspaceContext(workspaceId);
-    const source = await describeRoleSource(workspace, "lessons");
-    if (source.kind === "file") {
-      // Lines in the `- YYYY-MM-DD: <mistake> → <rule>` format become entries; the raw
-      // Markdown is returned too, for files that don't use the format.
-      return c.json({
-        workspaceId: workspace.id,
-        lessons: parseLessonsMarkdown(source.markdown, source.path),
-        source
-      });
-    }
-    const lessons = await store.listLessons();
-    return c.json({ workspaceId: workspace.id, lessons, source });
-  });
-
-  app.post("/api/lessons", async (c) => {
-    const body = await readJsonBody<{
-      workspaceId?: string;
-      title?: string;
-      lesson?: string;
-      context?: string | null;
-      source?: string | null;
-    }>(c);
-    if (!body.title?.trim() || !body.lesson?.trim()) {
-      throw new HttpError(400, "title and lesson are required");
-    }
-    const { workspace, store } = resolveWorkspaceContext(body.workspaceId);
-    const lessonsSource = await describeRoleSource(workspace, "lessons");
-    if (lessonsSource.kind === "file") {
-      throw new HttpError(
-        409,
-        `Lessons for ${workspace.name} live in ${lessonsSource.path}; approve a drafted lesson from a thread so it's committed with the work.`
-      );
-    }
-    const record = await journaled(store, workspace.id, "lesson", null, () => store.addLesson({
-      title: body.title!,
-      lesson: body.lesson!,
-      context: body.context ?? null,
-      source: body.source ?? "luka"
-    }));
-    return c.json(
-      {
-        workspaceId: workspace.id,
-        record,
-        summary: await store.getSummary()
-      },
-      201
-    );
-  });
-
-  // ---- Step 4: Distill & Approve Review Queue ----
-
-  app.get("/api/review-items", (c) => {
-    const workspaceId = c.req.query("workspaceId") || undefined;
-    const threadId = c.req.query("threadId") || undefined;
-    const statusParam = c.req.query("status");
-    const status: ReviewItemStatus | "all" =
-      statusParam === "all" || statusParam === "approved" || statusParam === "dropped"
-        ? statusParam
-        : "pending";
-    const items = db.listReviewItems({ workspaceId, threadId, status });
-    return c.json({ workspaceId: workspaceId ?? null, items });
-  });
-
-  app.post("/api/review-items", async (c) => {
-    const body = await readJsonBody<{
-      workspaceId?: string;
-      threadId?: string | null;
-      kind?: string;
-      origin?: string;
-      title?: string;
-      payload?: Record<string, unknown>;
-      proposedBy?: string | null;
-    }>(c);
-    if (body.kind !== "decision" && body.kind !== "idea" && body.kind !== "lesson") {
-      throw new HttpError(400, "kind must be 'decision', 'idea', or 'lesson'");
-    }
-    if (!body.title?.trim() || !body.payload || typeof body.payload !== "object") {
-      throw new HttpError(400, "title and payload are required");
-    }
-    const { workspace } = resolveWorkspaceContext(body.workspaceId);
-    const origin = body.origin === "after_turn" ? "after_turn" : "distill";
-    const item = db.addReviewItem({
-      workspaceId: workspace.id,
-      threadId: body.threadId ?? null,
-      kind: body.kind,
-      origin,
-      title: body.title.trim(),
-      payload: body.payload,
-      proposedBy: body.proposedBy ?? null
-    });
-    return c.json({ item }, 201);
-  });
+  brain.registerContextRoutes();
 
   app.post("/api/threads/:id/distill", async (c) => {
     const threadId = c.req.param("id");
@@ -7176,58 +6652,7 @@ export function createAppServer(deps: AppServerDeps) {
     }
   });
 
-  // The Sunday review: the Weekly Diff Digest on Home and the read-only lint (ADR 0042 8, 10).
-  const reviewError = (err: unknown): never => {
-    if (err instanceof BrainReviewError) throw new HttpError(err.status, err.message);
-    throw err;
-  };
-  // "Copy Grok-Safe Pack" (ADR 0042 decision 11): the redacted core for a Grok Private Chat.
-  app.get("/api/brain/grok-pack", async (c) => {
-    const pack = await deps.brainDelivery?.grokSafePack();
-    if (!pack) throw new HttpError(404, "No Grok-safe copy yet: the brain has no compiled core.md.");
-    if (pack.overCap) {
-      throw new HttpError(
-        409,
-        `The Grok-safe copy is ${pack.tokens} tokens, over the ${pack.maxTokens}-token cap. Trim core.md or mark lines <!-- not-grok -->.`
-      );
-    }
-    return c.json(pack);
-  });
-  app.get("/api/brain/digest", async (c) => {
-    return c.json(await brainReview.view({ force: c.req.query("force") === "1" }));
-  });
-  app.post("/api/brain/digest/seen", async (c) => {
-    const body = await readJsonBody<{ shown?: number }>(c);
-    brainReview.markSeen(typeof body.shown === "number" && body.shown >= 0 ? Math.floor(body.shown) : 0);
-    return c.json({ ok: true });
-  });
-  app.post("/api/brain/digest/undo", async (c) => {
-    const body = await readJsonBody<{ actionId?: string }>(c);
-    if (!body.actionId) throw new HttpError(400, "actionId is required");
-    try {
-      return c.json(await brainReview.undo(body.actionId));
-    } catch (err) {
-      return reviewError(err);
-    }
-  });
-  app.post("/api/brain/digest/:id/:action", async (c) => {
-    const action = c.req.param("action");
-    if (action !== "accept" && action !== "edit" && action !== "drop") throw new HttpError(404, "Unknown digest action");
-    const body = await readJsonBody<{ statement?: string }>(c);
-    try {
-      return c.json(await brainReview.act(c.req.param("id"), action, action === "edit" ? { statement: body.statement } : undefined));
-    } catch (err) {
-      return reviewError(err);
-    }
-  });
-  app.post("/api/brain/lint", async (c) => {
-    try {
-      const { report, written } = await brainReview.lint();
-      return c.json({ counts: report.counts, findings: report.findings, ...(written ? { written } : {}) });
-    } catch (err) {
-      return reviewError(err);
-    }
-  });
+  brain.registerDigestRoutes();
 
   app.post("/api/threads/:id/retro", async (c) => {
     const threadId = c.req.param("id");
@@ -7261,162 +6686,7 @@ export function createAppServer(deps: AppServerDeps) {
       })
     : undefined;
 
-  app.post("/api/review-items/:id/approve", async (c) => {
-    const itemId = c.req.param("id");
-    const existing = db.getReviewItem(itemId);
-    if (!existing) {
-      throw new HttpError(404, `Unknown review item: ${itemId}`);
-    }
-    const body = await readJsonBody<{
-      title?: string;
-      payload?: Record<string, unknown>;
-    }>(c).catch(() => ({}));
-    const { workspace, store } = resolveWorkspaceContext(existing.workspaceId);
-    const result = await threadWriter(existing.threadId, "Saving a lesson", () => journaled(store, workspace.id, "review", existing.threadId ?? null, () => approveReviewItem({
-      db,
-      store,
-      workspace,
-      itemId,
-      edits: body
-    })));
-    return c.json(result);
-  });
-
-  app.post("/api/review-items/:id/drop", (c) => {
-    const itemId = c.req.param("id");
-    const existing = db.getReviewItem(itemId);
-    if (!existing) {
-      throw new HttpError(404, `Unknown review item: ${itemId}`);
-    }
-    if (existing.status !== "pending") {
-      throw new HttpError(409, `Review item ${itemId} is already ${existing.status}`);
-    }
-    const item = db.updateReviewItem(itemId, {
-      status: "dropped",
-      resolvedAt: new Date().toISOString()
-    });
-    return c.json({ item });
-  });
-
-  app.post("/api/review-items/:id/graduate", async (c) => {
-    const itemId = c.req.param("id");
-    const existing = db.getReviewItem(itemId);
-    if (!existing) {
-      throw new HttpError(404, `Unknown review item: ${itemId}`);
-    }
-    const body = await readJsonBody<{ target?: "agents-rule" | "verify-check" }>(c).catch(() => ({
-      target: undefined
-    }));
-    const { workspace, store } = resolveWorkspaceContext(existing.workspaceId);
-    const result = await threadWriter(existing.threadId, "Saving a rule", () => journaled(store, workspace.id, "review", existing.threadId ?? null, () => graduateReviewItem({
-      db,
-      store,
-      workspace,
-      itemId,
-      target: body.target === "verify-check" ? "verify-check" : "agents-rule"
-    })));
-    return c.json(result);
-  });
-
-  app.post("/api/review-items/:id/evaluate", async (c) => {
-    const itemId = c.req.param("id");
-    const body = await readJsonBody<{
-      title?: string;
-      payload?: Record<string, unknown>;
-    }>(c).catch(() => ({}));
-    return c.json(evaluateReviewItemCandidate({ db, itemId, edits: body }));
-  });
-
-  app.get("/api/lessons/versions", (c) => {
-    const workspaceId = c.req.query("workspaceId") || undefined;
-    const { workspace } = resolveWorkspaceContext(workspaceId);
-    return c.json({
-      workspaceId: workspace.id,
-      maxRules: MAX_ACTIVE_LESSONS,
-      maxTokens: MAX_ACTIVE_LESSON_TOKENS,
-      active: db.lessonGovernance.listActive(workspace.id),
-      versions: db.lessonGovernance.listVersions(workspace.id),
-      evalCases: db.lessonGovernance.collectFrozenCases(workspace.id)
-    });
-  });
-
-  app.post("/api/lessons/eval-cases", async (c) => {
-    const body = await readJsonBody<{
-      workspaceId?: string;
-      caseId?: string;
-      kind?: "regression" | "control";
-      journey?: string;
-      findingId?: number;
-      runId?: string;
-      title?: string;
-      symptom?: string;
-      proofReceiptRef?: string;
-      expectedSignals?: string[];
-      mustPreserveTokens?: string[];
-      protectedJourneys?: string[];
-    }>(c);
-    if (body.kind !== "regression" && body.kind !== "control") {
-      throw new HttpError(400, "kind must be 'regression' or 'control'");
-    }
-    if (!body.title?.trim() || !body.symptom?.trim()) {
-      throw new HttpError(400, "title and symptom are required");
-    }
-    const { workspace } = resolveWorkspaceContext(body.workspaceId);
-    const evalCase = db.lessonGovernance.addEvalCase({
-      workspaceId: workspace.id,
-      caseId: body.caseId,
-      kind: body.kind,
-      journey: body.journey?.trim() || "global",
-      findingId: typeof body.findingId === "number" ? body.findingId : undefined,
-      runId: body.runId,
-      title: body.title.trim(),
-      symptom: body.symptom.trim(),
-      proofReceiptRef: body.proofReceiptRef ?? null,
-      expectedSignals: Array.isArray(body.expectedSignals) ? body.expectedSignals : [],
-      mustPreserveTokens: Array.isArray(body.mustPreserveTokens) ? body.mustPreserveTokens : [],
-      protectedJourneys: Array.isArray(body.protectedJourneys) ? body.protectedJourneys : []
-    });
-    return c.json({ evalCase }, 201);
-  });
-
-  app.post("/api/lessons/versions/:id/rollback", async (c) => {
-    const versionId = c.req.param("id");
-    const existing = db.lessonGovernance.getVersion(versionId);
-    if (!existing) {
-      throw new HttpError(404, `Unknown lesson version: ${versionId}`);
-    }
-    const body = await readJsonBody<{ reason?: string }>(c).catch(() => ({ reason: undefined }));
-    const { workspace } = resolveWorkspaceContext(existing.workspaceId);
-    const { roles } = resolveWorkspaceRoles(workspace);
-    const reviewItem = existing.reviewItemId ? db.getReviewItem(existing.reviewItemId) : null;
-    const thread = reviewItem?.threadId ? db.getThread(reviewItem.threadId) : null;
-    const worktreePath =
-      thread?.worktreePath && fsSync.existsSync(thread.worktreePath) ? thread.worktreePath : null;
-    try {
-      const result = await db.lessonGovernance.rollbackVersion({
-        workspaceId: workspace.id,
-        versionId,
-        reason: body.reason,
-        worktreePath,
-        lessonsRelPath: roles.lessons
-      });
-      return c.json({
-        workspaceId: workspace.id,
-        ...result,
-        versions: db.lessonGovernance.listVersions(workspace.id)
-      });
-    } catch (err) {
-      throw new HttpError(409, err instanceof Error ? err.message : String(err));
-    }
-  });
-
-  app.get("/api/learning/metrics", (c) => {
-    const workspaceId = c.req.query("workspaceId") || undefined;
-    return c.json({
-      workspaceId: workspaceId ?? null,
-      metrics: db.getLearningMetrics(workspaceId)
-    });
-  });
+  brain.registerLearningRoutes();
 
   registerOutputRoutes(routeInfra, db);
 
@@ -7429,19 +6699,7 @@ export function createAppServer(deps: AppServerDeps) {
     onConnectionChanged: () => autoRun?.changed(true)
   });
 
-  app.post("/api/context/capture", async (c) => {
-    const body = await readJsonBody<CaptureRequestBody>(c);
-    const capture = resolveWorkspaceContext(body.workspaceId);
-    const result = await journaled(capture.store, capture.workspace.id, "capture", body.threadId ?? null, () =>
-      handleContextCapture({
-        body,
-        db,
-        resolveWorkspaceContext,
-        adapterMap
-      })
-    );
-    return c.json(result.payload, result.status);
-  });
+  brain.registerCaptureRoute();
 
   // Phase 1 & 2: Workspaces (with live context summaries), Threads, Usage
 
@@ -8996,31 +8254,7 @@ export function createAppServer(deps: AppServerDeps) {
 
   registerNotificationRoutes(routeInfra, notifications);
 
-  app.get("/api/brain/sync", async (c) => {
-    const status = await getBrainSyncStatus(workspaces.brainDir, { expectedGithubUser });
-    return c.json({ status });
-  });
-
-  app.post("/api/brain/sync", async (c) => {
-    const body = await readJsonBody<{
-      action?: string;
-      commitMessage?: string;
-      confirmPush?: boolean;
-    }>(c);
-    const action = body.action || "sync";
-    if (action !== "status" && action !== "pull" && action !== "push" && action !== "sync") {
-      throw new HttpError(400, "action must be 'status', 'pull', 'push', or 'sync'");
-    }
-    const result = await syncGlobalBrain(workspaces.brainDir, {
-      action,
-      commitMessage: body.commitMessage,
-      confirmPush: Boolean(body.confirmPush),
-      expectedGithubUser,
-      personalGitName: deps.personalGitName,
-      personalGitEmail: deps.personalGitEmail
-    });
-    return c.json(result);
-  });
+  brain.registerSyncRoutes();
 
   app.get("/api/tools", async (c) => {
     const refresh = c.req.query("refresh") === "1" || c.req.query("refresh") === "true";

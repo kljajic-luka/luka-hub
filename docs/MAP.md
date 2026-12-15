@@ -1,6 +1,6 @@
 # Where things live
 
-Find the row, search for the symbol, then read about 100 lines around it. `server.ts` (9,300 lines), `App.tsx` (8,300) and `styles.css` (4,100) are never worth reading whole.
+Find the row, search for the symbol, then read about 100 lines around it. `server.ts` (8,500 lines), `App.tsx` (8,300) and `styles.css` (4,100) are never worth reading whole.
 
 `path#symbol` means: search for that text in that file. A test keeps every path and symbol here true (`apps/server/test/affectedChecks.test.ts`), so there are no line numbers. Keep it under 70 rows: one row per responsibility, not per file.
 
@@ -8,7 +8,7 @@ Find the row, search for the symbol, then read about 100 lines around it. `serve
 
 | Responsibility | Start at | Tests (`apps/server/test/`) |
 |---|---|---|
-| Every HTTP route | `apps/server/src/server.ts#createAppServer`, then search the route, such as `"/api/threads/:id/`; route groups already moved out (accounts, attachments, notifications, voice, Home actions) live in a module folder each, with a public `index.ts` | `server.test.ts`, `moduleRouteParity.test.ts` |
+| Every HTTP route | `apps/server/src/server.ts#createAppServer`, then search the route, such as `"/api/threads/:id/`; route groups already moved out (accounts, attachments, brain, research, notifications, voice, Home actions) live in a module folder each, with a public `index.ts` | `server.test.ts`, `moduleRouteParity.test.ts` |
 | A chat turn: route, queue, start | `apps/server/src/server.ts#"/api/chat"`, `apps/server/src/server.ts#resolveChatRoute`, `packages/core/src/router.ts` | `server.test.ts` |
 | Running turns, events, replay after a reconnect | `apps/server/src/runs.ts#RunManager` | `server.test.ts` |
 | Saved data and its migrations | `apps/server/src/db.ts#HubDatabase` | `db.test.ts` |
@@ -26,7 +26,8 @@ Find the row, search for the symbol, then read about 100 lines around it. `serve
 | Auto-runs: the card and a job's page | `apps/server/src/autoRun/glance.ts`, `apps/server/src/autoRun/page.ts` | `autoRunGlance.test.ts` |
 | Tidy up: prompt, stream, checks on the result | `apps/server/src/tidy/engine.ts`, `apps/server/src/tidy/guard.ts`, `apps/server/src/promptTidy.ts` | `tidyGate.test.ts` |
 | Hand off to another agent | `apps/server/src/handoff/service.ts` | `handoff.test.ts`, `handoffProtected.test.ts` |
-| Research runs and ledgers | `apps/server/src/research/service.ts`, `ops/research/research.mjs` | `research.test.ts`, `researchLibrary.test.ts` |
+| Brain sync, context, personas, decisions, lessons and review items | `apps/server/src/modules/brain/routes.ts#createBrainModule`, `apps/server/src/modules/brain/contextRoutes.ts#registerContextRoutes`, `apps/server/src/modules/brain/learningRoutes.ts#registerLearningRoutes` | `brainResearchRouteParity.test.ts`, `server.test.ts` |
+| Research runs and ledgers | `apps/server/src/modules/research/routes.ts#registerResearchRoutes`, `apps/server/src/research/service.ts`, `ops/research/research.mjs` | `research.test.ts`, `researchLibrary.test.ts`, `brainResearchRouteParity.test.ts` |
 | Project company (MaliRitam) | `apps/server/src/company/scheduler.ts` | `company.test.ts` |
 | Hub updates itself | `apps/server/src/selfUpdate.ts`, `ops/update-watchdog.mjs` | `selfUpdate.test.ts` |
 
