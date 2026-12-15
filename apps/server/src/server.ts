@@ -186,8 +186,10 @@ import {
   type CaptureRequestBody,
   type ResolvedWorkspaceContext
 } from "./capture.js";
-import { listNeedsYou } from "./needsYou.js";
 import { homeOffers, registerHomeActionRoutes, type HomeActionDeps } from "./modules/homeActions/index.js";
+import { createAccountSelections, registerAccountRoutes } from "./modules/accounts/index.js";
+import { registerNeedsYouRoutes, registerNotificationRoutes } from "./modules/notifications/index.js";
+import { createVoiceModule } from "./modules/voice/index.js";
 import {
   HubDatabase,
   QuestionConflict,
@@ -263,7 +265,7 @@ import {
   syncGlobalBrain,
   type ThreadWorktreeSummary
 } from "./git.js";
-import { ACCOUNT_AGENTS, SelectionError, isAccountAgent, validatedSelection, type AccountAgentId, type AccountsService } from "./accounts.js";
+import { ACCOUNT_AGENTS, SelectionError, isAccountAgent, type AccountsService } from "./accounts.js";
 import { wantsCodexAhead } from "./codexAhead.js";
 import { buildDeterministicRunSummary, createRunNarrator, summarizeCompletedRun } from "./narrator.js";
 import {
@@ -315,18 +317,7 @@ import {
   type RoleSourceView
 } from "./workspaceMap.js";
 import { PersonalToolsMonitor } from "./tools.js";
-import {
-  TranscriberUnavailableError,
-  isWav,
-  type Transcriber
-} from "./transcribe.js";
-import {
-  MAX_VOICE_RECORDING_BYTES,
-  VOICE_RETENTION_DAYS,
-  VoiceRecordingStore,
-  isValidVoiceRecordingId,
-  type VoiceRecordingStatus
-} from "./voiceStore.js";
+import type { Transcriber } from "./transcribe.js";
 import { isPathWithinRoot, WorkspaceRegistry, WorkspaceSecurityError } from "./workspaces.js";
 import { registerWatchRoutes } from "./watch/routes.js";
 import { registerAutoRunRoutes, registerFindingRoutes } from "./autoRun/routes.js";
@@ -345,7 +336,7 @@ import {
   publishBranchPr,
   type PrCommandRunner
 } from "./gitPr.js";
-import { HubNotificationService, type NotificationSettingsPatch } from "./notifications.js";
+import { HubNotificationService } from "./notifications.js";
 import type { PushSender } from "./watch/push.js";
 import type { WatchService } from "./watch/service.js";
 import type { RepoGuardCard, RepoGuardDecision, RepoGuardStore } from "./repoGuard.js";
@@ -471,8 +462,6 @@ export interface AppServerDeps extends BaseServerDeps {
   prRunner?: PrCommandRunner;
 }
 
-/** ~5 minutes of 16 kHz mono 16-bit WAV, with headroom. */
-const MAX_TRANSCRIBE_BYTES = 12 * 1024 * 1024;
 
 /** A `/btw` model question is dropped after this long. */
 const BTW_MODEL_TIMEOUT_MS = 120_000;
@@ -731,14 +720,7 @@ export function createAppServer(deps: AppServerDeps) {
   async function tidyFrameContext(workspace: { id: string; kind: string; path: string }, agent: string, choice: TidyFrameChoice | null): Promise<TidyFrameContext> {
     return { agent, refs: await tidyFrameRefs(workspace, choice), questions: await tidyFrameQuestions(workspace, choice) };
   }
-  const voiceStore = new VoiceRecordingStore(path.join(hubDir, ".hub", "voice"), {
-    retentionMs: deps.voiceRetentionMs
-  });
-  void voiceStore.pruneExpired().catch(() => undefined);
-  const voicePruneTimer = setInterval(() => {
-    void voiceStore.pruneExpired().catch(() => undefined);
-  }, 60 * 60_000);
-  voicePruneTimer.unref?.();
+  const voice = createVoiceModule({ hubDir, transcriber: deps.transcriber, retentionMs: deps.voiceRetentionMs });
   const attachments = deps.attachmentsEnabled
     ? db.openAttachmentStorage(
         deps.attachmentsStorage?.rootDir ?? path.join(hubDir, ".hub", "attachments"),
@@ -895,6 +877,8 @@ export function createAppServer(deps: AppServerDeps) {
     publicUrl: deps.publicUrl,
     open: deps.pushOpen
   });
+  const accountSelections = createAccountSelections({ accounts: deps.accounts, db });
+  const { requireAccounts, selectionForTurn, pinSelectionForTurn, saveThreadSelection } = accountSelections;
   const toolsMonitor =
     deps.toolsMonitor ??
     new PersonalToolsMonitor({
@@ -3970,10 +3954,6 @@ export function createAppServer(deps: AppServerDeps) {
     return pipeRunToSSE(c, run.id, 0);
   });
 
-  // What waits on Luka, oldest first, for the Mac Dock badge and menu bar (ADR 0048 B2/B3).
-  const lastAssistantMessage = (threadId: string) =>
-    db.listMessages(threadId).findLast((m) => m.role === "assistant") ?? null;
-
   // ADR 0051 decision 4: a repo's hooks and servers the hub has not seen are off for hub
   // turns and shown once, as a card in the thread whose turn found them.
   deps.repoGuard?.setAskListener((threadId, card) => {
@@ -4007,27 +3987,8 @@ export function createAppServer(deps: AppServerDeps) {
     return c.json({ message: updated });
   });
 
-  app.get("/api/needs-you", (c) => {
-    const workspaceList = db.listWorkspaces();
-    const names = new Map(workspaceList.map((w) => [w.id, w.name]));
-    const repos = new Set(workspaceList.filter((w) => w.kind === "repo").map((w) => w.id));
-    const questions = new Map(db.listThreadQuestionPreviews().map((q) => [q.threadId, q.question]));
-    const items = listNeedsYou({
-      statuses: db.threadStatus.list(),
-      thread: (id) => db.getThread(id),
-      workspaceName: (id) => names.get(id),
-      questions,
-      lastAssistant: lastAssistantMessage,
-      isRepo: (id) => repos.has(id)
-    });
-    // Hub-wide alarms (the Claude `--bare` alarm, a lost sign-in) count as needing Luka too.
-    const alerts = [
-      ...deps.adapters.flatMap((a) => (a.guardAlerts?.() ?? []).map((alert) => ({ agent: a.id, ...alert }))),
-      // A refused or over-cap brain file (ADR 0042 decision 12) needs Luka too.
-      ...(deps.brainDelivery?.issues() ?? []).map((issue) => ({ agent: "brain", since: "", ...issue }))
-    ];
-    return c.json({ count: items.length + alerts.length, items, alerts });
-  });
+  // What waits on Luka, oldest first, for the Mac Dock badge and menu bar (ADR 0048 B2/B3).
+  registerNeedsYouRoutes(routeInfra, { db, adapters: deps.adapters, brainDelivery: deps.brainDelivery });
 
   // Home's answer and retry, and the menu bar's answer: one owner (Calm 10c, ADR 0048 B3).
   const homeActionDeps: HomeActionDeps = {
@@ -7529,320 +7490,13 @@ export function createAppServer(deps: AppServerDeps) {
     return c.json({ ok: true });
   });
 
-  // Voice input (ADR 0007): the PWA records, converts to 16 kHz mono WAV and posts
-  // it here; a local whisper.cpp server turns it into text. Audio stays on this host.
-  app.get("/api/transcribe/status", (c) => {
-    if (!deps.transcriber) {
-      return c.json({ available: false, running: false, reason: "Voice input is not configured on this hub" });
-    }
-    return c.json(deps.transcriber.status());
-  });
-
-  app.post("/api/transcribe/warm", async (c) => {
-    if (!deps.transcriber) throw new HttpError(503, "Voice input is not configured on this hub");
-    try {
-      await deps.transcriber.warm();
-    } catch (err) {
-      if (err instanceof TranscriberUnavailableError) throw new HttpError(503, err.message);
-      throw err;
-    }
-    return c.json({ ok: true });
-  });
-
-  app.post(
-    "/api/transcribe",
-    createBodyLimitMiddleware(MAX_TRANSCRIBE_BYTES, { error: "Recording too long" }),
-    async (c) => {
-    if (!deps.transcriber) throw new HttpError(503, "Voice input is not configured on this hub");
-    const audio = Buffer.from(await c.req.arrayBuffer());
-    if (audio.length > MAX_TRANSCRIBE_BYTES) throw new HttpError(413, "Recording too long");
-    if (!isWav(audio)) throw new HttpError(400, "Expected a WAV recording");
-    try {
-      const result = await deps.transcriber.transcribe(audio);
-      return c.json(result);
-    } catch (err) {
-      if (err instanceof TranscriberUnavailableError) throw new HttpError(503, err.message);
-      throw new HttpError(502, err instanceof Error ? err.message : "Transcription failed");
-    }
-    }
-  );
-
-  // Recent voice recordings (ADR 0037): raw audio + metadata/transcripts saved in `.hub/voice/` for 7 days.
-  app.get("/api/voice/recordings", async (c) => {
-    const recordings = await voiceStore.list();
-    return c.json({ recordings, retentionDays: VOICE_RETENTION_DAYS });
-  });
-
-  app.post(
-    "/api/voice/recordings",
-    createBodyLimitMiddleware(MAX_VOICE_RECORDING_BYTES, { error: "Recording too large" }),
-    async (c) => {
-      const audio = Buffer.from(await c.req.arrayBuffer());
-      if (audio.length === 0) throw new HttpError(400, "Recording audio is empty");
-      if (audio.length > MAX_VOICE_RECORDING_BYTES) throw new HttpError(413, "Recording too large");
-      const mimeType = c.req.query("mimeType") || c.req.header("content-type") || "audio/webm";
-      const createdAt = c.req.query("createdAt");
-      const secondsRaw = c.req.query("seconds");
-      const secondsParsed = secondsRaw !== undefined ? Number(secondsRaw) : undefined;
-      const seconds =
-        secondsParsed !== undefined && Number.isFinite(secondsParsed) && secondsParsed >= 0
-          ? secondsParsed
-          : undefined;
-      const workspaceId = c.req.query("workspaceId");
-      const threadId = c.req.query("threadId");
-      const recording = await voiceStore.create({
-        audio,
-        mimeType,
-        createdAt,
-        seconds,
-        workspaceId,
-        threadId
-      });
-      return c.json({ recording }, 201);
-    }
-  );
-
-  app.patch("/api/voice/recordings/:id", async (c) => {
-    const id = c.req.param("id");
-    if (!isValidVoiceRecordingId(id)) throw new HttpError(400, "Invalid recording id");
-    const body = await readJsonBody<{
-      status?: string;
-      seconds?: number;
-      transcript?: string;
-      lastError?: string | null;
-      transcribedAt?: string;
-    }>(c);
-    const validStatuses = new Set<VoiceRecordingStatus>(["uploaded", "transcribed", "silent", "error"]);
-    if (body.status !== undefined && !validStatuses.has(body.status as VoiceRecordingStatus)) {
-      throw new HttpError(400, "Invalid recording status");
-    }
-    if (body.seconds !== undefined && (typeof body.seconds !== "number" || !Number.isFinite(body.seconds) || body.seconds < 0)) {
-      throw new HttpError(400, "Invalid recording duration");
-    }
-    if (body.transcript !== undefined && typeof body.transcript !== "string") {
-      throw new HttpError(400, "Invalid transcript");
-    }
-    if (body.lastError !== undefined && body.lastError !== null && typeof body.lastError !== "string") {
-      throw new HttpError(400, "Invalid lastError");
-    }
-    const updated = await voiceStore.update(id, {
-      status: body.status as VoiceRecordingStatus | undefined,
-      seconds: body.seconds,
-      transcript: body.transcript,
-      lastError: body.lastError,
-      transcribedAt: typeof body.transcribedAt === "string" ? body.transcribedAt : undefined
-    });
-    if (!updated) throw new HttpError(404, `Unknown recording: ${id}`);
-    return c.json({ recording: updated });
-  });
-
-  app.get("/api/voice/recordings/:id/audio", async (c) => {
-    const id = c.req.param("id");
-    if (!isValidVoiceRecordingId(id)) throw new HttpError(400, "Invalid recording id");
-    const rec = await voiceStore.get(id);
-    if (!rec) throw new HttpError(404, `Unknown recording: ${id}`);
-    let absPath: string;
-    try {
-      absPath = voiceStore.resolveAudioPath(rec.audioFile);
-    } catch {
-      throw new HttpError(403, "Recording audio path is invalid");
-    }
-    let content: Buffer;
-    try {
-      const stat = await fs.lstat(absPath);
-      if (stat.isSymbolicLink() || !stat.isFile()) {
-        throw new HttpError(403, "Recording audio must be a regular file");
-      }
-      content = await fs.readFile(absPath);
-    } catch (err) {
-      if (err instanceof HttpError) throw err;
-      throw new HttpError(404, "Recording audio file not found on disk");
-    }
-
-    const total = content.length;
-    const baseHeaders: Record<string, string> = {
-      "content-type": rec.mimeType || "application/octet-stream",
-      "accept-ranges": "bytes",
-      "content-disposition": `inline; filename="${rec.audioFile}"`,
-      "x-content-type-options": "nosniff",
-      "cache-control": "private, max-age=3600"
-    };
-    const rangeHeader = c.req.header("range");
-    if (rangeHeader) {
-      const match = /^bytes=(\d*)-(\d*)$/i.exec(rangeHeader.trim());
-      if (!match || (match[1] === "" && match[2] === "")) {
-        return new Response(null, {
-          status: 416,
-          headers: { "content-range": `bytes */${total}` }
-        });
-      }
-      const start = match[1] === "" ? Math.max(0, total - Number(match[2])) : Number(match[1]);
-      const end = match[1] === "" || match[2] === "" ? total - 1 : Math.min(total - 1, Number(match[2]));
-      if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start > end || start >= total) {
-        return new Response(null, {
-          status: 416,
-          headers: { "content-range": `bytes */${total}` }
-        });
-      }
-      const slice = content.subarray(start, end + 1);
-      return new Response(new Uint8Array(slice), {
-        status: 206,
-        headers: {
-          ...baseHeaders,
-          "content-range": `bytes ${start}-${end}/${total}`,
-          "content-length": String(slice.length)
-        }
-      });
-    }
-    return new Response(new Uint8Array(content), {
-      status: 200,
-      headers: { ...baseHeaders, "content-length": String(total) }
-    });
-  });
-
-  app.delete("/api/voice/recordings/:id", async (c) => {
-    const id = c.req.param("id");
-    if (!isValidVoiceRecordingId(id)) throw new HttpError(400, "Invalid recording id");
-    const removed = await voiceStore.remove(id);
-    if (!removed) throw new HttpError(404, `Unknown recording: ${id}`);
-    return c.json({ ok: true });
-  });
+  voice.registerRoutes(routeInfra);
 
   // Subscription accounts: 5-hour / weekly usage and model + thinking pickers.
-  function selectionForTurn(thread: ThreadRecord | null, agent: string) {
-    if (!isAccountAgent(agent)) return undefined;
-    const saved = thread?.modelSelections?.[agent];
-    return saved ? { model: saved.model, effort: saved.effort } : deps.accounts?.getSelection(agent);
-  }
-
-  /**
-   * A turn's model, kept with its thread (F2). A thread with no pick of its own ran on the hub-wide
-   * pick; save that as the thread's pick now, so a later hub-wide pick in another chat can't
-   * change what this thread shows. Without a model (the CLI default) there is nothing to save.
-   */
-  function pinSelectionForTurn(thread: ThreadRecord | null, agent: string) {
-    const selection = selectionForTurn(thread, agent);
-    if (thread && selection && isAccountAgent(agent) && !thread.modelSelections?.[agent] && selection.model) {
-      db.setThreadModelSelection(thread.id, agent, { model: selection.model, effort: selection.effort ?? null });
-    }
-    return selection;
-  }
-
-  async function saveThreadSelection(id: string, agent: AccountAgentId, input: { model?: unknown; effort?: unknown }) {
-    const snap = await requireAccounts().snapshot(agent);
-    return db.withWriteTx(() => {
-      const thread = db.getThread(id);
-      if (!thread) throw new HttpError(404, `Unknown thread: ${id}`);
-      const selection = validatedSelection(snap, input, thread.modelSelections?.[agent]);
-      const revision = db.setThreadModelSelection(id, agent, selection);
-      const activeGroup = snap.models.find((m) => m.id === selection.model)?.quotaGroup ?? snap.quota.activeGroup;
-      return { ...snap, selection: { ...selection, revision }, quota: { ...snap.quota, activeGroup } };
-    });
-  }
-
-  function requireAccounts(): AccountsService {
-    if (!deps.accounts) throw new HttpError(503, "Account usage is not configured on this hub");
-    return deps.accounts;
-  }
-
-  function accountAgentParam(value: string) {
-    if (!isAccountAgent(value)) throw new HttpError(404, `No subscription account for agent: ${value}`);
-    return value;
-  }
-
-  app.post("/api/accounts/claude/connection", async c => {
-    c.header("Cache-Control", "no-store");
-    c.header("Referrer-Policy", "no-referrer");
-    if (!deps.connection) return c.json({ state: "unavailable" });
-    const origin = c.req.header("origin");
-    const host = c.req.header("host");
-    const local = /^(localhost|127[.]0[.]0[.]1|\[::1\])(:\d+)?$/.test(host ?? "");
-    if (!host || !(origin === "https://" + host || (local && origin === "http://" + host)) ||
-        (!local && c.get("auth").authMethod === "open") || !c.req.header("content-type")?.startsWith("application/json")) {
-      return c.json({ state: "unknown" }, 403);
-    }
-    try {
-      const { owner, action, value, id } = await c.req.json();
-      if (typeof owner !== "string" || !/^[a-f0-9-]{36}$/.test(owner)) return c.json({ state: "unknown" }, 400);
-      const res = await deps.connection.act(owner, action, value, id);
-      autoRun?.changed(true);
-      return c.json(res);
-    } catch {
-      return c.json({ state: "unknown" }, 400);
-    }
-  });
-
-  app.get("/api/accounts", async (c) => {
-    return c.json({ accounts: await requireAccounts().snapshots() });
-  });
-
-  app.get("/api/accounts/:agent", async (c) => {
-    const agent = accountAgentParam(c.req.param("agent"));
-    return c.json(await requireAccounts().snapshot(agent));
-  });
-
-  app.post("/api/accounts/:agent/refresh", async (c) => {
-    const agent = accountAgentParam(c.req.param("agent"));
-    try {
-      return c.json(await requireAccounts().refresh(agent));
-    } catch (err) {
-      if (err instanceof HttpError) throw err;
-      throw new HttpError(502, err instanceof Error ? err.message : "Usage check failed");
-    }
-  });
-
-  app.put("/api/accounts/:agent/reset-check", async (c) => {
-    const agent = accountAgentParam(c.req.param("agent"));
-    const body = await readJsonBody<{ enabled?: unknown; automatic?: boolean; includedOnly?: boolean; personalQuotaProfile?: boolean }>(c);
-    if (typeof body.enabled !== "boolean") throw new HttpError(400, "Expected enabled");
-    if (body.automatic !== undefined && typeof body.automatic !== "boolean") throw new HttpError(400, "Expected automatic flag");
-    if (agent === "codex" && body.enabled && body.automatic && body.personalQuotaProfile !== true) {
-      throw new HttpError(400, "Confirm the dedicated personal Plus profile");
-    }
-    if (body.enabled && body.automatic && body.includedOnly !== true) throw new HttpError(400, "Confirm paid usage is off");
-    try {
-      return c.json(await requireAccounts().setResetCheck(body.enabled, agent, body.automatic === true));
-    } catch (err) {
-      if (err instanceof SelectionError) throw new HttpError(400, err.message);
-      throw err;
-    }
-  });
-
-  app.put("/api/accounts/:agent/selection", async (c) => {
-    const agent = accountAgentParam(c.req.param("agent"));
-    const body = await readJsonBody<{ model?: unknown; effort?: unknown; threadId?: string }>(c);
-    try {
-      if (body.threadId !== undefined) {
-        if (typeof body.threadId !== "string") throw new HttpError(400, "Invalid threadId");
-        return c.json(await saveThreadSelection(body.threadId, agent, body));
-      }
-      return c.json(await requireAccounts().setSelection(agent, body));
-    } catch (err) {
-      if (err instanceof SelectionError) throw new HttpError(400, err.message);
-      throw err;
-    }
-  });
-
-  // ADR 0013: which of Luka's Google accounts agy turns run on. Only ever on his click.
-  app.put("/api/accounts/antigravity/active-account", async (c) => {
-    const body = await readJsonBody<{ slot?: unknown }>(c);
-    try {
-      return c.json(await requireAccounts().setActiveAgyAccount(body.slot));
-    } catch (err) {
-      if (err instanceof SelectionError) throw new HttpError(400, err.message);
-      throw err;
-    }
-  });
-
-  // ADR 0013: prepares the next account folder and opens agy's own sign-in in Terminal.
-  app.post("/api/accounts/antigravity/add-account", async (c) => {
-    const body = await readJsonBody<{ slot?: unknown }>(c).catch(() => ({ slot: undefined }));
-    try {
-      return c.json(await requireAccounts().addAgyAccount(body.slot));
-    } catch (err) {
-      if (err instanceof SelectionError) throw new HttpError(400, err.message);
-      throw err;
-    }
+  registerAccountRoutes(routeInfra, {
+    selections: accountSelections,
+    connection: deps.connection,
+    onConnectionChanged: () => autoRun?.changed(true)
   });
 
   app.post("/api/context/capture", async (c) => {
@@ -9410,34 +9064,7 @@ export function createAppServer(deps: AppServerDeps) {
     }
   });
 
-  app.get("/api/notifications/settings", (c) => {
-    return c.json(notifications.getStatus());
-  });
-
-  app.put("/api/notifications/settings", async (c) => {
-    const patch = await readJsonBody<NotificationSettingsPatch>(c);
-    const settings = await notifications.updateSettings(patch);
-    return c.json({ ...notifications.getStatus(), settings });
-  });
-
-  app.post("/api/notifications/test", async (c) => {
-    try {
-      await notifications.sendTest();
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : "Test notification failed";
-      throw new HttpError(notifications.getStatus().configured ? 502 : 503, msg);
-    }
-    return c.json({ ok: true });
-  });
-
-  app.post("/api/notifications/presence", async (c) => {
-    const body = await readJsonBody<{ threadId?: string | null; visible?: boolean }>(c);
-    notifications.recordPresence(
-      typeof body.threadId === "string" ? body.threadId : null,
-      Boolean(body.visible)
-    );
-    return c.json({ ok: true });
-  });
+  registerNotificationRoutes(routeInfra, notifications);
 
   app.get("/api/brain/sync", async (c) => {
     const status = await getBrainSyncStatus(workspaces.brainDir, { expectedGithubUser });
@@ -10338,7 +9965,7 @@ export function createAppServer(deps: AppServerDeps) {
   stallTimer.unref?.();
 
   const server = createManagedHttpServer(app, () => {
-    clearInterval(voicePruneTimer);
+    voice.close();
     if (attachmentsCleanupTimer) clearInterval(attachmentsCleanupTimer);
     pictures?.close();
     clearInterval(stallTimer);

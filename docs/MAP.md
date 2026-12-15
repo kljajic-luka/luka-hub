@@ -1,6 +1,6 @@
 # Where things live
 
-Find the row, search for the symbol, then read about 100 lines around it. `server.ts` (10,700 lines), `App.tsx` (8,300) and `styles.css` (4,100) are never worth reading whole.
+Find the row, search for the symbol, then read about 100 lines around it. `server.ts` (10,000 lines), `App.tsx` (8,300) and `styles.css` (4,100) are never worth reading whole.
 
 `path#symbol` means: search for that text in that file. A test keeps every path and symbol here true (`apps/server/test/affectedChecks.test.ts`), so there are no line numbers. Keep it under 70 rows: one row per responsibility, not per file.
 
@@ -8,14 +8,16 @@ Find the row, search for the symbol, then read about 100 lines around it. `serve
 
 | Responsibility | Start at | Tests (`apps/server/test/`) |
 |---|---|---|
-| Every HTTP route | `apps/server/src/server.ts#createAppServer`, then search the route, such as `"/api/threads/:id/` | `server.test.ts` |
+| Every HTTP route | `apps/server/src/server.ts#createAppServer`, then search the route, such as `"/api/threads/:id/`; route groups already moved out (accounts, notifications, voice, Home actions) live in a module folder each, with a public `index.ts` | `server.test.ts`, `moduleRouteParity.test.ts` |
 | A chat turn: route, queue, start | `apps/server/src/server.ts#"/api/chat"`, `apps/server/src/server.ts#resolveChatRoute`, `packages/core/src/router.ts` | `server.test.ts` |
 | Running turns, events, replay after a reconnect | `apps/server/src/runs.ts#RunManager` | `server.test.ts` |
 | Saved data and its migrations | `apps/server/src/db.ts#HubDatabase` | `db.test.ts` |
 | Shared HTTP, SSE, and route context | `apps/server/src/infra/http.ts#registerCoreHttpMiddleware`, `apps/server/src/infra/sse.ts#pipeRunToSSE`, `apps/server/src/infra/context.ts#createSharedRouteDeps` | `server.test.ts` |
 | Settings from the environment | `apps/server/src/infra/config.ts#loadConfig` | `server.test.ts` |
 | Who may call the hub | `apps/server/src/infra/auth.ts` | `auth.test.ts` |
-| Claude and Google accounts, usage readings | `apps/server/src/accounts.ts`, `apps/server/src/agyAccounts.ts`, `apps/server/src/claudeConnection.ts` | `accounts.test.ts`, `claudeScreen.test.ts` |
+| Claude and Google accounts, usage readings | `apps/server/src/accounts.ts`, `apps/server/src/modules/accounts/routes.ts#registerAccountRoutes`, a turn's model pick: `apps/server/src/modules/accounts/selection.ts#createAccountSelections`, `apps/server/src/agyAccounts.ts`, `apps/server/src/claudeConnection.ts` | `accounts.test.ts`, `claudeScreen.test.ts` |
+| Push notifications and what waits on Luka | `apps/server/src/notifications.ts#HubNotificationService`, `apps/server/src/modules/notifications/routes.ts#registerNotificationRoutes`, `apps/server/src/modules/notifications/routes.ts#registerNeedsYouRoutes`, `apps/server/src/needsYou.ts#listNeedsYou` | `notifications.test.ts`, `needsYou.test.ts` |
+| Voice input and recordings | `apps/server/src/modules/voice/routes.ts#createVoiceModule`, `apps/server/src/transcribe.ts`, `apps/server/src/voiceStore.ts` | `transcribe.test.ts` |
 | Git: worktrees, commits, merge | `apps/server/src/git.ts`, `apps/server/src/gitPr.ts`, `apps/server/src/protectedPaths.ts` | `git.test.ts`, `gitPr.test.ts`, `protectedPaths.test.ts` |
 | Changes review: capture, history, live updates | `apps/server/src/uncommitted.ts#Reviews`, `apps/server/src/changeHistory.ts#ChangeHistory`, `apps/server/src/liveChanges.ts`, `apps/server/src/checkoutWatch.ts` | `uncommitted.test.ts`, `changeHistory.test.ts`, `liveChanges.test.ts`, `changesRoutes.test.ts` |
 | Attachments: upload, checks, delivery | `apps/server/src/attachments/draftStore.ts`, `apps/server/src/attachments/safety.ts`, `apps/server/src/attachments/send.ts` | `attachmentSafety.test.ts`, `attachmentStorage.test.ts` |

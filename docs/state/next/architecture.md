@@ -1,1 +1,1 @@
-Architecture (ADR 0070): slice A3 (extract `/api/accounts/*`, `/api/notifications/*`, `/api/needs-you/*`, and `/api/voice/*` into `apps/server/src/modules/{accounts,notifications,voice}/`) next, medium effort; plan in `docs/ideas/2026-12-14-target-architecture-plan.md`.
+Architecture (ADR 0070): slice A4 (move `/api/attachments/*` and `/api/outputs/*` out of `server.ts` into `apps/server/src/modules/attachments/`) next, high effort; plan in `docs/ideas/2026-12-14-target-architecture-plan.md`.
