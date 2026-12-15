@@ -1,1 +1,1 @@
-Architecture (ADR 0070). Slice A9 moves the design tokens and the non-Calm feature CSS out of `styles.css` into `apps/web/src/styles/`, medium effort. See the A9 row in `docs/ideas/2026-12-14-target-architecture-plan.md`.
+Architecture (ADR 0070). Slice A10 splits `apps/web/src/api.ts` and `apps/web/src/types.ts` into domain modules under `apps/web/src/shared/`, medium effort. See the A10 row in `docs/ideas/2026-12-14-target-architecture-plan.md`.

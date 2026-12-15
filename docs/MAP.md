@@ -1,6 +1,6 @@
 # Where things live
 
-Find the row, search for the symbol, then read about 100 lines around it. `App.tsx` (8,300) and `styles.css` (4,100) are never worth reading whole.
+Find the row, search for the symbol, then read about 100 lines around it. `App.tsx` (8,300) and `styles.css` (2,100) are never worth reading whole. Feature CSS (markdown, inspector, Auto-runs, attachments, sheets) and the tokens live in `apps/web/src/styles/`.
 
 `path#symbol` means: search for that text in that file. A test keeps every path and symbol here true (`apps/server/test/affectedChecks.test.ts`), so there are no line numbers. Keep it under 70 rows: one row per responsibility, not per file.
 
@@ -61,7 +61,7 @@ Find the row, search for the symbol, then read about 100 lines around it. `App.t
 | Home's one state: what leads, the Inbox rows and counts, freshness; Home B's story above the centred bar | `apps/web/src/utils/homeState.ts#projectHome`, `apps/web/src/utils/homeSources.ts#collectHomeFacts`, `apps/web/src/hooks/useHomeState.ts`, `apps/web/src/utils/homeStory.ts#homeStory`, `apps/web/src/home.css` | `apps/web/test/homeState.test.ts`, `apps/web/test/homeStory.test.ts`, `ops/qa/scripts/home-state.mjs`, `ops/qa/scripts/home-composer.mjs`, craft `calm-home` |
 | Calm UI switch, status and title menu | `apps/web/src/utils/calmUi.ts`, `apps/web/src/components/calm/CalmStatus.tsx`, `apps/web/src/components/calm/ThreadTitleMenu.tsx` | craft `calm-title-bar`, `calm-message-bar` |
 | Auto-runs card and job page | `apps/web/src/components/AutoRunCard.tsx`, `apps/web/src/components/AutoRunPage.tsx` | craft `auto-run-card`, `auto-run-page` |
-| Colours, type, motion tokens | `apps/web/src/styles.css#--press-scale`, `apps/web/src/motion/tokens.ts` | `apps/web/test/motion.test.ts`, craft `contrast`, `token-lint` |
+| Colours, type, motion tokens | `apps/web/src/styles/tokens.css#--press-scale`, `apps/web/src/motion/tokens.ts` | `apps/web/test/motion.test.ts`, craft `contrast`, `token-lint` |
 | Soot | `apps/web/src/components/LivingBuddy.tsx`, `apps/web/src/mascot/rig/renderer.ts`, `apps/web/src/mascot/rig/scheduler.ts`, `apps/web/src/mascot/rig/idle.ts`, `design/mascot/v2/soot.mjs`; what he says on a return: `apps/web/src/utils/returnResult.ts` | `apps/web/test/mascotRig.test.ts`, `apps/web/test/rigScheduler.test.ts`, `apps/web/test/idleLife.test.ts`, `apps/web/test/returnResult.test.ts` |
 
 ## Native shells

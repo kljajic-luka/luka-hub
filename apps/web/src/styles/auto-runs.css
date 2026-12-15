@@ -1,0 +1,574 @@
+/* Auto-runs card (ADR 0065, look B): a popover under the pill on the Mac, a bottom sheet as
+   tall as its content on the iPhone. Sizes follow docs/ideas/2026-12-13-auto-runs-glance/mockup.html.
+   Nothing on it has colour except the amber dot for "Needs you". */
+@layer components {
+  .glance-pill {
+    display: inline-flex;
+    height: 32px;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 7px;
+    padding: 0 10px;
+    border-radius: var(--radius-md);
+    background: var(--color-surface-raised);
+    font-size: var(--text-meta);
+    font-weight: 500;
+    white-space: nowrap;
+    color: var(--color-fg-2);
+    transition:
+      background-color var(--dur-hover) ease,
+      color var(--dur-hover) ease;
+  }
+  @media (hover: hover) {
+    .glance-pill:hover {
+      background: var(--color-surface-hover);
+      color: var(--color-fg);
+    }
+  }
+  .glance-pill[data-state="open"] {
+    background: var(--color-surface-selected);
+    color: var(--color-fg);
+  }
+  .glance-card {
+    z-index: 60;
+    width: 372px;
+    max-width: calc(100vw - 24px);
+    max-height: var(--radix-popover-content-available-height, 100dvh);
+    overflow-y: auto;
+    padding: 6px;
+    border-radius: var(--radius-xl);
+    background: var(--color-surface-overlay);
+    box-shadow: var(--shadow-elevated);
+    outline: none;
+    line-height: 1.4;
+  }
+  .glance-sheet {
+    position: fixed;
+    inset-inline: 0;
+    /* Above the software keyboard while the input has focus (useMobileViewport). */
+    bottom: calc(100dvh - var(--app-vvh, 100dvh));
+    z-index: 50;
+    max-height: min(92dvh, var(--app-vvh, 100dvh));
+    overflow-y: auto;
+    padding: 0 12px max(30px, calc(env(safe-area-inset-bottom) + 14px));
+    border-radius: var(--radius-2xl) var(--radius-2xl) 0 0;
+    background: var(--color-surface-overlay);
+    box-shadow: var(--shadow-elevated);
+    outline: none;
+    line-height: 1.4;
+  }
+  .glance-sheet .sheet-grab-zone {
+    height: 19px;
+  }
+  .glance-spin {
+    display: block;
+    width: 14px;
+    height: 14px;
+    flex: none;
+    border: 1.75px solid var(--color-hairline-strong);
+    border-top-color: var(--color-fg-2);
+    border-radius: 50%;
+    animation: glance-spin 0.9s linear infinite;
+  }
+  .glance-pill .glance-spin {
+    width: 11px;
+    height: 11px;
+  }
+  .glance-hero {
+    padding: 14px 12px;
+  }
+  .glance-who {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: var(--text-meta);
+    font-variant-numeric: tabular-nums;
+    color: var(--color-fg-3);
+  }
+  .glance-ib {
+    position: relative;
+    display: grid;
+    width: 30px;
+    height: 30px;
+    flex: none;
+    place-items: center;
+    margin: -8px -8px -8px 0;
+    border-radius: var(--radius-md);
+    color: var(--color-fg-3);
+    transition:
+      background-color var(--dur-hover) ease,
+      color var(--dur-hover) ease;
+  }
+  @media (hover: hover) {
+    .glance-ib:hover:not(:disabled) {
+      background: var(--color-surface-hover);
+      color: var(--color-fg);
+    }
+  }
+  .glance-open {
+    display: block;
+    width: 100%;
+    border-radius: var(--radius-md);
+    text-align: left;
+  }
+  .glance-big {
+    margin: 8px 0 4px;
+    font-size: calc(var(--text-title) + 3px);
+    font-weight: 600;
+    line-height: 1.25;
+    letter-spacing: -0.015em;
+    color: var(--color-fg);
+  }
+  .glance-now {
+    margin-bottom: 14px;
+    overflow: hidden;
+    font-size: var(--text-ui);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--color-fg-2);
+  }
+  .glance-calm {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .glance-calm .glance-big {
+    margin: 0 0 3px;
+  }
+  .glance-calm .glance-now {
+    margin: 0;
+    white-space: normal;
+  }
+  .glance-calm .glance-ib {
+    margin: 0;
+  }
+  .glance-ib[data-flat] {
+    margin: 0 -6px 0 0;
+  }
+  .glance-seg {
+    display: flex;
+    gap: 4px;
+  }
+  .glance-seg i {
+    height: 3px;
+    flex: 1;
+    border-radius: 9999px;
+    background: var(--color-surface-selected);
+  }
+  .glance-seg i[data-step="done"] {
+    background: var(--color-fg-2);
+  }
+  .glance-seg i[data-step="now"] {
+    background: linear-gradient(90deg, var(--color-fg-2) 45%, var(--color-surface-selected) 45%);
+  }
+  .glance-names {
+    display: flex;
+    justify-content: space-between;
+    margin-top: 6px;
+    font-size: var(--text-caption);
+    color: var(--color-fg-3);
+  }
+  .glance-div {
+    height: 1px;
+    margin: 4px 10px;
+    background: var(--color-hairline);
+  }
+  .glance-row {
+    display: flex;
+    width: 100%;
+    min-height: 34px;
+    align-items: center;
+    gap: 10px;
+    padding: 0 10px;
+    border-radius: var(--radius-md);
+    text-align: left;
+    color: var(--color-fg);
+  }
+  .glance-row[data-two] {
+    align-items: flex-start;
+    padding: 8px 10px;
+  }
+  .glance-main {
+    display: flex;
+    min-width: 0;
+    flex: 1;
+    align-items: inherit;
+    gap: 10px;
+    border-radius: var(--radius-sm);
+    text-align: left;
+  }
+  button.glance-row,
+  button.glance-main {
+    transition: background-color var(--dur-hover) ease;
+  }
+  @media (hover: hover) {
+    button.glance-row:hover:not(:disabled),
+    .glance-row:has(> button.glance-main:hover) {
+      background: var(--color-surface-hover);
+    }
+  }
+  button.glance-row:active:not(:disabled),
+  .glance-row[data-selected] {
+    background: var(--color-surface-selected);
+  }
+  .glance-g {
+    display: grid;
+    width: 16px;
+    flex: none;
+    place-items: center;
+    color: var(--color-fg-3);
+  }
+  .glance-row[data-two] .glance-g {
+    height: 18px;
+  }
+  .glance-t {
+    min-width: 0;
+    flex: 1;
+    overflow: hidden;
+    font-size: var(--text-ui);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .glance-sub {
+    margin-top: 1px;
+    overflow: hidden;
+    font-size: var(--text-meta);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--color-fg-3);
+  }
+  .glance-m {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 7px;
+    font-size: var(--text-meta);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    color: var(--color-fg-3);
+  }
+  .glance-am {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--color-attention);
+  }
+  .glance-btn {
+    position: relative;
+    display: inline-flex;
+    height: 28px;
+    flex: none;
+    align-items: center;
+    gap: 6px;
+    padding: 0 11px;
+    border-radius: var(--radius-md);
+    background: var(--color-fg);
+    font-size: var(--text-meta);
+    font-weight: 500;
+    white-space: nowrap;
+    color: var(--color-surface-canvas);
+    transition:
+      opacity var(--dur-hover) ease,
+      scale var(--dur-release) var(--spring-release);
+  }
+  .glance-btn[data-quiet] {
+    background: var(--color-surface-selected);
+    color: var(--color-fg);
+  }
+  .glance-btn:disabled {
+    opacity: 0.5;
+  }
+  .glance-add {
+    display: flex;
+    min-height: 42px;
+    align-items: flex-end;
+    gap: 8px;
+    margin: 8px 2px 2px;
+    padding: 0 6px 0 12px;
+    border-radius: var(--radius-lg);
+    background: var(--color-surface-raised);
+    box-shadow: 0 0 0 1px var(--color-hairline);
+  }
+  .glance-add textarea {
+    min-width: 0;
+    max-height: 132px;
+    flex: 1;
+    resize: none;
+    align-self: center;
+    padding: 11px 0;
+    background: transparent;
+    font-size: var(--text-ui);
+    line-height: 20px;
+    color: var(--color-fg);
+    outline: none;
+  }
+  .glance-add textarea::placeholder {
+    color: var(--color-fg-3);
+  }
+  .glance-add-actions {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 2px;
+    margin-bottom: 5px;
+  }
+  .glance-chip {
+    position: relative;
+    display: inline-flex;
+    height: 28px;
+    flex: none;
+    align-items: center;
+    gap: 5px;
+    margin-bottom: 7px;
+    padding: 0 8px;
+    border-radius: var(--radius-md);
+    font-size: var(--text-meta);
+    color: var(--color-fg-2);
+    transition: background-color var(--dur-hover) ease;
+  }
+  .glance-add-actions .glance-chip {
+    margin-bottom: 0;
+  }
+  @media (hover: hover) {
+    .glance-chip:hover {
+      background: var(--color-surface-hover);
+    }
+  }
+  .glance-chip[aria-expanded="true"] {
+    background: var(--color-surface-selected);
+  }
+  .glance-label {
+    padding: 10px 10px 3px;
+    font-size: var(--text-caption);
+    color: var(--color-fg-3);
+  }
+
+  /* iPhone: the same card, at touch sizes. */
+  @media (max-width: 767px) {
+    .glance-spin {
+      width: 17px;
+      height: 17px;
+    }
+    .glance-ib {
+      width: 44px;
+      height: 44px;
+      margin: -8px -8px -8px 0;
+    }
+    .glance-ib[data-flat] {
+      margin: 0 -10px 0 0;
+    }
+    .glance-pill .glance-spin {
+      width: 11px;
+      height: 11px;
+    }
+    .glance-row {
+      min-height: 46px;
+    }
+    .glance-row[data-two] {
+      padding: 10px;
+    }
+    .glance-row[data-two] .glance-g {
+      height: 21px;
+    }
+    .glance-btn {
+      height: 34px;
+      padding: 0 14px;
+      border-radius: calc(var(--radius-md) + 2px);
+      font-size: calc(var(--text-meta) + 1px);
+    }
+    .glance-add {
+      min-height: 52px;
+      border-radius: var(--radius-xl);
+    }
+    .glance-add textarea {
+      padding: 15px 0;
+      font-size: var(--text-input);
+      line-height: 22px;
+    }
+    .glance-add-actions {
+      gap: 4px;
+      margin-bottom: 8px;
+    }
+    .glance-chip {
+      height: 36px;
+      margin-bottom: 8px;
+    }
+    .glance-add-actions .glance-chip {
+      margin-bottom: 0;
+    }
+  }
+}
+/* The job page (ADR 0065, slice 4): the result block on top of a job's thread. Same mockup. */
+@layer components {
+  .job-page {
+    max-width: 560px;
+    margin: 0 auto;
+    padding: 26px 20px 28px;
+    line-height: 1.4;
+  }
+  .job-title {
+    font-size: calc(var(--text-title) + 5px);
+    font-weight: 600;
+    line-height: 1.22;
+    letter-spacing: -0.018em;
+    text-wrap: pretty;
+    color: var(--color-fg);
+  }
+  .job-by {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    margin-top: 7px;
+    font-size: var(--text-meta);
+    color: var(--color-fg-3);
+  }
+  .job-by .glance-spin {
+    width: 11px;
+    height: 11px;
+  }
+  .job-text {
+    margin-top: 14px;
+    font-size: var(--text-title);
+    line-height: 1.55;
+    overflow-wrap: anywhere;
+    color: var(--color-fg-2);
+  }
+  .job-text[data-now] {
+    margin-bottom: 16px;
+    color: var(--color-fg);
+  }
+  .job-pictures {
+    display: grid;
+    width: 100%;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    margin-top: 18px;
+    border-radius: var(--radius-lg);
+    text-align: left;
+  }
+  .job-picture {
+    display: block;
+    overflow: hidden;
+    border-radius: var(--radius-lg);
+    background: var(--color-surface-raised);
+    box-shadow: 0 0 0 1px var(--color-hairline);
+  }
+  .job-picture-frame {
+    display: grid;
+    height: 150px;
+    place-items: center;
+    background: var(--color-surface-canvas);
+  }
+  .job-picture-frame img {
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    object-fit: contain;
+  }
+  .job-picture-name {
+    display: block;
+    padding: 7px 12px;
+    font-size: var(--text-meta);
+    color: var(--color-fg-3);
+  }
+  .job-pictures[data-big] {
+    grid-template-columns: 1fr;
+  }
+  .job-pictures[data-big] .job-picture-frame {
+    height: auto;
+  }
+  .job-pictures[data-big] img {
+    height: auto;
+  }
+  .job-acts {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 18px;
+  }
+  .job-acts .glance-btn .glance-spin {
+    width: 13px;
+    height: 13px;
+  }
+  .job-details-toggle {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin-left: auto;
+    border-radius: var(--radius-sm);
+    font-size: var(--text-meta);
+    color: var(--color-fg-3);
+    transition: color var(--dur-hover) ease;
+  }
+  @media (hover: hover) {
+    .job-details-toggle:hover {
+      color: var(--color-fg);
+    }
+  }
+  .job-details {
+    margin-top: 18px;
+    padding-top: 12px;
+    border-top: 1px solid var(--color-hairline);
+    font-size: var(--text-ui);
+  }
+  .job-details > div {
+    display: grid;
+    grid-template-columns: 104px minmax(0, 1fr);
+    gap: 12px;
+    padding: 5px 0;
+  }
+  .job-details dt {
+    color: var(--color-fg-3);
+  }
+  .job-details dd {
+    overflow-wrap: anywhere;
+    color: var(--color-fg-2);
+  }
+  .job-details a {
+    color: var(--color-fg);
+    text-decoration: underline;
+    text-decoration-color: var(--color-hairline-strong);
+    text-underline-offset: 3px;
+  }
+  /* On a job's page the message box is one line: what it is for, and Send. */
+  .composer-card[data-job] {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+  }
+  .composer-card[data-job] > .relative {
+    min-width: 0;
+    flex: 1 1 60%;
+  }
+  .composer-card[data-job] > [data-composer-controls] {
+    margin-left: auto;
+  }
+  @media (max-width: 767px) {
+    .job-page {
+      padding: 12px 18px 24px;
+    }
+    .job-by .glance-spin {
+      width: 13px;
+      height: 13px;
+    }
+    .job-details > div {
+      grid-template-columns: 92px minmax(0, 1fr);
+    }
+  }
+}
+@keyframes glance-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+:root[data-reduce-motion] .glance-spin {
+  animation: none !important;
+}
+
+/* Auto-run controls are real 44 pt targets on touch. */
+@media (pointer: coarse) {
+  .auto-tap {
+    min-height: 44px;
+  }
+}

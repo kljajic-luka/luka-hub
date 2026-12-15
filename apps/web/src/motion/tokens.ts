@@ -1,5 +1,5 @@
 /**
- * Motion tokens for script (ADR 0048 E1, report 4.6). The values live in `styles.css`
+ * Motion tokens for script (ADR 0048 E1, report 4.6). The values live in `styles/tokens.css`
  * (`--dur-x`, `--bounce-x`), so the Craft Lab tunes CSS and script springs with one slider and
  * Save writes one file. A spring is always handed to Motion as
  * `{ type: "spring", visualDuration, bounce }`, never as stiffness and damping.

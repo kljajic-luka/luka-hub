@@ -76,7 +76,7 @@ describe("craft tokens and contrast matrix", () => {
   it("reads dark tokens from @theme and :root and lets light override them", async () => {
     const { readTokens, contrastMatrix } = await load<TokensMod>("tokens.mjs");
     const root = fakeRepo({
-      "apps/web/src/styles.css": `@theme { --color-surface-canvas: #000; --color-fg: #fff; }\n[data-theme="light"] { --color-surface-canvas: #fff; }\n.x { --color-fg: red; }`
+      "apps/web/src/styles/tokens.css": `@theme { --color-surface-canvas: #000; --color-fg: #fff; }\n[data-theme="light"] { --color-surface-canvas: #fff; }\n.x { --color-fg: red; }`
     });
     const t = readTokens(root);
     expect(t.dark["--color-surface-canvas"]).toBe("#000");
@@ -87,9 +87,9 @@ describe("craft tokens and contrast matrix", () => {
     expect(rows.find((r) => r.theme === "light")?.pass).toBe(false);
   });
 
-  it("reports a token the matrix needs but styles.css lacks", async () => {
+  it("reports a token the matrix needs but tokens.css lacks", async () => {
     const { contrastMatrix } = await load<TokensMod>("tokens.mjs");
-    const root = fakeRepo({ "apps/web/src/styles.css": `:root { --color-surface-canvas: #000; }` });
+    const root = fakeRepo({ "apps/web/src/styles/tokens.css": `:root { --color-surface-canvas: #000; }` });
     const rows = contrastMatrix(root, [{ token: "--color-fg", kind: "text", on: ["--color-surface-canvas"] }]);
     expect(rows[0]).toMatchObject({ pass: false, missing: "--color-fg" });
   });
