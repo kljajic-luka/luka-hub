@@ -238,6 +238,10 @@ export function AgentStatusBar({
             align="start"
             sideOffset={10}
             collisionPadding={12}
+            // Picking an agent, model or thinking level is one continuous action: the menu stays
+            // open until a tap outside or Escape. A refocus of the draft (the field takes focus
+            // back after a pick) must not count as "clicking away".
+            onFocusOutside={(event) => event.preventDefault()}
             className="menu anim-pop max-h-[min(78vh,40rem)] w-[min(22rem,calc(100vw-16px))] overflow-y-auto p-1.5"
           >
             {modeControl && (
