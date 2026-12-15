@@ -77,6 +77,16 @@ export async function readJsonObjectBody<T extends Record<string, unknown>>(
   return parsed as T;
 }
 
+export function readOptionalString(value: unknown, field: string): string | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "string") {
+    throw new HttpError(400, `${field} must be a string`);
+  }
+  const trimmed = value.trim();
+  return trimmed || undefined;
+}
+
+
 export function readRequiredNonNegInt(value: unknown, field: string): number {
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
     throw new HttpError(400, `${field} must be a non-negative integer`);

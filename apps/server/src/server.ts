@@ -70,23 +70,15 @@ import {
   tidyChoiceQuestion,
   withTidyFrame,
   agyImageStagingRoot,
-  ATTACHMENT_ENGINE_IDS,
-  ATTACHMENT_MAX_CHUNK_BYTES,
   ATTACHMENT_MAX_FILES_PER_MESSAGE,
   buildUserPromptWithAttachments,
   CODEX_DEFAULT_MODEL,
   computePictureSecretApprovalKey,
-  formatAttachmentContentDisposition,
   getEngineImageProfile,
   isAttachmentEngineId,
-  isAttachmentImageSize,
   isValidPreThreadKey,
-  probeLocalConverters,
   resolveImageDeliveryStrategy,
-  runOfflineCapabilitySuite,
-  safeAttachmentResponseMimeType,
   sweepStaleAgyImageStagingDirs,
-  type AttachmentDraftConflictResolutionAction,
   type AttachmentEngineId,
   type AttachmentSendItemInput,
   type QueuedFollowUp,
@@ -99,12 +91,10 @@ import {
 } from "@luka-ai-hub/core";
 import { AttachmentStorageError } from "./attachments/storage.js";
 import type { AttachmentEngineIdentity } from "./attachments/identities.js";
-import { redactAttachmentBuffer, scanAttachmentFile } from "./attachments/safety.js";
 import { DocumentReader, type DocumentLimits } from "./attachments/documents.js";
-import { PictureReader, imageFailureReason, isPassingImageFailure, type ImageTools } from "./attachments/images.js";
+import { PictureReader, type ImageTools } from "./attachments/images.js";
 import {
   assertHeavySendApproved,
-  buildAttachmentSendPreview,
   hubSupportsNativeImages,
   prepareSentAttachments,
   validateAttachmentSendInputs,
@@ -122,13 +112,10 @@ import {
   type BaseServerDeps
 } from "./infra/context.js";
 import {
-  createBodyLimitMiddleware,
   createManagedHttpServer,
   HttpError,
   readJsonBody,
-  readJsonObjectBody,
-  readOptionalNonNegInt,
-  readRequiredNonNegInt,
+  readOptionalString,
   registerCoreHttpMiddleware,
   registerFallbackRoutes,
   registerHttpErrorHandler
@@ -189,6 +176,7 @@ import {
 import { homeOffers, registerHomeActionRoutes, type HomeActionDeps } from "./modules/homeActions/index.js";
 import { createAccountSelections, registerAccountRoutes } from "./modules/accounts/index.js";
 import { registerNeedsYouRoutes, registerNotificationRoutes } from "./modules/notifications/index.js";
+import { registerAttachmentRoutes, registerOutputRoutes } from "./modules/attachments/index.js";
 import { createVoiceModule } from "./modules/voice/index.js";
 import {
   HubDatabase,
@@ -200,7 +188,6 @@ import {
   type ChatSendRecord,
   type MessageRecord,
   type ReviewItemStatus,
-  type RunOutputKind,
   type RunOutputRecord,
   type CreateThreadInput,
   type ThreadMode,
@@ -238,8 +225,7 @@ import {
   ensureRunOutputsDir,
   indexRunOutputs,
   markMissingOutputs,
-  trackRunOutputs,
-  resolveOutputFilePath
+  trackRunOutputs
 } from "./outputs.js";
 import {
   assertPersonalGitIdentity,
@@ -741,6 +727,20 @@ export function createAppServer(deps: AppServerDeps) {
     : undefined;
   const attachmentsReady = attachments ? attachments.reconcileOnStartup() : undefined;
   attachmentsReady?.catch(() => undefined);
+  const requireAttachmentsEnabled = () => {
+    if (!deps.attachmentsEnabled) {
+      throw new HttpError(404, "Attachments feature is disabled");
+    }
+  };
+
+  const requireAttachmentsStore = async () => {
+    requireAttachmentsEnabled();
+    if (!attachments) {
+      throw new HttpError(404, "Attachments feature is disabled");
+    }
+    await attachmentsReady;
+    return attachments;
+  };
   const agyImageStagingDir = attachments ? agyImageStagingRoot(hubDir) : undefined;
   if (agyImageStagingDir) {
     void sweepStaleAgyImageStagingDirs(agyImageStagingDir).catch(() => undefined);
@@ -7418,77 +7418,7 @@ export function createAppServer(deps: AppServerDeps) {
     });
   });
 
-  // ---- Step 5: Per-Run Outputs ----
-
-  app.get("/api/outputs", async (c) => {
-    const workspaceId = c.req.query("workspaceId") || undefined;
-    const threadId = c.req.query("threadId") || undefined;
-    const kindParam = c.req.query("kind");
-    const kind: RunOutputKind | undefined =
-      kindParam === "image" ||
-      kindParam === "mockup" ||
-      kindParam === "report" ||
-      kindParam === "file"
-        ? kindParam
-        : undefined;
-    const outputs = db.listRunOutputs({ workspaceId, threadId, kind });
-    await markMissingOutputs(hubDir, outputs);
-    return c.json({ workspaceId: workspaceId ?? null, outputs });
-  });
-
-  app.get("/api/outputs/:id/content", async (c) => {
-    const id = c.req.param("id");
-    const record = db.getRunOutput(id);
-    if (!record) {
-      throw new HttpError(404, `Unknown output: ${id}`);
-    }
-    let absPath: string;
-    try {
-      absPath = resolveOutputFilePath(hubDir, record);
-    } catch {
-      throw new HttpError(403, "Output path is outside the run outputs directory");
-    }
-    let content: Buffer;
-    try {
-      const stat = await fs.lstat(absPath);
-      if (stat.isSymbolicLink() || !stat.isFile()) {
-        throw new HttpError(403, "Output must be a regular file");
-      }
-      if (c.req.raw.method === "HEAD") return c.body(null, 200);
-      content = await fs.readFile(absPath);
-    } catch (err) {
-      if (err instanceof HttpError) throw err;
-      throw new HttpError(404, "Output file not found on disk");
-    }
-
-    const headers: Record<string, string> = {
-      "content-type": record.mimeType,
-      "content-length": String(content.length),
-      "x-content-type-options": "nosniff",
-      "cache-control": "private, max-age=3600"
-    };
-    if (record.mimeType.startsWith("text/html") || record.mimeType.startsWith("image/svg+xml")) {
-      headers["content-security-policy"] =
-        "sandbox allow-scripts; default-src 'self' 'unsafe-inline' data: blob:;";
-    }
-    return new Response(new Uint8Array(content), { status: 200, headers });
-  });
-
-  app.delete("/api/outputs/:id", async (c) => {
-    const id = c.req.param("id");
-    const record = db.getRunOutput(id);
-    if (!record) {
-      throw new HttpError(404, `Unknown output: ${id}`);
-    }
-    try {
-      const absPath = resolveOutputFilePath(hubDir, record);
-      await fs.rm(absPath, { force: true });
-    } catch {
-      // Ignore missing or invalid path during cleanup
-    }
-    db.deleteRunOutput(id);
-    return c.json({ ok: true });
-  });
+  registerOutputRoutes(routeInfra, db);
 
   voice.registerRoutes(routeInfra);
 
@@ -9247,687 +9177,39 @@ export function createAppServer(deps: AppServerDeps) {
       })
     : undefined;
 
-  const requireAttachmentsEnabled = () => {
-    if (!deps.attachmentsEnabled) {
-      throw new HttpError(404, "Attachments feature is disabled");
+  registerAttachmentRoutes(routeInfra, {
+    config: deps, db, defaultMode, requireAttachmentsEnabled, requireAttachmentsStore, attachmentDrafts, documents, pictures,
+    resolveWorkspaceContext, readSendAttachments, readPictureSecretApprovals,
+    resolvePreviewDelivery: async ({
+      workspace, store, thread, promptText, agent, persona, skipMentions, requestedMode, secretApprovals
+    }) => {
+      const resolved = await resolveTurnAgentRoute({
+        workspace, store, thread, promptText, agent, persona, skipMentions
+      });
+      const personaEngine = resolved.personaTarget?.engine;
+      const localPersonaEngine = personaEngine && personaEngine !== "grok" ? personaEngine : null;
+      const adapter = isAccountAgent(resolved.engine) ? adapterMap.get(resolved.engine) : undefined;
+      const executionMode = resolveTurnExecutionMode({
+        workspace,
+        thread,
+        requestedMode: readOptionalString(requestedMode, "mode"),
+        adapterIsStub: Boolean(adapter?.stub),
+        forceReadOnly: Boolean(localPersonaEngine)
+      });
+      const modelOverride = localPersonaEngine
+        ? personaModelPick(localPersonaEngine).model ??
+          selectionForTurn(thread, localPersonaEngine)?.model
+        : undefined;
+      const picturePolicy = await resolvePictureDeliveryPolicy({
+        engine: resolved.engine,
+        executionMode,
+        thread,
+        modelOverride,
+        secretApprovals,
+        isPreview: true
+      });
+      return { engine: resolved.engine, picturePolicy };
     }
-  };
-
-  app.get("/api/attachments/capabilities", async (c) => {
-    requireAttachmentsEnabled();
-    const rawMode = c.req.query("mode");
-    const mode: ExecutionMode =
-      rawMode === "edit" || rawMode === "ask" ? rawMode : deps.alwaysEdit ? "edit" : "ask";
-    const resolved = deps.resolveAttachmentIdentities
-      ? await deps.resolveAttachmentIdentities()
-      : undefined;
-    const identities: Partial<Record<AttachmentEngineId, { cliVersion?: string; model?: string }>> = {};
-    for (const agent of ATTACHMENT_ENGINE_IDS) {
-      const selectedModel = deps.accounts?.getSelection(agent)?.model?.trim() || undefined;
-      const fromHook = resolved?.[agent];
-      const model = fromHook?.model?.trim() || selectedModel;
-      const cliVersion = fromHook?.cliVersion?.trim() || undefined;
-      if (model || cliVersion) {
-        identities[agent] = { ...(cliVersion ? { cliVersion } : {}), ...(model ? { model } : {}) };
-      }
-    }
-    const agents = db.attachmentCapabilities.listEffectiveForMode(mode, identities);
-    const found = await probeLocalConverters();
-    // Reading PDF text needs no program on this Mac: the hub brings its own reader.
-    const system = pictures?.tools?.names;
-    const localConverters = {
-      ...found,
-      pdf: { ...found.pdf, available: true, textTool: "pdf.js" },
-      // What reads and opens pictures comes with macOS. Nothing else is used, even if it is installed.
-      heic: { ...found.heic, available: Boolean(system), tool: system?.decode ?? null },
-      ocr: { available: Boolean(system), tool: system?.ocr ?? null }
-    };
-    return c.json({
-      enabled: true,
-      mode,
-      agents,
-      localConverters
-    });
-  });
-
-  app.post("/api/attachments/capabilities/fixtures", async (c) => {
-    requireAttachmentsEnabled();
-    const body = await readJsonBody<{ executionModes?: ExecutionMode[] }>(c);
-    const validModes = Array.isArray(body.executionModes)
-      ? body.executionModes.filter((m): m is ExecutionMode => m === "ask" || m === "edit")
-      : [];
-    const report = await runOfflineCapabilitySuite(
-      validModes.length > 0 ? { executionModes: validModes } : undefined
-    );
-    return c.json(report);
-  });
-
-  app.post("/api/attachments/capabilities/probe", async (c) => {
-    requireAttachmentsEnabled();
-    const body = await readJsonBody<{ agent?: unknown; executionMode?: unknown; model?: unknown }>(c);
-    const agent = readOptionalString(body.agent, "agent") ?? "claude";
-    if (agent !== "claude" && agent !== "codex" && agent !== "antigravity") {
-      throw new HttpError(400, "Live picture probing is only supported for claude, codex and antigravity.");
-    }
-    const mode = readOptionalString(body.executionMode, "executionMode") ?? defaultMode;
-    if (mode !== "ask" && mode !== "edit") {
-      throw new HttpError(400, "executionMode must be 'ask' or 'edit'");
-    }
-    const model =
-      readOptionalString(body.model, "model")?.trim() ||
-      deps.accounts?.getSelection(agent)?.model?.trim() ||
-      (agent === "codex" ? CODEX_DEFAULT_MODEL : undefined);
-    if (!deps.probeAttachmentCapabilities) {
-      throw new HttpError(503, "Live capability probing is not available on this hub.");
-    }
-    const record = await deps.probeAttachmentCapabilities({
-      agent,
-      executionMode: mode,
-      ...(model ? { model } : {})
-    });
-    db.attachmentCapabilities.save(record);
-    return c.json({ record });
-  });
-
-  const requireAttachmentsStore = async () => {
-    requireAttachmentsEnabled();
-    if (!attachments) {
-      throw new HttpError(404, "Attachments feature is disabled");
-    }
-    await attachmentsReady;
-    return attachments;
-  };
-
-  const readOptionalString = (value: unknown, field: string): string | undefined => {
-    if (value === undefined || value === null) return undefined;
-    if (typeof value !== "string") {
-      throw new HttpError(400, `${field} must be a string`);
-    }
-    const trimmed = value.trim();
-    return trimmed || undefined;
-  };
-
-  const resolveRequiredAttachmentScope = (
-    c: Context,
-    bodyScope?: { workspaceId?: unknown; threadId?: unknown }
-  ): { workspaceId: string; threadId?: string } => {
-    const queryWorkspaceId = c.req.query("workspaceId")?.trim() || undefined;
-    const queryThreadId = c.req.query("threadId")?.trim() || undefined;
-    const bodyWorkspaceId = bodyScope ? readOptionalString(bodyScope.workspaceId, "workspaceId") : undefined;
-    const bodyThreadId = bodyScope ? readOptionalString(bodyScope.threadId, "threadId") : undefined;
-
-    if (queryWorkspaceId && bodyWorkspaceId && queryWorkspaceId !== bodyWorkspaceId) {
-      throw new HttpError(400, "Conflicting workspaceId between query and request body");
-    }
-    if (queryThreadId && bodyThreadId && queryThreadId !== bodyThreadId) {
-      throw new HttpError(400, "Conflicting threadId between query and request body");
-    }
-
-    const workspaceId = bodyWorkspaceId ?? queryWorkspaceId;
-    const threadId = bodyThreadId ?? queryThreadId;
-    if (!workspaceId && !threadId) {
-      throw new HttpError(400, "workspaceId or threadId is required");
-    }
-
-    let resolvedWorkspaceId = workspaceId;
-    if (threadId) {
-      const thread = db.getThread(threadId);
-      if (!thread) {
-        throw new HttpError(404, `Unknown thread: ${threadId}`);
-      }
-      if (resolvedWorkspaceId && thread.workspaceId !== resolvedWorkspaceId) {
-        throw new HttpError(403, "Thread does not belong to workspace");
-      }
-      resolvedWorkspaceId = thread.workspaceId;
-    }
-
-    const { workspace } = resolveWorkspaceContext(resolvedWorkspaceId!);
-    return {
-      workspaceId: workspace.id,
-      ...(threadId ? { threadId } : {})
-    };
-  };
-
-  app.get("/api/attachments/storage", async (c) => {
-    const store = await requireAttachmentsStore();
-    return c.json(store.getStorageSummary());
-  });
-
-  app.post("/api/attachments/uploads", async (c) => {
-    const store = await requireAttachmentsStore();
-    const body = await readJsonBody<{
-      workspaceId?: unknown;
-      threadId?: unknown;
-      filename?: unknown;
-      mimeType?: unknown;
-      expectedBytes?: unknown;
-      expectedSha256?: unknown;
-      clientUploadKey?: unknown;
-      chunkSize?: unknown;
-    }>(c);
-    const workspaceId = readOptionalString(body.workspaceId, "workspaceId");
-    if (!workspaceId) {
-      throw new HttpError(400, "workspaceId is required");
-    }
-    const threadId = readOptionalString(body.threadId, "threadId") ?? null;
-    const { workspace } = resolveWorkspaceContext(workspaceId);
-    if (threadId) {
-      const thread = db.getThread(threadId);
-      if (!thread || thread.workspaceId !== workspace.id) {
-        throw new HttpError(403, "Thread does not belong to workspace");
-      }
-    }
-    const filename = readOptionalString(body.filename, "filename") ?? "attachment";
-    const mimeType = readOptionalString(body.mimeType, "mimeType");
-    const expectedSha256 = readOptionalString(body.expectedSha256, "expectedSha256") ?? null;
-    const clientUploadKey = readOptionalString(body.clientUploadKey, "clientUploadKey") ?? null;
-    const chunkSize = typeof body.chunkSize === "number" ? body.chunkSize : undefined;
-    const res = await store.initUpload({
-      workspaceId: workspace.id,
-      threadId,
-      filename,
-      mimeType,
-      expectedBytes: Number(body.expectedBytes),
-      expectedSha256,
-      clientUploadKey,
-      chunkSize
-    });
-    if (res.upload.declaredMime.startsWith("image/")) pictures?.wake();
-    return c.json({ upload: res.upload, quota: res.quota, idempotent: res.idempotent }, res.idempotent ? 200 : 201);
-  });
-
-  app.get("/api/attachments/uploads/:id", async (c) => {
-    const store = await requireAttachmentsStore();
-    const scope = resolveRequiredAttachmentScope(c);
-    const upload = store.getUpload(c.req.param("id"), scope);
-    return c.json({ upload });
-  });
-
-  app.put(
-    "/api/attachments/uploads/:id/chunks",
-    async (_c, next) => {
-      await requireAttachmentsStore();
-      await next();
-    },
-    createBodyLimitMiddleware(ATTACHMENT_MAX_CHUNK_BYTES, { error: "Chunk exceeds maximum chunk size", code: "chunk_too_large" }),
-    async (c) => {
-      const store = await requireAttachmentsStore();
-      const scope = resolveRequiredAttachmentScope(c);
-      const rawOffset = c.req.header("x-upload-offset") ?? c.req.query("offset");
-      if (rawOffset === undefined || rawOffset === "" || !/^\d+$/.test(rawOffset.trim())) {
-        throw new HttpError(400, "Valid non-negative integer offset is required");
-      }
-      const offset = Number(rawOffset.trim());
-      const chunk = Buffer.from(await c.req.arrayBuffer());
-      const upload = await store.appendChunk(c.req.param("id"), offset, chunk, scope);
-      return c.json({ upload });
-    }
-  );
-
-  app.post("/api/attachments/uploads/:id/complete", async (c) => {
-    const store = await requireAttachmentsStore();
-    const body = await readJsonBody<{
-      expectedSha256?: unknown;
-      workspaceId?: unknown;
-      threadId?: unknown;
-    }>(c);
-    const scope = resolveRequiredAttachmentScope(c, {
-      workspaceId: body.workspaceId,
-      threadId: body.threadId
-    });
-    const expectedSha256 = readOptionalString(body.expectedSha256, "expectedSha256") ?? null;
-    const res = await store.completeUpload(c.req.param("id"), {
-      expectedSha256,
-      scope,
-      onBeforePublish: async (partPath, upload) => {
-        const outcome = await scanAttachmentFile(partPath, {
-          filename: upload.filename,
-          declaredMime: upload.declaredMime,
-          now: deps.attachmentsStorage?.now
-        });
-        if (outcome.rejected) {
-          return {
-            status: "deleted",
-            safetyStatus: "blocked",
-            detectedMime: outcome.report.detectedMime,
-            safetyJson: JSON.stringify(outcome.report),
-            reject: {
-              status: outcome.rejectStatus ?? 415,
-              code: outcome.rejectCode ?? "dangerous_file_rejected",
-              message: outcome.rejectMessage ?? "Attachment rejected by safety scanner",
-              details: {
-                findings: outcome.report.findings,
-                safetyReport: outcome.report
-              }
-            }
-          };
-        }
-        return {
-          status: outcome.blobStatus,
-          safetyStatus: outcome.report.status,
-          detectedMime: outcome.report.detectedMime,
-          safetyJson: JSON.stringify(outcome.report)
-        };
-      }
-    });
-    const isPicture = store.getSafetyReport(res.blob.id, scope)?.detectedKind === "image";
-    if (isPicture && res.blob.status === "ready") pictures?.prepareAhead(res.blob, scope);
-    return c.json({
-      attachment: res.blob,
-      safetyReport: store.getSafetyReport(res.blob.id, scope),
-      upload: res.upload,
-      quota: res.quota,
-      idempotent: res.idempotent
-    });
-  });
-
-  app.delete("/api/attachments/uploads/:id", async (c) => {
-    const store = await requireAttachmentsStore();
-    const scope = resolveRequiredAttachmentScope(c);
-    const upload = await store.abortUpload(c.req.param("id"), scope);
-    return c.json({ upload });
-  });
-
-  const requireAttachmentDraftsStore = async () => {
-    await requireAttachmentsStore();
-    if (!attachmentDrafts) {
-      throw new HttpError(404, "Attachments feature is disabled");
-    }
-    return attachmentDrafts;
-  };
-
-  const resolveRequiredDraftTarget = (
-    c: Context,
-    bodyScope?: { workspaceId?: unknown; threadId?: unknown; preThreadKey?: unknown }
-  ): { workspaceId: string; threadId: string | null; preThreadKey: string | null } => {
-    const queryWorkspaceId = c.req.query("workspaceId")?.trim() || undefined;
-    const queryThreadId = c.req.query("threadId")?.trim() || undefined;
-    const queryPreThreadKey = c.req.query("preThreadKey")?.trim() || undefined;
-    const bodyWorkspaceId = bodyScope ? readOptionalString(bodyScope.workspaceId, "workspaceId") : undefined;
-    const bodyThreadId = bodyScope ? readOptionalString(bodyScope.threadId, "threadId") : undefined;
-    const bodyPreThreadKey = bodyScope
-      ? readOptionalString(bodyScope.preThreadKey, "preThreadKey")
-      : undefined;
-
-    if (queryWorkspaceId && bodyWorkspaceId && queryWorkspaceId !== bodyWorkspaceId) {
-      throw new HttpError(400, "Conflicting workspaceId between query and request body");
-    }
-    if (queryThreadId && bodyThreadId && queryThreadId !== bodyThreadId) {
-      throw new HttpError(400, "Conflicting threadId between query and request body");
-    }
-    if (queryPreThreadKey && bodyPreThreadKey && queryPreThreadKey !== bodyPreThreadKey) {
-      throw new HttpError(400, "Conflicting preThreadKey between query and request body");
-    }
-
-    const workspaceId = bodyWorkspaceId ?? queryWorkspaceId;
-    const threadId = bodyThreadId ?? queryThreadId;
-    const preThreadKey = bodyPreThreadKey ?? queryPreThreadKey;
-
-    if (threadId && preThreadKey) {
-      throw new HttpError(400, "Specify either threadId or preThreadKey, not both");
-    }
-    if (!workspaceId && !threadId) {
-      throw new HttpError(400, "workspaceId or threadId is required");
-    }
-    if (!threadId && !preThreadKey) {
-      throw new HttpError(400, "threadId or preThreadKey is required");
-    }
-
-    let resolvedWorkspaceId = workspaceId;
-    if (threadId) {
-      const thread = db.getThread(threadId);
-      if (!thread) {
-        throw new HttpError(404, `Unknown thread: ${threadId}`);
-      }
-      if (resolvedWorkspaceId && thread.workspaceId !== resolvedWorkspaceId) {
-        throw new HttpError(403, "Thread does not belong to workspace");
-      }
-      resolvedWorkspaceId = thread.workspaceId;
-    } else if (preThreadKey && !isValidPreThreadKey(preThreadKey)) {
-      throw new AttachmentStorageError(400, "invalid_pre_thread_key", "Invalid preThreadKey");
-    }
-
-    const { workspace } = resolveWorkspaceContext(resolvedWorkspaceId!);
-    return {
-      workspaceId: workspace.id,
-      threadId: threadId ?? null,
-      preThreadKey: preThreadKey ?? null
-    };
-  };
-
-  app.get("/api/attachments/drafts", async (c) => {
-    const drafts = await requireAttachmentDraftsStore();
-    const target = resolveRequiredDraftTarget(c);
-    return c.json(drafts.getDraft(target));
-  });
-
-  app.put("/api/attachments/drafts", async (c) => {
-    const drafts = await requireAttachmentDraftsStore();
-    const body = await readJsonObjectBody(c);
-    const target = resolveRequiredDraftTarget(c, body);
-    let baseRevision: number;
-    try {
-      baseRevision = readRequiredNonNegInt(body.baseRevision, "baseRevision");
-    } catch (err) {
-      throw new AttachmentStorageError(
-        400,
-        "invalid_revision",
-        err instanceof Error ? err.message : "baseRevision must be a non-negative integer"
-      );
-    }
-    if (body.text !== undefined && typeof body.text !== "string") {
-      throw new HttpError(400, "text must be a string");
-    }
-    const text = typeof body.text === "string" ? body.text : "";
-    const items = body.items === undefined ? [] : body.items;
-    if (!Array.isArray(items)) {
-      throw new AttachmentStorageError(400, "invalid_items", "Draft items must be an array");
-    }
-    const deviceId = readOptionalString(body.deviceId, "deviceId") ?? null;
-    return c.json(drafts.saveDraft({ target, baseRevision, text, items, deviceId }));
-  });
-
-  app.post("/api/attachments/drafts/import", async (c) => {
-    const drafts = await requireAttachmentDraftsStore();
-    const body = await readJsonObjectBody(c);
-    const target = resolveRequiredDraftTarget(c, body);
-    if (typeof body.text !== "string") {
-      throw new HttpError(400, "text must be a string");
-    }
-    const deviceId = readOptionalString(body.deviceId, "deviceId") ?? null;
-    return c.json(drafts.importLegacyDraft({ target, text: body.text, deviceId }));
-  });
-
-  app.post("/api/attachments/drafts/promote", async (c) => {
-    const drafts = await requireAttachmentDraftsStore();
-    const body = await readJsonObjectBody(c);
-    const workspaceId = readOptionalString(body.workspaceId, "workspaceId");
-    const preThreadKey = readOptionalString(body.preThreadKey, "preThreadKey");
-    const threadId = readOptionalString(body.threadId, "threadId");
-    if (!preThreadKey) {
-      throw new HttpError(400, "preThreadKey is required");
-    }
-    if (!isValidPreThreadKey(preThreadKey)) {
-      throw new AttachmentStorageError(400, "invalid_pre_thread_key", "Invalid preThreadKey");
-    }
-    if (!threadId) {
-      throw new HttpError(400, "threadId is required");
-    }
-    const thread = db.getThread(threadId);
-    if (!thread) {
-      throw new HttpError(404, `Unknown thread: ${threadId}`);
-    }
-    if (workspaceId && thread.workspaceId !== workspaceId) {
-      throw new HttpError(403, "Thread does not belong to workspace");
-    }
-    const { workspace } = resolveWorkspaceContext(workspaceId ?? thread.workspaceId);
-    const deviceId = readOptionalString(body.deviceId, "deviceId") ?? null;
-    return c.json(
-      drafts.promotePreThreadDraft({
-        workspaceId: workspace.id,
-        preThreadKey,
-        threadId: thread.id,
-        deviceId
-      })
-    );
-  });
-
-  app.post("/api/attachments/drafts/conflicts/:conflictId/resolve", async (c) => {
-    const drafts = await requireAttachmentDraftsStore();
-    const body = await readJsonObjectBody(c);
-    const target = resolveRequiredDraftTarget(c, body);
-    const actionRaw = readOptionalString(body.action, "action");
-    if (actionRaw !== "keep_current" && actionRaw !== "use_conflict" && actionRaw !== "merge") {
-      throw new AttachmentStorageError(
-        400,
-        "invalid_conflict_action",
-        "action must be 'keep_current', 'use_conflict', or 'merge'"
-      );
-    }
-    let baseRevision: number | undefined;
-    try {
-      baseRevision = readOptionalNonNegInt(body.baseRevision, "baseRevision");
-    } catch (err) {
-      throw new AttachmentStorageError(
-        400,
-        "invalid_revision",
-        err instanceof Error ? err.message : "baseRevision must be a non-negative integer"
-      );
-    }
-    let mergedText: string | undefined;
-    if (body.mergedText !== undefined) {
-      if (typeof body.mergedText !== "string") {
-        throw new HttpError(400, "mergedText must be a string");
-      }
-      mergedText = body.mergedText;
-    }
-    let mergedItems: unknown[] | undefined;
-    if (body.mergedItems !== undefined) {
-      if (!Array.isArray(body.mergedItems)) {
-        throw new AttachmentStorageError(400, "invalid_items", "mergedItems must be an array");
-      }
-      mergedItems = body.mergedItems;
-    }
-    const deviceId = readOptionalString(body.deviceId, "deviceId") ?? null;
-    return c.json(
-      drafts.resolveConflict({
-        target,
-        conflictId: c.req.param("conflictId"),
-        action: actionRaw as AttachmentDraftConflictResolutionAction,
-        baseRevision,
-        mergedText,
-        mergedItems,
-        deviceId
-      })
-    );
-  });
-
-  app.delete("/api/attachments/drafts", async (c) => {
-    const drafts = await requireAttachmentDraftsStore();
-    const body = await readJsonObjectBody(c);
-    const target = resolveRequiredDraftTarget(c, body);
-    const reasonRaw = readOptionalString(body.reason, "reason") ?? c.req.query("reason")?.trim();
-    if (reasonRaw && reasonRaw !== "user_clear" && reasonRaw !== "sent") {
-      throw new HttpError(400, "reason must be 'user_clear' or 'sent'");
-    }
-    let expectedRevision: number | undefined;
-    if (body.expectedRevision !== undefined) {
-      try {
-        expectedRevision = readOptionalNonNegInt(body.expectedRevision, "expectedRevision");
-      } catch (err) {
-        throw new AttachmentStorageError(
-          400,
-          "invalid_revision",
-          err instanceof Error ? err.message : "expectedRevision must be a non-negative integer"
-        );
-      }
-    } else {
-      const qRev = c.req.query("expectedRevision");
-      if (qRev !== undefined && qRev !== "") {
-        if (!/^\d+$/.test(qRev.trim())) {
-          throw new AttachmentStorageError(
-            400,
-            "invalid_revision",
-            "expectedRevision must be a non-negative integer"
-          );
-        }
-        expectedRevision = Number(qRev.trim());
-      }
-    }
-    const deviceId = readOptionalString(body.deviceId, "deviceId") ?? null;
-    return c.json(
-      drafts.clearDraft({
-        target,
-        reason: reasonRaw === "sent" ? "sent" : "user_clear",
-        expectedRevision,
-        deviceId
-      })
-    );
-  });
-
-  app.post("/api/attachments/preview", async (c) => {
-    const storeRef = await requireAttachmentsStore();
-    const body = await readJsonBody<{
-      workspaceId?: unknown;
-      threadId?: unknown;
-      agent?: unknown;
-      persona?: unknown;
-      mode?: unknown;
-      prompt?: unknown;
-      explicitTarget?: unknown;
-      switchAgent?: unknown;
-      attachments?: unknown;
-      pictureSecretApprovals?: unknown;
-    }>(c);
-    const scope = resolveRequiredAttachmentScope(c, body);
-    const thread = scope.threadId ? db.getThread(scope.threadId) : null;
-    const { workspace, store } = resolveWorkspaceContext(scope.workspaceId);
-    const items =
-      Array.isArray(body.attachments) && body.attachments.length === 0
-        ? []
-        : readSendAttachments(body.attachments);
-    const secretApprovals = readPictureSecretApprovals(body.pictureSecretApprovals);
-    const promptText = typeof body.prompt === "string" ? body.prompt : "";
-    const resolved = await resolveTurnAgentRoute({
-      workspace,
-      store,
-      thread,
-      promptText,
-      agent: readOptionalString(body.agent, "agent"),
-      persona: readOptionalString(body.persona, "persona"),
-      skipMentions: Boolean(body.explicitTarget || body.switchAgent)
-    });
-    const personaEngine = resolved.personaTarget?.engine;
-    const localPersonaEngine = personaEngine && personaEngine !== "grok" ? personaEngine : null;
-    const adapter = isAccountAgent(resolved.engine) ? adapterMap.get(resolved.engine) : undefined;
-    const executionMode = resolveTurnExecutionMode({
-      workspace,
-      thread,
-      requestedMode: readOptionalString(body.mode, "mode"),
-      adapterIsStub: Boolean(adapter?.stub),
-      forceReadOnly: Boolean(localPersonaEngine)
-    });
-    const modelOverride = localPersonaEngine
-      ? personaModelPick(localPersonaEngine).model ??
-        selectionForTurn(thread, localPersonaEngine)?.model
-      : undefined;
-    const picturePolicy = await resolvePictureDeliveryPolicy({
-      engine: resolved.engine,
-      executionMode,
-      thread,
-      modelOverride,
-      secretApprovals,
-      isPreview: true
-    });
-    const preview = await buildAttachmentSendPreview({
-      storage: storeRef,
-      documents: documents!,
-      pictures: pictures!,
-      picturePolicy,
-      items,
-      workspaceId: workspace.id,
-      threadId: thread?.id ?? null,
-      sentInOtherThread: (id, tid) => db.hasAttachmentMessageRefInOtherThread(id, tid),
-      engine: resolved.engine,
-      supported: isAccountAgent(resolved.engine),
-      userText: promptText
-    });
-    return c.json(preview);
-  });
-
-  app.get("/api/attachments/:id", async (c) => {
-    const store = await requireAttachmentsStore();
-    const scope = resolveRequiredAttachmentScope(c);
-    const attachment = store.getBlob(c.req.param("id"), scope);
-    const refs = store.listRefs(attachment.id);
-    const safetyReport = store.getSafetyReport(attachment.id, scope);
-    return c.json({ attachment, refs, safetyReport });
-  });
-
-  app.post("/api/attachments/:id/safety/approve", async (c) => {
-    const store = await requireAttachmentsStore();
-    const body = await readJsonBody<{ workspaceId?: unknown; threadId?: unknown }>(c);
-    const scope = resolveRequiredAttachmentScope(c, body);
-    const result = store.approveQuarantinedBlob(c.req.param("id"), scope);
-    return c.json({ attachment: result.blob, safetyReport: result.safetyReport });
-  });
-
-  app.post("/api/attachments/:id/safety/redact", async (c) => {
-    const store = await requireAttachmentsStore();
-    const body = await readJsonBody<{ workspaceId?: unknown; threadId?: unknown }>(c);
-    const scope = resolveRequiredAttachmentScope(c, body);
-    const result = await store.createRedactedCopy(
-      c.req.param("id"),
-      scope,
-      (origContent, origBlob) =>
-        redactAttachmentBuffer(origContent, {
-          filename: origBlob.filename,
-          declaredMime: origBlob.declaredMime,
-          now: deps.attachmentsStorage?.now
-        })
-    );
-    return c.json(result);
-  });
-
-  app.get("/api/attachments/:id/content", async (c) => {
-    const store = await requireAttachmentsStore();
-    const scope = resolveRequiredAttachmentScope(c);
-    const { blob, stream, size } = await store.openDeliverableBlobStream(c.req.param("id"), scope);
-    return new Response(stream as unknown as BodyInit, {
-      status: 200,
-      headers: {
-        "content-type": safeAttachmentResponseMimeType(blob.detectedMime || blob.declaredMime),
-        "content-length": String(size),
-        "content-disposition": formatAttachmentContentDisposition(blob.filename),
-        "x-content-type-options": "nosniff",
-        "cache-control": "private, no-store"
-      }
-    });
-  });
-
-  /** A picture the hub made itself. Under one id it never changes, so his own browser may keep it. */
-  const pictureResponse = (c: Context, picture: Awaited<ReturnType<PictureReader["copy"]>>) => {
-    if ("failure" in picture) {
-      const { failure } = picture;
-      return c.json({ error: imageFailureReason(failure), code: `picture_${failure}` }, isPassingImageFailure(failure) ? 503 : 422);
-    }
-    return new Response(new Uint8Array(picture.bytes), {
-      status: 200,
-      headers: {
-        "content-type": picture.mime,
-        "content-length": String(picture.bytes.length),
-        "content-disposition": "inline",
-        "content-security-policy": "default-src 'none'; sandbox",
-        "x-content-type-options": "nosniff",
-        "cache-control": "private, max-age=86400",
-        vary: "authorization"
-      }
-    });
-  };
-
-  app.get("/api/attachments/:id/thumbnail", async (c) => {
-    const store = await requireAttachmentsStore();
-    const scope = resolveRequiredAttachmentScope(c);
-    const picture = await pictures!.thumbnail(store.getDeliverableBlob(c.req.param("id"), scope), scope);
-    // A picture that cannot be opened has no thumbnail. The preview says why, so this is no error.
-    if ("failure" in picture && !isPassingImageFailure(picture.failure)) return c.body(null, 204);
-    return pictureResponse(c, picture);
-  });
-
-  app.get("/api/attachments/:id/picture", async (c) => {
-    const store = await requireAttachmentsStore();
-    const scope = resolveRequiredAttachmentScope(c);
-    const size = c.req.query("size") ?? "balanced";
-    if (!isAttachmentImageSize(size)) throw new HttpError(400, "size must be original, balanced or compact");
-    return pictureResponse(c, await pictures!.copy(store.getDeliverableBlob(c.req.param("id"), scope), size, scope));
-  });
-
-  app.delete("/api/attachments/:id", async (c) => {
-    const store = await requireAttachmentsStore();
-    const scope = resolveRequiredAttachmentScope(c);
-    await store.deleteBlob(c.req.param("id"), scope);
-    pictures?.cancel(c.req.param("id"));
-    return c.json({ ok: true });
   });
 
   registerFallbackRoutes(app, deps.webDistDir);
