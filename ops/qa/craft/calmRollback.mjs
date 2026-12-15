@@ -113,5 +113,54 @@ export async function rollback(browser, scratch, out) {
       await page.goto(hub.base);
       await page.waitFor('[data-calm-ui="true"]');
     });
+    await defaults(browser, hub.base, shot);
+  });
+}
+
+/**
+ * ADR 0071: with nothing stored, a wide window starts in Calm UI and a narrow one in the old
+ * layout. An explicit choice is never overwritten, and Settings and the palette roll back from
+ * the default.
+ */
+async function defaults(browser, base, shot) {
+  const stored = (page) => page.evaluate('localStorage.getItem("calmUi")');
+  const setting = '[role="switch"][aria-label="Calm UI"]';
+  await withCalmPage(browser, base, { name: "default-390", shot, width: 390, calm: "default", thread: false }, async (page) => {
+    assert.equal(await stored(page), null, "a narrow window stores nothing by itself");
+    await page.goto(base);
+    await page.waitFor('[data-calm-ui="false"]');
+    assert.equal(await stored(page), null);
+  });
+  await withCalmPage(browser, base, { name: "default-1440", shot, width: 1440, calm: "default" }, async (page) => {
+    assert.equal(await stored(page), null, "the default writes nothing");
+    await page.goto(base);
+    await page.waitFor('[data-calm-ui="true"]');
+    assert.equal(await stored(page), null);
+    // Settings rolls back from the default and the choice is kept across a reload.
+    await page.press("Alt+Meta+4");
+    await page.waitFor(setting + "[aria-checked=true]");
+    await page.click(setting);
+    await page.waitFor(setting + "[aria-checked=false]");
+    assert.equal(await stored(page), "0");
+    await page.goto(base);
+    await page.waitFor('[data-calm-ui="false"]');
+    assert.equal(await stored(page), "0", "an explicit off is not overwritten by the default");
+    // The palette rolls forward again.
+    await page.press("Meta+k");
+    await page.type('[role="combobox"]', "Toggle Calm UI");
+    await page.press("Enter");
+    await page.waitFor('[data-calm-ui="true"]');
+    assert.equal(await stored(page), "1");
+  });
+  // An explicit off at 1440 and an explicit on at 390 both survive a load.
+  await withCalmPage(browser, base, { name: "explicit-1440", shot, width: 1440, calm: false, thread: false }, async (page) => {
+    await page.goto(base);
+    await page.waitFor('[data-calm-ui="false"]');
+    assert.equal(await stored(page), "0");
+  });
+  await withCalmPage(browser, base, { name: "explicit-390", shot, width: 390, calm: true, thread: false }, async (page) => {
+    await page.goto(base);
+    await page.waitFor('[data-calm-ui="true"]');
+    assert.equal(await stored(page), "1");
   });
 }

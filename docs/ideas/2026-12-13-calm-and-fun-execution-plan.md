@@ -486,7 +486,9 @@ Stop here if a saved setting changes, the same event rings twice or a device can
 ```text
 Run slice 20 of docs/ideas/2026-12-13-calm-and-fun-execution-plan.md only. Opus 5.5, high effort.
 Read ADR 0066, the plan's references and shared checks. Match the chosen boards. Update CU21. Keep the D16 experiment off.
-Promote the audit to required craft checks. Once green, enable calmUi by default while respecting explicit choices. Keep instant rollback available. Start the 14-day window on full use. Compare local counters after full rollout, including failures with no prior warning and frequently used tucked actions.
+Promote the audit to required craft checks. Once green, enable calmUi by default while respecting explicit choices. Keep instant rollback available. Compare local counters after full rollout, including failures with no prior warning and frequently used tucked actions.
+
+**Split by ADR 0071 (Luka, 2026-12-15).** The default and the observation window moved ahead of the rest of this slice. 20a is built: Calm UI is the default on the Mac (a wide window outside the iPhone app), the iPhone and narrow windows stay legacy until 12b and 13, and QA shows Calm without a flag. The 14-day window is shortened to about three days of Luka's own daily use. 20b (slice 21), not before 2026-12-18, removes the Mac legacy layout once Luka confirms those days. The audit promotion, counter review and annoyance cuts above stay with slice 20 after 19.
 Prove a stray button, an inaccessible action and an extra announcement each fail the appropriate gate. Review annoyance rates and cut or halve effects marked more than once per 50 fires. Run all five repo checks and attach the shared proof.
 Stop here if a cap encourages hiding a critical signal or the measurement fixture is unstable.
 ```
@@ -496,7 +498,7 @@ Stop here if a cap encourages hiding a critical signal or the measurement fixtur
 ```text
 Run slice 21 of docs/ideas/2026-12-13-calm-and-fun-execution-plan.md only. Opus 5.5, high effort.
 Read ADR 0066, the plan's references and shared checks. Match the chosen boards. Update CU11, CU21.
-Only after at least 14 clean days of full use, review counter evidence, keep user settings and remove the legacy layout and flag in a separate PR. Retain permanent checks.
+Only after Luka confirms three days of daily use on the Mac default (ADR 0071 shortens the original 14 clean days), review counter evidence, keep user settings and remove the legacy layout and flag in a separate PR. Retain permanent checks. The iPhone and narrow windows leave legacy first, with 12b and 13.
 Require zero rollbacks, measured palette zero-result rate below 2%, no unresolved access loss or unwarned quota regression. Test upgrade and retained drafts. Run all five repo checks and attach the shared proof.
 Stop here if the evidence is missing, a regression remains or any rollback restarts the clock.
 ```

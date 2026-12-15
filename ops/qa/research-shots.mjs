@@ -10,6 +10,7 @@ import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import { RepoHubStore } from "@luka-ai-hub/core";
 import { connect, findChrome, launchChrome } from "./cdp.mjs";
+import { qaUi, uiInitScript } from "./ui.mjs";
 
 process.removeAllListeners("warning");
 
@@ -428,6 +429,7 @@ async function main() {
           try {
             await page.setViewport({ width, height: width >= 1024 ? 900 : 844, mobile, scale: mobile ? 2 : 1 });
             await page.setMedia({ theme, reducedMotion: true });
+            await page.addInitScript(uiInitScript(qaUi()));
             await page.goto(`${base}/?thread=${encodeURIComponent(threadId)}`);
             await page.waitFor(`[data-research-state="${expectedState}"]`, 12_000);
             await page.evaluate("document.fonts ? document.fonts.ready.then(() => true) : true");

@@ -18,6 +18,7 @@ import { fileURLToPath } from "node:url";
  *   --script FILE      a QA kit script run before each shot (see ops/qa/shots.mjs --help)
  *   --agy-replay FILE  agy stream-json fixture the QA hub's Antigravity agent replays
  *   --record           the after build's script may record(...) animated PNGs (recording/)
+ *   --legacy           shoot the legacy layout instead of Calm, the default (ADR 0071; same as QA_UI=legacy)
  *   --widths LIST      default 1440,390     --themes LIST   default dark,light
  *   --publish          push the PNGs to the never-merged `chore/craft-gallery` branch (requires verified manifest)
  *   --allow-unverified permit --publish even when the manifest is not verified (evidence only)
@@ -47,6 +48,7 @@ export function parse(argv) {
     else if (a === "--publish") o.publish = true;
     else if (a === "--allow-unverified") o.allowUnverified = true;
     else if (a === "--record") o.record = true;
+    else if (a === "--legacy") o.legacy = true;
     else if (a === "--help" || a === "-h") o.help = true;
     else throw new Error(`Unknown option ${a}`);
   }
@@ -238,7 +240,9 @@ function shoot(cwd, outDir, o, recordDir) {
   if (o.script) args.push("--script", o.script);
   if (o.agyReplay) args.push("--agy-replay", o.agyReplay);
   if (recordDir) args.push("--record", recordDir);
-  const res = spawnSync(process.execPath, args, { cwd, stdio: "inherit" });
+  // The environment, not a flag: an older base checkout's shots runner ignores it instead of refusing it.
+  const env = o.legacy ? { ...process.env, QA_UI: "legacy" } : process.env;
+  const res = spawnSync(process.execPath, args, { cwd, stdio: "inherit", env });
   return res.status === 0;
 }
 

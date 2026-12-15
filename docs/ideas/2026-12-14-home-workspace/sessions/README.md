@@ -22,9 +22,11 @@ Use the 13 prompts below in place of the broad 10, 11, 12, 13, 16 and 20 prompts
 | 12b | Native composer and voice parity | 12a | Fable 5.2 | Planned |
 | 13 | Palette and native menus | 12b | Fable 5.2 | Planned |
 | 16 | Send travel and attachment motion | 15 | Fable 5.2 | Planned |
-| 20 | Release audit and rollout | 19 | Opus 5.5 | Planned |
+| 20a | Mac default on | Luka's call, ahead of 14 to 19 | Opus 5.5 | Built 2026-12-15, [ADR 0071](../../../adr/0071-calm-default-on-the-mac.md). Calm is the Mac default, rollback kept, QA shows Calm without a flag. Shortens the 14 days to about three of Luka's own days |
+| 20 | Release audit and rollout (the rest) | 19 | Opus 5.5 | Planned. Required craft checks, counter review and the annoyance cuts. The default and the window moved to 20a |
+| 20b | Remove the Mac legacy layout | 20a | Opus 5.5 | Planned, not before 2026-12-18 and only after Luka confirms three days of daily use. Plan slice 21 |
 
-After 13 run **14 then 15** from the original plan before 16. After 16 run **17, 18 and 19** before 20. Run **21** separately after the observation gate. Attach a merged PR and tested evidence to each completed row. If a newer implementation already meets a contract, record proof and avoid rewriting it. If one PR grows beyond a reviewable boundary, split it with a passing compatibility checkpoint. Don't skip the remainder.
+After 13 run **14 then 15** from the original plan before 16. After 16 run **17, 18 and 19** before 20. Run **21** (20b) separately after the three-day observation gate (ADR 0071). Attach a merged PR and tested evidence to each completed row. If a newer implementation already meets a contract, record proof and avoid rewriting it. If one PR grows beyond a reviewable boundary, split it with a passing compatibility checkpoint. Don't skip the remainder.
 
 ## Personal profile
 
