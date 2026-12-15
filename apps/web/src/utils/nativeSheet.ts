@@ -32,10 +32,17 @@ export interface SheetWindow extends Window {
 
 const page = () => window as unknown as SheetWindow;
 
+/**
+ * The layout's own question ("max-width: 767.98px"), asked the same way `useMediaQuery` asks it.
+ * While the phone turns, `innerWidth` can still hold the old width when the query has already
+ * changed: a gate that read it got a different answer from the layout and never recovered.
+ */
+function phoneWide(win: SheetWindow): boolean {
+  return typeof win.matchMedia === "function" ? win.matchMedia(`(max-width: ${PHONE_MAX - 0.02}px)`).matches : win.innerWidth < PHONE_MAX;
+}
+
 export function hasNativeSheet(win: SheetWindow | undefined = typeof window === "undefined" ? undefined : page()): boolean {
-  return Boolean(
-    win?.__lukaNativeSheet && typeof win.webkit?.messageHandlers?.lukaApp?.postMessage === "function" && win.innerWidth < PHONE_MAX
-  );
+  return Boolean(win?.__lukaNativeSheet && typeof win.webkit?.messageHandlers?.lukaApp?.postMessage === "function" && phoneWide(win));
 }
 
 /** Browsers draw their own dialogs. An embedded app must opt in at document start. */

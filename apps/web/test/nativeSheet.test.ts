@@ -17,6 +17,22 @@ describe("native sheets (ADR 0048 F5)", () => {
     expect(hasNativeSheet(fakeWindow({ flag: true, bridge: true, width: 820 }))).toBe(false); // side panel there
   });
 
+  it("follows the same media query as the layout, not a width that lags a turn of the phone", () => {
+    // Found in the simulator (12a): turning landscape to portrait, the layout's query said
+    // "phone" while innerWidth still read the old 874. The Calm phone gate saw "not a phone"
+    // and, with nothing to render again, stayed on the old Home until the app restarted.
+    const turning = (queryMatches: boolean, innerWidth: number) =>
+      ({
+        ...fakeWindow({ flag: true, bridge: true }),
+        __lukaCalmRoot: 1,
+        innerWidth,
+        matchMedia: () => ({ matches: queryMatches })
+      }) as unknown as SheetWindow;
+    expect(hasNativeSheet(turning(true, 874))).toBe(true);
+    expect(calmPhoneSupported(turning(true, 874))).toBe(true);
+    expect(hasNativeSheet(turning(false, 402))).toBe(false);
+  });
+
   it("shows the newest sheet and brings back the one below", () => {
     const posted: Record<string, unknown>[] = [];
     const stack = createSheetStack((m) => posted.push(m));
