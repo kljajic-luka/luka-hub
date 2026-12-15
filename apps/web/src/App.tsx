@@ -149,6 +149,7 @@ import { isIphoneApp, readLeftAt, reopenLimitMs, reopensOnHome, writeLeftAt } fr
 import { ProjectThreadsSheet } from "./components/ProjectThreadsSheet.tsx";
 import { NativeComposerDock } from "./components/composer/NativeComposerDock.tsx";
 import { QueueChips } from "./components/composer/QueueChips.tsx";
+import { loadQueuedTexts, safeLocalStorage, saveQueuedTexts } from "./utils/queuedTexts.ts";
 import type { MountHistory } from "./hooks/useThreadHistory.ts";
 import { usePromptJump } from "./hooks/usePromptJump.ts";
 import { PromptRail } from "./components/PromptRail.tsx";
@@ -841,7 +842,16 @@ export function App() {
   const [dismissedCapacityKeys, setDismissedCapacityKeys] = useState<string[]>(() => loadDismissedCapacityKeys());
   const [dismissedNudgeKey, setDismissedNudgeKey] = useState<string | null>(null);
   const [dismissedColdKey, setDismissedColdKey] = useState<string | null>(null);
-  const [queuedPrompts, setQueuedPrompts] = useState<QueuedPrompt[]>([]);
+  /** When each browser-kept follow-up was first queued: saving again must not make an old one young. */
+  const queuedTextsSavedAtRef = useRef(new Map<string, number>());
+  // Follow-ups without files come back after a reload (they are kept in this browser).
+  const [queuedPrompts, setQueuedPrompts] = useState<QueuedPrompt[]>(() => {
+    const restored = loadQueuedTexts(safeLocalStorage());
+    queuedTextsSavedAtRef.current = restored.savedAt;
+    return restored.items;
+  });
+  /** The first look at the hub's running turns is back: before that a restored follow-up must wait. */
+  const [runsKnown, setRunsKnown] = useState(false);
   // Publish queue transitions before releasing the send guard so an older effect cannot resend an item.
   const queuedPromptsRef = useRef<QueuedPrompt[]>(queuedPrompts);
   const updateQueuedPrompts = useCallback((update: (current: QueuedPrompt[]) => QueuedPrompt[]) => {
@@ -850,6 +860,9 @@ export function App() {
     queuedPromptsRef.current = next;
     setQueuedPrompts(next);
   }, []);
+  useEffect(() => {
+    saveQueuedTexts(safeLocalStorage(), queuedPrompts, queuedTextsSavedAtRef.current);
+  }, [queuedPrompts]);
   /** Follow-ups with files that already left the queue here: an older answer cannot bring one back. */
   const goneFollowUpsRef = useRef(new Set<string>());
   /** When a follow-up with files may go out by itself from this page (ms). */
@@ -1931,6 +1944,7 @@ export function App() {
           u: filteredUpdates.map((x) => `${x.threadId}:${x.kind}:${x.headline}`),
           b: nextBatons.map((x) => `${x.threadId}:${x.status}:${x.turnsUsed}:${x.turnBudget}:${x.currentHolder ?? ""}:${x.updatedAt}`)
         });
+        setRunsKnown(true);
         if (sig !== lastPollSigRef.current) {
           const open = activeThreadIdRef.current;
           if (open && !runsByThreadRef.current[open] && messagesByThreadRef.current[open]) {
@@ -3852,7 +3866,8 @@ export function App() {
     try {
       const secretApprovals = item.files?.pictureSecretApprovals ?? item.pictureSecretApprovals;
       result = await runStreamingTurn({
-        ...(item.files ? { files: item.files, followUp: { id: item.id, auto } } : {}),
+        // One without files goes out under its own id: a copy sent before a reload is not sent again.
+        ...(item.files ? { files: item.files, followUp: { id: item.id, auto } } : { clientSendId: item.id }),
         ...(secretApprovals?.length ? { pictureSecretApprovals: secretApprovals } : {}),
         promptText: item.text,
         provenance: item.provenance,
@@ -3903,6 +3918,8 @@ export function App() {
       visitedThreads.add(next.threadId);
       const latest = messagesByThreadRef.current[next.threadId]?.findLast((message) => message.role === "assistant");
       if ((needsLogin && next.agent === "claude") || next.paused || sendingQueue.has(next.threadId) || latest?.metadata?.error) continue;
+      // A follow-up kept from before a reload waits until the hub has said which turns still run.
+      if (!next.files && !runsKnown) continue;
       if (next.files) {
         // The device that queued it goes first; another one steps in when that one is away.
         const free = !runsByThread[next.threadId] && !remoteRunBlocks(next);
@@ -3922,7 +3939,7 @@ export function App() {
     if (wakeAt === Infinity) return;
     const timer = window.setTimeout(() => setQueueTick((n) => n + 1), Math.max(50, wakeAt - Date.now()));
     return () => window.clearTimeout(timer);
-  }, [needsLogin, queuedPrompts, runsByThread, remoteRunBlocks, threads, messagesByThread, sendingQueue, sendQueuedPrompt, queueTick]);
+  }, [needsLogin, queuedPrompts, runsByThread, remoteRunBlocks, threads, messagesByThread, sendingQueue, sendQueuedPrompt, queueTick, runsKnown]);
 
   const lastHandoffAssistant = messages.findLast((message) =>
     message.role === "assistant" && !message.metadata?.pending && (message.content || message.metadata?.error || message.metadata?.cancelled)
