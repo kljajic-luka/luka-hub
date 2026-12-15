@@ -1,5 +1,5 @@
 import type { Context, Env, Hono } from "hono";
-import { commandIssue, MAX_COMMAND_CHARS, MAX_RUNNING, type CommandRunner } from "./commandRuns.js";
+import { commandIssue, MAX_COMMAND_CHARS, MAX_RUNNING, type CommandRunner } from "../../commandRuns.js";
 
 /** Run a thread's code block (ADR 0054), mounted behind the hub's `/api/*` auth and origin checks. */
 

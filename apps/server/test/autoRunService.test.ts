@@ -4,7 +4,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Hono } from "hono";
 import { afterEach, describe, expect, it } from "vitest";
-import { registerAutoRunRoutes, registerFindingRoutes } from "../src/autoRun/routes.js";
+import { registerAutoRunRoutes, registerFindingRoutes } from "../src/modules/autoRun/index.js";
 import { AutoRunService, type AutoRunServiceOptions, type AutoRunState } from "../src/autoRun/service.js";
 import type { AgentTurn } from "../src/autoRun/agentTurn.js";
 import type { Shell } from "../src/autoRun/runner.js";

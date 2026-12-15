@@ -9,7 +9,7 @@ import { agentSummary, CompanyBuilder, docsOnly, type CompanyBuilderOptions } fr
 import { LATER_MS, type CompanyFindingInput } from "../src/company/findings.js";
 import { comparePng, decodePng, encodePng } from "../src/company/imageDiff.js";
 import { failureKey, sweepPaths, type TreeTest } from "../src/company/iosSweep.js";
-import { registerCompanyRoutes } from "../src/company/routes.js";
+import { registerCompanyRoutes } from "../src/modules/company/index.js";
 import { runPaths, runShotFile } from "../src/company/runs.js";
 import { companyTargets } from "../src/company/targets.js";
 import { HubDatabase } from "../src/db.js";

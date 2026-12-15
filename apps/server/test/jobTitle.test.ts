@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import type { AgentAdapter } from "@luka-ai-hub/core";
 import { describe, expect, it } from "vitest";
 import { buildJobTitlePrompt, createJobNamer, parseJobTitle } from "../src/autoRun/jobTitle.js";
-import { registerFindingRoutes } from "../src/autoRun/routes.js";
+import { registerFindingRoutes } from "../src/modules/autoRun/index.js";
 import { HubDatabase } from "../src/db.js";
 
 /** ADR 0065: a job's short title for the card, written in the background by a fast model. */

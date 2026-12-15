@@ -1,6 +1,6 @@
 import type { Context, Env, Hono } from "hono";
-import type { BriefVerdict } from "./store.js";
-import type { OfferAction, WatchService } from "./service.js";
+import type { BriefVerdict } from "../../watch/store.js";
+import type { OfferAction, WatchService } from "../../watch/service.js";
 
 /**
  * Morning brief + watch endpoints (ADR 0024 Phase 1). Mounted behind the hub's

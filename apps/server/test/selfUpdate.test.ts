@@ -6,7 +6,8 @@ import path from "node:path";
 import { Hono } from "hono";
 import { afterEach, describe, expect, it } from "vitest";
 import { realShell, type Shell } from "../src/autoRun/runner.js";
-import { BOOT_ID, HubUpdater, RESTART_EXIT_CODE, detectSupervisor, parseSubject, registerUpdateRoutes, type HubUpdaterOptions } from "../src/selfUpdate.js";
+import { registerUpdateRoutes } from "../src/modules/updates/index.js";
+import { BOOT_ID, HubUpdater, RESTART_EXIT_CODE, detectSupervisor, parseSubject, type HubUpdaterOptions } from "../src/selfUpdate.js";
 import { readReceipt, readSkipped, updatePaths, writeJson } from "../src/updateReceipt.js";
 
 // No background gc or maintenance in the test repos: a detached `git maintenance` started

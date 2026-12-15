@@ -4,7 +4,7 @@ import path from "node:path";
 import { Hono } from "hono";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AccountsService } from "../src/accounts.js";
-import { registerAutoRunRoutes } from "../src/autoRun/routes.js";
+import { registerAutoRunRoutes } from "../src/modules/autoRun/index.js";
 import { AutoRunService, type AutoRunState } from "../src/autoRun/service.js";
 import { RunManager } from "../src/runs.js";
 import type { PushMessage } from "../src/watch/push.js";

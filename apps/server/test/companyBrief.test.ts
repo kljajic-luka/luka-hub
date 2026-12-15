@@ -8,7 +8,7 @@ import { projectDigest, type ProjectDigest } from "../src/company/digest.js";
 import type { CompanyFindingInput } from "../src/company/findings.js";
 import type { UpdateReceipt } from "../src/updateReceipt.js";
 import { sweepPaths } from "../src/company/iosSweep.js";
-import { registerCompanyRoutes } from "../src/company/routes.js";
+import { registerCompanyRoutes } from "../src/modules/company/index.js";
 import { headlineShot, latestBaseline, shotFile, type Shot } from "../src/company/shots.js";
 import { companyTargets } from "../src/company/targets.js";
 import { buildMorningBrief, type WatchSnapshot } from "../src/watch/brief.js";

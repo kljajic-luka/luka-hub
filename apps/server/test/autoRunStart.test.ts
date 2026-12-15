@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { AgentTurn } from "../src/autoRun/agentTurn.js";
 import { frictionFinding, type FindingInput, type FindingStore } from "../src/autoRun/findings.js";
 import { CLAUDE_SLOT, CODEX_SLOT, SEAT_ORDER, seatOrder } from "../src/autoRun/lanes.js";
-import { registerAutoRunRoutes, registerFindingRoutes } from "../src/autoRun/routes.js";
+import { registerAutoRunRoutes, registerFindingRoutes } from "../src/modules/autoRun/index.js";
 import type { AccountsService } from "../src/accounts.js";
 import { AutoRunner, START_STEPS, type ClaudeLane, type QaSweep, type Shell, type ShellOptions, type StartStepReport } from "../src/autoRun/runner.js";
 import { AutoRunService, nextSeat, sweepDue, type AutoRunState } from "../src/autoRun/service.js";

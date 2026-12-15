@@ -7,7 +7,7 @@ import type { AgentTurnInput, AgentTurnResult } from "../src/autoRun/agentTurn.j
 import { CLAUDE_SLOT, CODEX_SLOT, laneEngine } from "../src/autoRun/lanes.js";
 import { DEFAULT_DAILY_CAP } from "../src/autoRun/ledger.js";
 import { isTransientGitHubError } from "../src/autoRun/runner.js";
-import { registerAutoRunRoutes, registerFindingRoutes } from "../src/autoRun/routes.js";
+import { registerAutoRunRoutes, registerFindingRoutes } from "../src/modules/autoRun/index.js";
 import { AutoRunService, type AutoRunState } from "../src/autoRun/service.js";
 import { HubDatabase } from "../src/db.js";
 import { RunManager } from "../src/runs.js";

@@ -9,7 +9,7 @@ import path from "node:path";
 import { Hono } from "hono";
 import type { ProjectDigest } from "../../src/company/digest.js";
 import type { PushMessage, PushSender } from "../../src/watch/push.js";
-import { registerWatchRoutes } from "../../src/watch/routes.js";
+import { registerWatchRoutes } from "../../src/modules/watch/index.js";
 import { WatchService } from "../../src/watch/service.js";
 import { WatchStore } from "../../src/watch/store.js";
 
