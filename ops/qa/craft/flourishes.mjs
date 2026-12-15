@@ -26,16 +26,14 @@ const ASK = ["One decision first.", "", "```hub-questions", JSON.stringify({ que
 const RUNNING = `Boolean(document.querySelector('button[aria-label^="Stop"]'))`;
 const KIND = `(document.querySelector("[data-calm-status]")?.dataset.calmStatus ?? null)`;
 const BOOK = `JSON.parse(localStorage.getItem("hub.flourishes") ?? "null")`;
-/** Logs Soot's hops, what the status slot says, and lets a run seem a minute longer than it was. */
+/** Logs Soot's hops, what the status slot says, and lets a run seem longer than it was. */
 const WATCH = `(() => {
   const log = (window.__flourish = { hops: 0, said: [], draws: 0 });
   const clear = CanvasRenderingContext2D.prototype.clearRect;
   CanvasRenderingContext2D.prototype.clearRect = function (...args) { log.draws += 1; return clear.apply(this, args); };
-  const animate = Element.prototype.animate;
-  Element.prototype.animate = function (...args) {
-    if (this.classList?.contains("buddy-body")) log.hops += 1;
-    return animate.apply(this, args);
-  };
+  // Soot is a canvas: his lane names each clip as it starts (LivingBuddy.tsx).
+  new MutationObserver((all) => { for (const r of all) if (r.target.dataset.finish === "hop") log.hops += 1; })
+    .observe(document.body, { subtree: true, attributes: true, attributeFilter: ["data-finish"] });
   const now = Date.now.bind(Date);
   let skew = 0;
   Date.now = () => now() + skew;
@@ -238,13 +236,13 @@ export async function flourishes(browser, scratch, { running, out } = {}) {
     await until(`document.body.innerText.includes("Already marked Soot's nod")`, 2000, "the second mark is refused");
     assert.equal((await count("finish-nod")).annoying, 1, "one effect was marked twice");
 
-    // ---- a long run hops; the next long run says Done without one ----
+    // ---- a run of 20 s or more hops (slice 09); the next long run says Done without one ----
     await page.evaluate("(window.__skip(60000), true)");
-    await go({ longer: 61_000 });
+    await go({ longer: 21_000 });
     await played("finish-hop", 1);
     assert.equal(await hops(), 1, `a long run did not hop: ${JSON.stringify(await count("finish-hop"))}`);
     await page.evaluate("(window.__skip(60000), true)");
-    await go({ longer: 61_000 });
+    await go({ longer: 21_000 });
     // The nod stands in for the second hop, so once it has played the choice is made.
     await played("finish-nod", 2);
     assert.equal(await hops(), 1, "a second hop within 30 minutes");

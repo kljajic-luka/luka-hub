@@ -21,15 +21,20 @@ interface CalmStatusProps {
   action?: (() => void) | null;
   /** The action goes down the page. */
   down?: boolean;
+  /** Opens the thread behind `status.extra`. */
+  onExtra?: (() => void) | null;
+  /** What ended while Luka was away, read out once per return. */
+  returned?: { id: string; announce: string } | null;
   /** A run was sent a moment ago: until this time the slot shows nothing new (ADR 0066 decision 5). */
   quietUntil?: number | null;
 }
 
 /**
  * The text half of the status slot: one line, and the only live region of the thread's status.
- * It says a status once, when the status becomes it; the clock is never read out.
+ * It says a status once, when the status becomes it; the clock is never read out. Results from
+ * a time away have a region of their own, so they never make the thread's status repeat itself.
  */
-export function CalmStatus({ status, onHosts, action, down, quietUntil }: CalmStatusProps) {
+export function CalmStatus({ status, onHosts, action, down, onExtra, returned, quietUntil }: CalmStatusProps) {
   const [step, setStep] = useState<HTMLElement | null>(null);
   const [stall, setStall] = useState<HTMLElement | null>(null);
   const [tick, setTick] = useState(0);
@@ -46,12 +51,27 @@ export function CalmStatus({ status, onHosts, action, down, quietUntil }: CalmSt
     hostsRef.current({ step, stall });
   }, [step, stall]);
 
+  // The words of a return are fixed when it happens: the line shortens as results are seen, and
+  // that is no news.
+  const toldRef = useRef<string | null>(null);
+  const [told, setTold] = useState("");
+  useEffect(() => {
+    if (toldRef.current === (returned?.id ?? null)) return;
+    toldRef.current = returned?.id ?? null;
+    setTold(returned?.announce ?? "");
+  }, [returned]);
+
   let line: ReactNode = null;
   if (status.kind === "working") {
     line = (
       <>
         <span ref={setStep} className="calm-step" />
         {!quiet && <span className="calm-step-fallback" aria-hidden>{status.text}</span>}
+        {status.extra && (
+          <button type="button" className="calm-status-line calm-status-extra pointer-events-auto" onClick={onExtra ?? undefined}>
+            <span className="truncate">{status.extra}</span>
+          </button>
+        )}
       </>
     );
   } else if (status.kind !== "idle") {
@@ -73,6 +93,9 @@ export function CalmStatus({ status, onHosts, action, down, quietUntil }: CalmSt
       <span className="sr-only" role="status">
         {status.announce}
         <span ref={setStall} />
+      </span>
+      <span className="sr-only" role="status" data-calm-return>
+        {told}
       </span>
     </span>
   );

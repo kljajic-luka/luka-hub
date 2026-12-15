@@ -155,8 +155,7 @@ describe("the annoying mark", () => {
 
 /** Effects later slices add, at ADR 0066's numbers, so the shared limits are tried across surfaces. */
 const PLANNED: Record<string, FlourishRule> = {
-  "flag-plant": { channel: "visual", tier: "big", group: "finish", cooldownMs: 30_000 },
-  "return-summary": { channel: "visual", tier: "big", group: "finish", cooldownMs: 30_000 }
+  "flag-plant": { channel: "visual", tier: "big", group: "finish", cooldownMs: 30_000 }
 };
 const RULES: Record<string, FlourishRule> = { ...FLOURISHES, ...PLANNED };
 
@@ -233,7 +232,11 @@ function syntheticDay(seed: number): Day {
   // Batches: four agents done in the same second, five merges in a minute.
   for (let h = 0.5; h < 8; h += 0.5) for (let i = 0; i < 4; i += 1) finish(DAY_START + h * HOUR + i * 220, `batch${h}:${i}`);
   for (let h = 1; h < 8; h += 1.5) for (let i = 0; i < 5; i += 1) day.asks.push({ at: DAY_START + h * HOUR + i * 12_000, effect: "flag-plant", event: `pr${h}:${i}` });
-  for (const [, back] of [...day.away, ...day.hidden]) day.asks.push({ at: back + 200, effect: "return-summary", event: `back${back}` });
+  for (const [, back] of [...day.away, ...day.hidden]) {
+    // Back again: the card, and the nod when it is used up. The late ends of the runs land on top.
+    for (const effect of ["return-card", "finish-nod"]) day.asks.push({ at: back + 200, effect, event: `back${back}` });
+    for (let i = 0; i < 3; i += 1) finish(back + 250 + i * 40, `late${back}:${i}`);
+  }
   for (let t = DAY_START; t < end; t += between(20_000, 70_000)) day.asks.push({ at: t, effect: "fidget" });
   day.asks = day.asks.filter((a) => a.at < end).sort((a, b) => a.at - b.at);
   return day;
