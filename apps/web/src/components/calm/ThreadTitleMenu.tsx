@@ -9,6 +9,7 @@ import { Menu, MenuItem, MenuSeparator } from "./Menu.tsx";
  * all the time: rename, pin, transcript detail, sounds, search, usage, auto-runs and the flag.
  */
 export function ThreadTitleMenu({
+  phone,
   project,
   thread,
   density,
@@ -22,6 +23,7 @@ export function ThreadTitleMenu({
   onAutoRuns,
   onFriction
 }: {
+  phone?: { usage: string | null; drawer: () => void; inbox: () => void; newThread: () => void; changes?: () => void; lab: () => void };
   project: string;
   /** Null on a thread that has no message yet: there is nothing to rename or pin. */
   thread: { id: string; title: string; pinned: boolean } | null;
@@ -98,27 +100,38 @@ export function ThreadTitleMenu({
       open={open}
       onOpenChange={setOpen}
       label="Thread menu"
-      width="w-[260px]"
+      width={phone ? "w-[270px] max-h-[75dvh] overflow-y-auto [&_.menu-item]:min-h-[44px]" : "w-[260px]"}
       trigger={
         <button
           ref={button}
           type="button"
           data-craft="title-menu"
-          aria-label={`${thread ? `${project} / ${thread.title}` : project}. Thread menu`}
+          style={phone ? { minHeight: 44, justifyContent: "center" } : undefined}
+          aria-label={`${thread ? `${project} / ${thread.title}` : project}. Thread menu${phone?.usage ? ". " + phone.usage : ""}`}
           title="Thread menu"
           className="calm-title thread-header-vt group flex min-w-0 flex-1 items-center gap-1.5 rounded-md text-left transition-colors hover:bg-surface-hover data-[state=open]:bg-surface-hover sm:flex-initial"
         >
-          <span className={`truncate text-ui ${thread ? "text-fg-3" : "font-semibold text-fg"}`}>{project}</span>
+          {!phone && <span className={`truncate text-ui ${thread ? "text-fg-3" : "font-semibold text-fg"}`}>{project}</span>}
           {thread && (
             <>
-              <span className="text-fg-3">/</span>
+              {!phone && <span className="text-fg-3">/</span>}
               <span className="min-w-0 truncate text-ui font-semibold text-fg sm:max-w-[420px]">{thread.title}</span>
             </>
           )}
+          {phone?.usage && <span className="shrink-0 text-meta text-fg-2">{phone.usage}</span>}
           <ChevronDown className="h-3.5 w-3.5 shrink-0 text-fg-3" aria-hidden />
         </button>
       }
     >
+      {phone && (
+        <>
+          <MenuItem onSelect={phone.drawer}>Projects and threads</MenuItem>
+          <MenuItem onSelect={phone.inbox}>Inbox</MenuItem>
+          <MenuItem onSelect={phone.newThread}>New thread</MenuItem>
+          {phone.changes && <MenuItem onSelect={phone.changes}>Review changes</MenuItem>}
+          <MenuSeparator />
+        </>
+      )}
       {thread && (
         <>
           <MenuItem data-menu-item="rename" onSelect={() => setRenaming(true)}>
@@ -162,6 +175,7 @@ export function ThreadTitleMenu({
       <MenuItem data-menu-item="friction" onSelect={onFriction}>
         This got in my way…
       </MenuItem>
+      {phone && <MenuItem onSelect={phone.lab}>Craft Lab</MenuItem>}
     </Menu>
   );
 }

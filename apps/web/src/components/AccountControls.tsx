@@ -848,6 +848,7 @@ export function UsageHeaderPill({
   capacityOptions = [],
   capacityBusyId = null,
   onPickCapacity,
+  phone = false,
   anchorOnly = false,
   openSignal = 0,
   calm = false
@@ -863,6 +864,7 @@ export function UsageHeaderPill({
   /** Counts up when something else asks for the popover (the supervisor's "Open Usage"). */
   openSignal?: number;
   /** Home already shows this exact warning with a route to the same recovery controls. */
+  phone?: boolean;
   anchorOnly?: boolean;
   /** Ranked recovery options for the selected agent (see utils/capacity.ts). */
   capacityOptions?: CapacityOption[];
@@ -927,7 +929,7 @@ export function UsageHeaderPill({
     <Popover.Root open={open} onOpenChange={setOpen}>
       {quiet ? (
         <Popover.Anchor asChild>
-          <span data-usage-anchor data-usage-title={tooltip} aria-hidden className="h-8 w-0 shrink-0" />
+          <span data-usage-anchor data-usage-title={tooltip} data-usage-pill={phone || undefined} title={phone ? tooltip : undefined} aria-hidden className="h-8 w-0 shrink-0" />
         </Popover.Anchor>
       ) : (
       <Popover.Trigger asChild>

@@ -137,9 +137,9 @@ export function AutoRunGlanceControl({
   if (phone) {
     return (
       <>
-        <button {...pillProps} data-state={open ? "open" : "closed"} aria-haspopup="dialog" aria-expanded={open} onClick={() => onOpenChange(true)}>
+        {!quiet && <button {...pillProps} data-state={open ? "open" : "closed"} aria-haspopup="dialog" aria-expanded={open} onClick={() => onOpenChange(true)}>
           <PillFace glance={glance} />
-        </button>
+        </button>}
         {flag}
         <Dialog.Root open={open} onOpenChange={onOpenChange}>
           <Dialog.Portal>
