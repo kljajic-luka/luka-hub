@@ -8,7 +8,7 @@ import { AutoRunLedger } from "../src/autoRun/ledger.js";
 import { HubDatabase } from "../src/db.js";
 import type { PrStatus } from "../src/watch/github.js";
 import { NtfyPushSender, morningBriefPush, type PushMessage, type PushSender } from "../src/watch/push.js";
-import { registerWatchRoutes } from "../src/watch/routes.js";
+import { registerWatchRoutes } from "../src/modules/watch/index.js";
 import { WatchService, isBriefDue, parseBriefTime } from "../src/watch/service.js";
 import { WatchStore } from "../src/watch/store.js";
 import { fakeGitHub } from "./helpers/fakeGitHub.js";

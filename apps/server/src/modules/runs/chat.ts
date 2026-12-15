@@ -1,35 +1,24 @@
 import {
   type AgentResponse, buildUserPromptWithAttachments, classifyUsageSignal, type FileChangeSummary,
-  formatGrokPackedPrompt, type GrokBatonContext, type HandoffIntentMode, inferContextWindow, isTurnProvenance,
-  sanitizeContextUsage
+  formatGrokPackedPrompt, type HandoffIntentMode, inferContextWindow, isTurnProvenance, sanitizeContextUsage
 } from "@luka-ai-hub/core";
 import { randomUUID } from "node:crypto";
-import { isAccountAgent } from "../../accounts.js";
 import { assertHeavySendApproved } from "../../attachments/send.js";
-import { buildBatonAugmentationHint, extractHubBaton } from "../../baton.js";
-import { buildPriorThreadContext } from "../../compact.js";
+import { extractHubBaton } from "../../baton.js";
 import type { EditingTurn } from "../../editingTurns.js";
-import { createToolEvidenceCollector, isHandoffAgent } from "../../handoff/capture.js";
 import type { SharedRouteDeps } from "../../infra/context.js";
 import { HttpError, readJsonBody, readOptionalString } from "../../infra/http.js";
-import { personaModelPick, personaRepliesSince } from "../../personaTurn.js";
 import type { TurnRouteDeps } from "../../turnRouteDeps.js";
-import { resolvePersonaMeta } from "./agentRouting.js";
+import { prepareSession, prepareTurnContext, resolveAgentTurn, resolveSend } from "./turnPrep.js";
 
 /** `POST /api/chat`: one turn, answered when it ends. */
-export function registerChatRoute(
-  { app }: Pick<SharedRouteDeps, "app">,
-  {
-    adapterMap, buildResumeFallbackContext, buildTurnContext, checkClaude, db, defaultAutonomousTurnBudget,
-    dispatchBatonIfNeeded, dropResetWaits, earlierSendResponse, editing, finalizeCompletedTurn,
-    findEarlierSend, getGrokDropPoller, grokThreadFields, pinSelectionForTurn, prepareChatHandoff,
-    prepareTurnFiles, readHandoffIntent, readHandoffOverride, readPictureSecretApprovals, readSendAttachments,
-    readSendPrompt, refuseAutoRunThread, refuseFilesForAgent, refuseTakenDraft, resolveExecutionTarget,
-    resolvePictureDeliveryPolicy, resolveTurnAgentRoute, resolveTurnExecutionMode, resolveWorkspaceContext,
-    runs, saveUserTurn, selectionForTurn, shouldInjectBatonHint, startPersonaChatTurn, threadNamer,
-    turnAttachmentFields, writerLabel
-  }: TurnRouteDeps
-) {
+export function registerChatRoute({ app }: Pick<SharedRouteDeps, "app">, d: TurnRouteDeps) {
+  const {
+    checkClaude, db, dispatchBatonIfNeeded, dropResetWaits, earlierSendResponse, editing, finalizeCompletedTurn,
+    findEarlierSend, readHandoffIntent, readHandoffOverride, readPictureSecretApprovals, readSendAttachments,
+    readSendPrompt, refuseAutoRunThread, refuseTakenDraft, resolveWorkspaceContext, runs, saveUserTurn,
+    shouldInjectBatonHint, startPersonaChatTurn, threadNamer, turnAttachmentFields, writerLabel
+  } = d;
   app.post("/api/chat", async (c) => {
     const body = await readJsonBody<{
       agent?: string;
@@ -79,37 +68,11 @@ export function registerChatRoute(
       const resolvedWorkspaceId = body.workspaceId ?? thread?.workspaceId;
       const { workspace, store } = resolveWorkspaceContext(resolvedWorkspaceId);
 
-      const resolved = await resolveTurnAgentRoute({
-        workspace,
-        store,
-        thread,
-        promptText,
-        agent: body.agent,
-        persona: body.persona,
-        skipMentions: Boolean(handoffIntent || handoffOverride !== undefined || body.explicitTarget)
+      const skipMentions = Boolean(handoffIntent || handoffOverride !== undefined || body.explicitTarget);
+      const { resolved, files } = await resolveSend(d, {
+        workspace, store, thread, promptText, agent: body.agent, persona: body.persona, skipMentions, requestedMode: body.mode,
+        readOnly: handoffIntent === "critique", attachmentInputs, secretApprovals
       });
-      const personaEngine = resolved.personaTarget?.engine;
-      const localPersonaEngine = personaEngine && personaEngine !== "grok" ? personaEngine : null;
-      const previewAdapter = isAccountAgent(resolved.engine) ? adapterMap.get(resolved.engine) : undefined;
-      const picturePolicy = attachmentInputs.length > 0
-        ? await resolvePictureDeliveryPolicy({
-            engine: resolved.engine,
-            executionMode: resolveTurnExecutionMode({
-              workspace,
-              thread,
-              requestedMode: body.mode,
-              adapterIsStub: Boolean(previewAdapter?.stub),
-              forceReadOnly: Boolean(localPersonaEngine) || handoffIntent === "critique"
-            }),
-            thread,
-            modelOverride: localPersonaEngine
-              ? personaModelPick(localPersonaEngine).model ??
-                selectionForTurn(thread, localPersonaEngine)?.model
-              : undefined,
-            secretApprovals
-          })
-        : undefined;
-      const files = await prepareTurnFiles(thread, workspace, attachmentInputs, { picturePolicy });
       const { personaTarget, personas } = resolved;
       if (personaTarget && personaTarget.engine !== "grok") {
         await checkClaude(personaTarget.engine);
@@ -151,38 +114,10 @@ export function registerChatRoute(
         );
       }
 
-      const route = resolved.route!;
-      const explicitPersona = resolved.explicitPersona;
-      await checkClaude(route.agentId);
-      const adapter = adapterMap.get(route.agentId);
-      if (!adapter) {
-        throw new HttpError(404, `Unknown agent: ${route.agentId}`);
-      }
-
-      refuseFilesForAgent(adapter.id, files);
-      if (files) {
-        assertHeavySendApproved({
-          engine: adapter.id,
-          items: attachmentInputs,
-          envelope: files.envelope,
-          approvalKey: heavySendApproval
-        });
-      }
-      const personaMeta =
-        adapter.id === "grok"
-          ? resolvePersonaMeta(route.personaId ?? explicitPersona ?? "grok-pm", personas)
-          : undefined;
-
-      const target = await resolveExecutionTarget({
-        workspace,
-        thread,
-        requestedMode: body.mode,
-        adapterIsStub: adapter.stub,
-        prompt: promptText,
-        forceReadOnly: handoffIntent === "critique"
+      const { route, adapter, personaMeta, target, priorMessages } = await resolveAgentTurn(d, {
+        workspace, store, thread, promptText, requestedMode: body.mode, readOnly: handoffIntent === "critique", attachmentInputs, resolved, files,
+        heavySendApproval
       });
-
-      const priorMessages = target.activeThread ? db.listMessages(target.activeThread.id) : [];
 
       const isGrokTurn = adapter.id === "grok";
       const batonEngaged = Boolean(
@@ -190,23 +125,9 @@ export function registerChatRoute(
           (isGrokTurn || shouldInjectBatonHint(target.activeThread.id, priorMessages, promptText))
       );
 
-      const handoff = await prepareChatHandoff({
-        thread: target.activeThread, adapter, cwd: target.cwd, messages: priorMessages,
-        repoRoot: workspace.kind === "repo" ? workspace.path : undefined,
-        conversationId: body.conversationId, intent: handoffIntent, override: handoffOverride
+      const { handoff, savedConversationId, toolEvidence, savedSelection, priorThreadContext } = await prepareSession(d, {
+        adapter, target, workspace, priorMessages, conversationId: body.conversationId, intent: handoffIntent, override: handoffOverride
       });
-      const savedConversationId = handoff ? handoff.conversationId : !adapter.stub
-        ? (body.conversationId ?? target.activeThread?.agentSessions?.[adapter.id])
-        : body.conversationId;
-      const toolEvidence = createToolEvidenceCollector();
-      const savedSelection = pinSelectionForTurn(target.activeThread, adapter.id);
-      const priorThreadContext =
-        !handoff?.payload &&
-        target.activeThread &&
-        !target.activeThread.compactedSummary &&
-        ((adapter.id === "grok" && !getGrokDropPoller()) || (!adapter.stub && !savedConversationId))
-          ? buildPriorThreadContext(priorMessages)
-          : undefined;
       const saved = target.activeThread
         ? saveUserTurn({
             message: { threadId: target.activeThread.id, content: promptText, provenance: chatProvenance },
@@ -220,80 +141,10 @@ export function registerChatRoute(
         void threadNamer.schedule(target.activeThread.id);
       }
 
-      const initialBaton = target.activeThread
-        ? db.resetThreadBatonForUserMessage({
-            threadId: target.activeThread.id,
-            userMessageId: userMessage?.id ?? null,
-            defaultBudget: defaultAutonomousTurnBudget,
-            sessionAgent:
-              adapter.id === "claude" || adapter.id === "antigravity" ? adapter.id : undefined,
-            turnsUsed: batonEngaged ? 1 : 0,
-            status: isGrokTurn ? "waiting_grok" : batonEngaged ? "running" : "idle",
-            currentHolder: isGrokTurn
-              ? (personaMeta?.id ?? "grok-pm")
-              : batonEngaged
-                ? adapter.id
-                : null
-          })
-        : null;
-
-      const batonHint =
-        !adapter.stub && batonEngaged && initialBaton
-          ? buildBatonAugmentationHint({
-              turnsUsed: initialBaton.turnsUsed,
-              turnBudget: initialBaton.turnBudget,
-              personas,
-              grokAvailable: adapterMap.has("grok"),
-              sessionAgent: initialBaton.sessionAgent
-            })
-          : undefined;
-
-      const { context, usedChars: contextChars } = await buildTurnContext({
-        store,
-        workspace,
-        cwd: target.cwd,
-        includeContext: handoff?.payload?.intent === "critique" ? false : body.includeContext,
-        adapterIsStub: adapter.stub,
-        agentId: adapter.id,
-        runId: chatRunId,
-        turnProvenance: chatProvenance,
-        resumedSession: Boolean(!adapter.stub && savedConversationId),
-        compactedSummary: target.activeThread?.compactedSummary,
-        priorThreadContext,
-        handoffMarkdown: handoff?.payload?.editableBriefMarkdown,
-        batonHint,
-        stateThreadId: isGrokTurn ? undefined : target.activeThread?.id,
-        brainstormThreadId: target.activeThread?.id,
-        personaReplies:
-          isHandoffAgent(adapter.id) && !priorThreadContext
-            ? personaRepliesSince(priorMessages, adapter.id)
-            : undefined
+      const { context, contextChars, resumeFallbackContext, grokThread, grokBatonContext } = await prepareTurnContext(d, {
+        adapter, target, workspace, store, handoff, savedConversationId, priorThreadContext, priorMessages, userMessage, isGrokTurn,
+        batonEngaged, personaMeta, personas, includeContext: body.includeContext, runId: chatRunId, turnProvenance: chatProvenance
       });
-      const resumeFallbackContext = await buildResumeFallbackContext({
-        adapter,
-        savedConversationId,
-        cwd: target.cwd,
-        handoffMarkdown: handoff?.freshFallbackMarkdown,
-        thread: target.activeThread,
-        store,
-        workspace,
-        includeContext: body.includeContext,
-        runId: chatRunId
-      });
-
-      const grokThread =
-        isGrokTurn && target.activeThread
-          ? grokThreadFields(target.activeThread.id, getGrokDropPoller() ? priorMessages : [])
-          : undefined;
-      const grokBatonContext: GrokBatonContext | undefined =
-        isGrokTurn && initialBaton
-          ? {
-              turnsUsed: initialBaton.turnsUsed,
-              turnBudget: initialBaton.turnBudget,
-              turnsLeft: Math.max(0, initialBaton.turnBudget - initialBaton.turnsUsed),
-              sessionAgent: initialBaton.sessionAgent
-            }
-          : undefined;
 
       editingTurn = await editing.start({
         workspace, thread: target.activeThread, executionMode: target.executionMode, cwd: target.cwd,

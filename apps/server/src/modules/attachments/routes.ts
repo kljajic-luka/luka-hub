@@ -34,7 +34,7 @@ interface AttachmentRouteConfig extends Pick<BaseServerDeps, "attachmentsEnabled
     | Partial<Record<AttachmentEngineId, AttachmentEngineIdentity>>;
 }
 
-interface AttachmentRouteDeps {
+export interface AttachmentRouteDeps {
   config: AttachmentRouteConfig;
   db: Pick<HubDatabase, "attachmentCapabilities" | "getThread" | "hasAttachmentMessageRefInOtherThread">;
   defaultMode: ExecutionMode;

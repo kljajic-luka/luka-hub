@@ -1,6 +1,6 @@
 # Where things live
 
-Find the row, search for the symbol, then read about 100 lines around it. `server.ts` (3,844 lines), `App.tsx` (8,300) and `styles.css` (4,100) are never worth reading whole.
+Find the row, search for the symbol, then read about 100 lines around it. `App.tsx` (8,300) and `styles.css` (4,100) are never worth reading whole.
 
 `path#symbol` means: search for that text in that file. A test keeps every path and symbol here true (`apps/server/test/affectedChecks.test.ts`), so there are no line numbers. Keep it under 70 rows: one row per responsibility, not per file.
 
@@ -8,8 +8,8 @@ Find the row, search for the symbol, then read about 100 lines around it. `serve
 
 | Responsibility | Start at | Tests (`apps/server/test/`) |
 |---|---|---|
-| Every HTTP route | `apps/server/src/server.ts#createAppServer`, then search the route, such as `"/api/threads/:id/`; route groups already moved out (accounts, attachments, brain, research, notifications, voice, Home actions, repos, worktrees, Changes, threads, runs, Tidy, handoff) live in a module folder each, with a public `index.ts`; the thread, run, Tidy and handoff modules take `apps/server/src/turnRouteDeps.ts#TurnRouteDeps` | `server.test.ts`, `moduleRouteParity.test.ts`, `threadRunRouteParity.test.ts` |
-| A chat turn: route, queue, start | `apps/server/src/modules/runs/chatStream.ts#registerChatStreamRoute`, `apps/server/src/modules/runs/chat.ts#registerChatRoute`, what a send carries: `apps/server/src/modules/runs/turnInputs.ts#createTurnInputs`, `apps/server/src/modules/runs/agentRouting.ts#resolveChatRoute`, `packages/core/src/router.ts` | `server.test.ts`, `threadRunRouteParity.test.ts` |
+| Every HTTP route, in order | `apps/server/src/app.ts#createAppServer` registers each module's routes; shared services start in `apps/server/src/modules/hub/services.ts#createHubServices`; each route group lives in `apps/server/src/modules/<name>/` with a public `index.ts`; a turn's helpers (context, baton, Grok, research, finish) come from `apps/server/src/modules/turns/engine.ts#createTurnEngine`, typed by `apps/server/src/turnRouteDeps.ts#TurnRouteDeps` | `server.test.ts`, `appRouteParity.test.ts`, `moduleRouteParity.test.ts`, `threadRunRouteParity.test.ts` |
+| A chat turn: route, queue, start | `apps/server/src/modules/runs/chatStream.ts#registerChatStreamRoute`, `apps/server/src/modules/runs/chat.ts#registerChatRoute`, shared prep: `apps/server/src/modules/runs/turnPrep.ts#prepareTurnContext`, the stream: `apps/server/src/modules/runs/chatTurn.ts#runChatTurn`, what a send carries: `apps/server/src/modules/runs/turnInputs.ts#createTurnInputs`, `apps/server/src/modules/runs/agentRouting.ts#resolveChatRoute`, `packages/core/src/router.ts` | `server.test.ts`, `threadRunRouteParity.test.ts` |
 | Threads and running turns: events, replay after a reconnect, out-of-usage wait | `apps/server/src/runs.ts#RunManager`, `apps/server/src/modules/runs/routes.ts#registerRunRoutes`, `apps/server/src/modules/threads/routes.ts#registerThreadRoutes`, `apps/server/src/modules/threads/quotaWall.ts#createQuotaWall` | `server.test.ts`, `quotaWall.test.ts`, `threadRunRouteParity.test.ts` |
 | Saved data and its migrations | `apps/server/src/db.ts#HubDatabase` | `db.test.ts` |
 | Shared HTTP, SSE, and route context | `apps/server/src/infra/http.ts#registerCoreHttpMiddleware`, `apps/server/src/infra/sse.ts#pipeRunToSSE`, `apps/server/src/infra/context.ts#createSharedRouteDeps` | `server.test.ts` |
@@ -23,14 +23,14 @@ Find the row, search for the symbol, then read about 100 lines around it. `serve
 | Changes review: capture, history, live updates | `apps/server/src/modules/changes/routes.ts#createChangesModule`, `apps/server/src/uncommitted.ts#Reviews`, `apps/server/src/changeHistory.ts#ChangeHistory`, `apps/server/src/liveChanges.ts`, `apps/server/src/checkoutWatch.ts` | `uncommitted.test.ts`, `changeHistory.test.ts`, `liveChanges.test.ts`, `changesRoutes.test.ts`, `repositoryRouteParity.test.ts` |
 | Attachments: upload, checks, delivery | `apps/server/src/modules/attachments/routes.ts#registerAttachmentRoutes`, `apps/server/src/attachments/draftStore.ts`, `apps/server/src/attachments/safety.ts`, `apps/server/src/attachments/send.ts` | `attachmentSafety.test.ts`, `attachmentStorage.test.ts`, `attachmentRouteParity.test.ts` |
 | Run outputs: list, serve, delete | `apps/server/src/modules/attachments/outputRoutes.ts#registerOutputRoutes`, `apps/server/src/outputs.ts` | `distillOutputs.test.ts`, `attachmentRouteParity.test.ts` |
-| Auto-runs: start, run, proof, merge | `apps/server/src/autoRun/service.ts`, `apps/server/src/autoRun/runner.ts`, `apps/server/src/autoRun/proof.ts`, `apps/server/src/autoRun/guardrails.ts` | `autoRunFlow.test.ts`, `autoRunProof.test.ts` |
+| Auto-runs: start, run, proof, merge | `apps/server/src/modules/autoRun/routes.ts#registerAutoRunRoutes`, `apps/server/src/autoRun/service.ts`, `apps/server/src/autoRun/runner.ts`, `apps/server/src/autoRun/proof.ts`, `apps/server/src/autoRun/guardrails.ts` | `autoRunFlow.test.ts`, `autoRunProof.test.ts` |
 | Auto-runs: the card and a job's page | `apps/server/src/autoRun/glance.ts`, `apps/server/src/autoRun/page.ts` | `autoRunGlance.test.ts` |
 | Tidy up: prompt, stream, checks on the result | `apps/server/src/modules/tidy/routes.ts#registerTidyRoutes`, `apps/server/src/tidy/engine.ts`, `apps/server/src/tidy/guard.ts`, `apps/server/src/promptTidy.ts` | `tidyGate.test.ts`, `tidyStream.test.ts` |
 | Hand off to another agent | `apps/server/src/modules/handoff/routes.ts#registerHandoffRoute`, preview and sent briefs: `apps/server/src/modules/handoff/routes.ts#registerHandoffBriefRoutes`, `apps/server/src/handoff/service.ts` | `handoff.test.ts`, `handoffProtected.test.ts` |
 | Brain sync, context, personas, decisions, lessons and review items | `apps/server/src/modules/brain/routes.ts#createBrainModule`, `apps/server/src/modules/brain/contextRoutes.ts#registerContextRoutes`, `apps/server/src/modules/brain/learningRoutes.ts#registerLearningRoutes` | `brainResearchRouteParity.test.ts`, `server.test.ts` |
 | Research runs and ledgers | `apps/server/src/modules/research/routes.ts#registerResearchRoutes`, `apps/server/src/research/service.ts`, `ops/research/research.mjs` | `research.test.ts`, `researchLibrary.test.ts`, `brainResearchRouteParity.test.ts` |
-| Project company (MaliRitam) | `apps/server/src/company/scheduler.ts` | `company.test.ts` |
-| Hub updates itself | `apps/server/src/selfUpdate.ts`, `ops/update-watchdog.mjs` | `selfUpdate.test.ts` |
+| Project company (MaliRitam) | `apps/server/src/company/scheduler.ts`, `apps/server/src/modules/company/routes.ts#registerCompanyRoutes` | `company.test.ts` |
+| Hub updates itself | `apps/server/src/selfUpdate.ts`, `apps/server/src/modules/updates/routes.ts#registerUpdateRoutes`, `ops/update-watchdog.mjs` | `selfUpdate.test.ts` |
 
 ## Core (`packages/core/src/`)
 

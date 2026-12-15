@@ -30,6 +30,7 @@ import type {
 import type { InteractiveQuestion } from "./distill.js";
 import type { EditingTurns } from "./editingTurns.js";
 import type { GrokDropPoller } from "./grokDrop.js";
+import type { createToolEvidenceCollector } from "./handoff/capture.js";
 import type { HandoffSeamPayload } from "./handoff/types.js";
 import type { HomeActionDeps } from "./modules/homeActions/index.js";
 import type { HubNotificationService } from "./notifications.js";
@@ -572,4 +573,20 @@ export interface PersonaTurnResult {
   text: string;
   questions: InteractiveQuestion[];
   error?: string;
+}
+
+/** What a prepared turn carries into its run, whether Luka sent it or the baton did. */
+export interface PreparedTurn {
+  adapter: AgentAdapter;
+  target: Awaited<ReturnType<TurnRouteDeps["resolveExecutionTarget"]>>;
+  workspace: WorkspaceRecord;
+  store: LayeredContextStore;
+  streamRunId: string;
+  handoff: Awaited<ReturnType<TurnRouteDeps["prepareChatHandoff"]>>;
+  savedSelection: ReturnType<TurnRouteDeps["pinSelectionForTurn"]>;
+  toolEvidence: ReturnType<typeof createToolEvidenceCollector>;
+  context: string | undefined;
+  contextChars: number;
+  savedConversationId: string | undefined;
+  resumeFallbackContext: string | undefined;
 }

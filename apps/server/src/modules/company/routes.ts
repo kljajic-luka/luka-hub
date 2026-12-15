@@ -1,11 +1,11 @@
 import fs from "node:fs/promises";
 import type { Context, Env, Hono } from "hono";
-import type { CompanyBuilder } from "./builder.js";
-import type { CompanyDecision, CompanyFindingStore } from "./findings.js";
-import { runShotFile } from "./runs.js";
-import { shotFile } from "./shots.js";
-import type { CompanyTarget } from "./targets.js";
-import { projectView } from "./view.js";
+import type { CompanyBuilder } from "../../company/builder.js";
+import type { CompanyDecision, CompanyFindingStore } from "../../company/findings.js";
+import { runShotFile } from "../../company/runs.js";
+import { shotFile } from "../../company/shots.js";
+import type { CompanyTarget } from "../../company/targets.js";
+import { projectView } from "../../company/view.js";
 
 /** Project company endpoints (ADR 0045, 0046), mounted behind the hub's `/api/*` auth. */
 
