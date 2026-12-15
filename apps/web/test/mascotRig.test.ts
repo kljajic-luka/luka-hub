@@ -1,3 +1,4 @@
+import { fullerReference } from "./fullerReference.ts";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
@@ -14,7 +15,7 @@ import {
   type Clip,
   type Key
 } from "../src/mascot/rig/motion.ts";
-import { RIG_ART } from "../src/mascot/rig/parts.ts";
+import { HOME_ART, RIG_ART } from "../src/mascot/rig/parts.ts";
 import { drawOps, nextChange, type RigTimeline } from "../src/mascot/rig/pose.ts";
 import { deriveMascotMood, MASCOT_STATES } from "../src/utils/mascot.ts";
 import {
@@ -56,12 +57,13 @@ const AMBER = ink.eyes.amber[0].toLowerCase();
 const artPalette = new Set([ink.b, ink.s, ink.l, ink.W, ...Object.values(ink.eyes).flat()].map((h) => h.toLowerCase()));
 
 /** The state's rest pose straight from the art source: 32 grid at 2x, feet on the rig's ground line. */
-function sootComposite(state: string): Raster {
+function sootComposite(state: string, home = false): Raster {
   const pose = poses[state]!;
-  const grid = soot({ ...(RIG_BODIES as Record<string, object>)[pose.body], hands: pose.hands, eyes: pose.eyes, eyeDx: pose.eyeDx ?? 0, eyeDy: pose.eyeDy ?? 0 }) as string[];
+  const original = soot({ ...(RIG_BODIES as Record<string, object>)[pose.body], hands: pose.hands, eyes: pose.eyes, eyeDx: pose.eyeDx ?? 0, eyeDy: pose.eyeDy ?? 0 }) as string[];
+  const grid = home ? fullerReference({ g: original, eye: pose.eye }, pose.body === "sit", soot) : original;
   const out: Raster = { width: 64, height: 64, data: new Uint8Array(64 * 64 * 4) };
   const dy = RIG_ART.baselineY - 64;
-  const [eye, eyeShade] = ink.eyes[pose.eye];
+  const [eye, eyeShade] = home && pose.eye === "amber" ? ["#ffae85", "#c87b5b"] as const : ink.eyes[pose.eye];
   grid.forEach((row, y) =>
     row.split("").forEach((c, x) => {
       if (c === ".") return;
@@ -269,6 +271,13 @@ describe("pixel rig poses", () => {
     for (const s of RIG_STATES) {
       const still = raster(drawOps(timeline(s, { reducedMotion: true })));
       expect(diffCount(still, sootComposite(s)), s).toBe(0);
+    }
+  });
+
+  it("rebuilds all Home poses from Workspace B, with apricot only on Needs you", () => {
+    for (const s of RIG_STATES) {
+      const still = raster(drawOps(timeline(s, { reducedMotion: true }), HOME_ART));
+      expect(diffCount(still, sootComposite(s, true)), s).toBe(0);
     }
   });
 

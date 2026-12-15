@@ -1,4 +1,5 @@
-import { useMemo } from "react";
+import { HomeSoot } from "../../mascot/homeSoot.ts";
+import { useContext, useMemo } from "react";
 import { miniSootPaths, type MiniSootState } from "../../utils/miniSoot.ts";
 
 /**
@@ -6,7 +7,8 @@ import { miniSootPaths, type MiniSootState } from "../../utils/miniSoot.ts";
  * state in words beside it, so the pose is never the only signal.
  */
 export function MiniSoot({ state }: { state: MiniSootState }) {
-  const paths = useMemo(() => miniSootPaths(state), [state]);
+  const home = useContext(HomeSoot);
+  const paths = useMemo(() => miniSootPaths(state, home), [state, home]);
   return (
     <svg
       aria-hidden

@@ -15,7 +15,7 @@ Use the 13 prompts below in place of the broad 10, 11, 12, 13, 16 and 20 prompts
 | 10c | Safe answers and retries | 10b | Opus 5.5 | Built 2026-12-15 behind `calmUi`, not drawn yet. Hub-decided one-tap answer (reply-only, read-only turn) and verified retry; see the plan's slice 10 |
 | 10d | Morning delivery and verdicts | 10c | Opus 5.5 | Built 2026-12-15 behind `calmUi`, not drawn yet. One offer per local date across surfaces, Later and opening apart from verdicts, Home verdicts on the version they saw; see the plan's slice 10 |
 | 10e | Mac Home composer and Flow | 10d | Fable 5.2 | Built 2026-12-15 behind `calmUi`. Home B on New: the centred bar, five controls, one story from Home's state, Flow under the bar; Inbox keeps the old Home until 10f; see the plan's slice 10 |
-| 10e2 | Fuller Soot and apricot eyes | 10e | Fable 5.2 | Planned. Split from 10e: Fuller body on the same 32 grid for Home B, apricot eyes only for Needs you, through the rig's generated atlas |
+| 10e2 | Fuller Soot and apricot eyes | 10e | Fable 5.2 | Built behind `calmUi`. See slice 10 and the `mascotRig`, `idleLife` and `calm-home` checks |
 | 10f | Mac Inbox and project parity | 10e | Fable 5.2 | Planned |
 | 11 | Sidebar and mini Soot | 10f | Fable 5.2 | Built 2026-12-14, ahead of 10a to 10f at Luka's request. It reads no Home state. Left for the Home batch: the Mac Inbox page behind the Inbox row, and the draft-destination tint |
 | 12a | iPhone root and sheets | 11 | Fable 5.2 | Planned |

@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { endSession, type AdrInput, type AgentAdapter, type DecisionStatus, type IdeaInput, type SessionSummary } from "@luka-ai-hub/core";
+import { endSession, StaleDecisionPredecessorError, type AdrInput, type AgentAdapter, type DecisionStatus, type IdeaInput, type SessionSummary } from "@luka-ai-hub/core";
 import { handleContextCapture, type CaptureRequestBody, type ResolvedWorkspaceContext } from "../../capture.js";
 import type { HubDatabase, WorkspaceRecord } from "../../db.js";
 import type { AppHono } from "../../infra/context.js";
@@ -281,7 +281,10 @@ export function registerContextRoutes(
       supersedes: body.supersedes ?? null,
       changeSummary: body.changeSummary ?? null,
       source: body.source ?? "luka"
-    }));
+    })).catch((err: unknown) => {
+      if (err instanceof StaleDecisionPredecessorError) throw new HttpError(409, err.message);
+      throw err;
+    });
     return c.json(
       {
         workspaceId: workspace.id,
