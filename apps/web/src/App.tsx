@@ -1488,6 +1488,13 @@ export function App() {
     [setPrompt]
   );
 
+  /** An engine asked to read earlier files (ADR 0064 decision 15): they join his draft, nothing is sent. */
+  const handleAddEarlierFiles = useCallback((files: MessageAttachmentReceipt[]) => {
+    const key = activeStripKeyRef.current;
+    updateStripMapForKey(key, (cur) => putTilesFirst(cur, tilesFromReceipts(files, newTileId)), attachmentStripsRef, setAttachmentStripsByKey);
+    scheduleAttachmentDraftSyncRef.current(key);
+  }, []);
+
   const toggleSound = useCallback(() => {
     const next = !soundsEnabled();
     setSoundsEnabled(next);
@@ -7989,6 +7996,7 @@ export function App() {
                       onStartKickoffStep={activeWorkspace.kind === "repo" ? handleStartKickoffStep : undefined}
                       onEditResend={handleEditResend}
                       resendsFiles={attachmentsEnabled}
+                      onAddEarlierFiles={attachmentsEnabled ? handleAddEarlierFiles : undefined}
                       onOpenWorkspaceFile={handleOpenWorkspaceFile}
                       onContinueInterrupted={handleContinueInterrupted}
                       onHandoff={handleHandoff}

@@ -69,6 +69,7 @@ import { EditChips, TurnActivity, WarningRows } from "./thread/TurnActivity.tsx"
 import { ReplyPlaceholder, WaitingLine } from "./thread/WaitingLine.tsx";
 import { buildLiveFileChips } from "./LiveFileChips.tsx";
 import { TurnCardChip } from "./TurnCardChip.tsx";
+import { FileRequestCard } from "./composer/FileRequestCard.tsx";
 import { SentAttachmentReceipts } from "./composer/SentAttachmentReceipts.tsx";
 
 interface MessageListProps {
@@ -108,6 +109,8 @@ interface MessageListProps {
   onEditResend?: (content: string, files?: MessageAttachmentReceipt[]) => void;
   /** Edit and resend brings the message's files back too (ADR 0064). */
   resendsFiles?: boolean;
+  /** Puts earlier files an engine asked to read into his message (ADR 0064 decision 15). */
+  onAddEarlierFiles?: (files: MessageAttachmentReceipt[]) => void;
   onOpenWorkspaceFile?: (relPath: string, absPath: string) => void;
   onContinueInterrupted?: (promptText?: string) => Promise<void>;
   onHandoff: (msg: ThreadMessage, targetAgent: string, targetPersona?: string) => Promise<void>;
@@ -187,6 +190,8 @@ interface MessageRowProps {
   onEditResend?: (content: string, files?: MessageAttachmentReceipt[]) => void;
   /** Edit and resend brings the message's files back too (ADR 0064). */
   resendsFiles?: boolean;
+  /** Puts earlier files an engine asked to read into his message (ADR 0064 decision 15). */
+  onAddEarlierFiles?: (files: MessageAttachmentReceipt[]) => void;
   onOpenWorkspaceFile?: (relPath: string, absPath: string) => void;
   onContinueInterrupted?: (promptText?: string) => Promise<void>;
   onHandoff: (msg: ThreadMessage, targetAgent: string, targetPersona?: string) => Promise<void>;
@@ -283,6 +288,7 @@ const MessageRow = memo(function MessageRow({
   capturingKind,
   onEditResend,
   resendsFiles,
+  onAddEarlierFiles,
   onOpenWorkspaceFile,
   onContinueInterrupted,
   onHandoff,
@@ -329,6 +335,7 @@ const MessageRow = memo(function MessageRow({
   const onOpenFileDiff = useCallback((path: string | null) => openTurnFile(path, reviewRun), [openTurnFile, reviewRun]);
   const outputs = Array.isArray(meta.outputs) ? meta.outputs : [];
   const questions = Array.isArray(meta.questions) ? meta.questions : [];
+  const fileRequest = meta.fileRequest && Array.isArray(meta.fileRequest.files) ? meta.fileRequest : null;
   const activity = Array.isArray(meta.activity) ? meta.activity : [];
   const proposedLessonsCount =
     typeof meta.proposedLessonsCount === "number" ? meta.proposedLessonsCount : 0;
@@ -729,6 +736,16 @@ const MessageRow = memo(function MessageRow({
         />
       )}
 
+      {/* An engine asks to read files sent earlier in the thread */}
+      {fileRequest && !isStreamingThis && (
+        <FileRequestCard
+          request={fileRequest}
+          agentName={visual.shortName}
+          scope={workspaceId ? { workspaceId, threadId: msg.threadId } : null}
+          onAdd={onAddEarlierFiles}
+        />
+      )}
+
       {/* Day one: structured kickoff plan + one-click Start building */}
       {meta.kickoffPlan && !meta.questionSupersededBy && !isStreamingThis && !meta.error && !meta.interrupted && (
         <KickoffPlanCard
@@ -1086,6 +1103,7 @@ export function MessageList({
   onStartKickoffStep,
   onEditResend,
   resendsFiles,
+  onAddEarlierFiles,
   onOpenWorkspaceFile,
   onContinueInterrupted,
   onHandoff,
@@ -1124,6 +1142,7 @@ export function MessageList({
   const [expandedCompacts, setExpandedCompacts] = useState<Record<string, boolean>>({});
   const stablePreserveAnchor = useStable(preserveAnchorDuringToggle)!;
   const stableEditResend = useStable(onEditResend);
+  const stableAddEarlierFiles = useStable(onAddEarlierFiles);
   const stableOpenWorkspaceFile = useStable(onOpenWorkspaceFile);
   const stableContinueInterrupted = useStable(onContinueInterrupted);
   const stableHandoff = useStable(onHandoff)!;
@@ -1313,6 +1332,7 @@ export function MessageList({
             capturingKind={capturingState?.messageId === msg.id ? capturingState.kind : null}
             onEditResend={stableEditResend}
             resendsFiles={resendsFiles}
+            onAddEarlierFiles={stableAddEarlierFiles}
             onOpenWorkspaceFile={stableOpenWorkspaceFile}
             onContinueInterrupted={stableContinueInterrupted}
             onHandoff={stableHandoff}
