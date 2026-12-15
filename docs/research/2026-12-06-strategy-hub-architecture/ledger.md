@@ -15,7 +15,7 @@
 | S04 | Back up the hub database itself | open | The report asked for continuous replication (rejected, ADR 0014). Git does not hold the database, and nothing else snapshots it. |
 | S05 | Upgrade to Node 24 for full-text search | rejected | ADR 0014: full-text search already works on Node 22. |
 | S06 | Sandbox every agent and deny access to credentials | rejected | ADR 0014: full access stays on a single-user Mac. |
-| S07 | Check where requests come from and verify Tailscale identity | partial | `apps/server/src/auth.ts#export function checkRequestOrigin`, `apps/server/src/auth.ts#cameThroughTailscaleServe`. Missing: asking Tailscale who the caller is, and per-device tokens. |
+| S07 | Check where requests come from and verify Tailscale identity | partial | `apps/server/src/infra/auth.ts#export function checkRequestOrigin`, `apps/server/src/infra/auth.ts#cameThroughTailscaleServe`. Missing: asking Tailscale who the caller is, and per-device tokens. |
 | S08 | Persist every run event and run agents detached so restarts lose nothing | rejected | ADR 0014: event sourcing is overkill. Runs replay from memory and leave checkpoints for a "Continue session" card. |
 | S09 | Split the large server module into domain modules | open | The server module has grown from about 3,100 to 4,200 lines. |
 | S10 | Replay recorded agent streams in tests | built | `packages/core/test/adapters.test.ts#parses agy 1.5 stream-json` |
