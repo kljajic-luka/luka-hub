@@ -31,12 +31,15 @@ export interface CalmStatus {
   text: string;
   /** What a screen reader hears once, when the status becomes this. */
   announce: string;
+  /** Behind a live step: what ended in other threads while Luka was away (slice 09). */
+  extra?: string;
 }
 
 const IDLE: CalmStatus = { kind: "idle", text: "", announce: "" };
 const QUESTION_MAX = 48;
 
-function short(text: string): string {
+/** One line of at most 48 characters. */
+export function shortLine(text: string): string {
   const line = text.replace(/\s+/g, " ").trim();
   return line.length > QUESTION_MAX ? `${line.slice(0, QUESTION_MAX - 1).trimEnd()}…` : line;
 }
@@ -61,7 +64,7 @@ export function calmStatus(input: CalmStatusInput): CalmStatus {
     return { kind: "failed", text, announce: text.replace(" · ", ". ") };
   }
   if (input.pendingQuestions > 0) {
-    const what = input.pendingQuestions > 1 ? `${input.pendingQuestions} questions` : short(input.question ?? "") || "Answer to continue";
+    const what = input.pendingQuestions > 1 ? `${input.pendingQuestions} questions` : shortLine(input.question ?? "") || "Answer to continue";
     return { kind: "needs-you", text: `Needs you · ${what}`, announce: `Needs you. ${what}` };
   }
   if (input.isPendingGrok) return { kind: "working", text: "Waiting on Grok", announce: "Waiting on Grok" };

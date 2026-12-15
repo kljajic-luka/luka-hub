@@ -28,7 +28,7 @@ import {
   VolumeX,
   X
 } from "lucide-react";
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type FormEvent, type ReactNode, type SetStateAction } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type Dispatch, type FormEvent, type ReactNode, type SetStateAction } from "react";
 import {
   ApiError,
   captureContext,
@@ -433,6 +433,8 @@ import { ThreadTitleMenu } from "./components/calm/ThreadTitleMenu.tsx";
 import { CalmStatus, CalmStatusHostsContext, type CalmStatusHosts } from "./components/calm/CalmStatus.tsx";
 import { WAIT_CALM_QUIET_MS } from "./utils/waitingTimeline.ts";
 import { calmStatus } from "./utils/calmStatus.ts";
+import { composeReturn, returnAnimates, type ReturnOutcome } from "./utils/returnResult.ts";
+import { useReturnResult } from "./utils/useReturnResult.ts";
 import { showCalmContext, showCalmTidy } from "./utils/calmBar.ts";
 import { bannerRepeatsCard } from "./utils/calmRecovery.ts";
 import { applyTabPresence, deriveTabPresence } from "./utils/tabPresence.ts";
@@ -827,6 +829,8 @@ export function App() {
   const [unseenUpdates, setUnseenUpdates] = useState<UnseenThreadUpdate[]>([]);
   /** The hub's five-state thread status (ADR 0048 A5); absent = idle. */
   const [threadStatuses, setThreadStatuses] = useState<ReadonlyMap<string, ThreadStatusView>>(NO_STATUSES);
+  /** Set below by `useReturnResult`: a run that ended here while Luka was away. */
+  const noteRunEndRef = useRef<(threadId: string, outcome: ReturnOutcome) => void>(() => undefined);
   const [pendingReviewItems, setPendingReviewItems] = useState<PendingReviewSummary[]>([]);
   const pendingReviewRef = useRef(new Set<string>());
   const pendingJumpMessageRef = useRef<{ threadId: string; messageId: string } | null>(null);
@@ -3263,6 +3267,7 @@ export function App() {
         setThreadError(opts.threadId, null);
         if (viewingThisThread) showToast("Run stopped");
       } else if (streamErr) {
+        noteRunEndRef.current(opts.threadId, "failed");
         if (accepted || !opts.questionReply) setThreadError(opts.threadId, streamErr);
         if (opts.threadId !== activeThreadIdRef.current) showToast(`${runThreadTitle}: ${streamErr}`, "error");
         setErrorThreadIds((prev) => {
@@ -3278,6 +3283,7 @@ export function App() {
           notifyRunMoment("done", "Finished and ready for review.");
         }
         setRecentlyFinishedThreadId(opts.threadId);
+        noteRunEndRef.current(opts.threadId, hasPendingQuestions ? "needs-you" : "done");
         if (!viewingThisThread) {
           setUnreadDoneThreadIds((prev) => {
             const next = new Set(prev);
@@ -3414,6 +3420,9 @@ export function App() {
         if (result.cancelled && threadId === activeThreadIdRef.current) {
           setThreadError(threadId, null);
           showToast("Run stopped");
+        }
+        if (!result.cancelled && !ac.signal.aborted) {
+          noteRunEndRef.current(threadId, result.error ? "failed" : result.hasPendingQuestions ? "needs-you" : "done");
         }
       } catch (err) {
         if ((err as Error).name !== "AbortError") {
@@ -5557,6 +5566,26 @@ export function App() {
     return out;
   }, [threadsAwaitingReply, combinedActiveRuns]);
 
+  // Calm UI: what ended while Luka was away, as one result on the slot (ADR 0066 decision 6).
+  const runningSince = useMemo(
+    () => new Map(combinedActiveRuns.flatMap((run) => (run.status === "running" && run.threadId ? [[run.threadId, Date.parse(run.startedAt)] as const] : []))),
+    [combinedActiveRuns]
+  );
+  const askReturnActivity = useCallback(async () => {
+    const { runs, threadStatuses: fresh = [] } = await fetchRunActivity();
+    setThreadStatuses(new Map(fresh.map((x) => [x.threadId, x])));
+    return { statuses: fresh, running: new Set(runs.flatMap((run) => (run.threadId ? [run.threadId] : []))) };
+  }, []);
+  const { result: returnResult, noteRunEnd } = useReturnResult({
+    enabled: calmUi && !narrow,
+    openThreadId: viewMode === "thread" ? activeThreadId : null,
+    ownRunning: Boolean(viewMode === "thread" && activeThreadId && runningSince.has(activeThreadId)),
+    statuses: threadStatuses,
+    running: runningSince,
+    ask: askReturnActivity
+  });
+  noteRunEndRef.current = noteRunEnd;
+
   // Needs you and Running from the hub's status store (ADR 0048 B2): ⌘⌥A, Home and the badges.
   const statusQueue = useMemo(() => {
     const running = new Map<string, RunSnapshot>();
@@ -6632,8 +6661,9 @@ export function App() {
     // Calm UI: the thread's one status, on the bar's edge (ADR 0066 decisions 2 and 17).
     let calmSlot: ReactNode = null;
     let calmActive = false;
+    let returned: ComponentProps<typeof LivingBuddy>["returned"] = null;
     if (calmThread) {
-      const status = calmStatus({
+      const own = calmStatus({
         streaming: Boolean(streamingMsg),
         activity,
         hasError: hasRunError,
@@ -6645,17 +6675,32 @@ export function App() {
         changedFiles: contextMsg?.metadata?.changedFiles?.length ?? 0,
         offer: wrapUpOffer
       });
+      const { status, open, announce } = composeReturn(own, returnResult?.items ?? [], {
+        threadId: activeThreadId,
+        changedFiles: contextMsg?.metadata?.changedFiles?.length ?? 0,
+        titleOf: (id) => visibleThreads.find((t) => t.id === id)?.title ?? null
+      });
+      const openReturned = () => {
+        const thread = visibleThreads.find((t) => t.id === open);
+        if (thread) void handleSelectThread(thread);
+      };
+      if (returnResult && (status.kind === "done" || status.kind === "failed" || status.kind === "needs-you")) {
+        returned = { id: returnResult.id, kind: status.kind, animates: returnAnimates(returnResult, status.kind) };
+      }
       calmActive = status.kind !== "idle";
       const away = !isNearBottom && (status.kind === "done" || status.kind === "failed");
-      const action = away
-        ? jumpToLatest
-        : status.kind === "needs-you" && pendingQuestionsCount > 0
-          ? () => jumpToQuestion(true)
-          : status.kind === "done" && wrapUpOffer
-            ? () => void handleSaveWhatWeLearned()
-            : null;
+      const action = open && status.kind !== "working"
+        ? openReturned
+        : away
+          ? jumpToLatest
+          : status.kind === "needs-you" && pendingQuestionsCount > 0
+            ? () => jumpToQuestion(true)
+            : status.kind === "done" && wrapUpOffer
+              ? () => void handleSaveWhatWeLearned()
+              : null;
       const sentAt = streamingMsg ? Date.parse(streamingMsg.createdAt) : Number.NaN;
-      calmSlot = <CalmStatus status={status} onHosts={setCalmHosts} action={action} down={away}
+      calmSlot = <CalmStatus status={status} onHosts={setCalmHosts} action={action} down={away && !open}
+        onExtra={open ? openReturned : null} returned={returnResult ? { id: returnResult.id, announce } : null}
         quietUntil={Number.isFinite(sentAt) ? sentAt + WAIT_CALM_QUIET_MS : null} />;
     }
 
@@ -6664,6 +6709,7 @@ export function App() {
         calm={calmThread}
         calmSlot={calmSlot}
         calmActive={calmActive}
+        returned={returned}
         streaming={Boolean(streamingMsg)}
         activity={activity}
         partialText={contextMsg?.content}

@@ -2357,6 +2357,11 @@ html[data-input="keyboard"] :is(.btn, .btn-icon, .press, .buddy-button, .buddy-p
   display: inline-flex;
   min-width: 0;
 }
+/* Behind a live step: what ended in other threads while Luka was away. */
+.calm-status-extra {
+  flex-shrink: 0;
+  max-width: 240px;
+}
 button.calm-status-line:hover {
   color: var(--color-fg);
 }

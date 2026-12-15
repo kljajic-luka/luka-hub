@@ -15,7 +15,7 @@ import {
   resetIdleLife,
   type IdleLife
 } from "../src/mascot/rig/idle.ts";
-import { FIDGETS, FIDGET_LABELS, IDLE_TIMING, REST_POSE, SLEEP_POSE, fidgetPose, type Fidget, type IdlePose } from "../src/mascot/rig/idleSpec.ts";
+import { FIDGETS, FIDGET_LABELS, IDLE_TIMING, PLEASED_POSE, REST_POSE, SLEEP_POSE, fidgetPose, finishPose, finishTicks, type Fidget, type FinishClip, type IdlePose } from "../src/mascot/rig/idleSpec.ts";
 import { createSeededRandom } from "../src/mascot/rig/life.ts";
 import { TICK_MS, type RigState } from "../src/mascot/rig/motion.ts";
 import { RIG_ART } from "../src/mascot/rig/parts.ts";
@@ -52,13 +52,15 @@ const MOCK_SCRIPT = [
   "const reduce={matches:false};",
   /const motions=\[.*?\];/.exec(MOCK)![0],
   cut("const N = 32;", "/** Body shapes the rig uses"),
-  cut("const art=new Map();", "function nod(el,f)"),
+  cut("const art=new Map();", "function idleFrame(el,fancy){"),
   cut("function idleFrame(el,fancy){", "function runPose(el,i,t){"),
   cut("function resetIdle(){", "function setText(el,s)"),
   "function __set(name, value){ eval(name + ' = value'); }",
   "function __get(name){ return eval(name); }",
   "function __step(){ now+=125; ambient(125); idleFrame(__el,2); }",
-  "function __draw(){ idleFrame(__el,2); }"
+  "function __draw(){ idleFrame(__el,2); }",
+  // Finish A is mode 0 (the card), a finish in view mode 2 (the plain hop), Finish C the nod.
+  "function __finish(kind, f){ if(kind==='nod') nod(__el,f); else hop(__el,f,kind==='card'?0:2); }"
 ].join("\n");
 
 /** Art pixels by "x,y" on Soot's 32 grid (it may leave the grid: a hop, a sway, the Z). */
@@ -69,6 +71,8 @@ interface Mock {
   get(name: string): unknown;
   step(): void;
   draw(): void;
+  /** Its `hop()` or `nod()` on frame `f`; `card` is Finish A, whose return starts on frame -2. */
+  finish(kind: "card" | "hop" | "nod", f: number): void;
   picture(): Picture;
   /** The mock's own name for the frame on its canvas. */
   frame(): string;
@@ -93,6 +97,7 @@ function runMock(random: () => number = Math.random): Mock {
     get: (name) => call("__get")(name),
     step: () => void call("__step")(),
     draw: () => void call("__draw")(),
+    finish: (kind, f) => void call("__finish")(kind, f),
     picture: () => new Map(pixels),
     frame: () => el.dataset.frame ?? ""
   };
@@ -192,9 +197,32 @@ describe("the poses of Idle C, pixel for pixel", () => {
     expect([...seen].sort()).toEqual(["0", "1", "2", "3", "4", "5", "6", "7", "null"]);
   });
 
+  it("draws Finish A as the mock does: the hop, the nod, and the return with its wake and its card", () => {
+    const mock = runMock();
+    const check = (clip: FinishClip, kind: "card" | "hop" | "nod", first: number) => {
+      for (let g = 0; g <= finishTicks(clip); g += 1) {
+        // After its nod the mock goes back to rest; ours stays pleased, as its Status A does.
+        if (clip === "nod" && g === finishTicks(clip)) continue;
+        mock.finish(kind, first + g);
+        const ours = rigPicture(idleOps(finishPose(clip, g)));
+        expect(ours.size, `${clip} ${g}`).toBeGreaterThan(300);
+        expect(differences(ours, mock.picture()), `${clip}, tick ${g}`).toBe(0);
+      }
+    };
+    check("hop", "hop", 0);
+    check("return", "card", -2);
+    check("nod", "nod", 0);
+    // Two ticks awake, twelve in the hop, one second of card. Under five seconds in all.
+    expect([finishTicks("hop"), finishTicks("return"), finishTicks("nod")]).toEqual([12, 22, 4]);
+    const cards = Array.from({ length: 23 }, (_, g) => Boolean(finishPose("return", g).card));
+    expect([cards.indexOf(true), cards.filter(Boolean).length * TICK_MS]).toEqual([14, SECOND]);
+    for (let g = 0; g <= 12; g += 1) expect(finishPose("hop", g).card, "no card for a finish in view").toBeFalsy();
+  });
+
   it("keeps every piece inside the padded canvas, on whole art pixels", () => {
     const poses: IdlePose[] = [REST_POSE, SLEEP_POSE, ...[0, 1, 2, 3, 4, 5, 6, 7].map((z) => ({ ...SLEEP_POSE, z }))];
     for (const fidget of FIDGETS) for (let g = 0; g < 10; g += 1) poses.push(fidgetPose(fidget, g));
+    for (const clip of ["hop", "nod", "return"] as const) for (let g = 0; g <= finishTicks(clip); g += 1) poses.push(finishPose(clip, g));
     for (const pose of poses) {
       const ops = idleOps(pose);
       expect(ops.length).toBeGreaterThanOrEqual(3);
@@ -663,5 +691,78 @@ describe("Soot at rest on the shared clock", () => {
     buddy.setReducedMotion(true);
     expect(buddy.idlePose).toBeNull();
     expect(during(30 * MINUTE)).toBe(0);
+  });
+
+  // ---- A finish (slice 09) ----
+
+  const looks = (pose: IdlePose) => {
+    const want = idleOps(pose);
+    expect(shown.map((o) => [o.x, o.y])).toEqual(want.map((o) => [o.x + RIG_PAD, o.y + RIG_PAD]));
+  };
+
+  it("plays a finish once, on every tick, then stands pleased without another draw", () => {
+    for (const clip of ["hop", "nod", "return"] as const) {
+      const buddy = make("celebrating", { pad: RIG_PAD });
+      looks(PLEASED_POSE);
+      expect(during(10 * SECOND), "a finish never loops on its own").toBe(0);
+      expect(buddy.playFinish(clip)).toBe(true);
+      for (let g = 0; g < finishTicks(clip); g += 1) {
+        looks(finishPose(clip, g));
+        expect(buddy.finishing).toBe(clip);
+        vi.advanceTimersByTime(TICK_MS);
+      }
+      looks(PLEASED_POSE);
+      expect(buddy.finishing).toBeNull();
+      expect(during(MINUTE)).toBe(0);
+      buddy.dispose();
+    }
+  });
+
+  it("waits for the state of a finish that is asked for first, and never shows it on another", () => {
+    for (const other of ["waiting", "dizzy", "typing"] as const) {
+      const buddy = make("typing", { pad: RIG_PAD });
+      expect(buddy.playFinish("hop")).toBe(true);
+      expect(buddy.finishing, "not while he still works").toBeNull();
+      buddy.setState("celebrating", true);
+      expect(buddy.finishing).toBe("hop");
+      vi.advanceTimersByTime(3 * TICK_MS);
+      buddy.setState(other, true);
+      expect(buddy.finishing, other).toBeNull();
+
+      const asked = make("thinking", { pad: RIG_PAD });
+      asked.playFinish("return");
+      asked.setState(other, true);
+      asked.setState("celebrating", true);
+      expect(asked.finishing, `dropped by ${other}`).toBeNull();
+
+      const late = make("thinking", { pad: RIG_PAD });
+      late.playFinish("hop");
+      vi.advanceTimersByTime(SECOND);
+      late.setState("celebrating", true);
+      expect(late.finishing, "too late").toBeNull();
+      for (const b of [buddy, asked, late]) b.dispose();
+    }
+  });
+
+  it("drops a finish on a hold, refuses one under Reduce Motion, and goes on living after it", () => {
+    const buddy = make("celebrating", { pad: RIG_PAD });
+    buddy.playFinish("return");
+    vi.advanceTimersByTime(5 * TICK_MS);
+    buddy.setHold("still");
+    looks(PLEASED_POSE);
+    expect(buddy.playFinish("hop")).toBe(false);
+    buddy.setHold(null);
+    expect(buddy.finishing, "it does not start again").toBeNull();
+    looks(PLEASED_POSE);
+
+    const calm = make("celebrating", { reducedMotion: true });
+    expect(calm.playFinish("hop")).toBe(false);
+    expect(during(5 * SECOND)).toBe(0);
+
+    const rested = make("idle", { pad: RIG_PAD });
+    rested.playFinish("return");
+    expect(rested.idlePose).toBeNull();
+    vi.advanceTimersByTime(finishTicks("return") * TICK_MS);
+    expect(rested.idlePose).toEqual(REST_POSE);
   });
 });

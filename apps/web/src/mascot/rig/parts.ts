@@ -40,6 +40,8 @@ export interface RigIdleArt {
   eyes: Record<string, RigPlacedPart>;
   /** The sleep Z. */
   z: string;
+  /** The summary card of a return (slice 09). */
+  card: string;
 }
 
 export interface RigArt {
@@ -58,7 +60,7 @@ export const RIG_ART: RigArt = {
   "centreX": 32,
   "atlas": {
     "width": 160,
-    "height": 254
+    "height": 299
   },
   "parts": {
     "body_core": {
@@ -71,7 +73,7 @@ export const RIG_ART: RigArt = {
     },
     "body_sit": {
       "sx": 1,
-      "sy": 152,
+      "sy": 197,
       "w": 56,
       "h": 38,
       "x": 4,
@@ -79,335 +81,335 @@ export const RIG_ART: RigArt = {
     },
     "body_slump": {
       "sx": 58,
-      "sy": 152,
+      "sy": 197,
       "w": 60,
       "h": 30,
       "x": 2,
       "y": 24
     },
     "eyes_celebrating": {
-      "sx": 34,
-      "sy": 204,
+      "sx": 67,
+      "sy": 249,
       "w": 32,
       "h": 8,
       "x": 16,
       "y": 32
     },
     "eyes_dizzy": {
-      "sx": 53,
-      "sy": 235,
+      "sx": 89,
+      "sy": 280,
       "w": 32,
       "h": 4,
       "x": 16,
       "y": 42
     },
     "eyes_idle": {
-      "sx": 119,
-      "sy": 152,
+      "sx": 1,
+      "sy": 236,
       "w": 32,
       "h": 12,
       "x": 16,
       "y": 30
     },
     "eyes_idle_half": {
-      "sx": 67,
-      "sy": 204,
+      "sx": 100,
+      "sy": 249,
       "w": 32,
       "h": 8,
       "x": 16,
       "y": 34
     },
     "eyes_idle_line": {
-      "sx": 86,
-      "sy": 235,
+      "sx": 122,
+      "sy": 280,
       "w": 32,
       "h": 4,
       "x": 16,
       "y": 36
     },
     "eyes_searching": {
-      "sx": 1,
-      "sy": 191,
+      "sx": 34,
+      "sy": 236,
       "w": 32,
       "h": 12,
       "x": 16,
       "y": 30
     },
     "eyes_searching_half": {
-      "sx": 100,
-      "sy": 204,
+      "sx": 1,
+      "sy": 262,
       "w": 32,
       "h": 8,
       "x": 16,
       "y": 34
     },
     "eyes_searching_line": {
-      "sx": 119,
-      "sy": 235,
+      "sx": 1,
+      "sy": 289,
       "w": 32,
       "h": 4,
       "x": 16,
       "y": 36
     },
     "eyes_sitting": {
-      "sx": 1,
-      "sy": 217,
+      "sx": 34,
+      "sy": 262,
       "w": 32,
       "h": 8,
       "x": 16,
       "y": 38
     },
     "eyes_sitting_half": {
-      "sx": 1,
-      "sy": 244,
+      "sx": 34,
+      "sy": 289,
       "w": 32,
       "h": 4,
       "x": 16,
       "y": 40
     },
     "eyes_sitting_line": {
-      "sx": 34,
-      "sy": 244,
+      "sx": 67,
+      "sy": 289,
       "w": 32,
       "h": 4,
       "x": 16,
       "y": 40
     },
     "eyes_terminal": {
-      "sx": 34,
-      "sy": 191,
+      "sx": 67,
+      "sy": 236,
       "w": 32,
       "h": 12,
       "x": 18,
       "y": 30
     },
     "eyes_terminal_half": {
-      "sx": 34,
-      "sy": 217,
+      "sx": 67,
+      "sy": 262,
       "w": 32,
       "h": 8,
       "x": 18,
       "y": 34
     },
     "eyes_terminal_line": {
-      "sx": 67,
-      "sy": 244,
+      "sx": 100,
+      "sy": 289,
       "w": 32,
       "h": 4,
       "x": 18,
       "y": 36
     },
     "eyes_thinking": {
-      "sx": 67,
-      "sy": 191,
+      "sx": 100,
+      "sy": 236,
       "w": 32,
       "h": 12,
       "x": 16,
       "y": 28
     },
     "eyes_thinking_half": {
-      "sx": 67,
-      "sy": 217,
+      "sx": 100,
+      "sy": 262,
       "w": 32,
       "h": 8,
       "x": 16,
       "y": 32
     },
     "eyes_thinking_line": {
-      "sx": 100,
-      "sy": 244,
+      "sx": 1,
+      "sy": 294,
       "w": 32,
       "h": 4,
       "x": 16,
       "y": 34
     },
     "eyes_typing": {
-      "sx": 100,
-      "sy": 191,
+      "sx": 1,
+      "sy": 249,
       "w": 32,
       "h": 12,
       "x": 16,
       "y": 32
     },
     "eyes_typing_half": {
-      "sx": 100,
-      "sy": 217,
+      "sx": 1,
+      "sy": 271,
       "w": 32,
       "h": 8,
       "x": 16,
       "y": 36
     },
     "eyes_typing_line": {
-      "sx": 1,
-      "sy": 249,
+      "sx": 34,
+      "sy": 294,
       "w": 32,
       "h": 4,
       "x": 16,
       "y": 38
     },
     "eyes_waiting": {
-      "sx": 1,
-      "sy": 204,
+      "sx": 34,
+      "sy": 249,
       "w": 32,
       "h": 12,
       "x": 16,
       "y": 28
     },
     "eyes_waiting_half": {
-      "sx": 1,
-      "sy": 226,
+      "sx": 34,
+      "sy": 271,
       "w": 32,
       "h": 8,
       "x": 16,
       "y": 32
     },
     "eyes_waiting_line": {
-      "sx": 34,
-      "sy": 249,
+      "sx": 67,
+      "sy": 294,
       "w": 32,
       "h": 4,
       "x": 16,
       "y": 34
     },
     "hand_celebrating_l": {
-      "sx": 34,
-      "sy": 226,
+      "sx": 67,
+      "sy": 271,
       "w": 8,
       "h": 8,
       "x": 4,
       "y": 22
     },
     "hand_celebrating_r": {
-      "sx": 43,
-      "sy": 226,
+      "sx": 76,
+      "sy": 271,
       "w": 8,
       "h": 8,
       "x": 52,
       "y": 22
     },
     "hand_dizzy_l": {
-      "sx": 52,
-      "sy": 226,
+      "sx": 85,
+      "sy": 271,
       "w": 8,
       "h": 8,
       "x": 0,
       "y": 46
     },
     "hand_dizzy_r": {
-      "sx": 61,
-      "sy": 226,
+      "sx": 94,
+      "sy": 271,
       "w": 8,
       "h": 8,
       "x": 56,
       "y": 46
     },
     "hand_idle_l": {
-      "sx": 70,
-      "sy": 226,
+      "sx": 103,
+      "sy": 271,
       "w": 8,
       "h": 8,
       "x": 2,
       "y": 42
     },
     "hand_idle_r": {
-      "sx": 79,
-      "sy": 226,
+      "sx": 112,
+      "sy": 271,
       "w": 8,
       "h": 8,
       "x": 54,
       "y": 42
     },
     "hand_searching_l": {
-      "sx": 88,
-      "sy": 226,
+      "sx": 121,
+      "sy": 271,
       "w": 6,
       "h": 8,
       "x": 2,
       "y": 40
     },
     "hand_searching_r": {
-      "sx": 95,
-      "sy": 226,
+      "sx": 128,
+      "sy": 271,
       "w": 6,
       "h": 8,
       "x": 54,
       "y": 44
     },
     "hand_sitting_l": {
-      "sx": 102,
-      "sy": 226,
+      "sx": 135,
+      "sy": 271,
       "w": 8,
       "h": 8,
       "x": 2,
       "y": 46
     },
     "hand_sitting_r": {
-      "sx": 111,
-      "sy": 226,
+      "sx": 144,
+      "sy": 271,
       "w": 8,
       "h": 8,
       "x": 54,
       "y": 46
     },
     "hand_terminal_l": {
-      "sx": 120,
-      "sy": 226,
+      "sx": 1,
+      "sy": 280,
       "w": 8,
       "h": 8,
       "x": 2,
       "y": 42
     },
     "hand_terminal_r": {
-      "sx": 129,
-      "sy": 226,
+      "sx": 10,
+      "sy": 280,
       "w": 8,
       "h": 8,
       "x": 54,
       "y": 42
     },
     "hand_thinking_l": {
-      "sx": 138,
-      "sy": 226,
+      "sx": 19,
+      "sy": 280,
       "w": 8,
       "h": 8,
       "x": 2,
       "y": 42
     },
     "hand_thinking_r": {
-      "sx": 147,
-      "sy": 226,
+      "sx": 28,
+      "sy": 280,
       "w": 8,
       "h": 8,
       "x": 54,
       "y": 42
     },
     "hand_typing_l": {
-      "sx": 1,
-      "sy": 235,
+      "sx": 37,
+      "sy": 280,
       "w": 8,
       "h": 8,
       "x": 2,
       "y": 42
     },
     "hand_typing_r": {
-      "sx": 10,
-      "sy": 235,
+      "sx": 46,
+      "sy": 280,
       "w": 8,
       "h": 8,
       "x": 54,
       "y": 42
     },
     "hand_waiting_l": {
-      "sx": 19,
-      "sy": 235,
+      "sx": 55,
+      "sy": 280,
       "w": 8,
       "h": 8,
       "x": 2,
       "y": 42
     },
     "hand_waiting_r": {
-      "sx": 28,
-      "sy": 235,
+      "sx": 64,
+      "sy": 280,
       "w": 8,
       "h": 8,
       "x": 50,
@@ -446,12 +448,20 @@ export const RIG_ART: RigArt = {
       "y": 2
     },
     "idle_body_12_10_5_droop": {
-      "sx": 103,
-      "sy": 105,
+      "sx": 54,
+      "sy": 152,
       "w": 52,
       "h": 40,
       "x": 6,
       "y": 14
+    },
+    "idle_body_12_10_up": {
+      "sx": 103,
+      "sy": 105,
+      "w": 52,
+      "h": 44,
+      "x": 6,
+      "y": 10
     },
     "idle_body_12_11_5_up": {
       "sx": 1,
@@ -477,17 +487,33 @@ export const RIG_ART: RigArt = {
       "x": 6,
       "y": 2
     },
+    "idle_body_12_5_10_up": {
+      "sx": 1,
+      "sy": 152,
+      "w": 52,
+      "h": 44,
+      "x": 6,
+      "y": 10
+    },
+    "idle_card": {
+      "sx": 119,
+      "sy": 197,
+      "w": 24,
+      "h": 18,
+      "x": 56,
+      "y": 16
+    },
     "idle_hand_11_5_10_5_up_cheer_r": {
-      "sx": 37,
-      "sy": 235,
+      "sx": 73,
+      "sy": 280,
       "w": 8,
       "h": 8,
       "x": 52,
       "y": 22
     },
     "idle_z": {
-      "sx": 46,
-      "sy": 235,
+      "sx": 82,
+      "sy": 280,
       "w": 6,
       "h": 6,
       "x": 58,
@@ -954,6 +980,46 @@ export const RIG_ART: RigArt = {
           }
         ],
         "eyeY": 19
+      },
+      "12:10:up:low": {
+        "ops": [
+          {
+            "part": "idle_body_12_10_up",
+            "x": 6,
+            "y": 10
+          },
+          {
+            "part": "hand_idle_l",
+            "x": 2,
+            "y": 42
+          },
+          {
+            "part": "hand_idle_r",
+            "x": 54,
+            "y": 42
+          }
+        ],
+        "eyeY": 19
+      },
+      "12.5:10:up:low": {
+        "ops": [
+          {
+            "part": "idle_body_12_5_10_up",
+            "x": 6,
+            "y": 10
+          },
+          {
+            "part": "hand_searching_l",
+            "x": 2,
+            "y": 42
+          },
+          {
+            "part": "hand_idle_r",
+            "x": 56,
+            "y": 42
+          }
+        ],
+        "eyeY": 19
       }
     },
     "eyes": {
@@ -978,6 +1044,7 @@ export const RIG_ART: RigArt = {
         "y": -6
       }
     },
-    "z": "idle_z"
+    "z": "idle_z",
+    "card": "idle_card"
   }
 };

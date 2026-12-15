@@ -203,5 +203,9 @@ export function idleOps(pose: IdlePose, art: RigArt = RIG_ART): DrawOp[] {
     const z = art.parts[art.idle.z]!;
     ops.push({ part: art.idle.z, x: z.x + (at.x - zPlace(0).x) * 2, y: z.y + (at.y - zPlace(0).y) * 2 });
   }
+  if (pose.card) {
+    const card = art.parts[art.idle.card]!;
+    ops.push({ part: art.idle.card, x: card.x + x, y: card.y + y });
+  }
   return ops;
 }

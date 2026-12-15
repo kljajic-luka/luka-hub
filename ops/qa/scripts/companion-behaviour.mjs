@@ -20,6 +20,11 @@ import fs from "node:fs";
  * 400 ms to the end (Soot beside it in On, a plain capsule in Quiet and Off); "Working" and
  * "Done" are each said once and no clock is ever said. Adds about 90 s.
  * QA_COMPANION=calm runs this part alone.
+ *
+ * Then finish and return (ADR 0066 slice 09): a run under and one over 20 s in view, then runs in
+ * other threads that end while the window is away: three successes at once, a mix with a failure
+ * and a question, with the thread's own question on screen, after two hours, with Reduce Motion
+ * and in Quiet. Adds about 100 s. QA_COMPANION=finish runs this part alone.
  */
 function fixture(seconds, tag) {
   const conv = `conv-companion-${tag}`;
@@ -97,10 +102,50 @@ const CALM_WATCH = `(() => {
   return true;
 })()`;
 const CALM_READ = `(() => { const l = window.__qaCalm; l.mo.disconnect(); clearInterval(l.timer); return { pills: l.pills, kinds: l.kinds, said: l.said, xs: [...l.xs], gaps: l.gaps, early: l.early, steps: [...l.steps] }; })()`;
+/** A short run for a thread of its own that ends as `done`, `failed` or `asks`. */
+function ending(outcome, seconds) {
+  const conv = `conv-ending-${outcome}`;
+  const step = (fields) => ({ event: "step_update", step_update: { conversation_id: conv, ...fields } });
+  const question = ["One decision first.", "", "```hub-questions", JSON.stringify({ questions: [{ id: "q1", question: "Which port?", options: [{ label: "4317", recommended: true }, { label: "8080" }] }] }), "```"].join("\n");
+  const text = outcome === "asks" ? question : "Done. 18 tests pass.";
+  return [
+    { replay: { everyTurn: true } },
+    { event: "init", conversation_id: conv, init: { model: "gemini-4-hydrogen", permission_mode: "plan" } },
+    step({ step_index: 0, state: "DONE", step_type: "user_input" }),
+    { replay: { sleep: seconds * 1000 } },
+    // Without a result the replay exits 1, and the hub records a failed run.
+    ...(outcome === "failed" ? [] : [step({ step_index: 1, state: "ACTIVE", step_type: "agent_response", text_delta: text }), { event: "result", result: { conversation_id: conv, status: "SUCCESS", response: text, duration_seconds: seconds, num_turns: 1, usage: { input_tokens: 10, output_tokens: 10, total_tokens: 20 } } }])
+  ].map((l) => JSON.stringify(l)).join("\n") + "\n";
+}
+/** Logs each clip Soot starts, the poses and the words of the slot, and what VoiceOver hears. */
+const FINISH_WATCH = `(() => {
+  const log = (window.__qaFinish = { t0: performance.now(), clips: [], rig: [], lines: [], own: [], back: [], draws: 0 });
+  const clear = CanvasRenderingContext2D.prototype.clearRect;
+  if (!window.__qaDraws) { window.__qaDraws = true; CanvasRenderingContext2D.prototype.clearRect = function (...a) { if (this.canvas.closest?.(".buddy-lane")) window.__qaFinish.draws += 1; return clear.apply(this, a); }; }
+  const last = {};
+  const push = (key, value) => { if (last[key] !== value) { last[key] = value; if (value) window.__qaFinish[key].push(value); } };
+  const look = () => {
+    const slot = document.querySelector("[data-calm-status]");
+    push("rig", document.querySelector(".buddy-lane")?.dataset.rig ?? "");
+    push("lines", slot ? slot.dataset.calmStatus + ": " + [...slot.querySelectorAll(".calm-status-line")].map((x) => x.textContent.trim()).join(" | ") : "");
+    push("own", (slot?.querySelector('[role="status"]:not([data-calm-return])')?.textContent ?? "").trim());
+    push("back", (slot?.querySelector("[data-calm-return]")?.textContent ?? "").trim());
+  };
+  window.__qaFinishMo?.disconnect();
+  const mo = (window.__qaFinishMo = new MutationObserver((records) => {
+    for (const r of records) if (r.attributeName === "data-finish") window.__qaFinish.clips.push(r.target.dataset.finish);
+    look();
+  }));
+  mo.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["data-finish", "data-rig", "data-calm-status"] });
+  look();
+  return true;
+})()`;
+const FINISH_READ = `(() => { const { t0, ...log } = window.__qaFinish; return log; })()`;
 const READ = `(() => { const l = window.__qaBuddy; l.mo.disconnect(); return { pills: l.pills, rig: l.rig, said: l.said, keys: l.keys }; })()`;
 
-export default async function ({ page, width, theme, assert, control, agyReplay }) {
-  if (width < 900 || theme !== "dark") return;
+export default async function ({ page, width, theme, assert, control, record, shot, agyReplay }) {
+  const only = process.env.QA_COMPANION;
+  if (width < 900 || (theme !== "dark" && only !== "finish")) return;
   assert.ok(agyReplay, "needs --agy-replay FILE");
   // Headless Chrome has no key window: act as the focused app until the background check.
   await page.cdp("Emulation.setFocusEmulationEnabled", { enabled: true });
@@ -135,8 +180,211 @@ export default async function ({ page, width, theme, assert, control, agyReplay 
     return page.evaluate(READ);
   };
 
-  if (process.env.QA_COMPANION !== "calm") await original();
-  await calmPass();
+  if (!only) await original();
+  if (only !== "finish") await calmPass();
+  if (only !== "calm") await finishPass();
+
+  async function finishPass() {
+    // ---- Calm UI: a finish in view, and one result for a time away ------------------------
+    await page.cdp("Emulation.setFocusEmulationEnabled", { enabled: true });
+    const OPEN = "Practice streaks on the home screen";
+    const open = async (title = OPEN) => {
+      await page.waitFor('aside [data-craft="sidebar-row"]', 15_000);
+      await page.sleep(600);
+      await page.evaluate(`(() => { window.dispatchEvent(new Event("focus")); [...document.querySelectorAll('aside [data-craft="sidebar-row"] button')].find((b) => b.textContent.includes(${JSON.stringify(title)})).click(); return true; })()`);
+      await page.waitFor("[data-calm-status]", 10_000);
+    };
+    /** A page that remembers no effect and no time away. */
+    const fresh = async (mode = "on") => {
+      await page.evaluate(`(() => { localStorage.setItem("calmUi", "1"); localStorage.setItem("hub.companion.mode", ${JSON.stringify(mode)}); for (const k of ["hub.flourishes"]) localStorage.removeItem(k); location.reload(); return true; })()`);
+      await open();
+      await page.waitFor(mode === "on" ? ".buddy-lane canvas" : ".calm-lane.is-plain", 10_000);
+      await idle();
+    };
+    const kind = () => page.evaluate(`document.querySelector("[data-calm-status]")?.dataset.calmStatus ?? null`);
+    const until = async (what, test, ms = 20_000) => {
+      const by = Date.now() + ms;
+      while (!(await test())) {
+        assert.ok(Date.now() < by, `timed out: ${what}; ${JSON.stringify(await page.evaluate(FINISH_READ).catch(() => null))}`);
+        await page.sleep(50);
+      }
+    };
+    const look = (here) => page.evaluate(`(() => { document.hasFocus = () => ${here}; window.dispatchEvent(new Event(${here ? '"focus"' : '"blur"'})); return true; })()`);
+    const read = () => page.evaluate(FINISH_READ);
+    const threads = await page.evaluate(`(async () => {
+      const at = (await (await fetch("/api/threads")).json()).threads.find((t) => t.title.includes(${JSON.stringify(OPEN)}));
+      const out = [];
+      for (const title of ["Fix the login form", "Write the release notes", "Trim the build"]) {
+        const res = await fetch("/api/threads", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ workspaceId: at.workspaceId, title, activeAgent: "antigravity" }) });
+        out.push((await res.json()).thread);
+      }
+      return out.map((t) => ({ id: t.id, title: t.title, workspaceId: t.workspaceId }));
+    })()`);
+    const statusOf = (id) => page.evaluate(`fetch("/api/runs/active").then((r) => r.json()).then((r) => r.threadStatuses.find((s) => s.threadId === ${JSON.stringify(id)})?.status ?? null)`);
+    /** Starts a run in another thread, without opening it. */
+    const start = async (thread, outcome, seconds) => {
+      fs.writeFileSync(agyReplay, ending(outcome, seconds));
+      await page.evaluate(`(() => { void fetch("/api/chat/stream", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ agent: "antigravity", explicitTarget: true, prompt: "Go", threadId: ${JSON.stringify(thread.id)}, workspaceId: ${JSON.stringify(thread.workspaceId)} }) }).then((r) => r.text()); return true; })()`);
+      await until(`${thread.title} works`, async () => (await statusOf(thread.id)) === "working");
+      await page.sleep(400); // the replay file is read when its process starts
+    };
+    /** Away while these end, then back. Returns the log two seconds after the line is up. */
+    const awayFor = async (outcomes, { before, back, settle = 3500 } = {}) => {
+      for (const [i, outcome] of outcomes.entries()) await start(threads[i], outcome, 3);
+      await page.evaluate(FINISH_WATCH);
+      await look(false);
+      const ends = { done: "done-unreviewed", failed: "error", asks: "needs-you" };
+      for (const [i, outcome] of outcomes.entries()) await until(`${threads[i].title} ended`, async () => (await statusOf(threads[i].id)) === ends[outcome]);
+      if (before) await before();
+      const still = (await read()).draws;
+      await page.sleep(500);
+      const drawnAway = (await read()).draws - still;
+      const shown = back ? back() : null;
+      await look(true);
+      await page.sleep(settle);
+      await shown;
+      return { ...(await read()), drawnAway };
+    };
+    const clear = async () => {
+      for (const t of threads) await page.evaluate(`fetch("/api/threads/${t.id}/status", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ event: "dismissed" }) }).then(() => true)`);
+      await page.sleep(7000);
+    };
+    const say = (what, log) => console.log(`  Finish ${what}: clips ${JSON.stringify(log.clips)}; pose ${log.rig.join(" > ")}; line ${JSON.stringify(log.lines)}; said ${JSON.stringify(log.own)} and ${JSON.stringify(log.back)}`);
+
+    // ---- in view, under and over 20 s ----
+    for (const [seconds, clip] of [[17, "nod"], [20, "hop"]]) {
+      await fresh();
+      fs.writeFileSync(agyReplay, ending("done", seconds));
+      await page.type('textarea[aria-label="Message"]', `A ${seconds} s run`);
+      await page.evaluate(FINISH_WATCH);
+      const sent = Date.now();
+      await page.press("Enter");
+      await until("the run is done", async () => (await kind()) === "done", 40_000);
+      const took = (Date.now() - sent) / 1000;
+      await shot?.(`finish-${clip}`);
+      await page.sleep(2500);
+      const log = await read();
+      say(`after ${took.toFixed(1)} s`, log);
+      await control(`A run ${seconds < 20 ? "under" : "over"} 20 s in view: ${clip}, once, and no card`, async () => {
+        assert.ok(seconds < 20 ? took < 19.9 : took >= 20, `it took ${took} s`);
+        assert.deepEqual(log.clips, [clip]);
+        assert.ok(log.own.at(-1).startsWith("Done"), JSON.stringify(log.own));
+        assert.deepEqual(log.back, []);
+      });
+    }
+
+    // ---- three successes while away: one line, one card, once ----
+    await fresh();
+    await page.sleep(7000);
+    const three = await awayFor(["done", "done", "done"], {
+      back: () => Promise.all([
+        record?.("return", { seconds: 4, fps: 16, selector: 'footer:has([data-craft="composer"])' }),
+        page.sleep(2400).then(() => shot?.("return-card"))
+      ])
+    });
+    say("back to three successes", three);
+    await control("Back to three successes: one wake, hop and card, one line, said once", async () => {
+      assert.equal(three.drawnAway, 0, "Soot moved while nobody looked");
+      assert.deepEqual(three.clips, ["return"]);
+      assert.ok(three.lines.includes("done: 3 done while you were away"), JSON.stringify(three.lines));
+      assert.deepEqual(three.back, ["3 done"]);
+      assert.equal(three.rig.at(-1), "celebrating");
+    });
+    await page.sleep(5000);
+    for (let i = 0; i < 2; i += 1) {
+      await look(false);
+      await page.sleep(400);
+      await look(true);
+      await page.sleep(1200);
+    }
+    const again = await read();
+    await page.evaluate(`(() => { location.reload(); return true; })()`);
+    await open();
+    await page.evaluate(FINISH_WATCH);
+    await page.sleep(2500);
+    const reloaded = await read();
+    await control("Leaving and coming back again, or a reload, replays nothing", async () => {
+      assert.deepEqual([again.clips, again.back], [["return"], ["3 done"]]);
+      assert.equal(await kind(), "idle");
+      assert.deepEqual([reloaded.clips, reloaded.back], [[], []]);
+    });
+
+    // ---- mixed: a question, a failure and a success ----
+    await clear();
+    await fresh();
+    const mixed = await awayFor(["done", "failed", "asks"]);
+    say("back to a mix", mixed);
+    await shot?.("return-mixed");
+    await control("Back to a mix: the question leads, the failure is named, and nothing celebrates", async () => {
+      assert.deepEqual(mixed.clips, []);
+      assert.ok(mixed.lines.includes("needs-you: 1 needs you · 1 failed · 1 done"), JSON.stringify(mixed.lines));
+      assert.ok(!mixed.rig.includes("celebrating"), mixed.rig.join(" > "));
+      assert.equal(mixed.rig.at(-1), "waiting");
+      assert.deepEqual(mixed.back, ["1 needs you, 1 failed, 1 done"]);
+    });
+    await page.sleep(5000);
+    await control("The success leaves the line, the question and the failure stay, and a click opens the question", async () => {
+      assert.equal((await read()).lines.at(-1), "needs-you: 1 needs you · 1 failed");
+      assert.deepEqual((await read()).back, mixed.back, "a shorter line was read out again");
+      await page.click("[data-calm-status] button.calm-status-line");
+      await until("the question's thread is open", () => page.evaluate(`Boolean(document.querySelector('[data-question-card="true"]'))`));
+      assert.match(await page.evaluate(`document.querySelector("[data-calm-status] .calm-status-line").textContent`), /^Needs you · Which port\?/);
+    });
+
+    // ---- the thread in view asks, another one finishes: its own words stay ----
+    const own = await awayFor(["done"]);
+    say("back to a question in view", own);
+    await shot?.("return-own-question");
+    await control("The question in view keeps its words; a success elsewhere stands behind it", async () => {
+      assert.equal(own.lines.at(-1), "needs-you: Needs you · Which port? · 1 failed · 1 done");
+      assert.equal(own.back.at(-1), "Done. Fix the login form", "the old failure was read out again");
+      assert.deepEqual(own.clips, []);
+      assert.equal(own.rig.at(-1), "waiting");
+    });
+
+    // ---- a failure alone ----
+    await clear();
+    await fresh();
+    const failed = await awayFor(["failed"]);
+    say("back to a failure", failed);
+    await shot?.("return-failed");
+    await control("Back to a failure: Failed and its thread, no clip", async () => {
+      assert.ok(failed.lines.includes("failed: Failed · Fix the login form"), JSON.stringify(failed.lines));
+      assert.deepEqual([failed.clips, failed.rig.at(-1)], [[], "dizzy"]);
+    });
+
+    // ---- after two hours, with Reduce Motion, in Quiet: the line alone ----
+    await clear();
+    await fresh();
+    const late = await awayFor(["done"], { before: () => page.evaluate(`(() => { const r = JSON.parse(localStorage.getItem("hub.return")); r.leftAt -= 2 * 3600_000 + 1000; localStorage.setItem("hub.return", JSON.stringify(r)); return true; })()`) });
+    say("back after two hours", late);
+    await control("Back after two hours: the line says it and Soot plays nothing", async () => {
+      assert.ok(late.lines.includes("done: Done · Fix the login form"), JSON.stringify(late.lines));
+      assert.deepEqual([late.clips, late.back], [[], ["Done. Fix the login form"]]);
+    });
+    await clear();
+    await page.setMedia({ theme, reducedMotion: true });
+    await fresh();
+    const calmer = await awayFor(["done", "done"]);
+    say("with Reduce Motion", calmer);
+    await shot?.("return-reduce-motion");
+    await control("Reduce Motion: the same line, one still pose, no clip", async () => {
+      assert.ok(calmer.lines.includes("done: 2 done while you were away"), JSON.stringify(calmer.lines));
+      assert.deepEqual([calmer.clips, calmer.rig.at(-1)], [[], "celebrating"]);
+      assert.ok(calmer.draws <= 2, `Soot drew ${calmer.draws} times`);
+    });
+    await page.setMedia({ theme, reducedMotion: false });
+    await clear();
+    await fresh("quiet");
+    const quiet = await awayFor(["done", "asks"]);
+    say("in Quiet", quiet);
+    await shot?.("return-quiet");
+    await control("Quiet: the plain capsule says the same, without Soot", async () => {
+      assert.ok(quiet.lines.includes("needs-you: 1 needs you · 1 done"), JSON.stringify(quiet.lines));
+      assert.deepEqual([quiet.clips, quiet.draws], [[], 0]);
+    });
+    await page.evaluate(`(() => { localStorage.removeItem("calmUi"); localStorage.setItem("hub.companion.mode", "on"); return true; })()`);
+  }
 
   async function original() {
   // ---- Run 1: On ---------------------------------------------------------------------

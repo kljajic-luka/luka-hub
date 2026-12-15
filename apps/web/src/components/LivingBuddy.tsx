@@ -11,8 +11,9 @@ import {
 } from "react";
 import { usePrefersReducedMotion } from "../mascot/PixelBuddyCanvas.tsx";
 import { askFlourish, watchDecorationHold } from "../motion/governor.ts";
-import { durationToken, hopsForRun } from "../motion/tokens.ts";
+import { calmHopsForRun, durationToken, hopsForRun } from "../motion/tokens.ts";
 import type { Gaze } from "../mascot/rig/motion.ts";
+import type { FinishClip } from "../mascot/rig/idleSpec.ts";
 import type { PixelBuddyControls } from "../mascot/rig/renderer.ts";
 import type {
   AgentActivityItem,
@@ -47,6 +48,7 @@ import {
   setCompanionMode,
   type CompanionPill
 } from "../utils/companionPolicy.ts";
+import type { ReturnOutcome } from "../utils/returnResult.ts";
 import { waitingSoot } from "../utils/waitingTimeline.ts";
 import { useCalmUi } from "../utils/calmUi.ts";
 import { haptic, hapticFor, hasNativeApp, runEndHaptic } from "../utils/haptics.ts";
@@ -66,6 +68,8 @@ import { WhatsHappeningCard } from "./WhatsHappeningCard.tsx";
  * the event, at most once per 30 s and never while Luka types (utils/companionPolicy.ts).
  * Tap (or long-press on iPhone) opens the What's happening card; right-click sets
  * On / Quiet / Off or hides it for the session.
+ * With Calm UI on a finish is one short clip of Soot's, and coming back to finished work wakes
+ * him once with a small card (ADR 0066 decision 6).
  */
 
 interface LivingBuddyProps {
@@ -110,6 +114,8 @@ interface LivingBuddyProps {
   calmSlot?: ReactNode;
   /** A status is showing: Soot opens What's happening. */
   calmActive?: boolean;
+  /** Luka is back and the line says what ended meanwhile (slice 09): its worst outcome, one id per return. */
+  returned?: { id: string; kind: ReturnOutcome; animates: boolean } | null;
 }
 
 /** Buddy hit box; the 32 px sprite sits at its bottom, feet on the composer edge. */
@@ -121,6 +127,8 @@ const FINISH_SETTLE_MS = 6000;
 const DIZZY_CALM_MS = 2400;
 const WAVE_REPEAT_MS = 20_000;
 const LONG_PRESS_MS = 450;
+/** A failure or a question elsewhere never wears the happy face. */
+const RETURN_POSE: Record<ReturnOutcome, MascotState> = { "needs-you": "waiting", failed: "dizzy", done: "celebrating" };
 /** Walking pace along the edge, px per second: an amble, never a dash. */
 const WALK_PX_PER_S = 34;
 
@@ -197,7 +205,8 @@ export function LivingBuddy({
   onOpenMascotLab,
   calm = false,
   calmSlot = null,
-  calmActive = false
+  calmActive = false,
+  returned = null
 }: LivingBuddyProps) {
   const reducedMotion = usePrefersReducedMotion();
   // Calm UI limits every optional effect here (ADR 0066 slice 02); without it they play as before.
@@ -283,7 +292,9 @@ export function LivingBuddy({
 
   // A long run: sit and blink, progress lives in the status line (report 5.5).
   const sits = calm ? wait?.phase === "sitting" : sitting;
-  const liveState: MascotState = sits && streaming && !hasError ? "sitting" : mood.state;
+  const ownState: MascotState = sits && streaming && !hasError ? "sitting" : mood.state;
+  // Back after a while: his pose is the worst of what the line says, unless a run works here.
+  const liveState: MascotState = returned && !streaming ? RETURN_POSE[returned.kind] : ownState;
   const shownStateRef = useRef<MascotState>(liveState);
   const rigState: MascotState = wait?.phase === "quiet" ? shownStateRef.current : liveState;
   shownStateRef.current = rigState;
@@ -710,17 +721,31 @@ export function LivingBuddy({
     const anim = hop();
     return () => anim?.cancel();
   }, [limited, finishActive, reducedMotion, hop]);
-  // With the limits on a finished run gets one celebration: the hop after a long run, or the
-  // nod when the run was short or the hop is used up. The status line has already said Done.
-  celebrateRef.current = (runMs) => {
-    if (!limited || !bodyRef.current) return;
-    if (hopsForRun(runMs)) {
-      const answer = askFlourish("finish-hop", { event: about });
-      if (answer.granted) hop();
+  // With the limits on a finish is one clip of the rig (slice 09): the hop after a run of 20 s or
+  // more, or the nod when the run was short or the hop is used up. The line has already said Done.
+  // For the checks: the clip is drawn on a canvas, so the lane says which one played.
+  const playFinish = useCallback((effect: "finish-hop" | "finish-nod" | "return-card", event: string | undefined) => {
+    const play = (clip: FinishClip) => {
+      if (rigControlsRef.current?.playFinish(clip)) laneRef.current?.setAttribute("data-finish", clip);
+    };
+    if (effect !== "finish-nod") {
+      const answer = askFlourish(effect, { event });
+      if (answer.granted) play(effect === "return-card" ? "return" : "hop");
       if (answer.held !== "cap" && answer.held !== "cooldown") return;
     }
-    if (askFlourish("finish-nod", { event: about }).granted) rigControlsRef.current?.boop();
+    if (askFlourish("finish-nod", { event }).granted) play("nod");
+  }, []);
+  celebrateRef.current = (runMs) => {
+    if (!limited || !bodyRef.current) return;
+    // Something else still waits or failed: the line leads with that, so this finish stays quiet.
+    if (returned && returned.kind !== "done") return;
+    playFinish(calmHopsForRun(runMs) ? "finish-hop" : "finish-nod", about);
   };
+  // Back to finished work: one wake, hop and card for all of it, or the nod when that is used up.
+  const returnClip = returned?.animates ? returned.id : null;
+  useEffect(() => {
+    if (returnClip) playFinish("return-card", returnClip);
+  }, [returnClip, playFinish]);
 
   // ---- Tap and long-press -----------------------------------------------------------
 

@@ -16,6 +16,7 @@
 //
 // At rest on that clock the full-size buddy lives (ADR 0066 slice 07, idle.ts): it blinks,
 // breathes, glances, fidgets, follows the pointer and falls asleep, exactly as the approved mock.
+// A finish is one clip on the same clock (slice 09, `playFinish`), then Soot stands still, pleased.
 import atlasUrl from "./atlas.png";
 import {
   advanceIdleLife,
@@ -31,7 +32,7 @@ import {
   settleIdleLife,
   type IdleLife
 } from "./idle.ts";
-import type { Fidget, IdlePose } from "./idleSpec.ts";
+import { PLEASED_POSE, finishPose, finishTicks, type Fidget, type FinishClip, type IdlePose } from "./idleSpec.ts";
 import {
   createLifeDirector,
   nextLifeEventFrame,
@@ -81,10 +82,13 @@ export type BuddyMode = "full" | "mini" | "still";
 
 /**
  * With Calm UI on the canvas is this many rig pixels larger than the 64 grid on every side: the
- * mock's sway reaches one art pixel past the left edge, its hop one past the top and its sleep
- * Z two past the right.
+ * mock's sway reaches one art pixel past the left edge, a finish's hop six past the top and the
+ * summary card eight past the right.
  */
-export const RIG_PAD = 8;
+export const RIG_PAD = 16;
+
+/** A finish asked for a moment before its state arrives waits this long for it, then is dropped. */
+const FINISH_WAIT_MS = 500;
 
 /**
  * Why a buddy on the shared clock holds still. `still`: it can be seen, so news (a question,
@@ -108,6 +112,13 @@ export interface PixelBuddyControls {
   playFidget(fidget: Fidget): void;
   /** At rest on the shared clock: fall asleep now (the mock's "Sleep now"). */
   sleepNow(): void;
+  /**
+   * On the shared clock: play a finish once (slice 09). It shows on the celebrating or the idle
+   * pose only, so a question or a failure can never wear it. False when nothing may move.
+   */
+  playFinish(clip: FinishClip): boolean;
+  /** The finish that is playing now, or null. */
+  readonly finishing: FinishClip | null;
   /** The pose of its life at rest as last drawn, or null when something else is showing. */
   readonly idlePose: IdlePose | null;
   /** Draw calls since mount, for the Lab's idle-cost readout. */
@@ -149,6 +160,10 @@ export class PixelBuddy implements PixelBuddyControls {
   private idle: IdleLife | null = null;
   private cursor: IdleLife["cursor"] = null;
   private shownIdlePose: IdlePose | null = null;
+  /** The finish that is playing, from its first frame. */
+  private finish: { clip: FinishClip; start: number } | null = null;
+  /** A finish whose state has not arrived yet. */
+  private queued: { clip: FinishClip; until: number } | null = null;
   private readonly onIdleBehaviour?: (behaviour: IdleBehaviour) => void;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private elapsedFrames = 0;
@@ -237,6 +252,10 @@ export class PixelBuddy implements PixelBuddyControls {
       calmPose: false,
       still: this.resting()
     };
+    const queued = this.queued;
+    this.queued = null;
+    if (!this.takesFinish()) this.finish = null;
+    else if (queued && this.now() <= queued.until && !this.resting()) this.finish = { clip: queued.clip, start: frame };
     this.life = resetLifeForState(this.life, state, frame, this.random);
     if (news || !this.resting()) this.render();
   }
@@ -245,6 +264,8 @@ export class PixelBuddy implements PixelBuddyControls {
     const effectiveReduced = reduced || this.mode === "still";
     if (effectiveReduced === this.t.reducedMotion) return;
     const frame = this.frame();
+    this.finish = null;
+    this.queued = null;
     this.t = {
       ...this.t,
       reducedMotion: effectiveReduced,
@@ -279,8 +300,31 @@ export class PixelBuddy implements PixelBuddyControls {
     this.render();
   }
 
+  playFinish(clip: FinishClip): boolean {
+    if (!this.clock || this.mode !== "full" || this.disposed || this.t.reducedMotion || this.resting() || this.unseen()) return false;
+    if (!this.takesFinish()) {
+      this.queued = { clip, until: this.now() + FINISH_WAIT_MS };
+      return true;
+    }
+    this.finish = { clip, start: this.frame() };
+    this.render();
+    return true;
+  }
+
+  get finishing(): FinishClip | null {
+    return this.finish?.clip ?? null;
+  }
+
+  private takesFinish(): boolean {
+    return this.t.state === "celebrating" || this.t.state === "idle";
+  }
+
   boop(): void {
     if (this.t.reducedMotion || this.disposed || this.resting()) return;
+    if (this.pleased()) {
+      if (!this.finish) this.playFinish("nod");
+      return;
+    }
     const frame = this.frame();
     this.t = { ...this.t, frame, boopStart: frame, blink: null };
     this.render();
@@ -444,6 +488,8 @@ export class PixelBuddy implements PixelBuddyControls {
       if (!this.clock || this.disposed) return;
       // It stops where it stands, but never with its eyes shut or a hand half raised.
       this.t = { ...this.t, blink: null, moment: null, boopStart: null };
+      this.finish = null;
+      this.queued = null;
       if (this.idle) this.idle = settleIdleLife(this.idle);
       this.render();
     }
@@ -479,6 +525,11 @@ export class PixelBuddy implements PixelBuddyControls {
     return this.clock !== null && this.mode === "full" && this.t.state === "idle" && !this.t.reducedMotion && !this.t.calmPose && this.hostGaze === null;
   }
 
+  /** A finish on the shared clock at full size: the mock's poses, not the old loop. */
+  private pleased(): boolean {
+    return this.clock !== null && this.mode === "full" && this.t.state === "celebrating" && !this.t.reducedMotion && !this.t.calmPose;
+  }
+
   /** A frame as milliseconds of the buddy's own clock. */
   private msAt(frame: number): number {
     return Math.round((frame * 1000) / FPS);
@@ -491,6 +542,16 @@ export class PixelBuddy implements PixelBuddyControls {
     if (this.unseen()) return;
     const frame = this.frame();
     const resting = this.resting();
+    const step = this.finish ? Math.floor((frame - this.finish.start) / TICK_FRAMES + 1e-6) : 0;
+    if (this.finish && step >= finishTicks(this.finish.clip)) this.finish = null;
+    if (this.finish || this.pleased()) {
+      this.idle = null;
+      this.shownIdlePose = null;
+      this.t = { ...this.t, frame };
+      this.draw(idleOps(this.finish ? finishPose(this.finish.clip, step) : PLEASED_POSE));
+      if (this.finish) this.wakeAt(this.finish.start + (step + 1) * TICK_FRAMES);
+      return;
+    }
     const lives = this.livesAtRest();
     if (!lives) this.idle = null;
     else if (!this.idle) this.idle = createIdleLife(this.msAt(frame));
@@ -520,6 +581,11 @@ export class PixelBuddy implements PixelBuddyControls {
         next = Math.min(next, nextLife ?? Infinity);
       }
     }
+    this.wakeAt(next);
+  }
+
+  /** Draw again at this frame, unless it is held still or nothing is due. */
+  private wakeAt(next: number): void {
     if (this.runningSince === null) return;
     if (!Number.isFinite(next)) return;
     const framesAway = Math.max(0, next - this.exactFrame());

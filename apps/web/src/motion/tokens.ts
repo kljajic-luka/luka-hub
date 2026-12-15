@@ -78,3 +78,11 @@ export const HOP_MIN_RUN_MS = 60_000;
 export function hopsForRun(runMs: number): boolean {
   return Number.isFinite(runMs) && runMs > HOP_MIN_RUN_MS;
 }
+/**
+ * With Calm UI on, from 20 seconds (ADR 0066 decision 6): the flourish limits keep it rare. This
+ * is the picture only; when a notification, a haptic or a sound fires is ADR 0048 §14's.
+ */
+export const CALM_HOP_MIN_RUN_MS = 20_000;
+export function calmHopsForRun(runMs: number): boolean {
+  return Number.isFinite(runMs) && runMs >= CALM_HOP_MIN_RUN_MS;
+}

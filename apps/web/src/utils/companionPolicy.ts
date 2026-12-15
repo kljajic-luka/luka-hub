@@ -195,6 +195,8 @@ export const FLOURISHES = {
   "finish-hop": { channel: "visual", tier: "big", group: "finish", cooldownMs: 30_000 },
   /** Soot's small nod after a short run, or when the hop is used up. */
   "finish-nod": { channel: "visual", tier: "small", group: "finish", cooldownMs: 30_000 },
+  /** Soot waking, hopping and holding the summary card when Luka is back (ADR 0066 slice 09). */
+  "return-card": { channel: "visual", tier: "big", group: "finish", cooldownMs: 30_000 },
   /** The raised hand waving again. The pose and the line stay for as long as the question does. */
   "needs-you-wave": { channel: "visual", tier: "small", cooldownMs: 15_000, perEvent: 3 },
   /** Soot walking along the message bar (the phone layout). */
@@ -216,6 +218,7 @@ export type FlourishId = keyof typeof FLOURISHES;
 export const FLOURISH_NAMES: Record<FlourishId, string> = {
   "finish-hop": "Soot's hop",
   "finish-nod": "Soot's nod",
+  "return-card": "Soot's welcome back",
   "needs-you-wave": "Soot's wave",
   stroll: "Soot's walk",
   "wait-glance": "Soot's glance",

@@ -1,6 +1,6 @@
 # Calm and fun execution plan
 
-Codex with Luka, 2026-12-13. Design accepted in [ADR 0066](../adr/0066-calm-and-fun.md). Slices 01 to 08 and 11 implemented. Next is 09.
+Codex with Luka, 2026-12-13. Design accepted in [ADR 0066](../adr/0066-calm-and-fun.md). Slices 01 to 09 and 11 implemented. Next is 10a.
 
 **Home refinement, 2026-12-14.** [ADR 0067](../adr/0067-home-workspace.md) and [Workspace B](2026-12-14-home-workspace/README.md) refine the Home portions of this plan. For 10 through 13, 16 and 20 use the [scoped kickoffs](2026-12-14-home-workspace/sessions/README.md) in place of the broad prompts below. Retain their checks, ledger rows and stop gates. Complete every sub-slice before advancing. No change to the 05 review gate, intervening work or 21.
 
@@ -82,7 +82,7 @@ The rules are pure functions at the end of `apps/web/src/utils/companionPolicy.t
 
 | Effect | Kind | Limit |
 |---|---|---|
-| Soot's hop (run over 60 s until slice 09) | big | 6 in 24 hours and one per 30 minutes, shared by every big moment; once per run |
+| Soot's hop (a run of 20 s or more since slice 09) and his return with the card | big | 6 in 24 hours and one per 30 minutes, shared by every big moment; once per run |
 | Soot's nod (shorter run, or the hop is used up) | small | 30 s after any finish celebration |
 | Soot's wave at a question | small | 3 per question, 15 s apart; the raised hand and the line stay |
 | Soot's walk (phone layout) | small | Freezes only |
@@ -285,6 +285,27 @@ Stop here if a short turn flashes, a step is invented or the view shifts.
 ```
 
 ### 09. Finish and return
+
+Implemented 2026-12-15, behind `calmUi`. The hop and the nod are wherever Soot is; the return is on the Mac thread, where the status slot is. With Calm UI off the hop is as before: after a run of over 60 s, and nothing on return.
+
+| When | The slot | Soot |
+|---|---|---|
+| A run of 20 s or more ends in view | "Done · 3 files changed" at once | the 12-frame hop (1.5 s), then he stands pleased |
+| A shorter run, or the hop is used up | the same | a nod, 4 frames |
+| Back within two hours, all of it succeeded | one line: "3 done while you were away", or "Done" and the thread's name for one | two frames waking, the hop, then the card for one second (2.75 s in all) |
+| Back after two hours | the same line | stands pleased, no clip |
+| Back to anything that failed or waits | the worst first: "1 needs you · 1 failed · 1 done". A click opens it | slumped or hand raised, never a clip |
+| The thread in view asks, failed or works | its own words first, the rest behind them ("Needs you · Which port? · 1 done") | his pose for the worst of them |
+
+Away means the window is hidden or not in front, or the page is closed. The record (`hub.return` on this device) holds when he left and up to when everything has been told, so a reload, a second window or a quick second trip replays nothing. Finished work leaves the line after 6.5 s. A failure stays until it is opened or a new run starts in the thread in view; a question stays until it is answered or opened. A run he stopped himself is no result. The rules are pure functions in `apps/web/src/utils/returnResult.ts`; `useReturnResult.ts` watches the window.
+
+**Where the ADR decides, not the mock.** The mock shows its card after every hop and holds its words back until the hop lands. The ADR gives the card to a return only, and slice 02 never lets an effect delay the news, so the words show at once. The mock's "Tests passed" is not shown: no engine reports that as a fact yet. The card and the hop share one limit (6 in 24 hours, 30 minutes apart); when it is used up Soot nods.
+
+**Notifications, haptics and sounds** keep ADR 0048 §14's numbers; a test holds them.
+
+**Proof.** `apps/web/test/idleLife.test.ts` runs the mock's own script and compares every tick of the hop, the nod and the return pixel for pixel. `apps/web/test/returnResult.test.ts` holds 19.9 and 20 s, two hours, every mix of outcomes against every status of the thread in view, reloads, a second window, a hub that answers late, and 40 returns with 12 completions each (one clip per return, six big moments). `ops/qa/scripts/companion-behaviour.mjs` (`QA_COMPANION=finish`) does it in a real hub with real runs that overlap. The craft check `keyboard-motion` holds the 20 s hop on every PR.
+
+**Not verified:** VoiceOver by ear, the Mac app's own window and a real iPhone (the checks run in headless Chrome, where leaving the window is simulated).
 
 ```text
 Run slice 09 of docs/ideas/2026-12-13-calm-and-fun-execution-plan.md only. Fable 5.2, high effort.
