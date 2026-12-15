@@ -1,3 +1,4 @@
+import { inboxEntries, reviewLink, scopedThread } from "../src/utils/macInbox.ts";
 import { describe, expect, it } from "vitest";
 import type { ThreadStatusView, UnseenThreadUpdate } from "../src/api.ts";
 import type { AccountSnapshot, AgentAlert, AutoRunGlance, AutoRunState, PendingReviewSummary, RunSnapshot, ThreadRecord, ThreadWorktreeSummary } from "../src/types.ts";
@@ -543,5 +544,51 @@ describe("parity with the old Home lists: nothing they show disappears", () => {
         if (s.status === "error" && !runningMap.has(id) && t && !t.archivedAt && !t.autoRunId) expect(rowOf.has(`thread:${id}`)).toBe(true);
       }
     }
+  });
+});
+
+describe("Mac Inbox (Calm 10f)", () => {
+  it("P04/P13 keeps every joined fact and overlaps, even when a late snapshot reorders the list", () => {
+    const threads = [thread("one"),thread("two"),thread("failed"),thread("merge")];
+    const initial=inputs({
+      activity:activity({statuses:new Map([status("one","needs-you",iso(-10),"plan"),status("two","needs-you",iso(-5),"question"),status("failed","error",iso(-20))]),pendingReviews:[proposal("review","two",iso(-2))]}),
+      worktrees:{freshness:"current",byThread:{two:wt("two",2),merge:wt("merge",0,1)}},
+      drafts:{two:"Keep me"},
+      usage:{freshness:"current",accounts:[account("claude", quota(0.82))]},
+      autoRuns:{freshness:"current",state:autoState(glance({running:[{key:"j1",title:"Job",runId:"ar-1",startedAt:iso(-8),now:"Testing",step:1,steps:["a","b","c"]}]}))}
+    },threads);
+    const rows=(input:HomeInputs)=>inboxEntries(homeState(input),[],threads,[],"2026-12-15",["2026-12-14","2026-12-15"]);
+    const all=rows(initial);
+    expect(new Set(all.map(r=>r.key)).size).toBe(all.length);
+    expect(all.slice(0,3).map(r=>r.key)).toEqual(["thread:one","thread:two","thread:failed"]);
+    expect(all[1].row?.facts.map(f=>f.kind).sort()).toEqual(["proposal","uncommitted","unsent-draft","wait"]);
+    expect(all[1].filters).toEqual(["followUp","reviews"]);
+    expect(all.filter(r=>r.filters.includes("reviews")).map(r=>r.key)).toEqual(["thread:two","thread:merge","ci"]);
+    expect(all.filter(r=>r.filters.includes("autoRuns")).map(r=>r.key)).toEqual(["auto-run:ar-1"]);
+    expect(all.filter(r=>r.date)).toHaveLength(2);
+    expect(all.some(r=>r.key==="usage:claude")).toBe(true);
+    const next=rows({...initial,health:{freshness:"current",alerts:[{id:"blocked",level:"error",title:"Offline",line:"Unavailable",since:iso(-1)}]}});
+    const keys=(list:typeof all)=>list.map(r=>r.key);
+    expect(next[0].key).toBe("alert:blocked");
+    expect(reconcileSelection(keys(all),keys(next),"thread:two")).toBe("thread:two");
+    expect(reconcileSelection(keys(all),keys(next).filter(k=>k!=="thread:two"),"thread:two")).toBe("thread:failed");
+    expect(homeState({...initial,activity:{...initial.activity,freshness:"offline"}}).checking).toContain("activity");
+  });
+
+  it("P08 never resolves a deleted, archived or moved target by display title",()=>{
+    const original=thread("one",{title:"Same"});
+    const row=homeState(inputs({drafts:{one:"Preserve"}},[original])).rows[0];
+    expect(scopedThread(row,[original])).toBe(original);
+    expect(scopedThread(row,[thread("two",{title:"Same"})])).toBeUndefined();
+    expect(scopedThread(row,[{...original,archivedAt:iso(-1)}])).toBeUndefined();
+    expect(scopedThread(row,[{...original,workspaceId:"other"}])).toBeUndefined();
+  });
+
+  it("P20 pins links to repository and number, never grants merge from a cached check",()=>{
+    const pr={subject:"pr:org/repo#2",lastSeenAt:iso(-5),data:{repo:"org/repo",number:2,checks:"passing",headSha:"old",url:"https://other.invalid"}};
+    expect(reviewLink(pr)).toBe("https://github.com/org/repo/pull/2");
+    expect(reviewLink({...pr,data:{...pr.data,headSha:"new",checks:"failing"}})).toBe(reviewLink(pr));
+    expect(reviewLink({...pr,data:{repo:"org/repo",runId:7}})).toBe("https://github.com/org/repo/actions/runs/7");
+    for(const repo of ["org/..","org/ab?c","org/repo/extra"]) expect(reviewLink({...pr,data:{...pr.data,repo}})).toBeNull();
   });
 });

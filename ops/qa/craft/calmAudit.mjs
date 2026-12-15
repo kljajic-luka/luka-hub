@@ -248,7 +248,7 @@ export async function auditCalm(browser, scratch, out) {
           try {
             page = await openCalmPage(browser, hub.base, {
               theme, width, scale: mobile ? 2 : 1, calm: !legacy, thread: false,
-              ready: legacy ? [] : [`[data-usage-pill][title*="${fixture === "idle" ? 22 : 95}%"]`, ...(mobile ? [] : ['aside [data-project-row="qa-studio"]'])]
+              ready: legacy ? [] : [!mobile ? `[data-usage-anchor][data-usage-title*="${fixture === "idle" ? 22 : 95}%"]` : `[data-usage-pill][title*="${fixture === "idle" ? 22 : 95}%"]`, ...(mobile ? [] : ['aside [data-project-row="qa-studio"]'])]
             });
           } catch (err) {
             const msg = errorText(err);

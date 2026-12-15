@@ -33,6 +33,10 @@ export function useAppCommands(state: CommandState, actions: CommandActions): Ap
     const win = window as ShellWindow;
     const run = (command: AppCommand | null | undefined, via: CommandSource = "keyboard"): boolean => {
       if (!command) return false;
+      // Keep draft/project editors isolated from app-wide navigation, including native menu keys.
+      const focused = document.activeElement;
+      if (focused?.closest("[data-mac-inbox]") && focused.matches("input,textarea,select,[contenteditable=true]")) return false;
+      if (command.id === "home" && command.label === "Inbox" && document.querySelector('[role="dialog"]:not([data-mac-inbox])')) return false;
       win.__lukaCommandLog?.push(command.id);
       command.run(via);
       return true;

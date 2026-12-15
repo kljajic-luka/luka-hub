@@ -32,6 +32,7 @@ interface WireShortcut {
   ctrl: boolean;
 }
 export interface WireCommand {
+  hideToolbarButton?: boolean;
   id: string;
   title: string;
   menu: string;
@@ -54,6 +55,7 @@ export function wireCommands(commands: readonly AppCommand[]): WireCommand[] {
       section: c.section,
       submenu: c.submenu ?? null,
       checked: Boolean(c.checked),
+      ...(c.hideToolbarButton ? {hideToolbarButton:true} : {}),
       shortcuts: [c.shortcut, ...(c.aliases ?? [])].filter((s): s is Shortcut => Boolean(s)).map(wireShortcut)
     }))
     .sort((a, b) => a.section - b.section);

@@ -1,3 +1,4 @@
+import type { MorningOfferHome } from "../hooks/useMorningOffer.ts";
 import { Check, ChevronDown, ChevronUp, Pencil, Sunrise, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { fetchMorningBrief, setMorningBriefVerdict } from "../api.ts";
@@ -32,12 +33,15 @@ const savingLabel: Record<VerdictInput["verdict"], string> = {
 export function MorningBriefCard({
   className = "mx-auto mt-3 max-w-3xl",
   openedDate = null,
+  homeVerdict,
   onVerdictSaved
 }: {
   className?: string;
   openedDate?: string | null;
+  homeVerdict?: MorningOfferHome["verdict"];
   onVerdictSaved: (message: string) => void;
 }) {
+  const [seenRevision, setSeenRevision] = useState<number>();
   const [loadStatus, setLoadStatus] = useState<"loading" | "loaded" | "error">("loading");
   const [brief, setBrief] = useState<MorningBriefRecord | null>(null);
   const [dismissed, setDismissed] = useState<string | null>(() => readDismissedBrief());
@@ -79,14 +83,16 @@ export function MorningBriefCard({
     const revision = ++loadRevision.current;
     if (openedDate) setLoadStatus("loading");
     try {
-      const res = await fetchMorningBrief(openedDate ?? undefined);
+      let res = await fetchMorningBrief(openedDate ?? undefined);
+      if (homeVerdict && !openedDate && res.brief) res = await fetchMorningBrief(res.brief.date);
       if (revision !== loadRevision.current) return;
+      setSeenRevision(res.revision);
       setBrief(res.enabled ? res.brief : null);
       if (openedDate) setLoadStatus("loaded");
     } catch {
       if (openedDate && revision === loadRevision.current) setLoadStatus("error");
     }
-  }, [openedDate]);
+  }, [openedDate,homeVerdict]);
 
   useEffect(() => {
     void load();
@@ -148,7 +154,24 @@ export function MorningBriefCard({
     setSaving(input.verdict);
     setError(null);
     try {
-      const saved = await setMorningBriefVerdict(brief.date, input);
+      let saved: MorningBriefRecord;
+      if (homeVerdict) {
+        if (seenRevision === undefined) throw new Error("Version unavailable. Reopen the brief.");
+        const version = { date: brief.date, revision: seenRevision };
+        const result = await homeVerdict(input.verdict === "edited"
+          ? {...version, verdict:"edited", markdown:input.markdown ?? ""}
+          : input.verdict === "rejected"
+            ? {...version, verdict:"rejected", reason:input.reason ?? ""}
+            : {...version, verdict:"approved"});
+        if (result.outcome === "invalid") throw new Error(result.message);
+        if (result.outcome === "unknown") throw new Error("No confirmation. Check the brief before retrying.");
+        setSeenRevision(result.revision);
+        if (result.outcome === "conflict") {
+          setBrief(result.brief);
+          throw new Error("The brief changed (" + result.brief.status + "). Review the latest version before saving again.");
+        }
+        saved = result.brief;
+      } else saved = await setMorningBriefVerdict(brief.date, input);
       setBrief(saved);
       setMode("idle");
       onVerdictSaved(saved.status === "edited" ? "Morning brief edit saved" : `Morning brief ${saved.status}`);
@@ -288,10 +311,11 @@ export function MorningBriefCard({
           void submit({ verdict: "rejected", reason: reason.trim() || undefined });
         }}>
           <label className="block">
-            <span className="mb-1 block">Reason for rejecting (optional)</span>
+            <span className="mb-1 block">Reason for rejecting{homeVerdict ? "" : " (optional)"}</span>
             <FieldWithCopy value={reason} label="rejection reason">
               <input
                 ref={rejectField}
+                required={!!homeVerdict}
                 value={reason}
                 onChange={(event) => setReason(event.target.value)}
                 readOnly={busy}
@@ -305,7 +329,7 @@ export function MorningBriefCard({
             <button type="button" className="btn btn-sm btn-ghost min-h-[44px] md:min-h-0" onClick={cancelForm} disabled={busy}>
               Cancel
             </button>
-            <button type="submit" className="btn btn-sm min-h-[44px] md:min-h-0" aria-disabled={busy}>
+            <button type="submit" className="btn btn-sm min-h-[44px] md:min-h-0" disabled={!!homeVerdict && !reason.trim()} aria-disabled={busy}>
               {saving === "rejected" ? savingLabel.rejected : <><X className="h-3.5 w-3.5" aria-hidden /> Reject</>}
             </button>
           </div>

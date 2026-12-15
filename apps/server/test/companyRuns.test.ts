@@ -317,7 +317,7 @@ describe("a Go", () => {
 describe("the card's routes", () => {
   const api = (s: ReturnType<typeof setup>) => {
     const app = new Hono();
-    registerCompanyRoutes(app, { targets: companyTargets({}, s.root), stateDir: s.stateDir, store: s.db.companyFindings, now: () => new Date("2026-12-11T07:15:00Z") });
+    registerCompanyRoutes(app, { targets: companyTargets({}, s.root), workspaceFor: (dir) => dir === path.join(s.root, "projects", "MaliRitam") ? "exact-repo" : undefined, stateDir: s.stateDir, store: s.db.companyFindings, now: () => new Date("2026-12-11T07:15:00Z") });
     return app;
   };
   const decide = (app: Hono, id: number, decision: string) =>
@@ -327,6 +327,7 @@ describe("the card's routes", () => {
     const s = setup();
     const app = api(s);
     const body = (await (await app.request("/api/company")).json()) as { projects: { proposals: { id: number; shot?: string; isNew: boolean }[] }[] };
+    expect(body.projects[0]).toMatchObject({workspaceId: "exact-repo"});
     const [proposal] = body.projects[0].proposals;
     expect(proposal).toMatchObject({ id: s.finding.id, isNew: true });
     expect((await app.request(proposal.shot!)).headers.get("content-type")).toBe("image/png");

@@ -16,8 +16,8 @@ Use the 13 prompts below in place of the broad 10, 11, 12, 13, 16 and 20 prompts
 | 10d | Morning delivery and verdicts | 10c | Opus 5.5 | Built 2026-12-15 behind `calmUi`, not drawn yet. One offer per local date across surfaces, Later and opening apart from verdicts, Home verdicts on the version they saw; see the plan's slice 10 |
 | 10e | Mac Home composer and Flow | 10d | Fable 5.2 | Built 2026-12-15 behind `calmUi`. Home B on New: the centred bar, five controls, one story from Home's state, Flow under the bar; Inbox keeps the old Home until 10f; see the plan's slice 10 |
 | 10e2 | Fuller Soot and apricot eyes | 10e | Fable 5.2 | Built behind `calmUi`. See slice 10 and the `mascotRig`, `idleLife` and `calm-home` checks |
-| 10f | Mac Inbox and project parity | 10e | Fable 5.2 | Planned |
-| 11 | Sidebar and mini Soot | 10f | Fable 5.2 | Built 2026-12-14, ahead of 10a to 10f at Luka's request. It reads no Home state. Left for the Home batch: the Mac Inbox page behind the Inbox row, and the draft-destination tint |
+| 10f | Mac Inbox and project parity | 10e and 10e2 | Fable 5.2 | Built behind `calmUi`. [Route record and checks](../inbox-proof.md) |
+| 11 | Sidebar and mini Soot | 10f | Fable 5.2 | Built 2026-12-14, ahead of 10a to 10f at Luka's request. It reads no Home state. The Home batch supplies the draft destination and Inbox |
 | 12a | iPhone root and sheets | 11 | Fable 5.2 | Planned |
 | 12b | Native composer and voice parity | 12a | Fable 5.2 | Planned |
 | 13 | Palette and native menus | 12b | Fable 5.2 | Planned |

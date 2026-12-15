@@ -11,6 +11,7 @@ import { projectView } from "../../company/view.js";
 
 export interface CompanyRoutesOptions {
   targets: CompanyTarget[];
+  workspaceFor?: (dir: string) => string | undefined;
   stateDir: string;
   store: CompanyFindingStore;
   builder?: () => CompanyBuilder | undefined;
@@ -22,7 +23,7 @@ const DECISIONS: Record<string, CompanyDecision> = { go: "approved", later: "lat
 
 export function registerCompanyRoutes<E extends Env>(app: Hono<E>, company: CompanyRoutesOptions | undefined): void {
   const now = () => company?.now?.() ?? new Date();
-  const view = (target: CompanyTarget) => projectView(target, { stateDir: company!.stateDir, store: company!.store, builder: company!.builder?.(), now: now() });
+  const view = (target: CompanyTarget) => ({ workspaceId: company?.workspaceFor?.(target.repoDir), ...projectView(target, { stateDir: company!.stateDir, store: company!.store, builder: company!.builder?.(), now: now() }) });
   const targetOf = (id: string) => company?.targets.find((t) => t.id === id);
   const png = async (c: Context, file: string | null | undefined) =>
     file

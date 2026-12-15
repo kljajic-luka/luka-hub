@@ -79,7 +79,7 @@ export function useReloadOnNewBuild(canReload?: () => boolean) {
   }, []);
 }
 
-export function HubUpdateCard() {
+export function HubUpdateCard({ explicit = false }: { explicit?: boolean }) {
   const [state, setState] = useState<HubUpdateState | null>(null);
   const [showAll, setShowAll] = useState(false);
   const [applying, setApplying] = useState(false);
@@ -145,7 +145,7 @@ export function HubUpdateCard() {
   };
 
   const view = hubUpdateView(state, loadedRunning ?? null);
-  if (view.kind === "hidden" || !state) return null;
+  if (view.kind === "hidden" || !state) return explicit ? <p>{state?.running ? "Running " + state.running + ". No update available." : "Update information unavailable."}</p> : null;
 
   const busy = view.kind === "updating" || view.kind === "restarting";
   const changes = showAll ? state.changes : state.changes.slice(0, VISIBLE_CHANGES);
@@ -171,6 +171,7 @@ export function HubUpdateCard() {
           )}
         </span>
         <div className="min-w-0 flex-1">
+          {explicit && view.kind !== "available" && state.running && <p className="text-meta text-fg-2">Running {state.running}</p>}
           <h2 id="hub-update-heading" className="text-title font-semibold leading-snug text-fg" aria-live="polite">
             {view.title}
           </h2>

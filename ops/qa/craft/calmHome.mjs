@@ -87,6 +87,20 @@ export async function home(browser, scratch, out) {
         await shot(page, `story-${theme}`);
         assert.deepEqual(await accessibilityIssues(page), [], `${theme}: Home B with a story`);
 
+        // 10f: the same thread owns both the question and the dirty diff.
+        await page.press("Meta+1");
+        await page.waitFor("[data-mac-inbox] [data-inbox-review]");
+        const current = () => page.evaluate('document.querySelector("[data-inbox-entry][aria-current=true]")?.dataset.inboxEntry');
+        const id = await current();
+        assert.match(id, /^thread:/);
+        assert.deepEqual(await accessibilityIssues(page), [], theme + ": Inbox");
+        await clickDrawn(page, '[data-inbox-filter="reviews"]');
+        assert.equal(await current(), id);
+        await clickDrawn(page, '[data-inbox-filter="all"]');
+        await page.press("Escape");
+        await page.sleep(200);
+        assert.ok(await page.evaluate('document.activeElement.matches("textarea")'), "Inbox returns to the draft");
+
         // Two lines typed: the five stay put; the menu names where the draft goes.
         await setDraft(page, "Two lines for Rhythm,\nand a second one.");
         await page.sleep(150);
