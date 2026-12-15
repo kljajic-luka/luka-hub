@@ -34,6 +34,7 @@ import type { StatusQueues } from "../utils/needsYou.ts";
 import { HomeStatusLists } from "./HomeStatusLists.tsx";
 import { BrainDigestCard } from "./BrainDigestCard.tsx";
 import { TidyWeekLine } from "./TidyWeekLine.tsx";
+import { homeStateSummary, type HomeProjection } from "../utils/homeState.ts";
 
 interface CompanyHubProps {
   workspaces: WorkspaceWithMeta[];
@@ -69,6 +70,8 @@ interface CompanyHubProps {
   onOpenThread?: (thread: ThreadRecord) => void;
   /** Bumped by the palette's "Weekly brain digest": the digest shows on any day. */
   digestRequest?: number;
+  /** Calm UI: Home's one state (ADR 0067, slice 10a). Not drawn yet; carried as a summary for checks. */
+  homeState?: HomeProjection | null;
 }
 
 const VISIBLE_RESUMABLE_THREADS = 4;
@@ -214,7 +217,8 @@ export function CompanyHub({
   onOpenAutoRuns,
   digestRequest,
   statusQueues,
-  onOpenThread
+  onOpenThread,
+  homeState
 }: CompanyHubProps) {
   const [showAllResumable, setShowAllResumable] = useState(false);
   const [inboxFilter, setInboxFilter] = useState<"all" | "needs-you" | "reviews" | "auto-runs">("all");
@@ -321,7 +325,7 @@ export function CompanyHub({
   // Archived threads are out of sight (ADR 0048 B4), so they don't count here either.
   const liveThreadCount = threads.filter((t) => !t.archivedAt).length;
   return (
-    <div data-craft="home" className="flex-1 overflow-y-auto thin-scroll">
+    <div data-craft="home" data-home-state={homeState ? homeStateSummary(homeState) : undefined} className="flex-1 overflow-y-auto thin-scroll">
       <div className="mx-auto max-w-3xl space-y-10 px-5 pb-16 pt-8 sm:px-8 sm:pt-14 anim-rise">
         <header>
           <h1 className="text-display font-semibold tracking-[-0.02em] text-fg sm:text-display">

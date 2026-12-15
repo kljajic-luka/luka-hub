@@ -317,6 +317,25 @@ Stop here if success is shown on failure, an approval is buried or return replay
 
 ### 10. Mac Home and Inbox
 
+Split into 10a to 10f ([Workspace B sessions](2026-12-14-home-workspace/sessions/README.md)). 10 is complete only when all six pass.
+
+**10a, one state for Home: built 2026-12-15, behind `calmUi`, nothing on screen changes.** `apps/web/src/utils/homeState.ts` is pure: facts in, Home's lead, the other urgent kinds, the warning, the Inbox rows, filter counts and the kept selection out. `homeSources.ts` reads what the app already holds; nothing new is fetched.
+
+| Source | Owner today | What it gives |
+|---|---|---|
+| Activity | App poll, `GET /api/runs/active` | waits, failures, live work, finished turns, stopped runs, proposals |
+| Threads, worktrees | App, `GET /api/threads`, `GET /api/workspaces` | which threads count (not archived, not an auto-run's), diffs and commits |
+| Auto-runs | `followAutoRuns`, the supervisor stream | its own needs and running jobs, with its own IDs, never merged into a thread |
+| Health, usage | App telemetry, `useAccounts` | agent alarms; either window at 80% warns, out of usage warns harder, never a gate |
+| Drafts | this device | unsent drafts |
+| Still card-owned | MorningBriefCard (10d), HubUpdateCard, BrainDigestCard, TidyWeekLine, ProjectCards (10f) | moved before any card is retired |
+
+Rules it holds: one fact per source key, the newer revision wins; one row per thread carrying every reason with its own action; urgent first (blocker, oldest decision, failure), then work and the brief, then reviews, follow-ups and reading, ties by time then key; a thread not loaded yet keeps its wait; Home says "checking", never clear, while a required source is loading, stale or offline, and a reconnect is stale until the next answer. Two existing answers to `/api/runs/active` (the poll and the return check) now drop an older answer that lands late.
+
+Where it differs from the old lists on purpose: a failed thread is urgent (the old Needs you list left errors out); a running thread still shows its diff and proposals (the old Inbox kept one reason); a proposal on an archived thread stays on its project.
+
+**Proof.** `apps/web/test/homeState.test.ts`: urgency, Reviews next, equal timestamps, racing revisions, late hydration, missing provider, archived and duplicate rows, stale to current, reconnect, mixed busy states, usage at 79, 80 and 100 and stale, and 400 seeded mixes checked against `statusQueues` and `getResumableThreads` (nothing they show disappears, nothing appears twice). Seven seeded mutations each fail it. `ops/qa/scripts/home-state.mjs` in a real hub at 1440 and 390: no state with the switch off, two waits lead with it on and match `/api/needs-you`, Home's words and controls identical both ways, a failing poll is never clear and recovers.
+
 ```text
 Run slice 10 of docs/ideas/2026-12-13-calm-and-fun-execution-plan.md only. Fable 5.2, high effort.
 Read ADR 0066, the plan's references and shared checks. Match the chosen boards. Update CU16.
