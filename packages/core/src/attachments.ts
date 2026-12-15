@@ -1219,6 +1219,7 @@ export interface AttachmentSendItemInput {
   attachmentId: string;
   clientItemId?: string | null;
   selection?: AttachmentDraftSelection | null;
+  workspaceCopy?: { relPath: string; approvalKey: string; collision?: "replace" | "skip" };
 }
 
 /** What a sent message keeps about each of its files. */
@@ -1241,6 +1242,7 @@ export interface MessageAttachmentReceipt {
   image?: AttachmentImageReceiptFacts;
   /** Why only the name was sent. */
   reason?: string;
+  workspaceCopy?: { relPath: string; status: "saved" | "skipped" | "failed"; reason?: string };
   /** The pages he picked. Sending the message again sends the same pages. */
   selection?: AttachmentDraftSelection | null;
 }

@@ -5,3 +5,4 @@ export { useAttachmentComposer } from "./useAttachmentComposer.ts";
 export { useAttachmentDraft } from "./useAttachmentDraft.ts";
 export { useAttachmentQueue } from "./useAttachmentQueue.ts";
 export { useAttachmentStrip } from "./useAttachmentStrip.ts";
+export { useWorkspaceCopyApprovals } from "./useWorkspaceCopyApprovals.ts";

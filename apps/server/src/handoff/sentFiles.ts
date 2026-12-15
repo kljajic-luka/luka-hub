@@ -65,7 +65,9 @@ export function collectSentFiles(messages: readonly MessageRecord[], states?: Se
       sizeBytes: Number.isFinite(receipt.sizeBytes) ? receipt.sizeBytes : 0,
       ...(receipt.document?.pageCount !== undefined ? { pageCount: receipt.document.pageCount } : {}),
       engine: answeredBy(messages, index),
-      delivery: receiptDeliveryLabel(receipt),
+      delivery: receipt.workspaceCopy?.status === "saved" && !unavailable
+        ? `${receiptDeliveryLabel(receipt)} · Saved to ${JSON.stringify(receipt.workspaceCopy.relPath)}`
+        : receiptDeliveryLabel(receipt),
       messageId: message.id,
       ...(unavailable ? { unavailable } : {})
     };

@@ -853,6 +853,43 @@ extension ComposerUITests {
     app.webViews.buttons["Close file"].firstMatch.tap()
   }
 
+  func test18_addAttachmentToWorkspace() throws {
+    try XCTSkipIf(ProcessInfo.processInfo.environment["QA_AGY_FAKE"] == nil, "Run with --agy-fake.")
+    let title = "Onboarding copy for the first lesson"
+    let thread = try XCTUnwrap(threads[title])
+    let name = "phone-workspace-copy.txt"
+    draft(thread, file: name, words: "Read this workspace copy.", text: "A file selected on the phone.")
+    launch()
+    openThread(title, clear: false)
+    let tile = pageElement(name)
+    XCTAssertTrue(tile.waitForExistence(timeout: 10))
+    tile.tap()
+    let web = app.webViews.firstMatch
+    let destination = web.buttons["Also add to workspace"].firstMatch
+    XCTAssertTrue(destination.waitForExistence(timeout: 10))
+    for _ in 0..<4 where !destination.isHittable { web.swipeUp(velocity: .slow) }
+    destination.tap()
+    let prepare = web.buttons["Prepare worktree"].firstMatch
+    let confirm = web.buttons["Confirm workspace destination"].firstMatch
+    wait("the workspace target to resolve") { prepare.exists || confirm.exists }
+    if prepare.exists {
+      for _ in 0..<4 where !prepare.isHittable { web.swipeUp(velocity: .slow) }
+      prepare.tap()
+    }
+    XCTAssertTrue(confirm.waitForExistence(timeout: 15))
+    for _ in 0..<4 where !confirm.isHittable { web.swipeUp(velocity: .slow) }
+    confirm.tap()
+    let close = web.buttons["Close attachment preview"].firstMatch
+    for _ in 0..<4 where !close.isHittable { web.swipeDown(velocity: .slow) }
+    close.tap()
+    pickAgent("Claude")
+    wait("Send to be ready") { self.send.exists && self.send.isHittable }
+    send.tap()
+    let saved = web.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Saved to " + name)).firstMatch
+    XCTAssertTrue(saved.waitForExistence(timeout: 30))
+    shot("workspace-copy-sent")
+  }
+
   /// Picks an engine from the ＋ menu's Agent submenu.
   private func pickAgent(_ name: String) {
     plus.tap()

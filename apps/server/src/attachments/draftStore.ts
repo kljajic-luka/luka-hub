@@ -2131,7 +2131,7 @@ export class AttachmentDraftStore {
    * get it. The draft is emptied, unless it was edited since: then the newer edit stays and
    * only the old revision is spent. Returns the draft's files.
    */
-  claimDraftRevision(targetInput: AttachmentDraftTargetInput, revision: number): AttachmentDraftItem[] {
+  claimDraftRevision(targetInput: AttachmentDraftTargetInput, revision: number, retain = false): AttachmentDraftItem[] {
     const target = this.normalizeTarget(targetInput);
     return this.withWriteTx(() => {
       if (this.isRevisionTaken(target, revision)) {
@@ -2143,7 +2143,10 @@ export class AttachmentDraftStore {
       if (revision > current) {
         throw new AttachmentStorageError(409, "draft_changed", "This draft changed on another device. Check it, then send again");
       }
-      if (revision === current) {
+      if (retain && row && revision === current) {
+        this.db.prepare(`UPDATE attachment_drafts SET revision = ?, cleared_at_revision = ? WHERE id = ?`)
+          .run(revision + 1, revision + 1, row.id);
+      } else if (revision === current) {
         this.clearDraft({ target, reason: "sent", expectedRevision: revision });
       } else {
         this.db.prepare(`UPDATE attachment_drafts SET cleared_at_revision = ? WHERE id = ?`).run(revision + 1, row!.id);

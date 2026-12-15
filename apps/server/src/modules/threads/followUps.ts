@@ -103,15 +103,20 @@ export function registerFollowUpRoutes(
       id, text, options, threadId: thread.id, workspaceId: workspace.id, files: files.receipts,
       unassignedBlobIds: files.unassignedBlobIds, deviceId: readDeviceId(body.deviceId),
       draft: readDraftClaim(workspace.id, thread.id, body),
-      selections: items.map((entry) => entry.selection ?? null)
+      selections: items.map((entry) => entry.selection ?? null),
+      workspaceCopies: items.map((entry) => entry.workspaceCopy)
     });
     return c.json({ item, sent: false }, 201);
   });
+
+  const isFinishingSend = (threadId: string, itemId: string) =>
+    runs.isThreadBusy(threadId) && Boolean(followUps?.get(itemId, threadId) && db.getChatSendIdempotency(threadId, itemId));
 
   app.post("/api/threads/:id/follow-ups/:itemId/take-back", async (c) => {
     const { queue, thread } = await requireFollowUps(c.req.param("id"));
     const body = await readJsonBody<{ deviceId?: unknown }>(c);
     const itemId = c.req.param("itemId");
+    if (isFinishingSend(thread.id, itemId)) throw new HttpError(409, "The hub is finishing this follow-up.");
     const back = queue.takeBack(itemId, thread.id, readDeviceId(body.deviceId));
     if (back) return c.json({ ...back, sent: false });
     const sent = Boolean(db.getChatSendIdempotency(thread.id, itemId));
@@ -122,6 +127,7 @@ export function registerFollowUpRoutes(
   app.delete("/api/threads/:id/follow-ups/:itemId", async (c) => {
     const { queue, thread } = await requireFollowUps(c.req.param("id"));
     const itemId = c.req.param("itemId");
+    if (isFinishingSend(thread.id, itemId)) throw new HttpError(409, "The hub is finishing this follow-up.");
     const removed = queue.consume(itemId, thread.id);
     return c.json({ removed, sent: Boolean(db.getChatSendIdempotency(thread.id, itemId)) });
   });
