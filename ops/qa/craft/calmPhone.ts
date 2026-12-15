@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { launchChrome, findChrome, connect } from "../cdp.mjs";
+import { accessibilityIssues } from "./calm.mjs";
 import { withHub, openCalmPage, clickDrawn, setCalm } from "./calmPage.mjs";
 import { openSampleThread, setDraft } from "../openThread.mjs";
 
@@ -134,6 +135,14 @@ try {
       }
       await p.close();
     }
+  });
+  await withHub(join(dir, "active"), { calmFixture: "active" }, async (hub) => {
+    const active = await openCalmPage(browser, hub.base, { width: 390, thread: false });
+    await openSampleThread(active, 390);
+    await active.waitFor('[data-craft="title-menu"]');
+    await active.waitFor('[data-review-badge]');
+    assert.deepEqual(await accessibilityIssues(active), []);
+    await active.close();
   });
 } finally {
   await browser.shutdown();

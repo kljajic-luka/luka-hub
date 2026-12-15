@@ -120,7 +120,7 @@ export function ThreadTitleMenu({
               <span className="min-w-0 truncate text-ui font-semibold text-fg sm:max-w-[420px]">{thread.title}</span>
             </>
           )}
-          {phone?.usage && <span className="shrink-0 text-meta text-fg-2">{phone.usage}</span>}
+          {phone?.usage && <span className="shrink-0 text-meta text-fg-2">{" "}{phone.usage}</span>}
           <ChevronDown className="h-3.5 w-3.5 shrink-0 text-fg-3" aria-hidden />
         </button>
       }
