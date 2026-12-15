@@ -1,8 +1,19 @@
-import { InspectorPanel } from "./components/InspectorPanel.tsx";
-import { ChangesReview } from "./components/inspector/ChangesReview.tsx";
-import { useChanges } from "./hooks/useChanges.ts";
+import { LazyDiffDrawer, LazyMarkdownFileSheet, LazyOutputPreviewModal, useChangesReview, useChangesState, useInspectorPanel, useInspectorShellState, useWorkspaceFiles } from "./features/changes-inspector/index.ts";
+import { LazyCraftLabPanel, LazyMascotLabModal, useCapacity, useSettings } from "./features/settings/index.ts";
+import { AttachmentInputs, newTileId, updateStripMapForKey, useAttachmentComposer, useAttachmentDraft, useAttachmentQueue, useAttachmentStrip, type FlushedDraft, type SendDraft } from "./features/attachments/index.ts";
+import { BrainOverlays, useBrain, useBrainState } from "./features/brain/index.ts";
+import { useAutoRunJobs, useAutoRunState } from "./features/auto-runs/index.ts";
+
+
+
+
+
+
+
+ 
+
 import { isPartial, totalsLabel, totalsText } from "./utils/reviewRows.ts";
-import { activeScope, liveScope, scopeWithFile, selectScope, turnSaved, type ChangesScope } from "./utils/changesReview.ts";
+import { scopeWithFile } from "./utils/changesReview.ts";
 import { createPortal } from "react-dom";
 import * as Dialog from "@radix-ui/react-dialog";
 import {
@@ -28,72 +39,8 @@ import {
   VolumeX,
   X
 } from "lucide-react";
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type Dispatch, type FormEvent, type ReactNode, type SetStateAction } from "react";
-import {
-  ApiError,
-  captureContext,
-  collectResearchRun,
-  compactThreadSession,
-  createProject,
-  createThread,
-  deleteOutput,
-  deleteThread,
-  distillThread,
-  ensureWorktree,
-  errorCode,
-  fetchAttachmentDraft,
-  fetchBrainSyncStatus,
-  fetchContext,
-  fetchDecisions,
-  fetchGrokPending,
-  fetchPersonas,
-  fetchLessons,
-  fetchMeWithPolicy,
-  fetchOutputs,
-  outputAvailable,
-  fetchResearchRuns,
-  fetchReviewItems,
-  fetchTelemetry,
-  fetchThread,
-  fetchThreads,
-  fetchWorkspaces,
-  getSavedToken,
-  packGrokPrompt,
-  fetchGrokSafePack,
-  pollGrokDrop,
-  previewAttachmentSend,
-  queueFollowUp,
-  registerWorkspace,
-  removeFollowUp,
-  takeBackFollowUp,
-  updateWorkspaceColor,
-  updateWorkspaceRoles,
-  resetThreadSession,
-  setSavedToken,
-  stopThreadBaton,
-  cancelRun,
-  fetchActiveRun,
-  fetchRunActivity,
-  markThreadReviewed,
-  postThreadStatus,
-  streamChat,
-  streamRun,
-  submitGrokReply,
-  switchThreadCapacity,
-  reportTidyOutcome,
-  streamTidy,
-  triggerBrainSync,
-  updateThread,
-  updateThreadBaton,
-  followAutoRuns,
-  reportFindingExposure,
-  reportNotificationPresence,
-  steerAutoRun,
-  addJobDetail,
-  fetchAutoRunFix,
-  handAutoRunToThread,
-  reportFriction
-} from "./api.ts";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type FormEvent, type ReactNode } from "react";
+import { ApiError, collectResearchRun, compactThreadSession, createProject, createThread, deleteOutput, deleteThread, ensureWorktree, errorCode, fetchBrainSyncStatus, fetchContext, fetchDecisions, fetchGrokPending, fetchPersonas, fetchLessons, fetchMeWithPolicy, fetchOutputs, fetchResearchRuns, fetchReviewItems, fetchTelemetry, fetchThread, fetchThreads, fetchWorkspaces, packGrokPrompt, fetchGrokSafePack, pollGrokDrop, registerWorkspace, updateWorkspaceColor, updateWorkspaceRoles, resetThreadSession, stopThreadBaton, cancelRun, fetchActiveRun, fetchRunActivity, markThreadReviewed, postThreadStatus, streamChat, streamRun, submitGrokReply, reportTidyOutcome, streamTidy, updateThread, updateThreadBaton, reportNotificationPresence } from "./api.ts";
 import { AgentStatusBar } from "./components/AgentStatusBar.tsx";
 import {
   isAccountAgent,
@@ -105,10 +52,9 @@ import {
 } from "./components/AccountControls.tsx";
 import { CapacitySwitcherBanner } from "./components/CapacitySwitcherBanner.tsx";
 import { SendHintBar, useSendHints } from "./components/SendHints.tsx";
-import type { CaptureDraft } from "./components/CaptureModal.tsx";
 import { HandoffSeamBar } from "./components/HandoffSeamBar.tsx";
 import { sendTargets } from "./utils/sendTargets.ts";
-import { isUsageLimitStop, wallTargetFor } from "./utils/quotaWall.ts";
+import { isUsageLimitStop } from "./utils/quotaWall.ts";
 import { BatonStrip } from "./components/BatonStrip.tsx";
 import { ThreadStatePanel } from "./components/ThreadStatePanel.tsx";
 import { ChainStrip } from "./components/ChainStrip.tsx";
@@ -121,12 +67,8 @@ import { InspectorShell } from "./components/inspector/InspectorShell.tsx";
 import { markLastFlourish, noteTyping } from "./motion/governor.ts";
 import { withHeaderTransition } from "./motion/viewTransition.ts";
 import { useSpringSize } from "./motion/useSpringSize.ts";
-import { useInspectorLayout, useInspectorShell } from "./components/inspector/useInspectorShell.ts";
-import type { InspectorView } from "./utils/inspectorPrefs.ts";
 import { SayBackCard } from "./components/SayBackCard.tsx";
 import { emptyDraftOrigin, notePaste, turnProvenance, type DraftOrigin, type TurnProvenance } from "./utils/turnProvenance.ts";
-import { changesSummary, contextSummary, healthSummary } from "./utils/inspectorOverview.ts";
-import { contextBreakdown, feedbackPrompt, filesReadTokens, loadedMemoryFiles } from "./utils/contextBreakdown.ts";
 import { LineTotals } from "./components/LineTotals.tsx";
 import { HomeSoot } from "./mascot/homeSoot.ts";
 import { LivingBuddy } from "./components/LivingBuddy.tsx";
@@ -139,14 +81,8 @@ import { POLL_RUNS_EVENT } from "./utils/runActivity.ts";
 import { composerKeyAction } from "./utils/composerKeys.ts";
 import { composerPlaceholder } from "./utils/composerPlaceholder.ts";
 import { ClaudeRecovery, useClaudeConnection } from "./components/ClaudeConnection.tsx";
-import {
-  focusNativeComposer,
-  hasNativeComposer,
-  postNativeAttachmentPicker,
-  type NativeAttachedFilePayload,
-  type NativeAttachmentSource
-} from "./utils/nativeComposer.ts";
-import { useNativeSheet, useNativeThreadBack, usePrewarmNativeSheet } from "./hooks/useNativeSheet.ts";
+import { focusNativeComposer, hasNativeComposer } from "./utils/nativeComposer.ts";
+import { useNativeThreadBack, usePrewarmNativeSheet } from "./hooks/useNativeSheet.ts";
 import { calmPhoneSupported, hasNativeSheet } from "./utils/nativeSheet.ts";
 import { isIphoneApp, readLeftAt, reopenLimitMs, reopensOnHome, writeLeftAt } from "./utils/reopenRule.ts";
 import { ProjectThreadsSheet } from "./components/ProjectThreadsSheet.tsx";
@@ -168,189 +104,34 @@ import {
   MissingBytesNotice
 } from "./components/composer/AttachmentPlusMenu.tsx";
 import { AttachmentTileStrip } from "./components/composer/AttachmentTileStrip.tsx";
-import {
-  HeavySendDialog,
-  MobileUploadConfirmDialog,
-  type HeavySendPromptState,
-  type MobileUploadPromptState
-} from "./components/composer/AttachmentReviewDialogs.tsx";
-import {
-  buildAttachmentCostHint,
-  extractHeavySendError,
-  isHeavySendApprovalValid
-} from "./utils/attachmentReview.ts";
-import {
-  countDraggedFilesHint,
-  createDropEventDeduper,
-  createDropZoneState,
-  dropZoneReducer,
-  extractDroppedFiles,
-  hasFileDragPayload,
-  shouldAcceptDrop,
-  type DropZoneAction
-} from "./utils/attachmentDrop.ts";
-import {
-  flushTargetInTurn as flushAttachmentDraftTarget,
-  getOrCreateAttachmentDeviceId,
-  getOrCreatePreThreadKey,
-  getOutboxEntry,
-  promotePreThread,
-  queueDraftSave as queueAttachmentDraftSave,
-  resetPreThreadKey
-} from "./utils/attachmentDraftSync.ts";
-import {
-  attachmentSendLabel,
-  filterPictureSecretApprovals,
-  pictureSecretApprovalsFromReceipts,
-  planAttachmentSend,
-  removeSentTiles,
-  type AttachmentSendFiles,
-  type AttachmentSendPlan
-} from "./utils/attachmentSend.ts";
+import { extractHeavySendError, isHeavySendApprovalValid } from "./utils/attachmentReview.ts";
+import { countDraggedFilesHint, hasFileDragPayload } from "./utils/attachmentDrop.ts";
+import { getOrCreateAttachmentDeviceId } from "./utils/attachmentDraftSync.ts";
+import { attachmentSendLabel, filterPictureSecretApprovals, pictureSecretApprovalsFromReceipts, planAttachmentSend, type AttachmentSendFiles, type AttachmentSendPlan } from "./utils/attachmentSend.ts";
 import { isPreviewBlockStale } from "./utils/attachmentPages.ts";
-import { PICTURE_READING_MAX_RETRIES, PICTURE_READING_RETRY_MS, isReadingPictures } from "./utils/attachmentPictures.ts";
-import { appendWords, screenshotChips, type ScreenshotChip } from "./utils/screenshotChips.ts";
-import {
-  classifyClipboardPaste,
-  decodeBase64ToFile,
-  insertTextAtSelection,
-  unavailableSourceMessage,
-  type AttachmentIntakeSource
-} from "./utils/attachmentIntake.ts";
-import {
-  addPlaceholderTiles,
-  cancelTileUpload,
-  clearStrip,
-  closeTileViewer,
-  createAttachmentStripFixtures,
-  createEmptyStripState,
-  dismissUndo,
-  moveTileByDelta,
-  openTileViewer,
-  removeTile,
-  reorderTile,
-  retryTile,
-  revokePreviewUrls,
-  syncStripWithServerDraft,
-  undoRemoveTile,
-  updateTileInPlace,
-  type AttachmentStripState,
-  type StripTransitionResult
-} from "./utils/attachmentTileStrip.ts";
-import {
-  createAttachmentUploadManager,
-  type AttachmentUploadManager
-} from "./utils/attachmentUploader.ts";
-import {
-  addMissingTiles,
-  draftFilesSignature,
-  filesToSend,
-  HELD_RETRY_MS,
-  isTakenElsewhere,
-  joinDraftTexts,
-  mergeStoredFollowUps,
-  OTHER_DEVICE_GRACE_MS,
-  putTilesFirst,
-  requestBefore,
-  retrySendId,
-  sameMessage,
-  tilesFromReceipts,
-  type QueuedPrompt
-} from "./utils/followUps.ts";
+import { classifyClipboardPaste, insertTextAtSelection } from "./utils/attachmentIntake.ts";
+import { filesToSend, HELD_RETRY_MS, isTakenElsewhere, mergeStoredFollowUps, OTHER_DEVICE_GRACE_MS, putTilesFirst, requestBefore, retrySendId, tilesFromReceipts, type QueuedPrompt } from "./utils/followUps.ts";
 import { WorkspaceSidebar } from "./components/WorkspaceSidebar.tsx";
-import { AutoRunGlanceControl, type AutoRunSeed } from "./components/AutoRunCard.tsx";
+import { AutoRunGlanceControl } from "./components/AutoRunCard.tsx";
 import { AutoRunPage } from "./components/AutoRunPage.tsx";
 import { useReloadOnNewBuild } from "./components/HubUpdateCard.tsx";
 
-const LazyCaptureModal = lazy(() =>
-  import("./components/CaptureModal.tsx").then((m) => ({ default: m.CaptureModal }))
-);
 const LazyCommandPalette = lazy(() =>
   import("./components/CommandPalette.tsx").then((m) => ({ default: m.CommandPalette }))
 );
-const LazyDecisionHistoryModal = lazy(() =>
-  import("./components/DecisionHistoryModal.tsx").then((m) => ({ default: m.DecisionHistoryModal }))
-);
-const LazyDiffDrawer = lazy(() =>
-  import("./components/DiffDrawer.tsx").then((m) => ({ default: m.DiffDrawer }))
-);
-const LazyDistillReviewSheet = lazy(() =>
-  import("./components/DistillReviewSheet.tsx").then((m) => ({ default: m.DistillReviewSheet }))
-);
-const LazyContextDetail = lazy(() =>
-  import("./components/inspector/ContextDetail.tsx").then((m) => ({ default: m.ContextDetail }))
-);
-const LazyCraftLabPanel = lazy(() =>
-  import("./components/CraftLabPanel.tsx").then((m) => ({ default: m.CraftLabPanel }))
-);
-const LazyMascotLabModal = lazy(() =>
-  import("./components/MascotLabModal.tsx").then((m) => ({ default: m.MascotLabModal }))
-);
-const LazyMarkdownFileSheet = lazy(() =>
-  import("./components/MarkdownFileSheet.tsx").then((m) => ({ default: m.MarkdownFileSheet }))
-);
-const LazyOutputPreviewModal = lazy(() =>
-  import("./components/OutputPreviewModal.tsx").then((m) => ({ default: m.OutputPreviewModal }))
-);
-import type {
-  AccountAgentId,
-  ActiveChainState,
-  AutoRunState,
-  AuthIdentity,
-  BrainSyncResult,
-  BrainSyncStatus,
-  ContextPayload,
-  DecisionRecord,
-  DiscoveredRepo,
-  HandoffIntentMode,
-  HandoffOptions,
-  PersonaEngine,
-  PersonaInfo,
-  GrokRequestRecord,
-  KickoffPlanData,
-  LessonRecord,
-  PendingReviewSummary,
-  ProjectColor,
-  ResearchRunRecord,
-  ReviewItemRecord,
-  RoleSourceView,
-  RunOutputRecord,
-  RunSnapshot,
-  RunSnapshotWithState,
-  StreamEvent,
-  TelemetryPayload,
-  ThreadBatonState,
-  ThreadMessage,
-  ThreadMode,
-  ThreadRecord,
-  ThreadWorktreeSummary,
-  TwoStepChainPreset,
-  WorkspaceRolePaths,
-  WorkspaceWithMeta,
-  WorkspaceKind
-} from "./types.ts";
-import type { AttachmentDraftTargetInput, AutoRunLink, ThreadStatusView, UnseenThreadUpdate } from "./api.ts";
-import type { EffortLevel } from "./types.ts";
+import type { AccountAgentId, ActiveChainState, AuthIdentity, DiscoveredRepo, HandoffIntentMode, HandoffOptions, PersonaEngine, PersonaInfo, GrokRequestRecord, KickoffPlanData, PendingReviewSummary, ProjectColor, ResearchRunRecord, RunOutputRecord, RunSnapshot, RunSnapshotWithState, StreamEvent, TelemetryPayload, ThreadBatonState, ThreadMessage, ThreadMode, ThreadRecord, ThreadWorktreeSummary, TwoStepChainPreset, WorkspaceRolePaths, WorkspaceWithMeta, WorkspaceKind } from "./types.ts";
+import type { ThreadStatusView, UnseenThreadUpdate } from "./api.ts";
 import {
   buildKickoffBuildPrompt,
   pickCodingTeammate
 } from "./utils/dayOne.ts";
 import { toggleCalmUi, useCalmUi } from "./utils/calmUi.ts";
 import { REPLY_HANDOFF_EVENT } from "./components/calm/ReplyActions.tsx";
-import { installSoundsBridge, playSound, setSoundsEnabled, soundsEnabled } from "./utils/sounds.ts";
-import {
-  capacityBanner,
-  capacityTrigger,
-  loadDismissedCapacityKeys,
-  rankCapacityOptions,
-  saveDismissedCapacityKeys,
-  type CapacityOption
-} from "./utils/capacity.ts";
+import { playSound } from "./utils/sounds.ts";
+import { loadDismissedCapacityKeys } from "./utils/capacity.ts";
 import { copyToClipboard, getAgentVisual, resolveThreadContextUsage } from "./utils/format.ts";
-import { isMarkdownPath } from "./utils/markdownFile.ts";
 import { handOffReply } from "./utils/handoff.ts";
 import { loadComposerDrafts, saveComposerDrafts } from "./utils/composerDrafts.ts";
-import { DraftDestinationDialog, type DestinationPromptState } from "./components/composer/DraftDestinationDialog.tsx";
 import {
   LEGACY_HOME_DRAFT,
   homeDraftKey,
@@ -423,12 +204,7 @@ import {
 } from "./utils/promptTidy.ts";
 import { applyThreadNameUpdates } from "./utils/threadNames.ts";
 import { clearQuestionDraft, migrateQuestionDraft } from "./utils/questionDrafts.ts";
-import {
-  markDistillOfferDismissed,
-  markThreadDistilled,
-  readDistillOfferState,
-  shouldOfferDistill
-} from "./utils/distillOffer.ts";
+import { markDistillOfferDismissed, shouldOfferDistill } from "./utils/distillOffer.ts";
 import {
   getNotificationPermission,
   lookingAtThread,
@@ -445,7 +221,6 @@ import { hapticFor, hasNativeApp, prepareHaptic } from "./utils/haptics.ts";
 import { PointNoteLayer } from "./components/PointNoteLayer.tsx";
 import { applyStreamEventToMessage } from "./utils/streamReducer.ts";
 import { useThreadDensity } from "./hooks/useThreadDensity.ts";
-import type { CommandSource } from "./commands/appCommands.ts";
 import { useAppCommands } from "./hooks/useAppCommands.ts";
 import { useMediaQuery } from "./hooks/useMediaQuery.ts";
 import { useNativeSidebar } from "./hooks/useNativeSidebar.ts";
@@ -474,19 +249,7 @@ import {
 import { SheetGrabber } from "./components/SheetGrabber.tsx";
 import { reduceMotion } from "./utils/a11yFlags.ts";
 import { coerceTidyFrameChoice, type TidyFrameChoice } from "@luka-ai-hub/core/tidyFrame";
-import {
-  withImageMode,
-  withImageSize,
-  withSelectedPages,
-  type AttachmentDraftItem,
-  type AttachmentDraftRecord,
-  type AttachmentImageSize,
-  type AttachmentPictureMode,
-  type AttachmentSendItemInput,
-  type AttachmentSendPreview,
-  type MessageAttachmentReceipt,
-  type QueuedFollowUp
-} from "@luka-ai-hub/core/attachments";
+import { type AttachmentDraftRecord, type MessageAttachmentReceipt, type QueuedFollowUp } from "@luka-ai-hub/core/attachments";
 
 const LAST_THREAD_KEY = "luka_last_thread_id";
 /** Voice notes this long get a Tidy-up offer (ADR 0021). */
@@ -502,44 +265,6 @@ const HOME_PLACEHOLDER = "Describe a task or ask a question";
 const HOME_POSE = { idle: "idle", needs: "waiting", failed: "dizzy", working: "thinking" } as const;
 /** The calm bar's one-line field: 15 px text, 34 px tall like the buttons beside it. */
 const CALM_COMPOSER_TEXT = "px-0 py-[6px] text-title leading-[22px]";
-const THEME_KEY = "luka_hub_theme";
-
-function updateStripMapForKey(
-  key: string,
-  apply: (cur: AttachmentStripState) => StripTransitionResult,
-  stripsRef: { current: Record<string, AttachmentStripState> },
-  setStrips: Dispatch<SetStateAction<Record<string, AttachmentStripState>>>
-): void {
-  const current = stripsRef.current[key] ?? createEmptyStripState();
-  const { state: next, revokedUrls } = apply(current);
-  if (revokedUrls.length > 0) revokePreviewUrls(revokedUrls);
-  if (next === current) return;
-  const nextMap = { ...stripsRef.current };
-  if (next.tiles.length === 0 && !next.undo && !next.viewerItemId) {
-    delete nextMap[key];
-  } else {
-    nextMap[key] = next;
-  }
-  stripsRef.current = nextMap;
-  setStrips(nextMap);
-}
-
-interface SendDraft {
-  target: AttachmentDraftTargetInput;
-  /** The revision that holds exactly this text and these files. The hub gives it to one message only. */
-  revision?: number;
-  /** Set only when the draft could not move into the new thread. */
-  preThreadKey?: string;
-}
-
-/** The draft as Send found it. Anything but `ok` sends nothing and says why. */
-type FlushedDraft =
-  | ({ status: "ok" } & SendDraft)
-  | { status: "taken"; draft: AttachmentDraftRecord | null }
-  | { status: "changed"; draft: AttachmentDraftRecord }
-  | { status: "failed"; message: string };
-
-const newTileId = () => `itm_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 12)}`;
 
 function pendingBatch(messages: readonly ThreadMessage[]) {
   const latest = messages.findLast(m => m.role === "user" || m.role === "assistant");
@@ -550,21 +275,6 @@ function pendingBatch(messages: readonly ThreadMessage[]) {
 
 function pendingQuestionCount(messages: readonly ThreadMessage[]): number {
   return pendingBatch(messages)?.metadata?.questions?.length ?? 0;
-}
-
-function getInitialTheme(): "dark" | "light" {
-  try {
-    const saved = localStorage.getItem(THEME_KEY);
-    if (saved === "light" || saved === "dark") return saved;
-  } catch {
-    // Ignore storage errors
-  }
-  try {
-    if (window.matchMedia("(prefers-color-scheme: light)").matches) return "light";
-  } catch {
-    // matchMedia unavailable
-  }
-  return "dark";
 }
 
 function getSavedLastThreadId(): string | null {
@@ -587,10 +297,6 @@ function saveLastThreadId(id: string | null): void {
 /** Before the first poll: not the same as "no thread has a status". */
 const NO_STATUSES: ReadonlyMap<string, ThreadStatusView> = new Map();
 
-/** `?attachmentFixtures=1` shows sample files on the strip, for screenshots. */
-const showsAttachmentFixtures = () =>
-  typeof window !== "undefined" && new URLSearchParams(window.location.search).get("attachmentFixtures") === "1";
-
 export function App() {
   useMobileViewport();
   const canAutoReloadRef = useRef(true);
@@ -600,17 +306,7 @@ export function App() {
   // A dated brief or a project push opens Home rather than the last thread.
   const [openedProject] = useState(() => projectFromSearch(window.location.search));
   const opensOnHome = Boolean(openedBriefDate || openedProject);
-  // Auto-runs (ADR 0065): live state over SSE; a push opens the card with ?autoRuns=1. The flag
-  // and "Queue as Auto Run" open it on its input (`autoRunSeed`).
-  const [autoRunState, setAutoRunState] = useState<AutoRunState | null>(null);
-  const [autoRunSheetOpen, setAutoRunSheetOpen] = useState(
-    () => new URLSearchParams(window.location.search).get("autoRuns") === "1"
-  );
-  const [autoRunSeed, setAutoRunSeed] = useState<AutoRunSeed | null>(null);
-  const openAutoRunInput = useCallback((job?: { note: string; origin: { threadId: string; messageId: string } }) => {
-    setAutoRunSeed({ nonce: Date.now(), ...(job ?? {}) });
-    setAutoRunSheetOpen(true);
-  }, []);
+  const { autoRunState, setAutoRunState, setAutoRunLink, autoRunSheetOpen, setAutoRunSheetOpen, autoRunLink, openAutoRunInput, setAutoRunSeed, autoRunSeed } = useAutoRunState();
   // The card's "Sign in" (no agent is signed in) opens the usage popover.
   const [usageOpenSignal, setUsageOpenSignal] = useState(0);
   // Where the running turn draws its one step, in the calm status slot (ADR 0066 decision 2).
@@ -631,7 +327,7 @@ export function App() {
     () => (opensOnHome ? null : (threadIdFromSearch(window.location.search) ?? (reopenHome ? null : getSavedLastThreadId()))),
     [opensOnHome, reopenHome]
   );
-  const [theme, setTheme] = useState<"dark" | "light">(getInitialTheme);
+  const { theme, soundEnabled, mascotLabAllowed, toggleTheme, toggleSound, setMascotLabOpen, openMascotLab, setCraftLabOpen, titleLongPress, titleLongPressFired, craftLabOpen, mascotLabOpen } = useSettings();
   const [booting, setBooting] = useState(true);
   const [identity, setIdentity] = useState<AuthIdentity | null>(null);
   const [authBlocked, setAuthBlocked] = useState(false);
@@ -689,38 +385,11 @@ export function App() {
   const pendingGrokRequestsRef = useRef<GrokRequestRecord[]>([]);
   pendingGrokRequestsRef.current = pendingGrokRequests;
 
-  const [contextData, setContextData] = useState<ContextPayload | null>(null);
-  const [decisions, setDecisions] = useState<DecisionRecord[]>([]);
-  const [lessons, setLessons] = useState<LessonRecord[]>([]);
-  const [decisionsSource, setDecisionsSource] = useState<RoleSourceView | null>(null);
-  const [lessonsSource, setLessonsSource] = useState<RoleSourceView | null>(null);
-  const [reviewItems, setReviewItems] = useState<ReviewItemRecord[]>([]);
+  const { setContextData, setDecisions, setDecisionsSource, setLessons, setLessonsSource, setReviewItems, setBrainSyncStatus, setDistillOfferTick, setCaptureDraft, setCaptureModalOpen, setBrainSyncBusy, setLastBrainSyncResult, distillBusy, setDistillBusy, setReviewSheetTarget, setDistillSheetOpen, reviewLoadSeqRef, distillOfferTick, reviewItems, setDecisionModalTopic, setDecisionModalOpen, brainSyncStatus, brainSyncBusy, lastBrainSyncResult, contextData, decisions, lessons, decisionsSource, lessonsSource, captureModalOpen, captureDraft, decisionModalOpen, decisionModalTopic, distillSheetOpen, reviewSheetTarget } = useBrainState();
   const [outputs, setOutputs] = useState<RunOutputRecord[]>([]);
   const [telemetry, setTelemetry] = useState<TelemetryPayload | null>(null);
   // One selected comparison per thread. The badge, overview and review all read it (ADR 0058).
-  const [scopeByThread, setScopeByThread] = useState<Record<string, ChangesScope>>({});
-  const [mainFolderByThread, setMainFolderByThread] = useState<Record<string, boolean>>({});
-  const changesScope = activeScope(activeThreadId ? scopeByThread[activeThreadId] : undefined, activeThreadId);
-  const changesEnabled = workspaces.some(w => w.id === activeWorkspaceId && w.kind === "repo") && viewMode === "thread";
-  const threadChanges = useChanges(
-    activeWorkspaceId, activeThreadId, threads.find(t => t.id === activeThreadId)?.worktreePath ?? null,
-    changesEnabled, changesScope === "branch"
-  );
-  const { gitStatus, gitError } = threadChanges;
-  // The main folder has its own publication. Switching to it replaces the whole selection.
-  const mainFolder = Boolean(activeThreadId && mainFolderByThread[activeThreadId] && changesScope === "uncommitted");
-  const mainChanges = useChanges(activeWorkspaceId, null, null, changesEnabled && mainFolder);
-  const shownChanges = mainFolder ? mainChanges : threadChanges;
-  const reloadChanges = shownChanges.reload;
-  const lookAtChanges = shownChanges.look;
-  const reloadThreadChanges = threadChanges.reload;
-  const changesRef = useRef(threadChanges.changes);
-  changesRef.current = threadChanges.changes;
-  const selectedChanges = useMemo(
-    () => selectScope(changesScope, shownChanges.changes, shownChanges.error), [changesScope, shownChanges.changes, shownChanges.error]);
-  const [brainSyncStatus, setBrainSyncStatus] = useState<BrainSyncStatus | null>(null);
-  const [lastBrainSyncResult, setLastBrainSyncResult] = useState<BrainSyncResult | null>(null);
-  const [brainSyncBusy, setBrainSyncBusy] = useState(false);
+  const { lookAtChanges, setScopeByThread, setMainFolderByThread, reloadChanges, changesRef, reloadThreadChanges, threadChanges, selectedChanges, gitStatus, changesScope, shownChanges, mainFolder, gitError } = useChangesState({ activeThreadId, workspaces, activeWorkspaceId, viewMode, threads });
 
   const [globalError, setGlobalError] = useState<string | null>(null);
   const [toast, setToast] = useState<{ message: string; tone: "success" | "info" | "error" } | null>(null);
@@ -746,13 +415,10 @@ export function App() {
   });
   useSpringSize(sidebarRef, sidebarCollapsed ? (nativeSidebar.native ? 0 : 56) : sidebarWidth, sidebarCollapsed);
   // The inspector (ADR 0048 D1): open state, width and view remembered per project.
-  const inspector = useInspectorShell(activeWorkspaceId);
-  const inspectorLayoutMode = useInspectorLayout();
-  const desktopInspectorOpen = inspector.open && inspectorLayoutMode !== "sheet";
+  const { setDiffInitialFile, setDiffDrawerOpen, inspector, inspectorLayoutMode, setMobileInspectorOpen, diffDrawerOpen, mobileInspectorOpen, desktopInspectorOpen, closeMobileInspector, inspectorSheetRoot, diffInitialFile } = useInspectorShellState({ activeWorkspaceId });
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   /** The iPhone app's project sheet: a project's threads and New thread. */
   const [projectSheetId, setProjectSheetId] = useState<string | null>(null);
-  const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
   usePrewarmNativeSheet();
   const restorePhoneFocus = (inspector: boolean) => (event: Event) => {
     if (!phone) return;
@@ -762,83 +428,12 @@ export function App() {
       inspector ? '[aria-label^="Open inspector"]' : '[data-craft="title-menu"]';
     document.querySelector<HTMLElement>(target)?.focus({preventScroll:true});
   };
-  const closeMobileInspector = useCallback(() => setMobileInspectorOpen(false), []);
-  const inspectorSheetRoot = useNativeSheet(mobileInspectorOpen, closeMobileInspector, { id: "inspector", detent: "medium" });
-  const [diffDrawerOpen, setDiffDrawerOpen] = useState(false);
   const [handoffDrafts, setHandoffDrafts] = useState<Record<string, { intent: HandoffIntentMode; brief?: string }>>({});
-  const [diffInitialFile, setDiffInitialFile] = useState<string | null>(null);
   const [commandOpen, setCommandOpen] = useState(false);
   /** The review chain the palette asks a goal for; null = the command list. */
   const [commandChain, setCommandChain] = useState<string | null>(null);
-  const [captureModalOpen, setCaptureModalOpen] = useState(false);
-  const [captureDraft, setCaptureDraft] = useState<CaptureDraft | null>(null);
-  const [decisionModalOpen, setDecisionModalOpen] = useState(false);
-  const [decisionModalTopic, setDecisionModalTopic] = useState<string | null>(null);
-  const [distillSheetOpen, setDistillSheetOpen] = useState(false);
-  const [reviewSheetTarget, setReviewSheetTarget] = useState<{
-    workspaceId: string;
-    threadId: string | null;
-    items: ReviewItemRecord[];
-    loading: boolean;
-    error: string | null;
-  } | null>(null);
-  const reviewLoadSeqRef = useRef(0);
   const [previewOutput, setPreviewOutput] = useState<RunOutputRecord | null>(null);
   const [markdownFile, setMarkdownFile] = useState<{ relPath: string; absPath: string } | null>(null);
-  const mascotLabAllowed = useMemo(() => {
-    try {
-      const qs = new URLSearchParams(window.location.search);
-      return import.meta.env.DEV || qs.get("lab") === "mascot" || qs.get("mascotLab") === "1";
-    } catch {
-      return import.meta.env.DEV;
-    }
-  }, []);
-  /** Craft Lab (ADR 0048 A6): hidden; ⌥⌘⇧L on the Mac, a long press on the title on iPhone. */
-  const [craftLabOpen, setCraftLabOpen] = useState(false);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.code === "KeyL" && e.altKey && e.metaKey && e.shiftKey && !e.ctrlKey) {
-        e.preventDefault();
-        setCraftLabOpen((o) => !o);
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
-  const titleLongPressFired = useRef(false);
-  const titleLongPressTimer = useRef<number | null>(null);
-  const titleLongPress = useMemo(() => {
-    const cancel = () => {
-      if (titleLongPressTimer.current !== null) window.clearTimeout(titleLongPressTimer.current);
-      titleLongPressTimer.current = null;
-    };
-    return {
-      onPointerDown: (e: React.PointerEvent) => {
-        if (e.pointerType !== "touch") return;
-        cancel();
-        titleLongPressFired.current = false;
-        titleLongPressTimer.current = window.setTimeout(() => {
-          titleLongPressFired.current = true;
-          hapticFor("long-press");
-          setCraftLabOpen(true);
-        }, 650);
-      },
-      onPointerUp: cancel,
-      onPointerLeave: cancel,
-      onPointerCancel: cancel,
-      onContextMenu: (e: React.MouseEvent) => {
-        if (titleLongPressTimer.current !== null || titleLongPressFired.current) e.preventDefault();
-      }
-    };
-  }, []);
-  const [mascotLabOpen, setMascotLabOpen] = useState(() => {
-    try {
-      const qs = new URLSearchParams(window.location.search);
-      return qs.get("lab") === "mascot" || qs.get("mascotLab") === "1";
-    } catch {
-      return false;
-    }
-  });
   // Calm slice 10a: how current the activity poll is, for Home's one state. Off with Calm UI off.
   const { freshness: activityFreshness, note: noteActivity } = useSourceFreshness(calmUi);
   // Calm slice 10c: the hub's one-tap answers and retries, and this device's commands for them.
@@ -848,14 +443,10 @@ export function App() {
   // lands after a newer one is dropped (ADR 0067, "reject older updates").
   const activityGenRef = useRef(0);
   const activityAppliedRef = useRef(0);
-  const [autoRunLink, setAutoRunLink] = useState<AutoRunLink | null>(null);
   // Keep the existing phone composer until 12b.
   const calmThread = calmUi && !narrow && viewMode === "thread";
   // Home B (ADR 0067): the draft without a thread is Home. Inbox overlays the same editor.
   const homeB = workspaceHome && !activeThreadId;
-  const [soundEnabled, setSoundEnabledState] = useState<boolean>(() => soundsEnabled());
-  // The iPhone app's Settings → Sounds switch, and this page's own switch, in one state.
-  useEffect(() => installSoundsBridge(setSoundEnabledState), []);
   const [activeRuns, setActiveRuns] = useState<RunSnapshot[]>([]);
   const [capacityBusyId, setCapacityBusyId] = useState<string | null>(null);
   const [dismissedCapacityKeys, setDismissedCapacityKeys] = useState<string[]>(() => loadDismissedCapacityKeys());
@@ -910,8 +501,6 @@ export function App() {
   const pendingJumpMessageRef = useRef<{ threadId: string; messageId: string } | null>(null);
   const reviewedAckRef = useRef<string | null>(null);
   const [errorThreadIds, setErrorThreadIds] = useState<Set<string>>(() => new Set());
-  const [distillBusy, setDistillBusy] = useState(false);
-  const [distillOfferTick, setDistillOfferTick] = useState(0);
 
   const activeWorkspaceIdRef = useRef(activeWorkspaceId);
   activeWorkspaceIdRef.current = activeWorkspaceId;
@@ -965,298 +554,7 @@ export function App() {
   const draftKeyRef = useRef(draftKey);
   draftKeyRef.current = draftKey;
   const draftUnbound = isUnboundDraft(draftKey, calmUi);
-  const attachmentStripKey = activeThreadId ?? (activeWorkspaceId ? homeDraftKey(activeWorkspaceId) : LEGACY_HOME_DRAFT);
-  const [attachmentStripsByKey, setAttachmentStripsByKey] = useState<Record<string, AttachmentStripState>>({});
-  const attachmentStripsRef = useRef<Record<string, AttachmentStripState>>({});
-  attachmentStripsRef.current = attachmentStripsByKey;
-  const activeStripKeyRef = useRef(attachmentStripKey);
-  activeStripKeyRef.current = attachmentStripKey;
-  const seededAttachmentFixtureKeysRef = useRef(new Set<string>());
-  const hydratedAttachmentDraftKeysRef = useRef(new Set<string>());
-  const photosInputRef = useRef<HTMLInputElement | null>(null);
-  const cameraInputRef = useRef<HTMLInputElement | null>(null);
-  const filesInputRef = useRef<HTMLInputElement | null>(null);
-  const reselectInputRef = useRef<HTMLInputElement | null>(null);
-  const reselectItemIdRef = useRef<string | null>(null);
-  const [missingBytesKey, setMissingBytesKey] = useState<string | null>(null);
-  const pendingCaretRef = useRef<{ key: string; caret: number } | null>(null);
-  const attachmentUploadManagerRef = useRef<AttachmentUploadManager | null>(null);
-  const isMobileUploadRef = useRef(false);
-  const approvedHeavyKeyRef = useRef<string | null>(null);
-  const [pictureSecretApprovals, setPictureSecretApprovals] = useState<string[]>([]);
-  const pictureSecretApprovalsRef = useRef<string[]>([]);
-  pictureSecretApprovalsRef.current = pictureSecretApprovals;
-  const [attachmentPreview, setAttachmentPreview] = useState<AttachmentSendPreview | null>(null);
-  const [attachmentPreviewLoading, setAttachmentPreviewLoading] = useState(false);
-  const [heavySendPrompt, setHeavySendPrompt] = useState<HeavySendPromptState | null>(null);
-  const [destinationPrompt, setDestinationPrompt] = useState<DestinationPromptState | null>(null);
-  const [mobileUploadPrompt, setMobileUploadPrompt] = useState<MobileUploadPromptState | null>(null);
-  const attachmentDraftRevisionRef = useRef<Record<string, number>>({});
-  /** The words and files the hub and this page last agreed on, per draft. */
-  const attachmentDraftSyncedRef = useRef<Record<string, { text: string; ids: string }>>({});
-  const attachmentDraftTargetRef = useRef<
-    Record<string, { workspaceId: string; threadId?: string | null; preThreadKey?: string | null }>
-  >({});
-  const attachmentPromptKeyRef = useRef<Record<string, string>>({});
-  const scheduleAttachmentDraftSyncRef = useRef<(key: string) => void>(() => undefined);
-  const setPromptForKeyRef = useRef<(key: string, next: string | ((cur: string) => string)) => void>(() => undefined);
-  const requestReselectRef = useRef<(clientItemId: string) => void>(() => undefined);
-  const activeUploadScopeRef = useRef<{ workspaceId: string; threadId?: string | null }>({
-    workspaceId: activeWorkspaceId,
-    threadId: activeThreadId ?? null
-  });
-  activeUploadScopeRef.current = {
-    workspaceId: activeWorkspaceId,
-    threadId: activeThreadId ?? null
-  };
-  attachmentPromptKeyRef.current[attachmentStripKey] = draftKey;
-  const openThreadWorkspaceId = threads.find((t) => t.id === activeThreadId)?.workspaceId;
-
-  useEffect(() => {
-    const onVisibility = () => {
-      if (document.visibilityState === "hidden") {
-        attachmentUploadManagerRef.current?.pauseAllInFlight();
-      }
-    };
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => {
-      document.removeEventListener("visibilitychange", onVisibility);
-      attachmentUploadManagerRef.current?.dispose();
-      attachmentUploadManagerRef.current = null;
-      for (const strip of Object.values(attachmentStripsRef.current)) {
-        revokePreviewUrls(clearStrip(strip).revokedUrls);
-      }
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!attachmentsEnabled) return;
-    if (showsAttachmentFixtures()) {
-      if (!seededAttachmentFixtureKeysRef.current.has(attachmentStripKey)) {
-        seededAttachmentFixtureKeysRef.current.add(attachmentStripKey);
-        if (!attachmentStripsRef.current[attachmentStripKey]) {
-          updateStripMapForKey(
-            attachmentStripKey,
-            () => ({ state: createAttachmentStripFixtures(), revokedUrls: [] }),
-            attachmentStripsRef,
-            setAttachmentStripsByKey
-          );
-        }
-      }
-      return;
-    }
-    if (!activeWorkspaceId || hydratedAttachmentDraftKeysRef.current.has(attachmentStripKey)) return;
-    // While a thread opens, the project can lag a render behind it.
-    if (activeThreadId && openThreadWorkspaceId !== activeWorkspaceId) return;
-    let cancelled = false;
-    const target = activeThreadId
-      ? { workspaceId: activeWorkspaceId, threadId: activeThreadId }
-      : { workspaceId: activeWorkspaceId, preThreadKey: getOrCreatePreThreadKey(activeWorkspaceId) };
-    attachmentDraftTargetRef.current[attachmentStripKey] = target;
-    attachmentPromptKeyRef.current[attachmentStripKey] = draftKey;
-    // An edit the page could not save before it closed goes first.
-    const unsaved = getOutboxEntry(target) ? flushAttachmentDraftTarget(target).catch(() => undefined) : Promise.resolve();
-    void unsaved
-      .then(() => fetchAttachmentDraft(target))
-      .then((res) => {
-        if (cancelled) return;
-        hydratedAttachmentDraftKeysRef.current.add(attachmentStripKey);
-        attachmentDraftRevisionRef.current[attachmentStripKey] = res.draft.revision;
-        attachmentDraftSyncedRef.current[attachmentStripKey] = { text: res.draft.text, ids: draftFilesSignature(res.draft.items) };
-        if (res.draft.items.length === 0) return;
-        const current = attachmentStripsRef.current[attachmentStripKey];
-        if (current && current.tiles.length > 0) return;
-        // A draft with files is one thing: on another device its words come along.
-        setPromptForKeyRef.current(draftKey, (here) => here || res.draft.text);
-        updateStripMapForKey(
-          attachmentStripKey,
-          (cur) => syncStripWithServerDraft(cur, res.draft.items),
-          attachmentStripsRef,
-          setAttachmentStripsByKey
-        );
-      })
-      .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
-  }, [attachmentsEnabled, activeWorkspaceId, activeThreadId, openThreadWorkspaceId, attachmentStripKey, draftKey]);
-
-  const attachmentStripHandlers = useMemo(
-    () => ({
-      onRemove: (clientItemId: string) => {
-        const key = activeStripKeyRef.current;
-        attachmentUploadManagerRef.current?.remove(clientItemId);
-        updateStripMapForKey(
-          key,
-          (cur) => removeTile(cur, clientItemId),
-          attachmentStripsRef,
-          setAttachmentStripsByKey
-        );
-        scheduleAttachmentDraftSyncRef.current(key);
-      },
-      onUndo: () => {
-        const key = activeStripKeyRef.current;
-        updateStripMapForKey(
-          key,
-          (cur) => undoRemoveTile(cur),
-          attachmentStripsRef,
-          setAttachmentStripsByKey
-        );
-        scheduleAttachmentDraftSyncRef.current(key);
-      },
-      onDismissUndo: () =>
-        updateStripMapForKey(
-          activeStripKeyRef.current,
-          (cur) => dismissUndo(cur),
-          attachmentStripsRef,
-          setAttachmentStripsByKey
-        ),
-      onReorder: (fromIndex: number, toIndex: number) => {
-        const key = activeStripKeyRef.current;
-        updateStripMapForKey(
-          key,
-          (cur) => reorderTile(cur, fromIndex, toIndex),
-          attachmentStripsRef,
-          setAttachmentStripsByKey
-        );
-        scheduleAttachmentDraftSyncRef.current(key);
-      },
-      onSelectPages: (clientItemId: string, pages: number[] | null) => {
-        const key = activeStripKeyRef.current;
-        updateStripMapForKey(
-          key,
-          (cur) => {
-            const tile = cur.tiles.find((t) => t.item.clientItemId === clientItemId);
-            return updateTileInPlace(cur, clientItemId, { item: { selection: withSelectedPages(tile?.item.selection, pages) } });
-          },
-          attachmentStripsRef,
-          setAttachmentStripsByKey
-        );
-        scheduleAttachmentDraftSyncRef.current(key);
-      },
-      onSelectSize: (clientItemId: string, size: AttachmentImageSize) => {
-        const key = activeStripKeyRef.current;
-        updateStripMapForKey(
-          key,
-          (cur) => {
-            const tile = cur.tiles.find((t) => t.item.clientItemId === clientItemId);
-            return updateTileInPlace(cur, clientItemId, { item: { selection: withImageSize(tile?.item.selection, size) } });
-          },
-          attachmentStripsRef,
-          setAttachmentStripsByKey
-        );
-        scheduleAttachmentDraftSyncRef.current(key);
-      },
-      onSelectMode: (clientItemId: string, mode: AttachmentPictureMode) => {
-        const key = activeStripKeyRef.current;
-        updateStripMapForKey(
-          key,
-          (cur) => {
-            const tile = cur.tiles.find((t) => t.item.clientItemId === clientItemId);
-            return updateTileInPlace(cur, clientItemId, { item: { selection: withImageMode(tile?.item.selection, mode) } });
-          },
-          attachmentStripsRef,
-          setAttachmentStripsByKey
-        );
-        scheduleAttachmentDraftSyncRef.current(key);
-      },
-      onApprovePictureSecret: (approvalKey: string) => {
-        setPictureSecretApprovals((prev) => (prev.includes(approvalKey) ? prev : [...prev, approvalKey]));
-      },
-      onRevokePictureSecret: (approvalKey: string) => {
-        setPictureSecretApprovals((prev) => prev.filter((k) => k !== approvalKey));
-      },
-      onMoveDelta: (clientItemId: string, delta: -1 | 1) => {
-        const key = activeStripKeyRef.current;
-        updateStripMapForKey(
-          key,
-          (cur) => moveTileByDelta(cur, clientItemId, delta),
-          attachmentStripsRef,
-          setAttachmentStripsByKey
-        );
-        scheduleAttachmentDraftSyncRef.current(key);
-      },
-      onCancel: (clientItemId: string) => {
-        const key = activeStripKeyRef.current;
-        attachmentUploadManagerRef.current?.cancel(clientItemId);
-        updateStripMapForKey(
-          key,
-          (cur) => cancelTileUpload(cur, clientItemId),
-          attachmentStripsRef,
-          setAttachmentStripsByKey
-        );
-        scheduleAttachmentDraftSyncRef.current(key);
-      },
-      onRetry: (clientItemId: string) => {
-        const key = activeStripKeyRef.current;
-        const tile = attachmentStripsRef.current[key]?.tiles.find(
-          (t) => t.item.clientItemId === clientItemId
-        );
-        if (tile?.item.state === "needs_reselect") {
-          requestReselectRef.current(clientItemId);
-          return;
-        }
-        const outcome = attachmentUploadManagerRef.current?.retry(
-          clientItemId,
-          activeUploadScopeRef.current
-        );
-        if (outcome?.mode === "needs_reselect") {
-          updateStripMapForKey(
-            key,
-            (cur) =>
-              cur.tiles.some((t) => t.item.clientItemId === clientItemId)
-                ? {
-                    state: {
-                      ...cur,
-                      tiles: cur.tiles.map((t) =>
-                        t.item.clientItemId === clientItemId
-                          ? {
-                              ...t,
-                              errorMessage: "Reselect file to continue",
-                              item: {
-                                ...t.item,
-                                state: "needs_reselect",
-                                statusNote: "Reselect file to continue"
-                              }
-                            }
-                          : t
-                      )
-                    },
-                    revokedUrls: []
-                  }
-                : { state: cur, revokedUrls: [] },
-            attachmentStripsRef,
-            setAttachmentStripsByKey
-          );
-          requestReselectRef.current(clientItemId);
-          return;
-        }
-        updateStripMapForKey(
-          key,
-          (cur) => retryTile(cur, clientItemId),
-          attachmentStripsRef,
-          setAttachmentStripsByKey
-        );
-      },
-      onOpenViewer: (clientItemId: string) =>
-        updateStripMapForKey(
-          activeStripKeyRef.current,
-          (cur) => ({ state: openTileViewer(cur, clientItemId), revokedUrls: [] }),
-          attachmentStripsRef,
-          setAttachmentStripsByKey
-        ),
-      onCloseViewer: () =>
-        updateStripMapForKey(
-          activeStripKeyRef.current,
-          (cur) => ({ state: closeTileViewer(cur), revokedUrls: [] }),
-          attachmentStripsRef,
-          setAttachmentStripsByKey
-        )
-    }),
-    []
-  );
-  const stripHere = attachmentsEnabled ? (attachmentStripsByKey[attachmentStripKey] ?? null) : null;
-  const hasFiles = Boolean(stripHere?.tiles.length);
+  const { pendingCaretRef, setPromptForKeyRef, setPictureSecretApprovals, activeStripKeyRef, attachmentStripsRef, setAttachmentStripsByKey, scheduleAttachmentDraftSyncRef, attachmentDraftRevisionRef, attachmentDraftSyncedRef, attachmentDraftTargetRef, attachmentPromptKeyRef, hydratedAttachmentDraftKeysRef, attachmentStripKey, setHeavySendPrompt, attachmentStripHandlers, approvedHeavyKeyRef, setDestinationPrompt, attachmentPreview, pictureSecretApprovalsRef, isMobileUploadRef, stripHere, pictureSecretApprovals, setAttachmentPreview, setAttachmentPreviewLoading, openThreadWorkspaceId, hasFiles, attachmentUploadManagerRef, setMobileUploadPrompt, requestReselectRef, reselectItemIdRef, reselectInputRef, photosInputRef, cameraInputRef, filesInputRef, setMissingBytesKey, missingBytesKey, attachmentPreviewLoading, destinationPrompt, heavySendPrompt, mobileUploadPrompt } = useAttachmentStrip({ activeThreadId, activeWorkspaceId, draftKey, threads, attachmentsEnabled });
 
   const prompt = draftsByThread[draftKey] ?? "";
   useLayoutEffect(() => {
@@ -1496,12 +794,6 @@ export function App() {
     [setPrompt]
   );
 
-  const toggleSound = useCallback(() => {
-    const next = !soundsEnabled();
-    setSoundsEnabled(next);
-    // Turning them on plays one, so the switch says what it does.
-    if (next) playSound("sent", { force: true });
-  }, []);
 
   const showToast = useCallback((message: string, tone: "success" | "info" | "error" = "info") => {
     if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
@@ -1521,36 +813,6 @@ export function App() {
   }, []);
 
   // Apply Monochrome Studio Dark Graphite / Light Mode tokens
-  useEffect(() => {
-    document.documentElement.setAttribute("data-theme", theme);
-    const metaTheme = document.querySelector('meta[name="theme-color"]');
-    if (metaTheme) {
-      // The canvas token as the browser resolves it (theme-color takes any CSS colour).
-      const canvas = getComputedStyle(document.documentElement).getPropertyValue("--color-surface-canvas").trim();
-      if (canvas) metaTheme.setAttribute("content", canvas);
-    }
-  }, [theme]);
-
-  // With no saved choice the app follows the system, live (a saved theme only comes from the toggle).
-  useEffect(() => {
-    let media: MediaQueryList;
-    try {
-      media = window.matchMedia("(prefers-color-scheme: light)");
-    } catch {
-      return;
-    }
-    const follow = () => {
-      try {
-        const saved = localStorage.getItem(THEME_KEY);
-        if (saved === "light" || saved === "dark") return;
-      } catch {
-        // Storage unavailable: still follow the system.
-      }
-      setTheme(media.matches ? "light" : "dark");
-    };
-    media.addEventListener("change", follow);
-    return () => media.removeEventListener("change", follow);
-  }, []);
 
   const mountHistory = useRef<MountHistory>(null);
   useEffect(() => {
@@ -3646,74 +2908,7 @@ export function App() {
 
   attachToRunRef.current = attachToRunSnapshot;
 
-  // Auto-run supervisor stream (ADR 0027). Snapshots are complete; the stream reconnects itself.
-  useEffect(() => {
-    if (booting || authBlocked) return;
-    const ac = new AbortController();
-    void followAutoRuns((state) => setAutoRunState(state), ac.signal, setAutoRunLink);
-    return () => ac.abort();
-  }, [booting, authBlocked]);
-
-  // A push link (?autoRuns=1) opened the card: drop the parameter so a reload doesn't.
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    if (params.get("autoRuns") !== "1") return;
-    params.delete("autoRuns");
-    const query = params.toString();
-    window.history.replaceState(null, "", `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`);
-  }, []);
-
-  // Record post-merge exposures for Home, Thread, and Auto-runs (deduped per 30 min).
-  const exposureAtRef = useRef(new Map<string, number>());
-  useEffect(() => {
-    if (booting || authBlocked) return;
-    const surface = autoRunSheetOpen ? "auto-runs" : viewMode === "thread" && activeThreadId ? "thread" : "home";
-    const route = autoRunSheetOpen ? "/?autoRuns=1" : viewMode === "thread" ? "/thread" : "/";
-    const nowMs = Date.now();
-    const last = exposureAtRef.current.get(surface) ?? 0;
-    if (nowMs - last < 30 * 60_000) return;
-    exposureAtRef.current.set(surface, nowMs);
-    void reportFindingExposure({ route, surface }).catch(() => {
-      exposureAtRef.current.delete(surface);
-    });
-  }, [booting, authBlocked, autoRunSheetOpen, viewMode, activeThreadId]);
-
-  // An open auto-run thread follows each new agent turn (a steer starts one) and picks up
-  // the receipt when the run finishes.
-  const autoRunHubRunId = activeAutoRun?.hubRunId;
-  useEffect(() => {
-    if (!activeThreadId || !autoRunHubRunId || runsByThreadRef.current[activeThreadId]) return;
-    const threadId = activeThreadId;
-    let cancelled = false;
-    void (async () => {
-      const run = await fetchActiveRun(threadId).catch(() => null);
-      if (!run || cancelled || runsByThreadRef.current[threadId]) return;
-      await attachToRunSnapshot(threadId, run);
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [activeThreadId, autoRunHubRunId, attachToRunSnapshot]);
-
-  const autoRunStatusKey = activeAutoRun
-    ? `${activeAutoRun.id}:${activeAutoRun.status}:${activeAutoRun.revert?.status ?? ""}:${activeAutoRun.steers?.length ?? 0}`
-    : "";
-  const autoRunStatusKeyRef = useRef("");
-  useEffect(() => {
-    const previous = autoRunStatusKeyRef.current;
-    autoRunStatusKeyRef.current = autoRunStatusKey;
-    if (!autoRunStatusKey || !activeThreadId || previous.split(":")[0] !== autoRunStatusKey.split(":")[0]) return;
-    if (previous === autoRunStatusKey) return;
-    void loadThreadMessages(activeThreadId).catch(() => undefined);
-  }, [autoRunStatusKey, activeThreadId, loadThreadMessages]);
-
-  const focusMessageBox = () => {
-    focusNativeComposer();
-    window.requestAnimationFrame(() => composerRef.current?.focus({ preventScroll: true }));
-  };
-
-  /** Where the back arrow of a job's page leads on the phone: the thread Luka came from, else Home. */
-  const beforeJobRef = useRef<string | null>(null);
+  const { beforeJobRef, sendToJob, openAutoRunThread, fixInThread, focusMessageBox } = useAutoRunJobs({ booting, authBlocked, setAutoRunState, setAutoRunLink, autoRunSheetOpen, viewMode, activeThreadId, activeAutoRun, runsByThreadRef, attachToRunSnapshot, loadThreadMessages, composerRef, setAutoRunSheetOpen, threadsRef, showToast, setThreads, activeThread, viewModeRef, activeThreadIdRef, handleSelectThread, handleNewThread, setPromptForKey, theme });
   const leaveJobPage = () => {
     const back = threadsRef.current.find((t) => t.id === beforeJobRef.current && !t.autoRunId);
     beforeJobRef.current = null;
@@ -3721,68 +2916,6 @@ export function App() {
     else goHome();
   };
 
-  /** Opens a job's page (a run's hidden thread), fetching it first when this tab hasn't seen it yet. */
-  async function openAutoRunThread(threadId: string, write = false) {
-    setAutoRunSheetOpen(false);
-    let thread = threadsRef.current.find((t) => t.id === threadId);
-    if (!thread) {
-      const data = await fetchThread(threadId).catch(() => null);
-      if (!data) {
-        showToast("That thread is gone", "error");
-        return;
-      }
-      thread = data.thread;
-      const found = thread;
-      setThreads((prev) => (prev.some((t) => t.id === found.id) ? prev : [found, ...prev]));
-    }
-    if (thread.autoRunId && !activeThread?.autoRunId) beforeJobRef.current = viewModeRef.current === "thread" ? activeThreadIdRef.current : null;
-    await handleSelectThread(thread);
-    if (write) focusMessageBox();
-  }
-
-  /** "Fix it in a thread": the thread that has the job, or a new one with the diagnosis ready to send. */
-  async function fixInThread(runId: string) {
-    const fix = await fetchAutoRunFix(runId);
-    if (fix.threadId) return openAutoRunThread(fix.threadId);
-    setAutoRunSheetOpen(false);
-    const threadId = await handleNewThread(fix.workspaceId, { title: fix.title, draft: fix.draft, mode: "edit" });
-    if (!threadId) return;
-    try {
-      const res = await handAutoRunToThread(runId, threadId);
-      if (res.state) setAutoRunState(res.state);
-    } catch (err) {
-      showToast(`The job still shows in Auto-runs: ${err instanceof Error ? err.message : "the hub didn't answer"}`, "error");
-    }
-  }
-
-  /** On a job's page a message goes to its agent, into the job, or starts the next job: the server says which. */
-  async function sendToJob(text: string) {
-    const thread = activeThread;
-    const page = activeAutoRun?.page;
-    if (!thread || !page) {
-      showToast("The job is still loading. Try again in a moment.", "error");
-      return;
-    }
-    const { mode } = page.input;
-    setPromptForKey(thread.id, "");
-    try {
-      if (mode === "steer") {
-        const res = await steerAutoRun(page.runId, text);
-        if (res.state) setAutoRunState(res.state);
-        showToast(`${activeAutoRun.agent.family} ${res.mode === "live" ? "reads it and carries on" : "picks it up again"}`, "success");
-      } else if (mode === "detail" && page.jobId !== undefined) {
-        const res = await addJobDetail(page.jobId, { text, runId: page.runId });
-        if (res.state) setAutoRunState(res.state);
-        showToast("Added. The job is in line again", "success");
-      } else {
-        const res = await reportFriction({ note: text, route: "/thread", width: window.innerWidth, theme, follows: page.runId });
-        showToast(res.message ?? "Added as a new job", "success");
-      }
-    } catch (err) {
-      setPromptForKey(thread.id, (cur) => cur || text);
-      showToast(err instanceof Error ? err.message : "Could not send it", "error");
-    }
-  }
 
   // Fallback re-attach when opening a thread that has no live stream in this tab
   // (e.g. a run started from another tab).
@@ -4033,7 +3166,7 @@ export function App() {
     window.requestAnimationFrame(() => composerRef.current?.focus({ preventScroll: true }));
   }
 
-  const joinServerDraftRef = useRef<(key: string, promptKey: string, draft: AttachmentDraftRecord) => void>(() => undefined);
+  const { flushDraftForSend, settleTakenDraft, joinServerDraft, finishSentDraft, scheduleAttachmentDraftSync, attachmentSyncTimersRef, moveDraftToThread } = useAttachmentDraft({ attachmentDraftRevisionRef, attachmentDraftSyncedRef, attachmentDraftTargetRef, activeThreadId, activeWorkspaceId, attachmentStripsRef, setAttachmentStripsByKey, setPromptForKey, applyStoredFollowUps, showToast, loadThreadMessages, attachmentPromptKeyRef, hydratedAttachmentDraftKeysRef, sendingKeysRef, draftsByThreadRef, attachmentsEnabled, attachmentStripKey, updateQueuedPrompts, scheduleAttachmentDraftSyncRef, activeWorkspaceIdRef, activeThreadIdRef, activeStripKeyRef, hasFiles, prompt });
   /**
    * Sends whose answer has not come back, by draft key (Calm 10b). Kept on this device so a retry,
    * also after a reload, uses the same ids: the hub gives back the thread and the turn it already has.
@@ -4054,386 +3187,14 @@ export function App() {
     if (keys.length) setPendingSend(keys, null);
   };
 
-  function markDraftSynced(key: string, draft: AttachmentDraftRecord) {
-    attachmentDraftRevisionRef.current[key] = draft.revision;
-    attachmentDraftSyncedRef.current[key] = { text: draft.text, ids: draftFilesSignature(draft.items) };
-  }
-
-  /** Saves the draft as it is now, so the hub can take exactly this revision, once. */
-  async function flushDraftForSend(key: string, text: string): Promise<FlushedDraft> {
-    savingForSendRef.current.add(key);
-    try {
-      return await saveDraftForSend(key, text);
-    } finally {
-      savingForSendRef.current.delete(key);
-    }
-  }
-
-  async function saveDraftForSend(key: string, text: string): Promise<FlushedDraft> {
-    window.clearTimeout(attachmentSyncTimersRef.current[key]);
-    delete attachmentSyncTimersRef.current[key];
-    const target = attachmentDraftTargetRef.current[key] ?? (activeThreadId
-      ? { workspaceId: activeWorkspaceId, threadId: activeThreadId }
-      : { workspaceId: activeWorkspaceId, preThreadKey: getOrCreatePreThreadKey(activeWorkspaceId) });
-    queueAttachmentDraftSave(target, {
-      baseRevision: attachmentDraftRevisionRef.current[key] ?? 0,
-      text,
-      items: (attachmentStripsRef.current[key]?.tiles ?? []).map((t) => ({ ...t.item }))
-    });
-    const res = await flushAttachmentDraftTarget(target);
-    if (res.status === "synced") {
-      markDraftSynced(key, res.draft);
-      return { status: "ok", target, revision: res.draft.revision };
-    }
-    if (res.status === "already_sent") return { status: "taken", draft: res.draft };
-    if (res.status === "conflict" && res.draft) return { status: "changed", draft: res.draft };
-    if (res.status === "rejected" && isTakenElsewhere(errorCode(res.error))) return { status: "taken", draft: null };
-    const failed = res.status === "rejected" && res.error instanceof Error ? res.error.message : null;
-    return { status: "failed", message: failed ?? "The hub did not answer. Nothing was sent, and your files are still here." };
-  }
-
-  /** Both versions stay: the other device's words and files join the ones here, and he decides. */
-  function joinServerDraft(key: string, promptKey: string, draft: AttachmentDraftRecord) {
-    attachmentDraftRevisionRef.current[key] = draft.revision;
-    updateStripMapForKey(key, (cur) => addMissingTiles(cur, draft.items), attachmentStripsRef, setAttachmentStripsByKey);
-    setPromptForKey(promptKey, (here) => joinDraftTexts(here, draft.text));
-  }
-  joinServerDraftRef.current = joinServerDraft;
-
-  /**
-   * Another device already took this draft. When the same message is in the thread or in its
-   * queue, the composer lets go of it. Otherwise what is here differs, and stays.
-   */
-  async function settleTakenDraft(input: {
-    key: string; promptKey: string; text: string; files: AttachmentSendFiles; threadIds: readonly string[]; draft: AttachmentDraftRecord | null;
-  }): Promise<string | null> {
-    const mine = { text: input.text, attachmentIds: input.files.items.map((i) => i.attachmentId) };
-    const askedAt = Date.now();
-    const stored = (await fetchRunActivity().catch(() => null))?.followUps;
-    if (stored) applyStoredFollowUps(stored, askedAt);
-    let home = stored?.find((item) => sameMessage(mine, { text: item.text, files: item.files }))?.threadId ?? null;
-    for (const id of home ? [] : input.threadIds) {
-      const sent = (await fetchThread(id).catch(() => null))?.messages ?? [];
-      if (sent.some((m) => m.role === "user" && sameMessage(mine, { text: m.content, files: m.metadata?.attachments ?? [] }))) {
-        home = id;
-        break;
-      }
-    }
-    const target = attachmentDraftTargetRef.current[input.key];
-    const draft = input.draft ?? (target ? (await fetchAttachmentDraft(target).catch(() => null))?.draft : null);
-    if (draft) attachmentDraftRevisionRef.current[input.key] = draft.revision;
-    if (!home) {
-      showToast("This draft was already sent from another device. Yours is still here: send again to send it too.");
-      return null;
-    }
-    const sent = new Set(input.files.receipts.map((r) => r.clientItemId ?? ""));
-    updateStripMapForKey(input.key, (cur) => removeSentTiles(cur, sent), attachmentStripsRef, setAttachmentStripsByKey);
-    setPromptForKey(input.promptKey, (here) => here.trim() === input.text ? "" : here);
-    showToast("Already sent from another device");
-    void loadThreadMessages(home).catch(() => undefined);
-    return home;
-  }
-
-  /** One draft with files on every device: after a pause, this page shows what the hub has. */
-  const refreshAttachmentDraft = async (key: string) => {
-    const target = attachmentDraftTargetRef.current[key];
-    const promptKey = attachmentPromptKeyRef.current[key];
-    if (!target || !promptKey || !hydratedAttachmentDraftKeysRef.current.has(key)) return;
-    const pending = () => attachmentSyncTimersRef.current[key] !== undefined || getOutboxEntry(target) !== null || sendingKeysRef.current.has(promptKey);
-    if (pending()) return;
-    const res = await fetchAttachmentDraft(target).catch(() => null);
-    if (!res || pending() || res.draft.revision <= (attachmentDraftRevisionRef.current[key] ?? 0)) return;
-    const tiles = attachmentStripsRef.current[key]?.tiles ?? [];
-    const here = { text: draftsByThreadRef.current[promptKey] ?? "", ids: draftFilesSignature(tiles.map((t) => t.item)) };
-    const synced = attachmentDraftSyncedRef.current[key];
-    // Nothing with files on either side: plain words stay this device's own, as before.
-    if (tiles.length === 0 && res.draft.items.length === 0) {
-      attachmentDraftRevisionRef.current[key] = res.draft.revision;
-      return;
-    }
-    if (synced && synced.text === here.text && synced.ids === here.ids) {
-      updateStripMapForKey(key, (cur) => syncStripWithServerDraft(cur, res.draft.items), attachmentStripsRef, setAttachmentStripsByKey);
-      setPromptForKey(promptKey, res.draft.text);
-      markDraftSynced(key, res.draft);
-    } else if (tiles.length === 0) {
-      updateStripMapForKey(key, (cur) => addMissingTiles(cur, res.draft.items), attachmentStripsRef, setAttachmentStripsByKey);
-      setPromptForKey(promptKey, here.text || res.draft.text);
-      markDraftSynced(key, res.draft);
-    }
-    // Edited here too: the next save or send finds both versions and keeps both.
-  };
-  const refreshAttachmentDraftRef = useRef(refreshAttachmentDraft);
-  refreshAttachmentDraftRef.current = refreshAttachmentDraft;
-  useEffect(() => {
-    if (!attachmentsEnabled) return;
-    void refreshAttachmentDraftRef.current(attachmentStripKey);
-    const onReturn = () => {
-      if (document.visibilityState !== "visible") return;
-      void refreshAttachmentDraftRef.current(attachmentStripKey);
-      // A send the connection cut off can go again: the hub never takes the same one twice.
-      updateQueuedPrompts((prev) => prev.some((q) => q.interrupted)
-        ? prev.map((q) => (q.interrupted ? { ...q, interrupted: false, paused: false } : q))
-        : prev);
-    };
-    document.addEventListener("visibilitychange", onReturn);
-    window.addEventListener("focus", onReturn);
-    window.addEventListener("online", onReturn);
-    return () => {
-      document.removeEventListener("visibilitychange", onReturn);
-      window.removeEventListener("focus", onReturn);
-      window.removeEventListener("online", onReturn);
-    };
-  }, [attachmentsEnabled, attachmentStripKey, updateQueuedPrompts]);
-
-  /** The new thread takes over the tiles, and the draft with them. */
-  async function moveDraftToThread(draft: SendDraft, fromKey: string, created: ThreadRecord) {
-    const target = { workspaceId: created.workspaceId, threadId: created.id };
-    const preThreadKey = draft.target.preThreadKey ?? undefined;
-    try {
-      const moved = await promotePreThread(created.workspaceId, created.id, { preThreadKey });
-      // Nothing left to move: another tab took this draft into its own thread.
-      if (moved && !moved.promoted) return false;
-      if (draft.revision !== undefined && moved) draft.revision = moved.draft.revision;
-      draft.target = target;
-    } catch {
-      // The files are still the workspace's, and the send binds them to the thread.
-      draft.preThreadKey = preThreadKey;
-      resetPreThreadKey(created.workspaceId);
-    }
-    const strip = attachmentStripsRef.current[fromKey];
-    const strips = { ...attachmentStripsRef.current };
-    delete strips[fromKey];
-    if (strip) strips[created.id] = strip;
-    attachmentStripsRef.current = strips;
-    setAttachmentStripsByKey(strips);
-    // The tiles are here already: the saved draft must not bring them back after they were sent.
-    hydratedAttachmentDraftKeysRef.current.add(created.id);
-    attachmentDraftTargetRef.current[created.id] = target;
-    attachmentPromptKeyRef.current[created.id] = created.id;
-    attachmentDraftRevisionRef.current[created.id] = draft.preThreadKey ? 0 : (draft.revision ?? 0);
-    delete attachmentDraftTargetRef.current[fromKey];
-    delete attachmentDraftRevisionRef.current[fromKey];
-    return true;
-  }
-
-  /** The hub has the message: its tiles go, and the revision follows what the hub cleared. */
-  function finishSentDraft(key: string, files: AttachmentSendFiles) {
-    const sent = new Set(files.receipts.map((r) => r.clientItemId ?? ""));
-    updateStripMapForKey(key, (cur) => removeSentTiles(cur, sent), attachmentStripsRef, setAttachmentStripsByKey);
-    const target = attachmentDraftTargetRef.current[key];
-    if (!target) return;
-    void fetchAttachmentDraft(target).then((res) => {
-      markDraftSynced(key, res.draft);
-      // A file added (or a word typed) while the message was on its way belongs to the next draft.
-      if (attachmentStripsRef.current[key]?.tiles.length || res.draft.items.length) scheduleAttachmentDraftSync(key);
-    }).catch(() => undefined);
-  }
 
   /**
    * Queues a follow-up with files. The chip is there and the composer is free at once; the
    * hub takes the files in the same step as it lets go of the draft, so they are never loose.
    */
-  async function queueWithFiles(
-    item: QueuedPrompt & { files: AttachmentSendFiles; mode: ThreadMode },
-    promptText: string,
-    steer: boolean,
-    heavySendApproval?: string
-  ) {
-    const key = attachmentStripKey;
-    const { id, threadId, files, text } = item;
-    const saving = flushDraftForSend(key, promptText);
-    updateQueuedPrompts((prev) => [...prev, { ...item, keep: "saving" }]);
-    setPromptForKey(threadId, "");
-    const sent = new Set(files.receipts.map((r) => r.clientItemId ?? ""));
-    updateStripMapForKey(key, (cur) => removeSentTiles(cur, sent), attachmentStripsRef, setAttachmentStripsByKey);
-    const putBack = () => {
-      updateQueuedPrompts((prev) => prev.filter((q) => q.id !== id));
-      updateStripMapForKey(key, (cur) => putTilesFirst(cur, tilesFromReceipts(files.receipts, newTileId)), attachmentStripsRef, setAttachmentStripsByKey);
-      setPromptForKey(threadId, (here) => joinDraftTexts(promptText, here));
-    };
-    const taken = async (draft: AttachmentDraftRecord | null) => {
-      updateQueuedPrompts((prev) => prev.filter((q) => q.id !== id));
-      const home = await settleTakenDraft({ key, promptKey: threadId, text, files, draft, threadIds: [threadId] });
-      if (!home) putBack();
-    };
-    const flushed = await saving;
-    if (flushed.status === "taken") return taken(flushed.draft);
-    if (flushed.status !== "ok") {
-      putBack();
-      if (flushed.status === "changed") {
-        joinServerDraft(key, threadId, flushed.draft);
-        showToast("This draft changed on another device. Both versions are here: check it, then send again.");
-      } else showToast(flushed.message, "error");
-      return;
-    }
-    const secretApprovals = files.pictureSecretApprovals;
-    const payload = {
-      id, text, attachments: files.items, deviceId: getOrCreateAttachmentDeviceId(), draftRevision: flushed.revision,
-      options: {
-        agent: item.agent, persona: item.persona, mode: item.mode, provenance: item.provenance,
-        tidyFrame: item.tidyFrame, tidyFrameShown: item.tidyFrameShown,
-        handoffIntent: item.handoffIntent, handoffOverrideMarkdown: item.handoffOverrideMarkdown,
-        ...(heavySendApproval ? { heavySendApproval } : {}),
-        ...(secretApprovals?.length ? { pictureSecretApprovals: secretApprovals } : {})
-      }
-    };
-    try {
-      const queued = await queueFollowUp(threadId, payload)
-        // A lost answer is not a lost follow-up: the same id again returns the first one.
-        .catch((err: unknown) => { if (err instanceof ApiError) throw err; return queueFollowUp(threadId, payload); });
-      const { item: stored } = queued;
-      if (!stored) dropFollowUp(id);
-      else updateQueuedPrompts((prev) => prev.map((q) => {
-        if (q.id !== id) return q;
-        const storedApprovals = stored.options.pictureSecretApprovals;
-        const rebuilt = filesToSend(stored.files);
-        return {
-          ...q,
-          keep: "stored",
-          storedAt: Date.now(),
-          deviceId: stored.deviceId,
-          ...(storedApprovals?.length ? { pictureSecretApprovals: storedApprovals } : {}),
-          files: rebuilt
-            ? { ...rebuilt, ...(storedApprovals?.length ? { pictureSecretApprovals: storedApprovals } : {}) }
-            : undefined
-        };
-      }));
-      finishSentDraft(key, files);
-      if (steer && runsByThreadRef.current[threadId]) stopGeneration(threadId, id);
-      else showToast("Follow-up queued");
-    } catch (err) {
-      if (isTakenElsewhere(errorCode(err))) return taken(null);
-      putBack();
-      // The composer's version is the one that counts now.
-      goneFollowUpsRef.current.add(id);
-      void removeFollowUp(threadId, id).catch(() => undefined);
-      scheduleAttachmentDraftSync(key);
-      const heavyErr = err instanceof ApiError ? extractHeavySendError(err.body) : null;
-      if (heavyErr) {
-        const firstTileId = attachmentStripsRef.current[key]?.tiles[0]?.item.clientItemId;
-        setHeavySendPrompt({
-          heavy: heavyErr.heavy,
-          engine: heavyErr.engine,
-          engineLabel: getAgentVisual(heavyErr.engine).shortName,
-          actionLabel: "Queue anyway",
-          ...(firstTileId
-            ? {
-                onReviewFiles: () => {
-                  setHeavySendPrompt(null);
-                  attachmentStripHandlers.onOpenViewer(firstTileId);
-                }
-              }
-            : {}),
-          onConfirm: () => {
-            approvedHeavyKeyRef.current = heavyErr.heavy.approvalKey;
-            setHeavySendPrompt(null);
-            void handleSend(undefined, { steer, heavySendApproval: heavyErr.heavy.approvalKey });
-          },
-          onCancel: () => setHeavySendPrompt(null)
-        });
-        return;
-      }
-      showToast(err instanceof ApiError ? err.message : "The hub did not answer. Your message is back in the composer.", "error");
-    }
-  }
-
-  /** Back into the composer: words, files and order, in front of what he has there now. */
-  async function takeBackWithFiles(item: QueuedPrompt) {
-    const { id, threadId, files } = item;
-    if (!files) return;
-    const mark = (takingBack: boolean) => updateQueuedPrompts((prev) => prev.map((q) => (q.id === id ? { ...q, takingBack } : q)));
-    mark(true);
-    const deviceId = getOrCreateAttachmentDeviceId();
-    try {
-      const back = await takeBackFollowUp(threadId, id, deviceId)
-        .catch((err: unknown) => { if (err instanceof ApiError) throw err; return takeBackFollowUp(threadId, id, deviceId); });
-      const ids = new Set(files.items.map((i) => i.attachmentId));
-      const items = back.draft.items.filter((i) => i.attachmentId && ids.has(i.attachmentId));
-      dropFollowUp(id);
-      if (!back.item && (back.sent || items.length < ids.size)) {
-        showToast(back.sent ? "This follow-up was already sent" : "This follow-up was taken back on another device");
-        void loadThreadMessages(threadId).catch(() => undefined);
-        return;
-      }
-      window.clearTimeout(attachmentSyncTimersRef.current[threadId]);
-      delete attachmentSyncTimersRef.current[threadId];
-      hydratedAttachmentDraftKeysRef.current.add(threadId);
-      attachmentDraftTargetRef.current[threadId] = { workspaceId: back.draft.workspaceId, threadId };
-      attachmentPromptKeyRef.current[threadId] = threadId;
-      attachmentDraftRevisionRef.current[threadId] = back.draft.revision;
-      updateStripMapForKey(threadId, (cur) => putTilesFirst(cur, items), attachmentStripsRef, setAttachmentStripsByKey);
-      const approvals = files.pictureSecretApprovals ?? item.pictureSecretApprovals;
-      if (approvals?.length) {
-        setPictureSecretApprovals((prev) => Array.from(new Set([...prev, ...approvals])));
-      }
-      if (item.text) {
-        setPromptForKey(threadId, (current) =>
-          // Gone already (a lost answer, or the other device): its words may be here too.
-          !current.trim() || (!back.item && current.includes(item.text)) ? current || item.text : `${item.text}\n${current}`);
-      }
-      scheduleAttachmentDraftSync(threadId);
-      focusNativeComposer();
-      window.requestAnimationFrame(() => composerRef.current?.focus({ preventScroll: true }));
-    } catch (err) {
-      mark(false);
-      showToast(err instanceof ApiError ? err.message : "The hub did not answer. The follow-up is still waiting.", "error");
-    }
-  }
-
-  async function removeQueued(item: QueuedPrompt) {
-    dropFollowUp(item.id);
-    if (!item.files) return;
-    try {
-      const { removed, sent } = await removeFollowUp(item.threadId, item.id);
-      if (!removed && sent) showToast("This follow-up was already sent");
-    } catch {
-      goneFollowUpsRef.current.delete(item.id);
-      updateQueuedPrompts((prev) => (prev.some((q) => q.id === item.id) ? prev : [...prev, item]));
-      showToast("The hub did not answer. The follow-up is still waiting.", "error");
-    }
-  }
+  const { queueWithFiles, moveDraftHere, takeBackWithFiles, removeQueued } = useAttachmentQueue({ attachmentStripKey, flushDraftForSend, updateQueuedPrompts, setPromptForKey, attachmentStripsRef, setAttachmentStripsByKey, settleTakenDraft, joinServerDraft, showToast, dropFollowUp, finishSentDraft, runsByThreadRef, stopGeneration, goneFollowUpsRef, scheduleAttachmentDraftSync, setHeavySendPrompt, attachmentStripHandlers, approvedHeavyKeyRef, handleSend, loadThreadMessages, attachmentSyncTimersRef, hydratedAttachmentDraftKeysRef, attachmentDraftTargetRef, attachmentPromptKeyRef, attachmentDraftRevisionRef, setPictureSecretApprovals, composerRef, draftKeyRef, activeThreadIdRef, workspaces, activeWorkspaceIdRef, tidyRef, sendingKeysRef, pendingSendsRef, voiceDraftKeyRef, draftsByThreadRef, activeStripKeyRef, selectedAgentByThreadRef, setDraftsByThread, setSelectedAgentByThread, setActiveWorkspaceId, loadWorkspaceDetails });
 
   /** "Move this draft here" (Calm 10b, R23): the only way a draft changes project. */
-  function moveDraftHere(toWorkspaceId: string) {
-    const from = draftKeyRef.current;
-    if (activeThreadIdRef.current || !isHomeDraftKey(from)) return;
-    const nameOf = (id: string | null) => workspaces.find((w) => w.id === id)?.name ?? "this project";
-    const fromWs = homeDraftWorkspace(from) ?? activeWorkspaceIdRef.current;
-    const tidyNow = tidyRef.current;
-    const busy = sendingKeysRef.current.has(from) || pendingSendsRef.current[from]
-      ? "sending"
-      : tidyNow.phase !== "idle" && tidyNow.key === from
-        ? "tidy"
-        : voiceDraftKeyRef.current === from
-          ? "voice"
-          : null;
-    const move = planDraftMove({
-      drafts: draftsByThreadRef.current,
-      from,
-      toWorkspaceId,
-      fromName: nameOf(fromWs),
-      toName: nameOf(toWorkspaceId),
-      files: attachmentStripsRef.current[activeStripKeyRef.current]?.tiles.length ?? 0,
-      busy
-    });
-    if (move.status === "blocked") return showToast(move.reason, "error");
-    if (move.status === "same") return;
-    // An engine he picked for this draft goes with it; engines are the same in every project.
-    const agent = selectedAgentByThreadRef.current[from];
-    draftsByThreadRef.current = move.drafts;
-    setDraftsByThread(move.drafts);
-    if (agent) setSelectedAgentByThread((prev) => {
-      const next = { ...prev, [move.to]: agent };
-      selectedAgentByThreadRef.current = next;
-      return next;
-    });
-    const ws = workspaces.find((w) => w.id === toWorkspaceId);
-    activeWorkspaceIdRef.current = toWorkspaceId;
-    setActiveWorkspaceId(toWorkspaceId);
-    void loadWorkspaceDetails(toWorkspaceId, null, ws?.kind, { onlyIfStale: true }).catch(() => undefined);
-    showToast(`Draft moved to ${nameOf(toWorkspaceId)}`);
-    requestAnimationFrame(() => composerRef.current?.focus({ preventScroll: true }));
-  }
 
   async function handleSend(e?: FormEvent, opts: { steer?: boolean; heavySendApproval?: string } = {}) {
     e?.preventDefault();
@@ -4959,46 +3720,7 @@ export function App() {
     await handleHandoff(lastAssistant, targetAgent);
   }
 
-  // 1-tap capture with assist: true + graceful fallback to CaptureModal if offline
-  const handleCaptureFromMessage = useCallback(
-    async (msg: ThreadMessage, kind: "idea" | "adr" | "state") => {
-      const wsId = activeWorkspaceIdRef.current;
-      const tid = activeThreadIdRef.current;
-      try {
-        await captureContext({
-          kind,
-          workspaceId: wsId,
-          threadId: tid ?? undefined,
-          messageId: msg.id.startsWith("local-") ? undefined : msg.id,
-          content: msg.content,
-          assist: true,
-          mergeState: kind === "state" ? true : undefined
-        });
-        lastLoadedWsRef.current = null;
-        await loadWorkspaceDetails(wsId, tid);
-        showToast(
-          kind === "idea"
-            ? "Distilled & saved Idea"
-            : kind === "adr"
-              ? "Distilled & drafted ADR"
-              : "Distilled & updated STATE.md",
-          "success"
-        );
-      } catch {
-        // Graceful fallback to prefilled manual dialog
-        const firstLine = msg.content.split("\n").find((l) => l.trim())?.slice(0, 80) ?? "";
-        setCaptureDraft({
-          kind,
-          title: firstLine.replace(/^#+\s*/, ""),
-          body: msg.content,
-          context: msg.content,
-          sourceNote: "Agent distillation unavailable — review & save directly."
-        });
-        setCaptureModalOpen(true);
-      }
-    },
-    [loadWorkspaceDetails, showToast]
-  );
+  const { openReviewForScope, handleSyncBrain, distillOfferState, handleSaveWhatWeLearned, handleCaptureFromMessage, alreadyDistilledOnThread } = useBrain({ activeWorkspaceIdRef, activeThreadIdRef, lastLoadedWsRef, loadWorkspaceDetails, showToast, setCaptureDraft, setCaptureModalOpen, setBrainSyncBusy, setError, setBrainSyncStatus, setLastBrainSyncResult, activeWorkspaceId, activeThreadId, distillBusy, messagesByThreadRef, setDistillOfferTick, setDistillBusy, setPendingReviewItems, setReviewSheetTarget, setDistillSheetOpen, reviewLoadSeqRef, distillOfferTick, messages });
 
   const handleCopyForGrok = useCallback(
     async (msg: ThreadMessage) => {
@@ -5289,29 +4011,6 @@ export function App() {
     }
   }
 
-  async function handleSyncBrain(action: "pull" | "push" | "sync", confirmPush = false) {
-    setBrainSyncBusy(true);
-    setError(null);
-    try {
-      const res = await triggerBrainSync({ action, confirmPush });
-      setBrainSyncStatus(res.status);
-      setLastBrainSyncResult(res);
-      await loadWorkspaceDetails(activeWorkspaceId, activeThreadId);
-      if (res.pushed) {
-        showToast("Brain pushed to GitHub");
-      } else if (res.committed) {
-        showToast(`Committed Markdown (${res.commitSha})`);
-      } else if (res.pulled) {
-        showToast("Brain pulled cleanly");
-      } else {
-        showToast("Global Brain is up to date");
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Brain sync failed");
-    } finally {
-      setBrainSyncBusy(false);
-    }
-  }
 
   async function handleSaveWorkspaceRoles(workspaceId: string, roles: WorkspaceRolePaths | null) {
     const updated = await updateWorkspaceRoles(workspaceId, roles);
@@ -5450,104 +4149,7 @@ export function App() {
     [messages]
   );
 
-  const toggleTheme = useCallback(
-    () =>
-      setTheme((t) => {
-        const next = t === "dark" ? "light" : "dark";
-        try {
-          // Only the toggle saves a theme; until then the app follows the system.
-          localStorage.setItem(THEME_KEY, next);
-        } catch {
-          // Ignore storage errors
-        }
-        return next;
-      }),
-    []
-  );
-  const openDiffDrawer = useCallback((filePath: string | null = null) => {
-    setDiffInitialFile(filePath);
-    setDiffDrawerOpen(true);
-  }, []);
-  const openInspector = useCallback(
-    (view?: InspectorView) => {
-      if (view) inspector.setView(view);
-      if (inspectorLayoutMode !== "sheet") {
-        inspector.setOpen(true);
-      } else {
-        setMobileInspectorOpen(true);
-      }
-    },
-    [inspector.setView, inspector.setOpen, inspectorLayoutMode]
-  );
-  // Edit chips, the run footer, the changes pill and ⌘⇧D land in the Changes drill-in (ADR 0048 D3).
-  // `turn` is a finished turn whose own saved comparison was asked for and is not selected yet.
-  const [reviewFocus, setReviewFocus] = useState<{ path: string | null; at: number; thread: string | null; turn?: string | null; checked?: boolean }>({ path: null, at: 0, thread: null });
-  const chooseScope = useCallback((scope: ChangesScope) => {
-    const id = activeThreadIdRef.current;
-    if (id) setScopeByThread((prev) => (prev[id] === scope ? prev : { ...prev, [id]: scope }));
-    setReviewFocus((prev) => (prev.turn === undefined ? prev : { ...prev, turn: undefined }));
-  }, []);
-  const chooseMainFolder = useCallback((main: boolean) => {
-    const id = activeThreadIdRef.current;
-    if (id) setMainFolderByThread((prev) => ({ ...prev, [id]: main }));
-  }, []);
-  /** Without a scope the selected comparison opens, which is what the badge and overview show. */
-  const openChanges = useCallback(
-    (filePath: string | null = null, scope?: ChangesScope) => {
-      if (scope) {
-        chooseScope(scope);
-        if (filePath) chooseMainFolder(false);
-      }
-      setReviewFocus({ path: filePath, at: Date.now(), thread: activeThreadIdRef.current });
-      // A file was asked for by name, so it is shown as it is now. Opening the list itself keeps
-      // exactly what the badge shows, also in a review that is already being read.
-      if (filePath) void reloadChanges();
-      else lookAtChanges();
-      openInspector("changes");
-    },
-    [openInspector, reloadChanges, lookAtChanges, chooseScope, chooseMainFolder]
-  );
-  const openTurnChanges = useCallback(
-    (filePath: string | null, runId?: string | null) => {
-      if (runId === undefined) return openChanges(filePath, liveScope(changesRef.current));
-      if (turnSaved(runId, changesRef.current)) return openChanges(filePath, "last");
-      const at = Date.now();
-      setReviewFocus({ path: filePath, at, thread: activeThreadIdRef.current, turn: runId });
-      openInspector("changes");
-      // The turn may have just ended, so ask once more before saying its lines are gone.
-      void reloadThreadChanges().then(() => setReviewFocus((prev) => (prev.at === at ? { ...prev, checked: true } : prev)));
-    },
-    [openChanges, openInspector, reloadThreadChanges]
-  );
-  useEffect(() => {
-    if (reviewFocus.turn && reviewFocus.thread === activeThreadId && turnSaved(reviewFocus.turn, threadChanges.changes)) chooseScope("last");
-  }, [reviewFocus, activeThreadId, threadChanges.changes, chooseScope]);
-
-  // Commit, merge and discard work on the newest files, never on ones held for reading behind them.
-  const { pending: changesPending, accept: acceptChanges } = threadChanges;
-  useEffect(() => {
-    if (diffDrawerOpen && changesPending) void acceptChanges();
-  }, [diffDrawerOpen, changesPending, acceptChanges]);
-
-  const toggleInspectorCommand = useCallback((via: CommandSource = "keyboard") => {
-    if (inspectorLayoutMode === "sheet") setMobileInspectorOpen((v) => !v);
-    else inspector.toggle(via);
-  }, [inspector.toggle, inspectorLayoutMode]);
-
-  const changesView = activeWorkspace.kind === "repo" ? selectedChanges.view : null;
-  const changedCount = changesView?.files.length ?? 0;
-  const aheadCommits =
-    activeWorkspace.kind === "repo" && gitStatus?.isWorktree ? (gitStatus.aheadCommits ?? 0) : 0;
-  // A running turn's chips resolve against the same comparison they open.
-  const liveFiles = liveScope(threadChanges.changes) === "thread" ? threadChanges.changes?.thread?.view?.files : gitStatus?.files;
-  const stagedCount = changesScope === "uncommitted" ? shownChanges.changes?.uncommitted?.staged.length ?? 0 : 0;
-  const uncommittedCount = threadChanges.changes?.uncommitted?.files.length ?? 0;
-  const changesHeadline = selectedChanges.status === "stale" ? "Stale" : selectedChanges.status === "held" ? "Base changed"
-    : selectedChanges.status === "unavailable" ? "Unavailable" : null;
-  // A job's diff is in its Details, and only the gate may merge it.
-  const showChangesBadge = viewMode === "thread" && !jobPage && activeWorkspace.kind === "repo" &&
-    (changedCount > 0 || stagedCount > 0 || selectedChanges.status === "held" || selectedChanges.status === "stale" ||
-      (selectedChanges.status === "unavailable" && (changesScope !== "thread" || Boolean(shownChanges.error) || uncommittedCount > 0)));
+  const { openChanges, openInspector, toggleInspectorCommand, showChangesBadge, aheadCommits, liveFiles, openTurnChanges, chooseMainFolder, chooseScope, reviewFocus, openDiffDrawer, changesView, changedCount, changesHeadline, stagedCount } = useChangesReview({ setDiffInitialFile, setDiffDrawerOpen, inspector, inspectorLayoutMode, setMobileInspectorOpen, activeThreadIdRef, setScopeByThread, setMainFolderByThread, reloadChanges, lookAtChanges, changesRef, reloadThreadChanges, activeThreadId, threadChanges, diffDrawerOpen, activeWorkspace, selectedChanges, gitStatus, changesScope, shownChanges, viewMode, jobPage });
 
   const handleResetSession = useCallback(async () => {
     const targetThread = activeThread;
@@ -5587,91 +4189,7 @@ export function App() {
   }, [activeThread, compactingByThread, loadThreadMessages, selectedAgent, setThreadError, showToast]);
 
   // Smart Capacity Switcher (ADR 0012): ranked ways to keep going when a quota pool runs low.
-  const capacityOptions = useMemo(
-    () =>
-      rankCapacityOptions({
-        accounts: accountsState.accounts,
-        selectedAgent,
-        hasThread: Boolean(activeThread),
-        isAgentAvailable: (id) => telemetry?.agents.find((a) => a.id === id)?.available ?? true
-      }),
-    [accountsState.accounts, activeThread, selectedAgent, telemetry?.agents]
-  );
-  const capacityAlert = useMemo(
-    () =>
-      capacityTrigger({
-        accounts: accountsState.accounts,
-        selectedAgent,
-        threadId: activeThread?.id ?? null,
-        messages: activeThread ? messages : []
-      }),
-    [accountsState.accounts, activeThread, messages, selectedAgent]
-  );
-  /** The engine with the most room besides the one given (agents plan, slice d). */
-  const quotaTargetFor = useMemo(() => wallTargetFor(accountsState.accounts, telemetry?.agents), [accountsState.accounts, telemetry?.agents]);
-  const capacityStrip = useMemo(
-    () => (capacityAlert ? capacityBanner(capacityAlert, capacityOptions, quotaTargetFor(capacityAlert.agent)) : null),
-    [capacityAlert, capacityOptions, quotaTargetFor]
-  );
-  const showCapacityBanner =
-    capacityAlert !== null && Boolean(capacityStrip?.show) && !busy && !dismissedCapacityKeys.includes(capacityAlert.dismissKey);
-
-  const dismissCapacityBanner = useCallback(() => {
-    if (!capacityAlert) return;
-    setDismissedCapacityKeys((prev) => {
-      const next = [...prev.filter((k) => k !== capacityAlert.dismissKey), capacityAlert.dismissKey];
-      saveDismissedCapacityKeys(next);
-      return next;
-    });
-  }, [capacityAlert]);
-
-  const handlePickCapacity = useCallback(
-    async (option: CapacityOption) => {
-      const targetThread = activeThread;
-      if (option.disabled || capacityBusyId) return;
-      if (targetThread && runsByThreadRef.current[targetThread.id]) {
-        showToast("Wait for this thread's current turn to finish, then switch");
-        return;
-      }
-      setCapacityBusyId(option.id);
-      setError(null);
-      try {
-        // No thread on agy yet: a pool hop is a model pick, an account switch just the account.
-        if (option.kind !== "cross_agent" && (!targetThread || targetThread.activeAgent !== "antigravity")) {
-          if (option.account !== undefined && !(await accountsState.pickAgyAccount(option.account))) return;
-          if (option.model) await accountsState.select("antigravity", { model: option.model, effort: option.effort });
-          showToast(`${option.label} (${option.detail})`);
-          return;
-        }
-        if (!targetThread) return;
-        const res = await switchThreadCapacity(targetThread.id, {
-          targetAgent: option.targetAgent,
-          ...(option.model ? { model: option.model } : {}),
-          ...(option.effort !== undefined ? { effort: option.effort } : {}),
-          ...(option.account !== undefined ? { account: option.account } : {})
-        });
-        setThreads((prev) => prev.map((t) => (t.id === res.thread.id ? res.thread : t)));
-        if (res.account) accountsState.apply(res.account, targetThread.id);
-        if (res.switchType === "cross_agent") {
-          setSelectedAgentForThread(targetThread.id, res.thread.activeAgent);
-          await loadThreadMessages(targetThread.id);
-          showToast(`Handed off to ${option.label.replace(/^Hand off to /, "")}: same thread and worktree. The next turn carries the brief.`);
-        } else if (res.switchType === "account_switch") {
-          showToast(`${option.label}: the next turn picks up this conversation (or a handoff brief if agy can't resume it)`);
-        } else {
-          showToast(`${option.label}: same agy session, nothing lost`);
-        }
-      } catch (err) {
-        setThreadError(
-          targetThread?.id,
-          err instanceof Error ? err.message : "Capacity switch failed"
-        );
-      } finally {
-        setCapacityBusyId(null);
-      }
-    },
-    [accountsState, activeThread, capacityBusyId, loadThreadMessages, setError, setThreadError, showToast]
-  );
+  const { handlePickCapacity, capacityOptions, quotaTargetFor, showCapacityBanner, capacityAlert, capacityStrip, dismissCapacityBanner } = useCapacity({ accountsState, selectedAgent, activeThread, telemetry, messages, busy, dismissedCapacityKeys, setDismissedCapacityKeys, capacityBusyId, runsByThreadRef, showToast, setCapacityBusyId, setError, setThreads, setSelectedAgentForThread, loadThreadMessages, setThreadError });
 
   const handleContinueInterrupted = useCallback(
     async (interruptedPrompt?: string) => {
@@ -5714,34 +4232,6 @@ export function App() {
     [activeThread, executePromptInThread, requestFiles, selectedAgent, selectedPersona]
   );
 
-  const handleSaveWhatWeLearned = useCallback(async () => {
-    const tid = activeThreadIdRef.current;
-    if (!tid || distillBusy) return;
-    const count = (messagesByThreadRef.current[tid] ?? []).length;
-    markDistillOfferDismissed(tid, count);
-    setDistillOfferTick((n) => n + 1);
-    setDistillBusy(true);
-    try {
-      const res = await distillThread({ threadId: tid });
-      markThreadDistilled(tid, count);
-      setDistillOfferTick((n) => n + 1);
-      await loadWorkspaceDetails(activeWorkspaceIdRef.current, tid);
-      void fetchRunActivity()
-        .then((res) => setPendingReviewItems(res.pendingReviewItems ?? []))
-        .catch(() => undefined);
-      setReviewSheetTarget(null);
-      setDistillSheetOpen(true);
-      showToast(
-        res.items.length > 0
-          ? `Prepared ${res.items.length} review item${res.items.length === 1 ? "" : "s"}`
-          : "Nothing new to capture"
-      );
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : "Failed to distill thread", "error");
-    } finally {
-      setDistillBusy(false);
-    }
-  }, [distillBusy, loadWorkspaceDetails, showToast]);
 
   const handleRunErrorAction = useCallback(
     async (errMsg: ThreadMessage, action: RunErrorAction, handoff: HandoffOptions = {}) => {
@@ -6072,64 +4562,13 @@ export function App() {
     if (homeOn && openedBriefDate) openMorningBrief(openedBriefDate);
   }, [homeOn, openedBriefDate, openMorningBrief]);
 
-  const openReviewForScope = useCallback(
-    async (scope: { workspaceId: string; threadId?: string | null }) => {
-      const seq = ++reviewLoadSeqRef.current;
-      const threadId = scope.threadId ?? null;
-      setReviewSheetTarget({
-        workspaceId: scope.workspaceId,
-        threadId,
-        items: [],
-        loading: true,
-        error: null
-      });
-      setDistillSheetOpen(true);
-      try {
-        const items = await fetchReviewItems({
-          workspaceId: scope.workspaceId,
-          threadId: threadId ?? undefined,
-          status: "pending"
-        });
-        if (reviewLoadSeqRef.current !== seq) return;
-        setReviewSheetTarget({
-          workspaceId: scope.workspaceId,
-          threadId,
-          items,
-          loading: false,
-          error: null
-        });
-      } catch (err) {
-        if (reviewLoadSeqRef.current !== seq) return;
-        setReviewSheetTarget({
-          workspaceId: scope.workspaceId,
-          threadId,
-          items: [],
-          loading: false,
-          error: err instanceof Error ? err.message : "Failed to load proposals"
-        });
-      }
-    },
-    []
-  );
 
   const agyAccountSnap = useMemo(
     () => accountsState.accounts?.find((a) => a.agent === "antigravity") ?? null,
     [accountsState.accounts]
   );
 
-  const distillOfferState = useMemo(
-    () => (distillOfferTick >= 0 ? readDistillOfferState(activeThreadId) : {}),
-    [activeThreadId, distillOfferTick]
-  );
 
-  const alreadyDistilledOnThread = useMemo(() => {
-    if (!activeThreadId) return false;
-    return (
-      typeof distillOfferState.distilledAtCount === "number" &&
-      distillOfferState.distilledAtCount >= messages.length &&
-      messages.length > 0
-    );
-  }, [activeThreadId, distillOfferState.distilledAtCount, messages.length]);
 
   useEffect(() => {
     const threadTitles = new Map(threads.map((t) => [t.id, t.title]));
@@ -6144,62 +4583,7 @@ export function App() {
     );
   }, [combinedActiveRuns, errorThreadIds, needsYouThreadIds, threads, unreadDoneThreadIds]);
 
-  const handleOpenWorkspaceFile = useCallback(
-    (relPath: string, absPath?: string) => {
-      if (isMarkdownPath(relPath)) {
-        setMarkdownFile({ relPath, absPath: absPath ?? relPath });
-        return;
-      }
-      const scope = scopeWithFile(relPath, changesRef.current);
-      if (scope) {
-        openChanges(relPath, scope);
-        return;
-      }
-      void copyToClipboard(relPath).then((ok) => {
-        showToast(ok ? `Copied path: ${relPath}` : relPath, ok ? "success" : "info");
-      });
-    },
-    [openChanges, showToast]
-  );
-
-  // A file opened from one thread should not stay open over another.
-  useEffect(() => {
-    setMarkdownFile(null);
-  }, [activeThreadId, activeWorkspaceId]);
-
-  const openMascotLab = useCallback(() => {
-    if (mascotLabAllowed) setMascotLabOpen(true);
-  }, [mascotLabAllowed]);
-  const openOutputPreview = useCallback(async (out: RunOutputRecord) => {
-    if (!out.missing && !out.generating && await outputAvailable(out.id)) setPreviewOutput(out);
-  }, []);
-  useEffect(() => {
-    const missing = (event: Event) => {
-      const id = (event as CustomEvent<string>).detail;
-      const mark = (out: RunOutputRecord) => out.id === id ? { ...out, missing: true } : out;
-      setPreviewOutput(out => out?.id === id ? null : out);
-      setOutputs(prev => prev.map(mark));
-      for (const [tid, rows] of Object.entries(messagesByThreadRef.current)) {
-        if (!rows.some(m => m.metadata?.outputs?.some(o => o.id === id))) continue;
-        updateThreadMessages(tid, prev => prev.map(m => m.metadata?.outputs?.some(o => o.id === id)
-          ? { ...m, metadata: { ...m.metadata, outputs: m.metadata.outputs.map(mark) } } : m));
-      }
-    };
-    window.addEventListener("hub-output-missing", missing);
-    return () => window.removeEventListener("hub-output-missing", missing);
-  }, [updateThreadMessages]);
-
-  // The inspector covers the workspace, including runs in background threads.
-  const inspectorFiles = useMemo(() => {
-    const pending = Object.values(runsByThread).flatMap(run => {
-      if (run.workspaceId !== activeWorkspaceId) return [];
-      const reply = messagesByThread[run.threadId]?.findLast(m => m.id === run.streamingMessageId);
-      return reply?.metadata?.outputs?.filter(o => o.generating) ?? [];
-    });
-    if (!pending.length) return outputs;
-    const liveIds = new Set(pending.map(o => o.runId));
-    return [...pending, ...outputs.filter(o => !liveIds.has(o.runId))];
-  }, [activeWorkspaceId, messagesByThread, outputs, runsByThread]);
+  const { inspectorFiles, openOutputPreview, handleOpenWorkspaceFile } = useWorkspaceFiles({ setMarkdownFile, changesRef, openChanges, showToast, activeThreadId, activeWorkspaceId, setPreviewOutput, setOutputs, messagesByThreadRef, updateThreadMessages, runsByThread, messagesByThread, outputs });
 
   const activeAccountModel = useMemo(() => {
     if (!isAccountAgent(selectedAgent)) return undefined;
@@ -6266,130 +4650,7 @@ export function App() {
   const touchOnly = useMediaQuery("(hover: none)");
   isMobileUploadRef.current = Boolean(nativeComposer || touchOnly || narrow);
 
-  // Opening the viewer or dragging a tile changes the strip, but not what a preview asks for.
-  const readyPreviewSig = useMemo(() => {
-    if (!attachmentsEnabled || !stripHere) return "[]";
-    const ready = stripHere.tiles
-      .filter((t) => (t.item.state === "ready" || t.item.state === "redacted") && Boolean(t.item.attachmentId))
-      .map((t) => ({
-        attachmentId: t.item.attachmentId!,
-        clientItemId: t.item.clientItemId,
-        ...(t.item.selection ? { selection: t.item.selection } : {})
-      }));
-    return JSON.stringify(ready);
-  }, [attachmentsEnabled, stripHere]);
-  const readyPreviewItems = useMemo(() => JSON.parse(readyPreviewSig) as AttachmentSendItemInput[], [readyPreviewSig]);
-  const effectivePreviewMode: ThreadMode = alwaysEdit ? "edit" : (activeThread?.mode ?? "ask");
-  const effectivePreviewModel =
-    (isAccountAgent(selectedAgent) ? activeThread?.modelSelections?.[selectedAgent]?.model : undefined) ??
-    activeAccountModel ??
-    "";
-  const pictureSecretApprovalsSig = useMemo(
-    () => JSON.stringify(filterPictureSecretApprovals(pictureSecretApprovals, selectedAgent, readyPreviewItems)),
-    [pictureSecretApprovals, selectedAgent, readyPreviewItems]
-  );
-  const stablePreviewSecretApprovals = useMemo(
-    () => JSON.parse(pictureSecretApprovalsSig) as string[],
-    [pictureSecretApprovalsSig]
-  );
-
-  useEffect(() => {
-    approvedHeavyKeyRef.current = null;
-  }, [
-    attachmentStripKey,
-    readyPreviewSig,
-    selectedAgent,
-    selectedPersona,
-    effectivePreviewMode,
-    effectivePreviewModel,
-    pictureSecretApprovalsSig
-  ]);
-
-  useEffect(() => {
-    if (!attachmentsEnabled || showsAttachmentFixtures() || !activeWorkspaceId || readyPreviewItems.length === 0) {
-      setAttachmentPreview(null);
-      setAttachmentPreviewLoading(false);
-      return;
-    }
-    if (activeThreadId && openThreadWorkspaceId !== activeWorkspaceId) return;
-    const ac = new AbortController();
-    setAttachmentPreviewLoading(true);
-    let again: number | undefined;
-    const ask = (asked: number) =>
-      previewAttachmentSend(
-        {
-          workspaceId: activeWorkspaceId,
-          threadId: activeThreadId ?? null,
-          agent: selectedAgent,
-          persona: turnPersonaFor(selectedAgent, selectedPersona),
-          mode: effectivePreviewMode,
-          prompt: draftsByThreadRef.current[draftKey] ?? "",
-          attachments: readyPreviewItems,
-          ...(stablePreviewSecretApprovals.length > 0 ? { pictureSecretApprovals: stablePreviewSecretApprovals } : {})
-        },
-        ac.signal
-      )
-        .then((res) => {
-          if (ac.signal.aborted) return;
-          setAttachmentPreview(res);
-          setAttachmentPreviewLoading(false);
-          // The hub does not keep him waiting for a slow text reader. It is asked again until it knows.
-          if (isReadingPictures(res) && asked < PICTURE_READING_MAX_RETRIES) {
-            again = window.setTimeout(() => void ask(asked + 1), PICTURE_READING_RETRY_MS);
-          }
-        })
-        .catch(() => {
-          if (!ac.signal.aborted) {
-            setAttachmentPreview(null);
-            setAttachmentPreviewLoading(false);
-          }
-        });
-    void ask(0);
-    return () => {
-      ac.abort();
-      window.clearTimeout(again);
-    };
-  }, [
-    attachmentsEnabled,
-    activeWorkspaceId,
-    activeThreadId,
-    openThreadWorkspaceId,
-    selectedAgent,
-    selectedPersona,
-    effectivePreviewMode,
-    effectivePreviewModel,
-    draftKey,
-    readyPreviewItems,
-    stablePreviewSecretApprovals
-  ]);
-
-  // Only for files that are really on the strip now: a preview can still be of the ones before.
-  const chipBlocks = useMemo(() => {
-    const here = new Set(readyPreviewItems.map((item) => item.attachmentId));
-    return attachmentPreview?.supported ? attachmentPreview.blocks.filter((block) => here.has(block.attachmentId)) : [];
-  }, [attachmentPreview, readyPreviewItems]);
-  // Sample files have no bytes in the hub, so nothing is asked of it for them.
-  const attachmentScope = activeWorkspaceId && !showsAttachmentFixtures() ? { workspaceId: activeWorkspaceId, threadId: activeThreadId } : null;
-  const chipsHere = useMemo(() => (tidyRunning ? [] : screenshotChips(chipBlocks, prompt)), [tidyRunning, chipBlocks, prompt]);
-  const handleScreenshotChip = (chip: ScreenshotChip) => {
-    const { text, caret } = appendWords(prompt, chip.words);
-    pendingCaretRef.current = { key: draftKey, caret };
-    setPrompt(text);
-    markComposerTyping();
-    if (!nativeComposer && !touchOnly) composerRef.current?.focus({ preventScroll: true });
-  };
-
-  const attachmentPreviewMatchesReady = useMemo(() => {
-    if (!attachmentPreview || attachmentPreview.blocks.length !== readyPreviewItems.length) return false;
-    return readyPreviewItems.every((item, idx) => attachmentPreview.blocks[idx]?.attachmentId === item.attachmentId);
-  }, [attachmentPreview, readyPreviewItems]);
-
-  const attachmentCostHint = useMemo(
-    () => (attachmentsEnabled && readyPreviewItems.length > 0 && attachmentPreviewMatchesReady
-      ? buildAttachmentCostHint(attachmentPreview, { engineLabel: agentDisplayName })
-      : null),
-    [attachmentsEnabled, readyPreviewItems.length, attachmentPreviewMatchesReady, attachmentPreview, agentDisplayName]
-  );
+  const { openAttachmentPicker, dispatchDropZone, dropZoneRef, handleThreadCanvasDrop, dropOverlayState, attachmentCostHint, attachmentScope, chipsHere, handleScreenshotChip, handleNativeComposerMenu, handleNativeAttachFiles, handleNativeAttachUnavailable, enqueuePickedFiles, handleReselectFile } = useAttachmentComposer({ attachmentsEnabled, stripHere, alwaysEdit, activeThread, selectedAgent, activeAccountModel, pictureSecretApprovals, approvedHeavyKeyRef, attachmentStripKey, selectedPersona, activeWorkspaceId, setAttachmentPreview, setAttachmentPreviewLoading, activeThreadId, openThreadWorkspaceId, draftsByThreadRef, draftKey, attachmentPreview, tidyRunning, prompt, pendingCaretRef, setPrompt, markComposerTyping, nativeComposer, touchOnly, composerRef, agentDisplayName, attachmentUploadManagerRef, attachmentStripsRef, setAttachmentStripsByKey, scheduleAttachmentDraftSyncRef, showToast, isMobileUploadRef, setMobileUploadPrompt, requestReselectRef, reselectItemIdRef, reselectInputRef, photosInputRef, cameraInputRef, filesInputRef, attachmentDraftTargetRef, attachmentPromptKeyRef, draftOriginRef, setPromptForKey, setMissingBytesKey, scheduleAttachmentDraftSync, handleStartTidy, handleCompactSession, setCommandOpen, handleSelectAgent, handleToggleMode, accountsState, viewMode });
   const composerPlaceholderText = homeB ? HOME_PLACEHOLDER : composerPlaceholder({
     job: activeThread?.autoRunId ? (activeAutoRun?.page?.input.placeholder ?? "Ask or change something…") : null,
     busy,
@@ -6402,345 +4663,7 @@ export function App() {
     calm: calmThread
   });
 
-  const attachmentSyncTimersRef = useRef<Record<string, number>>({});
-  /** Drafts being saved for a send: an edit made meanwhile waits, so it cannot replace what is sent. */
-  const savingForSendRef = useRef(new Set<string>());
-  useEffect(() => {
-    return () => {
-      for (const timer of Object.values(attachmentSyncTimersRef.current)) {
-        window.clearTimeout(timer);
-      }
-      attachmentSyncTimersRef.current = {};
-    };
-  }, []);
 
-  const scheduleAttachmentDraftSync = useCallback((key: string, delayMs = 250) => {
-    if (!attachmentsEnabled) return;
-    if (showsAttachmentFixtures()) return;
-    const prevTimer = attachmentSyncTimersRef.current[key];
-    if (prevTimer !== undefined) window.clearTimeout(prevTimer);
-    attachmentSyncTimersRef.current[key] = window.setTimeout(() => {
-      delete attachmentSyncTimersRef.current[key];
-      if (savingForSendRef.current.has(key)) return scheduleAttachmentDraftSyncRef.current(key);
-      const wsId = activeWorkspaceIdRef.current;
-      const tid = activeThreadIdRef.current;
-      const fallbackTarget =
-        key === activeStripKeyRef.current && wsId
-          ? tid
-            ? { workspaceId: wsId, threadId: tid }
-            : { workspaceId: wsId, preThreadKey: getOrCreatePreThreadKey(wsId) }
-          : null;
-      const target = attachmentDraftTargetRef.current[key] ?? fallbackTarget;
-      if (!target) return;
-      attachmentDraftTargetRef.current[key] = target;
-      const strip = attachmentStripsRef.current[key];
-      const promptKey = attachmentPromptKeyRef.current[key] ?? (target.threadId ?? LEGACY_HOME_DRAFT);
-      const text = draftsByThreadRef.current[promptKey] ?? "";
-      const baseRevision = attachmentDraftRevisionRef.current[key] ?? 0;
-      const items = (strip?.tiles ?? []).map(
-        (t): Partial<AttachmentDraftItem> & Record<string, unknown> => ({ ...t.item })
-      );
-      queueAttachmentDraftSave(target, { baseRevision, text, items });
-      void flushAttachmentDraftTarget(target).then((res) => {
-        if (res.status === "synced") {
-          attachmentDraftRevisionRef.current[key] = res.draft.revision;
-          attachmentDraftSyncedRef.current[key] = { text: res.draft.text, ids: draftFilesSignature(res.draft.items) };
-        } else if (res.status === "conflict" && res.draft) {
-          joinServerDraftRef.current(key, promptKey, res.draft);
-        } else if (res.status === "already_sent" && res.draft) {
-          attachmentDraftRevisionRef.current[key] = res.draft.revision;
-          // What is here now is a new draft: save it as one.
-          if (attachmentStripsRef.current[key]?.tiles.length) scheduleAttachmentDraftSyncRef.current(key);
-        }
-      });
-    }, delayMs);
-  }, [attachmentsEnabled]);
-  scheduleAttachmentDraftSyncRef.current = scheduleAttachmentDraftSync;
-  // Next to files the words are part of the same draft, so they are saved with them.
-  useEffect(() => {
-    if (!hasFiles || !hydratedAttachmentDraftKeysRef.current.has(attachmentStripKey)) return;
-    const synced = attachmentDraftSyncedRef.current[attachmentStripKey];
-    if (synced && synced.text !== prompt) scheduleAttachmentDraftSync(attachmentStripKey, 800);
-  }, [prompt, hasFiles, attachmentStripKey, scheduleAttachmentDraftSync]);
-
-  const getAttachmentUploadManager = useCallback((): AttachmentUploadManager => {
-    if (!attachmentUploadManagerRef.current) {
-      attachmentUploadManagerRef.current = createAttachmentUploadManager({
-        host: {
-          getItems: (key) => (attachmentStripsRef.current[key]?.tiles ?? []).map((t) => t.item),
-          updateStrip: (key, apply) =>
-            updateStripMapForKey(key, apply, attachmentStripsRef, setAttachmentStripsByKey),
-          onDraftChanged: (key) => scheduleAttachmentDraftSyncRef.current(key),
-          onNotice: (message, tone) => showToast(message, tone),
-          isMobileUpload: () => isMobileUploadRef.current,
-          requestMobileUploadConfirm: (pending) => {
-            setMobileUploadPrompt({
-              totalBytes: pending.totalBytes,
-              fileCount: pending.fileCount,
-              firstFilename: pending.firstFilename,
-              onConfirm: () => {
-                setMobileUploadPrompt(null);
-                pending.confirm();
-              },
-              onCancel: () => {
-                setMobileUploadPrompt(null);
-                pending.cancel();
-              }
-            });
-          }
-        }
-      });
-    }
-    return attachmentUploadManagerRef.current;
-  }, [showToast]);
-
-  requestReselectRef.current = (clientItemId: string) => {
-    reselectItemIdRef.current = clientItemId;
-    reselectInputRef.current?.click();
-  };
-
-  const openAttachmentPicker = (source: "photos" | "camera" | "files") => {
-    reselectItemIdRef.current = null;
-    if (nativeComposer && postNativeAttachmentPicker(source, draftKey)) {
-      return;
-    }
-    if (source === "photos") photosInputRef.current?.click();
-    else if (source === "camera") cameraInputRef.current?.click();
-    else filesInputRef.current?.click();
-  };
-
-  const enqueuePickedFiles = (files: readonly File[], source: AttachmentIntakeSource) => {
-    if (!attachmentsEnabled || !activeWorkspaceId || files.length === 0) return;
-    const key = attachmentStripKey;
-    const target = activeThreadId
-      ? { workspaceId: activeWorkspaceId, threadId: activeThreadId }
-      : { workspaceId: activeWorkspaceId, preThreadKey: getOrCreatePreThreadKey(activeWorkspaceId) };
-    attachmentDraftTargetRef.current[key] = target;
-    attachmentPromptKeyRef.current[key] = draftKey;
-    getAttachmentUploadManager().enqueueFiles({
-      targetKey: key,
-      scope: { workspaceId: activeWorkspaceId, threadId: activeThreadId ?? null },
-      files,
-      source
-    });
-  };
-
-  const handleReselectFile = (clientItemId: string, file: File) => {
-    if (!attachmentsEnabled || !activeWorkspaceId) return;
-    const key = attachmentStripKey;
-    const target = activeThreadId
-      ? { workspaceId: activeWorkspaceId, threadId: activeThreadId }
-      : { workspaceId: activeWorkspaceId, preThreadKey: getOrCreatePreThreadKey(activeWorkspaceId) };
-    attachmentDraftTargetRef.current[key] = target;
-    attachmentPromptKeyRef.current[key] = draftKey;
-    getAttachmentUploadManager().reselectFile({
-      clientItemId,
-      targetKey: key,
-      scope: { workspaceId: activeWorkspaceId, threadId: activeThreadId ?? null },
-      file
-    });
-  };
-
-  const handleNativeAttachFiles = (payload: {
-    key: string;
-    source: NativeAttachmentSource;
-    files: NativeAttachedFilePayload[];
-    accompanyingText?: string | null;
-  }) => {
-    if (!attachmentsEnabled || payload.key !== draftKey) return;
-    const decodedFiles: File[] = [];
-    const preUploaded: Array<{
-      filename: string;
-      mimeType: string;
-      sizeBytes: number;
-      attachmentId: string;
-      uploadId: string | null;
-    }> = [];
-
-    for (const item of payload.files) {
-      if (item.dataBase64) {
-        const file = decodeBase64ToFile({
-          filename: item.filename,
-          mimeType: item.mimeType,
-          dataBase64: item.dataBase64
-        });
-        if (file) decodedFiles.push(file);
-      } else if (item.attachmentId) {
-        preUploaded.push({
-          filename: item.filename || "attachment",
-          mimeType: item.mimeType || "application/octet-stream",
-          sizeBytes: item.sizeBytes ?? 0,
-          attachmentId: item.attachmentId,
-          uploadId: item.uploadId ?? null
-        });
-      }
-    }
-
-    if (payload.accompanyingText && payload.accompanyingText.trim()) {
-      const incoming = payload.accompanyingText;
-      draftOriginRef.current = notePaste(draftOriginRef.current, incoming);
-      setPromptForKey(draftKey, (cur) => (cur ? `${cur}\n${incoming}` : incoming));
-    }
-
-    if (decodedFiles.length > 0) {
-      setMissingBytesKey((cur) => (cur === attachmentStripKey ? null : cur));
-      enqueuePickedFiles(decodedFiles, payload.source);
-    }
-
-    if (preUploaded.length > 0 && activeWorkspaceId) {
-      const key = attachmentStripKey;
-      const target = activeThreadId
-        ? { workspaceId: activeWorkspaceId, threadId: activeThreadId }
-        : { workspaceId: activeWorkspaceId, preThreadKey: getOrCreatePreThreadKey(activeWorkspaceId) };
-      attachmentDraftTargetRef.current[key] = target;
-      attachmentPromptKeyRef.current[key] = draftKey;
-      const tiles = preUploaded.map((p, idx) => ({
-        item: {
-          clientItemId: `nat_${Date.now().toString(36)}_${idx}`,
-          attachmentId: p.attachmentId,
-          uploadId: p.uploadId,
-          filename: p.filename,
-          mimeType: p.mimeType,
-          sizeBytes: p.sizeBytes,
-          acknowledgedBytes: p.sizeBytes,
-          state: "ready" as const,
-          destination: "agent_only" as const,
-          workspaceRelPath: null,
-          selection: null
-        },
-        preparingStage: "ready" as const,
-        isPlaceholder: false,
-        hasEntered: false
-      }));
-      updateStripMapForKey(
-        key,
-        (cur) => addPlaceholderTiles(cur, tiles),
-        attachmentStripsRef,
-        setAttachmentStripsByKey
-      );
-      scheduleAttachmentDraftSync(key);
-    }
-  };
-
-  const handleNativeAttachUnavailable = (payload: {
-    key: string;
-    source: NativeAttachmentSource;
-    reason: "cancelled" | "denied" | "missing_bytes" | "unavailable";
-    detail?: string;
-  }) => {
-    if (!attachmentsEnabled || payload.key !== draftKey) return;
-    if (payload.reason === "cancelled") return;
-    if (payload.reason === "missing_bytes") {
-      setMissingBytesKey(attachmentStripKey);
-      return;
-    }
-    const msg = unavailableSourceMessage(payload.source, payload.reason, payload.detail);
-    if (msg) showToast(msg, "error");
-  };
-
-  const handleNativeComposerMenu = (id: string) => {
-    const [kind, value] = [id.slice(0, id.indexOf(":")), id.slice(id.indexOf(":") + 1)];
-    if (id === "attach:photos") {
-      openAttachmentPicker("photos");
-      return;
-    }
-    if (id === "attach:camera") {
-      openAttachmentPicker("camera");
-      return;
-    }
-    if (id === "attach:files") {
-      openAttachmentPicker("files");
-      return;
-    }
-    if (id === "tidy") handleStartTidy();
-    else if (id === "copy") void navigator.clipboard?.writeText(prompt).then(() => showToast("Message copied"), () => undefined);
-    else if (id === "compact") void handleCompactSession();
-    else if (id === "actions") setCommandOpen(true);
-    else if (kind === "agent") void handleSelectAgent(value);
-    else if (kind === "mode" && (value === "ask" || value === "edit")) void handleToggleMode(value);
-    else if (kind === "model" && isAccountAgent(selectedAgent)) void accountsState.select(selectedAgent, { model: value });
-    else if (kind === "effort" && isAccountAgent(selectedAgent)) void accountsState.select(selectedAgent, { effort: value as EffortLevel });
-  };
-
-  const dropZoneRef = useRef(createDropZoneState());
-  const dropDeduperRef = useRef(createDropEventDeduper());
-  const [dropOverlayState, setDropOverlayState] = useState<{ active: boolean; countHint: number | null }>({
-    active: false,
-    countHint: null
-  });
-
-  const dispatchDropZone = useCallback((action: DropZoneAction) => {
-    const next = dropZoneReducer(dropZoneRef.current, action);
-    if (next === dropZoneRef.current) return;
-    dropZoneRef.current = next;
-    setDropOverlayState((prev) =>
-      prev.active === next.active && prev.countHint === next.fileCountHint
-        ? prev
-        : { active: next.active, countHint: next.fileCountHint }
-    );
-  }, []);
-
-  useEffect(() => {
-    if (!attachmentsEnabled || viewMode !== "thread") {
-      dispatchDropZone({ type: "reset" });
-      return;
-    }
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && dropZoneRef.current.active) {
-        e.preventDefault();
-        dispatchDropZone({ type: "escape_cancel" });
-      }
-    };
-    const onWindowDragOver = (e: DragEvent) => {
-      if (hasFileDragPayload(e.dataTransfer)) {
-        e.preventDefault();
-      }
-    };
-    const onWindowDrop = (e: DragEvent) => {
-      if (hasFileDragPayload(e.dataTransfer)) {
-        e.preventDefault();
-        dropDeduperRef.current.claim(e);
-        dispatchDropZone({ type: "drop" });
-      }
-    };
-    const onDragEnd = () => dispatchDropZone({ type: "drag_end" });
-    const onBlur = () => dispatchDropZone({ type: "drag_end" });
-
-    window.addEventListener("keydown", onKeyDown, true);
-    window.addEventListener("dragover", onWindowDragOver);
-    window.addEventListener("drop", onWindowDrop);
-    window.addEventListener("dragend", onDragEnd);
-    window.addEventListener("blur", onBlur);
-    return () => {
-      window.removeEventListener("keydown", onKeyDown, true);
-      window.removeEventListener("dragover", onWindowDragOver);
-      window.removeEventListener("drop", onWindowDrop);
-      window.removeEventListener("dragend", onDragEnd);
-      window.removeEventListener("blur", onBlur);
-    };
-  }, [attachmentsEnabled, viewMode, dispatchDropZone]);
-
-  const handleThreadCanvasDrop = (nativeEvent: object, dataTransfer: DataTransfer | null) => {
-    if (!attachmentsEnabled || viewMode !== "thread") return;
-    if (!hasFileDragPayload(dataTransfer)) return;
-    if (!dropDeduperRef.current.claim(nativeEvent)) return;
-    const accept = shouldAcceptDrop(dropZoneRef.current);
-    dispatchDropZone({ type: "drop" });
-    if (!accept) return;
-
-    const extracted = extractDroppedFiles(dataTransfer);
-    if (extracted.skippedDirectories.length > 0) {
-      const label = extracted.skippedDirectories.slice(0, 2).join(", ");
-      const suffix = extracted.skippedDirectories.length > 2 ? ", …" : "";
-      showToast(`Folders can't be attached directly — select the files inside ${label}${suffix}.`, "error");
-    }
-    if (extracted.files.length > 0) {
-      setMissingBytesKey((cur) => (cur === attachmentStripKey ? null : cur));
-      enqueuePickedFiles(extracted.files, "drop");
-    } else if (extracted.unreadableCount > 0 && extracted.skippedDirectories.length === 0) {
-      setMissingBytesKey(attachmentStripKey);
-    }
-  };
 
   const deepLinkAtRef = useRef<number | null>(null);
   /** The palette's "Weekly brain digest" bumps this, so Home shows the digest on any day. */
@@ -7404,180 +5327,7 @@ export function App() {
   );
 
   // The Session overview's headlines (ADR 0048 D2): computed from data the app already polls.
-  const inspectorOverview = useMemo(() => {
-    const isRepo = activeWorkspace.kind === "repo";
-    const usage = resolveThreadContextUsage(activeThread ?? null, selectedAgent, activeAccountModel);
-    const context = contextSummary({
-      usedTokens: usage.usage?.usedTokens ?? null,
-      windowTokens: usage.effectiveWindow ?? null,
-      fraction: usage.fraction,
-      memoryFiles: telemetry?.contextBudget?.sources.length ?? 0
-    });
-    const runningRuns = activeRuns.filter((r) => r.status === "running" && r.workspaceId === activeWorkspaceId);
-    const running = runningRuns.length;
-    const threadStatus = activeThreadId ? threadStatuses.get(activeThreadId) : undefined;
-    return {
-      changes: changesSummary(isRepo ? selectedChanges : null, isRepo ? shownChanges.changes : null),
-      context,
-      health: healthSummary({
-        agents: telemetry?.agents ?? [],
-        tools: telemetry?.tools ?? null,
-        activeAgentId: selectedAgent,
-        runningCount: running,
-        threadError: threadStatus?.status === "error" ? (threadStatus.reason ?? "unknown error") : null,
-        contextPercent: context.percent
-      }),
-      running: runningRuns.map((r) => ({
-        id: r.id,
-        agent: getAgentVisual(r.agent).shortName,
-        title: threads.find((t) => t.id === r.threadId)?.title ?? "Untitled thread",
-        startedAt: r.startedAt
-      }))
-    };
-  }, [activeWorkspace.kind, activeThread, selectedAgent, activeAccountModel, telemetry, activeRuns, activeWorkspaceId, activeThreadId, threadStatuses, selectedChanges, shownChanges.changes, threads]);
-
-  // Review comments go to the agent as one turn (ADR 0048 D4): through the queue, so they wait
-  // behind a running turn and go out at once when the thread is idle.
-  const sendReviewComments = (text: string) => {
-    if (!activeThread) return;
-    const running = Boolean(runsByThreadRef.current[activeThread.id]);
-    updateQueuedPrompts((prev) => [
-      ...prev,
-      {
-        id: `q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        text,
-        agent: selectedAgent,
-        persona: turnPersonaFor(selectedAgent, selectedPersona),
-        threadId: activeThread.id
-      }
-    ]);
-    hapticFor("send");
-    playSound("sent");
-    showToast(running ? "Comments queued for after this turn" : "Comments sent to the agent");
-  };
-
-  const changesReview =
-    activeWorkspace.kind === "repo" ? (
-      <ChangesReview
-        key={JSON.stringify([activeWorkspaceId, activeThreadId])}
-        workspaceId={activeWorkspaceId}
-        threadId={activeThreadId}
-        changes={shownChanges.changes}
-        error={shownChanges.error}
-        controls={shownChanges}
-        main={mainFolder}
-        onMainChange={chooseMainFolder}
-        scope={changesScope}
-        onScopeChange={chooseScope}
-        turn={reviewFocus.thread === activeThreadId && reviewFocus.turn !== undefined ? (reviewFocus.checked ? "gone" : "checking") : undefined}
-        focusFile={reviewFocus.thread === activeThreadId ? reviewFocus.path : null}
-        focusAt={reviewFocus.at}
-        fullScreen={inspectorLayoutMode === "sheet"}
-        reload={reloadChanges}
-        writable={Boolean(activeThread) && !activeThread?.autoRunId && !busy && !gitError}
-        onOpenCommit={() => openDiffDrawer(null)}
-        canRevert={Boolean(gitStatus?.isWorktree) && !activeThread?.autoRunId}
-        onSendComments={activeThread && !activeThread.autoRunId ? sendReviewComments : undefined}
-      />
-    ) : undefined;
-
-  // Context and Files drill-ins (ADR 0048 D5).
-  const contextBudget = telemetry?.contextBudget ?? contextData?.bundleMeta ?? null;
-  const contextSegments = useMemo(() => {
-    const usage = resolveThreadContextUsage(activeThread ?? null, selectedAgent, activeAccountModel);
-    return contextBreakdown({
-      usedTokens: usage.usage?.usedTokens ?? null,
-      percent: inspectorOverview.context.percent,
-      sources: contextBudget?.sources ?? [],
-      agent: selectedAgent,
-      filesTokens: filesReadTokens(messages.flatMap((m) => m.metadata?.activity ?? []))
-    });
-  }, [activeThread, selectedAgent, activeAccountModel, inspectorOverview.context.percent, contextBudget, messages]);
-  const contextUsageNow = resolveThreadContextUsage(activeThread ?? null, selectedAgent, activeAccountModel);
-  const threadSince = activeThread?.createdAt ?? null;
-  const contextDetail = (
-    <LazyContextDetail
-      key={activeWorkspaceId}
-      workspaceId={activeWorkspaceId}
-      threadId={activeThreadId}
-      since={threadSince}
-      percent={inspectorOverview.context.percent}
-      usedTokens={contextUsageNow.usage?.usedTokens ?? null}
-      windowTokens={contextUsageNow.effectiveWindow ?? null}
-      segments={contextSegments}
-      loaded={loadedMemoryFiles(contextBudget?.sources ?? [])}
-      injected={contextBudget ? contextBudget.injected !== false : false}
-      onChanged={() => void refreshAll()}
-    />
-  );
-  const runTitles = useMemo(() => {
-    const titles = new Map<string, string>();
-    let prompt: string | null = null;
-    for (const m of messages) {
-      if (m.role === "user") prompt = (m.content || attachmentSendLabel(m.metadata?.attachments ?? [])).split("\n")[0]!.trim().slice(0, 80);
-      else if (prompt) titles.set(m.id, prompt);
-    }
-    return titles;
-  }, [messages]);
-
-  const renderInspector = (onClose: (pointer: boolean) => void) => (
-    <Suspense fallback={null}>
-      <InspectorPanel
-        view={inspector.view}
-        onViewChange={view => view === "changes" ? openChanges(null) : inspector.setView(view)}
-        overview={inspectorOverview}
-        changesReview={changesReview}
-        contextDetail={contextDetail}
-        runTitleFor={(out) => (out.messageId ? (runTitles.get(out.messageId) ?? null) : null)}
-        onSendFeedback={(out) => {
-          const draft = (draftsByThreadRef.current[draftKeyRef.current] ?? "").trimEnd();
-          const text = feedbackPrompt(out);
-          handleEditResend(draft ? `${draft}\n\n${text}` : text);
-          if (inspectorLayoutMode === "sheet") closeMobileInspector();
-        }}
-        onStopRun={(runId) => void cancelRun(runId).catch(() => showToast("Could not stop the run"))}
-        contextData={contextData}
-        decisions={decisions}
-        lessons={lessons}
-        decisionsSource={decisionsSource}
-        lessonsSource={lessonsSource}
-        outputs={inspectorFiles}
-        pendingReviewCount={reviewItems.length}
-        telemetry={telemetry}
-        gitStatus={gitStatus}
-        brainSyncStatus={brainSyncStatus}
-        brainSyncBusy={brainSyncBusy}
-        lastBrainSyncResult={lastBrainSyncResult}
-        identity={identity}
-        theme={theme}
-        alwaysEdit={alwaysEdit}
-        savedToken={getSavedToken()}
-        onSyncBrain={handleSyncBrain}
-        onOpenDiffDrawer={(filePath) => openDiffDrawer(filePath ?? null)}
-        onOpenCapture={(kind) => {
-          setCaptureDraft({ kind });
-          setCaptureModalOpen(true);
-        }}
-        onOpenDecisionHistory={(topic) => {
-          setDecisionModalTopic(topic);
-          setDecisionModalOpen(true);
-        }}
-        onOpenDistillReview={() => setDistillSheetOpen(true)}
-        onOpenOutput={openOutputPreview}
-        onToggleTheme={toggleTheme}
-        onSaveToken={(token) => {
-          setSavedToken(token);
-          void refreshAll();
-        }}
-        onRefreshTools={async () => {
-          const tel = await fetchTelemetry(activeWorkspaceId, true);
-          setTelemetry(tel);
-          showToast("Refreshed host tool health");
-        }}
-        onClose={onClose}
-      />
-    </Suspense>
-  );
+  const { renderInspector } = useInspectorPanel({ activeWorkspace, activeThread, selectedAgent, activeAccountModel, telemetry, activeRuns, activeWorkspaceId, activeThreadId, threadStatuses, selectedChanges, shownChanges, threads, runsByThreadRef, updateQueuedPrompts, selectedPersona, showToast, mainFolder, chooseMainFolder, changesScope, chooseScope, reviewFocus, inspectorLayoutMode, reloadChanges, busy, gitError, openDiffDrawer, gitStatus, contextData, messages, refreshAll, inspector, openChanges, draftsByThreadRef, draftKeyRef, handleEditResend, closeMobileInspector, decisions, lessons, decisionsSource, lessonsSource, inspectorFiles, reviewItems, brainSyncStatus, brainSyncBusy, lastBrainSyncResult, identity, theme, alwaysEdit, handleSyncBrain, setCaptureDraft, setCaptureModalOpen, setDecisionModalTopic, setDecisionModalOpen, setDistillSheetOpen, openOutputPreview, toggleTheme, setTelemetry });
 
   return (
     <div data-calm-ui={calmUi} className="studio-shell flex w-full overflow-hidden bg-surface-canvas text-fg">
@@ -8727,116 +6477,7 @@ export function App() {
           />
         )}
 
-        {captureModalOpen && (
-          <LazyCaptureModal
-            open={captureModalOpen}
-            onOpenChange={setCaptureModalOpen}
-            workspaceId={activeWorkspaceId}
-            workspaceName={activeWorkspace.name}
-            draft={captureDraft}
-            onSaved={async (msg) => {
-              await loadWorkspaceDetails(activeWorkspaceId, activeThreadId);
-              showToast(msg);
-            }}
-          />
-        )}
-
-        {decisionModalOpen && (
-          <LazyDecisionHistoryModal
-            open={decisionModalOpen}
-            onOpenChange={setDecisionModalOpen}
-            workspaceId={activeWorkspaceId}
-            workspaceName={activeWorkspace.name}
-            initialTopic={decisionModalTopic}
-            fileSource={decisionsSource?.kind === "file" ? decisionsSource : null}
-            onSaved={async (msg) => {
-              await loadWorkspaceDetails(activeWorkspaceId, activeThreadId);
-              showToast(msg);
-            }}
-          />
-        )}
-
-        {distillSheetOpen && (
-          <LazyDistillReviewSheet
-            open={distillSheetOpen}
-            onOpenChange={(open) => {
-              setDistillSheetOpen(open);
-              if (!open) {
-                reviewLoadSeqRef.current += 1;
-                setReviewSheetTarget(null);
-              }
-            }}
-            workspaceId={reviewSheetTarget ? reviewSheetTarget.workspaceId : activeWorkspaceId}
-            workspaceName={
-              reviewSheetTarget
-                ? (workspaces.find((w) => w.id === reviewSheetTarget.workspaceId)?.name ?? activeWorkspace.name)
-                : activeWorkspace.name
-            }
-            threadId={reviewSheetTarget ? reviewSheetTarget.threadId : activeThreadId}
-            items={reviewSheetTarget ? reviewSheetTarget.items : reviewItems}
-            loading={reviewSheetTarget?.loading ?? false}
-            loadError={reviewSheetTarget?.error ?? null}
-            onRetryLoad={
-              reviewSheetTarget
-                ? () => void openReviewForScope({
-                    workspaceId: reviewSheetTarget.workspaceId,
-                    threadId: reviewSheetTarget.threadId
-                  })
-                : undefined
-            }
-            onRefresh={async () => {
-              const activityPromise = fetchRunActivity()
-                .then((res) => setPendingReviewItems(res.pendingReviewItems ?? []))
-                .catch(() => undefined);
-              if (reviewSheetTarget) {
-                const target = reviewSheetTarget;
-                await Promise.all([
-                  activityPromise,
-                  openReviewForScope({ workspaceId: target.workspaceId, threadId: target.threadId }),
-                  fetchWorkspaces(false)
-                    .then(({ workspaces: wsList }) => setWorkspaces(wsList))
-                    .catch(() => undefined),
-                  target.workspaceId === activeWorkspaceIdRef.current
-                    ? loadWorkspaceDetails(activeWorkspaceIdRef.current, activeThreadIdRef.current)
-                    : Promise.resolve()
-                ]);
-                return;
-              }
-              await Promise.all([
-                activityPromise,
-                loadWorkspaceDetails(activeWorkspaceId, activeThreadId),
-                fetchWorkspaces(false)
-                  .then(({ workspaces: wsList }) => setWorkspaces(wsList))
-                  .catch(() => undefined)
-              ]);
-            }}
-            onToast={showToast}
-            isRepo={
-              reviewSheetTarget
-                ? (workspaces.find((w) => w.id === reviewSheetTarget.workspaceId)?.kind ?? "brain") === "repo"
-                : activeWorkspace.kind === "repo"
-            }
-            onJumpToMessage={(messageId, itemThreadId) => {
-              const targetThreadId = itemThreadId ?? reviewSheetTarget?.threadId ?? activeThreadIdRef.current;
-              setDistillSheetOpen(false);
-              setReviewSheetTarget(null);
-              if (!targetThreadId) return;
-              if (viewModeRef.current === "thread" && activeThreadIdRef.current === targetThreadId) {
-                window.setTimeout(() => {
-                  mountHistory.current?.(messageId);
-                  const el = mainScrollRef.current?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(messageId)}"]`);
-                  if (el) navigateToHistory(el, "center");
-                }, 220);
-                return;
-              }
-              const targetThread = threadsRef.current.find((t) => t.id === targetThreadId);
-              if (targetThread) {
-                pendingJumpMessageRef.current = { threadId: targetThread.id, messageId };
-                void handleSelectThread(targetThread);
-              }
-            }}
-          />
-        )}
+        <BrainOverlays captureModalOpen={captureModalOpen} setCaptureModalOpen={setCaptureModalOpen} activeWorkspaceId={activeWorkspaceId} activeWorkspace={activeWorkspace} captureDraft={captureDraft} loadWorkspaceDetails={loadWorkspaceDetails} activeThreadId={activeThreadId} showToast={showToast} decisionModalOpen={decisionModalOpen} setDecisionModalOpen={setDecisionModalOpen} decisionModalTopic={decisionModalTopic} decisionsSource={decisionsSource} distillSheetOpen={distillSheetOpen} setDistillSheetOpen={setDistillSheetOpen} reviewLoadSeqRef={reviewLoadSeqRef} setReviewSheetTarget={setReviewSheetTarget} reviewSheetTarget={reviewSheetTarget} workspaces={workspaces} reviewItems={reviewItems} openReviewForScope={openReviewForScope} setPendingReviewItems={setPendingReviewItems} setWorkspaces={setWorkspaces} activeWorkspaceIdRef={activeWorkspaceIdRef} activeThreadIdRef={activeThreadIdRef} viewModeRef={viewModeRef} mountHistory={mountHistory} mainScrollRef={mainScrollRef} navigateToHistory={navigateToHistory} threadsRef={threadsRef} pendingJumpMessageRef={pendingJumpMessageRef} handleSelectThread={handleSelectThread} />
 
         {markdownFile && (
           <LazyMarkdownFileSheet
@@ -8910,75 +6551,7 @@ export function App() {
           />
         )}
       </Suspense>
-      <DraftDestinationDialog prompt={destinationPrompt} />
-      {attachmentsEnabled && (
-        <>
-          <HeavySendDialog prompt={heavySendPrompt} />
-          <MobileUploadConfirmDialog prompt={mobileUploadPrompt} />
-        </>
-      )}
-      {attachmentsEnabled && (
-        <div className="hidden" aria-hidden>
-          <input
-            ref={photosInputRef}
-            type="file"
-            accept="image/*"
-            multiple
-            data-attachment-input="photos"
-            onChange={(e) => {
-              const picked = Array.from(e.currentTarget.files ?? []);
-              e.currentTarget.value = "";
-              if (picked.length > 0) {
-                setMissingBytesKey((cur) => (cur === attachmentStripKey ? null : cur));
-                enqueuePickedFiles(picked, "photos");
-              }
-            }}
-          />
-          <input
-            ref={cameraInputRef}
-            type="file"
-            accept="image/*"
-            capture="environment"
-            data-attachment-input="camera"
-            onChange={(e) => {
-              const picked = Array.from(e.currentTarget.files ?? []);
-              e.currentTarget.value = "";
-              if (picked.length > 0) {
-                setMissingBytesKey((cur) => (cur === attachmentStripKey ? null : cur));
-                enqueuePickedFiles(picked, "camera");
-              }
-            }}
-          />
-          <input
-            ref={filesInputRef}
-            type="file"
-            multiple
-            data-attachment-input="files"
-            onChange={(e) => {
-              const picked = Array.from(e.currentTarget.files ?? []);
-              e.currentTarget.value = "";
-              if (picked.length > 0) {
-                setMissingBytesKey((cur) => (cur === attachmentStripKey ? null : cur));
-                enqueuePickedFiles(picked, "files");
-              }
-            }}
-          />
-          <input
-            ref={reselectInputRef}
-            type="file"
-            data-attachment-input="reselect"
-            onChange={(e) => {
-              const picked = e.currentTarget.files?.[0] ?? null;
-              e.currentTarget.value = "";
-              const targetItemId = reselectItemIdRef.current;
-              reselectItemIdRef.current = null;
-              if (picked && targetItemId) {
-                handleReselectFile(targetItemId, picked);
-              }
-            }}
-          />
-        </div>
-      )}
+      <AttachmentInputs destinationPrompt={destinationPrompt} attachmentsEnabled={attachmentsEnabled} heavySendPrompt={heavySendPrompt} mobileUploadPrompt={mobileUploadPrompt} photosInputRef={photosInputRef} setMissingBytesKey={setMissingBytesKey} attachmentStripKey={attachmentStripKey} enqueuePickedFiles={enqueuePickedFiles} cameraInputRef={cameraInputRef} filesInputRef={filesInputRef} reselectInputRef={reselectInputRef} reselectItemIdRef={reselectItemIdRef} handleReselectFile={handleReselectFile} />
     </div>
   );
 }
