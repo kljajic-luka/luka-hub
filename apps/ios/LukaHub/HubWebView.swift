@@ -31,7 +31,10 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
   private let pathMonitor = NWPathMonitor()
   private var isPathSatisfied = true
   private var slowLoadTask: Task<Void, Never>?
+  private var back = CalmBack()
+  private let edge = UIScreenEdgePanGestureRecognizer()
   private var pendingDeepLink: String?
+  private var linkDelivery: Task<Void, Never>?
   private var lastBackgroundAt: Date?
 
   override init() {
@@ -67,8 +70,27 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     composer.webView = webView
     appBridge.onComposer = { [weak self] cmd, body in self?.composer.handle(cmd, body) }
     sheets.page = webView
-    sheets.onPresent = { [weak self] in self?.composer.blur() }
-    appBridge.onSheet = { [weak self] cmd, body in self?.sheets.handle(cmd, body) }
+    sheets.onPresent = { [weak self] in
+      self?.back.cancel()
+      self?.composer.blur()
+    }
+    appBridge.rootPage = webView
+    appBridge.onCalmCommand = { [weak self] command in
+      guard let self else { return }
+      switch command {
+      case .back(let enabled, let revision): back.update(enabled: enabled, revision: revision)
+      case .open(let id, let large, let retarget): sheets.open(id, large: large, retarget: retarget)
+      case .close: sheets.close()
+      case .painted(let id, let ms): sheets.painted(id, ms: ms)
+      }
+    }
+    edge.edges = .left
+    edge.maximumNumberOfTouches = 1
+    edge.delegate = self
+    edge.addTarget(self, action: #selector(onEdge(_:)))
+    webView.addGestureRecognizer(edge)
+    NotificationCenter.default.addObserver(self, selector: #selector(interruptBack),
+                                           name: UIApplication.willResignActiveNotification, object: nil)
     pageMenu.webView = webView
     appBridge.onPageMenu = { [weak self] body in self?.pageMenu.open(body) }
     appBridge.onTheme = { [weak self] theme in
@@ -151,7 +173,10 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     let calm = HubSettings.calmUi
     var script = ""
     if on != sentSounds { script += AppBridge.soundsSource(on) }
-    if calm != sentCalm { script += AppBridge.calmUiSource(calm) }
+    if calm != sentCalm {
+      back.cancel()
+      script += AppBridge.calmUiSource(calm)
+    }
     guard !script.isEmpty else { return }
     sentCalm = calm
     sentSounds = on
@@ -178,7 +203,32 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
 
   private var pageHasScroller = false
 
+  @objc private func interruptBack() { back.cancel() }
+
+  private var canGoBack: Bool {
+    HubSettings.calmUi && !showSettings && !sheets.isPresented && !isLoading && !webView.isLoading && loadError == nil
+      && webView.window?.windowScene?.activationState == .foregroundActive
+  }
+
+  @objc private func onEdge(_ gesture: UIScreenEdgePanGestureRecognizer) {
+    switch gesture.state {
+    case .ended:
+      let move = gesture.translation(in: webView)
+      guard canGoBack else { return back.cancel() }
+      guard let revision = back.finish(x: move.x, y: move.y, width: webView.bounds.width) else { return }
+      webView.evaluateJavaScript("window.__lukaCalmBack?.({revision:\(revision)})", completionHandler: nil)
+    case .failed, .cancelled:
+      back.cancel()
+    default:
+      break
+    }
+  }
+
   nonisolated func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+    if gestureRecognizer is UIScreenEdgePanGestureRecognizer {
+      // Snapshot at touch-down, before UIKit decides this is a pan.
+      return MainActor.assumeIsolated { canGoBack && back.begin() }
+    }
     MainActor.assumeIsolated {
       // At touch-down, so the scroller under the finger has the mode before it starts to pan.
       if composer.isFocused { pageHasScroller = Self.makeScrollersDismissKeyboard(in: webView, isRoot: true) }
@@ -296,8 +346,10 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
 
   func handleDeepLink(_ url: URL) {
     guard url.scheme?.lowercased() == "lukahub" else { return }
+    back.cancel()
+    linkDelivery?.cancel()
     let raw = url.absoluteString
-    if hasLoaded {
+    if hasLoaded && !isLoading && !webView.isLoading && loadError == nil {
       dispatchDeepLink(raw)
     } else {
       pendingDeepLink = raw
@@ -307,7 +359,23 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
   private func dispatchDeepLink(_ raw: String) {
     guard let data = try? JSONEncoder().encode(raw),
           let literal = String(data: data, encoding: .utf8) else { return }
-    webView.evaluateJavaScript("window.__lukaDeepLink && window.__lukaDeepLink(\(literal))", completionHandler: nil)
+    // didFinish can precede React's first effect. Retry only an explicit
+    // "not installed yet", never an exception or an ambiguous delivery.
+    let script = """
+      (() => {
+        if (typeof window.__lukaDeepLink !== "function") return false;
+        window.__lukaDeepLink(\(literal));
+        return true;
+      })()
+      """
+    linkDelivery = Task { @MainActor [weak webView] in
+      for _ in 0..<60 {
+        guard !Task.isCancelled, let webView,
+              let delivered = try? await webView.evaluateJavaScript(script) as? Bool,
+              !delivered else { return }
+        try? await Task.sleep(nanoseconds: 50_000_000)
+      }
+    }
   }
 
   private func scheduleSlowLoadHint() {
@@ -321,7 +389,7 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
   }
 
   @objc private func onSettingsGesture(_ gesture: UILongPressGestureRecognizer) {
-    if gesture.state == .began { showSettings = true }
+    if gesture.state == .began { back.cancel(); showSettings = true }
   }
 
   private func isHub(_ url: URL?) -> Bool {
@@ -364,6 +432,11 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     decisionHandler(.allow)
   }
 
+  func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+    back.cancel()
+    linkDelivery?.cancel()
+  }
+
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
     slowLoadTask?.cancel()
     isLoading = false
@@ -384,6 +457,7 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
   func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
     // A new document: the old page's composer state is gone with it.
     guard webView === self.webView else { return }
+    back = CalmBack()
     composer.pageDidStartLoading()
     sheets.pageDidStartLoading()
   }
