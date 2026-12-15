@@ -2260,7 +2260,8 @@ export function App() {
 
   const handleSelectThread = useCallback(
     async (thread: ThreadRecord, question?: { focus: boolean }, review = false) => {
-      linkRequest.current++;
+      // A newer navigation bumps this ticket; the view transition below then drops this stale update.
+      const ticket = ++linkRequest.current;
       setMacRoute(null);
       resumedQuestionRef.current = question ? { threadId: thread.id, focus: question.focus } : null;
       if (pendingJumpMessageRef.current && pendingJumpMessageRef.current.threadId !== thread.id) {
@@ -2273,7 +2274,7 @@ export function App() {
       viewModeRef.current = "thread";
       // A click on another thread: the header title settles over 250 ms (report 4.6).
       withHeaderTransition(() => {
-        if (activeThreadIdRef.current !== thread.id) return;
+        if (ticket !== linkRequest.current) return;
         if (review) {
           setDiffInitialFile(null);
           setDiffDrawerOpen(true);
