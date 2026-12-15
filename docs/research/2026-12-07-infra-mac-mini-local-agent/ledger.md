@@ -11,7 +11,7 @@
 |---|---|---|---|
 | M01 | Do most monitoring with plain scripts, no model | built | `apps/server/src/watch/github.ts#If-None-Match`, `apps/server/src/watch/service.ts#morning-brief-` |
 | M02 | Poll GitHub with conditional requests instead of opening a public webhook | built | `apps/server/src/watch/github.ts#If-None-Match` |
-| M03 | A read-only GitHub token that agents never see | built | `apps/server/src/config.ts#HUB_GITHUB_READ_TOKEN`, `packages/core/src/adapters/agentGuards.ts#HUB_GITHUB_READ_TOKEN` |
+| M03 | A read-only GitHub token that agents never see | built | `apps/server/src/infra/config.ts#HUB_GITHUB_READ_TOKEN`, `packages/core/src/adapters/agentGuards.ts#HUB_GITHUB_READ_TOKEN` |
 | M04 | Read Claude quota from the status line, never from the undocumented usage endpoint | built | `ops/claude-statusline.mjs#rate_limits` |
 | M05 | A SQLite queue with immediate transactions and idempotency keys | built | `apps/server/src/watch/store.ts#BEGIN IMMEDIATE` |
 | M06 | A morning brief as a hub card, a file and one phone push | built | `apps/server/src/watch/service.ts#morning-brief-`, `apps/server/src/watch/push.ts#ntfy` |

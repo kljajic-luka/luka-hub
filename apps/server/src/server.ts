@@ -13,8 +13,6 @@ import { MemoryConflictError, MemoryJournal, memoryJournalView, safeMemoryPath, 
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { bodyLimit } from "hono/body-limit";
-import { createAdaptorServer, type HttpBindings } from "@hono/node-server";
 import {
   appendProgressText,
   buildRoleCards,
@@ -45,8 +43,6 @@ import {
   type AgentRouteHealth,
   type HandoffIntentMode,
   type AgentResponse,
-  type AgentSummary,
-  type ContextStore,
   type ContextWindowUsage,
   type DecisionStatus,
   type ExecutionMode,
@@ -90,7 +86,6 @@ import {
   runOfflineCapabilitySuite,
   safeAttachmentResponseMimeType,
   sweepStaleAgyImageStagingDirs,
-  type AgentAttachmentCapabilityRecord,
   type AttachmentDraftConflictResolutionAction,
   type AttachmentEngineId,
   type AttachmentSendItemInput,
@@ -116,10 +111,28 @@ import {
   type PictureDeliveryPolicy,
   type PreparedSentAttachments
 } from "./attachments/send.js";
-import { Hono, type Context } from "hono";
+import type { Context } from "hono";
 import { streamSSE } from "hono/streaming";
 import type { ClaudeConnection } from "./claudeConnection.js";
-import { checkRequestOrigin, evaluateAuth, type AuthIdentity } from "./auth.js";
+import {
+  createSharedRouteDeps,
+  resolveHubDir,
+  resolveNotificationStateDir,
+  type AppEnv,
+  type BaseServerDeps
+} from "./infra/context.js";
+import {
+  createBodyLimitMiddleware,
+  createManagedHttpServer,
+  HttpError,
+  readJsonBody,
+  readJsonObjectBody,
+  readOptionalNonNegInt,
+  readRequiredNonNegInt,
+  registerCoreHttpMiddleware,
+  registerFallbackRoutes,
+  registerHttpErrorHandler
+} from "./infra/http.js";
 import {
   buildBatonAugmentationHint,
   buildBatonHandoffPrompt,
@@ -347,46 +360,18 @@ interface PersonaTurnResult {
   error?: string;
 }
 
-export interface AppServerDeps {
-  adapters: AgentAdapter[];
-  /** Storage for saved thread and turn history (ADR 0058, slice 3); default 512 MiB. */
-  historyBudgetBytes?: number;
+export interface AppServerDeps extends BaseServerDeps {
   /** Timings of the Changes watcher (tests). */
   changesWatch?: WatchOptions;
   /** The Claude repo preflight's allowlist (ADR 0051 decision 4). */
   repoGuard?: RepoGuardStore;
   /** Settings for commands Luka runs from a thread (ADR 0054). */
   commands?: CommandRunnerOptions;
-  contextStore?: ContextStore;
-  grokBotAdapter?: GrokBotAdapter;
   toolsMonitor?: PersonalToolsMonitor;
-  expectedGithubUser?: string;
-  personalGitName?: string;
-  personalGitEmail?: string;
-  cloudflareMcpUrl?: string;
-  hubToken?: string;
-  tailscaleAllowedUser?: string;
-  trustTailscaleHeader?: boolean;
-  /** Extra Host names (exact, or ".suffix") accepted besides loopback and *.ts.net. */
-  allowedHosts?: string[];
-  /**
-   * Every agent turn runs in Edit mode (full permissions: Claude bypassPermissions,
-   * agy --dangerously-skip-permissions). Repos still edit inside the thread's worktree;
-   * the Global Brain is edited in place. Ask requests are upgraded to Edit.
-   */
-  alwaysEdit?: boolean;
-  /** Test-only gate for the file attachments feature (`HUB_ATTACHMENTS_TEST_ONLY=on`, default false). */
-  attachmentsEnabled?: boolean;
   /** Optional runtime/test provider for active CLI versions and model ids when evaluating cached capabilities. */
   resolveAttachmentIdentities?: () =>
     | Promise<Partial<Record<AttachmentEngineId, AttachmentEngineIdentity>>>
     | Partial<Record<AttachmentEngineId, AttachmentEngineIdentity>>;
-  /** Optional runner to run a minimal live capability probe when Luka triggers verification. */
-  probeAttachmentCapabilities?: (input: {
-    agent: AttachmentEngineId;
-    executionMode: ExecutionMode;
-    model?: string;
-  }) => Promise<AgentAttachmentCapabilityRecord>;
   /** Storage & quota options for private attachments (PR 2+, mainly for tests with fake clocks or tight quotas). */
   attachmentsStorage?: {
     rootDir?: string;
@@ -400,12 +385,9 @@ export interface AppServerDeps {
     /** Null: this system cannot open pictures. Not set: what the system has. */
     imageTools?: ImageTools | null;
   };
-  hubDir?: string;
   /** Tests replace the Craft Lab's git and PR work (ADR 0048 A6). */
   craftLabSave?: typeof saveCraftTokens;
   db?: HubDatabase;
-  dbPath?: string;
-  brainDir?: string;
   /** How each engine gets the brain core (ADR 0051 decision 5). Absent: the core rides in every bundle. */
   brainDelivery?: BrainDeliveryService;
   /**
@@ -419,28 +401,14 @@ export interface AppServerDeps {
     /** Start the Say-Back by itself after this many quiet minutes (Slice 3; the live hub: 10). */
     quietMinutes?: number;
   };
-  projectsRoot?: string;
-  extraAllowedRoots?: string[];
-  workspaceRepos?: string[];
-  contextMaxChars?: number;
-  webDistDir?: string;
-  getRemoteAddress?: (c: Context) => string | undefined;
   runs?: RunManager;
-  /** SSE keep-alive interval for long silent agent turns (ms). */
-  sseHeartbeatMs?: number;
-  /** Tidy up v3 timings and its neutral working folder (tests shorten and move them). */
-  tidy?: { firstWordTimeoutMs?: number; callTimeoutMs?: number; cwd?: string };
   /** Local speech-to-text for the mic button (whisper.cpp). Absent: voice is off. */
   transcriber?: Transcriber;
-  /** Override 7-day retention for `.hub/voice/` recordings (mainly for tests). */
-  voiceRetentionMs?: number;
   /** Subscription usage + model/thinking pickers (Claude Code, Antigravity). */
   connection?: ClaudeConnection;
   accounts?: AccountsService;
   /** Mac mini watch loop + morning brief (ADR 0024). Absent: the brief is off on this hub. */
   watch?: WatchService;
-  /** Session retro idle scheduler (ADR 0025). Off unless set; index.ts turns it on. */
-  retroScheduler?: boolean | { intervalMs?: number; idleMs?: number };
   /**
    * Autonomous runs driven by the hub (ADR 0027). Absent: the supervisor is off and
    * `/api/auto-runs` answers `enabled: false`.
@@ -452,11 +420,6 @@ export interface AppServerDeps {
   companyRuns?: Omit<CompanyBuilderOptions, "targets" | "stateDir" | "store" | "holdOff">;
   /** Nightly project sweeps (ADR 0046); absent where the hub runs none. */
   companySweeps?: Omit<CompanySweepsOptions, "store" | "hubFindings" | "holdOff">;
-  /**
-   * Background thread names (ADR 0038). Off unless set; index.ts turns it on. Tests pass
-   * `adapter` to name with a fake model (stub adapters are always skipped).
-   */
-  threadNaming?: boolean | { adapter?: AgentAdapter; timeoutMs?: number };
   /** Conditional GitHub polling for Grok replies (`HUB_DROP_REPO`). */
   grokDrop?: {
     repo: string;
@@ -504,100 +467,18 @@ export interface AppServerDeps {
   };
   /** Push notification sender (ntfy today, native APNs later; ADR 0039). */
   push?: PushSender;
-  /** Hub's Tailscale/public URL for push deep links and action buttons. */
-  publicUrl?: string;
-  /** Push Open links go to the LukaHub app or the browser (HUB_PUSH_OPEN). */
-  pushOpen?: "app" | "web";
-  /** Threshold (ms) after which an active run with no new events fires a stalled push. */
-  stallThresholdMs?: number;
   /** Injectable command runner for PR publish/merge endpoints (tests). */
   prRunner?: PrCommandRunner;
-  /** Default autonomous thread turn budget per Luka message (1..20, default 8; ADR 0040). */
-  autonomousTurnBudget?: number;
 }
 
 /** ~5 minutes of 16 kHz mono 16-bit WAV, with headroom. */
 const MAX_TRANSCRIBE_BYTES = 12 * 1024 * 1024;
-
-type AppEnv = {
-  Bindings: HttpBindings;
-  Variables: {
-    auth: AuthIdentity;
-  };
-};
-
-const MIME_TYPES: Record<string, string> = {
-  ".html": "text/html; charset=utf-8",
-  ".js": "application/javascript; charset=utf-8",
-  ".mjs": "application/javascript; charset=utf-8",
-  ".css": "text/css; charset=utf-8",
-  ".json": "application/json; charset=utf-8",
-  ".webmanifest": "application/manifest+json; charset=utf-8",
-  ".svg": "image/svg+xml",
-  ".png": "image/png",
-  ".webp": "image/webp",
-  ".gif": "image/gif",
-  ".ico": "image/x-icon"
-};
 
 /** A `/btw` model question is dropped after this long. */
 const BTW_MODEL_TIMEOUT_MS = 120_000;
 
 function isValidBtwPreset(value: unknown): value is BtwPreset {
   return value === "doing" || value === "stuck" || value === "summary";
-}
-
-class HttpError extends Error {
-  constructor(
-    readonly status: number,
-    message: string
-  ) {
-    super(message);
-  }
-}
-
-async function readJsonBody<T>(c: Context, maxBytes = 2 * 1024 * 1024): Promise<T> {
-  const contentLength = Number(c.req.header("content-length") ?? "0");
-  if (Number.isFinite(contentLength) && contentLength > maxBytes) {
-    throw new HttpError(413, "Request body too large");
-  }
-  const raw = await c.req.text();
-  if (Buffer.byteLength(raw, "utf8") > maxBytes) {
-    throw new HttpError(413, "Request body too large");
-  }
-  const trimmed = raw.trim();
-  if (!trimmed) return {} as T;
-  try {
-    return JSON.parse(trimmed) as T;
-  } catch {
-    throw new HttpError(400, "Invalid JSON request body");
-  }
-}
-
-async function readJsonObjectBody<T extends Record<string, unknown>>(
-  c: Context,
-  maxBytes = 2 * 1024 * 1024
-): Promise<T> {
-  const parsed = await readJsonBody<unknown>(c, maxBytes);
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    throw new HttpError(400, "Request body must be a JSON object");
-  }
-  return parsed as T;
-}
-
-function readRequiredNonNegInt(value: unknown, field: string): number {
-  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
-    throw new HttpError(400, `${field} must be a non-negative integer`);
-  }
-  return value;
-}
-
-function readOptionalNonNegInt(value: unknown, field: string): number | undefined {
-  if (value === undefined) return undefined;
-  if (value === null || typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
-    throw new HttpError(400, `${field} must be a non-negative integer`);
-  }
-  return value;
 }
 
 function classifyUsageStatus(opts: {
@@ -806,61 +687,8 @@ function computeHonestStatusLabel(opts: {
 
 const MUTATING_TOOL_RE = /edit|write|replace|patch|create|delete|command|bash|run_/i;
 
-async function readStaticFile(reqPath: string, webDistDir: string): Promise<Response | null> {
-  const cleanRel = reqPath === "/" ? "index.html" : reqPath.replace(/^\/+/, "");
-  const root = path.resolve(webDistDir);
-  const candidate = path.resolve(root, cleanRel);
-  if (candidate !== root && !candidate.startsWith(root + path.sep)) {
-    return Response.json({ error: "Forbidden" }, { status: 403 });
-  }
-
-  let fileToServe = candidate;
-  try {
-    const stat = await fs.stat(fileToServe);
-    if (stat.isDirectory()) {
-      fileToServe = path.join(fileToServe, "index.html");
-      await fs.access(fileToServe);
-    }
-  } catch {
-    if (!path.extname(cleanRel) && !cleanRel.startsWith("assets/") && !cleanRel.startsWith("icons/")) {
-      fileToServe = path.join(root, "index.html");
-      try {
-        await fs.access(fileToServe);
-      } catch {
-        return null;
-      }
-    } else {
-      return null;
-    }
-  }
-
-  const ext = path.extname(fileToServe).toLowerCase();
-  const contentType = MIME_TYPES[ext] || "application/octet-stream";
-  const baseName = path.basename(fileToServe);
-  const isNoCache = baseName === "index.html" || baseName === "sw.js" || baseName === "manifest.webmanifest" || baseName === "version.json";
-  const cacheControl = isNoCache
-    ? "no-cache"
-    : cleanRel.startsWith("assets/")
-      ? "public, max-age=31536000, immutable"
-      : "public, max-age=3600";
-  const content = await fs.readFile(fileToServe);
-  return new Response(new Uint8Array(content), {
-    status: 200,
-    headers: {
-      "content-type": contentType,
-      "content-length": String(content.length),
-      "cache-control": cacheControl
-    }
-  });
-}
-
 export function createAppServer(deps: AppServerDeps) {
-  const hubDir = path.resolve(
-    deps.hubDir ??
-      (deps.dbPath && deps.dbPath !== ":memory:"
-        ? path.dirname(path.resolve(deps.dbPath))
-        : process.cwd())
-  );
+  const hubDir = resolveHubDir(deps);
   const db = deps.db ?? new HubDatabase(deps.dbPath ?? ":memory:");
   // Tidy up's derived index of each workspace's files (ADR 0061 decision 3).
   const tidyIndexes = new TidyIndexes(path.join(hubDir, ".hub", "tidy-index"));
@@ -1060,12 +888,7 @@ export function createAppServer(deps: AppServerDeps) {
   const defaultMaxChars = deps.contextMaxChars ?? 16000;
   const defaultAutonomousTurnBudget = clampBatonTurnBudget(deps.autonomousTurnBudget);
   const expectedGithubUser = deps.expectedGithubUser || "kljajic-luka";
-  const notificationStateDir =
-    deps.hubDir
-      ? path.join(hubDir, ".hub")
-      : deps.dbPath && deps.dbPath !== ":memory:"
-        ? path.dirname(path.resolve(deps.dbPath))
-        : undefined;
+  const notificationStateDir = resolveNotificationStateDir(deps, hubDir);
   const notifications = new HubNotificationService({
     stateDir: notificationStateDir,
     push: deps.push,
@@ -2158,27 +1981,6 @@ export function createAppServer(deps: AppServerDeps) {
     contextStore: globalContextStore
   });
 
-  const listAgentSummaries = async (): Promise<AgentSummary[]> =>
-    Promise.all(
-      deps.adapters.map(async (a) => {
-        const available = await a.available().catch(() => false);
-        const unavailableReason = available
-          ? undefined
-          : await (a.diagnose?.() ?? Promise.resolve(undefined)).catch(() => undefined);
-        const alerts = a.guardAlerts?.() ?? [];
-        return {
-          id: a.id,
-          displayName: a.displayName,
-          capabilities: a.capabilities,
-          stub: a.stub,
-          mode: a.mode,
-          available,
-          ...(unavailableReason ? { unavailableReason } : {}),
-          ...(alerts.length > 0 ? { alerts } : {})
-        };
-      })
-    );
-
   const namingOpts = deps.threadNaming ? (deps.threadNaming === true ? {} : deps.threadNaming) : null;
   /** The cheap fast model that names threads and auto-run jobs; null when naming is off or none is free. */
   const pickNamingModel = async (): Promise<{ adapter: AgentAdapter; model?: string; effort?: EffortLevel } | null> => {
@@ -2254,8 +2056,17 @@ export function createAppServer(deps: AppServerDeps) {
     );
   };
 
-  const app = new Hono<AppEnv>();
   const runs = deps.runs ?? new RunManager();
+  const routeInfra = createSharedRouteDeps({
+    deps,
+    hubDir,
+    expectedGithubUser,
+    defaultMaxChars,
+    adapterMap,
+    orchestrator,
+    runs
+  });
+  const { app, heartbeatMs, pipeRunToSSE, listAgentSummaries } = routeInfra;
   // Five-state thread status (ADR 0048 A5): a restart ends every live run, and each run's
   // start and end move its thread. The end reads the reply the run saved.
   db.threadStatus.settleAfterRestart();
@@ -2310,143 +2121,20 @@ export function createAppServer(deps: AppServerDeps) {
       throw new HttpError(409, `This is an auto-run thread, so ${what} goes through the runner (ADR 0027). Use Steer, Stop or Discard in the supervisor.`);
     }
   };
-  const heartbeatMs = deps.sseHeartbeatMs ?? 15_000;
   const commands = new CommandRunner({
     ...(deps.personalGitName && deps.personalGitEmail ? { gitIdentity: { name: deps.personalGitName, email: deps.personalGitEmail } } : {}),
     ...deps.commands
   });
 
-  /**
-   * Streams a detached run to one client: replays events after `afterSeq`, then live
-   * events, with heartbeats. A client disconnect only unsubscribes; the run continues.
-   */
-  const pipeRunToSSE = (c: Context, runId: string, afterSeq: number) =>
-    streamSSE(c, async (stream) => {
-      const snapshot = runs.get(runId);
-      await stream.writeSSE({
-        event: "run",
-        data: JSON.stringify({
-          runId,
-          status: snapshot?.status ?? "unknown",
-          lastSeq: snapshot?.lastSeq ?? 0,
-          ...(snapshot?.userMessageId ? { userMessageId: snapshot.userMessageId } : {})
-        })
-      });
-      if (!snapshot) {
-        await stream.writeSSE({ event: "end", data: JSON.stringify({ runId, status: "unknown" }) });
-        return;
-      }
-      await new Promise<void>((resolve) => {
-        let writing: Promise<unknown> = Promise.resolve();
-        let endSent = false;
-        const heartbeat = setInterval(() => {
-          writing = writing
-            .then(() => stream.writeSSE({ event: "ping", data: "{}" }))
-            .catch(() => undefined);
-        }, heartbeatMs);
-        const finish = (emitEndIfMissing: boolean) => {
-          clearInterval(heartbeat);
-          if (emitEndIfMissing && !endSent) {
-            endSent = true;
-            const latest = runs.get(runId);
-            if (latest && latest.status !== "running") {
-              writing = writing
-                .then(() =>
-                  stream.writeSSE({
-                    event: "end",
-                    data: JSON.stringify({ runId, status: latest.status })
-                  })
-                )
-                .catch(() => undefined);
-            }
-          }
-          void writing.finally(() => resolve());
-        };
-        const unsubscribe = runs.subscribe(runId, afterSeq, (rec) => {
-          if (!rec) {
-            finish(true);
-            return;
-          }
-          if (rec.event === "end") endSent = true;
-          writing = writing
-            .then(() => stream.writeSSE({ event: rec.event, data: rec.data, id: String(rec.seq) }))
-            .catch(() => undefined);
-        });
-        stream.onAbort(() => {
-          unsubscribe();
-          finish(false);
-        });
-      });
-    });
-
-  // No CORS: the PWA is served same-origin. Block cross-site browser requests
-  // (CSRF) and foreign Host headers (DNS rebinding) before anything else runs.
-  app.use("*", async (c, next) => {
-    const rejection = checkRequestOrigin(c.req.raw.headers, deps.allowedHosts ?? []);
-    if (rejection) {
-      return c.json({ error: rejection }, 403);
-    }
-    await next();
-  });
-
-  const apiBodyLimit = bodyLimit({
-    maxSize: 2 * 1024 * 1024,
-    onError: (c) => c.json({ error: "Request body too large" }, 413)
-  });
-  app.use("/api/*", async (c, next) => {
-    if (
-      c.req.path === "/api/transcribe" ||
-      (c.req.path === "/api/voice/recordings" && c.req.method === "POST") ||
-      (Boolean(deps.attachmentsEnabled) &&
-        c.req.method === "PUT" &&
-        /^\/api\/attachments\/uploads\/[^/]+\/chunks$/.test(c.req.path))
-    ) {
-      await next();
-      return;
-    }
-    return apiBodyLimit(c, next);
-  });
-
-  // `boot` changes on every start, so an open page can tell the hub restarted (ADR 0028).
-  // Unauthenticated on purpose: it says only that this boot answers, its database opens, and which commit runs.
-  app.get("/api/health", (c) => {
-    const alive = db.ping();
-    return c.json({ ok: alive, db: alive, boot: BOOT_ID, commit: updater?.runningCommit?.slice(0, 7) }, alive ? 200 : 503);
-  });
-
-  app.use("/api/*", async (c, next) => {
-    if (c.req.path === "/api/health") {
-      await next();
-      return;
-    }
-    const remoteAddress = deps.getRemoteAddress
-      ? deps.getRemoteAddress(c)
-      : c.env?.incoming?.socket?.remoteAddress;
-    const identity = evaluateAuth(c.req.raw.headers, remoteAddress, {
-      tailscaleAllowedUser: deps.tailscaleAllowedUser,
-      trustTailscaleHeader: deps.trustTailscaleHeader,
-      hubToken: deps.hubToken
-    });
-    if (!identity) {
-      return c.json({ error: "Unauthorized: valid Tailscale identity or HUB_TOKEN required" }, 401);
-    }
-    c.set("auth", identity);
-    await next();
-  });
-
-  app.get("/api/me", (c) => {
-    return c.json({
-      identity: c.get("auth"),
-      policy: {
-        alwaysEdit: Boolean(deps.alwaysEdit),
-        attachments: Boolean(deps.attachmentsEnabled)
-      }
-    });
-  });
-
-  app.get("/api/agents", async (c) => {
-    const agents = await listAgentSummaries();
-    return c.json({ agents });
+  registerCoreHttpMiddleware(routeInfra, {
+    allowedHosts: deps.allowedHosts,
+    getRemoteAddress: deps.getRemoteAddress,
+    tailscaleAllowedUser: deps.tailscaleAllowedUser,
+    trustTailscaleHeader: deps.trustTailscaleHeader,
+    hubToken: deps.hubToken,
+    pingDb: () => db.ping(),
+    bootId: BOOT_ID,
+    getCommit: () => updater?.runningCommit
   });
 
   app.post("/api/route", async (c) => {
@@ -7863,10 +7551,7 @@ export function createAppServer(deps: AppServerDeps) {
 
   app.post(
     "/api/transcribe",
-    bodyLimit({
-      maxSize: MAX_TRANSCRIBE_BYTES,
-      onError: (c) => c.json({ error: "Recording too long" }, 413)
-    }),
+    createBodyLimitMiddleware(MAX_TRANSCRIBE_BYTES, { error: "Recording too long" }),
     async (c) => {
     if (!deps.transcriber) throw new HttpError(503, "Voice input is not configured on this hub");
     const audio = Buffer.from(await c.req.arrayBuffer());
@@ -7890,10 +7575,7 @@ export function createAppServer(deps: AppServerDeps) {
 
   app.post(
     "/api/voice/recordings",
-    bodyLimit({
-      maxSize: MAX_VOICE_RECORDING_BYTES,
-      onError: (c) => c.json({ error: "Recording too large" }, 413)
-    }),
+    createBodyLimitMiddleware(MAX_VOICE_RECORDING_BYTES, { error: "Recording too large" }),
     async (c) => {
       const audio = Buffer.from(await c.req.arrayBuffer());
       if (audio.length === 0) throw new HttpError(400, "Recording audio is empty");
@@ -10140,10 +9822,7 @@ export function createAppServer(deps: AppServerDeps) {
       await requireAttachmentsStore();
       await next();
     },
-    bodyLimit({
-      maxSize: ATTACHMENT_MAX_CHUNK_BYTES,
-      onError: (c) => c.json({ error: "Chunk exceeds maximum chunk size", code: "chunk_too_large" }, 413)
-    }),
+    createBodyLimitMiddleware(ATTACHMENT_MAX_CHUNK_BYTES, { error: "Chunk exceeds maximum chunk size", code: "chunk_too_large" }),
     async (c) => {
       const store = await requireAttachmentsStore();
       const scope = resolveRequiredAttachmentScope(c);
@@ -10624,39 +10303,11 @@ export function createAppServer(deps: AppServerDeps) {
     return c.json({ ok: true });
   });
 
-  app.all("/api/*", (c) => {
-    return c.json({ error: `Unknown API route: ${c.req.method} ${c.req.path}` }, 404);
-  });
+  registerFallbackRoutes(app, deps.webDistDir);
 
-  app.get("*", async (c) => {
-    if (deps.webDistDir) {
-      const staticRes = await readStaticFile(c.req.path, deps.webDistDir);
-      if (staticRes) return staticRes;
-    }
-    return c.json({ error: "Not found" }, 404);
-  });
-
-  app.onError((err, c) => {
-    if (err instanceof AttachmentStorageError) {
-      return c.json(
-        { error: err.message, code: err.code, ...(err.details ?? {}) },
-        err.status as 400 | 401 | 403 | 404 | 409 | 413 | 415 | 500 | 507
-      );
-    }
-    if (err instanceof QuestionConflict || err instanceof HttpError || err instanceof CaptureHttpError || err instanceof GitError || err instanceof WriterBusy) {
-      return c.json(
-        { error: err.message },
-        err.status as 400 | 401 | 403 | 404 | 409 | 410 | 413 | 500 | 502 | 503 | 507
-      );
-    }
-    if (err instanceof WorkspaceSecurityError) {
-      return c.json({ error: err.message }, 403);
-    }
-    if (err instanceof RolePathError) {
-      return c.json({ error: err.message }, 400);
-    }
-    const message = err instanceof Error ? err.message : "Internal server error";
-    return c.json({ error: message }, 500);
+  registerHttpErrorHandler(app, {
+    structuredErrors: [AttachmentStorageError],
+    statusErrors: [QuestionConflict, CaptureHttpError, GitError, WriterBusy, WorkspaceSecurityError, RolePathError]
   });
 
   const stallThresholdMs = deps.stallThresholdMs ?? 4 * 60_000;
@@ -10686,8 +10337,7 @@ export function createAppServer(deps: AppServerDeps) {
   const stallTimer = setInterval(checkStalledRuns, Math.min(60_000, Math.max(5_000, Math.floor(stallThresholdMs / 2))));
   stallTimer.unref?.();
 
-  const server = createAdaptorServer({ fetch: app.fetch });
-  server.on("close", () => {
+  const server = createManagedHttpServer(app, () => {
     clearInterval(voicePruneTimer);
     if (attachmentsCleanupTimer) clearInterval(attachmentsCleanupTimer);
     pictures?.close();

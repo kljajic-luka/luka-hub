@@ -12,8 +12,9 @@ Find the row, search for the symbol, then read about 100 lines around it. `serve
 | A chat turn: route, queue, start | `apps/server/src/server.ts#"/api/chat"`, `apps/server/src/server.ts#resolveChatRoute`, `packages/core/src/router.ts` | `server.test.ts` |
 | Running turns, events, replay after a reconnect | `apps/server/src/runs.ts#RunManager` | `server.test.ts` |
 | Saved data and its migrations | `apps/server/src/db.ts#HubDatabase` | `db.test.ts` |
-| Settings from the environment | `apps/server/src/config.ts#loadConfig` | `server.test.ts` |
-| Who may call the hub | `apps/server/src/auth.ts` | `auth.test.ts` |
+| Shared HTTP, SSE, and route context | `apps/server/src/infra/http.ts#registerCoreHttpMiddleware`, `apps/server/src/infra/sse.ts#pipeRunToSSE`, `apps/server/src/infra/context.ts#createSharedRouteDeps` | `server.test.ts` |
+| Settings from the environment | `apps/server/src/infra/config.ts#loadConfig` | `server.test.ts` |
+| Who may call the hub | `apps/server/src/infra/auth.ts` | `auth.test.ts` |
 | Claude and Google accounts, usage readings | `apps/server/src/accounts.ts`, `apps/server/src/agyAccounts.ts`, `apps/server/src/claudeConnection.ts` | `accounts.test.ts`, `claudeScreen.test.ts` |
 | Git: worktrees, commits, merge | `apps/server/src/git.ts`, `apps/server/src/gitPr.ts`, `apps/server/src/protectedPaths.ts` | `git.test.ts`, `gitPr.test.ts`, `protectedPaths.test.ts` |
 | Changes review: capture, history, live updates | `apps/server/src/uncommitted.ts#Reviews`, `apps/server/src/changeHistory.ts#ChangeHistory`, `apps/server/src/liveChanges.ts`, `apps/server/src/checkoutWatch.ts` | `uncommitted.test.ts`, `changeHistory.test.ts`, `liveChanges.test.ts`, `changesRoutes.test.ts` |
