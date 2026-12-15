@@ -94,7 +94,7 @@ describe("Home state (ADR 0067, Calm slice 10a)", () => {
   it("is clear only when nothing waits and every required source is current", () => {
     const p = homeState(inputs({}, [thread("a"), thread("b")]));
     expect(p.headline).toBe("clear");
-    expect(homeStateSummary(p)).toBe("headline=clear;primary=none;warning=none;urgent=0;needsYou=0;all=0;followUp=0;reviews=0;autoRuns=0;checking=none;inline=none;pending=0");
+    expect(homeStateSummary(p)).toBe("headline=clear;primary=none;warning=none;urgent=0;needsYou=0;all=0;followUp=0;reviews=0;autoRuns=0;checking=none;inline=none;pending=0;brief=none;briefSlot=free");
     assertIntegrity(p);
   });
 
@@ -144,7 +144,8 @@ describe("Home state (ADR 0067, Calm slice 10a)", () => {
     });
 
     it("a brief yields to urgent work and to typing", () => {
-      const brief = { freshness: "current" as Freshness, date: "2026-12-15", pending: true };
+      const offer = { date: "2026-12-15", headline: "h", level: "warn" as const, status: "pending" as const, revision: 0, lines: [], state: "shown" as const, claimant: "me", presentedAt: iso(0), laterAt: null, readAt: null };
+      const brief = { freshness: "current" as Freshness, offer, recent: [], shown: { date: "2026-12-15", headline: "h", level: "warn" as const, lines: [], stale: false } };
       expect(homeState({ ...base, brief }).primary?.kind).toBe("wait");
       expect(homeState(inputs({ brief })).primary?.kind).toBe("brief");
       const typing = homeState(inputs({ brief, editing: true }));

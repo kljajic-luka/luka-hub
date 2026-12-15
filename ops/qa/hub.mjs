@@ -124,7 +124,10 @@ export async function bootHub(scratch, o) {
     CLAUDE_CONFIG_DIR: path.join(scratch, ".claude"),
     WHISPER_SERVER_BIN: inert,
     HUB_RETRO: "off",
-    HUB_MORNING_BRIEF: "false",
+    // The watch loop builds the day's brief at once, with no GitHub token, repos or push (slice 10d).
+    ...(o.morningBrief
+      ? { HUB_MORNING_BRIEF: "true", HUB_MORNING_BRIEF_TIME: "00:00", HUB_WATCH_REPOS: "", HUB_GITHUB_READ_TOKEN: "" }
+      : { HUB_MORNING_BRIEF: "false" }),
     // The test-only file attachments gate (ADR 0064), passed on for the attachment scripts.
     ...(process.env.HUB_ATTACHMENTS_TEST_ONLY ? { HUB_ATTACHMENTS_TEST_ONLY: process.env.HUB_ATTACHMENTS_TEST_ONLY } : {}),
     PERSONAL_GIT_NAME: "QA Kit",
