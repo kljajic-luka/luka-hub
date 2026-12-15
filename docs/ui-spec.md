@@ -205,6 +205,7 @@ Hold **⌥** and click any element (on iPhone: a **two-finger long press**). Hol
 - **On / Quiet / Off:** Settings → Preferences → Companion, and a right-click on the companion (which also has **Hide for this session**). Quiet speaks only for Needs you, Done and Failed. Off removes it from the composer edge. Stored on the device as `hub.companion.mode`; On is the default.
 - **VoiceOver** hears only Needs you, Done and Failed. Hovering the companion shows the last status and "Companion · On · Change in Settings".
 - **Check:** `ops/qa/scripts/companion-behaviour.mjs` replays a 44 s run in headless Chrome and checks all of the above, plus main-thread CPU with the window in the background.
+- **A finish with Calm UI on (ADR 0066 slice 09):** a run of 20 s or more ends with a 12-frame hop, a shorter one with a nod, then Soot stands pleased; no loop, no sparkle. Coming back to the Mac thread, everything that ended meanwhile is one line, the worst outcome first ("1 needs you · 1 failed · 2 done", "3 done while you were away"), and a click opens the most urgent. Only when all of it succeeded, and within two hours, Soot wakes, hops and holds a small card for one second. The thread's own question or failure keeps its words in front, and a live step keeps its place. Told once, across reloads and windows (`apps/web/src/utils/returnResult.ts`, `useReturnResult.ts`).
 - **Not built:** the one-time greeting for a first-time user, and the optional flavour line with its "Plain status" switch (the companion is always plain).
 
 ### App icon (ADR 0048 E6, report 5.1)
@@ -232,7 +233,7 @@ Motion tokens v2 (ADR 0048 E1, report 4.6; replaces the ADR 0023 tokens). The to
 | `--dur-hover`, `--dur-status`, `--dur-meter` | 120, 200, 300 ms | Hover and colour, status changes, meter fills |
 | `--dur-sheet`, `--dur-sheet-out`, `--dur-toast` | 500, 350, 400 ms | Phone sheets and the toast: the only UI motion above 300 ms |
 | `--moment-pulse` | 600 ms, once | The amber Needs-you dot, 1 → 1.3 → 1 |
-| `--moment-hop`, `--bounce-hop` | 0.4 s, bounce 0.3 | Soot's hop when a run of over 60 s finishes |
+| `--moment-hop`, `--bounce-hop` | 0.4 s, bounce 0.3 | Soot's hop when a run of over 60 s finishes, with Calm UI off (with it on the hop is drawn by the rig) |
 | `--loop-spin` | 1.2 s | The Working ring |
 
 - **Ceiling:** no token and no literal duration is above 300 ms except sheets, toasts, the two moments and endless loops. The craft check `motion-ceiling` enforces it; the Craft Lab and its Save refuse more.
@@ -243,7 +244,7 @@ Motion tokens v2 (ADR 0048 E1, report 4.6; replaces the ADR 0023 tokens). The to
 - **Proof:** craft checks `keyboard-motion` (no running animation or script spring after ⌘K, ↑/↓, ⏎ and ⌥⌘I), `press` (0.97 on mouse down with a release spring, nothing from Space), `motion-ceiling` and `inspector` (toolbar click springs, ⌥⌘I is instant), all enforced; `apps/web/test/motion.test.ts`.
 
 ### Flourish limits (ADR 0066 slice 02, Calm UI only)
-- **What asks:** every effect nobody would miss: Soot's hop, nod, wave and walk, the done tap, the sent and done sounds. One table lists them (`FLOURISHES` in `apps/web/src/utils/companionPolicy.ts`); a new optional effect is a new row there and an `askFlourish` call (`apps/web/src/motion/governor.ts`) right before it plays.
+- **What asks:** every effect nobody would miss: Soot's hop, nod, return card, wave and walk, the done tap, the sent and done sounds. One table lists them (`FLOURISHES` in `apps/web/src/utils/companionPolicy.ts`); a new optional effect is a new row there and an `askFlourish` call (`apps/web/src/motion/governor.ts`) right before it plays.
 - **What never asks:** the status line, Soot's pose, VoiceOver, notifications, and feedback to a finger (send, copy, stop). Needs you asks only so one question can't ring twice; a failure is never held.
 - **Order:** show the status, then ask, then play. The answer is immediate; a held effect is dropped, never queued.
 - **Limits:** at most 6 big moments in 24 hours and one per 30 minutes, one celebration per batch of finishes, never the same variant twice in a row. Decoration keeps still while Luka types (and 1.5 s after), 3 s after a scroll by hand, while text is selected, and when the window is hidden, unfocused or on low power.
