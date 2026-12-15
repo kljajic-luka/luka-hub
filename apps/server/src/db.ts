@@ -24,12 +24,7 @@ import {
   type MessageAttachmentReceipt,
   type UsageSignal
 } from "@luka-ai-hub/core";
-import {
-  clampBatonTurnBudget,
-  DEFAULT_BATON_TURN_BUDGET,
-  type BatonStatus,
-  type ThreadBatonRecord
-} from "./baton.js";
+import { clampBatonTurnBudget, DEFAULT_BATON_TURN_BUDGET, type BatonStatus, type ThreadBatonRecord } from "./baton.js";
 import { HANDOFF_SCHEMA, HandoffStore } from "./handoff/store.js";
 import { CHANGE_HISTORY_SCHEMA, ChangeHistoryStore } from "./changeHistory.js";
 import { migrateResearchRunsSchema, RESEARCH_RUNS_SCHEMA, ResearchRunStore } from "./research/store.js";
@@ -40,11 +35,8 @@ import { BRAIN_DIGEST_SCHEMA, BrainDigestStore } from "./brainDigestStore.js";
 import { BRAIN_HITS_SCHEMA, BrainHitsStore } from "./brainHitsStore.js";
 import { TIDY_RUNS_SCHEMA, TidyRunsStore } from "./tidy/runsStore.js";
 import { ATTACHMENT_CAPABILITIES_SCHEMA, AttachmentCapabilityStore } from "./attachments/capabilityStore.js";
-import {
-  ATTACHMENT_STORAGE_SCHEMA,
-  AttachmentStorage,
-  type AttachmentStorageOptions
-} from "./attachments/storage.js";
+import { ATTACHMENT_STORAGE_SCHEMA, AttachmentStorage, type AttachmentStorageOptions } from "./attachments/storage.js";
+import { ThreadCreateRequestStore } from "./infra/db/createReservations.js";
 import {
   ATTACHMENT_DRAFTS_SCHEMA,
   AttachmentDraftStore,
@@ -889,6 +881,7 @@ export class HubDatabase {
   private brainHitsStore: BrainHitsStore | null = null;
   private tidyRunsStore: TidyRunsStore | null = null;
   private attachmentCapabilityStore: AttachmentCapabilityStore | null = null;
+  private threadCreateRequestStore: ThreadCreateRequestStore<ThreadRecord> | null = null;
 
   constructor(private readonly dbPath: string) {
     if (dbPath !== ":memory:") {
@@ -1029,6 +1022,11 @@ export class HubDatabase {
       )
       .all(quietBefore, since) as Array<{ thread_id: string; last_user_at: string }>;
     return rows.map((r) => ({ threadId: r.thread_id, lastUserAt: r.last_user_at }));
+  }
+
+  /** New threads a client named (ADR 0067, Calm 10b): asking again gives the same thread back. */
+  get threadCreateRequests(): ThreadCreateRequestStore<ThreadRecord> {
+    return (this.threadCreateRequestStore ??= new ThreadCreateRequestStore(this.db, (fn) => this.withWriteTx(fn), (id) => this.getThread(id)));
   }
 
   get threadStatus(): ThreadStatusStore {

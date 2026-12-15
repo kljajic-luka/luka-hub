@@ -284,12 +284,10 @@ export async function createThread(payload: {
   /** "prompt": the title is the placeholder cut from the first prompt (ADR 0038). */
   titleSource?: "prompt";
   personaEngine?: PersonaEngine;
+  /** Names the request: asking again with it gives the same thread back (Calm 10b). */
+  clientCreateId?: string;
 }): Promise<ThreadRecord> {
-  const data = await apiJson<{ thread: ThreadRecord }>("/api/threads", {
-    method: "POST",
-    body: JSON.stringify(payload)
-  });
-  return data.thread;
+  return (await apiJson<{ thread: ThreadRecord }>("/api/threads", { method: "POST", body: JSON.stringify(payload) })).thread;
 }
 
 export async function fetchThread(id: string): Promise<{

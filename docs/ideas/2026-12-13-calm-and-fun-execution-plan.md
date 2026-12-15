@@ -1,6 +1,6 @@
 # Calm and fun execution plan
 
-Codex with Luka, 2026-12-13. Design accepted in [ADR 0066](../adr/0066-calm-and-fun.md). Slices 01 to 09 and 11 implemented. Next is 10a.
+Codex with Luka, 2026-12-13. Design accepted in [ADR 0066](../adr/0066-calm-and-fun.md). Slices 01 to 09, 10a, 10b and 11 implemented. Next is 10c.
 
 **Home refinement, 2026-12-14.** [ADR 0067](../adr/0067-home-workspace.md) and [Workspace B](2026-12-14-home-workspace/README.md) refine the Home portions of this plan. For 10 through 13, 16 and 20 use the [scoped kickoffs](2026-12-14-home-workspace/sessions/README.md) in place of the broad prompts below. Retain their checks, ledger rows and stop gates. Complete every sub-slice before advancing. No change to the 05 review gate, intervening work or 21.
 
@@ -335,6 +335,12 @@ Rules it holds: one fact per source key, the newer revision wins; one row per th
 Where it differs from the old lists on purpose: a failed thread is urgent (the old Needs you list left errors out); a running thread still shows its diff and proposals (the old Inbox kept one reason); a proposal on an archived thread stays on its project.
 
 **Proof.** `apps/web/test/homeState.test.ts`: urgency, Reviews next, equal timestamps, racing revisions, late hydration, missing provider, archived and duplicate rows, stale to current, reconnect, mixed busy states, usage at 79, 80 and 100 and stale, and 400 seeded mixes checked against `statusQueues` and `getResumableThreads` (nothing they show disappears, nothing appears twice). Seven seeded mutations each fail it. `ops/qa/scripts/home-state.mjs` in a real hub at 1440 and 390: no state with the switch off, two waits lead with it on and match `/api/needs-you`, Home's words and controls identical both ways, a failing poll is never clear and recovers.
+
+**10b, where a draft goes and its first send: built 2026-12-15, behind `calmUi`.** Each project has its own new-thread draft (`<workspace>:__hub__`, the key its files already used), so words typed for one project never show in, or go to, another. Opening a project shows its threads and makes or resumes nothing. New opens the project's draft and makes no thread until the first send. Moving a draft is its own command ("Move this draft to …"): words and selection move whole, files stay with their project, and a project that already has a draft keeps it. A draft from before keeps its old key, is shown where no project draft is, and needs its project named before it can go. The rules are pure in `apps/web/src/utils/draftRouting.ts`.
+
+The first send takes one snapshot (project, thread, words, files, engine) and names itself twice: a new-thread reservation (`clientCreateId`, kept by the hub in `thread_create_requests`) and a send id, now for words alone too. A lost answer, a double press or a reload in between gives back the same thread and the same turn; the hub refuses the same id with other words, and keeps send ids with the attachments switch on or off. Other words after a lost answer first ask the hub what became of the earlier ones. With Calm UI off, New thread takes the project's draft along.
+
+**Proof.** `apps/web/test/draftRouting.test.ts` (keys in both modes, the legacy draft, every move refusal, send ids across lost answers, reload storage). `apps/server/test/firstSend.test.ts` (one thread per id, after a restart, under a race, refused for another project, gone after a delete; one turn per send id with the switch on and off, refused with other words, replayed after a restart). `ops/qa/scripts/draft-routing.mjs` in a real hub at 1440 and 390 with `--calm-fixture idle`: twelve controls, including lost answers to either request, a double press, a reload and switching Calm UI off. Two seeded mutations (New makes a thread, no reservation) each fail it.
 
 ```text
 Run slice 10 of docs/ideas/2026-12-13-calm-and-fun-execution-plan.md only. Fable 5.2, high effort.

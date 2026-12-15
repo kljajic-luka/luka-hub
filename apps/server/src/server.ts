@@ -193,6 +193,7 @@ import {
   type WorkspaceRecord,
   type WorkspaceRolePaths
 } from "./db.js";
+import { threadCreateReply } from "./infra/db/createReservations.js";
 import {
   approveReviewItem,
   buildInteractiveQuestionsHint,
@@ -2691,7 +2692,8 @@ export function createAppServer(deps: AppServerDeps) {
     turn: { clientSendId?: string; observedQuestionId?: string | null } & TurnOrigin;
   }): { message: MessageRecord; duplicate: ChatSendRecord | null } {
     const { files, turn } = opts;
-    if (!deps.attachmentsEnabled || (!files && !turn.clientSendId)) {
+    // A named send is kept once, attachments switch on or off (Calm 10b): a retry gets the first turn.
+    if (!files && !turn.clientSendId) {
       return { message: db.addChatMessage(opts.message, turn.observedQuestionId, turn.clientSendId), duplicate: null };
     }
     const { threadId } = opts.message;
@@ -2763,7 +2765,7 @@ export function createAppServer(deps: AppServerDeps) {
     promptText: string,
     items: readonly AttachmentSendItemInput[]
   ): ChatSendRecord | null {
-    const earlier = thread && deps.attachmentsEnabled ? db.getChatSendIdempotency(thread.id, clientSendId) : null;
+    const earlier = thread ? db.getChatSendIdempotency(thread.id, clientSendId) : null;
     const message = earlier ? db.getMessage(earlier.userMessageId) : null;
     if (!earlier || !message) return null;
     const sentIds = ((message.metadata?.attachments ?? []) as MessageAttachmentReceipt[]).map((a) => a.attachmentId);
@@ -2872,10 +2874,7 @@ export function createAppServer(deps: AppServerDeps) {
     if (earlierSend) return c.json(earlierSendResponse(earlierSend));
     if (attachmentInputs.length > 0) refuseTakenDraft(thread, body);
     if (thread && !runs.tryReserveThread(thread.id)) {
-      throw new HttpError(
-        409,
-        "This thread already has an active run in progress. Wait for it to finish or stop it first."
-      );
+      throw new HttpError(409, "This thread already has an active run in progress. Wait for it to finish or stop it first.");
     }
     const chatRunId = randomUUID();
     let postChatBaton: (() => void) | undefined;
@@ -3436,7 +3435,7 @@ export function createAppServer(deps: AppServerDeps) {
     if (attachmentInputs.length > 0) refuseTakenDraft(thread, origin);
     if (thread && !runs.tryReserveThread(thread.id)) {
       // Another device may be starting this very message: then its turn is the answer here too.
-      const same = attachmentInputs.length > 0
+      const same = attachmentInputs.length > 0 || isClientSendId(body.clientSendId)
         ? await outcomeOfOtherSend(thread.id, () => {
             const started = db.getChatSendIdempotency(thread.id, body.clientSendId);
             if (!started) refuseTakenDraft(thread, origin);
@@ -3445,10 +3444,7 @@ export function createAppServer(deps: AppServerDeps) {
         : null;
       if (same) return pipeEarlierSendToSSE(c, same);
       if (!runs.tryReserveThread(thread.id)) {
-        throw new HttpError(
-          409,
-          "This thread already has an active run in progress. Wait for it to finish or stop it first."
-        );
+        throw new HttpError(409, "This thread already has an active run in progress. Wait for it to finish or stop it first.");
       }
     }
 
@@ -8425,6 +8421,7 @@ export function createAppServer(deps: AppServerDeps) {
       /** "prompt": the title is the placeholder cut from the first prompt (ADR 0038). */
       titleSource?: string;
       personaEngine?: string | null;
+      clientCreateId?: unknown;
     }>(c);
     const workspaceId = body.workspaceId || "global";
     const workspace = workspaces.getWorkspace(workspaceId);
@@ -8440,15 +8437,18 @@ export function createAppServer(deps: AppServerDeps) {
     const promptTitle = !explicitTitle && titlePrompt ? fallbackThreadTitle(titlePrompt) : undefined;
     const title = explicitTitle || promptTitle || "New thread";
     const titleSource = promptTitle || body.titleSource === "prompt" ? "prompt" : "manual";
-    const thread = createExecutionThread({
+    const input: CreateThreadInput = {
       workspaceId: workspace.id,
       title,
       activeAgent: body.activeAgent?.trim() || workspace.defaultAgent,
       mode,
       personaEngine: readPersonaEngine(body.personaEngine) ?? null,
       titleSource: promptTitle || !isPlaceholderText(title) ? titleSource : undefined
-    });
-    return c.json({ thread }, 201);
+    };
+    if (body.clientCreateId === undefined) return c.json({ thread: createExecutionThread(input) }, 201);
+    // Named by the client (Calm 10b): the same id after a lost answer gives the same thread back.
+    const reply = threadCreateReply(db.threadCreateRequests.createOnce(body.clientCreateId, input, createExecutionThread));
+    return c.json(reply.body, reply.status);
   });
 
   app.get("/api/threads/:id", async (c) => {

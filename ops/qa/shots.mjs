@@ -40,6 +40,7 @@ const HELP = `Usage: node ops/qa/shots.mjs [options]
   --record DIR         let the script's record(name, { seconds, fps, selector }) write an
                        animated PNG per width and theme to DIR (a no-op without --record)
   --auto-runs          seed the auto-run ledger with sample runs
+  --calm-fixture NAME  seed the Calm UI sample (idle, active or legacy): a second project, Studio
   --guards             seed a turn that ran out of usage, a cold thread and a warm one (slice d)
   --agy-replay FILE    replay an agy stream-json JSONL fixture instead of /usr/bin/false
   --claude-fake        boot the fake-Claude QA hub with native picture delivery enabled
@@ -79,6 +80,7 @@ function parseArgs(argv) {
     else if (a === "--script") o.script = path.resolve(next());
     else if (a === "--record") o.record = path.resolve(next());
     else if (a === "--auto-runs") o.autoRuns = true;
+    else if (a === "--calm-fixture") o.calmFixture = next();
     else if (a === "--guards") o.guards = true;
     else if (a === "--agy-replay") o.agyReplay = path.resolve(next());
     else if (a === "--claude-fake") o.claudeFake = true;
