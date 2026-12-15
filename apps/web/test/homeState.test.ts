@@ -94,7 +94,7 @@ describe("Home state (ADR 0067, Calm slice 10a)", () => {
   it("is clear only when nothing waits and every required source is current", () => {
     const p = homeState(inputs({}, [thread("a"), thread("b")]));
     expect(p.headline).toBe("clear");
-    expect(homeStateSummary(p)).toBe("headline=clear;primary=none;warning=none;urgent=0;needsYou=0;all=0;followUp=0;reviews=0;autoRuns=0;checking=none");
+    expect(homeStateSummary(p)).toBe("headline=clear;primary=none;warning=none;urgent=0;needsYou=0;all=0;followUp=0;reviews=0;autoRuns=0;checking=none;inline=none;pending=0");
     assertIntegrity(p);
   });
 

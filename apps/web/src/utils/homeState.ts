@@ -13,7 +13,11 @@
  * - An unresolved fact never disappears and never appears twice (one fact per key, one row per
  *   thread, every fact on some row).
  * - Home never says "clear" while a required source is loading, stale or offline.
+ * - Home answers or retries in one tap only what the hub offered (slice 10c), one decision at a
+ *   time, and never while the offer's source is not current.
  */
+import type { HomeCommandPhase, HomeCommandState } from "./homeCommands.ts";
+import type { HomeAnswerOffer, HomeRetryOffer } from "../shared/types/homeActions.ts";
 
 /** How much a source's last answer can be trusted right now. */
 export type Freshness = "loading" | "current" | "stale" | "offline" | "unavailable";
@@ -80,7 +84,11 @@ export type HomeAction =
   | "open-usage"
   | "open-health"
   | "open-brief"
-  | "resume-draft";
+  | "resume-draft"
+  // Slice 10c: what the hub offered in one tap, and the failure's own view when it did not.
+  | "answer-on-home"
+  | "retry-turn"
+  | "inspect-failure";
 
 export interface HomeFact {
   source: HomeSourceId;
@@ -96,7 +104,20 @@ export interface HomeFact {
   actions: readonly HomeAction[];
   /** Words the owner gave (the question, the error line). Display only; never matched. */
   detail?: string;
+  /** The hub's one-tap answer for this wait, when it offered one (slice 10c). */
+  answer?: HomeAnswerOffer;
+  /** The hub's retry for this failure, when it verified the failed turn did nothing. */
+  retry?: HomeRetryOffer;
 }
+
+/**
+ * What Home can do in place for its lead item (ADR 0067 decision 3). `ready` shows the choices;
+ * any other phase is this device's command for it, which keeps the original question in view
+ * until the hub settles it. Running is never shown from here, only from a real run.
+ */
+type HomeInline =
+  | { kind: "answer"; key: string; offer: HomeAnswerOffer; phase: "ready" | HomeCommandPhase; notice?: string; chosen?: "a" | "b" }
+  | { kind: "retry"; key: string; offer: HomeRetryOffer; phase: "ready" | HomeCommandPhase; notice?: string };
 
 export interface HomeRow {
   /** `thread:<id>` for anything about a thread, else the fact's own key. */
@@ -136,6 +157,10 @@ export interface HomeProjection {
   checking: HomeSourceId[];
   /** Per provider usage freshness ("unavailable" for a provider with no reading). */
   providers: Array<{ agent: string; freshness: Freshness }>;
+  /** The one-tap answer or retry for the lead item, or null: then Context or Inspect. */
+  inline: HomeInline | null;
+  /** This device's commands the hub has not settled: never dropped from view. */
+  pending: HomeCommandState[];
 }
 
 /** Urgent first (0 to 2), then work, the brief, reviews, follow-ups and reading. */
@@ -286,6 +311,38 @@ export interface ProjectInput {
   editing?: boolean;
   /** The selection and the row order it was made in, from the previous projection. */
   previous?: { keys: readonly string[]; selectedKey: string | null } | null;
+  /** This device's one-tap commands (slice 10c). */
+  commands?: readonly HomeCommandState[];
+}
+
+/**
+ * The lead item's one-tap action. A command still out wins, so its question stays in view. Then
+ * one answer, only when it is the single decision waiting: with two, Home shows the count and
+ * Context. Then a verified retry. Never from a source that is not current.
+ */
+function inlineOf(primary: HomeFact | null, decisions: number, commands: readonly HomeCommandState[]): HomeInline | null {
+  const out = commands.find((c) => c.phase === "pending" || c.phase === "unknown");
+  if (out) {
+    const { command, key, phase, notice } = out;
+    return command.kind === "answer"
+      ? { kind: "answer", key, offer: command.offer, phase, notice, chosen: command.optionId }
+      : { kind: "retry", key, offer: command.offer, phase, notice };
+  }
+  if (!primary || primary.freshness !== "current") return null;
+  const held = (key: string) => commands.find((c) => c.key === key);
+  if (primary.kind === "wait" && primary.answer && decisions === 1) {
+    const key = `answer:${primary.answer.threadId}:${primary.answer.messageId}`;
+    const c = held(key);
+    // A refusal shows the hub's current offer again, with what changed.
+    const phase = c && c.phase === "accepted" ? "accepted" : "ready";
+    return { kind: "answer", key, offer: primary.answer, phase, ...(c ? { notice: c.notice } : {}), ...(c?.phase === "accepted" && c.command.kind === "answer" ? { chosen: c.command.optionId } : {}) };
+  }
+  if (primary.kind === "failure" && primary.retry) {
+    const key = `retry:${primary.retry.threadId}:${primary.retry.failedMessageId}`;
+    const c = held(key);
+    return { kind: "retry", key, offer: primary.retry, phase: c?.phase === "accepted" ? "accepted" : "ready", ...(c ? { notice: c.notice } : {}) };
+  }
+  return null;
 }
 
 export function projectHome(input: ProjectInput): HomeProjection {
@@ -355,6 +412,8 @@ export function projectHome(input: ProjectInput): HomeProjection {
   const headline: HomeHeadline = unresolved ? "busy" : checking.length > 0 ? "checking" : "clear";
 
   const selectedKey = input.previous ? reconcileSelection(input.previous.keys, keys, input.previous.selectedKey) : null;
+  const commands = input.commands ?? [];
+  const decisions = facts.filter((f) => f.kind === "wait" || f.kind === "auto-run-needs-you").length + unlistedNeeds;
 
   return {
     headline,
@@ -367,7 +426,9 @@ export function projectHome(input: ProjectInput): HomeProjection {
     selectedKey,
     sources: [...input.sources],
     checking,
-    providers: [...(input.providers ?? [])]
+    providers: [...(input.providers ?? [])],
+    inline: inlineOf(primary, decisions, commands),
+    pending: commands.filter((c) => c.phase === "pending" || c.phase === "unknown")
   };
 }
 
@@ -383,6 +444,8 @@ export function homeStateSummary(p: HomeProjection): string {
     `followUp=${p.counts.followUp}`,
     `reviews=${p.counts.reviews}`,
     `autoRuns=${p.counts.autoRuns}`,
-    `checking=${p.checking.join("+") || "none"}`
+    `checking=${p.checking.join("+") || "none"}`,
+    `inline=${p.inline ? `${p.inline.kind}:${p.inline.phase}` : "none"}`,
+    `pending=${p.pending.length}`
   ].join(";");
 }

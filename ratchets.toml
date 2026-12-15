@@ -3,7 +3,7 @@
 # Report-only files warn without blocking open Calm UI slices (08-20) until slices A9/A11.
 
 [files."apps/server/src/server.ts"]
-max_lines = 10742
+max_lines = 10724
 mode = "enforce"
 hint = "Extract routes/helpers into apps/server/src/infra/ or apps/server/src/modules/* (ADR 0070 slices A2-A8)."
 
@@ -33,7 +33,7 @@ mode = "report"
 hint = "Report-only during open Calm UI slices (08-20); extract feature CSS in slice A9."
 
 [metrics.jscpd_clone_percent]
-max = 7.96
+max = 7.92
 mode = "enforce"
 hint = "Extract duplicated code into a shared helper instead of copy-pasting (target <= 3% per ADR 0070)."
 
