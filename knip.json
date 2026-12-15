@@ -1,0 +1,42 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "ignore": [
+    "design/**",
+    "docs/**"
+  ],
+  "ignoreBinaries": [
+    "codex",
+    "say"
+  ],
+  "workspaces": {
+    ".": {
+      "entry": [
+        "ops/**/*.mjs"
+      ]
+    },
+    "packages/core": {
+      "ignore": [
+        "test/fixtures/**"
+      ]
+    },
+    "apps/server": {
+      "entry": [
+        "src/autoRun/cli.ts",
+        "src/company/cli.ts",
+        "src/integration/cli.ts"
+      ],
+      "ignoreDependencies": [
+        "pdfjs-dist"
+      ]
+    },
+    "apps/web": {
+      "entry": [
+        "src/main.tsx"
+      ],
+      "ignore": [
+        "public/sw.js",
+        "test/qa/**"
+      ]
+    }
+  }
+}
