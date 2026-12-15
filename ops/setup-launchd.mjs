@@ -240,7 +240,7 @@ function main() {
         repoDir: path.resolve(argValue("--repo") ?? repoDefault),
         home,
         at: parseAt(argValue("--at")),
-        cap: Number.isInteger(capRaw) && capRaw >= 0 && capRaw <= 15 ? capRaw : 3
+        cap: Number.isInteger(capRaw) && capRaw >= 0 && capRaw <= 12 ? capRaw : 3
       })
     : ntfy
     ? renderNtfyPlist({

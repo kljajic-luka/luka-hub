@@ -58,6 +58,24 @@ export interface LastExchange {
   pointer?: string;
 }
 
+/** One file sent earlier in the thread, as the next engine is told about it (ADR 0064 decision 15). Never its contents. */
+export interface SentFileEntry {
+  attachmentId: string;
+  filename: string;
+  kind: string;
+  sizeBytes: number;
+  /** PDF and DOCX page count, when known. */
+  pageCount?: number | null;
+  /** The engine that answered the message that last sent it. */
+  engine: string | null;
+  /** What reached that engine, in the words of the sent receipt. */
+  delivery: string;
+  /** The message that last sent it. */
+  messageId: string;
+  /** Why it can no longer be sent: held, blocked or deleted. Unset: it can. */
+  unavailable?: "held" | "blocked" | "deleted";
+}
+
 export interface LivingHandoffLedger {
   goal: string;
   git: GitHandoffTruth;
@@ -72,6 +90,8 @@ export interface LivingHandoffLedger {
   /** The newest finished exchange in full (ADR 0057 decision 1). Ledgers stored before it have none. */
   lastExchange?: LastExchange;
   lastError?: { text: string; pointer?: HandoffPointer };
+  /** Files sent earlier, oldest first, once each. Ledgers stored before ADR 0064 decision 15 have none. */
+  sentFiles?: SentFileEntry[];
   synthesisStatus: "deterministic_only";
 }
 

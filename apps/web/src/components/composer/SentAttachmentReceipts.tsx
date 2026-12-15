@@ -19,18 +19,22 @@ function ReceiptIcon({ kind }: { kind: MessageAttachmentReceipt["kind"] }) {
 }
 
 /** The files of a sent message. Each opens the original the hub kept, not a local copy. */
-export function SentAttachmentReceipts({ receipts, scope, sending }: {
+export function SentAttachmentReceipts({ receipts, scope, sending, align = "end", detail }: {
   receipts: MessageAttachmentReceipt[];
   scope: Scope | null;
   /** The hub has not confirmed the message yet: what the agent read is not known. */
   sending: boolean;
+  /** His messages sit on the right; an agent's request on the left. */
+  align?: "start" | "end";
+  /** Says something else under the name than what reached the agent. */
+  detail?: (receipt: MessageAttachmentReceipt) => string;
 }) {
   const [openId, setOpenId] = useState<string | null>(null);
   const openedFrom = useRef<HTMLButtonElement | null>(null);
   const open = receipts.find((r) => r.attachmentId === openId) ?? null;
   return (
     <>
-      <ul data-sent-attachments aria-label="Files in this message" className="sent-att-list">
+      <ul data-sent-attachments aria-label="Files in this message" className={`sent-att-list${align === "start" ? " sent-att-list-start" : ""}`}>
         {receipts.map((receipt) => (
           <li key={receipt.attachmentId} className="min-w-0">
             <button
@@ -41,7 +45,7 @@ export function SentAttachmentReceipts({ receipts, scope, sending }: {
                 openedFrom.current = e.currentTarget;
                 setOpenId(receipt.attachmentId);
               }}
-              aria-label={`Open ${receipt.filename}, ${formatTileBytes(receipt.sizeBytes)}${sending ? "" : `, ${receiptDeliveryLabel(receipt)}`}`}
+              aria-label={`Open ${receipt.filename}, ${formatTileBytes(receipt.sizeBytes)}${sending ? "" : `, ${detail ? detail(receipt) : receiptDeliveryLabel(receipt)}`}`}
               className="sent-att-chip press"
             >
               {receipt.kind === "image" ? (
@@ -57,7 +61,7 @@ export function SentAttachmentReceipts({ receipts, scope, sending }: {
                 <span className="block truncate text-meta font-medium text-fg">{receipt.filename}</span>
                 <span className="block truncate text-caption text-fg-3">
                   {formatTileBytes(receipt.sizeBytes)}
-                  {sending ? "" : ` · ${receiptDeliveryLabel(receipt)}`}
+                  {sending ? "" : ` · ${detail ? detail(receipt) : receiptDeliveryLabel(receipt)}`}
                 </span>
               </span>
             </button>

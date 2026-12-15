@@ -135,7 +135,7 @@ export function pageStates(now = Date.now()) {
 /** The run of a page, as the state stream carries it. */
 export function runOf(page) {
   const running = Boolean(page.now);
-  return { id: page.runId, slot: 1, status: running ? "running" : "merged", startedAt: page.by.from ?? new Date().toISOString(), agent: page.by.agent ?? gemini, end: null, threadId: "t1", day: "today", live: running, external: false, hasWorktree: false, canStop: running, canSteer: true, canDiscard: false, canRevert: false, needsYou: false, page };
+  return { id: page.runId, slot: 1, status: running ? "running" : "merged", startedAt: page.by.from ?? new Date().toISOString(), agent: page.by.agent ?? gemini, end: null, threadId: "t1", day: "today", live: running, external: false, hasWorktree: false, canStop: running, canSteer: true, canRevert: false, page };
 }
 
 /** The job's hidden thread, with a short conversation for Details. */

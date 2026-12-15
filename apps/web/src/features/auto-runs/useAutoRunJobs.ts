@@ -1,6 +1,6 @@
 import type { AutoRunView } from "../../shared/types/autoRuns.ts";
 import { useEffect, useRef, type RefObject, type SetStateAction } from "react";
-import { addJobDetail, fetchActiveRun, fetchAutoRunFix, fetchThread, followAutoRuns, handAutoRunToThread, reportFindingExposure, reportFriction, steerAutoRun, type AutoRunLink } from "../../api.ts";
+import { addJobDetail, fetchActiveRun, fetchAutoRunFix, fetchThread, followAutoRuns, handAutoRunToThread, reportFriction, steerAutoRun, type AutoRunLink } from "../../api.ts";
 import { focusNativeComposer } from "../../utils/nativeComposer.ts";
 import type { AutoRunState, RunSnapshotWithState, ThreadMode, ThreadRecord } from "../../types.ts";
 import type { ActiveThreadRun } from "../../utils/threadSessions.ts";
@@ -10,8 +10,6 @@ interface UseAutoRunJobsInputs {
   authBlocked: boolean;
   setAutoRunState: (value: SetStateAction<AutoRunState | null>) => void;
   setAutoRunLink: (value: SetStateAction<AutoRunLink | null>) => void;
-  autoRunSheetOpen: boolean;
-  viewMode: "thread" | "hub";
   activeThreadId: string | null;
   activeAutoRun: AutoRunView | null | undefined;
   runsByThreadRef: RefObject<Record<string, ActiveThreadRun>>;
@@ -31,7 +29,7 @@ interface UseAutoRunJobsInputs {
   theme: "dark" | "light";
 }
 
-export function useAutoRunJobs({ booting, authBlocked, setAutoRunState, setAutoRunLink, autoRunSheetOpen, viewMode, activeThreadId, activeAutoRun, runsByThreadRef, attachToRunSnapshot, loadThreadMessages, composerRef, setAutoRunSheetOpen, threadsRef, showToast, setThreads, activeThread, viewModeRef, activeThreadIdRef, handleSelectThread, handleNewThread, setPromptForKey, theme }: UseAutoRunJobsInputs) {
+export function useAutoRunJobs({ booting, authBlocked, setAutoRunState, setAutoRunLink, activeThreadId, activeAutoRun, runsByThreadRef, attachToRunSnapshot, loadThreadMessages, composerRef, setAutoRunSheetOpen, threadsRef, showToast, setThreads, activeThread, viewModeRef, activeThreadIdRef, handleSelectThread, handleNewThread, setPromptForKey, theme }: UseAutoRunJobsInputs) {
   // Auto-run supervisor stream (ADR 0027). Snapshots are complete; the stream reconnects itself.
   useEffect(() => {
     if (booting || authBlocked) return;
@@ -48,21 +46,6 @@ export function useAutoRunJobs({ booting, authBlocked, setAutoRunState, setAutoR
     const query = params.toString();
     window.history.replaceState(null, "", `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`);
   }, []);
-
-  // Record post-merge exposures for Home, Thread, and Auto-runs (deduped per 30 min).
-  const exposureAtRef = useRef(new Map<string, number>());
-  useEffect(() => {
-    if (booting || authBlocked) return;
-    const surface = autoRunSheetOpen ? "auto-runs" : viewMode === "thread" && activeThreadId ? "thread" : "home";
-    const route = autoRunSheetOpen ? "/?autoRuns=1" : viewMode === "thread" ? "/thread" : "/";
-    const nowMs = Date.now();
-    const last = exposureAtRef.current.get(surface) ?? 0;
-    if (nowMs - last < 30 * 60_000) return;
-    exposureAtRef.current.set(surface, nowMs);
-    void reportFindingExposure({ route, surface }).catch(() => {
-      exposureAtRef.current.delete(surface);
-    });
-  }, [booting, authBlocked, autoRunSheetOpen, viewMode, activeThreadId]);
 
   // An open auto-run thread follows each new agent turn (a steer starts one) and picks up
   // the receipt when the run finishes.

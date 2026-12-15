@@ -794,6 +794,12 @@ export function App() {
     [setPrompt]
   );
 
+  /** An engine asked to read earlier files (ADR 0064 decision 15): they join his draft, nothing is sent. */
+  const handleAddEarlierFiles = useCallback((files: MessageAttachmentReceipt[]) => {
+    const key = activeStripKeyRef.current;
+    updateStripMapForKey(key, (cur) => putTilesFirst(cur, tilesFromReceipts(files, newTileId)), attachmentStripsRef, setAttachmentStripsByKey);
+    scheduleAttachmentDraftSyncRef.current(key);
+  }, []);
 
   const showToast = useCallback((message: string, tone: "success" | "info" | "error" = "info") => {
     if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
@@ -1633,15 +1639,19 @@ export function App() {
         void loadWorkspaceDetails(workspaceId, created.id, ws?.kind, {
           onlyIfStale: true
         }).catch(() => undefined);
-        // Calm UI switched off (Calm 10b rollback): a draft written for this project under Calm UI
-        // moves into the new thread, so no words are left where the old screens cannot show them.
-        const scoped = draftsByThreadRef.current[homeDraftKey(workspaceId)];
-        if (opts?.draft) handleEditResend(opts.draft);
-        else if (scoped) {
-          setPromptForKey(created.id, scoped);
-          setPromptForKey(homeDraftKey(workspaceId), "");
+        if (opts?.draft) {
+          setPromptForKey(created.id, opts.draft);
+          focusNativeComposer();
+          requestAnimationFrame(() => composerRef.current?.focus({ preventScroll: true }));
+        } else {
+          // A project draft from Calm UI still follows the new thread when Calm UI is off.
+          const scoped = draftsByThreadRef.current[homeDraftKey(workspaceId)];
+          if (scoped) {
+            setPromptForKey(created.id, scoped);
+            setPromptForKey(homeDraftKey(workspaceId), "");
+          }
           composerRef.current?.focus();
-        } else composerRef.current?.focus();
+        }
         return created.id;
       } catch (err) {
         setError(err instanceof Error ? err.message : "Failed to create thread");
@@ -1650,7 +1660,6 @@ export function App() {
     },
     [
       calmUi,
-      handleEditResend,
       openNewDraft,
       workspaces,
       loadWorkspaceDetails,
@@ -2908,7 +2917,7 @@ export function App() {
 
   attachToRunRef.current = attachToRunSnapshot;
 
-  const { beforeJobRef, sendToJob, openAutoRunThread, fixInThread, focusMessageBox } = useAutoRunJobs({ booting, authBlocked, setAutoRunState, setAutoRunLink, autoRunSheetOpen, viewMode, activeThreadId, activeAutoRun, runsByThreadRef, attachToRunSnapshot, loadThreadMessages, composerRef, setAutoRunSheetOpen, threadsRef, showToast, setThreads, activeThread, viewModeRef, activeThreadIdRef, handleSelectThread, handleNewThread, setPromptForKey, theme });
+  const { beforeJobRef, sendToJob, openAutoRunThread, fixInThread, focusMessageBox } = useAutoRunJobs({ booting, authBlocked, setAutoRunState, setAutoRunLink, activeThreadId, activeAutoRun, runsByThreadRef, attachToRunSnapshot, loadThreadMessages, composerRef, setAutoRunSheetOpen, threadsRef, showToast, setThreads, activeThread, viewModeRef, activeThreadIdRef, handleSelectThread, handleNewThread, setPromptForKey, theme });
   const leaveJobPage = () => {
     const back = threadsRef.current.find((t) => t.id === beforeJobRef.current && !t.autoRunId);
     beforeJobRef.current = null;
@@ -5829,6 +5838,7 @@ export function App() {
                       onStartKickoffStep={activeWorkspace.kind === "repo" ? handleStartKickoffStep : undefined}
                       onEditResend={handleEditResend}
                       resendsFiles={attachmentsEnabled}
+                      onAddEarlierFiles={attachmentsEnabled ? handleAddEarlierFiles : undefined}
                       onOpenWorkspaceFile={handleOpenWorkspaceFile}
                       onContinueInterrupted={handleContinueInterrupted}
                       onHandoff={handleHandoff}

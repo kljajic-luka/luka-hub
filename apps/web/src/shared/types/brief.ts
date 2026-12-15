@@ -1,4 +1,3 @@
-import type { AutoRunVerdictCandidate } from "./autoRunStats.ts";
 
 /** ADR 0024: the 07:15 morning brief (Mac mini watch loop). */
 export type BriefLevel = "ok" | "info" | "warn" | "fail";
@@ -26,17 +25,6 @@ export interface MorningBriefRecord {
   markdown: string;
   data: {
     sections?: MorningBriefSection[];
-    snapshot?: {
-      autoRuns?: {
-        verdictDue?: AutoRunVerdictCandidate[];
-        cohort?: {
-          confirmedK14: number;
-          pendingCensored: number;
-          unknownMature: number;
-          revertedOrDisliked: number;
-        };
-      };
-    };
   } | null;
   status: BriefStatus;
   editedMarkdown: string | null;

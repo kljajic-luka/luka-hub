@@ -5,6 +5,7 @@ import path from "node:path";
 import type { AgentEvent } from "@luka-ai-hub/core";
 import type { MessageRecord } from "../db.js";
 import { isProtectedPath, PROTECTED_LABEL } from "../protectedPaths.js";
+import { collectSentFiles, type SentFileStates } from "./sentFiles.js";
 import type { AgentSessionCursor, GitHandoffFile, HandoffAgent, GitHandoffTruth, HandoffPointer, LivingHandoffLedger, VerificationReceipt } from "./types.js";
 
 const FAILED_TURN = "[Turn failed. See verification and failure evidence.]";
@@ -349,6 +350,8 @@ export function makeLivingHandoffLedger(input: {
   title: string; messages: MessageRecord[]; git: GitHandoffTruth;
   verification?: VerificationReceipt[]; pointers?: HandoffPointer[];
   lastError?: LivingHandoffLedger["lastError"];
+  /** Reads whether each sent file may still be sent; without it every file is listed as it was sent. */
+  fileStates?: SentFileStates;
 }): LivingHandoffLedger {
   const firstUser = input.messages.find((message) => message.role === "user" && message.content.trim());
   const recentTurns: LivingHandoffLedger["recentTurns"] = [];
@@ -370,6 +373,7 @@ export function makeLivingHandoffLedger(input: {
   const lastError = input.lastError ?? (lastAssistant?.metadata?.error || lastAssistant?.metadata?.cancelled
     ? { text: String(lastAssistant.metadata.error || "Turn aborted") } : undefined);
   const failed = Boolean(lastAssistant?.metadata?.error);
+  const sentFiles = collectSentFiles(input.messages, input.fileStates);
   return {
     goal: firstUser?.content.trim() || input.title,
     git: input.git, pinnedDecisions: groups.flat(), decisionGroups: groups.map((cards) => cards.length),
@@ -381,7 +385,7 @@ export function makeLivingHandoffLedger(input: {
         assistant: failed ? FAILED_TURN : lastAssistant.content.trim(), ...(failed ? { failed } : {})
       }
     } : {}),
-    lastError, synthesisStatus: "deterministic_only"
+    lastError, ...(sentFiles.length ? { sentFiles } : {}), synthesisStatus: "deterministic_only"
   };
 }
 

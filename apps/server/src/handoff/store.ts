@@ -117,6 +117,24 @@ export class HandoffStore {
   }
 
   /** The stored seam file of one turn; the newest when a turn was prepared more than once. */
+  /**
+   * Storage state of files sent in this thread (ADR 0064 decision 15). A file of another
+   * workspace or thread is never named here, so it reads as gone.
+   */
+  sentFileStates(threadId: string, ids: readonly string[]): Map<string, string> {
+    const states = new Map<string, string>();
+    for (let i = 0; i < ids.length; i += 500) {
+      const chunk = ids.slice(i, i + 500);
+      const rows = this.db.prepare(`
+        SELECT b.id AS id, b.status AS status FROM attachment_blobs b JOIN threads t ON t.id = ?
+        WHERE b.id IN (${chunk.map(() => "?").join(", ")}) AND b.workspace_id = t.workspace_id
+          AND (b.thread_id IS NULL OR b.thread_id = t.id)
+      `).all(threadId, ...chunk) as { id: string; status: string }[];
+      for (const row of rows) states.set(row.id, row.status);
+    }
+    return states;
+  }
+
   eventFile(threadId: string, turnSeq: number): string | undefined {
     const row = this.db.prepare(`
       SELECT payload_file_path AS file FROM turn_handoff_events

@@ -1,5 +1,5 @@
 import type { AutoRunAgentView, AutoRunEndKind, AutoRunView } from "./autoRuns.ts";
-import type { AutoRunCohortView, AutoRunJobPick, AutoRunWaitingView, FindingStatus } from "./autoRunStats.ts";
+import type { AutoRunJobPick, AutoRunWaitingView, FindingStatus } from "./autoRunStats.ts";
 
 // ---- The card under the pill (ADR 0065, look B). The server decides every line of it. ----
 
@@ -109,6 +109,4 @@ export interface AutoRunState {
   waiting?: AutoRunWaitingView | null;
   /** The card under the pill; a hub from before it does not send it. */
   glance?: AutoRunGlance;
-  /** Cohort K14 yield, quota/attention denominators and pending verdicts (ADR 0032 slice 5). */
-  outcomes?: AutoRunCohortView;
 }

@@ -34,7 +34,7 @@ const MAX_ACTIVE_OWNER_DELTA_MS = 30 * 60_000;
 export const OUTCOME_VERDICTS = ["kept_noticed", "kept_unnoticed", "undo_dislike", "not_seen"] as const;
 export type OutcomeVerdict = (typeof OUTCOME_VERDICTS)[number];
 
-export const VERDICT_LABELS: Record<OutcomeVerdict, string> = {
+const VERDICT_LABELS: Record<OutcomeVerdict, string> = {
   kept_noticed: "kept & noticed",
   kept_unnoticed: "kept, no difference noticed",
   undo_dislike: "undo / dislike",
