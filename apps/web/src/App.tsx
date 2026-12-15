@@ -371,6 +371,8 @@ import { projectFromSearch, requestProjectFocus } from "./utils/company.ts";
 import { briefDateFromSearch, threadIdFromSearch } from "./utils/morningBrief.ts";
 import { getResumableThreads } from "./utils/resumableThreads.ts";
 import { useHomeState, useSourceFreshness } from "./hooks/useHomeState.ts";
+import { useHomeCommands } from "./hooks/useHomeCommands.ts";
+import type { HomeOffers } from "./shared/types/homeActions.ts";
 import { acceptGeneration, type Freshness } from "./utils/homeState.ts";
 import {
   TIDY_IDLE,
@@ -809,6 +811,9 @@ export function App() {
   const calmUi = useCalmUi();
   // Calm slice 10a: how current the activity poll is, for Home's one state. Off with Calm UI off.
   const { freshness: activityFreshness, note: noteActivity } = useSourceFreshness(calmUi);
+  // Calm slice 10c: the hub's one-tap answers and retries, and this device's commands for them.
+  const homeCommands = useHomeCommands(calmUi);
+  const noteHomeOffers = homeCommands.noteOffers;
   // The activity poll and the return check both answer /api/runs/active: an older answer that
   // lands after a newer one is dropped (ADR 0067, "reject older updates").
   const activityGenRef = useRef(0);
@@ -1873,6 +1878,7 @@ export function App() {
       const generation = ++activityGenRef.current;
       let answered = false;
       try {
+        const polled = await fetchRunActivity();
         const {
           runs: current,
           needsReplyThreadIds,
@@ -1883,12 +1889,13 @@ export function App() {
           batonThreads: polledBatons,
           pendingReviewItems: polledPending,
           followUps: polledFollowUps
-        } = await fetchRunActivity();
+        } = polled;
         answered = true;
         if (cancelled) return;
         if (!acceptGeneration(activityAppliedRef.current, generation)) return;
         activityAppliedRef.current = generation;
         noteActivity({ type: "ok" });
+        noteHomeOffers((polled as { home?: HomeOffers }).home ?? null);
         if (polledFollowUps) applyStoredFollowUps(polledFollowUps, askedAt);
         if (threadNames?.length) {
           // Model names land within seconds of the first prompt (ADR 0038).
@@ -2028,7 +2035,7 @@ export function App() {
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener(POLL_RUNS_EVENT, onAsked);
     };
-  }, [anyRunBusy, viewMode, loadThreadMessages, applyStoredFollowUps]);
+  }, [anyRunBusy, viewMode, loadThreadMessages, applyStoredFollowUps, noteHomeOffers]);
 
   const hasWaitingBatonGrok = Object.values(batonByThread).some((b) => b.status === "waiting_grok");
   const hasPendingGrok = pendingGrokRequests.length > 0 || hasWaitingBatonGrok;
@@ -5928,9 +5935,10 @@ export function App() {
       runs: combinedActiveRuns,
       awaitingReply: threadsAwaitingReply,
       unseen: unseenUpdates,
-      pendingReviews: pendingReviewItems
+      pendingReviews: pendingReviewItems,
+      home: homeCommands.offers
     }),
-    [activityFreshness, threadStatuses, threadQuestions, combinedActiveRuns, threadsAwaitingReply, unseenUpdates, pendingReviewItems]
+    [activityFreshness, threadStatuses, threadQuestions, combinedActiveRuns, threadsAwaitingReply, unseenUpdates, pendingReviewItems, homeCommands.offers]
   );
   const homeWorktrees = useMemo(() => ({ freshness: (booting ? "loading" : "current") as Freshness, byThread: worktreesByThread }), [booting, worktreesByThread]);
   const homeAutoRuns = useMemo(() => {
@@ -5955,7 +5963,8 @@ export function App() {
     worktrees: homeWorktrees,
     autoRuns: homeAutoRuns,
     health: homeHealth,
-    usage: homeUsage
+    usage: homeUsage,
+    commands: homeCommands.commands
   });
 
   const openReviewForScope = useCallback(
