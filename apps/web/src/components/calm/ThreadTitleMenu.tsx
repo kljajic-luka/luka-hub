@@ -107,11 +107,13 @@ export function ThreadTitleMenu({
           type="button"
           data-craft="title-menu"
           style={phone ? { minHeight: 44, justifyContent: "center" } : undefined}
-          aria-label={`${thread ? `${project} / ${thread.title}` : project}. Thread menu${phone?.usage ? ". " + phone.usage : ""}`}
+          aria-label={phone && thread
+            ? `${thread.title}${phone.usage ? " " + phone.usage : ""}. ${project}. Thread menu`
+            : `${thread ? `${project} / ${thread.title}` : project}. Thread menu`}
           title="Thread menu"
           className="calm-title thread-header-vt group flex min-w-0 flex-1 items-center gap-1.5 rounded-md text-left transition-colors hover:bg-surface-hover data-[state=open]:bg-surface-hover sm:flex-initial"
         >
-          {!phone && <span className={`truncate text-ui ${thread ? "text-fg-3" : "font-semibold text-fg"}`}>{project}</span>}
+          {(!phone || !thread) && <span className={`truncate text-ui ${thread ? "text-fg-3" : "font-semibold text-fg"}`}>{project}</span>}
           {thread && (
             <>
               {!phone && <span className="text-fg-3">/</span>}
