@@ -55,7 +55,7 @@ import {
   type MomentKind,
   type RigState
 } from "./motion.ts";
-import { RIG_ART } from "./parts.ts";
+import { HOME_ART, RIG_ART, type RigArt } from "./parts.ts";
 import { canBlink, drawOps, nextChange, type DrawOp, type RigTimeline } from "./pose.ts";
 import type { RigClock } from "./scheduler.ts";
 
@@ -86,6 +86,8 @@ export type BuddyMode = "full" | "mini" | "still";
  * summary card eight past the right.
  */
 export const RIG_PAD = 16;
+// Fuller's higher tufts need two more art rows at the peak of the finish hop.
+export const HOME_PAD = 20;
 
 /** A finish asked for a moment before its state arrives waits this long for it, then is dropped. */
 const FINISH_WAIT_MS = 500;
@@ -128,6 +130,7 @@ export interface PixelBuddyControls {
 }
 
 export interface PixelBuddyOptions {
+  home?: boolean;
   state: RigState;
   reducedMotion: boolean;
   mode?: BuddyMode;
@@ -147,6 +150,7 @@ export interface PixelBuddyOptions {
 }
 
 export class PixelBuddy implements PixelBuddyControls {
+  private readonly art: RigArt;
   private readonly ctx: CanvasRenderingContext2D;
   private readonly atlas: CanvasImageSource;
   private readonly random: () => number;
@@ -181,6 +185,7 @@ export class PixelBuddy implements PixelBuddyControls {
   private life: LifeDirectorState;
 
   constructor(ctx: CanvasRenderingContext2D, atlas: CanvasImageSource, opts: PixelBuddyOptions) {
+    this.art = opts.home ? HOME_ART : RIG_ART;
     this.ctx = ctx;
     this.atlas = atlas;
     this.random = opts.random ?? Math.random;
@@ -339,7 +344,7 @@ export class PixelBuddy implements PixelBuddyControls {
   }
 
   private playBlink(kind: BlinkKind): void {
-    if (this.t.reducedMotion || !canBlink(this.t.state) || this.resting()) return;
+    if (this.t.reducedMotion || !canBlink(this.t.state, this.art) || this.resting()) return;
     const frame = this.frame();
     if (this.livesAtRest() && this.idle) {
       // At rest there is one blink: the mock's.
@@ -509,7 +514,7 @@ export class PixelBuddy implements PixelBuddyControls {
     this.life = director;
     if (!event) return;
 
-    if (event.blink && canBlink(this.t.state) && this.t.boopStart === null) {
+    if (event.blink && canBlink(this.t.state, this.art) && this.t.boopStart === null) {
       this.t = { ...this.t, blink: { start: frame, ...this.blinkClip(event.blink) } };
     }
     if (event.moment) {
@@ -548,7 +553,7 @@ export class PixelBuddy implements PixelBuddyControls {
       this.idle = null;
       this.shownIdlePose = null;
       this.t = { ...this.t, frame };
-      this.draw(idleOps(this.finish ? finishPose(this.finish.clip, step) : PLEASED_POSE));
+      this.draw(idleOps(this.finish ? finishPose(this.finish.clip, step) : PLEASED_POSE, this.art));
       if (this.finish) this.wakeAt(this.finish.start + (step + 1) * TICK_FRAMES);
       return;
     }
@@ -558,7 +563,7 @@ export class PixelBuddy implements PixelBuddyControls {
     if (!resting && !lives) this.runEvents(frame);
     const gaze = this.hostGaze ?? this.life.activeGaze;
     this.t = { ...this.t, frame, gaze };
-    const nextPose = nextChange(this.t);
+    const nextPose = nextChange(this.t, this.art);
     let next = nextPose ?? Infinity;
     // An enter clip, a boop or a wave plays first; then its life at rest goes on.
     if (this.idle && nextPose === null) {
@@ -572,10 +577,10 @@ export class PixelBuddy implements PixelBuddyControls {
         this.shownIdlePose = idlePoseAt(this.idle, now);
         next = (nextIdleChange(this.idle, now, msToNightChange(wall) * this.speed) * FPS) / 1000;
       }
-      this.draw(idleOps(this.shownIdlePose));
+      this.draw(idleOps(this.shownIdlePose, this.art));
     } else {
       this.shownIdlePose = null;
-      this.draw(drawOps(this.t));
+      this.draw(drawOps(this.t, this.art));
       if (!this.idle) {
         const nextLife = this.t.calmPose ? null : nextLifeEventFrame(this.life);
         next = Math.min(next, nextLife ?? Infinity);
@@ -603,9 +608,9 @@ export class PixelBuddy implements PixelBuddyControls {
     if (signature === this.lastSignature) return;
     this.lastSignature = signature;
     const { ctx, pad } = this;
-    ctx.clearRect(0, 0, RIG_ART.grid + 2 * pad, RIG_ART.grid + 2 * pad);
+    ctx.clearRect(0, 0, this.art.grid + 2 * pad, this.art.grid + 2 * pad);
     for (const op of ops) {
-      const p = RIG_ART.parts[op.part];
+      const p = this.art.parts[op.part];
       if (!p) continue;
       const row = op.row ?? 0;
       const rows = op.rows ?? p.h;
