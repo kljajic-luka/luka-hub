@@ -378,3 +378,36 @@ describe("Codex native picture delivery on server (PR 14)", () => {
     expect(grokRes.status).toBe(400);
   });
 });
+
+describe("a held picture after an engine switch (PR 16)", () => {
+  it("follows as a list; a read on request is checked again and Claude's consent never unlocks Codex", async () => {
+    const { tools } = makeFakeTools({ found: [line(`SECRET=${SECRET_KEY}`, 0)] });
+    const s = await startServer({
+      attachmentsStorage: { imageTools: tools },
+      resolveAttachmentIdentities: () => ({
+        claude: { cliVersion: "2.1.340", model: "opus" },
+        codex: { cliVersion: "0.175.0", model: CODEX_DEFAULT_MODEL, modelModalities: { [CODEX_DEFAULT_MODEL]: ["text", "image"] } }
+      })
+    });
+    s.db.attachmentCapabilities.save(verifiedClaudeRecord());
+    s.db.attachmentCapabilities.save(verifiedCodexRecord());
+    const pic = (await s.upload("secret-env.png", pngClaiming(1600, 1200), PNG)) as { id: string; sha256: string };
+    const claudeKey = computePictureSecretApprovalKey({ engine: "claude", attachmentId: pic.id, sha256: pic.sha256 });
+    await s.stream({ agent: "claude", prompt: "Look", attachments: [{ attachmentId: pic.id }], pictureSecretApprovals: [claudeKey] });
+    expect(s.claude.requests.at(-1)?.images?.length).toBe(1);
+
+    s.codex.replies.push(`I need the screenshot.\n\`\`\`hub-files\n{"read": ["${pic.id}"]}\n\`\`\``);
+    await s.stream({ agent: "codex", prompt: "go on" });
+    const switched = s.codex.requests.at(-1)!;
+    expect(switched.images).toBeUndefined();
+    expect(switched.context).toMatch(new RegExp(`- ${pic.id} "secret-env\\.png" \\(picture, [^)]+\\), Claude got: Picture and text`));
+    expect(switched.context).not.toContain(SECRET_KEY);
+    const asked = s.db.listMessages(s.t1.id).at(-1)!.metadata?.fileRequest as { files: Array<{ attachmentId: string }> };
+    expect(asked.files.map((f) => f.attachmentId)).toEqual([pic.id]);
+
+    // He adds it; the page sends no consent it has not got from him for Codex.
+    await s.stream({ agent: "codex", prompt: "here", attachments: [{ attachmentId: pic.id }], pictureSecretApprovals: [claudeKey] });
+    expect(s.codex.requests.at(-1)?.images).toBeUndefined();
+    expect(receiptsOf(s.userMessages().at(-1)!)[0]?.imageDelivery).toBe("none");
+  });
+});

@@ -115,7 +115,8 @@ export async function prepareHandoff(input: HandoffThreadInput & {
       ...(cumulative.complete || cumulative.patch ? [patchPointer] : []),
       ...(prior?.pointers.filter((pointer) => pointer.summary !== "cumulative Git patch") ?? [])
     ],
-    lastError: suggestedIntent === "unstick" ? prior?.lastError : undefined
+    lastError: suggestedIntent === "unstick" ? prior?.lastError : undefined,
+    fileStates: (ids) => db.handoffs.sentFileStates(thread.id, ids)
   });
   // The turn file holds the last exchange in full, for a reply too long to carry whole.
   if (ledger.lastExchange && prior?.lastExchange?.pointer && prior.lastExchange.assistant === ledger.lastExchange.assistant) {
@@ -126,8 +127,11 @@ export async function prepareHandoff(input: HandoffThreadInput & {
   // not seen the answers to its own last card, or anything the other engines asked since.
   const seenAt = cursor?.lastSeenMessageId ? messages.findIndex((message) => message.id === cursor.lastSeenMessageId) : -1;
   const unseenCards = answeredCardGroups(seenAt >= 0 ? messages.slice(seenAt) : messages);
+  // Files the resumed session never saw: those sent after it last spoke, to any engine.
+  const unseenMessages = new Set((seenAt >= 0 ? messages.slice(seenAt + 1) : messages).map((message) => message.id));
+  const unseenFiles = ledger.sentFiles?.filter((file) => unseenMessages.has(file.messageId)) ?? [];
   const deltaLedger: LivingHandoffLedger = {
-    ...ledger, goal: "", git: deltaGit.truth, recentTurns: ledger.recentTurns.slice(0, interveningTurns),
+    ...ledger, goal: "", sentFiles: unseenFiles, git: deltaGit.truth, recentTurns: ledger.recentTurns.slice(0, interveningTurns),
     pinnedDecisions: unseenCards.flat(), decisionGroups: unseenCards.map((cards) => cards.length),
     lastExchange: interveningTurns > 0 ? ledger.lastExchange : undefined,
     verification: ledger.verification.filter((receipt) => receipt.failed || receipt.turnSeq > (cursor?.lastSeenTurnSeq ?? 0))
@@ -226,7 +230,7 @@ export async function captureHandoffLedger(input: HandoffThreadInput & {
   }) : { verification: prior?.verification, pointers: prior?.pointers, lastError: prior?.lastError };
   const ledger = makeLivingHandoffLedger({
     title: thread.title, messages, git: cumulative.truth,
-    ...evidence,
+    ...evidence, fileStates: (ids) => db.handoffs.sentFileStates(thread.id, ids),
     pointers: [
       ...(cumulative.complete || cumulative.patch ? [patch] : []),
       ...(evidence.pointers?.filter((pointer) => pointer.path !== patch.path) ?? [])

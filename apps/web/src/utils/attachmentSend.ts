@@ -1,14 +1,13 @@
 import {
   computePictureSecretApprovalKey,
   describeAttachmentDelivery,
-  parsePageRange,
+  receiptDeliveryLabel,
   type AttachmentDraftItemState,
   type AttachmentFileKind,
-  type AttachmentImageFacts,
-  type AttachmentImageReceiptFacts,
   type AttachmentSendItemInput,
   type MessageAttachmentReceipt
 } from "@luka-ai-hub/core/attachments";
+export { receiptDeliveryLabel };
 import { isPictureFile } from "./attachmentPictures.ts";
 import type { AttachmentStripState, AttachmentTileView, StripTransitionResult } from "./attachmentTileStrip.ts";
 
@@ -105,34 +104,6 @@ export function removeSentTiles(state: AttachmentStripState, sent: ReadonlySet<s
 export function attachmentSendLabel(receipts: readonly { filename: string }[]): string {
   const [first, ...rest] = receipts;
   return first ? `${first.filename}${rest.length ? ` and ${rest.length} more` : ""}` : "";
-}
-
-/** What went to the agent. It does not claim the agent read it: the turn can still fail. */
-export function receiptDeliveryLabel(
-  receipt: Pick<MessageAttachmentReceipt, "deliveryMode" | "truncated" | "document" | "selection" | "imageDelivery"> & {
-    kind?: AttachmentFileKind;
-    image?: Pick<AttachmentImageFacts, "reading"> | AttachmentImageReceiptFacts;
-  }
-): string {
-  if (receipt.image && "reading" in receipt.image && receipt.image.reading) return "Reading text…";
-  if (receipt.kind === "image" || receipt.imageDelivery === "native") {
-    const delivery = describeAttachmentDelivery(receipt);
-    if (delivery.kind === "picture_and_text") {
-      return receipt.truncated ? "Picture and first part of text" : "Picture and text";
-    }
-    if (delivery.kind === "picture_only") return "Picture only";
-    if (delivery.kind === "text_only") {
-      return receipt.truncated ? "First part of its text" : "Text only";
-    }
-    return "Name only";
-  }
-  if (receipt.deliveryMode === "metadata_only") return "Name only";
-  if (receipt.truncated) return "First part sent";
-  const { pageCount, sentPages, omittedPages } = receipt.document ?? {};
-  if (!pageCount || !sentPages || !omittedPages) return "Text sent";
-  const count = parsePageRange(sentPages)?.length ?? 0;
-  if (sentPages.length > 9) return `${count} of ${pageCount} pages sent`;
-  return `Page${count === 1 ? "" : "s"} ${sentPages} sent`;
 }
 
 /** What did not go along, said after Send as it was said before it. Null: nothing to add. */

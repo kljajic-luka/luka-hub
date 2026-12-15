@@ -1124,6 +1124,34 @@ export function describeAttachmentDelivery(
   return { hasPicture, hasText, kind };
 }
 
+/** What went to the agent. It does not claim the agent read it: the turn can still fail. */
+export function receiptDeliveryLabel(
+  receipt: Pick<MessageAttachmentReceipt, "deliveryMode" | "truncated" | "document" | "selection" | "imageDelivery"> & {
+    kind?: AttachmentFileKind;
+    image?: Pick<AttachmentImageFacts, "reading"> | AttachmentImageReceiptFacts;
+  }
+): string {
+  if (receipt.image && "reading" in receipt.image && receipt.image.reading) return "Reading text…";
+  if (receipt.kind === "image" || receipt.imageDelivery === "native") {
+    const delivery = describeAttachmentDelivery(receipt);
+    if (delivery.kind === "picture_and_text") {
+      return receipt.truncated ? "Picture and first part of text" : "Picture and text";
+    }
+    if (delivery.kind === "picture_only") return "Picture only";
+    if (delivery.kind === "text_only") {
+      return receipt.truncated ? "First part of its text" : "Text only";
+    }
+    return "Name only";
+  }
+  if (receipt.deliveryMode === "metadata_only") return "Name only";
+  if (receipt.truncated) return "First part sent";
+  const { pageCount, sentPages, omittedPages } = receipt.document ?? {};
+  if (!pageCount || !sentPages || !omittedPages) return "Text sent";
+  const count = parsePageRange(sentPages)?.length ?? 0;
+  if (sentPages.length > 9) return `${count} of ${pageCount} pages sent`;
+  return `Page${count === 1 ? "" : "s"} ${sentPages} sent`;
+}
+
 /** Which pages of a document reached the agent. */
 export interface AttachmentDocumentPages {
   /** Null: the format has no fixed pages. */
@@ -1215,6 +1243,21 @@ export interface MessageAttachmentReceipt {
   reason?: string;
   /** The pages he picked. Sending the message again sends the same pages. */
   selection?: AttachmentDraftSelection | null;
+}
+
+/** Most earlier files one reply can ask to read again (ADR 0064 decision 15). */
+export const SENT_FILE_REQUEST_MAX = 5;
+
+/**
+ * Earlier files of the thread that an agent asked to read again with a `hub-files` block. The
+ * hub kept only files of this thread that may still be sent; Luka adds them to his message with
+ * one tap, and Send checks them again like any other file.
+ */
+export interface MessageFileRequest {
+  /** The latest receipt of each file, with the pages the agent asked for. */
+  files: MessageAttachmentReceipt[];
+  /** Ids the hub refused: not sent in this thread, blocked, held or gone. */
+  refused?: number;
 }
 
 /** Most follow-ups with files that can wait in one thread. */
