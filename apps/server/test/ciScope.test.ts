@@ -134,14 +134,14 @@ describe("the workflow (.github/workflows/ci.yml)", () => {
   const text = fs.readFileSync(path.join(ROOT, ".github/workflows/ci.yml"), "utf8");
   const bodies = new Map(text.split(/\n {6}- /).slice(1).map((s) => [/^name: (.+)/.exec(s)?.[1] ?? s.split("\n")[0]!, s]));
   const when = (name: string) => /^ {8}if: "?(.+?)"?$/m.exec(bodies.get(name) ?? "")?.[1] ?? "always";
-  const CHECKS = ["Install", "Preflight", "Typecheck", "Lint", "Test", "Build", "Craft gate"];
+  const CHECKS = ["Install", "Preflight", "Typecheck", "Lint", "Architecture", "Test", "Build", "Craft gate"];
 
   it("starts `verify` for every pull request and skips a check for two reasons only", () => {
     // A path filter or a job condition would leave the required check without an answer.
     expect(text).not.toMatch(/paths(?:-ignore)?:|^ {4}if:/m);
     const reused = "!steps.evidence.outputs.verified";
     for (const name of ["Install", "Typecheck", "Test"]) expect(when(name), name).toBe(reused);
-    for (const name of ["Lint", "Build", "Craft gate"]) expect(when(name), name).toBe(`steps.scope.outputs.scope != 'docs' && ${reused}`);
+    for (const name of ["Lint", "Architecture", "Build", "Craft gate"]) expect(when(name), name).toBe(`steps.scope.outputs.scope != 'docs' && ${reused}`);
     expect(when("Preflight")).toBe(`steps.scope.outputs.scope == 'docs' && ${reused}`);
     // Only the run on main may reuse a result; a pull request always runs its checks.
     expect(when("Evidence")).toBe("github.event_name == 'push'");

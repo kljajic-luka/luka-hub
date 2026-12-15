@@ -1,1 +1,1 @@
-Architecture (ADR 0070): slice A1 (guard rails and ratchets) next, medium effort; kickoff at the end of `docs/ideas/2026-12-14-target-architecture-plan.md`.
+Architecture (ADR 0070): slice A2 (extract shared server infra out of `apps/server/src/server.ts` into `apps/server/src/infra/`) next, high effort; plan in `docs/ideas/2026-12-14-target-architecture-plan.md`.

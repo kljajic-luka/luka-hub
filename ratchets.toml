@@ -1,0 +1,53 @@
+# Monotonic architectural ratchets (ADR 0070).
+# Enforced ceilings fail CI on even +1 growth and print a tighten hint when files shrink.
+# Report-only files warn without blocking open Calm UI slices (08-20) until slices A9/A11.
+
+[files."apps/server/src/server.ts"]
+max_lines = 10742
+mode = "enforce"
+hint = "Extract routes/helpers into apps/server/src/infra/ or apps/server/src/modules/* (ADR 0070 slices A2-A8)."
+
+[files."apps/server/src/db.ts"]
+max_lines = 3521
+mode = "enforce"
+hint = "Place new persistence logic in apps/server/src/infra/db/ or the owning module store (ADR 0070)."
+
+[files."apps/web/src/api.ts"]
+max_lines = 2709
+mode = "enforce"
+hint = "Place new web API clients in apps/web/src/shared/api/ (ADR 0070 slice A10)."
+
+[files."apps/web/src/types.ts"]
+max_lines = 1961
+mode = "enforce"
+hint = "Place new web types in apps/web/src/shared/types/ (ADR 0070 slice A10)."
+
+[files."apps/web/src/App.tsx"]
+max_lines = 8438
+mode = "report"
+hint = "Report-only during open Calm UI slices (08-20); extract non-Calm domains in slices A11-A12."
+
+[files."apps/web/src/styles.css"]
+max_lines = 4164
+mode = "report"
+hint = "Report-only during open Calm UI slices (08-20); extract feature CSS in slice A9."
+
+[metrics.jscpd_clone_percent]
+max = 8.00
+mode = "enforce"
+hint = "Extract duplicated code into a shared helper instead of copy-pasting (target <= 3% per ADR 0070)."
+
+[metrics.knip_unused_exports]
+max = 343
+mode = "enforce"
+hint = "Remove unused exports instead of leaving dead symbols behind (target 0 by end of Group A)."
+
+[metrics.knip_unused_types]
+max = 207
+mode = "enforce"
+hint = "Remove unused exported types instead of leaving dead types behind (target 0 by end of Group A)."
+
+[metrics.knip_duplicate_exports]
+max = 1
+mode = "enforce"
+hint = "Avoid re-exporting the same symbol under duplicate names."

@@ -20,10 +20,10 @@ const TEST_FILE = /^(?:apps|packages)\/[^/]+\/test\/.*\.test\.ts$/;
 /** Anything here runs everything: shared config, the checks themselves, and the areas whose
  *  mistakes cost an account, a permission, stored data or an unreviewed merge. */
 const FULL = [
-  [/^(?:package(?:-lock)?\.json|\.npmrc|tsconfig[^/]*\.json|vitest\.config\.ts|eslint\.config\.mjs)$/, "shared configuration"],
+  [/^(?:package(?:-lock)?\.json|\.npmrc|tsconfig[^/]*\.json|vitest\.config\.ts|eslint\.config\.mjs|\.dependency-cruiser\.cjs|\.dependency-cruiser-known-violations\.json|knip\.json|ratchets\.toml)$/, "shared configuration"],
   [/^(?:apps|packages)\/[^/]+\/(?:package\.json|tsconfig[^/]*\.json|vite\.config\.ts)$/, "shared configuration"],
   [/^\.github\//, "CI configuration"],
-  [/^ops\/qa\/(?:checks|affected|ciEvidence|ciScope|diagnostics|preflight|craft|cdp|hub|fixtures|wait)\.mjs$/, "the checks themselves"],
+  [/^ops\/qa\/(?:checks|affected|arch|ratchets|ciEvidence|ciScope|diagnostics|preflight|craft|cdp|hub|fixtures|wait)\.mjs$/, "the checks themselves"],
   [/^ops\/prompts\//, "a runtime prompt"],
   [/^apps\/server\/src\/(?:autoRun|integration|attachments)\//, "protected area: merge, execution or private files"],
   [/^apps\/server\/src\/(?:auth|accounts|agyAccounts|claudeConnection|config|db|git|gitPr|protectedPaths|repoGuard|runs|selfUpdate|tools|writers|index)\.ts$/, "protected area: accounts, permissions, storage or execution"],
@@ -122,7 +122,7 @@ export function reach(users, from) {
 
 const product = (f) => /^(?:apps\/(?:web|server)|packages\/[^/]+)\//.test(f) && !TEST.test(f) && !f.endsWith(".md");
 
-const EVERYTHING = { checks: ["preflight", "typecheck", "lint", "test", "build", "craft"], tests: "all", craft: "all" };
+const EVERYTHING = { checks: ["preflight", "typecheck", "lint", "check:arch", "test", "build", "craft"], tests: "all", craft: "all" };
 
 /** Craft checks for one changed file. Null: all of them. */
 function craftFor(file, craftScripts) {
@@ -162,6 +162,7 @@ export function planAffected({ changed, files, read }) {
     "preflight",
     ...(changed.some((f) => product(f) && /\.(?:tsx?|json)$/.test(f)) ? ["typecheck"] : []),
     ...(changed.some((f) => CODE.test(f)) ? ["lint"] : []),
+    ...(changed.some((f) => product(f) || CODE.test(f)) ? ["check:arch"] : []),
     ...(tests.length ? ["test"] : []),
     ...(changed.some(product) ? ["build"] : []),
     ...(craft.length ? ["craft"] : [])

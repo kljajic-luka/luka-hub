@@ -29,7 +29,7 @@ import {
   type AttachmentDraftSelection,
   type AttachmentUploadRecord
 } from "@luka-ai-hub/core";
-import { AttachmentStorage, AttachmentStorageError, type AttachmentScope } from "./storage.js";
+import { AttachmentStorageError, type AttachmentScope, type AttachmentStorage } from "./storage.js";
 
 export const ATTACHMENT_DRAFTS_SCHEMA = `
   CREATE TABLE IF NOT EXISTS attachment_drafts (

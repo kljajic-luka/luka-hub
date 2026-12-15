@@ -7,7 +7,7 @@ import {
   HOME_STALE_AFTER_MS,
   homeStateSummary,
   nextFreshness,
-  projectHome,
+  type projectHome,
   reconcileSelection,
   type Freshness,
   type HomeFact
