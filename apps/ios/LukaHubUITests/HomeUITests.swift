@@ -162,6 +162,8 @@ final class HomeUITests: HubUITestCase {
     app.terminate()
     app.open(firstURL)
     wait("cold link after termination", timeout: 20) { menu.count == 1 }
+    idle(1.5)  // the capture is the settled thread, not the frame the page is still painting
+    XCTAssertEqual(menu.count, 1)
     shot("calm-cold-link")
   }
 
@@ -262,6 +264,7 @@ final class HomeUITests: HubUITestCase {
       reveal(label)
       tapAtCentre(button(label))
       wait("\(route) \(heading)") { dialog(heading).exists && !probe.exists }
+      idle(1.5)  // settled: nothing of the page's own bar may show through the dialog
       shot("route-" + heading.replacingOccurrences(of: " ", with: "-"))
       print("CALM-PROOF route \(route) \(label) taps=3")
       tapAtCentre(button(closer))
