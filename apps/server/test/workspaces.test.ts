@@ -84,6 +84,11 @@ describe("WorkspaceRegistry & allowlist", () => {
     const registered = registry.registerWorkspace({ path: alphaPath });
     expect(registered.id).toBe("alpha");
     expect(registered.kind).toBe("repo");
+    const alias = path.join(projectsRoot, "alias");
+    await fs.symlink(alphaPath, alias);
+    expect(registry.registerWorkspace({path: alias, name: "Other"})).toEqual(registered);
+    expect(registry.listWorkspaces().filter(w=>w.kind==="repo")).toHaveLength(1);
+    await fs.unlink(alias);
 
     expect(registry.discoverRepos()[0].registered).toBe(true);
 

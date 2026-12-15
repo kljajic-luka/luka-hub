@@ -69,6 +69,7 @@ export function registerPrRoutes(
       workspaceId?: string;
       threadId?: string;
       prNumber?: number;
+      reviewed?: { head: string; base: string; checks: string };
       waitForChecks?: boolean;
     }>(c);
     const { workspace, thread, targetDir } = await resolveRepoGitDir({
@@ -79,6 +80,7 @@ export function registerPrRoutes(
       const result = await mergeBranchPr(targetDir, {
         expectedUser: expectedGithubUser,
         prNumber: typeof body.prNumber === "number" ? body.prNumber : undefined,
+        reviewed: body.reviewed,
         waitForChecks: body.waitForChecks,
         runCmd: prRunner
       });
@@ -94,7 +96,7 @@ export function registerPrRoutes(
     } catch (err) {
       if (err instanceof GitError && err.status === 409) {
         const current = await getBranchPrStatus(targetDir, expectedGithubUser, prRunner).catch(() => null);
-        if (current?.pr) {
+        if (current?.pr?.checkStatus === "failing") {
           void notifications.notifyPrCiFailed({
             workspaceName: workspace.name,
             threadId: thread?.id ?? null,
