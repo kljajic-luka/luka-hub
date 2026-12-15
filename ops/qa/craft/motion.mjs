@@ -6,7 +6,7 @@ import path from "node:path";
  * Sheets and toasts may (`--dur-sheet*`, `--dur-toast`), and so may the two rare moments
  * (`--moment-*`) and endless loops (`--loop-*`, `infinite`).
  *
- * Checked: every duration token in `styles.css`, every literal time in a `transition` or
+ * Checked: every duration token in `styles/tokens.css`, every literal time in a `transition` or
  * `animation` declaration there, and literal durations in components (`duration-500`,
  * `duration-[2000ms]`, `"… 400ms ease-out"`). `craft-allow: <reason>` on the line or the line
  * above allows one line.

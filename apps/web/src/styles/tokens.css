@@ -1,0 +1,372 @@
+/*
+ * Luka AI Hub colour tokens v2 (ADR 0048 slice A1, report 4.1; docs/ui-spec.md §1).
+ * OKLCH, cool iris-tinted greys (hue 285, chroma <= 0.01). Hierarchy comes from tone,
+ * not borders: the sidebar sits below the canvas, cards rise 3.5 L. The accent splits into
+ * a fill tone and a text/ring tone. Amber (`attention`) is reserved for "Needs you"; red
+ * means error; at rest nothing else is saturated (`npm run craft` checks every pair).
+ * Tailwind utilities: bg-surface-canvas, text-fg-2, border-hairline, bg-accent, …
+ */
+
+@theme static {
+  /* Tailwind's `transition-*` utilities: the hover token (motion tokens v2, below). */
+  --default-transition-duration: 120ms;
+  --default-transition-timing-function: ease;
+  /* Radii (report 4.3): concentric rule, outer = inner + padding. */
+  --radius-*: initial;
+  --radius-xs: 4px; /* badges, inline code, diff line highlights */
+  --radius-sm: 6px; /* sidebar selection, small buttons, chips */
+  --radius-md: 8px; /* buttons, inputs, menu items */
+  --radius-lg: 12px; /* cards, file chips, popovers */
+  --radius-xl: 16px; /* composer, user message, palette window */
+  --radius-2xl: 20px; /* phone cards and web sheets */
+
+  /* Type (report 4.2): the system font on Apple's scale. Mac values here, iPhone below.
+     Sizes only: line heights come from the leading tokens or the context, and weights are
+     400/500/600 and never change on hover or selection. */
+  --font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  --text-*: initial;
+  --text-caption: 11px; /* section headers, badges */
+  --text-meta: 12px; /* timestamps, counts, "Worked for…" */
+  --text-ui: 13px; /* rows, buttons, menus, inspector rows */
+  --text-title: 15px; /* thread title, card and sheet titles */
+  --text-reading: 15px; /* agent replies and user messages */
+  --text-code: 13px;
+  --text-input: 16px; /* phone inputs: 16 px stops iOS focus zoom */
+  --text-heading: 22px; /* Home and empty-state headlines */
+  --text-display: 28px; /* the Home greeting */
+  --leading-caption: 14px;
+  --leading-meta: 15px;
+  --leading-ui: 16px;
+  --leading-title: 20px;
+  --leading-reading: 24px;
+  --leading-code: 20px;
+  --leading-heading: 28px;
+
+  --color-*: initial;
+  --color-white: #fff; /* craft-allow: only for labels on the accent fill */
+  --color-black: #000;
+  --color-transparent: transparent;
+  --color-current: currentColor;
+
+  --color-surface-sidebar: oklch(16% 0.006 285);
+  --color-surface-canvas: oklch(19% 0.006 285);
+  --color-surface-raised: oklch(22.5% 0.007 285);
+  --color-surface-hover: oklch(25.5% 0.008 285);
+  --color-surface-selected: oklch(28.5% 0.009 285);
+  --color-surface-overlay: oklch(26% 0.008 285);
+  --color-hairline: oklch(100% 0 0 / 0.07);
+  --color-hairline-strong: oklch(100% 0 0 / 0.14);
+
+  --color-fg: oklch(94% 0.004 285);
+  --color-fg-2: oklch(77.5% 0.008 285);
+  --color-fg-3: oklch(68% 0.01 285);
+  --color-fg-disabled: oklch(52% 0.01 285);
+
+  --color-accent: oklch(55.5% 0.15 282);
+  --color-accent-hover: oklch(51% 0.15 282); /* report said 60.5%: white on it was 4.0:1, so hover darkens */
+  --color-accent-fg: oklch(79% 0.105 285);
+  --color-on-accent: oklch(100% 0 0);
+  --color-accent-tint: color-mix(in oklab, var(--color-accent) 16%, transparent);
+
+  --color-attention: oklch(84% 0.15 80);
+  /* Project dots (ADR 0048 B1): optional, 6 px, only when Luka picks one. Never amber. */
+  --color-project-iris: oklch(66% 0.12 285);
+  --color-project-blue: oklch(66% 0.12 245);
+  --color-project-teal: oklch(68% 0.1 190);
+  --color-project-green: oklch(68% 0.12 150);
+  --color-project-rose: oklch(66% 0.13 5);
+  --color-project-slate: oklch(62% 0.02 285);
+  --color-attention-tint: color-mix(in oklab, var(--color-attention) 14%, transparent);
+  --color-danger: oklch(64% 0.19 25);
+  --color-danger-fg: oklch(78% 0.12 22);
+  --color-danger-strong: oklch(52% 0.19 25); /* filled destructive buttons, white label */
+  --color-danger-tint: color-mix(in oklab, var(--color-danger) 12%, transparent);
+  --color-success: oklch(65% 0.14 155);
+  --color-success-fg: oklch(80% 0.15 155);
+  --color-success-tint: color-mix(in oklab, var(--color-success) 12%, transparent);
+  --color-info: oklch(66% 0.15 245);
+
+  --color-diff-add-bg: color-mix(in oklab, var(--color-success) 12%, transparent);
+  --color-diff-add-fg: var(--color-success-fg);
+  --color-diff-del-bg: color-mix(in oklab, var(--color-danger) 12%, transparent);
+  --color-diff-del-fg: var(--color-danger-fg);
+}
+
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+  --shadow-soft: 0 10px 30px -12px oklch(0% 0 0 / 0.7);
+  --composer-highlight: oklch(100% 0 0 / 0.035);
+  --shadow-elevated: 0 24px 64px -16px oklch(0% 0 0 / 0.75), 0 0 0 1px var(--color-hairline);
+  --scrim: oklch(0% 0 0 / 0.55);
+
+  /* Layout (report 4.3): 4 px grid, 8 px rhythm. */
+  --sidebar-w: 260px;
+  --sidebar-w-min: 220px;
+  --sidebar-w-max: 360px;
+  --inspector-w: 340px;
+  --inspector-w-min: 260px;
+  --inspector-w-max: 480px;
+  --row-h: 28px;
+  --calm-row-h: 34px; /* the calm sidebar's rows (ADR 0066, the approved mock) */
+  /* Sidebar rows v2 (ADR 0048 B1, report 5.2). */
+  --status-slot: 12px;
+  --status-spinner: 10px;
+  --status-dot-needs: 8px;
+  --status-dot-done: 6px;
+  --project-dot: 6px;
+  --turn-gap: 32px;
+  --block-gap: 12px;
+  --reading-max: 68ch;
+  --code-max: 90ch;
+  --tap-min: 44px;
+  --focus-ring-width: 2px;
+  --focus-ring-offset: 2px;
+  --shadow-chip: 0 1px 2px oklch(0% 0 0 / 0.18);
+  --shadow-pill: 0 4px 12px -6px oklch(0% 0 0 / 0.28);
+  /*
+   * Motion tokens v2 (ADR 0048 E1, report 4.6; replaces the ADR 0023 set).
+   * A spring is a duration and a bounce, as in SwiftUI: `--dur-x` and `--bounce-x`. `--spring-x`
+   * is the same spring as a CSS linear() easing, made by craft/spring.ts from the bounce (a test
+   * keeps them in step). Script springs read the pair (motion/tokens.ts) and hand Motion
+   * `{ type: "spring", visualDuration, bounce }`.
+   * Ceiling (principle P7, `npm run craft` checks it): no token above 300 ms except sheets
+   * (`--dur-sheet*`), the toast (`--dur-toast`), one-off moments nobody triggers by hand
+   * (`--moment-*`) and loops (`--loop-*`).
+   * Nothing here runs after a key press: motion/governor.ts makes keyboard actions instant.
+   */
+  --dur-prose: 150ms;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.45, 0, 0.55, 1);
+  --ease-sheet: cubic-bezier(0.32, 0.72, 0, 1);
+  /* Press: in over 100 ms to 0.97, release on a 0.2 s spring. */
+  --press-scale: 0.97;
+  --dur-press: 100ms;
+  --dur-release: 200ms;
+  --bounce-release: 0;
+  --spring-release: linear(0, 0.017, 0.06, 0.118, 0.186, 0.258, 0.329, 0.399, 0.466, 0.527, 0.584, 0.636, 0.682, 0.723, 0.76, 0.793, 0.821, 0.846, 0.868, 0.887, 0.903, 0.917, 0.929, 0.94, 0.949, 0.956, 0.963, 0.969, 0.973, 0.977, 0.981, 0.984, 1);
+  /* Select (pointer only): row and tab highlights, focus rings on fields. */
+  --dur-select: 200ms;
+  --bounce-select: 0;
+  --spring-select: linear(0, 0.017, 0.06, 0.118, 0.186, 0.258, 0.329, 0.399, 0.466, 0.527, 0.584, 0.636, 0.682, 0.723, 0.76, 0.793, 0.821, 0.846, 0.868, 0.887, 0.903, 0.917, 0.929, 0.94, 0.949, 0.956, 0.963, 0.969, 0.973, 0.977, 0.981, 0.984, 1);
+  /* Appear: from scale 0.97, opacity 0, y +6 px. Exit is shorter and has no bounce. */
+  --dur-appear: 300ms;
+  --bounce-appear: 0.1;
+  --spring-appear: linear(0, 0.017, 0.061, 0.122, 0.194, 0.27, 0.347, 0.422, 0.494, 0.561, 0.622, 0.677, 0.726, 0.769, 0.807, 0.84, 0.868, 0.893, 0.913, 0.93, 0.944, 0.956, 0.966, 0.974, 0.98, 0.986, 0.99, 0.993, 0.995, 0.997, 0.999, 1, 1);
+  --dur-exit: 180ms;
+  /* Sidebar and inspector slides (toolbar click only). */
+  --dur-slide: 300ms;
+  --bounce-slide: 0;
+  --spring-slide: linear(0, 0.017, 0.06, 0.118, 0.186, 0.258, 0.329, 0.399, 0.466, 0.527, 0.584, 0.636, 0.682, 0.723, 0.76, 0.793, 0.821, 0.846, 0.868, 0.887, 0.903, 0.917, 0.929, 0.94, 0.949, 0.956, 0.963, 0.969, 0.973, 0.977, 0.981, 0.984, 1);
+  /* Thread switch: the header's view transition. */
+  --dur-header: 250ms;
+  --bounce-header: 0;
+  --spring-header: linear(0, 0.017, 0.06, 0.118, 0.186, 0.258, 0.329, 0.399, 0.466, 0.527, 0.584, 0.636, 0.682, 0.723, 0.76, 0.793, 0.821, 0.846, 0.868, 0.887, 0.903, 0.917, 0.929, 0.94, 0.949, 0.956, 0.963, 0.969, 0.973, 0.977, 0.981, 0.984, 1);
+  --dur-hover: 120ms;
+  --dur-menu-in: 160ms;
+  --dur-menu-out: 120ms;
+  --menu-scale: 0.96;
+  --dur-list: 220ms;
+  --stagger-list: 40ms;
+  --dur-status: 200ms;
+  --dur-meter: 300ms;
+  --dur-fade-rm: 160ms;
+  --dur-buddy-size: 280ms;
+  --dur-sheet: 500ms;
+  --dur-sheet-out: 350ms;
+  --dur-toast: 400ms;
+  /* Moments: the amber dot's single pulse, and Soot's hop after a run over 60 s. */
+  --moment-pulse: 600ms;
+  --moment-hop: 400ms;
+  --bounce-hop: 0.3;
+  --spring-hop: linear(0, 0.018, 0.064, 0.131, 0.21, 0.298, 0.387, 0.476, 0.561, 0.641, 0.713, 0.778, 0.834, 0.883, 0.924, 0.957, 0.984, 1.005, 1.021, 1.032, 1.04, 1.044, 1.046, 1.046, 1.044, 1.041, 1.038, 1.034, 1.03, 1.026, 1.022, 1.018, 1);
+  --loop-spin: 1.2s;
+}
+
+/* iPhone type scale (report 4.2): iOS Footnote/Subhead/Headline/Body. */
+@media (max-width: 767px) {
+  :root {
+    --text-caption: 12px;
+    --text-meta: 13px;
+    --text-ui: 15px;
+    --text-title: 17px;
+    --text-reading: 17px;
+    --text-code: 14px;
+    --text-heading: 28px;
+    --leading-caption: 16px;
+    --leading-meta: 18px;
+    --leading-ui: 20px;
+    --leading-title: 22px;
+    --leading-reading: 26px;
+    --leading-heading: 34px;
+  }
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+  --color-surface-sidebar: oklch(96.2% 0.003 285);
+  --color-surface-canvas: oklch(99% 0.002 285);
+  --color-surface-raised: oklch(100% 0 0);
+  --color-surface-hover: oklch(94% 0.004 285);
+  --color-surface-selected: oklch(91.5% 0.006 285);
+  --color-surface-overlay: oklch(100% 0 0);
+  --color-hairline: oklch(0% 0 0 / 0.08);
+  --color-hairline-strong: oklch(0% 0 0 / 0.15);
+
+  --color-fg: oklch(22% 0.008 285);
+  --color-fg-2: oklch(44% 0.012 285);
+  --color-fg-3: oklch(50% 0.012 285);
+  --color-fg-disabled: oklch(68% 0.01 285);
+
+  --color-accent: oklch(52% 0.17 282);
+  --color-accent-hover: oklch(48% 0.17 282);
+  --color-accent-fg: oklch(48% 0.17 282);
+
+  --color-attention: oklch(50% 0.11 65); /* report said 53%: 4.4:1 on its own tint */
+  --color-danger: oklch(58% 0.2 25);
+  --color-danger-fg: oklch(52% 0.19 25);
+  --color-success: oklch(57% 0.14 155);
+  --color-success-fg: oklch(48% 0.105 155);
+  --color-info: oklch(55% 0.15 245);
+
+  --shadow-soft: 0 10px 30px -14px oklch(22% 0.008 285 / 0.18);
+  --composer-highlight: oklch(100% 0 0 / 0.7);
+  --shadow-elevated: 0 24px 64px -20px oklch(22% 0.008 285 / 0.22), 0 0 0 1px var(--color-hairline);
+  --scrim: oklch(22% 0.008 285 / 0.28);
+}
+
+/*
+ * Accessibility modes (ADR 0048 E2, report 4.7). The flags on <html> come from the media
+ * queries and from the Mac and iPhone settings over the bridge (`utils/a11yFlags.ts`).
+ * Reduce Motion rules sit next to the animations they change, under `:root[data-reduce-motion]`.
+ */
+
+/* Increase Contrast: rings use text-tertiary (≥ 3:1) and every divider is visible. */
+:root[data-increase-contrast] {
+  --color-hairline: color-mix(in oklab, var(--color-fg-3) 70%, transparent);
+  --color-hairline-strong: var(--color-fg-3);
+}
+
+/* Reduce Transparency: no backdrop blur anywhere, solid surfaces, a denser scrim. Safari has
+   no media query for it, so the shells send the setting (report 4.7, [S55]). */
+:root[data-reduce-transparency] *,
+:root[data-reduce-transparency] *::before,
+:root[data-reduce-transparency] *::after {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+:root[data-reduce-transparency] [class*="backdrop-blur"] {
+  background-color: var(--color-surface-raised) !important;
+}
+:root[data-reduce-transparency] [data-craft="sidebar"] {
+  background-color: var(--color-surface-sidebar);
+}
+:root[data-reduce-transparency] {
+  --scrim: oklch(0% 0 0 / 0.72);
+}
+:root[data-reduce-transparency][data-theme="light"] {
+  --scrim: oklch(22% 0.008 285 / 0.5);
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    height: 100dvh;
+    height: var(--app-vvh, 100dvh);
+    margin: 0;
+    padding: 0;
+    background-color: var(--color-surface-canvas);
+    color: var(--color-fg);
+    font-family: var(--font-sans);
+    font-size: var(--text-ui);
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+    overscroll-behavior: none;
+    overflow-x: clip;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  code,
+  pre,
+  kbd,
+  .font-mono {
+    font-family: var(--font-mono);
+    font-feature-settings: "liga" 0;
+  }
+
+  * {
+    border-color: var(--color-hairline);
+  }
+
+  /*
+   * Mac conventions (ADR 0048 A3, report 6 items 1-4): the arrow cursor everywhere (the
+   * pointing hand only for links that open a browser), chrome text cannot be selected
+   * (message content, code and inputs can), no rubber-banding of the whole page.
+   */
+  html {
+    cursor: default;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+  }
+  a[href^="http"],
+  a[target="_blank"] {
+    cursor: pointer;
+  }
+  .md,
+  pre,
+  code,
+  input,
+  textarea,
+  [contenteditable="true"],
+  [data-message-id],
+  [data-diff-line],
+  [data-selectable] {
+    -webkit-user-select: text;
+    user-select: text;
+    -webkit-touch-callout: default;
+  }
+  [data-message-id] button,
+  [data-message-id] [role="button"] {
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  /* No double-tap zoom delay on touch controls. */
+  button,
+  a,
+  [role="button"],
+  [role="menuitem"],
+  [role="option"],
+  input,
+  textarea,
+  select {
+    touch-action: manipulation;
+  }
+  button:disabled {
+    cursor: default;
+  }
+
+  /* Numbers that tick or line up never change width (report 4.2): the UI is tabular,
+     prose (.md) keeps proportional figures. */
+  body {
+    font-variant-numeric: tabular-nums;
+  }
+
+  ::selection {
+    background: var(--color-accent-tint);
+  }
+
+  /* The focus ring (ADR 0048 E2, report 4.1): 2 px accent-text at a 2 px offset, so the ring
+     sits on the surface around the control (9.4:1 on the dark canvas, ≥ 3:1 on every surface).
+     `npm run craft` (focus-ring) tabs through the app and checks it is drawn and never covered. */
+  :focus-visible {
+    outline: var(--focus-ring-width) solid var(--color-accent-fg);
+    outline-offset: var(--focus-ring-offset);
+    border-radius: var(--radius-md);
+  }
+}

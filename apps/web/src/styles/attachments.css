@@ -1,0 +1,645 @@
+/* ---------- Shared attachment tile strip (PR 5 / ADR 0064) ---------- */
+
+.att-strip-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+[data-attachment-strip][data-placement="card"] {
+  padding: 10px 10px 8px;
+  border-bottom: 1px solid var(--color-hairline);
+}
+
+[data-attachment-strip][data-placement="dock"] {
+  margin-bottom: 6px;
+  padding: 8px;
+  border: 1px solid var(--color-hairline);
+  border-radius: var(--radius-xl);
+  background: var(--color-surface-raised);
+}
+
+.att-strip {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 2px;
+  min-height: 62px;
+  -webkit-overflow-scrolling: touch;
+}
+
+.att-tile {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  min-width: 176px;
+  max-width: min(260px, 78vw);
+  min-height: 58px;
+  padding: 4px 6px 4px 4px;
+  border: 1px solid var(--color-hairline);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-hover);
+  transition:
+    border-color var(--dur-hover) ease,
+    background-color var(--dur-hover) ease,
+    opacity var(--dur-hover) ease;
+}
+
+@media (hover: hover) {
+  .att-tile:hover {
+    border-color: var(--color-hairline-strong);
+  }
+}
+
+.att-tile[data-tile-state="quarantined"] {
+  border-color: color-mix(in srgb, var(--color-attention) 45%, transparent);
+  background: color-mix(in srgb, var(--color-attention-tint) 65%, var(--color-surface-hover));
+}
+
+.att-tile[data-tile-state="blocked"],
+.att-tile[data-tile-state="error"],
+.att-tile[data-tile-state="needs_reselect"] {
+  border-color: color-mix(in srgb, var(--color-danger) 45%, transparent);
+  background: color-mix(in srgb, var(--color-danger-tint) 65%, var(--color-surface-hover));
+}
+
+.att-tile[data-dragging="true"] {
+  opacity: 0.6;
+  border-color: var(--color-accent-fg);
+  touch-action: none;
+}
+
+.att-tile[data-drop-target="true"] {
+  border-color: var(--color-accent-fg);
+  box-shadow: 0 0 0 2px var(--color-accent-tint);
+}
+
+.att-tile-enter {
+  animation: att-tile-in var(--dur-select) var(--spring-select) both;
+}
+
+@keyframes att-tile-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+:root[data-reduce-motion] .att-tile-enter {
+  animation-name: fade-in !important;
+  animation-duration: var(--dur-fade-rm) !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .att-tile-enter {
+    animation-name: fade-in;
+    animation-duration: var(--dur-fade-rm);
+  }
+}
+
+.att-tile-trigger {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 8px;
+  padding: 2px;
+  border-radius: var(--radius-md);
+  background: transparent;
+}
+
+.att-thumb {
+  position: relative;
+  display: flex;
+  height: 44px;
+  width: 44px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-hairline);
+  background: var(--color-surface-raised);
+}
+
+.att-ring-badge {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--color-surface-canvas) 62%, transparent);
+}
+
+.att-ring-track {
+  stroke: var(--color-hairline-strong);
+}
+
+.att-ring-fill {
+  stroke: var(--color-accent-fg);
+  transition: stroke-dashoffset var(--dur-hover) ease;
+}
+
+.att-tile-controls {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+}
+
+.att-reorder-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+}
+
+.att-undo-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-hover);
+  border: 1px solid var(--color-hairline);
+}
+
+@media (pointer: coarse) {
+  .att-reorder-actions {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  .att-tile-controls {
+    gap: 10px;
+  }
+}
+
+.att-plus-menu {
+  width: min(17rem, calc(100vw - 16px));
+}
+
+.att-plus-item {
+  display: flex;
+  width: 100%;
+  min-height: 36px;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  border-radius: var(--radius-md);
+  font-size: var(--text-ui);
+  color: var(--color-fg);
+  background: transparent;
+  transition: background-color var(--dur-hover) ease;
+}
+
+@media (hover: hover) {
+  .att-plus-item:hover {
+    background: var(--color-surface-hover);
+  }
+}
+
+.att-plus-item:focus-visible {
+  outline: 2px solid var(--color-accent-fg);
+  outline-offset: -2px;
+}
+
+.att-plus-divider {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--color-hairline);
+}
+
+.att-missing-bytes-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--color-hairline);
+  background: var(--color-surface-raised);
+}
+
+.att-missing-bytes-bar[data-placement="dock"] {
+  margin-bottom: 6px;
+  border: 1px solid var(--color-hairline);
+  border-radius: var(--radius-xl);
+}
+
+.att-drop-overlay {
+  position: absolute;
+  inset: 8px;
+  z-index: 40;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  border: 2px dashed var(--color-accent-fg);
+  border-radius: var(--radius-xl);
+  background: color-mix(in srgb, var(--color-accent-tint) 68%, transparent);
+  animation: fade-in var(--dur-hover) ease both;
+}
+
+.att-drop-pill {
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: min(24rem, calc(100vw - 32px));
+  padding: 12px 18px;
+  border: 1px solid var(--color-hairline);
+  border-radius: var(--radius-xl);
+  background: var(--color-surface-overlay);
+  box-shadow: var(--shadow-elevated);
+}
+
+:root[data-reduce-motion] .att-drop-overlay {
+  animation-duration: var(--dur-fade-rm);
+}
+
+/* ---------- Files on a sent message (PR 8 / ADR 0064) ---------- */
+
+.sent-att-list {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  max-width: 100%;
+  margin-bottom: 6px;
+}
+
+.sent-att-chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(240px, 72vw);
+  min-height: 44px;
+  padding: 4px 12px;
+  border: 1px solid var(--color-hairline);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-raised);
+  transition: border-color var(--dur-hover) ease;
+}
+
+@media (hover: hover) {
+  .sent-att-chip:hover:not(:disabled) {
+    border-color: var(--color-hairline-strong);
+  }
+}
+
+.sent-att-body {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 160px;
+  margin-top: 12px;
+  overflow: hidden;
+  border: 1px solid var(--color-hairline);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-raised);
+}
+
+.sent-att-text {
+  align-self: stretch;
+  width: 100%;
+  max-height: 50dvh;
+  margin: 0;
+  padding: 12px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  color: var(--color-fg);
+  font-family: var(--font-mono);
+  font-size: var(--text-meta);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* ---------- Review what the agent sees (PR 10 / ADR 0064) ---------- */
+
+.att-viewer-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid var(--color-hairline);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-raised);
+  align-self: flex-start;
+  max-width: 100%;
+}
+
+.att-viewer-tab {
+  min-height: 36px;
+  padding: 4px 12px;
+  border-radius: var(--radius-md);
+  font-size: var(--text-meta);
+  font-weight: 500;
+  color: var(--color-fg-2);
+  transition: background-color var(--dur-hover) ease, color var(--dur-hover) ease;
+}
+
+.att-viewer-tab[aria-selected="true"] {
+  background: var(--color-surface-overlay);
+  color: var(--color-fg);
+  box-shadow: var(--shadow-sm);
+}
+
+.att-agent-sees {
+  display: flex;
+  flex: none; /* on a short screen the sheet scrolls, so the text never shrinks to a sliver */
+  flex-direction: column;
+  max-height: 45dvh;
+  overflow: hidden;
+  border: 1px solid var(--color-hairline);
+  border-radius: var(--radius-xl);
+  background: var(--color-surface-raised);
+}
+
+.att-agent-sees-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--color-hairline);
+  font-size: var(--text-caption);
+  color: var(--color-fg-3);
+}
+
+.att-agent-sees-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--color-hairline);
+  font-size: var(--text-meta);
+}
+
+.att-agent-sees-pre {
+  max-height: 36dvh;
+}
+
+.att-agent-sees-metadata {
+  padding: 16px;
+}
+
+/* ---------- Document pages (PR 11 / ADR 0064) ---------- */
+
+.att-pages {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.att-pages-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.att-pages-input {
+  flex: 1;
+  min-width: 0;
+  border-color: var(--color-hairline-strong);
+}
+
+.att-page-buttons {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  /* Room for the focus ring, which a scrolling box would cut off. */
+  margin: -4px;
+  padding: 4px;
+}
+
+.att-page {
+  flex: none;
+  min-width: 36px;
+  height: 36px;
+  padding: 0 8px;
+  border: 1px solid var(--color-hairline);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
+  color: var(--color-fg-2);
+  font-size: var(--text-meta);
+  font-variant-numeric: tabular-nums;
+  transition: background-color var(--dur-hover) ease, color var(--dur-hover) ease;
+}
+
+.att-page[data-empty] {
+  border-style: dashed;
+  color: var(--color-fg-3);
+}
+
+.att-page[aria-pressed="true"] {
+  border-color: var(--color-accent);
+  background: var(--color-accent-tint);
+  color: var(--color-accent-fg);
+  font-weight: 600;
+}
+
+@media (pointer: coarse) {
+  .att-page {
+    min-width: 44px;
+    height: 44px;
+  }
+}
+
+/* ---------- Pictures (PR 12 / ADR 0064) ---------- */
+
+.att-thumb-image {
+  width: 100%;
+  height: 100%;
+  border-radius: var(--radius-md);
+  object-fit: cover;
+}
+
+.sent-att-chip:has(.sent-att-thumb) {
+  padding-left: 4px;
+}
+
+.sent-att-thumb {
+  width: 36px;
+  height: 36px;
+}
+
+.att-original {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  min-height: 160px;
+  overflow: hidden;
+  border: 1px solid var(--color-hairline);
+  border-radius: var(--radius-xl);
+  background: var(--color-surface-raised);
+}
+
+.att-picture-stack {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+}
+
+.att-picture-caption {
+  padding: 8px 12px;
+  border-top: 1px solid var(--color-hairline);
+  font-size: var(--text-caption);
+  color: var(--color-fg-2);
+}
+
+.att-picture-wait {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--text-ui);
+  color: var(--color-fg-3);
+}
+
+.att-zoom {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+}
+
+.att-zoom-box {
+  display: grid;
+  width: 100%;
+  height: 42dvh;
+  min-height: 180px;
+  overflow: auto;
+  border-radius: inherit;
+  -webkit-overflow-scrolling: touch;
+  /* The browser moves the picture, and this view answers the pinch. */
+  touch-action: pan-x pan-y;
+}
+
+/* At rest the sheet scrolls under the finger. Zoomed in, the picture does. */
+.att-zoom[data-zoomed] .att-zoom-box {
+  overscroll-behavior: contain;
+}
+
+.att-zoom-box:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+}
+
+.att-zoom-image {
+  max-width: none;
+  margin: auto;
+  opacity: 0;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.att-zoom-image[data-ready] {
+  opacity: 1;
+}
+
+.att-zoom-button {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  border: 1px solid var(--color-hairline);
+  background: var(--color-surface-overlay);
+  color: var(--color-fg);
+  box-shadow: var(--shadow-sm);
+}
+
+.att-prepared {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.att-prepared-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.att-sizes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.att-picture-modes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.att-secret-hold {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-attention);
+  border-radius: var(--radius-lg);
+  background: var(--color-attention-tint);
+}
+
+.att-secret-hold-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.att-prepared-view {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 180px;
+  overflow: hidden;
+  border: 1px solid var(--color-hairline);
+  border-radius: var(--radius-xl);
+  background: var(--color-surface-raised);
+}
+
+.att-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0 2px 2px;
+}
+
+.att-chip {
+  min-height: 32px;
+  padding: 4px 12px;
+  border: 1px solid var(--color-hairline-strong);
+  border-radius: 9999px;
+  background: var(--color-surface-raised);
+  color: var(--color-fg);
+  font-size: var(--text-meta);
+  font-weight: 500;
+  transition: border-color var(--dur-hover) ease;
+}
+
+@media (hover: hover) {
+  .att-chip:hover {
+    border-color: var(--color-accent-fg);
+  }
+}

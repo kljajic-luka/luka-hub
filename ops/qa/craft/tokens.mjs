@@ -3,11 +3,11 @@ import path from "node:path";
 import { contrast, over, parseColor, toHex } from "./color.mjs";
 
 /**
- * Reads the design tokens out of `apps/web/src/styles.css` and builds the contrast matrix
+ * Reads the design tokens out of `apps/web/src/styles/tokens.css` and builds the contrast matrix
  * (ADR 0048, report 4.1): every text token on every surface it is used on, in dark and light.
  */
 
-export const STYLES = path.join("apps", "web", "src", "styles.css");
+export const STYLES = path.join("apps", "web", "src", "styles", "tokens.css");
 
 /** Every `selector { ... }` block with its own declarations (nested blocks excluded). */
 export function cssBlocks(css) {

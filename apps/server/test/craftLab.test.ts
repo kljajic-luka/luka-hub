@@ -81,9 +81,9 @@ describe("Craft Lab token edits", () => {
   });
 });
 
-describe("Craft Lab edits on the real styles.css", () => {
+describe("Craft Lab edits on the real tokens.css", () => {
   it("finds every token the Lab can send, in both themes", () => {
-    const css = fs.readFileSync(path.resolve(import.meta.dirname, "../../web/src/styles.css"), "utf8");
+    const css = fs.readFileSync(path.resolve(import.meta.dirname, "../../web/src/styles/tokens.css"), "utf8");
     const out = applyTokenEdits(css, {
       colors: [
         { theme: "dark", name: "--color-fg-3", value: "oklch(70% 0.01 285)" },

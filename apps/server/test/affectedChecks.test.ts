@@ -58,7 +58,8 @@ describe("which checks a change affects", { timeout: 30_000 }, () => {
   });
 
   it("selects the tests that read a file from disk without importing it", () => {
-    expect(plan("apps/web/src/styles.css").tests).toEqual(expect.arrayContaining(["apps/web/test/motion.test.ts", "apps/web/test/threadScrollLock.test.ts", "apps/server/test/craftGate.test.ts", "apps/server/test/craftLab.test.ts"]));
+    expect(plan("apps/web/src/styles.css").tests).toEqual(expect.arrayContaining(["apps/web/test/threadScrollLock.test.ts", "apps/server/test/craftGate.test.ts"]));
+    expect(plan("apps/web/src/styles/tokens.css").tests).toEqual(expect.arrayContaining(["apps/web/test/motion.test.ts", "apps/server/test/craftGate.test.ts", "apps/server/test/craftLab.test.ts"]));
     expect(plan("ops/claude-window.py").tests).toContain("apps/server/test/claudeScreen.test.ts");
     expect(plan("apps/server/changes/freeze.py").tests).toBe("all");
     const sound = files.find((f) => f.startsWith("apps/web/public/sounds/"))!;

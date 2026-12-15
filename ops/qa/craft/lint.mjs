@@ -11,8 +11,8 @@ import path from "node:path";
  *   type      an arbitrary font size (`text-[12.5px]`) or an inline `fontSize`: use text-caption/meta/ui/…
  *   cursor    `cursor-pointer`: Mac apps use the arrow; only links that open a browser get the hand
  *   weight-shift a font weight that changes on hover, focus or selection (it shifts layout)
- *   css-color a raw colour in styles.css outside the token blocks
- *   css-radius a raw `border-radius` in styles.css that is not a token, 0, 50% or 9999px
+ *   css-color a raw colour in the web CSS outside the token blocks
+ *   css-radius a raw `border-radius` in the web CSS that is not a token, 0, 50% or 9999px
  *
  * Escape hatches, each with a reason that reviewers read:
  *   `craft-allow-file hex: pixel art palette` anywhere in a file turns a rule off for it;

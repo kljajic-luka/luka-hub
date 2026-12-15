@@ -17,7 +17,7 @@ import { durationToken, hopsForRun, parseMs, SPRING_DEFAULTS, SPRING_VARS, sprin
 
 /** ADR 0048 E1: motion tokens v2, the keyboard-instant rule, list motion. */
 
-const css = fs.readFileSync(path.resolve(import.meta.dirname, "../src/styles.css"), "utf8");
+const css = fs.readFileSync(path.resolve(import.meta.dirname, "../src/styles/tokens.css"), "utf8");
 const token = (name: string) => new RegExp(`^\\s*${name}:\\s*([^;]+);`, "m").exec(css)?.[1].trim() ?? "";
 
 describe("motion tokens", () => {
@@ -42,7 +42,7 @@ describe("motion tokens", () => {
     expect(durationToken("--dur-list", 220, () => "")).toBe(0.22);
   });
 
-  it("styles.css defines every spring the script uses, with the defaults the script falls back to", () => {
+  it("tokens.css defines every spring the script uses, with the defaults the script falls back to", () => {
     for (const name of Object.keys(SPRING_VARS) as SpringName[]) {
       const vars = SPRING_VARS[name];
       expect(parseMs(token(vars.dur)), vars.dur).toBe(SPRING_DEFAULTS[name].ms);

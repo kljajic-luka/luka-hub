@@ -11,7 +11,7 @@ import { promisify } from "node:util";
  * gate in CI then checks contrast on the new values.
  */
 
-export const STYLES_PATH = "apps/web/src/styles.css";
+export const STYLES_PATH = "apps/web/src/styles/tokens.css";
 export const HAPTICS_PATH = "apps/web/src/craft/haptics.json";
 
 export const HAPTIC_KINDS = ["light", "medium", "rigid", "soft", "selection", "success", "warning", "error"] as const;
@@ -160,7 +160,7 @@ function replaceIn(css: string, block: { start: number; end: number }, name: str
 }
 
 /**
- * Writes token values into `styles.css`: dark values (and motion) where the token is defined
+ * Writes token values into `styles/tokens.css`: dark values (and motion) where the token is defined
  * in `@theme static` or `:root`, light values in `[data-theme="light"]` (added at the end of
  * that block when the light theme did not override the token yet).
  */
@@ -182,7 +182,7 @@ export function applyTokenEdits(css: string, save: CraftSave): string {
       continue;
     }
     const block = topBlocks(out).find((b) => isLightBlock(b.selector));
-    if (!block) throw new CraftLabError(500, "styles.css has no light theme block");
+    if (!block) throw new CraftLabError(500, "tokens.css has no light theme block");
     const next = replaceIn(out, block, edit.name, edit.value);
     if (next !== null) {
       out = next;

@@ -2,7 +2,9 @@ import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { nextScrollLock, replySpace, restoredTop } from "../src/hooks/useThreadScrollLock.ts";
 
-const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8");
+const styles = new URL("../src/styles/", import.meta.url);
+/** styles.css and the feature files it imports (ADR 0070 A9). */
+const css = [readFileSync(new URL("../src/styles.css", import.meta.url), "utf8"), ...readdirSync(styles).map((f) => readFileSync(new URL(f, styles), "utf8"))].join("\n");
 
 describe("prompt placement", () => {
   it("consumes spare space one for one, then follows", () => {
