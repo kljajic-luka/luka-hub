@@ -403,6 +403,8 @@ Stop here if failure is only a dim pose, a thread duplicates or a project comman
 
 ### 12. iPhone root and thread
 
+12a remains open. Web half merged in #317. Native integration awaits Xcode, simulator and physical iPhone proof. Keep 12b blocked.
+
 ```text
 Run slice 12 of docs/ideas/2026-12-13-calm-and-fun-execution-plan.md only. Fable 5.2, high effort.
 Read ADR 0066, the plan's references and shared checks. Match the chosen boards. Update CU18.
