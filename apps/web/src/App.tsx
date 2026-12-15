@@ -372,6 +372,7 @@ import { briefDateFromSearch, threadIdFromSearch } from "./utils/morningBrief.ts
 import { getResumableThreads } from "./utils/resumableThreads.ts";
 import { useHomeState, useSourceFreshness } from "./hooks/useHomeState.ts";
 import { useHomeCommands } from "./hooks/useHomeCommands.ts";
+import { useMorningOffer } from "./hooks/useMorningOffer.ts";
 import type { HomeOffers } from "./shared/types/homeActions.ts";
 import { acceptGeneration, type Freshness } from "./utils/homeState.ts";
 import {
@@ -5955,7 +5956,15 @@ export function App() {
     () => ({ freshness: (accountsState.accounts ? "current" : "loading") as Freshness, accounts: accountsState.accounts }),
     [accountsState.accounts]
   );
+  // The morning brief (Calm slice 10d). `surfaceReady` stays false until a drawn calm Home (slice
+  // 10e) can show the offer: until then it is read and listed, never claimed or presented.
+  const homeEditing = homeOn && prompt.trim().length > 0;
+  const [briefSlotFree, setBriefSlotFree] = useState(false);
+  const morning = useMorningOffer(homeOn, { surfaceReady: false, editing: homeEditing, slotFree: briefSlotFree });
+  const homeBrief = useMemo(() => (morning.feed ? { ...morning.feed, shown: morning.shown } : null), [morning.feed, morning.shown]);
   const homeProjection = useHomeState(homeOn, {
+    brief: homeBrief,
+    editing: homeEditing,
     threads: homeThreads,
     activity: homeActivity,
     unreadDone: unreadDoneThreadIds,
@@ -5966,6 +5975,12 @@ export function App() {
     usage: homeUsage,
     commands: homeCommands.commands
   });
+  useEffect(() => setBriefSlotFree(homeProjection?.briefSlotFree ?? false), [homeProjection?.briefSlotFree]);
+  // A brief opened from the push or a link counts as read: no offer interrupts that day after it.
+  const openMorningBrief = morning.open;
+  useEffect(() => {
+    if (homeOn && openedBriefDate) openMorningBrief(openedBriefDate);
+  }, [homeOn, openedBriefDate, openMorningBrief]);
 
   const openReviewForScope = useCallback(
     async (scope: { workspaceId: string; threadId?: string | null }) => {
