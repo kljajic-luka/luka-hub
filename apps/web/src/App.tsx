@@ -324,7 +324,7 @@ import type {
   WorkspaceWithMeta,
   WorkspaceKind
 } from "./types.ts";
-import type { AttachmentDraftTargetInput, ThreadStatusView, UnseenThreadUpdate } from "./api.ts";
+import type { AttachmentDraftTargetInput, AutoRunLink, ThreadStatusView, UnseenThreadUpdate } from "./api.ts";
 import type { EffortLevel } from "./types.ts";
 import {
   buildKickoffBuildPrompt,
@@ -355,6 +355,8 @@ import {
 import { projectFromSearch, requestProjectFocus } from "./utils/company.ts";
 import { briefDateFromSearch, threadIdFromSearch } from "./utils/morningBrief.ts";
 import { getResumableThreads } from "./utils/resumableThreads.ts";
+import { useHomeState, useSourceFreshness } from "./hooks/useHomeState.ts";
+import { acceptGeneration, type Freshness } from "./utils/homeState.ts";
 import {
   TIDY_IDLE,
   addTidyRefs,
@@ -788,6 +790,13 @@ export function App() {
     }
   });
   const calmUi = useCalmUi();
+  // Calm slice 10a: how current the activity poll is, for Home's one state. Off with Calm UI off.
+  const { freshness: activityFreshness, note: noteActivity } = useSourceFreshness(calmUi);
+  // The activity poll and the return check both answer /api/runs/active: an older answer that
+  // lands after a newer one is dropped (ADR 0067, "reject older updates").
+  const activityGenRef = useRef(0);
+  const activityAppliedRef = useRef(0);
+  const [autoRunLink, setAutoRunLink] = useState<AutoRunLink | null>(null);
   // The calm Mac thread (ADR 0066 slices 04 to 06). Home and the phone's top bar keep the old
   // layout until slices 10 and 12.
   const calmThread = calmUi && !narrow && viewMode === "thread";
@@ -1837,6 +1846,8 @@ export function App() {
       if (polling) return;
       polling = true;
       const askedAt = Date.now();
+      const generation = ++activityGenRef.current;
+      let answered = false;
       try {
         const {
           runs: current,
@@ -1849,7 +1860,11 @@ export function App() {
           pendingReviewItems: polledPending,
           followUps: polledFollowUps
         } = await fetchRunActivity();
+        answered = true;
         if (cancelled) return;
+        if (!acceptGeneration(activityAppliedRef.current, generation)) return;
+        activityAppliedRef.current = generation;
+        noteActivity({ type: "ok" });
         if (polledFollowUps) applyStoredFollowUps(polledFollowUps, askedAt);
         if (threadNames?.length) {
           // Model names land within seconds of the first prompt (ADR 0038).
@@ -1959,7 +1974,8 @@ export function App() {
           if (!cancelled) setThreads(refreshed);
         }
       } catch {
-        // Keep the current activity visible through transient polling failures.
+        // Keep the current activity visible through transient polling failures; Home says it is checking.
+        if (!answered && !cancelled) noteActivity({ type: "failed", online: typeof navigator === "undefined" || navigator.onLine !== false });
       } finally {
         polling = false;
       }
@@ -3463,7 +3479,7 @@ export function App() {
   useEffect(() => {
     if (booting || authBlocked) return;
     const ac = new AbortController();
-    void followAutoRuns((state) => setAutoRunState(state), ac.signal);
+    void followAutoRuns((state) => setAutoRunState(state), ac.signal, setAutoRunLink);
     return () => ac.abort();
   }, [booting, authBlocked]);
 
@@ -5572,8 +5588,12 @@ export function App() {
     [combinedActiveRuns]
   );
   const askReturnActivity = useCallback(async () => {
+    const generation = ++activityGenRef.current;
     const { runs, threadStatuses: fresh = [] } = await fetchRunActivity();
-    setThreadStatuses(new Map(fresh.map((x) => [x.threadId, x])));
+    if (acceptGeneration(activityAppliedRef.current, generation)) {
+      activityAppliedRef.current = generation;
+      setThreadStatuses(new Map(fresh.map((x) => [x.threadId, x])));
+    }
     return { statuses: fresh, running: new Set(runs.flatMap((run) => (run.threadId ? [run.threadId] : []))) };
   }, []);
   const { result: returnResult, noteRunEnd } = useReturnResult({
@@ -5648,6 +5668,48 @@ export function App() {
     const shown = new Set([...statusQueue.needsYou, ...statusQueue.running].map((r) => r.thread.id));
     return resumableThreads.filter((r) => !shown.has(r.thread.id) && !r.thread.archivedAt);
   }, [resumableThreads, statusQueue]);
+
+  // Home's one state (ADR 0067, Calm slice 10a): every source joined by identity, behind Calm UI.
+  // Nothing on screen reads it yet; Home carries a content-free summary for checks.
+  const homeOn = calmUi && viewMode === "hub";
+  const homeThreads = useMemo(() => ({ freshness: (booting ? "loading" : "current") as Freshness, list: threads }), [booting, threads]);
+  const homeActivity = useMemo(
+    () => ({
+      freshness: activityFreshness,
+      statuses: threadStatuses,
+      questions: threadQuestions,
+      runs: combinedActiveRuns,
+      awaitingReply: threadsAwaitingReply,
+      unseen: unseenUpdates,
+      pendingReviews: pendingReviewItems
+    }),
+    [activityFreshness, threadStatuses, threadQuestions, combinedActiveRuns, threadsAwaitingReply, unseenUpdates, pendingReviewItems]
+  );
+  const homeWorktrees = useMemo(() => ({ freshness: (booting ? "loading" : "current") as Freshness, byThread: worktreesByThread }), [booting, worktreesByThread]);
+  const homeAutoRuns = useMemo(() => {
+    // Off on this hub is not "loading forever"; a dropped stream with a snapshot is stale.
+    const freshness: Freshness =
+      autoRunLink === "off" ? "unavailable" : autoRunState ? (autoRunLink === "down" ? "stale" : "current") : "loading";
+    return { freshness, state: autoRunLink === "off" ? null : autoRunState };
+  }, [autoRunLink, autoRunState]);
+  const homeHealth = useMemo(
+    () => ({ freshness: (telemetry ? "current" : "loading") as Freshness, alerts: (telemetry?.agents ?? []).flatMap((a) => a.alerts ?? []) }),
+    [telemetry]
+  );
+  const homeUsage = useMemo(
+    () => ({ freshness: (accountsState.accounts ? "current" : "loading") as Freshness, accounts: accountsState.accounts }),
+    [accountsState.accounts]
+  );
+  const homeProjection = useHomeState(homeOn, {
+    threads: homeThreads,
+    activity: homeActivity,
+    unreadDone: unreadDoneThreadIds,
+    drafts: draftsByThread,
+    worktrees: homeWorktrees,
+    autoRuns: homeAutoRuns,
+    health: homeHealth,
+    usage: homeUsage
+  });
 
   const openReviewForScope = useCallback(
     async (scope: { workspaceId: string; threadId?: string | null }) => {
@@ -7354,6 +7416,7 @@ export function App() {
             threads={visibleThreads}
             resumableThreads={inboxThreads}
             statusQueues={statusQueue}
+            homeState={homeProjection}
             onOpenThread={(t) => {
               void handleSelectThread(t);
             }}

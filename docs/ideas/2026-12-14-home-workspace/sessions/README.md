@@ -10,7 +10,7 @@ Use the 12 prompts below in place of the broad 10, 11, 12, 13, 16 and 20 prompts
 
 | Slice | PR boundary | After | Claude Code · high | Initial status |
 |---|---|---|---|---|
-| 10a | Unified Home state | 09 | Opus 5.5 | Planned |
+| 10a | Unified Home state | 09 | Opus 5.5 | Built 2026-12-15 behind `calmUi`, no visible change. One projection over every Home source; see the plan's slice 10 |
 | 10b | Draft routing and first dispatch | 10a | Opus 5.5 | Planned |
 | 10c | Safe answers and retries | 10b | Opus 5.5 | Planned |
 | 10d | Morning delivery and verdicts | 10c | Opus 5.5 | Planned |
