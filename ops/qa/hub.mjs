@@ -1,6 +1,8 @@
 /* global fetch, setTimeout */
 import { execFileSync, spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import fs from "node:fs";
+import http from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -90,6 +92,49 @@ async function waitHealthy(base, child, ms = 40_000) {
   throw new Error("The throwaway hub did not answer /api/health in 40 s.");
 }
 
+/** Give scratch browsers and native probes an authenticated URL. The daemon's
+ * own HTTP listener still requires its per-fixture bearer credential. */
+async function serveFixture(port, token, child) {
+  const proxy = http.createServer((req, res) => {
+    const upstream = http.request({
+      host: "127.0.0.1",
+      port,
+      method: req.method,
+      path: req.url,
+      headers: { ...req.headers, authorization: `Bearer ${token}` }
+    }, (response) => {
+      res.writeHead(response.statusCode ?? 502, response.headers);
+      response.pipe(res);
+      response.on("error", () => res.destroy());
+    });
+    upstream.on("error", () => {
+      if (res.headersSent) res.destroy();
+      else res.writeHead(502).end();
+    });
+    res.once("close", () => {
+      if (!res.writableFinished) upstream.destroy();
+    });
+    req.pipe(upstream);
+  });
+  await new Promise((resolve, reject) => {
+    proxy.once("error", reject);
+    proxy.listen(0, "127.0.0.1", () => {
+      proxy.off("error", reject);
+      resolve();
+    });
+  });
+  const close = () => {
+    proxy.close();
+    proxy.closeAllConnections();
+  };
+  child.once("exit", close);
+  if (child.exitCode !== null || child.signalCode !== null) {
+    close();
+    throw new Error("The throwaway hub exited before its QA URL was ready.");
+  }
+  return `http://127.0.0.1:${proxy.address().port}`;
+}
+
 /** Starts this checkout's server against a temp state folder. Inert agents: no real CLI runs. */
 export async function bootHub(scratch, o) {
   const stateDir = path.join(scratch, ".hub");
@@ -104,6 +149,7 @@ export async function bootHub(scratch, o) {
   if (o.guards) await seedGuards(ROOT, dbPath, stateDir);
   fs.mkdirSync(path.join(scratch, "brain"), { recursive: true });
   const port = await freePort();
+  const token = randomBytes(32).toString("hex");
   const inert = "/usr/bin/false";
   const logFile = path.join(scratch, "hub.log");
   const log = fs.openSync(logFile, "a");
@@ -114,6 +160,7 @@ export async function bootHub(scratch, o) {
     PORT: String(port),
     HOST: "127.0.0.1",
     HUB_DIR: scratch,
+    HUB_TOKEN: token,
     HUB_DB_PATH: dbPath,
     WEB_DIST_DIR: o.webDist ?? path.join(ROOT, "apps", "web", "dist"),
     BRAIN_DIR: path.join(scratch, "brain"),
@@ -152,9 +199,10 @@ export async function bootHub(scratch, o) {
     ? path.join(ROOT, "ops", "qa", "claude-qa-hub.mjs")
     : path.join(ROOT, "apps", "server", "dist", "index.js");
   const child = spawn(process.execPath, [entry], { cwd: scratch, env, stdio: ["ignore", log, log] });
-  const base = `http://127.0.0.1:${port}`;
+  let base;
   try {
-    await waitHealthy(base, child);
+    await waitHealthy(`http://127.0.0.1:${port}`, child);
+    base = await serveFixture(port, token, child);
   } catch (err) {
     child.kill("SIGKILL");
     const tail = fs.existsSync(logFile) ? fs.readFileSync(logFile, "utf8").slice(-1200) : "";
