@@ -20,6 +20,9 @@ import {
   type TidyRefs,
   type TidySupersededChip
 } from "@luka-ai-hub/core/tidyFrame";
+import type { TidyAskedQuestion, TidyDone, TidyGuardHit, TidyOutcomeReport, TidyRunOutcome, TidyTrailer } from "../shared/types/tidy.ts";
+
+export type * from "../shared/types/tidy.ts";
 
 export {
   TIDY_AMBITIONS,
@@ -34,28 +37,6 @@ export {
   type TidySupersededChip
 } from "@luka-ai-hub/core/tidyFrame";
 
-/** The guard's findings, as `/api/prompt/tidy/stream` sends them (`apps/server/src/tidy/guard.ts`). */
-export type TidyGuardHit =
-  | { kind: "literal"; token: string; sentence: string; replaces: string | null }
-  | { kind: "negation"; token: string; missing: number; sentence: string; replaces: string | null }
-  | { kind: "shortened"; ratio: number }
-  | { kind: "unknown_path"; token: string };
-
-export interface TidyTrailer {
-  kind: TidyKind;
-  ambition: TidyAmbition;
-  parsed: boolean;
-  questions?: TidyAskedQuestion[];
-}
-
-/** A question of the trailer (`apps/server/src/tidy/cleanPrompt.ts`). */
-export interface TidyAskedQuestion {
-  id: string;
-  question: string;
-  options: string[];
-  defaultIndex: number;
-}
-
 /** A question as it stands: `answer` is the option he picked, null while he has not. */
 export interface TidyQuestion extends TidyAskedQuestion {
   answer: number | null;
@@ -66,26 +47,6 @@ export type TidyVersion = "original" | "tidied" | "grouped";
 
 /** Restructure is offered from this many words (ADR 0061 decision 6). */
 export const TIDY_RESTRUCTURE_MIN_WORDS = 150;
-
-export interface TidyDone {
-  status: "done" | "failed_open" | "cancelled";
-  text: string;
-  runId?: string;
-  agentName?: string;
-  modelLabel?: string;
-  firstWordMs?: number;
-  totalMs: number;
-  error?: string;
-}
-
-export type TidyStreamEvent =
-  | { event: "runner"; data: { agent: string; agentName: string; modelLabel?: string; attempt: number } }
-  | { event: "delta"; data: { text: string } }
-  | { event: "refs"; data: TidyRefs }
-  | { event: "trailer"; data: TidyTrailer }
-  | { event: "clash"; data: { clashes: TidyClashChip[] } }
-  | { event: "guard"; data: { hits: TidyGuardHit[] } }
-  | { event: "done"; data: TidyDone };
 
 /** "none": Luka took the frame off. "unknown": the model could not tell, so the chip asks. */
 export type TidyFrameKind = TidyKind | "none";
@@ -580,15 +541,6 @@ export function tidyAnnouncement(state: TidyState): string {
   const done = state.showing === "grouped" ? "Restructured." : "Tidied.";
   const n = tidyThingsToCheck(state);
   return n === 0 ? done : `${done} ${n} ${n === 1 ? "thing" : "things"} to check.`;
-}
-
-export type TidyRunOutcome = "sent_as_is" | "edited" | "undone";
-
-export interface TidyOutcomeReport {
-  outcome: TidyRunOutcome;
-  /** What he sent, when he sent something. The server masks secrets before it stores it. */
-  sentText?: string;
-  detail?: Record<string, unknown>;
 }
 
 /** What Luka did with a tidy, for the local log (`/api/prompt/tidy/runs/:id/outcome`). */

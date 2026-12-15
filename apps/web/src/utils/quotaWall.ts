@@ -1,4 +1,5 @@
 import type { AccountAgentId, AccountSnapshot, ThreadMessage } from "../types.ts";
+import type { QuotaWallView } from "../shared/types/accounts.ts";
 import { pct, windowRemaining } from "./capacity.ts";
 import { getAgentVisual } from "./format.ts";
 
@@ -7,28 +8,6 @@ import { getAgentVisual } from "./format.ts";
  * the card is decided in one place and tested without a browser. The hub composes the request
  * that is sent again; the page only picks who gets it.
  */
-
-/** What `GET /api/threads/:id/quota-wall/:messageId` returns. */
-export interface QuotaWallView {
-  agent: string;
-  window: "5h" | "week";
-  /** When the limit reopens (ISO); null when nothing says. */
-  resetAt: string | null;
-  /** False when the time is an older reading or only the error's own words. */
-  confirmed: boolean;
-  passed: boolean;
-  /** Why the hub cannot wait for this reset; null when it can. */
-  waitNote: string | null;
-  wait: {
-    id: string;
-    state: "waiting" | "running" | "done" | "failed" | "missed" | "cancelled" | "unknown";
-    /** When the hub sends it (ms). */
-    dueAt: number;
-    result: string | null;
-  } | null;
-  /** The request as it is sent again, per engine. Empty when the hub found no request. */
-  prompts: Partial<Record<AccountAgentId, string>>;
-}
 
 export interface WallTarget {
   agent: AccountAgentId;

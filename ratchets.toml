@@ -18,14 +18,14 @@ mode = "enforce"
 hint = "Place new persistence logic in apps/server/src/infra/db/ or the owning module store (ADR 0070)."
 
 [files."apps/web/src/api.ts"]
-max_lines = 2707
+max_lines = 19
 mode = "enforce"
-hint = "Place new web API clients in apps/web/src/shared/api/ (ADR 0070 slice A10)."
+hint = "api.ts only re-exports shared/api/; put web API calls in apps/web/src/shared/api/<domain>.ts (ADR 0070 A10)."
 
 [files."apps/web/src/types.ts"]
-max_lines = 1961
+max_lines = 16
 mode = "enforce"
-hint = "Place new web types in apps/web/src/shared/types/ (ADR 0070 slice A10)."
+hint = "types.ts only re-exports shared/types/; put web types in apps/web/src/shared/types/<domain>.ts (ADR 0070 A10)."
 
 [files."apps/web/src/App.tsx"]
 max_lines = 8438
@@ -48,7 +48,7 @@ mode = "enforce"
 hint = "Remove unused exports instead of leaving dead symbols behind (target 0 by end of Group A)."
 
 [metrics.knip_unused_types]
-max = 204
+max = 192
 mode = "enforce"
 hint = "Remove unused exported types instead of leaving dead types behind (target 0 by end of Group A)."
 

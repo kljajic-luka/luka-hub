@@ -51,7 +51,7 @@ Find the row, search for the symbol, then read about 100 lines around it. `App.t
 | Sending and streaming a turn | `apps/web/src/App.tsx#runStreamingTurn`, `apps/web/src/App.tsx#consumeRunEvents`, `apps/web/src/utils/streamReducer.ts` | craft `stream-perf`, `stream-shift` |
 | Waiting for a reply: the step, the clock, the stall, the ribbed line | `apps/web/src/utils/waitingTimeline.ts#waitingLine`, `apps/web/src/components/thread/WaitingLine.tsx#ReplyPlaceholder` | `apps/web/test/waitingTimeline.test.ts`, `ops/qa/scripts/waiting-timeline.mjs`, craft `stream-shift` |
 | The queue of follow-ups | `apps/web/src/App.tsx#sendQueuedPrompt`, `apps/web/src/utils/followUps.ts` | craft `composer`, `calm-rollback` |
-| Calls to the server | `apps/web/src/api.ts#apiJson` | |
+| Calls to the server | `apps/web/src/shared/api/client.ts#apiJson`, one module per domain in `apps/web/src/shared/api/`; web types in `apps/web/src/shared/types/` | |
 | Messages in a thread | `apps/web/src/components/MessageList.tsx`, `apps/web/src/components/thread/RunFooter.tsx` | craft `thread-open`, `calm-replies` |
 | The message box | `apps/web/src/App.tsx#data-craft="composer"`, `apps/web/src/components/composer/QueueChips.tsx` | craft `composer`, `calm-message-bar` |
 | Attachments in the message box | `apps/web/src/components/composer/AttachmentTileStrip.tsx`, `apps/web/src/utils/attachmentIntake.ts` | `apps/web/test/attachmentIntake.test.ts` |
