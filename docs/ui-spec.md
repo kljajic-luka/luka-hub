@@ -554,6 +554,14 @@ Amber (`attention`) marks a card that needs an answer, the colour Needs you uses
 
 ---
 
+### G. Auto-runs card and job page (ADR 0065)
+
+The header pill opens a 372 px popover on Mac and a bottom sheet on iPhone. Its label shows the highest-priority state: Needs you, building, paused, or fixed today. The card shows one full active job with Build, Check and Merge, then compact rows for other jobs. Two Needs you rows are visible before the count. Day summaries expand in place. At rest the card fits 60 words and eight controls, with 44 pt touch targets on iPhone.
+
+The header flag and **Queue as Auto Run** focus the same input. Return adds the job. The Auto picker sets a model and effort for one job. Pause lets active work finish.
+
+A row opens the job page in its thread. The ending comes first, followed by the actual agent and elapsed time, any before and after images, and the action. Details reveal the conversation, proof and PR. Answer and Add detail focus the message box. Undo and Close confirm in the same button.
+
 ## 4. API Wiring Map (Phases 1–3)
 
 ### Existing Endpoints (Phases 1 & 2)

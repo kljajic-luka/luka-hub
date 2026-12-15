@@ -2,13 +2,13 @@
 
 - Date: 2026-12-13
 - Author: Claude Code (Fable 5.2), from slice e of the agents plan (ADR 0057)
-- Status: closed on 2026-12-13 by [ADR 0065](../adr/0065-auto-runs-glance.md): seats stop being a control, a waiting job is stopped from its page, and every job waits by itself when usage is out. The two reading nits go with the old sheet.
+- Status: Closed. [ADR 0065](../adr/0065-auto-runs-glance.md) slice 5 removed the seat controls and the order-setting endpoint.
 
-Slice e stores the seat order and shows it as numbers in the seat list. Three things were left out on purpose:
+Slice e stored the seat order and showed it in the former seat list. The requests at the time were:
 
-- **Reorder in the sheet.** The order changes only through `PUT /api/auto-runs/seats`. A small control (move up, move down) would let Luka put a Google seat first on a day when Claude is low.
-- **Cancel a waiting restart.** A restart that waits for a reset has no cancel action. The kill switch stops it from starting anything, and the run's row says so.
-- **A restart for a Start that found every seat out.** Only a run that stopped at a quota wall leaves a restart. A Start click that finds every seat used up still only shows its reasons.
+- **Reorder in the sheet.** The order changed only through `PUT /api/auto-runs/seats`. A small control (move up, move down) would let Luka put a Google seat first on a day when Claude is low.
+- **Cancel a waiting restart.** The old restart had no cancel action. The STOP file blocked it.
+- **A restart for a Start that found every seat out.** The old Start only showed the reasons when all accounts were out of usage.
 
 Two reading nits the rehearsal's screenshots showed, also left for later:
 

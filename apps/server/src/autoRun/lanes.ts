@@ -5,7 +5,7 @@ import { AUTO_RUN_EFFORT, AUTO_RUN_MODEL } from "./guardrails.js";
 /**
  * The auto-run seats (ADR 0053, ADR 0057 slice e): one run at a time per seat. A seat is a
  * Google account (A1, A3, on Antigravity), Luka's personal Claude subscription (on Claude
- * Code, Sonnet) or, only while its switch is on, his ChatGPT plan (on Codex).
+ * Code, Sonnet) or his ChatGPT plan (on Codex) when a job explicitly picks it.
  *
  * The ledger, the finding queue and the outcome table all store the seat as a number, so the
  * Claude and Codex seats are numbers too. They sit away from the Google slots on purpose: 2
@@ -17,13 +17,6 @@ export const CODEX_SLOT = 8;
 /** Every seat a run can be on, in the order the supervisor listed them before the chain. */
 export const AUTO_RUN_SLOTS: readonly number[] = [...AGY_ACCOUNT_SLOTS, CLAUDE_SLOT, CODEX_SLOT];
 
-/**
- * The default chain (decision 8 of the agents plan, ADR 0057): Claude Sonnet, then the
- * Google accounts, then Codex when its switch is on. Luka's own order is stored with the
- * ledger settings; `seatOrder` reads it.
- */
-export const SEAT_ORDER: readonly number[] = [CLAUDE_SLOT, ...AGY_ACCOUNT_SLOTS, CODEX_SLOT];
-
 /** Automatic runs order: Claude first, then Google accounts (Codex only runs when picked explicitly). */
 export const AUTO_CHAIN: readonly number[] = [CLAUDE_SLOT, ...AGY_ACCOUNT_SLOTS];
 
@@ -32,27 +25,6 @@ export function slotsForPick(pick: { agent: "claude" | "antigravity" | "codex" }
   if (pick.agent === "claude") return [CLAUDE_SLOT];
   if (pick.agent === "codex") return [CODEX_SLOT];
   return [...AGY_ACCOUNT_SLOTS];
-}
-
-/**
- * The chain a run looks for a seat in. The stored order wins for the seats it names; a seat
- * it leaves out keeps its default place after them, so a new seat never vanishes from an
- * old setting. Codex is in the chain only while its switch is on.
- */
-export function seatOrder(stored: readonly unknown[] | undefined, o: { codex: boolean }): number[] {
-  const known = (slot: unknown): slot is number => typeof slot === "number" && SEAT_ORDER.includes(slot);
-  const order = [...new Set([...(stored ?? []).filter(known), ...SEAT_ORDER])];
-  return o.codex ? order : order.filter((slot) => slot !== CODEX_SLOT);
-}
-
-/** What a stored order must be: every default seat exactly once. Returns the reason it is not. */
-export function seatOrderProblem(order: unknown): string | null {
-  if (!Array.isArray(order)) return "The order must be a list of seats.";
-  const sorted = (list: readonly unknown[]) => [...list].map(String).sort().join(",");
-  if (new Set(order).size !== order.length || sorted(order) !== sorted(SEAT_ORDER)) {
-    return `The order must name each seat once: ${SEAT_ORDER.map(laneLabel).join(", ")}.`;
-  }
-  return null;
 }
 
 export interface LaneEngine {

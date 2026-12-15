@@ -66,3 +66,8 @@ export function lineLevel(line: string): BriefLevel | null {
   if (mark === "✗") return "fail";
   return null;
 }
+
+/** Generated ratings in archived briefs predate ADR 0065. Hide them when displaying a brief. */
+export function isRetiredAutoRunLine(line: string): boolean {
+  return line.startsWith("! Day-14 verdict for F") || line.startsWith("· Cohort K14:");
+}

@@ -1,8 +1,8 @@
-import type { AutoRunJobPick, AutoRunPickOption, AutoRunState, AutoRunView, OutcomeVerdict } from "../types.ts";
+import type { AutoRunJobPick, AutoRunPickOption, AutoRunState, AutoRunView } from "../types.ts";
 
 /**
  * Pure helpers for Auto-runs in the app (ADR 0065): the card under the pill, a job's
- * page, and the verdict helpers the morning brief still uses. What a line says is the
+ * page. What a line says is the
  * server's (`glance`, `page`); this file only formats clocks, keeps the pick and the add row.
  */
 
@@ -149,81 +149,4 @@ export function runsKey(state: AutoRunState | null): string {
 export function tookLine(from: string, to: string | undefined, now: number): string {
   const took = elapsed(from, to ?? now);
   return to && took === "now" ? "under 1 min" : took;
-}
-
-// ---- Day-14 verdicts and the attention timer (ADR 0032 slice 5), used by the morning brief ----
-
-export const VERDICT_OPTIONS: ReadonlyArray<{ value: OutcomeVerdict; label: string }> = [
-  { value: "kept_noticed", label: "Kept & noticed" },
-  { value: "kept_unnoticed", label: "Kept, no difference noticed" },
-  { value: "undo_dislike", label: "Undo / dislike" },
-  { value: "not_seen", label: "Haven't seen yet" }
-];
-
-export const VERDICT_TEXT: Record<OutcomeVerdict, string> = {
-  kept_noticed: "kept & noticed",
-  kept_unnoticed: "kept, no difference noticed",
-  undo_dislike: "undo / dislike",
-  not_seen: "haven't seen yet"
-};
-
-/**
- * Pure active-owner attention timer (R12): accumulates visible active interaction ms
- * while ignoring hidden tabs and idle gaps longer than `idleMs` (default 2 min).
- */
-export function createAttentionTimer(opts: { now?: () => number; idleMs?: number; visible?: () => boolean } = {}) {
-  const now = opts.now ?? (() => Date.now());
-  const idleMs = opts.idleMs ?? 120_000;
-  const visible = opts.visible ?? (() => (typeof document === "undefined" ? true : document.visibilityState === "visible"));
-  let running = false;
-  let lastTick = 0;
-  let lastActivity = 0;
-  let accumulated = 0;
-
-  const commit = (at: number) => {
-    if (!running || !visible()) {
-      lastTick = at;
-      return;
-    }
-    const boundedEnd = Math.min(at, lastActivity + idleMs);
-    if (boundedEnd > lastTick) accumulated += boundedEnd - lastTick;
-    lastTick = at;
-  };
-
-  return {
-    start() {
-      const at = now();
-      running = true;
-      lastTick = at;
-      lastActivity = at;
-    },
-    touch() {
-      const at = now();
-      if (running) commit(at);
-      else {
-        running = true;
-        lastTick = at;
-      }
-      lastActivity = at;
-    },
-    pause() {
-      if (!running) return;
-      commit(now());
-      running = false;
-    },
-    take(): number {
-      const at = now();
-      if (running) commit(at);
-      lastActivity = at;
-      const out = Math.round(accumulated);
-      accumulated = 0;
-      return out;
-    },
-    peek(): number {
-      const at = now();
-      if (!running || !visible()) return Math.round(accumulated);
-      const boundedEnd = Math.min(at, lastActivity + idleMs);
-      return Math.round(accumulated + Math.max(0, boundedEnd - lastTick));
-    }
-  };
 }

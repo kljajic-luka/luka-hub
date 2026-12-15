@@ -152,8 +152,6 @@ export interface ServerConfig {
   updateTime: string;
   /** One-tap update from main (ADR 0028): on unless HUB_SELF_UPDATE=off. */
   selfUpdate: boolean;
-  /** AUTO_RUN_DAILY_CAP; the cap set in the app wins. */
-  autoRunDailyCap?: number;
   /** How often a run polls its PR's `verify` check (default 30 s). */
   autoRunCiPollSeconds: number;
   /** AUTO_RUN_FORCE_DRY_RUN=on: every start is a dry run. For a scratch hub that rehearses the supervisor. */
@@ -389,10 +387,6 @@ export function loadConfig(cwd = process.cwd()): ServerConfig {
       return v === "on" || (v !== "off" && process.env.HUB_MORNING_BRIEF === "true");
     })(),
     updateTime: process.env.HUB_UPDATE_TIME || "01:30",
-    autoRunDailyCap: (() => {
-      const v = Number(process.env.AUTO_RUN_DAILY_CAP);
-      return process.env.AUTO_RUN_DAILY_CAP && Number.isInteger(v) && v >= 0 && v <= 15 ? v : undefined;
-    })(),
     autoRunCiPollSeconds: (() => {
       const v = Number.parseInt(process.env.AUTO_RUN_CI_POLL_SECONDS || "30", 10);
       return Number.isFinite(v) && v >= 1 ? Math.min(v, 300) : 30;

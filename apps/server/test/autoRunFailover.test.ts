@@ -21,7 +21,7 @@ import {
   wipPlan,
   type FailoverBrief
 } from "../src/autoRun/failover.js";
-import { CLAUDE_SLOT, CODEX_SLOT, SEAT_ORDER, laneEngine, laneLabel, parseLane, reviewPlan, seatOrder, seatOrderProblem } from "../src/autoRun/lanes.js";
+import { AUTO_CHAIN, CLAUDE_SLOT, CODEX_SLOT, laneEngine, laneLabel, parseLane, reviewPlan } from "../src/autoRun/lanes.js";
 import type { QuotaReading } from "../src/autoRun/quota.js";
 import type { Reviewer } from "../src/autoRun/review.js";
 import { AutoRunner, turnPushback, type EngineLane, type ShellOptions } from "../src/autoRun/runner.js";
@@ -49,22 +49,8 @@ const reading = (group: string, fiveHourUsed: number): QuotaReading => ({
 });
 
 describe("the seat chain", () => {
-  it("is Claude, A1, A3 by default, and Codex joins last only while its switch is on", () => {
-    expect(seatOrder(undefined, { codex: false })).toEqual([CLAUDE_SLOT, 1, 3]);
-    expect(seatOrder(undefined, { codex: true })).toEqual([CLAUDE_SLOT, 1, 3, CODEX_SLOT]);
-  });
-
-  it("follows Luka's stored order, keeps a seat he left out, and ignores what is not a seat", () => {
-    expect(seatOrder([3, CODEX_SLOT, CLAUDE_SLOT, 1], { codex: true })).toEqual([3, CODEX_SLOT, CLAUDE_SLOT, 1]);
-    expect(seatOrder([3, CODEX_SLOT, CLAUDE_SLOT, 1], { codex: false })).toEqual([3, CLAUDE_SLOT, 1]);
-    expect(seatOrder([3, 3, 2, "x", 99], { codex: false })).toEqual([3, CLAUDE_SLOT, 1]);
-  });
-
-  it("a stored order must name every seat once", () => {
-    expect(seatOrderProblem([1, 3, CODEX_SLOT, CLAUDE_SLOT])).toBeNull();
-    expect(seatOrderProblem([1, 3, CLAUDE_SLOT])).toMatch(/each seat once: Claude, A1, A3, Codex/);
-    expect(seatOrderProblem([1, 1, 3, CLAUDE_SLOT])).not.toBeNull();
-    expect(seatOrderProblem("claude")).toBe("The order must be a list of seats.");
+  it("routes automatically to Claude, A1, A3", () => {
+    expect(AUTO_CHAIN).toEqual([CLAUDE_SLOT, 1, 3]);
   });
 
   it("Codex is a seat with its own name and engine", () => {
@@ -76,8 +62,8 @@ describe("the seat chain", () => {
 
 describe("the reviewer rule", () => {
   it("the reviewer is a model that wrote none of the change, also when two seats wrote it", () => {
-    for (const a of SEAT_ORDER) {
-      for (const b of SEAT_ORDER) {
+    for (const a of [...AUTO_CHAIN, CODEX_SLOT]) {
+      for (const b of [...AUTO_CHAIN, CODEX_SLOT]) {
         const plan = reviewPlan(a === b ? [a] : [a, b]);
         for (const slot of [a, b]) expect(plan.reviewModel).not.toBe(laneEngine(slot).model);
         expect(plan.author).toContain(laneEngine(a).author);
@@ -464,10 +450,13 @@ describe("the Codex seat", () => {
     ...over
   });
 
-  it("does not exist while its switch is off, which is the default", async () => {
+  it("never takes over an Auto job, even with the legacy switch on", async () => {
     const codex = fakeTurn(writes());
     const f = fixture({ claudeTurn: walled(), codex: codexLane(codex), signedIn: [] });
-    expect(f.runner.codexSeat()).toEqual({ available: true, on: false });
+    const ledger = f.runner.ledger;
+    fs.mkdirSync(f.runner.autoRunDir, { recursive: true });
+    fs.writeFileSync(ledger.file, JSON.stringify({ settings: { codexSeat: true, seatOrder: [CODEX_SLOT, 3, 1, CLAUDE_SLOT] } }));
+    expect(f.runner.accounts().map((a) => a.slot)).toEqual([CLAUDE_SLOT, 1, 3]);
     expect(f.runner.accounts().map((a) => a.slot)).toEqual([CLAUDE_SLOT, 1, 3]);
     expect((await f.runner.startBatch([CODEX_SLOT], 3)).reasons).toEqual([{ slot: CODEX_SLOT, code: "not_signed_in", text: "Codex is not signed in." }]);
     const [rec] = await (await f.runner.startBatch([CLAUDE_SLOT], 3)).done;
@@ -476,36 +465,15 @@ describe("the Codex seat", () => {
     expect(codex.inputs).toHaveLength(0);
   });
 
-  it("with the switch on it is the last seat, takes a run over, and Opus reviews what Claude and Codex wrote", async () => {
-    const codex = fakeTurn(writes());
-    const f = fixture({ claudeTurn: walled(), codex: codexLane(codex), signedIn: [] });
-    f.runner.ledger.setCodexSeat(true);
-    expect(f.runner.codexSeat()).toEqual({ available: true, on: true });
-    expect(f.runner.accounts().map((a) => a.slot)).toEqual([CLAUDE_SLOT, 1, 3, CODEX_SLOT]);
-    const [rec] = await (await f.runner.startBatch([CLAUDE_SLOT], 3)).done;
-    expect(rec).toMatchObject({ status: "merged", slot: CODEX_SLOT, model: laneEngine(CODEX_SLOT).model });
-    expect(rec.failover).toMatchObject({ from: CLAUDE_SLOT, to: CODEX_SLOT });
-    expect(codex.inputs[0]).toMatchObject({ model: laneEngine(CODEX_SLOT).model, effort: "high" });
-    expect(codex.inputs[0].home).toBeUndefined();
-    expect(f.asked[0].model).toBe("opus");
-    expect(f.asked[0].prompt).toContain("written by another model (Claude Sonnet and Codex)");
-  });
-
-  it("is turned away at its own gates: no ChatGPT sign-in, or a plan that is used up", async () => {
-    const out = fixture({ claudeTurn: walled(), codex: codexLane(fakeTurn(writes()), { signedIn: async () => false }), signedIn: [] });
-    out.runner.ledger.setCodexSeat(true);
-    const [a] = await (await out.runner.startBatch([CLAUDE_SLOT], 3)).done;
-    expect(a.reasons?.at(-1)).toBe("No other seat could take over: A1 is not signed in, A3 is not signed in, Codex is not signed in.");
-
-    const used = fixture({ claudeTurn: walled(), codex: codexLane(fakeTurn(writes()), { quota: () => reading("Codex", 1) }), signedIn: [] });
-    used.runner.ledger.setCodexSeat(true);
-    const [b] = await (await used.runner.startBatch([CLAUDE_SLOT], 3)).done;
-    expect(b.reasons?.at(-1)).toMatch(/Codex is out of usage\.$/);
-    expect((await used.runner.startBatch([CODEX_SLOT], 3)).reasons[0]).toMatchObject({ slot: CODEX_SLOT, code: "low_quota" });
+  it("checks ChatGPT sign-in and quota when a job explicitly picks Codex", async () => {
+    const signedOut = fixture({ claudeTurn: walled(), codex: codexLane(fakeTurn(writes()), { signedIn: async () => false }) });
+    expect(await signedOut.runner.probeSlot(CODEX_SLOT, { picked: true })).toMatchObject({ ok: false, code: "not_signed_in" });
+    const used = fixture({ claudeTurn: walled(), codex: codexLane(fakeTurn(writes()), { quota: () => reading("Codex", 1) }) });
+    expect(await used.runner.probeSlot(CODEX_SLOT, { picked: true })).toMatchObject({ ok: false, code: "low_quota" });
   });
 });
 
-// ---- The service: the seat settings and the restart ------------------------------------
+// ---- The service: the restart ------------------------------------
 
 function serviceFixture(o: { claudeTurn: ReturnType<typeof fakeTurn>; codexLane?: Omit<EngineLane, "quota">; clock?: boolean; reportReset?: boolean } ) {
   const repoDir = fs.mkdtempSync(path.join(os.tmpdir(), "auto-run-seats-"));
@@ -559,6 +527,7 @@ function serviceFixture(o: { claudeTurn: ReturnType<typeof fakeTurn>; codexLane?
     push: { send: async (m: PushMessage) => void pushes.push(m) } as never,
     claudeLane: { configured: () => true, available: async () => true, turn: claude.turn },
     ...(o.codexLane ? { codexLane: o.codexLane } : {}),
+    autoDispatch: false,
     ensureWorkspace: () => db.upsertWorkspace({ id: "hub", name: "Luka Hub", path: repoDir, kind: "repo" }),
     resolveGitIdentity: async () => ({ name: "Luka", email: "luka@example.com" }),
     claudeReviewAdapter: () =>
@@ -593,39 +562,6 @@ function serviceFixture(o: { claudeTurn: ReturnType<typeof fakeTurn>; codexLane?
   };
 }
 
-describe("the seat settings", () => {
-  it("lists the seats in the chain's order, stores Luka's order, and refuses one that is not every seat once", async () => {
-    const f = serviceFixture({ claudeTurn: fakeTurn(writes()) });
-    expect(f.service.state().accounts.map((a) => a.label)).toEqual(["Claude", "A1", "A3"]);
-    expect(f.service.state().codexSeat).toEqual({ available: false, on: false });
-    const moved = await f.call("PUT", "/api/auto-runs/seats", { order: [1, 3, CLAUDE_SLOT, CODEX_SLOT] });
-    expect(moved.status).toBe(200);
-    expect(moved.body.order).toEqual([1, 3, CLAUDE_SLOT]);
-    expect(moved.body.state?.accounts.map((a) => a.label)).toEqual(["A1", "A3", "Claude"]);
-    const bad = await f.call("PUT", "/api/auto-runs/seats", { order: [1, 3] });
-    expect(bad.status).toBe(400);
-    expect(bad.body.error).toMatch(/each seat once/);
-    expect(f.service.state().accounts.map((a) => a.label)).toEqual(["A1", "A3", "Claude"]);
-  });
-
-  it("the Codex switch is off by default, and turning it on needs Codex on this hub", async () => {
-    const none = serviceFixture({ claudeTurn: fakeTurn(writes()) });
-    const refused = await none.call("PUT", "/api/auto-runs/seats", { codex: true });
-    expect(refused.status).toBe(409);
-    expect(refused.body.error).toBe("Codex is not set up on this hub, so it cannot be a seat.");
-    expect((await none.call("PUT", "/api/auto-runs/seats", { codex: "yes" })).status).toBe(400);
-
-    const f = serviceFixture({ claudeTurn: fakeTurn(writes()), codexLane: { configured: () => true, available: async () => true, turn: fakeTurn(writes()).turn } });
-    expect(f.service.state().codexSeat).toEqual({ available: true, on: false });
-    expect(f.service.state().accounts.map((a) => a.label)).not.toContain("Codex");
-    const on = await f.call("PUT", "/api/auto-runs/seats", { codex: true });
-    expect(on.body.codexSeat).toEqual({ available: true, on: true });
-    expect(on.body.state?.accounts.map((a) => a.label)).toEqual(["Claude", "A1", "A3", "Codex"]);
-    const off = await f.call("PUT", "/api/auto-runs/seats", { codex: false });
-    expect(off.body.state?.accounts.map((a) => a.label)).toEqual(["Claude", "A1", "A3"]);
-  });
-});
-
 describe("an all-out queue", () => {
   const stranded = async (o: Parameters<typeof serviceFixture>[0]) => {
     const f = serviceFixture(o);
@@ -648,7 +584,7 @@ describe("an all-out queue", () => {
     expect(f.pushes.at(-1)?.body).toMatch(/Claude's limit was reached.*The hub starts the next run at/);
     // The finding went back to the queue, and the seat is paused until its reset.
     expect(f.db.findings.get(rec.finding!.id)).toMatchObject({ status: "queued" });
-    expect(f.service.state().accounts[0]).toMatchObject({ label: "Claude", pauseReason: "quota" });
+    expect(f.service.runner.ledger.pauseReason(CLAUDE_SLOT)).toBe("quota");
 
     // One minute after the reset: the pause is over, the window is fresh, and the job starts one run.
     f.advance(3_600_000 + 60_000);
@@ -669,12 +605,16 @@ describe("an all-out queue", () => {
     await expect(f.service.restartAfterReset(job)).rejects.toThrow(/Claude is paused until/);
     f.advance(3_600_000 + 60_000);
     f.reset();
-    f.service.setKillSwitch(true);
+    fs.writeFileSync(f.service.runner.stopFile, "stop");
     await expect(f.service.restartAfterReset(job)).rejects.toThrow("The kill switch is on.");
-    f.service.setKillSwitch(false);
-    f.service.setCap(1);
-    await expect(f.service.restartAfterReset(job)).rejects.toThrow(/today's cap of 1 is used up/);
-    expect(f.service.runner.ledger.runs()).toHaveLength(1);
+    fs.rmSync(f.service.runner.stopFile);
+    const ledger = f.service.runner.ledger;
+    for (let i = 0; i < 11; i++) {
+      ledger.start({ id: `old-${i}`, slot: CLAUDE_SLOT });
+      ledger.update(`old-${i}`, { status: "held" });
+    }
+    await expect(f.service.restartAfterReset(job)).rejects.toThrow(/today's cap of 12 is used up/);
+    expect(f.service.runner.ledger.runs()).toHaveLength(12);
     expect(f.pushes.at(-1)?.title).toBe("Auto runs: not restarted after the reset");
     await expect(f.service.restartAfterReset({ ...job, payload: { nothing: true } })).rejects.toThrow("The stored restart could not be read, so nothing was started.");
   });

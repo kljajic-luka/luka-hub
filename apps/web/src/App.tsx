@@ -86,7 +86,6 @@ import {
   updateThread,
   updateThreadBaton,
   followAutoRuns,
-  reportFindingExposure,
   reportNotificationPresence,
   steerAutoRun,
   addJobDetail,
@@ -2371,15 +2370,19 @@ export function App() {
         void loadWorkspaceDetails(workspaceId, created.id, ws?.kind, {
           onlyIfStale: true
         }).catch(() => undefined);
-        // Calm UI switched off (Calm 10b rollback): a draft written for this project under Calm UI
-        // moves into the new thread, so no words are left where the old screens cannot show them.
-        const scoped = draftsByThreadRef.current[homeDraftKey(workspaceId)];
-        if (opts?.draft) handleEditResend(opts.draft);
-        else if (scoped) {
-          setPromptForKey(created.id, scoped);
-          setPromptForKey(homeDraftKey(workspaceId), "");
+        if (opts?.draft) {
+          setPromptForKey(created.id, opts.draft);
+          focusNativeComposer();
+          requestAnimationFrame(() => composerRef.current?.focus({ preventScroll: true }));
+        } else {
+          // A project draft from Calm UI still follows the new thread when Calm UI is off.
+          const scoped = draftsByThreadRef.current[homeDraftKey(workspaceId)];
+          if (scoped) {
+            setPromptForKey(created.id, scoped);
+            setPromptForKey(homeDraftKey(workspaceId), "");
+          }
           composerRef.current?.focus();
-        } else composerRef.current?.focus();
+        }
         return created.id;
       } catch (err) {
         setError(err instanceof Error ? err.message : "Failed to create thread");
@@ -2388,7 +2391,6 @@ export function App() {
     },
     [
       calmUi,
-      handleEditResend,
       openNewDraft,
       workspaces,
       loadWorkspaceDetails,
@@ -3662,21 +3664,6 @@ export function App() {
     const query = params.toString();
     window.history.replaceState(null, "", `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`);
   }, []);
-
-  // Record post-merge exposures for Home, Thread, and Auto-runs (deduped per 30 min).
-  const exposureAtRef = useRef(new Map<string, number>());
-  useEffect(() => {
-    if (booting || authBlocked) return;
-    const surface = autoRunSheetOpen ? "auto-runs" : viewMode === "thread" && activeThreadId ? "thread" : "home";
-    const route = autoRunSheetOpen ? "/?autoRuns=1" : viewMode === "thread" ? "/thread" : "/";
-    const nowMs = Date.now();
-    const last = exposureAtRef.current.get(surface) ?? 0;
-    if (nowMs - last < 30 * 60_000) return;
-    exposureAtRef.current.set(surface, nowMs);
-    void reportFindingExposure({ route, surface }).catch(() => {
-      exposureAtRef.current.delete(surface);
-    });
-  }, [booting, authBlocked, autoRunSheetOpen, viewMode, activeThreadId]);
 
   // An open auto-run thread follows each new agent turn (a steer starts one) and picks up
   // the receipt when the run finishes.

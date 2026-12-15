@@ -365,8 +365,7 @@ export function attemptSpent(usage: AutoRunUsage | undefined): TokenCounts {
   return turns.slice(from).reduce((sum, t) => addTokens(sum, t.tokens), { ...NO_TOKENS });
 }
 
-export const DEFAULT_DAILY_CAP = 12;
-export const MAX_DAILY_CAP = 15;
+export const DAILY_RUN_LIMIT = 12;
 const MAX_KEPT_RUNS = 500;
 const MAX_FILES_TOUCHED = 60;
 
@@ -376,7 +375,7 @@ export function localDay(d: Date): string {
 }
 
 export function isValidCap(value: unknown): value is number {
-  return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= MAX_DAILY_CAP;
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= DAILY_RUN_LIMIT;
 }
 
 export class AutoRunLedger {
@@ -456,31 +455,6 @@ export class AutoRunLedger {
     return Math.max(0, cap - this.startedToday().filter((r) => !r.dryRun).length);
   }
 
-  /** Luka's cap from the app, when he set one. */
-  capSetting(): number | undefined {
-    const cap = this.read().settings?.cap;
-    return isValidCap(cap) ? cap : undefined;
-  }
-
-  setCap(cap: number): void {
-    if (!isValidCap(cap)) throw new Error(`The cap must be a whole number from 0 to ${MAX_DAILY_CAP}.`);
-    const data = this.read();
-    data.settings = { ...data.settings, cap };
-    this.write(data);
-  }
-
-  /** Luka's own seat order, when he set one (`seatOrder` in lanes.ts fills in the rest). */
-  seatOrderSetting(): number[] | undefined {
-    const order = this.read().settings?.seatOrder;
-    return Array.isArray(order) ? order.filter((slot) => typeof slot === "number") : undefined;
-  }
-
-  setSeatOrder(order: readonly number[]): void {
-    const data = this.read();
-    data.settings = { ...data.settings, seatOrder: [...order] };
-    this.write(data);
-  }
-
   /** Luka's global Pause switch for self-starting dispatch (ADR 0065). */
   paused(): boolean {
     return this.read().settings?.paused === true;
@@ -489,17 +463,6 @@ export class AutoRunLedger {
   setPaused(on: boolean): void {
     const data = this.read();
     data.settings = { ...data.settings, paused: on };
-    this.write(data);
-  }
-
-  /** The Codex seat's switch. Off unless Luka turned it on. */
-  codexSeat(): boolean {
-    return this.read().settings?.codexSeat === true;
-  }
-
-  setCodexSeat(on: boolean): void {
-    const data = this.read();
-    data.settings = { ...data.settings, codexSeat: on };
     this.write(data);
   }
 
@@ -540,20 +503,6 @@ export class AutoRunLedger {
     const list = (run.filesTouched ?? []).filter((f) => !files.includes(f));
     list.push(...files);
     return this.update(id, { filesTouched: list.slice(-MAX_FILES_TOUCHED) });
-  }
-
-  markSeen(ids: string[]): void {
-    if (ids.length === 0) return;
-    const data = this.read();
-    const at = this.now().toISOString();
-    let changed = false;
-    for (const run of data.runs) {
-      if (ids.includes(run.id) && !run.seenAt && run.status !== "running") {
-        run.seenAt = at;
-        changed = true;
-      }
-    }
-    if (changed) this.write(data);
   }
 
   pausedUntil(slot: number): Date | null {
