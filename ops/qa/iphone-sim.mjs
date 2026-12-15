@@ -105,6 +105,16 @@ function patchForLocalHttp(app, base) {
   sh("codesign", ["-f", "-s", "-", app]);
 }
 
+const FAKE_ENGINES = [
+  { option: "claudeFake", env: "TEST_RUNNER_QA_CLAUDE_FAKE", tests: ["ComposerUITests/test14_claudeGetsThePictureItself"] },
+  { option: "codexFake", env: "TEST_RUNNER_QA_CODEX_FAKE", tests: ["ComposerUITests/test15_codexGetsThePictureItself"] },
+  {
+    option: "agyFake",
+    env: "TEST_RUNNER_QA_AGY_FAKE",
+    tests: ["ComposerUITests/test16_antigravityGetsThePictureItself", "ComposerUITests/test17_sentFilesFollowAnEngineSwitch"],
+  },
+];
+
 async function main() {
   const o = parseArgs(process.argv.slice(2));
   if (o.help) {
@@ -158,24 +168,13 @@ async function main() {
         env.TEST_RUNNER_QA_BOUNDARY = "1";
         only.splice(0, only.length, "HomeUITests/testCalmReturnBoundary");
       }
-    } else if (o.claudeFake) {
-      // Its hub has no replayed Antigravity, so only the Claude picture test can run on it.
+    } else if (FAKE_ENGINES.some((f) => o[f.option])) {
+      // A fake engine's hub has no replayed Antigravity, so only its own picture tests can run on it.
+      const fake = FAKE_ENGINES.find((f) => o[f.option]);
       process.env.HUB_ATTACHMENTS_TEST_ONLY = "on";
-      hub = await liveHub(scratch, { claudeFake: true, realImages: true });
-      env.TEST_RUNNER_QA_CLAUDE_FAKE = "1";
-      only.splice(0, only.length, "ComposerUITests/test14_claudeGetsThePictureItself");
-    } else if (o.codexFake) {
-      // Same launcher with Codex native picture proof seeded too.
-      process.env.HUB_ATTACHMENTS_TEST_ONLY = "on";
-      hub = await liveHub(scratch, { codexFake: true, realImages: true });
-      env.TEST_RUNNER_QA_CODEX_FAKE = "1";
-      only.splice(0, only.length, "ComposerUITests/test15_codexGetsThePictureItself");
-    } else if (o.agyFake) {
-      // Same launcher with Antigravity native picture proof seeded too.
-      process.env.HUB_ATTACHMENTS_TEST_ONLY = "on";
-      hub = await liveHub(scratch, { agyFake: true, realImages: true });
-      env.TEST_RUNNER_QA_AGY_FAKE = "1";
-      only.splice(0, only.length, "ComposerUITests/test16_antigravityGetsThePictureItself", "ComposerUITests/test17_sentFilesFollowAnEngineSwitch");
+      hub = await liveHub(scratch, { [fake.option]: true, realImages: true });
+      env[fake.env] = "1";
+      only.splice(0, only.length, ...fake.tests);
     } else hub = await liveHub(scratch, { agyReplay });
     const { threads } = await (await fetch(`${hub.base}/api/threads`)).json();
     patchForLocalHttp(path.join(o.derived, "Build", "Products", "Debug-iphonesimulator", "Luka Hub.app"), hub.base);
