@@ -1,1 +1,1 @@
-Architecture (ADR 0070). Slice A11 moves the five non-Calm feature domains (auto-runs, brain, changes inspector, settings, attachments) out of `App.tsx` into `apps/web/src/features/`, Opus 5.5 high. See the A11 row in `docs/ideas/2026-12-14-target-architecture-plan.md`.
+Architecture (ADR 0070). Slice A12 waits for Calm UI slices 20 and 21: it moves thread streaming, the send path, the composer and Home out of `App.tsx` (6,557 lines after A11), Opus 5.5 high. See the A12 row in `docs/ideas/2026-12-14-target-architecture-plan.md`.
