@@ -1195,7 +1195,7 @@ async function runBrowser(chromeBin) {
     for (const [id, runCalmCheck] of [
       ["calm-rollback", async () => {
         await rollback(browser, path.join(scratch, "rollback"), proof);
-        record("calm-rollback", true, "⌘K twice during a stream, queued chip, draft, selection and Settings reload at both widths");
+        record("calm-rollback", true, "⌘K twice during a stream, queued chip, draft, selection and Settings reload at both widths; the default is on at 1440 and off at 390, an explicit off or on is kept, Settings and ⌘K roll back from the default");
       }],
       ["calm-title-bar", async () => {
         const notes = await titleBar(browser, path.join(scratch, "title-bar"), proof);

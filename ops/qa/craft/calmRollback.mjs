@@ -137,7 +137,10 @@ async function defaults(browser, base, shot) {
     await page.waitFor('[data-calm-ui="true"]');
     assert.equal(await stored(page), null);
     // Settings rolls back from the default and the choice is kept across a reload.
+    await page.sleep(600);
     await page.press("Alt+Meta+4");
+    // The shortcut can land before the page binds it. Try once more instead of guessing a longer wait.
+    await page.waitFor(setting, 4000).catch(async () => { await page.press("Alt+Meta+4"); await page.waitFor(setting, 10_000); });
     await page.waitFor(setting + "[aria-checked=true]");
     await page.click(setting);
     await page.waitFor(setting + "[aria-checked=false]");
