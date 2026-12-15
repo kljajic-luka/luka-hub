@@ -839,7 +839,8 @@ extension ComposerUITests {
     for _ in 0..<4 where !add.isHittable { app.webViews.firstMatch.swipeUp(velocity: .slow) }
     XCTAssertTrue(add.waitForExistence(timeout: 10), "Add to message is missing")
     add.tap()
-    XCTAssertTrue(pageText("Added to your message").waitForExistence(timeout: 10), "the button does not say it was added")
+    let added = app.webViews.buttons.matching(NSPredicate(format: "label CONTAINS 'Added to your message'")).firstMatch
+    XCTAssertTrue(added.waitForExistence(timeout: 10), "the button does not say it was added")
     let tile = app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'continuity-notes.md' AND NOT label BEGINSWITH 'Open'")).firstMatch
     XCTAssertTrue(tile.waitForExistence(timeout: 15), "the file did not join his draft")
     shot("continuity-file-added")
