@@ -1,6 +1,6 @@
 # Where things live
 
-Find the row, search for the symbol, then read about 100 lines around it. `App.tsx` (8,300) and `styles.css` (2,100) are never worth reading whole. Feature CSS (markdown, inspector, Auto-runs, attachments, sheets) and the tokens live in `apps/web/src/styles/`.
+Find the row, search for the symbol, then read about 100 lines around it. `App.tsx` (6,550) and `styles.css` (2,100) are never worth reading whole. Feature CSS (markdown, inspector, Auto-runs, attachments, sheets) and the tokens live in `apps/web/src/styles/`.
 
 `path#symbol` means: search for that text in that file. A test keeps every path and symbol here true (`apps/server/test/affectedChecks.test.ts`), so there are no line numbers. Keep it under 70 rows: one row per responsibility, not per file.
 
@@ -47,7 +47,7 @@ Find the row, search for the symbol, then read about 100 lines around it. `App.t
 
 | Responsibility | Start at | Tests and craft checks |
 |---|---|---|
-| App state and layout | `apps/web/src/App.tsx#export function App` | most craft checks |
+| App state and layout; the auto-runs, brain, changes and inspector, settings and attachments hooks are in `apps/web/src/features/brain/index.ts` and its four sibling folders | `apps/web/src/App.tsx#export function App` | most craft checks |
 | Sending and streaming a turn | `apps/web/src/App.tsx#runStreamingTurn`, `apps/web/src/App.tsx#consumeRunEvents`, `apps/web/src/utils/streamReducer.ts` | craft `stream-perf`, `stream-shift` |
 | Waiting for a reply: the step, the clock, the stall, the ribbed line | `apps/web/src/utils/waitingTimeline.ts#waitingLine`, `apps/web/src/components/thread/WaitingLine.tsx#ReplyPlaceholder` | `apps/web/test/waitingTimeline.test.ts`, `ops/qa/scripts/waiting-timeline.mjs`, craft `stream-shift` |
 | The queue of follow-ups | `apps/web/src/App.tsx#sendQueuedPrompt`, `apps/web/src/utils/followUps.ts` | craft `composer`, `calm-rollback` |
