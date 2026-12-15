@@ -84,7 +84,7 @@ If neither Vitest nor a `qa-script` can express your finding (native code in `ap
 ## 4. Build and verify
 
 - Build it through the app's normal entry point. Follow the repo's conventions, and keep existing user data and supported behavior working.
-- `apps/web/src/App.tsx` and `apps/server/src/server.ts` are large and every run touches them, so parallel changes collide there. Keep your edits in them to wiring (a few lines), and put the logic in a new component, hook or module. The board shows which files the other runs are editing.
+- `apps/web/src/App.tsx` and `apps/server/src/app.ts` are touched by every run, so parallel changes collide there. Keep your edits in them to wiring (a few lines), and put the logic in a new component, hook or module (`apps/server/src/modules/<name>/`). The board shows which files the other runs are editing.
 - Where work takes time, acknowledge the action immediately, say what is happening, and give the user a way to recover if it fails.
 - Repeat the workflow with realistic data. Check the acceptance test and the edge case most likely to break. Check keyboard use, touch and Reduce Motion where relevant. Your proof is the regression test; add more tests in later commits if the change needs them.
 - When the change is visible (or touches `apps/web/src`), take the final screenshots with the QA kit into `<run folder>/shots` and look at them: Luka sees them next to your receipt on his phone, and the runner requires the head screenshot audit (no console errors, HTTP errors, horizontal overflow or contrast failures) to pass for web-affecting changes.

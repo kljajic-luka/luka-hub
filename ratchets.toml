@@ -3,9 +3,14 @@
 # Report-only files warn without blocking open Calm UI slices (08-20) until slices A9/A11.
 
 [files."apps/server/src/server.ts"]
-max_lines = 3844
+max_lines = 2
 mode = "enforce"
-hint = "Extract routes/helpers into apps/server/src/infra/ or apps/server/src/modules/* (ADR 0070 slices A2-A8)."
+hint = "Only a re-export of app.ts stays here; put code in apps/server/src/modules/* (ADR 0070 A8)."
+
+[files."apps/server/src/app.ts"]
+max_lines = 148
+mode = "enforce"
+hint = "app.ts only composes the hub; put setup in modules/<x>/setup.ts and routes in modules/<x>/routes.ts (ADR 0070 A8)."
 
 [files."apps/server/src/db.ts"]
 max_lines = 3519
@@ -33,17 +38,17 @@ mode = "report"
 hint = "Report-only during open Calm UI slices (08-20); extract feature CSS in slice A9."
 
 [metrics.jscpd_clone_percent]
-max = 7.89
+max = 7.74
 mode = "enforce"
 hint = "Extract duplicated code into a shared helper instead of copy-pasting (target <= 3% per ADR 0070)."
 
 [metrics.knip_unused_exports]
-max = 343
+max = 342
 mode = "enforce"
 hint = "Remove unused exports instead of leaving dead symbols behind (target 0 by end of Group A)."
 
 [metrics.knip_unused_types]
-max = 207
+max = 204
 mode = "enforce"
 hint = "Remove unused exported types instead of leaving dead types behind (target 0 by end of Group A)."
 
