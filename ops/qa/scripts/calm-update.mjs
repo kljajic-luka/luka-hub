@@ -3,6 +3,7 @@ export default async function ({ page, base, width, assert, shot }) {
   await page.addInitScript(`
     if (${width} < 768) {
       window.__lukaNativeCalmUi = true;
+      window.open = () => null; // Exercise the fallback sheet in this document.
       window.__lukaCalmRoot = window.__lukaNativeSheet = 1;
       window.webkit = { messageHandlers: { lukaApp: { postMessage() {} } } };
     }
@@ -26,10 +27,30 @@ export default async function ({ page, base, width, assert, shot }) {
   await shot("before");
   const refresh = (patch) => page.evaluate(`(() => {
     window.update = { enabled: true, running: "abc", behind: 1, canApply: true,
-      status: "idle", blockers: [], ...${JSON.stringify(patch)} };
+      status: "idle", blockers: [], changes: [], native: {}, latest: "def", ...${JSON.stringify(patch)} };
     document.dispatchEvent(new Event("visibilitychange"));
   })()`);
   await refresh({ behind: 0 });
+  if (width < 768) {
+    const cardButton = 'section[aria-labelledby="hub-update-heading"] button';
+    await page.click("[data-phone-inbox]");
+    await page.waitFor('[data-inbox-entry="update"]');
+    await page.click('[data-inbox-entry="update"]');
+    await page.waitFor('[aria-label="Preview"]');
+    await refresh({ canApply: false, blockers: ["A chat is working."] });
+    await page.waitFor(cardButton + ":disabled");
+    assert.ok(await page.evaluate('document.body.innerText.includes("A chat is working.")'));
+    assert.equal(await page.evaluate("window.posts"), 0);
+    assert.equal(await page.evaluate(`document.querySelectorAll('${available},${current}').length`), 0);
+    await refresh({});
+    await page.waitFor(cardButton + ":enabled");
+    await shot("after");
+    await page.click(cardButton);
+    await page.sleep(250);
+    assert.equal(await page.evaluate("window.posts"), 1);
+    assert.equal(await page.evaluate(`document.querySelector('${cardButton}')`), null);
+    return;
+  }
   await page.waitFor(current + ":disabled");
   await refresh({ canApply: false, blockers: ["A chat is working."] });
   await page.waitFor(available);

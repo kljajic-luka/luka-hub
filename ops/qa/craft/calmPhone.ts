@@ -15,24 +15,25 @@ const field = 'textarea[aria-label="Message"]';
 const header = '[data-craft="thread-header"]';
 const chrome = await launchChrome(findChrome(), join(dir, "chrome"));
 const browser = await connect(chrome.wsUrl);
+const checkHeader = async (page: Awaited<ReturnType<typeof openCalmPage>>, count: number) => {
+  const sizes = await page.evaluate(
+    `[...document.querySelectorAll('${header} button')].filter(b=>b.offsetWidth).map(b=>[b.offsetWidth,b.offsetHeight])`
+  );
+  assert.equal(sizes.length, count, JSON.stringify(sizes));
+  assert(
+    sizes.every(([w, h]) => w >= 44 && h >= 44),
+    JSON.stringify(sizes)
+  );
+};
+
 try {
   await withHub(join(dir, "hub"), { calmFixture: "idle" }, async (hub) => {
     const page = await openCalmPage(browser, hub.base, { width: 390, thread: false });
-    const checkHeader = async (count: number) => {
-      const sizes = await page.evaluate(
-        `[...document.querySelectorAll('${header} button')].filter(b=>b.offsetWidth).map(b=>[b.offsetWidth,b.offsetHeight])`
-      );
-      assert.equal(sizes.length, count, JSON.stringify(sizes));
-      assert(
-        sizes.every(([w, h]) => w >= 44 && h >= 44),
-        JSON.stringify(sizes)
-      );
-    };
     const escape = async () => {
       await page.press("Escape");
       await page.sleep(400);
     };
-    await checkHeader(3);
+    await checkHeader(page, 2);
     await setDraft(page, "Home draft");
     await clickDrawn(page, inbox);
     await page.click('[data-inbox-filter="followUp"]');
@@ -55,9 +56,14 @@ try {
     assert(await page.evaluate(`document.activeElement.matches('${projects}')`));
     await openSampleThread(page, 390);
     await page.sleep(400);
-    await checkHeader(4);
+    await checkHeader(page, 3);
     await clickDrawn(page, '[data-craft="title-menu"]');
     await page.waitFor('[data-menu-item="search"]');
+    await clickDrawn(page, '[data-menu-item="update"]');
+    await page.waitFor('[aria-label="Preview"]');
+    assert.equal(await page.evaluate(`document.querySelector('[aria-label="Preview"] h2').innerText`), "Hub update");
+    await escape();
+    assert(await page.evaluate('document.activeElement.dataset.inboxEntry==="update"'));
     await escape();
     await clickDrawn(page, 'button[aria-label^="Open inspector"]');
     await page.waitFor('[role="dialog"]');
@@ -138,9 +144,11 @@ try {
   });
   await withHub(join(dir, "active"), { calmFixture: "active" }, async (hub) => {
     const active = await openCalmPage(browser, hub.base, { width: 390, thread: false });
+    await checkHeader(active, 2);
     await openSampleThread(active, 390);
     await active.waitFor('[data-craft="title-menu"]');
     await active.waitFor('[data-review-badge]');
+    await checkHeader(active, 3);
     assert.deepEqual(await accessibilityIssues(active), []);
     await active.close();
   });
