@@ -288,6 +288,24 @@ async function safeDestination(root: string, relPath: string, allowAbsent = true
   return false;
 }
 
+/**
+ * What is on disk where an output's row points: its own regular file ("file"), nothing
+ * ("absent"), or something the hub must not touch ("protected"): a link, a folder, a hidden
+ * name, or a path that leads out of the run's own outputs folder, even through a folder that
+ * was swapped for a link after the run.
+ */
+export async function outputFileState(hubDir: string, record: Pick<RunOutputRecord, "runId" | "relPath">): Promise<"file" | "absent" | "protected"> {
+  if (!SAFE_RUN_ID_RE.test(record.runId)) return "protected";
+  const root = getRunOutputsDir(hubDir, record.runId);
+  try {
+    resolveSafePath(root, record.relPath);
+  } catch {
+    return "protected";
+  }
+  if (await safeDestination(root, record.relPath, false)) return "file";
+  return (await safeDestination(root, record.relPath, true)) ? "absent" : "protected";
+}
+
 export async function markMissingOutputs(hubDir: string, outputs: RunOutputRecord[]) {
   // Only response copies are annotated. A restored file is available on the next read.
   await Promise.all(outputs.map(async output => {
