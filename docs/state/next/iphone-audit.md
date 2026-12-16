@@ -1,3 +1,3 @@
-iPhone audit: 54 findings and 23 small things are written, nothing decided. Next is session 02, the rest of the walkthrough in the simulator (attachments first, then dark mode and losing the hub), on Fable 5.2 high. Session 03 decides the findings with Luka.
+iPhone audit: 72 findings and 28 small things are written, nothing decided. Session 02 is done. Next is session 03, deciding the findings with Luka, on any machine, Fable 5.2 high. Session 04 builds and is written by 03.
 
-Findings, coverage and the copy-paste kickoffs for 02 and 03: `docs/ideas/2026-12-16-iphone-audit-findings.md`, section "Next sessions". Session 02 needs a Mac with Xcode. Session 03 can run anywhere, also before 02, if it leaves the unjudged areas open. Session 04 builds and is written by 03.
+Findings, coverage and the copy-paste kickoff for 03: `docs/ideas/2026-12-16-iphone-audit-findings.md`, section "Next sessions". F55 is a send bug (the heavy send question can send a cut message); it heads the ten.
