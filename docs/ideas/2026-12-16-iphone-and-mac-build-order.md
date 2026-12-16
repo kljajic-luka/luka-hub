@@ -26,6 +26,8 @@ The [Calm 12b and 13 kickoffs](2026-12-14-home-workspace/kickoffs.md) remain in 
 
 F55. Run this slice only. Reproduce the 27-character prompt turning into seven with delayed draft delivery, a heavy file and a test engine. Trace ComposerModel, NativeComposerDock, App.tsx, attachments/send.ts and turnInputs.ts through confirmation, queue and retry. Identify the actual race. Bind the approved words and file choices to the correct revision and engine. Reject or reconfirm changed inputs and never clear a newer draft. Test immediate and delayed sends, paste then delete, reorder, engine change, double tap, cancellation and a late response. Prove the exact engine input once and no unintended residual send. Keep the flag off. Stop if any confirmation can send different text.
 
+**Status:** built 2026-12-16. The race: a busy page echoed the bar's own older keystroke back after 16 keys, and Send anyway re-ran the send captured when it asked.
+
 ### 02. Preserve drafts during edits
 
 F67. Run only the separate sent-message editor in MessageList and the composer bridge. Show Cancel and Send as new message. Keep queued edits distinct. Restore the unrelated draft, attachment order, selection and newer revisions on success, failure, cancellation, thread switch and background. Exercise conflicts on two clients. Update TX17.

@@ -1,3 +1,4 @@
+import type { HeavySendConsent } from "../../utils/attachmentReview.ts";
 import { homeDraftKey, LEGACY_HOME_DRAFT } from "../../utils/draftRouting.ts";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { cancelTileUpload, clearStrip, closeTileViewer, createAttachmentStripFixtures, dismissUndo, moveTileByDelta, openTileViewer, removeTile, reorderTile, retryTile, revokePreviewUrls, syncStripWithServerDraft, undoRemoveTile, updateTileInPlace, type AttachmentStripState } from "../../utils/attachmentTileStrip.ts";
@@ -37,7 +38,7 @@ export function useAttachmentStrip({ activeThreadId, activeWorkspaceId, draftKey
   const pendingCaretRef = useRef<{ key: string; caret: number } | null>(null);
   const attachmentUploadManagerRef = useRef<AttachmentUploadManager | null>(null);
   const isMobileUploadRef = useRef(false);
-  const approvedHeavyKeyRef = useRef<string | null>(null);
+  const approvedHeavyKeyRef = useRef<HeavySendConsent | null>(null);
   const [pictureSecretApprovals, setPictureSecretApprovals] = useState<string[]>([]);
   const pictureSecretApprovalsRef = useRef<string[]>([]);
   pictureSecretApprovalsRef.current = pictureSecretApprovals;

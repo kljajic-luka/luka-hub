@@ -117,6 +117,32 @@ describe("native composer bridge (ADR 0048 F4)", () => {
     expect(origin.shouldSend("t1", "")).toBe(true);
     expect(origin.shouldSend("t1", "a")).toBe(true); // that keystroke was void once the page wrote
   });
+
+  it("never sends back an old keystroke however far a busy page falls behind (F55)", () => {
+    // iPhone audit F55: with a heavy file attached the page rendered "Where d" after the bar had
+    // typed twenty more keys. Only the last 16 were remembered, so "Where d" went back to the bar,
+    // Send posted it, and Send anyway sent 7 of 27 characters.
+    const words = "Where does the tempo drift?";
+    const origin = createTextOrigin();
+    expect(origin.shouldSend("t1", "")).toBe(true);
+    for (let i = 1; i <= words.length; i += 1) origin.typed("t1", words.slice(0, i));
+    expect(origin.shouldSend("t1", "Where d")).toBe(false);
+    expect(origin.shouldSend("t1", words)).toBe(false);
+    // The page's own change after that still goes to the bar.
+    expect(origin.shouldSend("t1", "")).toBe(true);
+  });
+
+  it("never sends back a long paste the bar already deleted", () => {
+    const paste = "x".repeat(5000);
+    const origin = createTextOrigin();
+    expect(origin.shouldSend("t1", "")).toBe(true);
+    origin.typed("t1", paste);
+    origin.typed("t1", "");
+    for (const text of ["N", "No", "Now", "Now ", "Now t", "Now ty", "Now typ", "Now typi", "Now typin", "Now typing",
+      "Now typing a", "Now typing a s", "Now typing a sh", "Now typing a sho", "Now typing a shor", "Now typing a short"]) origin.typed("t1", text);
+    expect(origin.shouldSend("t1", paste)).toBe(false);
+    expect(origin.shouldSend("t1", "Now typing a short")).toBe(false);
+  });
 });
 
 describe("the ＋ menu", () => {

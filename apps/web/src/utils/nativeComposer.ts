@@ -226,6 +226,9 @@ export function onNativeComposerMessage(handler: (message: NativeComposerMessage
   };
 }
 
+/** Far more keystrokes than a page can fall behind before it renders again. */
+const MAX_PENDING_KEYSTROKES = 4096;
+
 /**
  * Which side wrote the text last. The bar sends every keystroke; the page must not send
  * those back (a late echo would overwrite newer typing), only its own changes: a cleared
@@ -236,8 +239,10 @@ export function createTextOrigin() {
   let fromBar: string | null = null;
   /**
    * Keystrokes the page has not reported back yet. React runs its text effect after a render,
-   * and the next keystroke can arrive first: the effect then holds an older text than the bar,
-   * and sending that would take the newest letters out of the field.
+   * and the next keystrokes can arrive first: the effect then holds an older text than the bar,
+   * and sending that would take the newest letters out of the field. A busy page (a heavy file,
+   * a long thread) can fall many keys behind, so every keystroke since the page last caught up
+   * counts (F55: with only the last 16 kept, "Where d" went back to the bar and was sent).
    */
   let pending: Array<{ key: string; text: string }> = [];
   return {
@@ -245,7 +250,9 @@ export function createTextOrigin() {
     typed(k: string, text: string) {
       key = k;
       fromBar = text;
-      pending = [...pending, { key: k, text }].slice(-16);
+      pending.push({ key: k, text });
+      // Only a bound on memory: the page catches up on its next render and empties this.
+      if (pending.length > MAX_PENDING_KEYSTROKES) pending.splice(0, pending.length - MAX_PENDING_KEYSTROKES);
     },
     /** True when the page should send `text` for `k` to the bar. */
     shouldSend(k: string, text: string): boolean {
