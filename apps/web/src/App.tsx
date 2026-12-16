@@ -104,7 +104,7 @@ import {
   MissingBytesNotice
 } from "./components/composer/AttachmentPlusMenu.tsx";
 import { AttachmentTileStrip } from "./components/composer/AttachmentTileStrip.tsx";
-import { extractHeavySendError, isHeavySendApprovalValid } from "./utils/attachmentReview.ts";
+import { extractHeavySendError, heavySendConsentHolds, heavySendFilesSignature, isHeavySendApprovalValid, type HeavySendConsent } from "./utils/attachmentReview.ts";
 import { countDraggedFilesHint, hasFileDragPayload } from "./utils/attachmentDrop.ts";
 import { getOrCreateAttachmentDeviceId } from "./utils/attachmentDraftSync.ts";
 import { attachmentSendLabel, filterPictureSecretApprovals, pictureSecretApprovalsFromReceipts, planAttachmentSend, type AttachmentSendFiles, type AttachmentSendPlan } from "./utils/attachmentSend.ts";
@@ -3204,11 +3204,14 @@ export function App() {
    * Queues a follow-up with files. The chip is there and the composer is free at once; the
    * hub takes the files in the same step as it lets go of the draft, so they are never loose.
    */
-  const { queueWithFiles, moveDraftHere, takeBackWithFiles, removeQueued } = useAttachmentQueue({ attachmentStripKey, flushDraftForSend, updateQueuedPrompts, setPromptForKey, attachmentStripsRef, setAttachmentStripsByKey, settleTakenDraft, joinServerDraft, showToast, dropFollowUp, finishSentDraft, runsByThreadRef, stopGeneration, goneFollowUpsRef, scheduleAttachmentDraftSync, setHeavySendPrompt, attachmentStripHandlers, approvedHeavyKeyRef, handleSend, loadThreadMessages, attachmentSyncTimersRef, hydratedAttachmentDraftKeysRef, attachmentDraftTargetRef, attachmentPromptKeyRef, attachmentDraftRevisionRef, setPictureSecretApprovals, composerRef, draftKeyRef, activeThreadIdRef, workspaces, activeWorkspaceIdRef, tidyRef, sendingKeysRef, pendingSendsRef, voiceDraftKeyRef, draftsByThreadRef, activeStripKeyRef, selectedAgentByThreadRef, setDraftsByThread, setSelectedAgentByThread, setActiveWorkspaceId, loadWorkspaceDetails });
+  // "Send anyway" calls the send of the moment he answers, never the one from when it asked (F55).
+  const handleSendRef = useRef(handleSend);
+  handleSendRef.current = handleSend;
+  const { queueWithFiles, moveDraftHere, takeBackWithFiles, removeQueued } = useAttachmentQueue({ attachmentStripKey, flushDraftForSend, updateQueuedPrompts, setPromptForKey, attachmentStripsRef, setAttachmentStripsByKey, settleTakenDraft, joinServerDraft, showToast, dropFollowUp, finishSentDraft, runsByThreadRef, stopGeneration, goneFollowUpsRef, scheduleAttachmentDraftSync, setHeavySendPrompt, attachmentStripHandlers, handleSendRef, loadThreadMessages, attachmentSyncTimersRef, hydratedAttachmentDraftKeysRef, attachmentDraftTargetRef, attachmentPromptKeyRef, attachmentDraftRevisionRef, setPictureSecretApprovals, composerRef, draftKeyRef, activeThreadIdRef, workspaces, activeWorkspaceIdRef, tidyRef, sendingKeysRef, pendingSendsRef, voiceDraftKeyRef, draftsByThreadRef, activeStripKeyRef, selectedAgentByThreadRef, setDraftsByThread, setSelectedAgentByThread, setActiveWorkspaceId, loadWorkspaceDetails });
 
   /** "Move this draft here" (Calm 10b, R23): the only way a draft changes project. */
 
-  async function handleSend(e?: FormEvent, opts: { steer?: boolean; heavySendApproval?: string } = {}) {
+  async function handleSend(e?: FormEvent, opts: { steer?: boolean; consent?: HeavySendConsent } = {}) {
     e?.preventDefault();
     const trimmed = prompt.trim();
     const stripTiles = attachmentStripsRef.current[attachmentStripKey]?.tiles ?? [];
@@ -3259,7 +3262,30 @@ export function App() {
       return;
     }
     const isQueueing = Boolean(activeThread && runsByThreadRef.current[activeThread.id]);
-    let heavySendApproval = opts.heavySendApproval ?? undefined;
+    // A yes binds the words, the draft, the engine and the ordered files (ADR 0075 F55).
+    const consentNow = {
+      draftKey,
+      words: trimmed,
+      engine: selectedAgent,
+      files: heavySendFilesSignature(files?.items ?? [])
+    };
+    if (opts.consent && !heavySendConsentHolds(opts.consent, consentNow)) {
+      // Something changed while the question was open: send nothing, keep every word and file.
+      showToast("Your message changed after you confirmed. Nothing was sent: check it, then send again.");
+      return;
+    }
+    let heavySendApproval = opts.consent?.approvalKey;
+    if (opts.consent) approvedHeavyKeyRef.current = opts.consent;
+    /** One "Send anyway" sends once, with the send of the moment he answers. */
+    const confirmOnce = (approvalKey: string, key = consentNow.draftKey) => {
+      let answered = false;
+      return () => {
+        if (answered) return;
+        answered = true;
+        setHeavySendPrompt(null);
+        void handleSendRef.current(undefined, { steer: opts.steer, consent: { ...consentNow, approvalKey, draftKey: key } });
+      };
+    };
     if (files) {
       const currentPreview =
         attachmentPreview &&
@@ -3282,8 +3308,9 @@ export function App() {
         return;
       }
       if (currentPreview?.heavy.required && !heavySendApproval) {
-        if (isHeavySendApprovalValid(approvedHeavyKeyRef.current, currentPreview)) {
-          heavySendApproval = approvedHeavyKeyRef.current ?? undefined;
+        const remembered = approvedHeavyKeyRef.current;
+        if (heavySendConsentHolds(remembered, consentNow) && isHeavySendApprovalValid(remembered.approvalKey, currentPreview)) {
+          heavySendApproval = remembered.approvalKey;
         } else {
           const firstTileId = stripTiles[0]?.item.clientItemId;
           setHeavySendPrompt({
@@ -3291,6 +3318,7 @@ export function App() {
             engine: currentPreview.engine,
             engineLabel: getAgentVisual(currentPreview.engine).shortName,
             actionLabel: isQueueing ? "Queue anyway" : "Send anyway",
+            words: trimmed,
             ...(firstTileId
               ? {
                   onReviewFiles: () => {
@@ -3299,11 +3327,7 @@ export function App() {
                   }
                 }
               : {}),
-            onConfirm: () => {
-              approvedHeavyKeyRef.current = currentPreview.heavy.approvalKey;
-              setHeavySendPrompt(null);
-              void handleSend(undefined, { steer: opts.steer, heavySendApproval: currentPreview.heavy.approvalKey });
-            },
+            onConfirm: confirmOnce(currentPreview.heavy.approvalKey),
             onCancel: () => setHeavySendPrompt(null)
           });
           return;
@@ -3616,6 +3640,7 @@ export function App() {
             engine: heavyErr.engine,
             engineLabel: getAgentVisual(heavyErr.engine).shortName,
             actionLabel: "Send anyway",
+            words: trimmed,
             ...(firstTileId
               ? {
                   onReviewFiles: () => {
@@ -3624,11 +3649,8 @@ export function App() {
                   }
                 }
               : {}),
-            onConfirm: () => {
-              approvedHeavyKeyRef.current = heavyErr.heavy.approvalKey;
-              setHeavySendPrompt(null);
-              void handleSend(undefined, { steer: opts.steer, heavySendApproval: heavyErr.heavy.approvalKey });
-            },
+            // The draft lives under the new thread's own key once it has one.
+            onConfirm: confirmOnce(heavyErr.heavy.approvalKey, keys[keys.length - 1]),
             onCancel: () => setHeavySendPrompt(null)
           });
           return;

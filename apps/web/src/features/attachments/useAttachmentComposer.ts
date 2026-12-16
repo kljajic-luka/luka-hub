@@ -10,7 +10,7 @@ import { previewAttachmentSend } from "../../api.ts";
 import { turnPersonaFor } from "../../utils/personas.ts";
 import { isReadingPictures, PICTURE_READING_MAX_RETRIES, PICTURE_READING_RETRY_MS } from "../../utils/attachmentPictures.ts";
 import { appendWords, screenshotChips, type ScreenshotChip } from "../../utils/screenshotChips.ts";
-import { buildAttachmentCostHint } from "../../utils/attachmentReview.ts";
+import { buildAttachmentCostHint, type HeavySendConsent } from "../../utils/attachmentReview.ts";
 import { createAttachmentUploadManager, type AttachmentUploadManager } from "../../utils/attachmentUploader.ts";
 import { postNativeAttachmentPicker, type NativeAttachedFilePayload, type NativeAttachmentSource } from "../../utils/nativeComposer.ts";
 import { decodeBase64ToFile, unavailableSourceMessage, type AttachmentIntakeSource } from "../../utils/attachmentIntake.ts";
@@ -26,7 +26,7 @@ interface UseAttachmentComposerInputs {
   selectedAgent: string;
   activeAccountModel: string | undefined;
   pictureSecretApprovals: string[];
-  approvedHeavyKeyRef: RefObject<string | null>;
+  approvedHeavyKeyRef: RefObject<HeavySendConsent | null>;
   attachmentStripKey: string;
   selectedPersona: string;
   activeWorkspaceId: string;

@@ -7,7 +7,7 @@ import type { ThreadMode, ThreadRecord, WorkspaceKind, WorkspaceWithMeta } from 
 import { newTileId, updateStripMapForKey, type FlushedDraft } from "./stripMap.ts";
 import { getOrCreateAttachmentDeviceId } from "../../utils/attachmentDraftSync.ts";
 import { ApiError, errorCode, queueFollowUp, removeFollowUp, takeBackFollowUp } from "../../api.ts";
-import { extractHeavySendError } from "../../utils/attachmentReview.ts";
+import { extractHeavySendError, heavySendFilesSignature, type HeavySendConsent } from "../../utils/attachmentReview.ts";
 import { getAgentVisual } from "../../utils/format.ts";
 import { focusNativeComposer } from "../../utils/nativeComposer.ts";
 import { homeDraftWorkspace, isHomeDraftKey, planDraftMove, type PendingSend } from "../../utils/draftRouting.ts";
@@ -33,8 +33,8 @@ interface UseAttachmentQueueInputs {
   scheduleAttachmentDraftSync: (key: string, delayMs?: number) => void;
   setHeavySendPrompt: (value: SetStateAction<HeavySendPromptState | null>) => void;
   attachmentStripHandlers: { onRemove: (clientItemId: string) => void; onUndo: () => void; onDismissUndo: () => void; onReorder: (fromIndex: number, toIndex: number) => void; onSelectPages: (clientItemId: string, pages: number[] | null) => void; onSelectSize: (clientItemId: string, size: AttachmentImageSize) => void; onSelectMode: (clientItemId: string, mode: AttachmentPictureMode) => void; onApprovePictureSecret: (approvalKey: string) => void; onRevokePictureSecret: (approvalKey: string) => void; onMoveDelta: (clientItemId: string, delta: -1 | 1) => void; onCancel: (clientItemId: string) => void; onRetry: (clientItemId: string) => void; onOpenViewer: (clientItemId: string) => void; onCloseViewer: () => void; };
-  approvedHeavyKeyRef: RefObject<string | null>;
-  handleSend: (e?: FormEvent, opts?: { steer?: boolean; heavySendApproval?: string; }) => Promise<void>;
+  /** The send of the moment: an answer given later must not run an older one (F55). */
+  handleSendRef: RefObject<(e?: FormEvent, opts?: { steer?: boolean; consent?: HeavySendConsent; }) => Promise<void>>;
   loadThreadMessages: (threadId: string, opts?: { syncSelectedAgent?: boolean; }) => Promise<ThreadRecord>;
   attachmentSyncTimersRef: RefObject<Record<string, number>>;
   hydratedAttachmentDraftKeysRef: RefObject<Set<string>>;
@@ -60,7 +60,7 @@ interface UseAttachmentQueueInputs {
   loadWorkspaceDetails: (wsId: string, threadId?: string | null, wsKindHint?: WorkspaceKind, opts?: { onlyIfStale?: boolean; }) => Promise<void>;
 }
 
-export function useAttachmentQueue({ attachmentStripKey, flushDraftForSend, updateQueuedPrompts, setPromptForKey, attachmentStripsRef, setAttachmentStripsByKey, settleTakenDraft, joinServerDraft, showToast, dropFollowUp, finishSentDraft, runsByThreadRef, stopGeneration, goneFollowUpsRef, scheduleAttachmentDraftSync, setHeavySendPrompt, attachmentStripHandlers, approvedHeavyKeyRef, handleSend, loadThreadMessages, attachmentSyncTimersRef, hydratedAttachmentDraftKeysRef, attachmentDraftTargetRef, attachmentPromptKeyRef, attachmentDraftRevisionRef, setPictureSecretApprovals, composerRef, draftKeyRef, activeThreadIdRef, workspaces, activeWorkspaceIdRef, tidyRef, sendingKeysRef, pendingSendsRef, voiceDraftKeyRef, draftsByThreadRef, activeStripKeyRef, selectedAgentByThreadRef, setDraftsByThread, setSelectedAgentByThread, setActiveWorkspaceId, loadWorkspaceDetails }: UseAttachmentQueueInputs) {
+export function useAttachmentQueue({ attachmentStripKey, flushDraftForSend, updateQueuedPrompts, setPromptForKey, attachmentStripsRef, setAttachmentStripsByKey, settleTakenDraft, joinServerDraft, showToast, dropFollowUp, finishSentDraft, runsByThreadRef, stopGeneration, goneFollowUpsRef, scheduleAttachmentDraftSync, setHeavySendPrompt, attachmentStripHandlers, handleSendRef, loadThreadMessages, attachmentSyncTimersRef, hydratedAttachmentDraftKeysRef, attachmentDraftTargetRef, attachmentPromptKeyRef, attachmentDraftRevisionRef, setPictureSecretApprovals, composerRef, draftKeyRef, activeThreadIdRef, workspaces, activeWorkspaceIdRef, tidyRef, sendingKeysRef, pendingSendsRef, voiceDraftKeyRef, draftsByThreadRef, activeStripKeyRef, selectedAgentByThreadRef, setDraftsByThread, setSelectedAgentByThread, setActiveWorkspaceId, loadWorkspaceDetails }: UseAttachmentQueueInputs) {
   async function queueWithFiles(
     item: QueuedPrompt & { files: AttachmentSendFiles; mode: ThreadMode },
     promptText: string,
@@ -139,11 +139,21 @@ export function useAttachmentQueue({ attachmentStripKey, flushDraftForSend, upda
       const heavyErr = err instanceof ApiError ? extractHeavySendError(err.body) : null;
       if (heavyErr) {
         const firstTileId = attachmentStripsRef.current[key]?.tiles[0]?.item.clientItemId;
+        // The yes is for these words, files and engine in this draft: the send checks them again.
+        const consent: HeavySendConsent = {
+          approvalKey: heavyErr.heavy.approvalKey,
+          draftKey: threadId,
+          words: text,
+          engine: item.agent,
+          files: heavySendFilesSignature(files.items)
+        };
+        let answered = false;
         setHeavySendPrompt({
           heavy: heavyErr.heavy,
           engine: heavyErr.engine,
           engineLabel: getAgentVisual(heavyErr.engine).shortName,
           actionLabel: "Queue anyway",
+          words: text,
           ...(firstTileId
             ? {
                 onReviewFiles: () => {
@@ -153,9 +163,10 @@ export function useAttachmentQueue({ attachmentStripKey, flushDraftForSend, upda
               }
             : {}),
           onConfirm: () => {
-            approvedHeavyKeyRef.current = heavyErr.heavy.approvalKey;
+            if (answered) return;
+            answered = true;
             setHeavySendPrompt(null);
-            void handleSend(undefined, { steer, heavySendApproval: heavyErr.heavy.approvalKey });
+            void handleSendRef.current(undefined, { steer, consent });
           },
           onCancel: () => setHeavySendPrompt(null)
         });

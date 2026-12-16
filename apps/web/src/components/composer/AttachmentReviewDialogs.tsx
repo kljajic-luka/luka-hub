@@ -14,6 +14,8 @@ export interface HeavySendPromptState {
   engine: string;
   engineLabel: string;
   actionLabel: "Send anyway" | "Queue anyway" | "Continue anyway" | "Retry anyway";
+  /** The exact words this yes sends (ADR 0075 F55). Left out where the words are already in the thread. */
+  words?: string;
   onConfirm: () => void;
   onReviewFiles?: () => void;
   onCancel: () => void;
@@ -53,8 +55,19 @@ export function HeavySendDialog({ prompt }: { prompt: HeavySendPromptState | nul
         <>
           <p className="text-ui text-fg-2">
             Sending to <span className="font-medium text-fg">{prompt.engineLabel}</span> adds{" "}
-            {summaryParts.join(" and ")}. Your yes applies only to these files, order and engine.
+            {summaryParts.join(" and ")}.{" "}
+            {!prompt.words
+              ? "Your yes applies only to these files, order and engine."
+              : "Your yes applies only to these words, files, order and engine."}
           </p>
+          {prompt.words ? (
+            <blockquote
+              data-heavy-send-words
+              className="mt-3 line-clamp-3 whitespace-pre-wrap break-words border-l-2 border-hairline-strong pl-3 text-ui text-fg"
+            >
+              {prompt.words}
+            </blockquote>
+          ) : null}
 
           <div className="mt-4 flex flex-wrap items-center justify-end gap-2">
             <button

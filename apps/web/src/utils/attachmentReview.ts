@@ -118,3 +118,37 @@ export function isHeavySendApprovalValid(
   if (!preview || !preview.heavy.required) return true;
   return Boolean(approvedKey && approvedKey === preview.heavy.approvalKey);
 }
+
+/**
+ * What one "Send anyway" was given for (ADR 0064 §9, extended by ADR 0075 F55): these words,
+ * in this draft, to this engine, with these files in this order. The yes sends exactly this
+ * once; anything that changed since asks again.
+ */
+export interface HeavySendConsent {
+  approvalKey: string;
+  draftKey: string;
+  words: string;
+  engine: string;
+  files: string;
+}
+
+/** The ordered files and their page choices, as one comparable string. */
+export function heavySendFilesSignature(
+  items: readonly { attachmentId: string; selection?: unknown }[]
+): string {
+  return JSON.stringify(items.map((item) => [item.attachmentId, item.selection ?? null]));
+}
+
+/** True only when the send now is the one the yes was given for. */
+export function heavySendConsentHolds(
+  consent: HeavySendConsent | null | undefined,
+  now: Omit<HeavySendConsent, "approvalKey">
+): consent is HeavySendConsent {
+  return Boolean(
+    consent &&
+      consent.draftKey === now.draftKey &&
+      consent.words === now.words &&
+      consent.engine === now.engine &&
+      consent.files === now.files
+  );
+}

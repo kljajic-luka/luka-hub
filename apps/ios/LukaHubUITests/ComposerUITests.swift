@@ -507,6 +507,44 @@ extension ComposerUITests {
     shot("native-heavy-sent")
   }
 
+  /// iPhone audit F55: words typed next to a heavy file and sent a second later go out whole and
+  /// once. Before the fix a busy page sent "Where d", 7 of 27 characters, after "Send anyway".
+  func test19_sendAnywaySendsTheExactWordsOnce() throws {
+    let policy = hub("GET", "/api/me")["policy"] as? [String: Any]
+    try XCTSkipIf(policy?["attachments"] as? Bool != true, "Set HUB_ATTACHMENTS_TEST_ONLY=on to run the file checks.")
+    let title = "Practice streaks on the home screen"
+    let thread = try XCTUnwrap(threads[title])
+    let words = "Where does the tempo drift?"
+    let heavyText = Array(repeating: "2026-12-16T10:00:00Z tempo drift sample line\n", count: 1800).joined()
+    for round in 1...3 {
+      let file = "drift-\(round).log"
+      draft(thread, file: file, words: "", text: heavyText)
+      // The native bar and its bridge are the same in Calm UI, whose native drawer openThread does not drive.
+      launch()
+      openThread(title, clear: false)
+      XCTAssertTrue(pageElement(file).waitForExistence(timeout: 15), "the heavy file tile is missing")
+      field.tap()
+      field.typeText(words)
+      RunLoop.current.run(until: Date().addingTimeInterval(1))
+      wait("Send to be ready") { self.send.exists && self.send.isHittable }
+      send.tap()
+      let confirm = app.webViews.buttons["Send anyway"].firstMatch
+      XCTAssertTrue(confirm.waitForExistence(timeout: 15), "heavy-send question did not appear")
+      XCTAssertTrue(pageText(words).exists, "the question does not show the words it sends")
+      if round == 1 { shot("f55-question-shows-words") }
+      confirm.tap()
+      XCTAssertTrue(pageText("I got 1 file: \(file)").waitForExistence(timeout: 30), "the confirmed send never reached the agent")
+      wait("the bar to be empty after the send") { self.fieldText.isEmpty || self.fieldText == "Message" }
+      let mine = (hub("GET", "/api/threads/\(thread)")["messages"] as? [[String: Any]] ?? [])
+        .filter { $0["role"] as? String == "user" }
+        .compactMap { $0["content"] as? String }
+        .filter { words.hasPrefix($0) && !$0.isEmpty }
+      XCTAssertEqual(mine, Array(repeating: words, count: round), "round \(round): the agent got other words or a second copy")
+      app.terminate()
+    }
+    shot("f55-sent-whole")
+  }
+
   /// A PDF from the Mac: pick pages 2 and 4 by thumb, type others, and send (PR 11 / ADR 0064).
   func test12_pickPagesOfAPDFAndSend() throws {
     let policy = hub("GET", "/api/me")["policy"] as? [String: Any]
