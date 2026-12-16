@@ -7,7 +7,7 @@ import type { ProposedCheck, RetroReceipt } from "./retro.js";
  * follows it to a status chip: building, PR open, merged, or needs you.
  */
 
-export type CheckBuildStatus = "building" | "pr-open" | "merged" | "needs-you";
+type CheckBuildStatus = "building" | "pr-open" | "merged" | "needs-you";
 
 export interface CheckBuildState {
   threadId: string;
@@ -22,7 +22,7 @@ export interface CheckBuildState {
 }
 
 /** CI may fail once and be fixed by the session; the second failing head needs Luka. */
-export const CHECK_BUILD_MAX_CI_FAILURES = 2;
+const CHECK_BUILD_MAX_CI_FAILURES = 2;
 
 function clip(text: string, max: number): string {
   const flat = text.replace(/\s+/g, " ").trim();

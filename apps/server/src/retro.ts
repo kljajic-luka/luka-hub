@@ -43,9 +43,9 @@ export type LessonForm = "lesson" | "agents-rule";
 export type RetroReceipt = { id: string; kind: FrictionKind | "message"; messageId: string; summary: string };
 
 /** The ladder of ADR 0072: make the mistake impossible, else catch it, else write it down. */
-export type ProposalRung = "design" | "check" | "prose";
-export const CHECK_KINDS = ["hook", "lint", "test", "type", "preflight", "ci", "xctest", "git-hook"] as const;
-export type CheckKind = (typeof CHECK_KINDS)[number];
+type ProposalRung = "design" | "check" | "prose";
+const CHECK_KINDS = ["hook", "lint", "test", "type", "preflight", "ci", "xctest", "git-hook"] as const;
+type CheckKind = (typeof CHECK_KINDS)[number];
 
 export interface ProposedCheck {
   kind: CheckKind;

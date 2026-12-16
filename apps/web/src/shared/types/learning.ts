@@ -166,7 +166,7 @@ export interface SessionRetroRecord {
 }
 
 /** Lessons become checks (ADR 0072): the rung a retro proposal stands on. */
-export type ProposalRung = "design" | "check" | "prose";
+type ProposalRung = "design" | "check" | "prose";
 
 export interface ProposedCheck {
   kind: string;
@@ -178,7 +178,7 @@ export interface ProposedCheck {
   plantedBug: { input: string; expect: string };
 }
 
-export type CheckBuildStatus = "building" | "pr-open" | "merged" | "needs-you";
+type CheckBuildStatus = "building" | "pr-open" | "merged" | "needs-you";
 
 export interface CheckBuildState {
   threadId: string;

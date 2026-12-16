@@ -7,7 +7,7 @@ import path from "node:path";
  * tool. The scan reads files only: no model, no network, no quota.
  */
 
-export type CheckSurfaceKind = "script" | "lint" | "test" | "preflight" | "ci" | "hook" | "git-hook" | "xctest";
+type CheckSurfaceKind = "script" | "lint" | "test" | "preflight" | "ci" | "hook" | "git-hook" | "xctest";
 
 export interface CheckSurface {
   kind: CheckSurfaceKind;
@@ -16,7 +16,7 @@ export interface CheckSurface {
   detail: string;
 }
 
-export const MAX_CHECK_SURFACES = 48;
+const MAX_CHECK_SURFACES = 48;
 
 const CHECK_SCRIPT = /^(test|tests|lint|check|checks|typecheck|preflight|verify|ci|qa)(?:$|[:._-])/i;
 const LINT_CONFIGS = [
