@@ -1,3 +1,3 @@
-iPhone audit: 72 findings and 28 small things are written, nothing decided. Session 02 is done. Next is session 03, deciding the findings with Luka, on any machine, Fable 5.2 high. Session 04 builds and is written by 03.
+iPhone audit: 72 findings written, nothing decided. Next is session 03 in Codex on the Mac mini, high effort: live iPhone prototypes for the ~20 motion and feel findings, Luka picks on his phone. Then 04 decides the rest as cards.
 
-Findings, coverage and the copy-paste kickoff for 03: `docs/ideas/2026-12-16-iphone-audit-findings.md`, section "Next sessions". F55 is a send bug (the heavy send question can send a cut message); it heads the ten.
+Kickoffs for 03 and 04, and what Luka decided about them on 2026-12-16: `docs/ideas/2026-12-16-iphone-audit-findings.md`, section "Next sessions". F55 is a send bug (the heavy send question can send a cut message); 04 asks when to fix it.

@@ -854,7 +854,7 @@ Hurt means how much it hurts daily use. Tags come from a check after the walkthr
 
 ### Small things
 
-Seen on screen, too small for a question of their own. Session 03 can accept or drop them as one list. S24 to S28 are from session 2. All are new unless a finding above covers the same place.
+Seen on screen, too small for a question of their own. Session 04 can accept or drop them as one list. S24 to S28 are from session 2. All are new unless a finding above covers the same place.
 
 | ID | Where | What | Evidence | Confidence |
 |---|---|---|---|---|
@@ -951,25 +951,49 @@ Needs a Mac with Xcode. A Linux or cloud session cannot do the walkthrough, but 
 
 ## Next sessions
 
-Session 02 is done. Session 03 is next and can run on any machine.
+Session 02 is done. Next is 03 in Codex on the Mac mini, then 04, then the build slices they write.
+
+Decided with Luka on 2026-12-16, after session 02:
+
+- Only the motion and feel findings get mocks, about 20. The other findings are decided as fast cards in a session of their own, after the mocks.
+- Mocks are live prototypes Luka opens on his iPhone, with the app's real look and a copy of today's behaviour (Now) next to at most three options.
+- The bar is native iOS calm: Apple's own apps as the floor, interruptible springs, motion that follows the finger, nothing moves while you read, no decorative motion. The mascot is the one place for play.
+- The most ambitious option may break an ADR, if it names that decision and a rough build cost.
+- Session 03 runs in Codex on the Mac mini. It cannot publish Claude artifact pages, so the pages come from a throwaway server over Tailscale, and Luka's picks are saved from the page. Codex picks the mock tech.
 
 ### 02 · Finish the walkthrough · done
 
 Ran on 2026-12-16 and added F55 to F72, S24 to S28, the rechecks and the session 2 coverage.
 
-### 03 · Brainstorm with Luka (any machine, also remote)
+### 03 · Motion mocks (Codex on the Mac mini)
 
 ```text
-Session title: iPhone audit 03 · Decide findings
-Section: 4 · iPhone audit · 2/4
-Brainstorm the iPhone audit findings with Luka and record the decisions. Build nothing. High effort.
-Read AGENTS.md, docs/ideas/2026-12-16-iphone-audit-findings.md and, per finding, only the ADR sections and ledger rows its tag names. Open the linked pictures before you ask about a finding.
-First check which findings have moved since the audited commits (git log on the files involved, and whether 12b, 13 or 16 merged) and drop what is already solved. Session 2 findings link to part 2 of the gallery (p and v numbers).
-Go through the ten first, then by group, then Small things as one multiple choice list. For each: say in one line what happens now, show the picture, ask the Decide question as a clickable card with your recommended option first and an honest reason. Where a tag says it conflicts with a decision, name that decision before asking. One question at a time.
-Finish with an ADR for the decisions, updated rows in the Calm plan and ledgers where they change, and a slice list with one kickoff per slice for the build sessions. One docs PR, then update docs/state/next/iphone-audit.md.
+Session title: iPhone audit 03 · Motion mocks
+Section: 4 · iPhone audit · 2/5
+Make live iPhone prototypes for the motion and feel findings of the iPhone audit, let Luka feel them on his phone and pick, then record the decisions. Build nothing in the app. Codex on the Mac mini, high reasoning effort.
+Read AGENTS.md, docs/ideas/2026-12-16-iphone-audit-findings.md (its "Next sessions" says what Luka decided about this session), and per finding only the ADR sections and ledger rows its tag names. Open the linked pictures and recordings before you mock a finding.
+First check which findings have moved since the audited commits (git log on the files involved, and whether 12b, 13 or 16 merged) and drop what is already solved.
+Mock these, about 20: F01 to F13, F56 to F59, F64 to F66, F70 and F72. Group them into four or five pages, for example the reply, moving between screens, attachments, and the hard moments.
+For each finding: a faithful copy of today's behaviour labelled Now, then at most three options, A to C, one marked recommended with an honest reason. The bar is native iOS calm: Apple's own apps as the floor, interruptible springs, motion that follows the finger, nothing moves while Luka reads, no decorative motion; the mascot is the one place for play. Use the app's real dark tokens, type, copy and mascot. Respect Reduce Motion. Where an option would be native in the app (sheets, Back, keyboard), label it "ships as SwiftUI". The most ambitious option may break an ADR: name the decision it would change and give a rough build cost.
+Pick the mock tech yourself and say why in one line. Keep mock files and scripts outside the repo, in ~/.luka-hub-runs/iphone-audit/mocks/. Never touch Luka's live hub, phone settings or accounts. Spend nothing.
+Serve the pages from a throwaway server on the Mac mini: plain node:http, no packages, bound to the Tailscale address only, with a one-time token in the link. A Choose button under each option saves the pick to a local JSON file you read; accept only known option ids and small bodies. Check every page yourself first in a simulator of your own. Then give Luka the link and wait for his picks. Ask follow-ups only where a pick needs one, as AGENTS.md rule 5 says.
+Finish with an ADR for the motion decisions, updated rows in the Calm plan and ledgers where they change, and a slice list with one kickoff per build slice. Put one picture per chosen option on chore/craft-gallery under iphone-audit/mocks/, never on main; check them for personal details first, the repo is public. One docs PR, update docs/state/next/iphone-audit.md, watch it until merged. Stop the server, drop the token and remove your worktree and simulator at the end.
 Plain short sentences, no em or en dashes.
 ```
 
-### 04 · Build
+### 04 · Decide the rest (any machine, any engine)
 
-Written by session 03, one slice per decision group.
+```text
+Session title: iPhone audit 04 · Decide the rest
+Section: 4 · iPhone audit · 3/5
+Decide the remaining iPhone audit findings with Luka as fast cards. Build nothing. High effort.
+Read AGENTS.md, docs/ideas/2026-12-16-iphone-audit-findings.md, the ADR session 03 wrote, and per finding only the ADR sections and ledger rows its tag names.
+Skip what session 03 decided and anything solved since the audit (git log on the files involved).
+Go by group, then Small things as one multiple choice list. For each finding: one line on what happens now, the picture link, and its Decide question with clickable options, your recommended option first with an honest reason, as AGENTS.md rule 5 says. Where a tag says it conflicts with a decision, name that decision before asking. F55 is a send bug: ask only when to fix it.
+Finish with an ADR for these decisions, updated plan and ledger rows where they change, and build slices with one kickoff each, merged with session 03's list into one order. One docs PR, update docs/state/next/iphone-audit.md, watch it until merged.
+Plain short sentences, no em or en dashes.
+```
+
+### 05 · Build
+
+Written by sessions 03 and 04, one slice per decision group.
