@@ -32,6 +32,8 @@ F55. Run this slice only. Reproduce the 27-character prompt turning into seven w
 
 F67. Run only the separate sent-message editor in MessageList and the composer bridge. Show Cancel and Send as new message. Keep queued edits distinct. Restore the unrelated draft, attachment order, selection and newer revisions on success, failure, cancellation, thread switch and background. Exercise conflicts on two clients. Update TX17.
 
+**Status:** built 2026-12-16. The pencil wrote the sent words over the draft. It now opens its own editor under the message; Send as new message goes out under an id bound to its words, engine and files, and queues while a reply runs.
+
 ### 03. Scope files and protect deletion
 
 F71 and the wrong-thread defect in F40. S27. Trace the Inspector selection and file viewer from Home, thread and sheet. Prevent stale reads after switching or reopening. Show distinguishable filenames, full path on demand and consistent engine names. Move Delete under More and confirm the exact file without moving Close. Rehearse with temporary files, changed paths and protected targets. Test Undo only if restoration is guaranteed.
