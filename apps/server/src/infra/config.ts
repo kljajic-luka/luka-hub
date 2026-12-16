@@ -37,6 +37,8 @@ export interface ServerConfig {
   hubToken?: string;
   tailscaleAllowedUser?: string;
   trustTailscaleHeader: boolean;
+  tailscaleProxySecret?: string;
+  unixSocket: boolean;
   allowedHosts: string[];
   hubDir: string;
   brainDir: string;
@@ -238,12 +240,21 @@ export function loadConfig(cwd = process.cwd()): ServerConfig {
     }
   }
 
+  const tailscaleAllowedUser = process.env.TAILSCALE_ALLOWED_USER?.trim() || undefined;
+  const tailscaleTrust = process.env.TRUST_TAILSCALE_HEADER?.trim().toLowerCase();
+  const tailscaleProxySecret = process.env.TAILSCALE_PROXY_SECRET?.trim() || undefined;
+
   return {
     port,
     host,
     hubToken: process.env.HUB_TOKEN || undefined,
-    tailscaleAllowedUser: process.env.TAILSCALE_ALLOWED_USER || undefined,
-    trustTailscaleHeader: process.env.TRUST_TAILSCALE_HEADER !== "false",
+    tailscaleAllowedUser,
+    // Existing phone setup explicitly configures the login. On Mac that opts into
+    // verified native Serve, preserving the current phone setup and HTTPS URL.
+    trustTailscaleHeader: tailscaleTrust === "true" ||
+      (tailscaleTrust === undefined && process.platform === "darwin" && !!tailscaleAllowedUser && !tailscaleProxySecret),
+    tailscaleProxySecret,
+    unixSocket: process.env.HUB_UNIX_SOCKET === "on",
     allowedHosts: (process.env.HUB_ALLOWED_HOSTS || "")
       .split(",")
       .map((h) => h.trim())

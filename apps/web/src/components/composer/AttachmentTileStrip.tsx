@@ -1,11 +1,14 @@
+import { AttachmentWorkspaceDestination } from "./AttachmentWorkspaceDestination.tsx";
 import * as Dialog from "@radix-ui/react-dialog";
 import {
   formatPreparedAttachmentBody,
   selectedImageMode,
   selectedPages,
+  type AttachmentDraftItem,
   type AttachmentImageSize,
   type AttachmentPictureMode,
   type AttachmentPreviewBlock,
+  type AttachmentSendItemInput,
   type AttachmentSendPreview
 } from "@luka-ai-hub/core/attachments";
 import {
@@ -60,6 +63,9 @@ export interface AttachmentTileStripProps {
   previewLoading?: boolean;
   scope?: { workspaceId: string; threadId?: string | null } | null;
   engineLabel?: string;
+  workspaceApproval?: (item: AttachmentDraftItem) => AttachmentSendItemInput["workspaceCopy"];
+  onWorkspacePath?: (id: string, path: string | null) => void;
+  onWorkspaceApprove?: (item: AttachmentDraftItem, approval: NonNullable<AttachmentSendItemInput["workspaceCopy"]>) => void;
   onRemove: (clientItemId: string) => void;
   onUndo: () => void;
   onDismissUndo: () => void;
@@ -159,6 +165,7 @@ export function AttachmentTileStrip({
   previewLoading = false,
   scope = null,
   engineLabel = "Agent",
+  workspaceApproval, onWorkspacePath, onWorkspaceApprove,
   onRemove,
   onUndo,
   onDismissUndo,
@@ -1038,7 +1045,14 @@ export function AttachmentTileStrip({
                 )}
 
                 <dl className="mt-3 grid grid-cols-1 gap-2 rounded-lg bg-surface-raised p-3 text-meta sm:grid-cols-2">
-                  <div>
+                  {scope && onWorkspacePath && onWorkspaceApprove &&
+                    (viewerTile.item.state === "ready" || viewerTile.item.state === "redacted") ? (
+                    <AttachmentWorkspaceDestination key={viewerTile.item.clientItemId} item={viewerTile.item} scope={scope}
+                      approval={workspaceApproval?.(viewerTile.item)}
+                      onPath={(path) => onWorkspacePath(viewerTile.item.clientItemId, path)}
+                      onApprove={(approval) => onWorkspaceApprove(viewerTile.item, approval)}
+                    />
+                  ) : <div>
                     <dt className="text-caption text-fg-3">Destination</dt>
                     <dd className="mt-0.5 text-fg">
                       {viewerTile.item.destination === "workspace_copy"
@@ -1049,7 +1063,7 @@ export function AttachmentTileStrip({
                           }`
                         : "Agent only (private hub staging)"}
                     </dd>
-                  </div>
+                  </div>}
                   {tileProgressFraction(viewerTile.item) < 1 && (
                     <div>
                       <dt className="text-caption text-fg-3">Acknowledged upload</dt>

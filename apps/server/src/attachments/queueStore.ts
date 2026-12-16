@@ -48,7 +48,7 @@ interface QueueRow {
 }
 
 /** What each file needs to go back into the composer as it was. */
-type KeptItem = Pick<AttachmentDraftItem, "clientItemId" | "attachmentId" | "destination" | "workspaceRelPath" | "selection">;
+type KeptItem = Pick<AttachmentDraftItem, "clientItemId" | "attachmentId" | "destination" | "workspaceRelPath" | "selection"> & Pick<AttachmentSendItemInput, "workspaceCopy">;
 
 export interface QueueAddInput {
   id: string;
@@ -63,6 +63,7 @@ export interface QueueAddInput {
   draft: { target: AttachmentDraftTargetInput; revision: number } | null;
   /** Optional per-file selections when queued without an active draft revision. */
   selections?: readonly (AttachmentDraftSelection | null | undefined)[];
+  workspaceCopies?: readonly AttachmentSendItemInput["workspaceCopy"][];
 }
 
 function mapRow(row: QueueRow): QueuedFollowUp {
@@ -117,7 +118,8 @@ export class AttachmentQueueStore {
     const sendItems = item.files.map((file, index): AttachmentSendItemInput => ({
       attachmentId: file.attachmentId,
       ...(file.clientItemId ? { clientItemId: file.clientItemId } : {}),
-      ...(kept[index]?.selection ? { selection: kept[index]!.selection } : {})
+      ...(kept[index]?.selection ? { selection: kept[index]!.selection } : {}),
+      ...(kept[index]?.workspaceCopy ? { workspaceCopy: kept[index]!.workspaceCopy } : {})
     }));
     return { item, sendItems };
   }
@@ -144,7 +146,8 @@ export class AttachmentQueueStore {
           attachmentId: file.attachmentId,
           destination: kept?.destination ?? "agent_only",
           workspaceRelPath: kept?.workspaceRelPath ?? null,
-          selection: kept?.selection ?? input.selections?.[index] ?? null
+          selection: kept?.selection ?? input.selections?.[index] ?? null,
+          ...(input.workspaceCopies?.[index] ? { workspaceCopy: input.workspaceCopies[index] } : {})
         };
       });
       this.db

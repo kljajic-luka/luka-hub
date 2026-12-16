@@ -152,14 +152,14 @@ export function registerChatStreamRoute(
         ? null
         : reply
           ? { message: db.addQuestionReply(reply.messageId, target.activeThread.id, reply.answers, promptText, body.clientSendId), duplicate: null }
-          : saveUserTurn({
+          : await saveUserTurn({
               message: {
                 threadId: target.activeThread.id,
                 content: promptText,
                 provenance,
                 ...tidyFrameMetadata(tidyFrameChoice, tidyContext)
               },
-              workspaceId: workspace.id, runId: streamRunId, files,
+              workspace, workspaceId: workspace.id, runId: streamRunId, files,
               turn: { ...origin, clientSendId: body.clientSendId, observedQuestionId: body.observedQuestionId }
             });
       if (saved?.duplicate) return pipeEarlierSendToSSE(c, saved.duplicate);

@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { authStartupWarnings, cameThroughTailscaleServe, evaluateAuth, isTailscaleAddress } from "../src/auth.js";
+import { cameThroughTailscaleServe, evaluateAuth, isTailscaleAddress } from "../src/auth.js";
 
 const USER = "kljajic-luka@github";
 const SERVE_HOST = "mac-mini.tail1234.ts.net";
-const TS_CONFIG = { tailscaleAllowedUser: USER };
+const PROXY_SECRET = "fixture-proxy-secret";
+const TS_CONFIG = { tailscaleAllowedUser: USER, trustTailscaleHeader: true, tailscaleProxySecret: PROXY_SECRET };
 
 function headers(init: Record<string, string>): Headers {
   return new Headers(init);
@@ -15,6 +16,7 @@ function serveHeaders(overrides: Record<string, string> = {}): Headers {
     host: SERVE_HOST,
     "x-forwarded-for": "100.101.102.103",
     "tailscale-user-login": USER,
+    "x-hub-tailscale-proxy-secret": PROXY_SECRET,
     ...overrides
   });
 }
@@ -73,7 +75,7 @@ describe("cameThroughTailscaleServe", () => {
 });
 
 describe("evaluateAuth", () => {
-  it("authenticates a request marked by tailscale serve", () => {
+  it("authenticates a Tailscale request with the opted-in proxy proof", () => {
     expect(evaluateAuth(serveHeaders(), "127.0.0.1", TS_CONFIG)).toEqual({
       authenticated: true,
       authMethod: "tailscale",
@@ -180,22 +182,11 @@ describe("evaluateAuth", () => {
     expect(evaluateAuth(wrong, "127.0.0.1", config)).toBeNull();
   });
 
-  it("keeps open mode for direct local clients only", () => {
-    expect(evaluateAuth(headers({ host: "127.0.0.1:3001" }), "127.0.0.1", {})).toEqual({
-      authenticated: true,
-      authMethod: "open",
-      user: "local"
-    });
-    expect(evaluateAuth(serveHeaders(), "127.0.0.1", {})).toBeNull();
-  });
-
-  it("keeps the Mac app (direct local) open when only TAILSCALE_ALLOWED_USER is set", () => {
-    expect(evaluateAuth(headers({ host: "127.0.0.1:3001" }), "127.0.0.1", TS_CONFIG)).toEqual({
-      authenticated: true,
-      authMethod: "open",
-      user: "local"
-    });
-    expect(evaluateAuth(headers({ host: "localhost:3001" }), "::1", TS_CONFIG)?.authMethod).toBe("open");
+  it("fails closed without a bearer token or verified Tailscale proxy", () => {
+    expect(evaluateAuth(headers({ host: "127.0.0.1:3001" }), "127.0.0.1", {})).toBeNull();
+    expect(evaluateAuth(serveHeaders(), "127.0.0.1", { tailscaleAllowedUser: USER })).toBeNull();
+    expect(evaluateAuth(serveHeaders(), "127.0.0.1", { ...TS_CONFIG, tailscaleProxySecret: undefined })).toBeNull();
+    expect(evaluateAuth(serveHeaders({ "x-hub-tailscale-proxy-secret": "invalid" }), "127.0.0.1", TS_CONFIG)).toBeNull();
   });
 
   it("still refuses proxied or remote requests without the allowed Tailscale user", () => {
@@ -215,17 +206,5 @@ describe("evaluateAuth", () => {
     expect(
       evaluateAuth(headers({ host: "127.0.0.1:3001" }), "127.0.0.1", { ...TS_CONFIG, hubToken: "secret" })
     ).toBeNull();
-  });
-});
-
-describe("authStartupWarnings", () => {
-  it("warns when Tailscale identity is trusted without HUB_TOKEN", () => {
-    expect(authStartupWarnings(TS_CONFIG)).toHaveLength(1);
-  });
-
-  it("is quiet with HUB_TOKEN, with the header trust off, or with no Tailscale user", () => {
-    expect(authStartupWarnings({ ...TS_CONFIG, hubToken: "secret" })).toEqual([]);
-    expect(authStartupWarnings({ ...TS_CONFIG, trustTailscaleHeader: false })).toEqual([]);
-    expect(authStartupWarnings({})).toEqual([]);
   });
 });

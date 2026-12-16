@@ -1,3 +1,4 @@
+import { readWorkspaceCopy } from "./workspaceCopy.js";
 import {
   ATTACHMENT_INLINE_TEXT_MAX_BYTES,
   ATTACHMENT_INLINE_TOTAL_MAX_BYTES,
@@ -91,8 +92,10 @@ export function validateAttachmentSendInputs(raw: unknown): AttachmentSendItemIn
         throw badInput("invalid_selection", err instanceof Error ? err.message : "Invalid selection");
       }
     }
+    const workspaceCopy = readWorkspaceCopy(item.workspaceCopy);
     return {
       attachmentId,
+      ...(workspaceCopy ? { workspaceCopy } : {}),
       ...(typeof clientItemId === "string" ? { clientItemId } : {}),
       ...(selection ? { selection } : {})
     };
@@ -311,6 +314,7 @@ export interface PictureDeliveryPolicy {
 }
 
 export interface PreparedSentAttachments {
+  workspaceInputs?: readonly AttachmentSendItemInput[];
   receipts: MessageAttachmentReceipt[];
   envelope: PreparedAttachmentEnvelope;
   /** Upright, metadata-stripped picture copies in tile order (never stored or logged). */
@@ -369,6 +373,23 @@ export async function prepareSentAttachments(opts: {
     ),
     Promise.all(blobs.map((blob, index) => (kinds[index] === "image" ? opts.pictures.text(blob, waitMs, scope) : null)))
   ]);
+
+  for (const [index, item] of items.entries()) {
+    if (!item.workspaceCopy || item.workspaceCopy.collision === "skip") continue;
+    const picture = pictures[index];
+    if (kinds[index] === "image" && (!picture || picture.failure || picture.masked > 0 || picture.animated)) {
+      throw new AttachmentStorageError(409, "workspace_copy_held", "This picture cannot be saved because its safety review is incomplete or found a secret.");
+    }
+    const plan = plans[index];
+    if (plan && "format" in plan) {
+      const document = selectedPages(item.selection)
+        ? await opts.documents.read(blobs[index]!, plan.format, null, scope)
+        : documents[index];
+      if (document?.masked && Object.keys(document.masked).length) {
+        throw new AttachmentStorageError(409, "workspace_copy_held", "The document contains masked text. Save a safe copy instead.");
+      }
+    }
+  }
 
   const blocks: PreparedAttachmentBlock[] = [];
   const images: PreparedAttachmentImage[] = [];

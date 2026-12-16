@@ -32,7 +32,7 @@ try {
       await page.press("Escape");
       await page.sleep(400);
     };
-    await checkHeader(2);
+    await checkHeader(3);
     await setDraft(page, "Home draft");
     await clickDrawn(page, inbox);
     await page.click('[data-inbox-filter="followUp"]');
@@ -55,7 +55,7 @@ try {
     assert(await page.evaluate(`document.activeElement.matches('${projects}')`));
     await openSampleThread(page, 390);
     await page.sleep(400);
-    await checkHeader(3);
+    await checkHeader(4);
     await clickDrawn(page, '[data-craft="title-menu"]');
     await page.waitFor('[data-menu-item="search"]');
     await escape();

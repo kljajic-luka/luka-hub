@@ -1,5 +1,6 @@
 /* global console */
 import { execFileSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -58,13 +59,17 @@ async function verifyEphemeralServer() {
   fs.mkdirSync(brainDir, { recursive: true });
   fs.mkdirSync(projectsRoot, { recursive: true });
 
+  const tailscaleAllowedUser = "owner@example.test";
+  const tailscaleProxySecret = randomBytes(32).toString("hex");
   const { app, db } = createAppServer({
     adapters: [],
     toolsMonitor: new PersonalToolsMonitor({
       expectedGithubUser: EXPECTED_GITHUB_USER,
       execFileFn: async () => ({ stdout: "", stderr: "", exitCode: 1 })
     }),
-    tailscaleAllowedUser: "luka@github",
+    hubToken: randomBytes(32).toString("hex"),
+    tailscaleAllowedUser,
+    tailscaleProxySecret,
     trustTailscaleHeader: true,
     dbPath: ":memory:",
     brainDir,
@@ -74,24 +79,21 @@ async function verifyEphemeralServer() {
   });
 
   try {
-    const unauth = await app.request("/api/me", {
-      headers: {
-        Host: "mac.tailnet.ts.net",
-        "X-Forwarded-For": "100.64.0.1"
-      }
-    });
-    if (unauth.status !== 401) {
-      logRow("FAIL", "tailscale-auth-deny", `Expected 401 without header, got ${unauth.status}`);
+    const serveHeaders = {
+      Host: "mac.tailnet.ts.net",
+      "X-Forwarded-For": "100.64.0.1"
+    };
+    const identityHeaders = { ...serveHeaders, "Tailscale-User-Login": tailscaleAllowedUser };
+    const proofHeader = { "X-Hub-Tailscale-Proxy-Secret": tailscaleProxySecret };
+
+    const tagged = await app.request("/api/me", { headers: { ...serveHeaders, ...proofHeader } });
+    const forwarded = await app.request("/api/me", { headers: identityHeaders });
+    if (tagged.status !== 401 || forwarded.status !== 401) {
+      logRow("FAIL", "tailscale-auth-deny", `Expected 401 for tagged or unverified requests, got ${tagged.status} and ${forwarded.status}`);
       return false;
     }
 
-    const authed = await app.request("/api/me", {
-      headers: {
-        Host: "mac.tailnet.ts.net",
-        "X-Forwarded-For": "100.64.0.1",
-        "Tailscale-User-Login": "luka@github"
-      }
-    });
+    const authed = await app.request("/api/me", { headers: { ...identityHeaders, ...proofHeader } });
     const authedJson = await authed.json();
     if (authed.status !== 200 || authedJson?.identity?.authMethod !== "tailscale") {
       logRow("FAIL", "tailscale-auth-allow", "Tailscale-User-Login auth check failed");
@@ -113,7 +115,7 @@ async function verifyEphemeralServer() {
       return false;
     }
 
-    logRow("PASS", "ephemeral-server", "Tailscale Serve header auth & PWA static assets verified");
+    logRow("PASS", "ephemeral-server", "Tailscale proxy proof and PWA static assets verified");
     return true;
   } finally {
     db.close();

@@ -328,7 +328,8 @@ Split into 10a to 10f ([Workspace B sessions](2026-12-14-home-workspace/sessions
 | Auto-runs | `followAutoRuns`, the supervisor stream | its own needs and running jobs, with its own IDs, never merged into a thread |
 | Health, usage | App telemetry, `useAccounts` | agent alarms; either window at 80% warns, out of usage warns harder, never a gate |
 | Drafts | this device | unsent drafts |
-| Still card-owned | MorningBriefCard (10d), HubUpdateCard, BrainDigestCard, TidyWeekLine, ProjectCards (10f) | moved before any card is retired |
+| Hub update | HubUpdateProvider | One poll for the Calm header and HubUpdateCard |
+| Still card-owned | MorningBriefCard (10d), BrainDigestCard, TidyWeekLine, ProjectCards (10f) | moved before any card is retired |
 
 Rules it holds: one fact per source key, the newer revision wins; one row per thread carrying every reason with its own action; urgent first (blocker, oldest decision, failure), then work and the brief, then reviews, follow-ups and reading, ties by time then key; a thread not loaded yet keeps its wait; Home says "checking", never clear, while a required source is loading, stale or offline, and a reconnect is stale until the next answer. Two existing answers to `/api/runs/active` (the poll and the return check) now drop an older answer that lands late.
 

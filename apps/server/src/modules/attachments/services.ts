@@ -1,3 +1,4 @@
+import { recoverWorkspaceCopies } from "../../attachments/workspaceCopy.js";
 import { agyImageStagingRoot, sweepStaleAgyImageStagingDirs } from "@luka-ai-hub/core";
 import path from "node:path";
 import type { AppServerDeps } from "../../appServerDeps.js";
@@ -26,7 +27,10 @@ export function createAttachmentServices(deps: AppServerDeps, db: HubDatabase, h
   const pictures = attachments
     ? new PictureReader(attachments, { tools: deps.attachmentsStorage?.imageTools, now: deps.attachmentsStorage?.now })
     : undefined;
-  const attachmentsReady = attachments ? attachments.reconcileOnStartup() : undefined;
+  const attachmentsReady = attachments ? attachments.reconcileOnStartup().then(async (report) => {
+    await recoverWorkspaceCopies(db, attachments);
+    return report;
+  }) : undefined;
   attachmentsReady?.catch(() => undefined);
   const requireAttachmentsEnabled = () => {
     if (!deps.attachmentsEnabled) {

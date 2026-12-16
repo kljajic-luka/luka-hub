@@ -18,6 +18,12 @@ function ReceiptIcon({ kind }: { kind: MessageAttachmentReceipt["kind"] }) {
   return <Icon aria-hidden className="h-4 w-4 shrink-0 text-fg-3" />;
 }
 
+function copyLabel(receipt: MessageAttachmentReceipt) {
+  const copy = receipt.workspaceCopy;
+  if (!copy) return null;
+  return copy.status === "saved" ? `Saved to ${copy.relPath}` : copy.reason ?? "Workspace copy skipped.";
+}
+
 /** The files of a sent message. Each opens the original the hub kept, not a local copy. */
 export function SentAttachmentReceipts({ receipts, scope, sending, align = "end", detail }: {
   receipts: MessageAttachmentReceipt[];
@@ -45,7 +51,7 @@ export function SentAttachmentReceipts({ receipts, scope, sending, align = "end"
                 openedFrom.current = e.currentTarget;
                 setOpenId(receipt.attachmentId);
               }}
-              aria-label={`Open ${receipt.filename}, ${formatTileBytes(receipt.sizeBytes)}${sending ? "" : `, ${detail ? detail(receipt) : receiptDeliveryLabel(receipt)}`}`}
+              aria-label={`Open ${receipt.filename}, ${formatTileBytes(receipt.sizeBytes)}${sending ? "" : `, ${detail ? detail(receipt) : receiptDeliveryLabel(receipt)}`}${!sending && copyLabel(receipt) ? `, ${copyLabel(receipt)}` : ""}`}
               className="sent-att-chip press"
             >
               {receipt.kind === "image" ? (
@@ -63,6 +69,7 @@ export function SentAttachmentReceipts({ receipts, scope, sending, align = "end"
                   {formatTileBytes(receipt.sizeBytes)}
                   {sending ? "" : ` · ${detail ? detail(receipt) : receiptDeliveryLabel(receipt)}`}
                 </span>
+                {!sending && copyLabel(receipt) && <span className="block break-all text-caption text-fg-2">{copyLabel(receipt)}</span>}
               </span>
             </button>
           </li>
@@ -140,6 +147,7 @@ function ReceiptViewer({ receipt, scope }: { receipt: MessageAttachmentReceipt; 
       <p className="text-meta text-fg-3">
         {fileTypeLabel(receipt.mimeType, receipt.filename)} · {formatTileBytes(receipt.sizeBytes)} · {receiptDeliveryLabel(receipt)}
       </p>
+      {copyLabel(receipt) && <p className="break-all text-meta text-fg-2">{copyLabel(receipt)}</p>}
       {omission && (
         <p data-receipt-omission className="mt-1 text-meta text-fg-2">
           {omission}

@@ -1,3 +1,4 @@
+import { HubUpdateProvider } from "./components/HubUpdateCard.tsx";
 import { ClaudeProvider } from "./components/ClaudeConnection.tsx";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
@@ -50,7 +51,7 @@ if ("serviceWorker" in navigator && import.meta.env.PROD) {
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <ClaudeProvider><App /></ClaudeProvider>
+    <ClaudeProvider><HubUpdateProvider><App /></HubUpdateProvider></ClaudeProvider>
   </StrictMode>
 );
 

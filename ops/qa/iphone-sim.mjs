@@ -11,7 +11,7 @@
  *   node ops/qa/iphone-sim.mjs --claude-fake         pictures to a fake Claude (ADR 0064, PR 13)
  *   node ops/qa/iphone-sim.mjs --codex-fake          pictures to a fake Codex (ADR 0064, PR 14)
  *   node ops/qa/iphone-sim.mjs --agy-fake            pictures to a fake Antigravity (ADR 0064, PR 15), and
- *                                                    sent files across an engine switch (PR 16)
+ *                                                    sent files across an engine switch and workspace copies
  *   node ops/qa/iphone-sim.mjs --device "iPhone 17" --out /tmp/shots --appearance dark
  *
  * What it does: builds the web app if stale, boots this checkout's hub on a free port with
@@ -111,7 +111,13 @@ const FAKE_ENGINES = [
   {
     option: "agyFake",
     env: "TEST_RUNNER_QA_AGY_FAKE",
-    tests: ["ComposerUITests/test16_antigravityGetsThePictureItself", "ComposerUITests/test17_sentFilesFollowAnEngineSwitch"],
+    tests: [
+      "ComposerUITests/test16_antigravityGetsThePictureItself",
+      "ComposerUITests/test17_sentFilesFollowAnEngineSwitch",
+      "ComposerUITests/test18_addAttachmentToWorkspace",
+    ],
+    // Its tests run one at a time when --only names one.
+    keepOnly: true,
   },
 ];
 
@@ -174,7 +180,7 @@ async function main() {
       process.env.HUB_ATTACHMENTS_TEST_ONLY = "on";
       hub = await liveHub(scratch, { [fake.option]: true, realImages: true });
       env[fake.env] = "1";
-      only.splice(0, only.length, ...fake.tests);
+      if (!(fake.keepOnly && only.length > 0)) only.splice(0, only.length, ...fake.tests);
     } else hub = await liveHub(scratch, { agyReplay });
     const { threads } = await (await fetch(`${hub.base}/api/threads`)).json();
     patchForLocalHttp(path.join(o.derived, "Build", "Products", "Debug-iphonesimulator", "Luka Hub.app"), hub.base);
