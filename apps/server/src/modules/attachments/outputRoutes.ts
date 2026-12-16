@@ -84,6 +84,6 @@ export function registerOutputRoutes(
       }
     }
     db.deleteRunOutput(id);
-    return c.json({ ok: true, removed: state === "file" ? "file" : "record" });
+    return c.json({ ok: true });
   });
 }

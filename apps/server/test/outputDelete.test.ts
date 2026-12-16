@@ -62,7 +62,7 @@ describe("DELETE /api/outputs/:id", () => {
     await add("run-temp-1", "notes/b.md");
     const res = await req(`/api/outputs/${a.id}`, { method: "DELETE" });
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ ok: true, removed: "file" });
+    expect(await res.json()).toEqual({ ok: true });
     expect(await exists(path.join(runDir("run-temp-1"), "notes/a.md"))).toBe(false);
     expect(await exists(path.join(runDir("run-temp-1"), "notes/b.md"))).toBe(true);
     expect(rows()).toEqual(["notes/b.md"]);
@@ -74,7 +74,7 @@ describe("DELETE /api/outputs/:id", () => {
     await fs.rename(path.join(runDir("run-temp-2"), "a.md"), path.join(runDir("run-temp-2"), "renamed.md"));
     const res = await req(`/api/outputs/${a.id}`, { method: "DELETE" });
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ ok: true, removed: "record" });
+    expect(await res.json()).toEqual({ ok: true });
     expect(await exists(path.join(runDir("run-temp-2"), "renamed.md"))).toBe(true);
     expect(rows()).toEqual([]);
   });
