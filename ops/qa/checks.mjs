@@ -8,6 +8,7 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { observe, observeLine, planCheckout, planCommands, planLine } from "./affected.mjs";
 import { diagnose, diagnosticLines, plain } from "./diagnostics.mjs";
+import { checkFreshBase } from "./freshBase.mjs";
 
 /**
  * QA kit: the repo checks with a short summary (ADR 0028), plus the craft gate (ADR 0048)
@@ -17,7 +18,8 @@ import { diagnose, diagnosticLines, plain } from "./diagnostics.mjs";
  * one line per check. The full output goes to a log file; a failure prints file, line, name
  * and reason (its last lines when the output has no shape `diagnostics.mjs` knows).
  *
- *   node ops/qa/checks.mjs                 all seven: the only run that counts as verified
+ *   node ops/qa/checks.mjs                 all seven: the only run that counts as verified. It first
+ *                                          fetches the base and stops when the branch lacks it (ADR 0072)
  *   node ops/qa/checks.mjs --plan          what this change can affect, as commands; runs nothing
  *   node ops/qa/checks.mjs --only lint,test
  *   node ops/qa/checks.mjs --keep-going    run the rest after a failure too
@@ -222,6 +224,12 @@ async function main() {
   if (o.plan) {
     console.log(`While you work (not verification; run all of checks.mjs before you push):\n${planCommands(plan).map((c) => `  ${c}`).join("\n")}`);
     process.exit(0);
+  }
+
+  if (!o.explicitOnly) {
+    const fresh = checkFreshBase(ROOT, { base: o.base });
+    console.log(fresh.line);
+    if (!fresh.pass) process.exit(1);
   }
 
   const reports = fs.mkdtempSync(path.join(os.tmpdir(), "luka-hub-checks-reports-"));

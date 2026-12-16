@@ -9,8 +9,9 @@ import { STATE_GENERATED_MARKER, STATE_ITEM_MAX_CHARS, STATE_ITEMS_DIR, STATE_SE
 
 /**
  * Fast repository preflight (engineering audit slice 1):
- * checks the session state (STATE.md and docs/state/), docs/LESSONS.md entry limit, and
- * docs/research ledger references in milliseconds without booting Vitest or TypeScript.
+ * checks the session state (STATE.md and docs/state/), docs/LESSONS.md entry limit,
+ * docs/research ledger references and the iPhone app's transport settings (ADR 0072) in
+ * milliseconds without booting Vitest or TypeScript.
  *
  *   npm run preflight
  *   node ops/qa/preflight.mjs [--root DIR] [--json]
@@ -97,6 +98,32 @@ export function checkLessonsCap(root = ROOT, maxLessons = LESSONS_MAX) {
   return { id: "lessons-cap", pass: true, summary: `docs/LESSONS.md ${count}/${maxLessons} lessons` };
 }
 
+const IOS_DIR = path.join("apps", "ios");
+const IOS_SETTINGS = /\.(?:plist|pbxproj|xcconfig|entitlements)$/;
+const OPEN_TRANSPORT = /NSAllows(?:LocalNetworking|ArbitraryLoads(?:InWebContent|ForMedia)?)/;
+
+/**
+ * The shipped iPhone app never loads plain http (ADR 0072, from the lesson of 2026-12-11):
+ * `ops/qa/iphone-sim.mjs` adds the App Transport Security exception to its scratch build only.
+ */
+export function checkIosTransport(root = ROOT) {
+  const dir = path.join(root, IOS_DIR);
+  const details = [];
+  const files = fs.existsSync(dir) ? fs.readdirSync(dir, { recursive: true, withFileTypes: true }) : [];
+  for (const entry of files) {
+    if (!entry.isFile() || !IOS_SETTINGS.test(entry.name)) continue;
+    const abs = path.join(entry.parentPath, entry.name);
+    const hit = fs.readFileSync(abs, "utf8").match(OPEN_TRANSPORT);
+    if (!hit) continue;
+    details.push(
+      `${path.relative(root, abs).split(path.sep).join("/")}: ${hit[0]} lets the shipped app load plain http. Remove it; to check a web change against a plain-http QA hub, run \`node ops/qa/iphone-sim.mjs\`, which adds the key to its scratch build only`
+    );
+  }
+  return details.length
+    ? { id: "ios-ats", pass: false, summary: `${details.length} iPhone setting(s) open plain http`, details }
+    : { id: "ios-ats", pass: true, summary: "the iPhone app keeps App Transport Security on" };
+}
+
 export function checkLedgerReferences(root = ROOT) {
   const problems = checkLibrary(root);
   if (problems.length > 0) {
@@ -114,7 +141,8 @@ export function runPreflight(root = ROOT, opts = {}) {
   const results = [
     checkState(root, opts.stateMaxChars ?? STATE_MAX_CHARS),
     checkLessonsCap(root, opts.lessonsMax ?? LESSONS_MAX),
-    checkLedgerReferences(root)
+    checkLedgerReferences(root),
+    checkIosTransport(root)
   ];
   const passed = results.filter((r) => r.pass).length;
   const failed = results.length - passed;

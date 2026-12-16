@@ -2,6 +2,22 @@
 
 Older lessons moved out of `docs/LESSONS.md` when it went over 40 (ADR 0042 decision 14, ledger B13). Newest moves on top; each block keeps the lessons word for word.
 
+## 2026-12-16 (ADR 0072: lessons into checks; one pointer each, the text is in git history)
+
+- 2026-12-11 typed questions → check: `ops/hooks/askAsCard.mjs` (Stop hook).
+- 2026-12-11 plain http in the iPhone simulator → check: `ops/qa/preflight.mjs#checkIosTransport`; `ops/qa/iphone-sim.mjs` already adds the key to its scratch build.
+- 2026-12-11 zsh loop to unset variables → deleted: the Bash tool refuses it, and `docs/state/next/lesson-design-test-env.md` removes the need.
+- 2026-12-11 PR #109 conflict on `STATE.md` → deleted: `STATE.md` is generated (ADR 0068), and `AGENTS.md` rule 7 says to check `mergeable`.
+- 2026-12-11 `xcodebuild` on the Mac mini → deleted: a machine fact, fixed with `xcode-select`.
+- 2026-12-12 a test wrote into the real `~/.codex` → `AGENTS.md` rule 6; design: `docs/state/next/lesson-design-test-env.md`.
+- 2026-12-12 Finalized while the PR was open → `AGENTS.md` rule 7; design: `docs/state/next/lesson-design-land.md`.
+- 2026-12-12 main moved under the last checks → check: `ops/qa/freshBase.mjs`, run by `node ops/qa/checks.mjs`.
+- 2026-12-12 typed lettered options → check: `ops/hooks/askAsCard.mjs` (Stop hook).
+- 2026-12-13 the clean prompt's questions → deleted: `apps/server/test/tidyGate.test.ts` requires the real-call eval, and every "never" needs a check by ADR 0072.
+- 2026-12-13 `pgrep -f` wait loop → check: `ops/hooks/bashGuard.mjs` (`wait-on-pgrep-f`).
+- 2026-12-14 `git reset --soft origin/main` → check: `ops/hooks/bashGuard.mjs` (`reset-onto-moved-main`).
+- 2026-12-14 Space scaled a button in 1 of 7 runs → deleted: `ops/qa/wait.mjs` rule 2 and the craft gate's focus emulation.
+
 ## 2026-12-14 (moved by engineering audit slice 3: the state is generated now)
 
 - 2026-12-14: Two full check runs failed only on the STATE.md cap, because the file was trimmed by eye → after editing STATE.md, print its length and run `packages/core/test/brain.test.ts` before the full checks.
