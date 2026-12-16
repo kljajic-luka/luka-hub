@@ -27,7 +27,7 @@ import path from "node:path";
 import process from "node:process";
 import { nativeFixture } from "./craft/calmNative.mjs";
 import { cleanGitEnv, liveHub } from "./changes/live.mjs";
-import { bootHub, ensureBuild, ROOT } from "./hub.mjs";
+import { bootHub, ensureBuild, ROOT, runAsync } from "./hub.mjs";
 import { writeLongStream } from "./fixtures/longStream.mjs";
 
 const BUNDLE_ID = "com.kljajicluka.lukahub";
@@ -202,11 +202,8 @@ async function main() {
     const args = ["test-without-building", "-parallel-testing-enabled", "NO"];
     for (const t of only) args.push("-only-testing", t.startsWith("LukaHub") ? t : `LukaHubUITests/${t}`);
     if (!o.unit && only.length === 0) args.push("-only-testing", "LukaHubUITests");
-    const run = spawnSync("xcodebuild", ["-project", project, "-scheme", "LukaHub", "-destination", `id=${udid}`, "-derivedDataPath", o.derived, ...args], {
-      encoding: "utf8",
-      maxBuffer: 256 * 1024 * 1024,
-      env
-    });
+    // Async: the QA hub's proxy runs in this process and must keep answering the app.
+    const run = await runAsync("xcodebuild", ["-project", project, "-scheme", "LukaHub", "-destination", `id=${udid}`, "-derivedDataPath", o.derived, ...args], { env });
     const log = `${run.stdout}\n${run.stderr}`;
     fs.writeFileSync(path.join(out, "xcodebuild-test.log"), log);
     const lines = log.split("\n").filter((l) => /Test Case .*(passed|failed)|error:|(F[45]|S4|CALM)-PROOF|XCTAssert|timed out|Executed \d+ tests/.test(l));

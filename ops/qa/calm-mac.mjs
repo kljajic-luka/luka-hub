@@ -1,13 +1,12 @@
 /* global console, URL */
 // ADR 0066. Run the same counter in the two real WKWebViews, plus the AppKit frame.
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { compileMacApp } from "../mac-compile.mjs";
-import { bootHub, ensureBuild, ROOT } from "./hub.mjs";
+import { bootHub, ensureBuild, ROOT, runAsync } from "./hub.mjs";
 import { nativeFixture } from "./craft/calmNative.mjs";
 
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "calm-mac-"));
@@ -20,12 +19,13 @@ try {
     const hub = await bootHub(dir, nativeFixture(ROOT, dir, fixture));
     try {
       const out = path.join(scratch, fixture + ".json");
-      const run = spawnSync(bin, [], {
+      // Async: the QA hub's proxy runs in this process and must keep answering the probe.
+      const run = await runAsync(bin, [], {
         timeout: 40000, killSignal: "SIGKILL",
         env: { ...process.env, LUKA_HUB_PORT: new URL(hub.base).port, LUKA_HUB_ROOT: ROOT,
           LUKA_HUB_NATIVE_PROBE: out, LUKA_HUB_PROBE_PART: "calm", LUKA_HUB_NATIVE_SIDEBAR: "1" }
       });
-      assert.equal(run.status, 0, run.error?.message ?? run.stderr.toString());
+      assert.equal(run.status, 0, run.error?.message ?? run.stderr);
       const report = JSON.parse(fs.readFileSync(out, "utf8"));
       for (const surface of ["home", "thread"]) {
         const data = report[surface];
