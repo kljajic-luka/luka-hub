@@ -306,13 +306,7 @@ final class NativeProbe {
   /// ADR 0066 slice 04: the calm title menu under a real click in the page's own web view, with
   /// the native toolbar on top of it, and the empty title bar beside it that moves the window.
   private func calmTitleBar() async -> [String: Any] {
-    let spot = await js("""
-      (() => { const b = document.querySelector('[data-craft="title-menu"]'); if (!b) return "";
-        const r = b.getBoundingClientRect(), row = document.querySelector('.titlebar-row').getBoundingClientRect();
-        const gx = (r.right + row.right) / 2, gy = row.top + row.height / 2, gap = document.elementFromPoint(gx, gy);
-        return JSON.stringify({ x: r.left + r.width / 2, y: r.top + r.height / 2,
-          free: Boolean(gap) && !gap.closest('button, a[href], input, [role="menu"], [role="dialog"], [tabindex]:not([tabindex="-1"])') }); })()
-      """) ?? ""
+    let spot = await js("JSON.stringify(window.qaTitleBarSpot(document))") ?? ""
     guard let at = (try? JSONSerialization.jsonObject(with: Data(spot.utf8))) as? [String: Any],
           let x = at["x"] as? Double, let y = at["y"] as? Double else { return ["titleMenu": "none"] }
     let web = app.webView!, zoom = Double(web.pageZoom)

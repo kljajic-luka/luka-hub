@@ -5476,6 +5476,7 @@ export function App() {
             {homeB || (jobPage && narrow) ? null : (calmThread || phone) && !booting ? (
               <ThreadTitleMenu
                 phone={phone ? {
+                  update: () => setWorkspaceRoute({ view: "inbox", key: "update" }),
                   usage: phoneUsage && ("pct" in phoneUsage ? `${phoneUsage.pct}% used` : `Usage ${phoneUsage.kind}`),
                   drawer: () => setMobileNavOpen(true),
                   inbox: goHome,
@@ -5542,7 +5543,7 @@ export function App() {
             </button>
             )}
 
-            <div className="ml-auto flex shrink-0 items-center gap-0.5">
+            <div data-titlebar-actions className="ml-auto flex shrink-0 items-center gap-0.5">
               {!booting && (
                 <AutoRunGlanceControl
                   state={autoRunState}
@@ -5725,7 +5726,7 @@ export function App() {
                 )}
               </button>
               </>}
-              {!booting && workspaceHome && <CalmUpdateButton notify={showToast} />}
+              {!booting && workspaceHome && !phone && <CalmUpdateButton notify={showToast} />}
             </div>
           </div>
         </header>

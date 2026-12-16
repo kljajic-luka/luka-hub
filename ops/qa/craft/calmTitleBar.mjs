@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { accessibilityIssues, settleSurface } from "./calm.mjs";
 import { clickDrawn, labelsIn, setCalm, shots, textOf, withCalmPage, withHub } from "./calmPage.mjs";
+import { titleBarSpot } from "./calmNative.mjs";
 import { setDraft } from "../openThread.mjs";
 import { waitInPage } from "../wait.mjs";
 
@@ -56,12 +57,7 @@ export async function titleBar(browser, scratch, out) {
         assert.deepEqual(await accessibilityIssues(page), [], `${theme}: at rest`);
         await shot(page, `idle-${theme}`);
         // Empty title bar between the two controls still moves the window (utils/windowDrag.ts).
-        const drag = await page.evaluate(`(() => {
-          const row = document.querySelector(".titlebar-row").getBoundingClientRect();
-          const a = document.querySelector('[data-craft="title-menu"]').getBoundingClientRect();
-          const el = document.elementFromPoint((a.right + row.right) / 2, row.top + row.height / 2);
-          return { free: !el.closest('button, a[href], input, [role="menu"], [role="dialog"], [tabindex]:not([tabindex="-1"])'), width: Math.round(row.right - a.right) };
-        })()`);
+        const drag = await page.evaluate(`(${titleBarSpot})(document)`);
         assert(drag.free && drag.width > 600, `${theme}: drag region ${JSON.stringify(drag)}`);
 
         await openMenu();
@@ -234,6 +230,26 @@ export async function titleBar(browser, scratch, out) {
       await page.waitFor('header [data-usage-pill][data-usage-signal="warn"]');
       await settleSurface(page);
       const labels = await header();
+      // At Mac window insets the old midpoint can hit Changes. Keep a real
+      // 70 px gap, then cover it to prove the test still detects obstruction.
+      const drag = await page.evaluate(`(() => {
+        const probe = ${titleBarSpot};
+        const row = document.querySelector(".titlebar-row");
+        const normal = probe(document);
+        const width = row.style.width;
+        const cover = document.createElement("button");
+        try {
+          row.style.width = (row.getBoundingClientRect().width - normal.width + 70) + "px";
+          const narrow = probe(document);
+          cover.style.cssText = "position:fixed;inset:0;z-index:9999";
+          row.append(cover);
+          return { normal, narrow, covered: probe(document) };
+        } finally {
+          cover.remove();
+          row.style.width = width;
+        }
+      })()`);
+      assert(drag.normal.free && drag.narrow.free && !drag.covered.free, `active drag region ${JSON.stringify(drag)}`);
       assert.equal(labels.length, 5, `dirty at 95%: ${JSON.stringify(labels)}`);
       assert.deepEqual(await accessibilityIssues(page), [], "dirty at 95%");
       await shot(page, "dirty-warn-dark");

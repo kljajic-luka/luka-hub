@@ -23,7 +23,7 @@ export function ThreadTitleMenu({
   onAutoRuns,
   onFriction
 }: {
-  phone?: { usage: string | null; drawer: () => void; inbox: () => void; newThread: () => void; changes?: () => void; lab: () => void };
+  phone?: { update: () => void; usage: string | null; drawer: () => void; inbox: () => void; newThread: () => void; changes?: () => void; lab: () => void };
   project: string;
   /** Null on a thread that has no message yet: there is nothing to rename or pin. */
   thread: { id: string; title: string; pinned: boolean } | null;
@@ -130,6 +130,7 @@ export function ThreadTitleMenu({
           <MenuItem onSelect={phone.drawer}>Projects and threads</MenuItem>
           <MenuItem onSelect={phone.inbox}>Inbox</MenuItem>
           <MenuItem onSelect={phone.newThread}>New thread</MenuItem>
+          <MenuItem data-menu-item="update" onSelect={phone.update}>Hub update</MenuItem>
           {phone.changes && <MenuItem onSelect={phone.changes}>Review changes</MenuItem>}
           <MenuSeparator />
         </>
