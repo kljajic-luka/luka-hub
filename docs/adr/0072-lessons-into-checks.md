@@ -108,7 +108,7 @@ The sketch above holds, with these choices:
 - A check the parser cannot keep (no real surface, no message, no planted bug, no `whyNotDesign`) drops to a lesson line, and the card says why. Prose without `whyNotCheck` is dropped. Every proposal carries a lesson line, which **A lesson line instead** saves.
 - **Add this check** starts the session through `/api/chat/stream`, like any other turn, in an Edit thread of that project with its default engine. The chip reads the thread's status and its branch's PR through `gh` (no quota): a second failing CI head, a closed PR, or a session that errs, waits or ends without a PR turns it to "needs you". Merged is final.
 - A design card's button is **Save the kickoff**: a file in `docs/state/next/` (or `docs/plans/` in a repo that has only that), written into the retro thread's worktree like a lesson.
-- The cards live in the retro deck; the Inbox does not show them yet.
+- The cards live in the retro deck. The Inbox already lists each pending proposal as a row whose button opens that deck.
 
 ## Consequences
 
