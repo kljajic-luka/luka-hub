@@ -89,7 +89,7 @@ export function createAppServer(deps: AppServerDeps) {
         ...(typeof deps.retroScheduler === "object" ? deps.retroScheduler : {}), logWarn: (msg) => console.warn(msg)
       })
     : undefined;
-  brain.registerLearningRoutes();
+  brain.registerLearningRoutes({ runs, createExecutionThread: t.createExecutionThread, prRunner: deps.prRunner });
   registerOutputRoutes(routeInfra, db);
   hub.voice.registerRoutes(routeInfra);
   // Subscription accounts: 5-hour / weekly usage and model + thinking pickers.

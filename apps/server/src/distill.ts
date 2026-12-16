@@ -536,7 +536,7 @@ const NO_WORKTREE_MESSAGE =
   "Run the thread in Edit mode first, or drop the lesson.";
 
 /** The thread worktree a lesson is written into (committed with the work, never by the hub). */
-async function resolveLessonWorktree(
+export async function resolveLessonWorktree(
   db: HubDatabase,
   workspace: WorkspaceRecord,
   item: ReviewItemRecord

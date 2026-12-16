@@ -250,6 +250,20 @@ export async function getBranchPrStatus(
   return { branch, pr: parsePrJson(viewRes.stdout) };
 }
 
+/** A pull request by number, read-only: for a status chip whose worktree is already gone. */
+export async function getPrByNumber(
+  cwd: string,
+  prNumber: number,
+  runCmd: PrCommandRunner = defaultRunPrCmd
+): Promise<BranchPrInfo | null> {
+  const viewRes = await runCmd("gh", ["pr", "view", String(prNumber), "--json", PR_VIEW_FIELDS], cwd);
+  if (viewRes.exitCode !== 0) {
+    if (/no pull requests? found|could not resolve/i.test(`${viewRes.stderr}\n${viewRes.stdout}`)) return null;
+    throw new GitError(502, `Could not inspect PR #${prNumber}: ${viewRes.stderr.trim() || viewRes.stdout.trim()}`);
+  }
+  return parsePrJson(viewRes.stdout);
+}
+
 export async function publishBranchPr(
   cwd: string,
   opts: {

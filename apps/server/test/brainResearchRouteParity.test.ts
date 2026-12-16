@@ -110,7 +110,7 @@ describe("brain and research route parity with the inline handlers (ADR 0070 A5)
         "POST /api/lessons/eval-cases",
         "POST /api/lessons/versions/:id/rollback",
         "GET /api/learning/metrics",
-        "GET /api/outputs",
+        "POST /api/lesson-checks/:id/build",
         "POST /api/accounts/antigravity/add-account",
         "POST /api/context/capture",
         "GET /api/workspaces",
