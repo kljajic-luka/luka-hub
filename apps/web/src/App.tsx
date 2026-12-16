@@ -4708,7 +4708,9 @@ export function App() {
     );
   }, [combinedActiveRuns, errorThreadIds, needsYouThreadIds, threads, unreadDoneThreadIds]);
 
-  const { inspectorFiles, openOutputPreview, handleOpenWorkspaceFile } = useWorkspaceFiles({ setMarkdownFile, changesRef, openChanges, showToast, activeThreadId, activeWorkspaceId, setPreviewOutput, setOutputs, messagesByThreadRef, updateThreadMessages, runsByThread, messagesByThread, outputs });
+  // Files follow the thread on screen, not one left open behind Home or the Inbox (ADR 0075 F40).
+  const filesThreadId = viewMode === "thread" && !(workspaceHome && workspaceRoute) ? activeThreadId : null;
+  const { inspectorFiles, openOutputPreview, handleOpenWorkspaceFile } = useWorkspaceFiles({ setMarkdownFile, changesRef, openChanges, showToast, activeThreadId, filesThreadId, activeWorkspaceId, setPreviewOutput, setOutputs, messagesByThreadRef, updateThreadMessages, runsByThread, messagesByThread, outputs });
 
   const activeAccountModel = useMemo(() => {
     if (!isAccountAgent(selectedAgent)) return undefined;
@@ -5452,7 +5454,7 @@ export function App() {
   );
 
   // The Session overview's headlines (ADR 0048 D2): computed from data the app already polls.
-  const { renderInspector } = useInspectorPanel({ activeWorkspace, activeThread, selectedAgent, activeAccountModel, telemetry, activeRuns, activeWorkspaceId, activeThreadId, threadStatuses, selectedChanges, shownChanges, threads, runsByThreadRef, updateQueuedPrompts, selectedPersona, showToast, mainFolder, chooseMainFolder, changesScope, chooseScope, reviewFocus, inspectorLayoutMode, reloadChanges, busy, gitError, openDiffDrawer, gitStatus, contextData, messages, refreshAll, inspector, openChanges, draftsByThreadRef, draftKeyRef, handleEditResend, closeMobileInspector, decisions, lessons, decisionsSource, lessonsSource, inspectorFiles, reviewItems, brainSyncStatus, brainSyncBusy, lastBrainSyncResult, identity, theme, alwaysEdit, handleSyncBrain, setCaptureDraft, setCaptureModalOpen, setDecisionModalTopic, setDecisionModalOpen, setDistillSheetOpen, openOutputPreview, toggleTheme, setTelemetry });
+  const { renderInspector } = useInspectorPanel({ activeWorkspace, activeThread, selectedAgent, activeAccountModel, telemetry, activeRuns, activeWorkspaceId, activeThreadId, threadStatuses, selectedChanges, shownChanges, threads, runsByThreadRef, updateQueuedPrompts, selectedPersona, showToast, mainFolder, chooseMainFolder, changesScope, chooseScope, reviewFocus, inspectorLayoutMode, reloadChanges, busy, gitError, openDiffDrawer, gitStatus, contextData, messages, refreshAll, inspector, openChanges, draftsByThreadRef, draftKeyRef, handleEditResend, closeMobileInspector, decisions, lessons, decisionsSource, lessonsSource, inspectorFiles, filesNoThread: !filesThreadId, reviewItems, brainSyncStatus, brainSyncBusy, lastBrainSyncResult, identity, theme, alwaysEdit, handleSyncBrain, setCaptureDraft, setCaptureModalOpen, setDecisionModalTopic, setDecisionModalOpen, setDistillSheetOpen, openOutputPreview, toggleTheme, setTelemetry });
 
   return (
     <div data-calm-ui={calmUi} className="studio-shell flex w-full overflow-hidden bg-surface-canvas text-fg">
@@ -6674,9 +6676,11 @@ export function App() {
             onClose={() => setPreviewOutput(null)}
             onDelete={async (id) => {
               await deleteOutput(id);
-              await loadWorkspaceDetails(activeWorkspaceId, activeThreadId);
-              if (activeThreadId) await loadThreadMessages(activeThreadId);
+              // Gone on the hub: leave the list now; a failed refresh is not a failed delete.
+              setOutputs((prev) => prev.filter((o) => o.id !== id));
               showToast("Deleted output");
+              void loadWorkspaceDetails(activeWorkspaceId, activeThreadId).catch(() => undefined);
+              if (activeThreadId) void loadThreadMessages(activeThreadId).catch(() => undefined);
             }}
           />
         )}

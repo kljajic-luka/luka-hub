@@ -1,7 +1,7 @@
 import { useNativeSheet } from "../hooks/useNativeSheet.ts";
 import * as Dialog from "@radix-ui/react-dialog";
-import { Check, Copy, Download, Monitor, Smartphone, Trash2, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { Check, Copy, Download, FolderOpen, Monitor, MoreHorizontal, Smartphone, Trash2, X } from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
 import { fetchOutputText, getOutputContentUrl, outputAvailable } from "../api.ts";
 import type { RunOutputRecord } from "../types.ts";
 import { copyToClipboard } from "../utils/format.ts";
@@ -11,6 +11,8 @@ import {
   isTextCopyableOutput
 } from "../utils/outputCopy.ts";
 import { Markdown } from "./Markdown.tsx";
+import { Menu, MenuItem, MenuSeparator } from "./calm/Menu.tsx";
+import { outputPath, outputSubtitle } from "../utils/fileScope.ts";
 
 interface OutputPreviewModalProps {
   output: RunOutputRecord | null;
@@ -21,15 +23,26 @@ interface OutputPreviewModalProps {
 export function OutputPreviewModal({ output, onClose, onDelete }: OutputPreviewModalProps) {
   // The iPhone app shows this in its own full-height sheet (ADR 0048 F5).
   const sheetRoot = useNativeSheet(Boolean(output), onClose, { id: "output", detent: "large" });
-  const [textContent, setTextContent] = useState<string | null>(null);
+  // Text is kept with the id it was read for: another file's text is never shown or copied.
+  const [text, setText] = useState<{ id: string; text: string } | null>(null);
+  const textContent = output && text?.id === output.id ? text.text : null;
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [viewport, setViewport] = useState<"desktop" | "mobile">("desktop");
   const [mdMode, setMdMode] = useState<"rendered" | "raw">("rendered");
-  const [deleting, setDeleting] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [showPath, setShowPath] = useState(false);
+  // Delete lives under More and asks about this exact file at the bottom, away from Close (ADR 0075 F71).
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [copyStatus, setCopyStatus] = useState<"idle" | "copying" | "copied" | "error">("idle");
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const shownId = useRef<string | null>(null);
+  shownId.current = output?.id ?? null;
+  const moreRef = useRef<HTMLButtonElement>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  const askId = useId();
 
   useEffect(() => {
     return () => {
@@ -38,9 +51,7 @@ export function OutputPreviewModal({ output, onClose, onDelete }: OutputPreviewM
   }, []);
 
   useEffect(() => {
-    if (!confirmDelete) return;
-    const t = window.setTimeout(() => setConfirmDelete(false), 4000);
-    return () => window.clearTimeout(t);
+    if (confirmDelete) cancelRef.current?.focus();
   }, [confirmDelete]);
 
   useEffect(() => {
@@ -50,9 +61,11 @@ export function OutputPreviewModal({ output, onClose, onDelete }: OutputPreviewM
     }
     setCopyStatus("idle");
     setConfirmDelete(false);
+    setDeleteError(null);
+    setMenuOpen(false);
+    setShowPath(false);
 
     if (!output) {
-      setTextContent(null);
       setLoading(false);
       setError(null);
       return;
@@ -67,7 +80,7 @@ export function OutputPreviewModal({ output, onClose, onDelete }: OutputPreviewM
       setError(null);
       void fetchOutputText(output.id)
         .then((txt) => {
-          if (!cancelled) setTextContent(txt);
+          if (!cancelled) setText({ id: output.id, text: txt });
         })
         .catch((err) => {
           if (!cancelled) {
@@ -78,18 +91,16 @@ export function OutputPreviewModal({ output, onClose, onDelete }: OutputPreviewM
           if (!cancelled) setLoading(false);
         });
     } else if (isTextCopyableOutput(output) && output.sizeBytes <= MAX_PREFETCH_OUTPUT_BYTES) {
-      setTextContent(null);
       setLoading(false);
       setError(null);
       void fetchOutputText(output.id)
         .then((txt) => {
-          if (!cancelled) setTextContent(txt);
+          if (!cancelled) setText({ id: output.id, text: txt });
         })
         .catch(() => {
           // Quietly ignore prefetch failure; explicit Copy retries on demand.
         });
     } else {
-      setTextContent(null);
       setLoading(false);
       setError(null);
     }
@@ -112,15 +123,17 @@ export function OutputPreviewModal({ output, onClose, onDelete }: OutputPreviewM
       copyTimerRef.current = null;
     }
     setCopyStatus("copying");
+    const id = output.id;
     const result = await copyOutputToClipboard({
-      outputId: output.id,
+      outputId: id,
       cachedText: textContent,
       fetchText: fetchOutputText,
       copyText: copyToClipboard
     });
+    if (shownId.current !== id) return;
     if (result.ok) {
       if (result.text !== undefined) {
-        setTextContent(result.text);
+        setText({ id, text: result.text });
       }
       setCopyStatus("copied");
       copyTimerRef.current = setTimeout(() => {
@@ -136,20 +149,30 @@ export function OutputPreviewModal({ output, onClose, onDelete }: OutputPreviewM
     }
   }
 
+  function cancelDelete() {
+    if (deleting) return;
+    setConfirmDelete(false);
+    setDeleteError(null);
+    moreRef.current?.focus();
+  }
+
   async function handleDelete() {
     if (!output || !onDelete || deleting) return;
-    if (!confirmDelete) return setConfirmDelete(true);
-    setConfirmDelete(false);
+    const id = output.id;
     setDeleting(true);
+    setDeleteError(null);
     try {
-      await onDelete(output.id);
-      onClose();
+      await onDelete(id);
+      if (shownId.current === id) onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to delete output");
+      if (shownId.current === id) setDeleteError(err instanceof Error ? err.message : "The hub could not delete this file.");
     } finally {
       setDeleting(false);
     }
   }
+
+  const subtitle = outputSubtitle(output);
+  const fullPath = outputPath(output);
 
   return (
     <Dialog.Root open={Boolean(output)} onOpenChange={(open) => !open && onClose()} modal={!sheetRoot}>
@@ -157,132 +180,168 @@ export function OutputPreviewModal({ output, onClose, onDelete }: OutputPreviewM
         {!sheetRoot && <Dialog.Overlay className="anim-overlay fixed inset-0 z-50 bg-[var(--scrim)]" />}
         <Dialog.Content
           aria-describedby={undefined}
+          data-craft="output-viewer"
           onInteractOutside={sheetRoot ? (e) => e.preventDefault() : undefined}
+          onEscapeKeyDown={(e) => {
+            // Escape backs out of the question first; the file stays open.
+            if (!confirmDelete) return;
+            e.preventDefault();
+            cancelDelete();
+          }}
           className={
             sheetRoot
               ? "native-sheet-content native-sheet-overlay"
               : "anim-dialog fixed inset-0 z-50 flex flex-col overflow-hidden bg-surface-overlay pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] shadow-[var(--shadow-elevated)] sm:inset-8 sm:rounded-xl sm:pt-0 sm:pb-0"
           }
         >
-          <div className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-hairline bg-surface-overlay px-3.5 py-2.5 sm:gap-3 sm:px-5 sm:py-3">
-            <div className="min-w-0">
-              <Dialog.Title className="truncate text-title font-semibold text-fg">
+          <div className="sticky top-0 z-10 border-b border-hairline bg-surface-overlay px-3.5 py-2.5 sm:px-5 sm:py-3">
+            {/* Read in order: title, file line, path, then the actions. Close is always last and
+                never moves; nothing beside it grows (ADR 0075 F71). */}
+            <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 sm:gap-x-3">
+              <Dialog.Title className="col-start-1 row-start-1 min-w-0 truncate text-title font-semibold text-fg">
                 {output.title}
               </Dialog.Title>
-              <p className="truncate font-mono text-caption text-fg-3">
-                {output.filename} · {output.kind}
-                {output.agent ? ` · ${output.agent}` : ""}
+              <p data-craft="output-subtitle" title={subtitle} className="col-span-2 row-start-2 mt-0.5 truncate text-caption text-fg-3">
+                {subtitle}
               </p>
-            </div>
-
-            <div className="flex shrink-0 items-center gap-1">
-              {output.kind === "report" && isMarkdown && (
-                <div className="segmented mr-1 inline-flex">
-                  <button
-                    type="button"
-                    data-active={mdMode === "rendered" ? "true" : undefined}
-                    onClick={() => setMdMode("rendered")}
-                    className="hit-44 px-2 text-meta"
-                  >
-                    Read
-                  </button>
-                  <button
-                    type="button"
-                    data-active={mdMode === "raw" ? "true" : undefined}
-                    onClick={() => setMdMode("raw")}
-                    className="hit-44 px-2 text-meta"
-                  >
-                    Raw
-                  </button>
-                </div>
+              {showPath && (
+                <p data-craft="output-path" data-selectable="" className="col-span-2 row-start-3 mt-1.5 flex select-text items-start gap-1.5 break-all font-mono text-caption leading-relaxed text-fg-2">
+                  <FolderOpen aria-hidden className="mt-[2px] h-3.5 w-3.5 shrink-0 text-fg-3" />
+                  <span>{fullPath}</span>
+                </p>
               )}
+              <div className="col-start-2 row-start-1 flex shrink-0 items-center gap-1">
+                {output.kind === "report" && isMarkdown && (
+                  <div className="segmented mr-1 inline-flex">
+                    <button
+                      type="button"
+                      data-active={mdMode === "rendered" ? "true" : undefined}
+                      onClick={() => setMdMode("rendered")}
+                      className="hit-44 px-2 text-meta"
+                    >
+                      Read
+                    </button>
+                    <button
+                      type="button"
+                      data-active={mdMode === "raw" ? "true" : undefined}
+                      onClick={() => setMdMode("raw")}
+                      className="hit-44 px-2 text-meta"
+                    >
+                      Raw
+                    </button>
+                  </div>
+                )}
 
-              {output.kind === "mockup" && (
-                <div className="segmented mr-1 hidden sm:inline-flex">
+                {output.kind === "mockup" && (
+                  <div className="segmented mr-1 hidden sm:inline-flex">
+                    <button
+                      type="button"
+                      data-active={viewport === "desktop" ? "true" : undefined}
+                      onClick={() => setViewport("desktop")}
+                      title="Desktop width"
+                    >
+                      <Monitor className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      data-active={viewport === "mobile" ? "true" : undefined}
+                      onClick={() => setViewport("mobile")}
+                      title="Mobile width (390px)"
+                    >
+                      <Smartphone className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                )}
+
+                {copyable && (
                   <button
                     type="button"
-                    data-active={viewport === "desktop" ? "true" : undefined}
-                    onClick={() => setViewport("desktop")}
-                    title="Desktop width"
+                    disabled={copyStatus === "copying"}
+                    onClick={() => void handleCopy()}
+                    className="btn btn-ghost btn-sm hit-44 min-h-[44px] sm:min-h-0"
+                    aria-label={
+                      copyStatus === "copied"
+                        ? `Copied ${output.filename}`
+                        : copyStatus === "error"
+                          ? `Copy failed for ${output.filename}`
+                          : `Copy ${output.filename}`
+                    }
+                    title={
+                      copyStatus === "copied"
+                        ? "Copied to clipboard"
+                        : copyStatus === "error"
+                          ? "Copy failed"
+                          : "Copy file contents"
+                    }
                   >
-                    <Monitor className="h-3.5 w-3.5" />
+                    {copyStatus === "copied" ? (
+                      <Check className="h-3.5 w-3.5 text-success-fg" />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5" />
+                    )}
+                    <span>
+                      {copyStatus === "copied"
+                        ? "Copied"
+                        : copyStatus === "error"
+                          ? "Copy failed"
+                          : "Copy"}
+                    </span>
                   </button>
-                  <button
-                    type="button"
-                    data-active={viewport === "mobile" ? "true" : undefined}
-                    onClick={() => setViewport("mobile")}
-                    title="Mobile width (390px)"
-                  >
-                    <Smartphone className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              )}
+                )}
 
-              {copyable && (
-                <button
-                  type="button"
-                  disabled={copyStatus === "copying"}
-                  onClick={() => void handleCopy()}
-                  className="btn btn-ghost btn-sm hit-44 min-h-[44px] sm:min-h-0"
-                  aria-label={
-                    copyStatus === "copied"
-                      ? `Copied ${output.filename}`
-                      : copyStatus === "error"
-                        ? `Copy failed for ${output.filename}`
-                        : `Copy ${output.filename}`
-                  }
-                  title={
-                    copyStatus === "copied"
-                      ? "Copied to clipboard"
-                      : copyStatus === "error"
-                        ? "Copy failed"
-                        : "Copy file contents"
+                <a
+                  href={contentUrl}
+                  download={output.filename}
+                  className="btn btn-ghost btn-sm hit-44"
+                  aria-label={`Download ${output.filename}`}
+                  title="Download"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Download</span>
+                </a>
+
+                <Menu
+                  open={menuOpen}
+                  onOpenChange={setMenuOpen}
+                  label={`More for ${output.filename}`}
+                  align="end"
+                  width="w-[240px]"
+                  container={sheetRoot}
+                  trigger={
+                    <button
+                      ref={moreRef}
+                      type="button"
+                      data-craft="output-more"
+                      aria-label={`More for ${output.filename}`}
+                      title="More"
+                      className="btn-icon btn-icon-sm hit-44"
+                    >
+                      <MoreHorizontal className="h-4 w-4" />
+                    </button>
                   }
                 >
-                  {copyStatus === "copied" ? (
-                    <Check className="h-3.5 w-3.5 text-success-fg" />
-                  ) : (
-                    <Copy className="h-3.5 w-3.5" />
+                  <MenuItem onSelect={() => setShowPath((v) => !v)}>
+                    {showPath ? "Hide full path" : "Show full path"}
+                  </MenuItem>
+                  {onDelete && (
+                    <>
+                      <MenuSeparator />
+                      <MenuItem aria-label={`Delete ${output.filename}…`} onSelect={() => setConfirmDelete(true)}>
+                        <span className="flex items-center gap-2 text-danger-fg">
+                          <Trash2 aria-hidden className="h-4 w-4 shrink-0" />
+                          Delete…
+                        </span>
+                      </MenuItem>
+                    </>
                   )}
-                  <span>
-                    {copyStatus === "copied"
-                      ? "Copied"
-                      : copyStatus === "error"
-                        ? "Copy failed"
-                        : "Copy"}
-                  </span>
-                </button>
-              )}
+                </Menu>
 
-              <a
-                href={contentUrl}
-                download={output.filename}
-                className="btn btn-ghost btn-sm"
-                title="Download output"
-              >
-                <Download className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">Download</span>
-              </a>
-
-              {onDelete && (
-                <button
-                  type="button"
-                  disabled={deleting}
-                  onClick={() => void handleDelete()}
-                  className={`btn btn-sm ${confirmDelete ? "btn-danger" : "btn-ghost text-danger-fg"}`}
-                  aria-label={confirmDelete ? `Tap again to delete ${output.filename}` : `Delete ${output.filename}`}
-                  title={confirmDelete ? "Tap again to delete" : "Delete output"}
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  {confirmDelete && <span>Delete?</span>}
-                </button>
-              )}
-
-              <Dialog.Close asChild>
-                <button type="button" aria-label="Close preview" className="btn-icon btn-icon-sm hit-44">
-                  <X className="h-4 w-4" />
-                </button>
-              </Dialog.Close>
+                <Dialog.Close asChild>
+                  <button type="button" aria-label="Close preview" title="Close" className="btn-icon btn-icon-sm hit-44">
+                    <X className="h-4 w-4" />
+                  </button>
+                </Dialog.Close>
+              </div>
             </div>
           </div>
 
@@ -347,6 +406,44 @@ export function OutputPreviewModal({ output, onClose, onDelete }: OutputPreviewM
               </div>
             )}
           </div>
+
+          {confirmDelete && (
+            <div
+              role="group"
+              aria-labelledby={`${askId}-ask`}
+              aria-describedby={`${askId}-why`}
+              data-craft="output-delete-confirm"
+              className="shrink-0 border-t border-hairline bg-surface-overlay px-3.5 pt-3 pb-[max(12px,env(safe-area-inset-bottom))] sm:flex sm:items-center sm:gap-4 sm:px-5 sm:py-3"
+            >
+              <div className="min-w-0 sm:flex-1">
+                <p id={`${askId}-ask`} className="break-all text-ui font-semibold text-fg">
+                  {`Delete ${output.filename}?`}
+                </p>
+                <p id={`${askId}-why`} role={deleteError ? "alert" : undefined} className={`mt-0.5 text-meta ${deleteError ? "text-danger-fg" : "text-fg-3"}`}>
+                  {deleteError ?? "The hub removes it from this run's folder. This can't be undone."}
+                </p>
+              </div>
+              <div className="mt-3 flex gap-2 sm:mt-0 sm:shrink-0">
+                <button
+                  ref={cancelRef}
+                  type="button"
+                  disabled={deleting}
+                  onClick={cancelDelete}
+                  className="btn btn-sm min-h-[44px] flex-1 bg-surface-raised text-fg hairline sm:min-h-0 sm:flex-none"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={deleting}
+                  onClick={() => void handleDelete()}
+                  className="btn btn-danger-solid btn-sm min-h-[44px] flex-1 sm:min-h-0 sm:flex-none"
+                >
+                  {deleting ? "Deleting…" : "Delete"}
+                </button>
+              </div>
+            </div>
+          )}
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>

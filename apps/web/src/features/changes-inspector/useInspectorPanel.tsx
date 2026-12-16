@@ -62,6 +62,8 @@ interface UseInspectorPanelInputs {
   decisionsSource: RoleSourceView | null;
   lessonsSource: RoleSourceView | null;
   inspectorFiles: RunOutputRecord[];
+  /** No thread on screen (Home, the Inbox): Files lists none (ADR 0075 F40). */
+  filesNoThread: boolean;
   reviewItems: ReviewItemRecord[];
   brainSyncStatus: BrainSyncStatus | null;
   brainSyncBusy: boolean;
@@ -80,7 +82,7 @@ interface UseInspectorPanelInputs {
   setTelemetry: (value: SetStateAction<TelemetryPayload | null>) => void;
 }
 
-export function useInspectorPanel({ activeWorkspace, activeThread, selectedAgent, activeAccountModel, telemetry, activeRuns, activeWorkspaceId, activeThreadId, threadStatuses, selectedChanges, shownChanges, threads, runsByThreadRef, updateQueuedPrompts, selectedPersona, showToast, mainFolder, chooseMainFolder, changesScope, chooseScope, reviewFocus, inspectorLayoutMode, reloadChanges, busy, gitError, openDiffDrawer, gitStatus, contextData, messages, refreshAll, inspector, openChanges, draftsByThreadRef, draftKeyRef, handleEditResend, closeMobileInspector, decisions, lessons, decisionsSource, lessonsSource, inspectorFiles, reviewItems, brainSyncStatus, brainSyncBusy, lastBrainSyncResult, identity, theme, alwaysEdit, handleSyncBrain, setCaptureDraft, setCaptureModalOpen, setDecisionModalTopic, setDecisionModalOpen, setDistillSheetOpen, openOutputPreview, toggleTheme, setTelemetry }: UseInspectorPanelInputs) {
+export function useInspectorPanel({ activeWorkspace, activeThread, selectedAgent, activeAccountModel, telemetry, activeRuns, activeWorkspaceId, activeThreadId, threadStatuses, selectedChanges, shownChanges, threads, runsByThreadRef, updateQueuedPrompts, selectedPersona, showToast, mainFolder, chooseMainFolder, changesScope, chooseScope, reviewFocus, inspectorLayoutMode, reloadChanges, busy, gitError, openDiffDrawer, gitStatus, contextData, messages, refreshAll, inspector, openChanges, draftsByThreadRef, draftKeyRef, handleEditResend, closeMobileInspector, decisions, lessons, decisionsSource, lessonsSource, inspectorFiles, filesNoThread, reviewItems, brainSyncStatus, brainSyncBusy, lastBrainSyncResult, identity, theme, alwaysEdit, handleSyncBrain, setCaptureDraft, setCaptureModalOpen, setDecisionModalTopic, setDecisionModalOpen, setDistillSheetOpen, openOutputPreview, toggleTheme, setTelemetry }: UseInspectorPanelInputs) {
   const inspectorOverview = useMemo(() => {
     const isRepo = activeWorkspace.kind === "repo";
     const usage = resolveThreadContextUsage(activeThread ?? null, selectedAgent, activeAccountModel);
@@ -219,6 +221,7 @@ export function useInspectorPanel({ activeWorkspace, activeThread, selectedAgent
         decisionsSource={decisionsSource}
         lessonsSource={lessonsSource}
         outputs={inspectorFiles}
+        noThread={filesNoThread}
         pendingReviewCount={reviewItems.length}
         telemetry={telemetry}
         gitStatus={gitStatus}

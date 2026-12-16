@@ -4,6 +4,7 @@ import { getOutputContentUrl, outputAvailable } from "../../api.ts";
 import { LineTotals } from "../LineTotals.tsx";
 import type { RunOutputRecord } from "../../types.ts";
 import type { InspectorDetailView } from "../../utils/inspectorPrefs.ts";
+import { shortFileName } from "../../utils/fileScope.ts";
 import type { ChangesSummary, ContextSummary, HealthSummary } from "../../utils/inspectorOverview.ts";
 
 /**
@@ -26,7 +27,8 @@ export function SessionOverview({
   health: HealthSummary;
   onOpen: (view: InspectorDetailView) => void;
 }) {
-  const newest = outputs.slice(0, 3);
+  // Two whole names read better than three cut ones; the count beside says how many (S27).
+  const newest = outputs.slice(0, 2);
   const empty = changes?.files === 0 && /No changes$/.test(changes.line) && outputs.length === 0 && context.percent === null;
   return (
     <div data-craft="session-overview" className="space-y-2">
@@ -63,7 +65,7 @@ export function SessionOverview({
           newest.length === 0 ? (
             "No files yet"
           ) : (
-            <span className="flex min-w-0 items-center gap-1.5">
+            <span className="flex min-w-0 items-center gap-2.5">
               {newest.map((o) => (
                 <FileChip key={o.id} output={o} />
               ))}
@@ -154,7 +156,7 @@ function FileChip({ output }: { output: RunOutputRecord }) {
   const Icon =
     output.kind === "image" ? ImageIcon : output.kind === "mockup" ? FileCode2 : output.kind === "report" ? FileText : Paperclip;
   return (
-    <span className="flex min-w-0 max-w-[33%] items-center gap-1">
+    <span data-file-chip="" title={output.filename} className="flex min-w-0 items-center gap-1">
       {output.kind === "image" && !output.missing && !output.generating ? (
         <img
           onError={() => void outputAvailable(output.id)}
@@ -166,7 +168,7 @@ function FileChip({ output }: { output: RunOutputRecord }) {
       ) : (
         <Icon aria-hidden className="h-3.5 w-3.5 shrink-0" />
       )}
-      <span className={output.missing ? "truncate line-through" : "truncate"}>{output.filename}</span>
+      <span data-file-chip-name="" className={output.missing ? "truncate line-through" : "truncate"}>{shortFileName(output.filename)}</span>
     </span>
   );
 }

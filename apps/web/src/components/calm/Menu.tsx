@@ -46,6 +46,7 @@ export function Menu({
   alignOffset = 0,
   side = "bottom",
   width = "w-[225px]",
+  container,
   children
 }: {
   open: boolean;
@@ -59,6 +60,8 @@ export function Menu({
   alignOffset?: number;
   side?: "top" | "bottom";
   width?: string;
+  /** Where the menu is drawn: the iPhone's native sheet has its own root (ADR 0048 F5). */
+  container?: HTMLElement | null;
   children: ReactNode;
 }) {
   return (
@@ -66,7 +69,7 @@ export function Menu({
       <Popover.Trigger asChild aria-haspopup="menu">
         {trigger}
       </Popover.Trigger>
-      <Popover.Portal>
+      <Popover.Portal container={container ?? undefined}>
         <Popover.Content
           role="menu"
           aria-label={label}
@@ -77,7 +80,8 @@ export function Menu({
           sideOffset={6}
           collisionPadding={12}
           onKeyDown={onMenuKey}
-          className={`menu anim-pop ${width}`}
+          // The menu takes focus so ↓ reaches its first item; only items draw the ring, as on iPhone and Mac.
+          className={`menu anim-pop focus-visible:outline-none ${width}`}
         >
           <CloseContext.Provider value={() => onOpenChange(false)}>{children}</CloseContext.Provider>
         </Popover.Content>

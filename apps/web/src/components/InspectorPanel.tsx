@@ -79,6 +79,8 @@ interface InspectorPanelProps {
   decisionsSource?: RoleSourceView | null;
   lessonsSource?: RoleSourceView | null;
   outputs: RunOutputRecord[];
+  /** No thread is open (Home): Files has nothing of its own to list (ADR 0075 F40). */
+  noThread?: boolean;
   pendingReviewCount: number;
   telemetry: TelemetryPayload | null;
   gitStatus: GitStatusResult | null;
@@ -158,6 +160,7 @@ export function InspectorPanel({
   decisionsSource = null,
   lessonsSource = null,
   outputs,
+  noThread = false,
   pendingReviewCount,
   telemetry,
   gitStatus,
@@ -614,7 +617,9 @@ export function InspectorPanel({
 
             {filteredOutputs.length === 0 ? (
               <p className="rounded-lg bg-surface-raised p-4 text-ui leading-relaxed text-fg-3">
-                No outputs recorded yet. Screenshots, HTML mockups, and reports saved by agents during runs appear here.
+                {noThread
+                  ? "Open a thread to see the files its runs saved."
+                  : "No outputs recorded yet. Screenshots, HTML mockups, and reports saved by agents during runs appear here."}
               </p>
             ) : (
               <div className="space-y-5">
