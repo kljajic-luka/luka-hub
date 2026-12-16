@@ -865,7 +865,7 @@ extension ComposerUITests {
     XCTAssertTrue(tile.waitForExistence(timeout: 10))
     tile.tap()
     let web = app.webViews.firstMatch
-    let destination = web.buttons["Also add to workspace"].firstMatch
+    let destination = pageElement("Also add to workspace")
     XCTAssertTrue(destination.waitForExistence(timeout: 10))
     for _ in 0..<4 where !destination.isHittable { web.swipeUp(velocity: .slow) }
     destination.tap()

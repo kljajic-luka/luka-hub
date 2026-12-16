@@ -19,7 +19,8 @@
  * never committed), and runs XCUITest on a simulator of its own. Screenshots land in --out.
  * It never touches the live hub or a real device.
  */
-import { execFileSync, spawnSync } from "node:child_process";
+import { Buffer } from "node:buffer";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -55,6 +56,21 @@ function parseArgs(argv) {
 
 function sh(cmd, args, opts = {}) {
   return execFileSync(cmd, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], ...opts });
+}
+
+/** Runs a child asynchronously so an in-process QA auth proxy stays responsive while it runs. */
+function spawnCapture(cmd, args, opts = {}) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(cmd, args, { stdio: ["ignore", "pipe", "pipe"], ...opts });
+    const out = [];
+    const err = [];
+    child.stdout?.on("data", (chunk) => out.push(chunk));
+    child.stderr?.on("data", (chunk) => err.push(chunk));
+    child.once("error", reject);
+    child.once("close", (status) => {
+      resolve({ status, stdout: Buffer.concat(out).toString("utf8"), stderr: Buffer.concat(err).toString("utf8") });
+    });
+  });
 }
 
 /** The simulator's UDID: an existing device by name or UDID, else a new iPhone 17 named `name`. */
@@ -164,11 +180,11 @@ async function main() {
     const args = ["test-without-building", "-parallel-testing-enabled", "NO"];
     for (const t of only) args.push("-only-testing", t.startsWith("LukaHub") ? t : `LukaHubUITests/${t}`);
     if (!o.unit && only.length === 0) args.push("-only-testing", "LukaHubUITests");
-    const run = spawnSync("xcodebuild", ["-project", project, "-scheme", "LukaHub", "-destination", `id=${udid}`, "-derivedDataPath", o.derived, ...args], {
-      encoding: "utf8",
-      maxBuffer: 256 * 1024 * 1024,
-      env
-    });
+    const run = await spawnCapture(
+      "xcodebuild",
+      ["-project", project, "-scheme", "LukaHub", "-destination", `id=${udid}`, "-derivedDataPath", o.derived, ...args],
+      { env }
+    );
     const log = `${run.stdout}\n${run.stderr}`;
     fs.writeFileSync(path.join(out, "xcodebuild-test.log"), log);
     const lines = log.split("\n").filter((l) => /Test Case .*(passed|failed)|error:|(F[45]|S4|CALM)-PROOF|XCTAssert|timed out|Executed \d+ tests/.test(l));
