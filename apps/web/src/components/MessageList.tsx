@@ -71,6 +71,8 @@ import { buildLiveFileChips } from "./LiveFileChips.tsx";
 import { TurnCardChip } from "./TurnCardChip.tsx";
 import { FileRequestCard } from "./composer/FileRequestCard.tsx";
 import { SentAttachmentReceipts } from "./composer/SentAttachmentReceipts.tsx";
+import { focusSentEditor, SENT_EDIT_LABEL, SentMessageEditor } from "./thread/SentMessageEditor.tsx";
+import { openSentEdit, useSentEdit } from "../utils/sentEdits.ts";
 
 interface MessageListProps {
   onHistoryMount?: React.RefObject<(() => void) | null>;
@@ -106,8 +108,12 @@ interface MessageListProps {
   kickoffBuildAgentLabel?: string;
   onStartKickoffStep?: (kickoffMessage: ThreadMessage, plan: KickoffPlanData) => Promise<void> | void;
   onOpenMascotLab?: () => void;
-  onEditResend?: (content: string, files?: MessageAttachmentReceipt[]) => void;
-  /** Edit and resend brings the message's files back too (ADR 0064). */
+  /**
+   * "Send as new message" from a sent message's own editor (ADR 0075 F67). Resolves once the hub
+   * took it or it waits in the queue; throws with what to tell him. The draft is never touched.
+   */
+  onSendEdited?: (msg: ThreadMessage, text: string, files?: MessageAttachmentReceipt[]) => Promise<void>;
+  /** The edited message takes the sent one's files too (ADR 0064). */
   resendsFiles?: boolean;
   /** Puts earlier files an engine asked to read into his message (ADR 0064 decision 15). */
   onAddEarlierFiles?: (files: MessageAttachmentReceipt[]) => void;
@@ -187,8 +193,14 @@ interface MessageRowProps {
   copiedPack: boolean;
   compactOpen: boolean;
   capturingKind: "idea" | "adr" | "state" | null;
-  onEditResend?: (content: string, files?: MessageAttachmentReceipt[]) => void;
-  /** Edit and resend brings the message's files back too (ADR 0064). */
+  /** The engine an edited message goes to, for its editor's hint. */
+  engineLabel?: string;
+  /**
+   * "Send as new message" from a sent message's own editor (ADR 0075 F67). Resolves once the hub
+   * took it or it waits in the queue; throws with what to tell him. The draft is never touched.
+   */
+  onSendEdited?: (msg: ThreadMessage, text: string, files?: MessageAttachmentReceipt[]) => Promise<void>;
+  /** The edited message takes the sent one's files too (ADR 0064). */
   resendsFiles?: boolean;
   /** Puts earlier files an engine asked to read into his message (ADR 0064 decision 15). */
   onAddEarlierFiles?: (files: MessageAttachmentReceipt[]) => void;
@@ -286,7 +298,8 @@ const MessageRow = memo(function MessageRow({
   copiedPack,
   compactOpen,
   capturingKind,
-  onEditResend,
+  engineLabel,
+  onSendEdited,
   resendsFiles,
   onAddEarlierFiles,
   onOpenWorkspaceFile,
@@ -323,6 +336,8 @@ const MessageRow = memo(function MessageRow({
 }: MessageRowProps) {
   noteTurnRender(msg.id);
   const isUser = msg.role === "user";
+  // The sent message's own editor (F67), kept by message id across switches and reloads.
+  const edit = useSentEdit(isUser ? msg.id : "");
   const visual = getAgentVisual(msg.agent);
   const meta = msg.metadata ?? {};
   const grokReqId = meta.grokRequestId;
@@ -412,7 +427,8 @@ const MessageRow = memo(function MessageRow({
 
   if (isUser) {
     const sentFiles = Array.isArray(meta.attachments) ? meta.attachments : [];
-    const resendFiles = resendsFiles && sentFiles.length > 0 && !msg.id.startsWith("local-") ? sentFiles : undefined;
+    const local = msg.id.startsWith("local-");
+    const resendFiles = resendsFiles && sentFiles.length > 0 && !local ? sentFiles : undefined;
     return (
       <div data-message-id={msg.id} data-user-prompt data-prompt-key={msg.clientKey} className={`flex justify-end ${rowClass}`}>
         <div className="group flex min-w-0 max-w-[85%] flex-col items-end sm:max-w-[75%]">
@@ -448,18 +464,31 @@ const MessageRow = memo(function MessageRow({
                 <Copy className="h-3.5 w-3.5" />
               )}
             </button>}
-            {onEditResend && (
+            {onSendEdited && !local && (
               <button
                 type="button"
-                onClick={() => onEditResend(msg.content, resendFiles)}
-                aria-label="Edit and resend"
-                title="Edit and resend"
+                onClick={() => {
+                  openSentEdit(msg.id, msg.threadId, msg.content);
+                  focusSentEditor(msg.id);
+                }}
+                aria-label={SENT_EDIT_LABEL}
+                aria-expanded={Boolean(edit)}
+                title={SENT_EDIT_LABEL}
                 className="inline-flex items-center justify-center text-fg-3 press hover:text-fg"
               >
                 <Pencil className="h-3.5 w-3.5" />
               </button>
             )}
           </div>}
+          {edit && onSendEdited && (
+            <SentMessageEditor
+              messageId={msg.id}
+              edit={edit}
+              files={resendFiles}
+              engineLabel={engineLabel ?? "this engine"}
+              onSend={(text, files) => onSendEdited(msg, text, files)}
+            />
+          )}
         </div>
       </div>
     );
@@ -1101,7 +1130,7 @@ export function MessageList({
   threadMode,
   kickoffBuildAgentLabel,
   onStartKickoffStep,
-  onEditResend,
+  onSendEdited,
   resendsFiles,
   onAddEarlierFiles,
   onOpenWorkspaceFile,
@@ -1141,7 +1170,7 @@ export function MessageList({
   } | null>(null);
   const [expandedCompacts, setExpandedCompacts] = useState<Record<string, boolean>>({});
   const stablePreserveAnchor = useStable(preserveAnchorDuringToggle)!;
-  const stableEditResend = useStable(onEditResend);
+  const stableSendEdited = useStable(onSendEdited);
   const stableAddEarlierFiles = useStable(onAddEarlierFiles);
   const stableOpenWorkspaceFile = useStable(onOpenWorkspaceFile);
   const stableContinueInterrupted = useStable(onContinueInterrupted);
@@ -1330,7 +1359,8 @@ export function MessageList({
             copiedPack={copiedId === `pack-${msg.id}`}
             compactOpen={Boolean(expandedCompacts[msg.id])}
             capturingKind={capturingState?.messageId === msg.id ? capturingState.kind : null}
-            onEditResend={stableEditResend}
+            onSendEdited={stableSendEdited}
+            engineLabel={agentName}
             resendsFiles={resendsFiles}
             onAddEarlierFiles={stableAddEarlierFiles}
             onOpenWorkspaceFile={stableOpenWorkspaceFile}
