@@ -315,6 +315,8 @@ final class HomeUITests: HubUITestCase {
     shot("boundary-9-59-thread")
     let late = away(601)
     wait("Home after \(late) s", timeout: 20) { self.app.webViews.buttons["Inbox"].exists && menu.count == 0 }
+    // The app is still growing back from the switcher: shoot the settled frame.
+    idle(1.5)
     shot("boundary-10-01-home")
     print("BOUNDARY-PROOF resumed=\(early) home=\(late)")
   }
@@ -413,6 +415,8 @@ final class HomeUITests: HubUITestCase {
     idle(8)
     app.activate()
     wait("Home after being away past the limit") { self.onHome }
+    // The app is still growing back from the switcher: shoot the settled frame.
+    idle(1.5)
     shot("home-after-away")
   }
 
