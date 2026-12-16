@@ -360,7 +360,7 @@ describe("Fast preflight (ops/qa/preflight.mjs)", () => {
     };
   };
 
-  it("passes on this repo and fails fast on STATE cap, LESSONS limit, or stale ledger refs", async () => {
+  it("passes on this repo and fails fast on STATE cap, LESSONS limit, stale ledger refs or an open iPhone transport", async () => {
     const mod = await importMjs<PreflightMod>("ops/qa/preflight.mjs");
     expect(mod.runPreflight(ROOT).pass).toBe(true);
 
@@ -376,6 +376,8 @@ describe("Fast preflight (ops/qa/preflight.mjs)", () => {
       "| Report | Date | Area | Depth | About |\n|---|---|---|---|---|\n| [S](2027-01-01-ux-sample-check/ledger.md) | 2027-01-01 | ux | — | |\n\n| Area | What goes there |\n|---|---|\n| `ux` | UX |\n"
     );
     fs.writeFileSync(path.join(tmp, "docs/research/2027-01-01-ux-sample-check/report.md"), "report\n");
+    fs.mkdirSync(path.join(tmp, "apps/ios/App"), { recursive: true });
+    fs.writeFileSync(path.join(tmp, "apps/ios/App/Info.plist"), "<key>NSAllowsArbitraryLoads</key><true/>");
     fs.writeFileSync(
       path.join(tmp, "docs/research/2027-01-01-ux-sample-check/ledger.md"),
       "# Sample\n\n## Claims\n\n| ID | Recommendation | Status | Evidence / why |\n|---|---|---|---|\n| S01 | Missing | built | `src/missing.ts#nope` |\n"

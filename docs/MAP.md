@@ -75,11 +75,10 @@ Find the row, search for the symbol, then read about 100 lines around it. `App.t
 
 | Responsibility | Start at |
 |---|---|
-| All checks, and `--plan` for what a change affects | `ops/qa/checks.mjs`, `ops/qa/affected.mjs`, `ops/qa/diagnostics.mjs` |
+| All checks, and `--plan` for what a change affects; lessons turned into checks and agent guards (ADR 0072) | `ops/qa/checks.mjs`, `ops/qa/affected.mjs`, `ops/qa/diagnostics.mjs`, `ops/qa/freshBase.mjs`, `ops/hooks/`, `.claude/settings.json` |
 | Architecture guard rails and file ratchets | `ops/qa/arch.mjs`, `ops/qa/ratchets.mjs` |
 | What CI skips: docs-only changes, files a PR already tested | `.github/workflows/ci.yml`, `ops/qa/ciScope.mjs`, `ops/qa/ciEvidence.mjs` |
 | When to wait, when to retry | `ops/qa/wait.mjs` |
-| Lessons turned into checks (ADR 0072): agent guards, fresh base, iPhone transport | `.claude/settings.json`, `ops/hooks/askAsCard.mjs`, `ops/hooks/bashGuard.mjs`, `ops/qa/freshBase.mjs`, `ops/qa/preflight.mjs#checkIosTransport` |
 | The craft gate: list of checks, then the checks | `ops/qa/craft/config.mjs`, `ops/qa/craft.mjs` |
 | A new Calm UI check: page, storage, scripted turns | `ops/qa/craft/calmPage.mjs`, then copy the shape of `ops/qa/craft/calmTitleBar.mjs` |
 | Throwaway hub, its sample data, headless Chrome | `ops/qa/hub.mjs#bootHub`, `ops/qa/fixtures.mjs`, `ops/qa/cdp.mjs` |
