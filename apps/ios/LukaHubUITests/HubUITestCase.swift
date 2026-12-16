@@ -21,6 +21,12 @@ class HubUITestCase: XCTestCase {
   override func setUpWithError() throws {
     continueAfterFailure = false
     try XCTSkipIf(hubURL.isEmpty, "Run through `node ops/qa/iphone-sim.mjs`: it supplies the QA hub.")
+    // A test that turned the device must not leave the next one in landscape.
+    XCUIDevice.shared.orientation = .portrait
+  }
+
+  override func tearDownWithError() throws {
+    XCUIDevice.shared.orientation = .portrait
   }
 
   /// Launches against the QA hub. Launch arguments land in the app's defaults for this run only.

@@ -1,5 +1,6 @@
-/* global fetch, setTimeout */
+/* global clearTimeout, fetch, setTimeout */
 import { execFileSync, spawn } from "node:child_process";
+import { Buffer } from "node:buffer";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
@@ -133,6 +134,31 @@ async function serveFixture(port, token, child) {
     throw new Error("The throwaway hub exited before its QA URL was ready.");
   }
   return `http://127.0.0.1:${proxy.address().port}`;
+}
+
+/**
+ * Runs a long child (xcodebuild, a probe app) without blocking this process. The QA hub's
+ * authenticating proxy lives in this process, so a `spawnSync` here would freeze it and the
+ * child would never reach the hub. Resolves like `spawnSync`: `{ status, stdout, stderr, error }`.
+ */
+export function runAsync(cmd, args, { timeout, killSignal = "SIGTERM", ...opts } = {}) {
+  return new Promise((resolve) => {
+    const child = spawn(cmd, args, { ...opts, stdio: ["ignore", "pipe", "pipe"] });
+    const out = [];
+    const err = [];
+    let error;
+    child.stdout.on("data", (d) => out.push(d));
+    child.stderr.on("data", (d) => err.push(d));
+    child.on("error", (e) => (error = e));
+    const timer = timeout ? setTimeout(() => {
+      error = new Error(`${path.basename(cmd)} timed out after ${timeout} ms`);
+      child.kill(killSignal);
+    }, timeout) : undefined;
+    child.on("close", (status) => {
+      clearTimeout(timer);
+      resolve({ status: error ? null : status, stdout: Buffer.concat(out).toString("utf8"), stderr: Buffer.concat(err).toString("utf8"), error });
+    });
+  });
 }
 
 /** Starts this checkout's server against a temp state folder. Inert agents: no real CLI runs. */

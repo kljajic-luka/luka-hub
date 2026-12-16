@@ -1,6 +1,6 @@
 # Calm and fun execution plan
 
-Codex with Luka, 2026-12-13. Design accepted in [ADR 0066](../adr/0066-calm-and-fun.md). Slices 01 to 11 implemented. Next is 12a, iPhone root and sheets.
+Codex with Luka, 2026-12-13. Design accepted in [ADR 0066](../adr/0066-calm-and-fun.md). Slices 01 to 11 and 12a implemented. Next is 12b, native composer and voice parity.
 
 **Home refinement, 2026-12-14.** [ADR 0067](../adr/0067-home-workspace.md) and [Workspace B](2026-12-14-home-workspace/README.md) refine the Home portions of this plan. For 10 through 13, 16 and 20 use the [scoped kickoffs](2026-12-14-home-workspace/sessions/README.md) in place of the broad prompts below. Retain their checks, ledger rows and stop gates. Complete every sub-slice before advancing. No change to the 05 review gate, intervening work or 21.
 
@@ -403,6 +403,8 @@ Stop here if failure is only a dim pose, a thread duplicates or a project comman
 ```
 
 ### 12. iPhone root and thread
+
+12a is built: web in #317, native bridge, edge Back and proof in the 12a native PR (simulator light and dark, the real ten-minute boundary, an iPhone 17 Pro Max). 12b is next.
 
 ```text
 Run slice 12 of docs/ideas/2026-12-13-calm-and-fun-execution-plan.md only. Fable 5.2, high effort.

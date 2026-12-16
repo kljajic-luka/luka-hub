@@ -38,8 +38,9 @@ final class AppBridge: NSObject, WKScriptMessageHandler {
   var onFirstPaint: (() -> Void)?
   /// The native composer's commands (ADR 0048 F4), handled by `ComposerModel`.
   var onComposer: ((String, [String: Any]) -> Void)?
-  /// Native sheets (ADR 0048 F5): `sheet {open, id, detent}`, `sheetPainted {id, ms}`.
-  var onSheet: ((String, [String: Any]) -> Void)?
+  /// Only the root document owns the sheet stack and Back revision (CU18).
+  weak var rootPage: WKWebView?
+  var onCalmCommand: ((CalmCommand) -> Void)?
   /// A menu for a control in the page (ADR 0057), opened by `PageMenu`.
   var onPageMenu: (([String: Any]) -> Void)?
 
@@ -187,8 +188,9 @@ final class AppBridge: NSObject, WKScriptMessageHandler {
       notify(title: body["title"] as? String ?? "Luka Hub", body: body["body"] as? String ?? "", tag: body["tag"] as? String ?? "")
     case "composer", "composerText", "composerTidy", "composerFocus", "composerHold":
       onComposer?(cmd, body)
-    case "sheet", "sheetPainted":
-      onSheet?(cmd, body)
+    case "sheet", "sheetPainted", "calmBack":
+      guard let rootPage, message.webView === rootPage, let command = CalmCommand(cmd, body) else { return }
+      onCalmCommand?(command)
     case "contextMenu":
       onPageMenu?(body)
     default:

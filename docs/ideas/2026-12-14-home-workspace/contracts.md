@@ -56,7 +56,7 @@ Retry must be offered by an existing, replay-safe operation with verifiable prog
 
 ## 10d · Morning and review ownership
 
-[watch/routes.ts](../../../apps/server/src/watch/routes.ts) already reads briefs by date and accepts approved, edited and rejected verdicts. Keep [MorningBriefCard](../../../apps/web/src/components/MorningBriefCard.tsx) semantics, including edit validation, rejection reason and competing verdict handling. Readiness, presentation, dismissal, read and verdict are distinct states.
+[watch/routes.ts](../../../apps/server/src/modules/watch/routes.ts) already reads briefs by date and accepts approved, edited and rejected verdicts. Keep [MorningBriefCard](../../../apps/web/src/components/MorningBriefCard.tsx) semantics, including edit validation, rejection reason and competing verdict handling. Readiness, presentation, dismissal, read and verdict are distinct states.
 
 - Use the watch service's local morning schedule and brief date. No ad hoc 24-hour timer. If the service is deliberately disabled, omit its offer. Do not generate a second brief on mount. Prefer two real project/next-action lines. Use fewer if needed. Keep the full content and older dates in Inbox.
 - Proposed cross-device interpretation of “once” is one visible offer per owner and local brief date. Claim atomically when the foreground surface is eligible and ready to present. Release an unshown claim after a bounded lease. Record presentation once. Never claim on prerender or while editing. If offline, defer the interruption. Keep the last readable version labeled. Test simultaneous wake, DST, midnight and a lost presentation ACK. No second interruption after Later, opening, refresh or regeneration that day.

@@ -234,15 +234,31 @@ export function onNativeComposerMessage(handler: (message: NativeComposerMessage
 export function createTextOrigin() {
   let key: string | null = null;
   let fromBar: string | null = null;
+  /**
+   * Keystrokes the page has not reported back yet. React runs its text effect after a render,
+   * and the next keystroke can arrive first: the effect then holds an older text than the bar,
+   * and sending that would take the newest letters out of the field.
+   */
+  let pending: Array<{ key: string; text: string }> = [];
   return {
     /** The bar typed `text` for `k`. */
     typed(k: string, text: string) {
       key = k;
       fromBar = text;
+      pending = [...pending, { key: k, text }].slice(-16);
     },
     /** True when the page should send `text` for `k` to the bar. */
     shouldSend(k: string, text: string): boolean {
-      if (k === key && text === fromBar) return false;
+      if (k === key && text === fromBar) {
+        pending = [];
+        return false;
+      }
+      const older = pending.findIndex((p) => p.key === k && p.text === text);
+      if (older >= 0) {
+        pending = pending.slice(older + 1);
+        return false;
+      }
+      pending = [];
       key = k;
       fromBar = text;
       return true;

@@ -18,26 +18,50 @@ final class SheetModel: ObservableObject {
 
   /// Set before the page's own code runs. `defaults write … webSheets -bool YES` is the way back.
   static let capabilityScript = WKUserScript(
-    source: "window.__lukaNativeSheet = 1;",
+    source: """
+      if (typeof window.webkit?.messageHandlers?.lukaApp?.postMessage === "function") {
+        window.__lukaNativeSheet = 1;
+        window.__lukaCalmRoot = 1;
+      }
+      """,
     injectionTime: .atDocumentStart,
     forMainFrameOnly: true
   )
 
-  @Published var isPresented = false
-  @Published var detent: PresentationDetent = .medium
+  @Published private var session = SheetSession()
+  var isPresented: Bool { session.id != nil }
+  var presentation: Binding<Bool> {
+    let generation = session.generation
+    return Binding(get: { self.isPresented }, set: { shown in
+      if !shown { self.session.userClosed(generation: generation) }
+    })
+  }
+
+  // SwiftUI writes this binding on interactive changes. Updating the model from
+  // the page never invokes the setter, unlike observing every detent change.
+  var selection: Binding<PresentationDetent> {
+    let generation = session.generation
+    return Binding(get: { self.session.large ? .large : .medium }, set: { value in
+      guard value == .large || value == .medium, let id = self.session.id,
+            self.session.resize(large: value == .large, generation: generation) else { return }
+      self.post(["type": "detent", "id": id, "detent": self.session.large ? "large" : "medium"])
+    })
+  }
   @Published private(set) var webView: WKWebView?
   /// UI tests only: the last sheet's id, detent and time to paint.
-  @Published private(set) var probeText = ""
+  @Published private var paint: Double?
+  var probeText: String {
+    guard let id = session.id, let paint else { return "" }
+    return String(format: "sheet=%@ detent=%@ paint=%.0f", id, session.large ? "large" : "medium", paint)
+  }
   let probing = UserDefaults.standard.bool(forKey: "composerProbe")
 
   weak var page: WKWebView?
   var onPresent: (() -> Void)?
-  private var sheetID = ""
-  private var closedByPage = false
 
   /// The child window the page asked for. WebKit requires the configuration it hands over.
   func adopt(_ configuration: WKWebViewConfiguration, uiDelegate: WKUIDelegate) -> WKWebView {
-    let child = WKWebView(frame: UIScreen.main.bounds, configuration: configuration)
+    let child = WKWebView(frame: page?.bounds ?? .zero, configuration: configuration)
     child.uiDelegate = uiDelegate
     child.isOpaque = false
     child.backgroundColor = .clear
@@ -52,51 +76,29 @@ final class SheetModel: ObservableObject {
     return child
   }
 
-  func handle(_ cmd: String, _ body: [String: Any]) {
-    switch cmd {
-    case "sheet":
-      let open = body["open"] as? Bool ?? false
-      guard webView != nil else { return }
-      if open {
-        sheetID = body["id"] as? String ?? ""
-        let wanted: PresentationDetent = (body["detent"] as? String) == "large" ? .large : .medium
-        if !isPresented || body["retarget"] as? Bool == true { detent = wanted }
-        if !isPresented {
-          onPresent?()
-          isPresented = true
-        }
-      } else if isPresented {
-        closedByPage = true
-        isPresented = false
-      }
-    case "sheetPainted":
-      let ms = (body["ms"] as? NSNumber)?.doubleValue ?? -1
-      probeText = String(format: "sheet=%@ detent=%@ paint=%.0f", body["id"] as? String ?? "", detent == .large ? "large" : "medium", ms)
-    default:
-      break
-    }
+  func open(_ id: String, large: Bool, retarget: Bool) {
+    guard webView != nil else { return }
+    if !isPresented { onPresent?() }
+    if session.id != id || retarget { paint = nil }
+    session.open(id, large: large, retarget: retarget)
   }
 
-  /// SwiftUI calls this after any dismissal; only a swipe is news to the page.
+  func close() {
+    session.close()
+    paint = nil
+  }
+
+  func painted(_ id: String, ms: Double) {
+    if session.id == id { paint = ms }
+  }
+
   func didDismiss() {
-    if closedByPage {
-      closedByPage = false
-      return
-    }
-    post(["type": "dismissed", "id": sheetID])
-  }
-
-  func detentChanged() {
-    guard isPresented else { return }
-    post(["type": "detent", "id": sheetID, "detent": detent == .large ? "large" : "medium"])
+    if let id = session.didDismiss() { post(["type": "dismissed", "id": id]) }
   }
 
   /// A new document: its child window went with the old one.
   func pageDidStartLoading() {
-    if isPresented {
-      closedByPage = true
-      isPresented = false
-    }
+    close()
     webView?.removeFromSuperview()
     webView = nil
   }
@@ -114,7 +116,7 @@ struct SheetSlot: UIViewRepresentable {
   @ObservedObject var model: SheetModel
   /// The slot inside the presented sheet; the other one holds the web view between sheets.
   let inSheet: Bool
-  private var active: Bool { inSheet || !model.isPresented }
+  private var active: Bool { inSheet == model.isPresented }
 
   func makeUIView(context: Context) -> UIView {
     let view = UIView()
@@ -145,11 +147,10 @@ struct SheetContent: View {
           .contentShape(Rectangle())
           .accessibilityHidden(true)
       }
-      .presentationDetents([.medium, .large], selection: $model.detent)
+      .presentationDetents([.medium, .large], selection: model.selection)
       .presentationDragIndicator(.visible)
       // The thread stays usable behind a half-height sheet.
       .presentationBackgroundInteraction(.enabled(upThrough: .medium))
-      .onChange(of: model.detent) { _, _ in model.detentChanged() }
       #if DEBUG
       .overlay(alignment: .topLeading) {
         if model.probing {
@@ -168,7 +169,7 @@ struct NativeSheets: ViewModifier {
   @ObservedObject var model: SheetModel
 
   func body(content: Content) -> some View {
-    content.sheet(isPresented: $model.isPresented, onDismiss: model.didDismiss) {
+    content.sheet(isPresented: model.presentation, onDismiss: model.didDismiss) {
       SheetContent(model: model)
     }
   }

@@ -18,8 +18,8 @@ Use the 13 prompts below in place of the broad 10, 11, 12, 13, 16 and 20 prompts
 | 10e2 | Fuller Soot and apricot eyes | 10e | Fable 5.2 | Built behind `calmUi`. See slice 10 and the `mascotRig`, `idleLife` and `calm-home` checks |
 | 10f | Mac Inbox and project parity | 10e and 10e2 | Fable 5.2 | Built behind `calmUi`. [Route record and checks](../inbox-proof.md) |
 | 11 | Sidebar and mini Soot | 10f | Fable 5.2 | Built 2026-12-14, ahead of 10a to 10f at Luka's request. It reads no Home state. The Home batch supplies the draft destination and Inbox |
-| 12a | iPhone root and sheets | 11 | Fable 5.2 | Planned |
-| 12b | Native composer and voice parity | 12a | Fable 5.2 | Planned |
+| 12a | iPhone root and sheets | 11 | Fable 5.2 | Built 2026-12-16 behind `calmUi`, iPhone default off. Web #317, native sheets and edge Back in the 12a native PR, checked on the simulator and an iPhone |
+| 12b | Native composer and voice parity | 12a | Fable 5.2 | Next |
 | 13 | Palette and native menus | 12b | Fable 5.2 | Planned |
 | 16 | Send travel and attachment motion | 15 | Fable 5.2 | Planned |
 | 20a | Mac default on | Luka's call, ahead of 14 to 19 | Opus 5.5 | Built 2026-12-15, [ADR 0071](../../../adr/0071-calm-default-on-the-mac.md). Calm is the Mac default, rollback kept, QA shows Calm without a flag. Shortens the 14 days to about three of Luka's own days |

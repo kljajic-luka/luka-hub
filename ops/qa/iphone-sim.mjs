@@ -6,6 +6,7 @@
  *   node ops/qa/iphone-sim.mjs                       every UI test
  *   node ops/qa/iphone-sim.mjs --only ComposerUITests/test04_twentyKeyboardCyclesKeepTheThreadOnTheBar
  *   node ops/qa/iphone-sim.mjs --calm idle --appearance dark   legacy, idle or active (ADR 0066)
+ *   node ops/qa/iphone-sim.mjs --calm idle --boundary   the real 9:59 and 10:00 return, about 21 minutes
  *   node ops/qa/iphone-sim.mjs --unit                the unit tests only (no hub)
  *   node ops/qa/iphone-sim.mjs --claude-fake         pictures to a fake Claude (ADR 0064, PR 13)
  *   node ops/qa/iphone-sim.mjs --codex-fake          pictures to a fake Codex (ADR 0064, PR 14)
@@ -41,6 +42,10 @@ function parseArgs(argv) {
     if (a === "--calm") o.calm = next();
     else if (a === "--only") o.only.push(next());
     else if (a === "--unit") o.unit = true;
+    else if (a === "--boundary") o.boundary = true;
+    else if (a === "--content-size") o.contentSize = next();
+    else if (a === "--reduce-motion") o.reduceMotion = true;
+    else if (a === "--reduce-transparency") o.reduceTransparency = true;
     else if (a === "--claude-fake") o.claudeFake = true;
     else if (a === "--codex-fake") o.codexFake = true;
     else if (a === "--agy-fake") o.agyFake = true;
@@ -82,8 +87,32 @@ function ensureDevice(name) {
   return sh("xcrun", ["simctl", "create", name, "iPhone 17"]).trim();
 }
 
-function patchForLocalHttp(app) {
+/**
+ * Dynamic Type, Reduce Motion and Reduce Transparency for this run. Every run sets all three,
+ * so a later run without the options puts the simulator back. The two switches need a reboot.
+ */
+function applyAccessibility(udid, o) {
+  spawnSync("xcrun", ["simctl", "ui", udid, "content_size", o.contentSize ?? "large"]);
+  const want = { ReduceMotionEnabled: Boolean(o.reduceMotion), EnhancedBackgroundContrastEnabled: Boolean(o.reduceTransparency) };
+  let changed = false;
+  for (const [key, on] of Object.entries(want)) {
+    const read = spawnSync("xcrun", ["simctl", "spawn", udid, "defaults", "read", "com.apple.Accessibility", key], { encoding: "utf8" });
+    if ((read.stdout ?? "").trim() === (on ? "1" : "0") || (!on && read.status !== 0)) continue;
+    spawnSync("xcrun", ["simctl", "spawn", udid, "defaults", "write", "com.apple.Accessibility", key, "-bool", on ? "YES" : "NO"]);
+    changed = true;
+  }
+  if (!changed) return;
+  spawnSync("xcrun", ["simctl", "shutdown", udid]);
+  spawnSync("xcrun", ["simctl", "boot", udid]);
+  sh("xcrun", ["simctl", "bootstatus", udid, "-b"]);
+}
+
+function patchForLocalHttp(app, base) {
   const plist = path.join(app, "Info.plist");
+  // A cold URL launch may not carry XCUITest's launch arguments. Keep the
+  // scratch app on its disposable server even then.
+  if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(base)) throw new Error("Expected a local QA hub");
+  sh("/usr/libexec/PlistBuddy", ["-c", `Set :LukaHubDefaultURL ${base}`, plist]);
   const buddy = (c) => spawnSync("/usr/libexec/PlistBuddy", ["-c", c, plist]);
   buddy("Add :NSAppTransportSecurity dict");
   buddy("Add :NSAppTransportSecurity:NSAllowsLocalNetworking bool true");
@@ -91,6 +120,22 @@ function patchForLocalHttp(app) {
   if (fs.existsSync(widget)) sh("codesign", ["-f", "-s", "-", widget]);
   sh("codesign", ["-f", "-s", "-", app]);
 }
+
+const FAKE_ENGINES = [
+  { option: "claudeFake", env: "TEST_RUNNER_QA_CLAUDE_FAKE", tests: ["ComposerUITests/test14_claudeGetsThePictureItself"] },
+  { option: "codexFake", env: "TEST_RUNNER_QA_CODEX_FAKE", tests: ["ComposerUITests/test15_codexGetsThePictureItself"] },
+  {
+    option: "agyFake",
+    env: "TEST_RUNNER_QA_AGY_FAKE",
+    tests: [
+      "ComposerUITests/test16_antigravityGetsThePictureItself",
+      "ComposerUITests/test17_sentFilesFollowAnEngineSwitch",
+      "ComposerUITests/test18_addAttachmentToWorkspace",
+    ],
+    // Its tests run one at a time when --only names one.
+    keepOnly: true,
+  },
+];
 
 async function main() {
   const o = parseArgs(process.argv.slice(2));
@@ -138,34 +183,27 @@ async function main() {
       hub = await bootHub(scratch, nativeFixture(ROOT, scratch, o.calm, true));
       env.TEST_RUNNER_QA_CALM = o.calm;
       only.push("HomeUITests/testCalmControls");
-    } else if (o.claudeFake) {
-      // Its hub has no replayed Antigravity, so only the Claude picture test can run on it.
+      if (o.calm === "active") only.push("HomeUITests/testCalmRoutes");
+      else only.push("HomeUITests/testCalmRotation");
+      if (o.boundary) {
+        // The real ten-minute rule on a suspended app: about 21 minutes, so only when asked.
+        env.TEST_RUNNER_QA_BOUNDARY = "1";
+        only.splice(0, only.length, "HomeUITests/testCalmReturnBoundary");
+      }
+    } else if (FAKE_ENGINES.some((f) => o[f.option])) {
+      // A fake engine's hub has no replayed Antigravity, so only its own picture tests can run on it.
+      const fake = FAKE_ENGINES.find((f) => o[f.option]);
       process.env.HUB_ATTACHMENTS_TEST_ONLY = "on";
-      hub = await liveHub(scratch, { claudeFake: true, realImages: true });
-      env.TEST_RUNNER_QA_CLAUDE_FAKE = "1";
-      only.splice(0, only.length, "ComposerUITests/test14_claudeGetsThePictureItself");
-    } else if (o.codexFake) {
-      // Same launcher with Codex native picture proof seeded too.
-      process.env.HUB_ATTACHMENTS_TEST_ONLY = "on";
-      hub = await liveHub(scratch, { codexFake: true, realImages: true });
-      env.TEST_RUNNER_QA_CODEX_FAKE = "1";
-      only.splice(0, only.length, "ComposerUITests/test15_codexGetsThePictureItself");
-    } else if (o.agyFake) {
-      // Same launcher with Antigravity native picture proof seeded too.
-      process.env.HUB_ATTACHMENTS_TEST_ONLY = "on";
-      hub = await liveHub(scratch, { agyFake: true, realImages: true });
-      env.TEST_RUNNER_QA_AGY_FAKE = "1";
-      if (only.length === 0) only.push(
-        "ComposerUITests/test16_antigravityGetsThePictureItself",
-        "ComposerUITests/test17_sentFilesFollowAnEngineSwitch",
-        "ComposerUITests/test18_addAttachmentToWorkspace"
-      );
+      hub = await liveHub(scratch, { [fake.option]: true, realImages: true });
+      env[fake.env] = "1";
+      if (!(fake.keepOnly && only.length > 0)) only.splice(0, only.length, ...fake.tests);
     } else hub = await liveHub(scratch, { agyReplay });
     const { threads } = await (await fetch(`${hub.base}/api/threads`)).json();
-    patchForLocalHttp(path.join(o.derived, "Build", "Products", "Debug-iphonesimulator", "Luka Hub.app"));
+    patchForLocalHttp(path.join(o.derived, "Build", "Products", "Debug-iphonesimulator", "Luka Hub.app"), hub.base);
     spawnSync("xcrun", ["simctl", "boot", udid]);
     sh("xcrun", ["simctl", "bootstatus", udid, "-b"]);
     spawnSync("xcrun", ["simctl", "ui", udid, "appearance", o.appearance === "dark" ? "dark" : "light"]);
+    applyAccessibility(udid, o);
     // A clean app each run: no drafts or last thread from an earlier run.
     spawnSync("xcrun", ["simctl", "uninstall", udid, BUNDLE_ID]);
     env.TEST_RUNNER_QA_HUB_URL = hub.base;
