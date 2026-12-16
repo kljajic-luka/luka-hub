@@ -68,7 +68,8 @@ final class SheetUITests: HubUITestCase {
 
   func test03_dragUpGoesFullHeightAndFilesOpenLarge() {
     launch()
-    openThread("Onboarding copy for the first lesson")
+    // The sample's files belong to this thread; another thread's Files lists none (test05).
+    openThread("Metronome click sound")
     openInspector()
     let grab = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: sheetTop - 22))
     grab.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)))
@@ -88,6 +89,69 @@ final class SheetUITests: HubUITestCase {
     XCTAssertLessThan(v.paint, 200)
     print("F5-PROOF file preview detent=\(v.detent) paint=\(Int(v.paint))ms")
     shot("sheet-file-preview")
+  }
+
+  /// Files stay in their thread, and the viewer keeps Delete under More (ADR 0075 F40, F71).
+  func test05_filesStayInTheirThreadAndDeleteWaitsUnderMore() {
+    launch()
+    let filesCard = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Files")).firstMatch
+    let sketch = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "waveform.svg")).firstMatch
+    let any = { (label: String) in self.app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label)).firstMatch }
+
+    openThread("Lesson plan for week two")
+    openInspector()
+    filesCard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    XCTAssertTrue(pageText("No outputs recorded yet").waitForExistence(timeout: 10), "Files did not open")
+    XCTAssertFalse(sketch.exists, "another thread's file is listed")
+    shot("files-scope-other-thread")
+    app.buttons["Close inspector"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    wait("the inspector to close") { !self.sheetProbe.exists }
+
+    openThread("Metronome click sound")
+    openInspector()
+    filesCard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    XCTAssertTrue(sketch.waitForExistence(timeout: 10), "its own thread lists the sketch")
+    shot("files-scope-own-thread")
+    sketch.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5)).tap()
+    wait("the viewer to take the sheet") { self.sheetValues()?.id == "output" }
+    RunLoop.current.run(until: Date().addingTimeInterval(0.8))
+    XCTAssertTrue(pageText("waveform.svg · Image · Claude").exists, "the subtitle names file, kind and engine")
+    let close = app.buttons["Close preview"].firstMatch
+    XCTAssertTrue(close.exists)
+    let closeAt = close.frame
+    XCTAssertFalse(any("Delete waveform.svg").exists, "Delete is not beside Close")
+    shot("viewer-header")
+
+    // aria-haspopup makes it a pop-up button to XCUITest, not a Button.
+    any("More for waveform.svg").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    let delete = any("Delete waveform.svg…")
+    XCTAssertTrue(delete.waitForExistence(timeout: 5), "More lists Delete")
+    XCTAssertTrue(any("Show full path").exists, "More offers the full path")
+    shot("viewer-more")
+    // In the sheet's web view, WebKit reports a menu row's frame with the right corner but about
+    // twice its height, so its middle lies below the menu: tap near the row's top instead.
+    let row = CGVector(dx: 0.2, dy: 0.25)
+    any("Show full path").coordinate(withNormalizedOffset: row).tap()
+    XCTAssertTrue(pageText(".hub/runs/qa-run-click-1/outputs/waveform.svg").waitForExistence(timeout: 5), "the full path shows on demand")
+    XCTAssertEqual(close.frame, closeAt, "Close moved")
+    shot("viewer-path")
+    any("More for waveform.svg").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    XCTAssertTrue(delete.waitForExistence(timeout: 5), "More lists Delete again")
+    delete.coordinate(withNormalizedOffset: row).tap()
+    if !pageText("Delete waveform.svg?").waitForExistence(timeout: 5) {
+      shot("failure-viewer-confirm")
+      print(app.debugDescription)
+      return XCTFail("Delete asks about the exact file")
+    }
+    XCTAssertEqual(close.frame, closeAt, "Close moved")
+    let cancel = app.buttons["Cancel"].firstMatch
+    XCTAssertGreaterThanOrEqual(cancel.frame.height, 44, "Cancel is a 44 pt target")
+    XCTAssertGreaterThan(cancel.frame.minY, app.windows.firstMatch.frame.height * 0.7, "the question sits at the bottom, away from Close")
+    shot("viewer-confirm")
+    cancel.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    wait("the question to go") { !self.pageText("Delete waveform.svg?").exists }
+    XCTAssertTrue(close.exists, "the viewer stays after Cancel")
+    XCTAssertEqual(close.frame, closeAt, "Close moved")
   }
 
   /// The way back, and what an older app does: the page draws its own bottom sheet.
