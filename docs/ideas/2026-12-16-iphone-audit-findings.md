@@ -2,7 +2,7 @@
 
 - Date: 2026-12-16
 - Author: Claude Code, for Luka. Session 1 of the iPhone audit.
-- Status: 54 findings. The walkthrough stopped early at Luka's request. Attachments, dictation, dark mode, large text, rotation and losing the hub during use are not judged yet, see [Coverage](#coverage). Nothing was fixed and nothing is decided.
+- Status: 54 findings and 23 small things. The walkthrough stopped early at Luka's request. Attachments, dictation, dark mode, large text, rotation and losing the hub during use are not judged yet, see [Coverage](#coverage). Nothing was fixed and nothing is decided.
 - Audited: `main` at `a66e1a1` plus the local branch `feat/calm-12a-native` at `1958631`, merged only in a throwaway worktree. The pushed copy of that branch (`d82c009`) is older. Recheck anything that has moved since.
 - Why this layout: on `main` alone the phone shows the same old Home with Calm on or off ([00](https://github.com/kljajic-luka/luka-hub/blob/ea610f9c664d75281a4af8ced6598cfcba3b05e4/iphone-audit/native/00-why-12a.png)). Luka chose Calm with 12a.
 - Seen on: iPhone 17, iOS 27.2 simulator, light mode, default text size, sample data, replayed or fake engines.
@@ -629,6 +629,36 @@ Hurt means how much it hurts daily use. Tags come from a check after the walkthr
 - **Tag:** Decision already made: ADR 0064 decision 1 keeps it off until real device checks pass (docs/state/next/luka-attachments-devices.md).
 - **Decide:** When do attachments come on for you? **A)** After the simulator walk of the next session. **B)** After your device checks, as decided. **C)** On now, for you only.
 
+### Small things
+
+Seen on screen, too small for a question of their own. Session 03 can accept or drop them as one list. All are new unless a finding above covers the same place.
+
+| ID | Where | What | Evidence | Confidence |
+|---|---|---|---|---|
+| S01 | Agent menu | The line with the check mark (Antigravity) is indented further than Claude and Codex. | [01](https://github.com/kljajic-luka/luka-hub/blob/ea610f9c664d75281a4af8ced6598cfcba3b05e4/iphone-audit/native/01-home-keyboard-plus-agent.png) | High |
+| S02 | Mascot | The mascot does not say "Needs you" on the plan thread, though it does on the question thread. | [05](https://github.com/kljajic-luka/luka-hub/blob/ea610f9c664d75281a4af8ced6598cfcba3b05e4/iphone-audit/native/05-plan-failed-question-chip.png) | High |
+| S03 | Inbox, Auto-runs filter | The empty state has two buttons that touch each other (Show All, Open supervisor). | [02](https://github.com/kljajic-luka/luka-hub/blob/ea610f9c664d75281a4af8ced6598cfcba3b05e4/iphone-audit/native/02-mascot-inbox-filters.png) | High |
+| S04 | Inbox, pull requests | The same sentence shows twice, and "claude · unavailable" is in lower case. | [03](https://github.com/kljajic-luka/luka-hub/blob/ea610f9c664d75281a4af8ced6598cfcba3b05e4/iphone-audit/native/03-inbox-relay-pages.png) | High |
+| S05 | Search and Start a project | A copy icon sits inside text fields, where a clear button is expected. | [14](https://github.com/kljajic-luka/luka-hub/blob/ea610f9c664d75281a4af8ced6598cfcba3b05e4/iphone-audit/native/14-search-rename.png) [15](https://github.com/kljajic-luka/luka-hub/blob/ea610f9c664d75281a4af8ced6598cfcba3b05e4/iphone-audit/native/15-new-project.png) | High |
+| S06 | Search | The action list is long and made for developers (Ask @ops, Draft ADR, file paths, "That effect was annoying"). | [14](https://github.com/kljajic-luka/luka-hub/blob/ea610f9c664d75281a4af8ced6598cfcba3b05e4/iphone-audit/native/14-search-rename.png) | High |
+| S07 | Code block while streaming | The language label grows letter by letter ("y", then "yaml"). | [m7](https://github.com/kljajic-luka/luka-hub/blob/ea610f9c664d75281a4af8ced6598cfcba3b05e4/iphone-audit/native/m7-mascot-and-scroll-steps.png) | High |
+| S08 | Activity list | Tool names are raw (write_to_file, run_command). | [17](https://github.com/kljajic-luka/luka-hub/blob/ea610f9c664d75281a4af8ced6598cfcba3b05e4/iphone-audit/native/17-thread-scrolled-activity.png) | High |
+| S09 | Queued message | The row with Queued, Stop & send, edit and cross is crowded next to the bar. | [06](https://github.com/kljajic-luka/luka-hub/blob/ea610f9c664d75281a4af8ced6598cfcba3b05e4/iphone-audit/native/06-reply-options-session-context-queued.png) | Medium |
+| S10 | Failure card | It says "the other agent" although there are three. | [07](https://github.com/kljajic-luka/luka-hub/blob/ea610f9c664d75281a4af8ced6598cfcba3b05e4/iphone-audit/native/07-inbox-failure-card-handoff.png) | High |
+| S11 | Failure card | After a handoff has worked, the old card stays in the thread and still offers Retry. | [08](https://github.com/kljajic-luka/luka-hub/blob/ea610f9c664d75281a4af8ced6598cfcba3b05e4/iphone-audit/native/08-handoff-run-answer-menu.png) | High |
+| S12 | Health | Codex shows Ready while Usage reports that its server exited. Fake engines may explain it. | [04](https://github.com/kljajic-luka/luka-hub/blob/ea610f9c664d75281a4af8ced6598cfcba3b05e4/iphone-audit/native/04-usage-health-projects-stacked-sheets.png) | Low |
+| S13 | Diff | Code has no syntax colours. | [11](https://github.com/kljajic-luka/luka-hub/blob/ea610f9c664d75281a4af8ced6598cfcba3b05e4/iphone-audit/native/11-diff-list-full-screen.png) | High |
+| S14 | Diff | Stage and Revert sit 47 pt apart, next to Comment. Revert was not pressed; ADR 0058 gives eight seconds to undo. | [11](https://github.com/kljajic-luka/luka-hub/blob/ea610f9c664d75281a4af8ced6598cfcba3b05e4/iphone-audit/native/11-diff-list-full-screen.png) | Medium |
+| S15 | Diff comment | The comment attached to the removed line, not the new one. | [12](https://github.com/kljajic-luka/luka-hub/blob/ea610f9c664d75281a4af8ced6598cfcba3b05e4/iphone-audit/native/12-diff-comment-to-agent.png) | Medium |
+| S16 | Diff comment | After the commit it moves under "Comments from an earlier version or another view (1)". | [13](https://github.com/kljajic-luka/luka-hub/blob/ea610f9c664d75281a4af8ced6598cfcba3b05e4/iphone-audit/native/13-commit-sheet.png) | High |
+| S17 | Changes, This thread | It says "Unavailable · This thread made changes before the hub recorded thread starts". Sample data may explain it. | [10](https://github.com/kljajic-luka/luka-hub/blob/ea610f9c664d75281a4af8ced6598cfcba3b05e4/iphone-audit/native/10-home-empty-changes-empty.png) | Medium |
+| S18 | Changes, More | The menu shows internal text ("This thread has no saved start", branch, "Read Dec 16"). | [11](https://github.com/kljajic-luka/luka-hub/blob/ea610f9c664d75281a4af8ced6598cfcba3b05e4/iphone-audit/native/11-diff-list-full-screen.png) | High |
+| S19 | Commit sheet | It offers "Review diff with Claude" while Claude is unavailable. | [13](https://github.com/kljajic-luka/luka-hub/blob/ea610f9c664d75281a4af8ced6598cfcba3b05e4/iphone-audit/native/13-commit-sheet.png) | High |
+| S20 | Start a project | After start, the "Project created" message covers the first line, and the title is cut ("Kickoff: Tip J…"). | [15](https://github.com/kljajic-luka/luka-hub/blob/ea610f9c664d75281a4af8ced6598cfcba3b05e4/iphone-audit/native/15-new-project.png) | High |
+| S21 | Settings | The page is titled "Luka Hub", not Settings, and shows developer text about signing and reinstalling from Xcode every 7 days. | [16](https://github.com/kljajic-luka/luka-hub/blob/ea610f9c664d75281a4af8ced6598cfcba3b05e4/iphone-audit/native/16-unreachable-settings.png) | High |
+| S22 | Can't reach the hub | The raw system sentence is shown under the clear one. The exact words came from my dead address. | [16](https://github.com/kljajic-luka/luka-hub/blob/ea610f9c664d75281a4af8ced6598cfcba3b05e4/iphone-audit/native/16-unreachable-settings.png) | Medium |
+| S23 | Accessibility | A hidden "The run failed" text stayed in another, healthy thread. Read from the tree, no picture. | none | Medium |
+
 ## Coverage
 
 | Area | State | What is left |
@@ -704,7 +734,7 @@ Section: 4 · iPhone audit · 2/4
 Brainstorm the iPhone audit findings with Luka and record the decisions. Build nothing. High effort.
 Read AGENTS.md, docs/ideas/2026-12-16-iphone-audit-findings.md and, per finding, only the ADR sections and ledger rows its tag names. Open the linked pictures before you ask about a finding.
 First check which findings have moved since the audited commits (git log on the files involved, and whether 12a, 12b, 13 or 16 merged) and drop what is already solved.
-Go through the ten first, then by group. For each: say in one line what happens now, show the picture, ask the Decide question as a clickable card with your recommended option first and an honest reason. Where a tag says it conflicts with a decision, name that decision before asking. One question at a time.
+Go through the ten first, then by group, then Small things as one multiple choice list. For each: say in one line what happens now, show the picture, ask the Decide question as a clickable card with your recommended option first and an honest reason. Where a tag says it conflicts with a decision, name that decision before asking. One question at a time.
 If session 02 has not run, say that attachments, dark mode and losing the hub are still unjudged, and leave them open.
 Finish with an ADR for the decisions, updated rows in the Calm plan and ledgers where they change, and a slice list with one kickoff per slice for the build sessions. One docs PR, then update docs/state/next/iphone-audit.md.
 Plain short sentences, no em or en dashes.
