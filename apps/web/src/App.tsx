@@ -110,6 +110,7 @@ import { getOrCreateAttachmentDeviceId } from "./utils/attachmentDraftSync.ts";
 import { attachmentSendLabel, filterPictureSecretApprovals, pictureSecretApprovalsFromReceipts, planAttachmentSend, type AttachmentSendFiles, type AttachmentSendPlan } from "./utils/attachmentSend.ts";
 import { isPreviewBlockStale } from "./utils/attachmentPages.ts";
 import { classifyClipboardPaste, insertTextAtSelection } from "./utils/attachmentIntake.ts";
+import { sentEditSendId, sentEditSignature } from "./utils/sentEdits.ts";
 import { filesToSend, HELD_RETRY_MS, isTakenElsewhere, mergeStoredFollowUps, OTHER_DEVICE_GRACE_MS, putTilesFirst, requestBefore, retrySendId, tilesFromReceipts, type QueuedPrompt } from "./utils/followUps.ts";
 import { WorkspaceSidebar } from "./components/WorkspaceSidebar.tsx";
 import { AutoRunGlanceControl } from "./components/AutoRunCard.tsx";
@@ -2531,6 +2532,8 @@ export function App() {
       followUp?: { id: string; auto: boolean };
       /** The composer's own id for this send, words alone included (Calm 10b). */
       clientSendId?: string;
+      /** The caller tells him itself when the hub does not take it (a sent message's editor). */
+      quietRefusal?: boolean;
     } & HandoffOptions): Promise<{ text: string; error?: string; status?: number; code?: string; body?: unknown }> => {
       if (runsByThreadRef.current[opts.threadId]) {
         const msg = "This thread already has an active run in progress.";
@@ -2714,11 +2717,12 @@ export function App() {
 
       // Another device was first, the hub holds the follow-up back, or a heavy send needs confirmation: say so calmly.
       const calm =
-        !accepted &&
+        (!accepted &&
         refusal &&
         (isTakenElsewhere(refusal.code) ||
           refusal.code === "heavy_send_confirmation_required" ||
-          (opts.followUp && refusal.status === 409));
+          (opts.followUp && refusal.status === 409))) ||
+        (!accepted && opts.quietRefusal);
       if (!calm && streamErr && (opts.agent === "claude" || streamErr.includes("personal Claude sign-in"))) checkLogin?.("status");
       if (calm || streamErr?.includes("Check your personal Claude sign-in in Usage.")) {
         setThreadError(opts.threadId, null);
@@ -3099,6 +3103,59 @@ export function App() {
       setSendingQueue(new Map(sendingItems));
     }
   }, [runStreamingTurn, isWaitingForDecision, remoteRunBlocks, updateQueuedPrompts, dropFollowUp, showToast]);
+
+  /**
+   * "Send as new message" from a sent message's own editor (ADR 0075 F67). It never reads or
+   * writes the composer: the draft, its files and its selection stay as they were. The edit goes
+   * out under an id bound to its exact words, engine and files (F55), so a try whose answer was
+   * lost is not added twice. While a reply runs it waits in the queue like any follow-up.
+   */
+  const handleSendEdited = useCallback(
+    async (msg: ThreadMessage, text: string, receipts?: MessageAttachmentReceipt[]) => {
+      const thread = threadsRef.current.find((t) => t.id === msg.threadId);
+      if (!thread) throw new Error("This thread is gone. Nothing was sent.");
+      if (thread.autoRunId) throw new Error("An Auto Run takes new notes from the message box. Nothing was sent.");
+      const agent = getAgentForThread(thread);
+      const files = receipts?.length ? filesToSend(receipts) : undefined;
+      if (!text && !files) throw new Error("Write something to send.");
+      const sendId = sentEditSendId(
+        msg.id,
+        sentEditSignature({ text, engine: agent, fileIds: files?.items.map((i) => i.attachmentId) ?? [] }),
+        () => `edit-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+      );
+      const persona = turnPersonaFor(agent, selectedPersona);
+      const busyHere = Boolean(runsByThreadRef.current[thread.id]) || stoppingRunsRef.current.has(thread.id) ||
+        sendingQueueRef.current.has(thread.id) || activeRuns.some((run) => run.threadId === thread.id);
+      const queue = () => {
+        if (files) throw new Error("Files can go again once this reply finishes. Nothing was sent.");
+        // A plain follow-up: its chip keeps the queue's own Edit, which takes it back to the box.
+        updateQueuedPrompts((prev) => prev.some((q) => q.id === sendId) ? prev : [...prev, { id: sendId, text, agent, persona, threadId: thread.id }]);
+        showToast("Queued as a new message");
+      };
+      if (busyHere) return queue();
+      const secretApprovals = receipts ? pictureSecretApprovalsFromReceipts(receipts, agent) : [];
+      let accepted = false;
+      const result = await runStreamingTurn({
+        promptText: text,
+        agent,
+        persona,
+        threadId: thread.id,
+        workspaceId: thread.workspaceId,
+        mode: thread.mode,
+        clientSendId: sendId,
+        quietRefusal: true,
+        ...(files ? { files: { ...files, clientSendId: sendId } } : {}),
+        ...(secretApprovals.length > 0 ? { pictureSecretApprovals: secretApprovals } : {}),
+        onAccepted: () => {
+          accepted = true;
+        }
+      });
+      // Another device's run this page had not heard of yet: the hub took nothing, so it waits its turn.
+      if (!accepted && result.status === 409 && !result.code && !files) return queue();
+      if (!accepted) throw new Error(result.error ? `Not sent: ${result.error}` : "Not sent. Your edit is still here; try again.");
+    },
+    [activeRuns, getAgentForThread, runStreamingTurn, selectedPersona, showToast, updateQueuedPrompts]
+  );
 
   useEffect(() => {
     const visitedThreads = new Set<string>();
@@ -5897,7 +5954,7 @@ export function App() {
                           : undefined
                       }
                       onStartKickoffStep={activeWorkspace.kind === "repo" ? handleStartKickoffStep : undefined}
-                      onEditResend={handleEditResend}
+                      onSendEdited={handleSendEdited}
                       resendsFiles={attachmentsEnabled}
                       onAddEarlierFiles={attachmentsEnabled ? handleAddEarlierFiles : undefined}
                       onOpenWorkspaceFile={handleOpenWorkspaceFile}

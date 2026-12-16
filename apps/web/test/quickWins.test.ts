@@ -121,7 +121,7 @@ describe("sidebar rail persistence", () => {
 });
 
 describe("user message quick actions", () => {
-  it("renders Copy and Edit & resend buttons on user messages", () => {
+  it("renders Copy and Edit as new message buttons on user messages", () => {
     const messages: ThreadMessage[] = [
       {
         id: "u-1",
@@ -141,7 +141,7 @@ describe("user message quick actions", () => {
         personas: [],
         busy: false,
         streamingMessageId: null,
-        onEditResend: () => undefined,
+        onSendEdited: async () => undefined,
         onHandoff: async () => undefined,
         onCaptureFromMessage: async () => undefined,
         onCopyForGrok: async () => undefined,
@@ -154,6 +154,6 @@ describe("user message quick actions", () => {
 
     expect(html).toContain("Check the sidebar layout");
     expect(html).toContain('aria-label="Copy message"');
-    expect(html).toContain('aria-label="Edit and resend"');
+    expect(html).toContain('aria-label="Edit as new message"');
   });
 });
