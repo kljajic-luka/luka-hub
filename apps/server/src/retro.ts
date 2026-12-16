@@ -12,6 +12,7 @@ import type {
   ThreadRecord,
   WorkspaceRecord
 } from "./db.js";
+import { formatCheckSurfaces, matchCheckSurface, scanCheckSurfaces, type CheckSurface } from "./checkSurfaces.js";
 import { listWorkspaceLessons } from "./distill.js";
 import { findingLabel } from "./autoRun/findings.js";
 import { buildLessonProvenance, redactCasesForGeneration, type BlindedEvalCase } from "./autoRun/lessonGovernance.js";
@@ -39,12 +40,41 @@ export interface FrictionSignal {
 
 export type LessonForm = "lesson" | "agents-rule";
 
-export interface RetroLessonDraft {
-  trigger: string;
+export type RetroReceipt = { id: string; kind: FrictionKind | "message"; messageId: string; summary: string };
+
+/** The ladder of ADR 0072: make the mistake impossible, else catch it, else write it down. */
+export type ProposalRung = "design" | "check" | "prose";
+export const CHECK_KINDS = ["hook", "lint", "test", "type", "preflight", "ci", "xctest", "git-hook"] as const;
+export type CheckKind = (typeof CHECK_KINDS)[number];
+
+export interface ProposedCheck {
+  kind: CheckKind;
+  /** As the writer named it; it matched a scanned surface. */
+  surface: string;
+  /** The scanned surface it matched. */
+  surfaceKind: CheckSurface["kind"];
+  surfacePath: string;
   rule: string;
-  why: string;
-  form: LessonForm;
-  receipts: Array<{ id: string; kind: FrictionKind | "message"; messageId: string; summary: string }>;
+  /** What the agent reads when the check fires: the fix, not a ban. */
+  message: string;
+  plantedBug: { input: string; expect: string };
+}
+
+export interface RetroProposal {
+  /** What went wrong, one line. */
+  mistake: string;
+  receipts: RetroReceipt[];
+  rung: ProposalRung;
+  check: ProposedCheck | null;
+  design: { change: string } | null;
+  whyNotDesign: string;
+  whyNotCheck: string;
+  /** Set when the writer asked for a stronger rung the parser could not keep. */
+  demotedFrom: ProposalRung | null;
+  /** The lesson line: the prose rung itself, or the "A lesson line instead" fallback. */
+  lesson: { trigger: string; rule: string; why: string; form: LessonForm };
+  /** An existing lesson line this check or design replaces (ADR 0025 decision 6). */
+  replaces: string | null;
 }
 
 export const RETRO_MAX_LESSONS = 3;
@@ -199,6 +229,26 @@ export function buildTriagePrompt(opts: {
   ].join("\n");
 }
 
+/** One worked example per rung, in the shape the writer returns (ADR 0072 slice 2). */
+const PROPOSAL_EXAMPLE = {
+  proposals: [
+    {
+      mistake: "Reset the branch onto a moved main; the next commit reverted another PR",
+      receipts: ["s4", "s7"],
+      rung: "check",
+      check: {
+        kind: "hook",
+        surface: ".claude/settings.json + ops/hooks/bashGuard.mjs",
+        rule: "deny `git reset --soft` onto main",
+        message: "Reset to the branch's own base: git reset --soft $(git merge-base HEAD origin/main), then merge main as its own step.",
+        plantedBug: { input: "git reset --soft origin/main", expect: "denied, message names merge-base" }
+      },
+      whyNotDesign: "The hub cannot stop git commands it does not run.",
+      lesson: { trigger: "When squashing a branch", rule: "Reset to git merge-base HEAD origin/main, never onto main", why: "s4: the squash reverted PR 212.", form: "lesson" }
+    }
+  ]
+};
+
 export function buildWriterPrompt(opts: {
   workspaceName: string;
   isRepo: boolean;
@@ -207,6 +257,8 @@ export function buildWriterPrompt(opts: {
   triageReason?: string;
   existingLessons: Array<{ mistake: string; rule: string }>;
   blindedCases?: BlindedEvalCase[];
+  /** The project's check surfaces from {@link scanCheckSurfaces}; a check must name one. */
+  surfaces?: readonly CheckSurface[];
   today: string;
 }): string {
   const existing =
@@ -223,15 +275,30 @@ export function buildWriterPrompt(opts: {
   return [
     `You write the retro for a finished coding-agent session in workspace "${opts.workspaceName}".`,
     PLAYBOOK_BAR,
-    `Propose at most ${RETRO_MAX_LESSONS} lessons. Zero is the normal result; return {"lessons": []} when nothing clears the bar.`,
-    "Each lesson:",
-    '- "trigger": the situation, starting with "When" (under 100 characters)',
-    '- "rule": what to do, imperative and specific to this project (under 200 characters)',
-    '- "why": one sentence of evidence from this session',
-    `- "form": ${forms}`,
+    `Propose at most ${RETRO_MAX_LESSONS} mistakes worth preventing. Zero is the normal result; return {"proposals": []} when nothing clears the bar.`,
+    "",
+    "For each mistake, climb down this ladder and stop at the first rung you can defend (ADR 0072):",
+    '1. "design": a change to the product or tooling that makes the mistake impossible. It becomes a kickoff for a later session, not built now.',
+    '2. "check": a deterministic check (hook, lint rule, type, test, preflight step, CI step, XCTest) that catches the mistake. It MUST live on one of the project\'s existing check surfaces listed below; never a new tool. Its message names the root-cause fix, not a ban. It needs a planted bug: an input that is the mistake, and what the check does with it.',
+    '3. "prose": a lesson line, only when neither a design change nor a check fits.',
+    "Hooks run only in Claude Code; prefer lint, tests, preflight or CI when both fit, so every engine is covered.",
+    "",
+    "Each proposal:",
+    '- "mistake": what went wrong, one line (under 120 characters)',
     '- "receipts": the ids it is based on: friction signal ids ("s2") or message ids ("m7"); at least one',
-    'Return ONLY JSON: {"lessons": [{"trigger": "", "rule": "", "why": "", "form": "lesson", "receipts": ["s1"]}]}',
+    '- "rung": "design", "check" or "prose"',
+    '- "check" (rung check only): {"kind": one of ' + CHECK_KINDS.map((k) => `"${k}"`).join(", ") + ', "surface": the path of an existing surface from the list, "rule": what it detects, "message": the exact text the agent sees when it fires, "plantedBug": {"input": "", "expect": ""}}',
+    '- "design" (rung design only): {"change": the design change in one or two sentences}',
+    '- "whyNotDesign": required for a check: why the design cannot make this impossible',
+    '- "whyNotCheck": required for prose: why no deterministic check on the surfaces below can catch it',
+    `- "lesson": always, the lesson line to use if Luka picks a line instead: {"trigger": starts with "When" (under 100 characters), "rule": imperative and specific to this project (under 200 characters), "why": one sentence of evidence, "form": ${forms}}`,
+    '- "replaces": optional, the exact text of an existing lesson below that this check or design makes unnecessary',
+    "Return ONLY JSON in this shape:",
+    JSON.stringify(PROPOSAL_EXAMPLE),
     opts.triageReason ? `\nTriage note: ${opts.triageReason}` : "",
+    "",
+    "Check surfaces this project already has:",
+    formatCheckSurfaces(opts.surfaces ?? []),
     "",
     "Existing lessons (do not repeat):",
     existing,
@@ -249,66 +316,141 @@ function asText(v: unknown): string {
   return typeof v === "string" ? v.replace(/\s+/g, " ").trim() : "";
 }
 
+function asRecord(v: unknown): Record<string, unknown> | null {
+  return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+}
+
 function lessonKey(trigger: string, rule: string): string {
   return `${trigger.toLowerCase()}\u0000${rule.toLowerCase()}`;
 }
 
+function parseReceipts(raw: unknown, signals: FrictionSignal[], messages: MessageRecord[]): RetroReceipt[] {
+  const bySignal = new Map(signals.map((s) => [s.id, s]));
+  const receipts: RetroReceipt[] = [];
+  for (const rawId of Array.isArray(raw) ? raw : []) {
+    const id = asText(rawId).toLowerCase();
+    const signal = bySignal.get(id);
+    // A signal and its message are one receipt; the signal's summary says more.
+    const dupe = receipts.findIndex((r) => r.messageId === (signal?.messageId ?? messages[Number(/^m(\d+)$/.exec(id)?.[1]) - 1]?.id));
+    if (dupe !== -1) {
+      if (signal && receipts[dupe]!.kind === "message") receipts[dupe] = { id, kind: signal.kind, messageId: signal.messageId, summary: signal.summary };
+      continue;
+    }
+    if (signal) {
+      receipts.push({ id, kind: signal.kind, messageId: signal.messageId, summary: signal.summary });
+      continue;
+    }
+    const m = /^m(\d+)$/.exec(id);
+    const message = m ? messages[Number(m[1]) - 1] : undefined;
+    if (message) {
+      receipts.push({
+        id,
+        kind: "message",
+        messageId: message.id,
+        summary: `${message.role === "user" ? "Luka" : "Agent"}: "${clip(message.content, 120)}"`
+      });
+    }
+  }
+  return receipts;
+}
+
+/** The check, if every field is there and its surface is one the project has; else why not. */
+function parseCheck(raw: unknown, surfaces: readonly CheckSurface[]): { check: ProposedCheck } | { reason: string } {
+  const obj = asRecord(raw);
+  if (!obj) return { reason: "The writer named no check." };
+  const kind = asText(obj.kind) as CheckKind;
+  const surface = asText(obj.surface);
+  const rule = asText(obj.rule);
+  const message = asText(obj.message);
+  const bug = asRecord(obj.plantedBug);
+  const input = asText(bug?.input);
+  const expect = asText(bug?.expect);
+  if (!CHECK_KINDS.includes(kind)) return { reason: `"${clip(String(obj.kind ?? ""), 30)}" is not a check kind.` };
+  if (!rule || !message || !input || !expect) return { reason: "The check lacked its rule, message or planted bug." };
+  const matched = matchCheckSurface(surface, surfaces);
+  if (!matched) return { reason: `"${clip(surface, 80)}" is not a check surface this project has.` };
+  return {
+    check: { kind, surface, surfaceKind: matched.kind, surfacePath: matched.path, rule, message, plantedBug: { input, expect } }
+  };
+}
+
 /**
- * Parses the writer's JSON. Drops lessons without a trigger, rule or valid receipt, and
- * duplicates of existing lessons; caps at {@link RETRO_MAX_LESSONS}.
+ * Parses the writer's proposals (ADR 0072). A proposal needs receipts and a lesson line. A check
+ * keeps its rung only with a real surface, a message, a planted bug and a reason it is not a design
+ * change; otherwise it drops to prose with the reason. Prose needs the writer's reason no check fits.
+ * Duplicates of existing lessons are dropped; at most {@link RETRO_MAX_LESSONS}.
  */
-export function parseRetroLessons(
+export function parseRetroProposals(
   parsed: Record<string, unknown> | null,
   opts: {
     signals: FrictionSignal[];
     messages: MessageRecord[];
     existingLessons: Array<{ mistake: string; rule: string }>;
     isRepo: boolean;
+    surfaces: readonly CheckSurface[];
   }
-): RetroLessonDraft[] {
-  const list = parsed && Array.isArray(parsed.lessons) ? parsed.lessons : [];
-  const bySignal = new Map(opts.signals.map((s) => [s.id, s]));
+): RetroProposal[] {
+  const list = parsed && Array.isArray(parsed.proposals) ? parsed.proposals : [];
   const seen = new Set(opts.existingLessons.map((l) => lessonKey(asText(l.mistake), asText(l.rule))));
-  const out: RetroLessonDraft[] = [];
+  const existingTexts = new Map(
+    opts.existingLessons.flatMap((l) => [asText(l.rule), asText(l.mistake)]).filter(Boolean).map((t) => [t.toLowerCase(), t])
+  );
+  const out: RetroProposal[] = [];
   for (const entry of list) {
     if (out.length >= RETRO_MAX_LESSONS) break;
-    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
-    const obj = entry as Record<string, unknown>;
-    const trigger = asText(obj.trigger).replace(/→/g, "->");
-    const rule = asText(obj.rule).replace(/→/g, "->");
+    const obj = asRecord(entry);
+    if (!obj) continue;
+    const lessonObj = asRecord(obj.lesson) ?? {};
+    const trigger = asText(lessonObj.trigger).replace(/→/g, "->");
+    const rule = asText(lessonObj.rule).replace(/→/g, "->");
     if (!trigger || !rule) continue;
     const key = lessonKey(trigger, rule);
     if (seen.has(key)) continue;
+    const receipts = parseReceipts(obj.receipts, opts.signals, opts.messages);
+    if (receipts.length === 0) continue; // No receipt, no proposal.
 
-    const receipts: RetroLessonDraft["receipts"] = [];
-    const ids = Array.isArray(obj.receipts) ? obj.receipts : [];
-    for (const rawId of ids) {
-      const id = asText(rawId).toLowerCase();
-      const signal = bySignal.get(id);
-      if (signal) {
-        receipts.push({ id, kind: signal.kind, messageId: signal.messageId, summary: signal.summary });
-        continue;
+    const asked: ProposalRung = obj.rung === "design" || obj.rung === "check" ? obj.rung : "prose";
+    let rung: ProposalRung = asked;
+    let check: ProposedCheck | null = null;
+    let design: RetroProposal["design"] = null;
+    let whyNotCheck = asText(obj.whyNotCheck);
+    const whyNotDesign = asText(obj.whyNotDesign);
+    if (asked === "design") {
+      const change = asText(asRecord(obj.design)?.change);
+      if (change) design = { change };
+      else {
+        rung = "prose";
+        whyNotCheck = "The design change was not described.";
       }
-      const m = /^m(\d+)$/.exec(id);
-      const message = m ? opts.messages[Number(m[1]) - 1] : undefined;
-      if (message) {
-        receipts.push({
-          id,
-          kind: "message",
-          messageId: message.id,
-          summary: `${message.role === "user" ? "Luka" : "Agent"}: "${clip(message.content, 120)}"`
-        });
+    } else if (asked === "check") {
+      const parsedCheck = parseCheck(obj.check, opts.surfaces);
+      if ("check" in parsedCheck && whyNotDesign) check = parsedCheck.check;
+      else {
+        rung = "prose";
+        whyNotCheck = "reason" in parsedCheck ? parsedCheck.reason : "The writer did not say why a design change cannot prevent it.";
       }
+    } else if (!whyNotCheck) {
+      continue; // Prose has to argue why no check fits.
     }
-    if (receipts.length === 0) continue; // No receipt, no lesson.
 
     seen.add(key);
+    const replaces = existingTexts.get(asText(obj.replaces).toLowerCase()) ?? null;
     out.push({
-      trigger,
-      rule,
-      why: asText(obj.why),
-      form: opts.isRepo && obj.form === "agents-rule" ? "agents-rule" : "lesson",
-      receipts
+      mistake: asText(obj.mistake) || trigger,
+      receipts,
+      rung,
+      check,
+      design,
+      whyNotDesign: rung === "check" ? whyNotDesign : "",
+      whyNotCheck: rung === "prose" ? whyNotCheck : "",
+      demotedFrom: rung === asked ? null : asked,
+      lesson: {
+        trigger,
+        rule,
+        why: asText(lessonObj.why) || asText(obj.why),
+        form: opts.isRepo && lessonObj.form === "agents-rule" ? "agents-rule" : "lesson"
+      },
+      replaces: rung === "prose" ? null : replaces
     });
   }
   return out;
@@ -512,6 +654,8 @@ export async function runSessionRetro(opts: RunSessionRetroOptions): Promise<Ses
     // Candidate generation receives only blinded structural context (no verdicts or control expectations).
     const blindedCases = redactCasesForGeneration(db.lessonGovernance.collectFrozenCases(workspace.id)).slice(-6);
     const window = messages.slice(-30);
+    // Zero quota: the places a check can live that this project already has (ADR 0072).
+    const surfaces = isRepo ? await scanCheckSurfaces(workspace.path).catch(() => []) : [];
     const res = await withTimeout(opts.timeoutMs ?? 180_000, (signal) =>
       writer.send({
         prompt: buildWriterPrompt({
@@ -522,6 +666,7 @@ export async function runSessionRetro(opts: RunSessionRetroOptions): Promise<Ses
           triageReason: triage.reason,
           existingLessons,
           blindedCases,
+          surfaces,
           today
         }),
         cwd: workspace.path,
@@ -551,22 +696,24 @@ export async function runSessionRetro(opts: RunSessionRetroOptions): Promise<Ses
       };
     }
 
-    const drafts = parseRetroLessons(extractJsonObject(res.text), {
+    const proposals = parseRetroProposals(extractJsonObject(res.text), {
       signals,
       messages: window,
       existingLessons,
-      isRepo
+      isRepo,
+      surfaces
     });
 
     const retro = record({
       status: "done",
-      reason: drafts.length === 0 ? "Nothing cleared the playbook bar." : null,
+      reason: proposals.length === 0 ? "Nothing cleared the playbook bar." : null,
       signals,
       triage,
-      lessonCount: drafts.length
+      lessonCount: proposals.length
     });
 
-    const items = drafts.map((d) => {
+    const items = proposals.map((p) => {
+      const d = p.lesson;
       const lesson: LessonLine = { date: today, mistake: d.trigger, rule: d.rule };
       const provenance = buildLessonProvenance({
         source: "retro",
@@ -589,19 +736,28 @@ export async function runSessionRetro(opts: RunSessionRetroOptions): Promise<Ses
         threadId: thread.id,
         kind: "lesson",
         origin: "distill",
-        title: d.trigger,
+        // A check or design card leads with the mistake; a lesson card with its situation.
+        title: p.rung === "prose" ? d.trigger : p.mistake,
         payload: {
           source: "retro",
           retroId: retro.id,
           ...lesson,
           why: d.why,
           form: d.form,
-          receipts: d.receipts,
+          receipts: p.receipts,
           provenance,
           evaluation,
           scope: provenance.scope,
           lessonKey: provenance.lessonKey,
-          line: d.form === "agents-rule" ? formatAgentsRuleLine(lesson) : formatLessonLine(lesson)
+          line: d.form === "agents-rule" ? formatAgentsRuleLine(lesson) : formatLessonLine(lesson),
+          rung: p.rung,
+          whatWentWrong: p.mistake,
+          check: p.check,
+          design: p.design,
+          whyNotDesign: p.whyNotDesign || null,
+          whyNotCheck: p.whyNotCheck || null,
+          demotedFrom: p.demotedFrom,
+          replaces: p.replaces
         },
         proposedBy: `retro · ${RETRO_WRITER_MODEL.label}`
       });
