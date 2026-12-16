@@ -165,9 +165,7 @@ export interface SessionRetroRecord {
   updatedAt: string;
 }
 
-/** Lessons become checks (ADR 0072): the rung a retro proposal stands on. */
-type ProposalRung = "design" | "check" | "prose";
-
+/** Lessons become checks (ADR 0072): a retro proposal's check. */
 export interface ProposedCheck {
   kind: string;
   surface: string;
