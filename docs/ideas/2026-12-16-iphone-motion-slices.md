@@ -10,7 +10,7 @@ Run M01 only after 12a. Implement NavA, F09 and F10 in CalmNavigation, HubWebVie
 
 ## M02. Home and Projects
 
-Run M02 only after M01 with ADR 0074. Bind the existing Home selectors and project handlers to NavA and F65. Show Settings, direct review, recents, running line and searchable Projects. Route utilities separately. Exercise R01 through R27, simultaneous failure, review and run, no projects, no waiting work and a switch while editing. Stop if the new layout buries an urgent item. Update B01 and CU18.
+Run M02 only after M01 with ADR 0075. Bind the existing Home selectors and project handlers to NavA and F65. Show Settings, direct review, recents, running line and searchable Projects. Route utilities separately. Exercise R01 through R27, simultaneous failure, review and run, no projects, no waiting work and a switch while editing. Stop if the new layout buries an urgent item. Update B01 and CU18.
 
 ## M03. Sheet lifetime
 

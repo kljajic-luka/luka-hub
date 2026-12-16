@@ -4,7 +4,7 @@ Codex with Luka, 2026-12-13. Design accepted in [ADR 0066](../adr/0066-calm-and-
 
 **Home refinement, 2026-12-14.** [ADR 0067](../adr/0067-home-workspace.md) and [Workspace B](2026-12-14-home-workspace/README.md) refine the Home portions of this plan. For 10 through 13, 16 and 20 use the [scoped kickoffs](2026-12-14-home-workspace/sessions/README.md) in place of the broad prompts below. Retain their checks, ledger rows and stop gates. Complete every sub-slice before advancing. No change to the 05 review gate, intervening work or 21.
 
-**iPhone audit 03, 2026-12-16.** [ADR 0073](../adr/0073-iphone-motion.md) supersedes the phone layouts where they differ. [M01 to M12](2026-12-16-iphone-motion-slices.md) are planned. [ADR 0074](../adr/0074-iphone-and-mac-interactions.md) and the [combined build order](2026-12-16-iphone-and-mac-build-order.md) govern the shared work. Start at 01. Session 09 includes M04 and 12b. Session 10 includes 13. Run each once. The phone default remains off.
+**iPhone audit 03, 2026-12-16.** [ADR 0073](../adr/0073-iphone-motion.md) supersedes the phone layouts where they differ. [M01 to M12](2026-12-16-iphone-motion-slices.md) are planned. [ADR 0075](../adr/0075-iphone-and-mac-interactions.md) and the [combined build order](2026-12-16-iphone-and-mac-build-order.md) govern the shared work. Start at 01. Session 09 includes M04 and 12b. Session 10 includes 13. Run each once. The phone default remains off.
 
 ## Order and session changes (Luka, 2026-12-14)
 

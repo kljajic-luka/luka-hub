@@ -4,7 +4,7 @@
 
 ## One sequence
 
-[Combined audit order](../../2026-12-16-iphone-and-mac-build-order.md) schedules 12b and 13 once each. Follow ADR 0074 for action placement.
+[Combined audit order](../../2026-12-16-iphone-and-mac-build-order.md) schedules 12b and 13 once each. Follow ADR 0075 for action placement.
 
 Follow the [existing plan](../../2026-12-13-calm-and-fun-execution-plan.md). Run 05 with its explicit check-in, then 06, 02, 03, 07, 08 and 09 using that plan's original prompts. Keep the assigned owner where work is active. Compare Home compatibility during these steps without moving Home work forward. A shared bar must allow the two-row layout, scoped tones, native editor and a status slot, without forking its send logic.
 

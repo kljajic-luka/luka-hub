@@ -1,4 +1,4 @@
-# 0074. Finding tools and keeping your place on iPhone and Mac
+# 0075. Finding tools and keeping your place on iPhone and Mac
 
 Accepted on 2026-12-16 by Luka in session 04 with Codex. Planning only. [Audit evidence](../ideas/2026-12-16-iphone-audit-findings.md) and [combined build order](../ideas/2026-12-16-iphone-and-mac-build-order.md).
 

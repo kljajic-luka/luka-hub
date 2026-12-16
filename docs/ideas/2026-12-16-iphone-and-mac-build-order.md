@@ -12,7 +12,7 @@ Codex with Luka, 2026-12-16. Planning complete. All builds open. Start at **01**
 
 ## Use with every kickoff
 
-Read AGENTS.md, the named rows in [0073](../adr/0073-iphone-motion.md) and [0074](../adr/0074-iphone-and-mac-interactions.md), the [audit](2026-12-16-iphone-audit-findings.md) and its evidence. Compare the [motion picks](https://github.com/kljajic-luka/luka-hub/tree/f372280df68beed2d629e6c0708db9b4797f0914/iphone-audit/mocks) and [interaction studies](https://github.com/kljajic-luka/luka-hub/tree/d2de8b1cfc05b5df9ecaba96136614a9732da4bf/iphone-audit/decisions). Use the decisions for behaviour. A frame illustrates only the choice it was made for. Read the named M kickoff for additional checks. Recheck origin/main for work already shipped.
+Read AGENTS.md, the named rows in [0073](../adr/0073-iphone-motion.md) and [0075](../adr/0075-iphone-and-mac-interactions.md), the [audit](2026-12-16-iphone-audit-findings.md) and its evidence. Compare the [motion picks](https://github.com/kljajic-luka/luka-hub/tree/f372280df68beed2d629e6c0708db9b4797f0914/iphone-audit/mocks) and [interaction studies](https://github.com/kljajic-luka/luka-hub/tree/d2de8b1cfc05b5df9ecaba96136614a9732da4bf/iphone-audit/decisions). Use the decisions for behaviour. A frame illustrates only the choice it was made for. Read the named M kickoff for additional checks. Recheck origin/main for work already shipped.
 
 Use high effort, a fresh worktree and synthetic data. For native work use a Mac with Xcode and an isolated simulator. Follow the audit isolation instructions before launch. No live hub, real accounts, paid calls or real user files. Keep phone defaults, attachment activation and existing access controls unchanged. Preserve older bridges and the web fallback. Each S item below is conditional on checking current evidence. If only the fixture was wrong, fix the proof.
 
@@ -131,5 +131,5 @@ F54. Repeat critical journeys with safe fixtures on phone, Safari, installed web
 ```text
 Run iPhone audit 05, session 01 only, on the Mac with Xcode and high effort.
 Read AGENTS.md and docs/ideas/2026-12-16-iphone-and-mac-build-order.md, especially “Use with every kickoff” and “01. Confirm the exact send”.
-Read ADR 0074 F55, ADR 0064 §9 and the linked audit evidence. Reproduce first in isolation. Prove exact input, single dispatch and preservation of newer drafts. Keep attachments off on the live hub. One PR. Stop after 01.
+Read ADR 0075 F55, ADR 0064 §9 and the linked audit evidence. Reproduce first in isolation. Prove exact input, single dispatch and preservation of newer drafts. Keep attachments off on the live hub. One PR. Stop after 01.
 ```
