@@ -32,7 +32,9 @@ class HubUITestCase: XCTestCase {
   /// Launches against the QA hub. Launch arguments land in the app's defaults for this run only.
   func launch(_ extra: [String] = []) {
     app = XCUIApplication()
-    app.launchArguments = ["-hubURL", hubURL, "-composerProbe", "YES"] + extra
+    // A real iPhone keeps its own Calm UI choice between runs; a test gets the legacy page unless it asks.
+    let calm = extra.contains("-calmUi") ? [] : ["-calmUi", "NO"]
+    app.launchArguments = ["-hubURL", hubURL, "-composerProbe", "YES"] + calm + extra
     app.launch()
     XCTAssertTrue(app.webViews.firstMatch.waitForExistence(timeout: 30), "the hub page never appeared")
   }

@@ -1,3 +1,3 @@
-Luka, physical devices: accept Attachments v1 on iPhone app, Safari, installed PWA, and Mac shell before turning on `HUB_ATTACHMENTS_TEST_ONLY`.
+Luka: decide whether to turn on `HUB_ATTACHMENTS_TEST_ONLY=on` for the live hub. Physical-device acceptance of Attachments v1 passed on 2026-12-16 (iPhone app, Safari, installed PWA, Mac rollback).
 
-Device acceptance is tracked separately from feature activation (ADR 0064 decision 16): synced draft and workspace-destination round trips, collision cancel and retry, redacted-only copying, flags off and on rollback, engine switching, and saved-path receipts.
+Turning it on is feature activation (ADR 0064 decisions 1 and 16): add the variable to the live hub's launch environment and restart it. Rolling back is the same switch off; stored drafts and files stay and come back when it is on again.
