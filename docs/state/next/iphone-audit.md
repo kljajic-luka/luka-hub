@@ -1,3 +1,3 @@
-iPhone audit: 72 findings written, nothing decided. Next is session 03 in Codex on the Mac mini, high effort: live iPhone prototypes for the ~20 motion and feel findings, Luka picks on his phone. Then 04 decides the rest as cards.
+iPhone audit 04, high effort, any engine. Decide the rest with clickable cards. Read ADR 0073 and the 03 slice list first. Keep the 22 motion picks and bottom navigation A. Merge the build order before session 05.
 
-Kickoffs for 03 and 04, and what Luka decided about them on 2026-12-16: `docs/ideas/2026-12-16-iphone-audit-findings.md`, section "Next sessions". F55 is a send bug (the heavy send question can send a cut message); 04 asks when to fix it.
+Kickoff in `docs/ideas/2026-12-16-iphone-audit-findings.md` under “04 · Decide the rest”. Merge with `docs/ideas/2026-12-16-iphone-motion-slices.md`. Check F55 early. For F16, F17, F23, F24 and F26 ask only what NavA leaves open.
