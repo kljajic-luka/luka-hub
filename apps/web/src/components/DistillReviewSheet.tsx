@@ -3,17 +3,20 @@ import { Check, Flag, GraduationCap, RefreshCw, RotateCcw, Sparkles, Trash2, X }
 import { useCallback, useEffect, useState } from "react";
 import {
   approveReviewItem,
+  buildLessonCheck,
   distillThread,
   dropReviewItem,
   evaluateReviewItem,
   fetchLessonVersions,
   graduateReviewItem,
   rollbackLessonVersion,
-  runThreadRetro
+  runThreadRetro,
+  saveDesignKickoff
 } from "../api.ts";
 import type { LessonEvaluation, LessonProvenance, LessonVersionRecord, ReviewItemRecord } from "../types.ts";
 import { FieldWithCopy } from "./CopyFieldButton.tsx";
-import { isRetroItem, LessonGovernancePreview, RetroDeck } from "./RetroDeck.tsx";
+import { CheckBuildChips } from "./CheckBuildChips.tsx";
+import { isRetroItem, LessonGovernancePreview, proposalRung, RetroDeck } from "./RetroDeck.tsx";
 import { SheetGrabber } from "./SheetGrabber.tsx";
 
 interface DistillReviewSheetProps {
@@ -92,6 +95,7 @@ export function DistillReviewSheet({
   const [rollingBackId, setRollingBackId] = useState<string | null>(null);
   const [distilling, setDistilling] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [checksKey, setChecksKey] = useState(0);
   const [error, setError] = useState<string | null>(null);
 
   const loadVersions = useCallback(async () => {
@@ -177,12 +181,49 @@ export function DistillReviewSheet({
       await approveReviewItem({
         id: item.id,
         title: edits.trigger,
-        payload: { mistake: edits.trigger, rule: edits.rule, form: edits.form }
+        payload: {
+          mistake: edits.trigger,
+          rule: edits.rule,
+          form: edits.form,
+          // A check or design proposal Luka chose to keep as prose (ADR 0072).
+          ...(proposalRung(item) !== "prose" ? { chosen: "lesson-instead" } : {})
+        }
       });
       await Promise.all([onRefresh(), loadVersions()]);
       onToast(edits.form === "agents-rule" ? "Added to AGENTS.md in the worktree" : "Added to the lessons file");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Approval failed");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  /** Add this check: the hub starts a session in that project; the card becomes a chip. */
+  async function handleBuildCheck(item: ReviewItemRecord) {
+    setBusyId(item.id);
+    setError(null);
+    try {
+      const res = await buildLessonCheck(item.id);
+      await onRefresh();
+      setChecksKey((k) => k + 1);
+      if (res.error) setError(res.error);
+      else onToast("A session is adding the check");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not start the check");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleSaveKickoff(item: ReviewItemRecord) {
+    setBusyId(item.id);
+    setError(null);
+    try {
+      const res = await saveDesignKickoff(item.id);
+      await onRefresh();
+      onToast(`Kickoff saved: ${res.written.path}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save the kickoff");
     } finally {
       setBusyId(null);
     }
@@ -371,12 +412,15 @@ export function DistillReviewSheet({
                 Retro: {retroNote}
               </div>
             )}
+            {open && <CheckBuildChips workspaceId={workspaceId} threadId={threadId} refreshKey={checksKey} />}
             <RetroDeck
               items={retroItems}
               busyId={busyId}
               isRepo={isRepo}
               onAccept={(item, edits) => void handleAcceptRetro(item, edits)}
               onDrop={(item) => void handleDrop(item)}
+              onBuildCheck={isRepo ? (item) => void handleBuildCheck(item) : undefined}
+              onSaveKickoff={isRepo ? (item) => void handleSaveKickoff(item) : undefined}
               onEvaluate={(item, edits) => handleEvaluate(item, edits)}
               onJumpToMessage={onJumpToMessage}
             />

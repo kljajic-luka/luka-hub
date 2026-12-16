@@ -1,5 +1,5 @@
 import type {
-  DecisionRecord, DecisionStatus, LessonEvaluation, LessonProvenance, LessonRecord, LessonVersionRecord, ReviewItemRecord, ReviewItemStatus,
+  CheckBuildState, DecisionRecord, DecisionStatus, LessonEvaluation, LessonProvenance, LessonRecord, LessonVersionRecord, ReviewItemRecord, ReviewItemStatus,
   SessionRetroRecord
 } from "../types/learning.ts";
 import type { RoleSourceView, WorkspaceContextSummary } from "../types/workspace.ts";
@@ -125,6 +125,21 @@ export async function dropReviewItem(id: string): Promise<{ item: ReviewItemReco
     method: "POST",
     body: JSON.stringify({})
   });
+}
+
+/** Add this check (ADR 0072): starts a session in that project that builds it and lands a PR. */
+export async function buildLessonCheck(id: string): Promise<{ item: ReviewItemRecord; build: CheckBuildState | null; error?: string }> {
+  return apiJson(`/api/lesson-checks/${encodeURIComponent(id)}/build`, { method: "POST", body: JSON.stringify({}) });
+}
+
+/** The chip's state: building, PR open, merged or needs you. */
+export async function fetchLessonCheck(id: string): Promise<{ item: ReviewItemRecord; build: CheckBuildState }> {
+  return apiJson(`/api/lesson-checks/${encodeURIComponent(id)}`);
+}
+
+/** A design proposal becomes a kickoff file in the thread's worktree. */
+export async function saveDesignKickoff(id: string): Promise<{ item: ReviewItemRecord; written: { path: string } }> {
+  return apiJson(`/api/lesson-checks/${encodeURIComponent(id)}/kickoff`, { method: "POST", body: JSON.stringify({}) });
 }
 
 export async function graduateReviewItem(opts: {
