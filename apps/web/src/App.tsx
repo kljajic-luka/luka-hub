@@ -3396,6 +3396,8 @@ export function App() {
     setSendingByThread(new Set(sendingKeys));
     let settled = false;
     let accepted = false;
+    /** The box was emptied when the message went out; a send that is not taken puts the words back. */
+    let boxEmptied = false;
     const finishSending = () => {
       if (settled) return;
       settled = true;
@@ -3550,6 +3552,10 @@ export function App() {
       setPendingSend(keys, pending);
 
       const secretApprovals = files ? filterPictureSecretApprovals(pictureSecretApprovalsRef.current, selectedAgent, files.items) : [];
+      // The message shows in the thread now, so the box empties with it and does not wait for the
+      // hub: words typed since stay. If the hub takes nothing, the finally below gives them back.
+      boxEmptied = true;
+      for (const key of keys) setPromptForKey(key, (current) => current === prompt ? "" : current);
       const result = await runStreamingTurn({
         promptText: trimmed,
         ...(files && draft
@@ -3646,9 +3652,11 @@ export function App() {
       setThreadError(thread?.id, err instanceof Error ? err.message : fallback);
     } finally {
       finishSending();
-      // Nothing was sent and his text is still in the box: the row comes back with its frame.
+      // The draft lives under the last key: a new thread's own key once it has one.
+      if (!accepted && boxEmptied) setPromptForKey(keys[keys.length - 1], (current) => current || prompt);
+      // Nothing was sent and his text is back in the box: the row comes back with its frame.
       if (!accepted && tidied && tidyRef.current.phase === "idle") {
-        const key = keys.find((k) => (draftsByThreadRef.current[k] ?? "").trim() === trimmed);
+        const key = keys.find((k) => { const held = (draftsByThreadRef.current[k] ?? "").trim(); return held === trimmed || (boxEmptied && !held); });
         if (key) setTidy({ ...tidied, key });
       }
     }
