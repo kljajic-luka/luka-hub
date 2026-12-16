@@ -48,6 +48,7 @@ Luka Hub is a project, app and product accelerator. The product idea (ADR 0050):
 9. **Lessons (`docs/LESSONS.md`)**
    - Dated one-line agent lessons (`- YYYY-MM-DD: <situation or mistake> → <rule>`), newest at the bottom. Search them for the area you work in and follow what you find. The file keeps at most 40; older lessons move to `docs/archive/lessons-log.md` (a test checks it).
    - Add a lesson only when you were corrected or an incident shows a rule others can reuse. The session retro (ADR 0025) proposes lessons too; Luka accepts them in the hub.
+   - A lesson line is the last resort (ADR 0072). First ask whether a design change can make the mistake impossible (then write a kickoff in `docs/state/next/`), then whether a check can catch it: lint, type, test, a preflight step, or a Claude Code hook in `ops/hooks/`. A check has a planted-bug test and a message that names the fix. When it lands, the lesson line leaves and `docs/archive/lessons-log.md` keeps a pointer.
 10. **Research reports (`docs/research/`, ADR 0030)**
    - Before proposing, planning or rebuilding something a report may have covered, search the ledgers: `grep -ri <term> docs/research/*/ledger.md`. `built` → extend it; `partial` → build only what is missing; `open` → ask Luka; `parked` → check its trigger; `rejected` → don't re-propose without new evidence.
    - When your change builds, drops or moves something listed, update that row in the same PR (`npm test` checks the code references).
