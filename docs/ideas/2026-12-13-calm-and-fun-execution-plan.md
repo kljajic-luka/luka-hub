@@ -1,10 +1,10 @@
 # Calm and fun execution plan
 
-Codex with Luka, 2026-12-13. Design accepted in [ADR 0066](../adr/0066-calm-and-fun.md). Slices 01 to 11 and 12a implemented. Next is 12b, native composer and voice parity.
+Codex with Luka, 2026-12-13. Design accepted in [ADR 0066](../adr/0066-calm-and-fun.md). Slices 01 to 11 and 12a implemented. The next Calm slice is 12b, scheduled in the combined order below.
 
 **Home refinement, 2026-12-14.** [ADR 0067](../adr/0067-home-workspace.md) and [Workspace B](2026-12-14-home-workspace/README.md) refine the Home portions of this plan. For 10 through 13, 16 and 20 use the [scoped kickoffs](2026-12-14-home-workspace/sessions/README.md) in place of the broad prompts below. Retain their checks, ledger rows and stop gates. Complete every sub-slice before advancing. No change to the 05 review gate, intervening work or 21.
 
-**iPhone audit 03, 2026-12-16.** [ADR 0073](../adr/0073-iphone-motion.md) supersedes the phone layouts where they differ. [M01 to M12](2026-12-16-iphone-motion-slices.md) are planned. Integrate M04 into 12b and leave the other audit builds for the combined order from 04. The phone default remains off.
+**iPhone audit 03, 2026-12-16.** [ADR 0073](../adr/0073-iphone-motion.md) supersedes the phone layouts where they differ. [M01 to M12](2026-12-16-iphone-motion-slices.md) are planned. [ADR 0074](../adr/0074-iphone-and-mac-interactions.md) and the [combined build order](2026-12-16-iphone-and-mac-build-order.md) govern the shared work. Start at 01. Session 09 includes M04 and 12b. Session 10 includes 13. Run each once. The phone default remains off.
 
 ## Order and session changes (Luka, 2026-12-14)
 
@@ -412,7 +412,7 @@ Stop here if failure is only a dim pose, a thread duplicates or a project comman
 
 M04 moves iPhone Home travel into 12b. M01 to M03 replace top-level sheets with Home, Thread and Projects and retain the old bridge fallback.
 
-12a is built: web in #317, native bridge, edge Back and proof in the 12a native PR (simulator light and dark, the real ten-minute boundary, an iPhone 17 Pro Max). 12b is next.
+12a is built: web in #317, native bridge, edge Back and proof in the 12a native PR (simulator light and dark, the real ten-minute boundary, an iPhone 17 Pro Max). Use session 09 for 12b after the safety and navigation work.
 
 ```text
 Run slice 12 of docs/ideas/2026-12-13-calm-and-fun-execution-plan.md only. Fable 5.2, high effort.
@@ -423,6 +423,8 @@ Stop here if a control overlaps text, focus is trapped, or native and web drafts
 ```
 
 ### 13. Palette and shortcuts
+
+Use session 10 and the local authorized search foundation from 07. Keep action names shared across More tools, native menus and ⌘K.
 
 ```text
 Run slice 13 of docs/ideas/2026-12-13-calm-and-fun-execution-plan.md only. Fable 5.2, high effort.

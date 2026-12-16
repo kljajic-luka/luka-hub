@@ -132,10 +132,10 @@ Cover P02 P04 P07 P12 P13 P15 P18 P20 plus affected regressions. Trace CU18. App
 Fable 5.2, high effort · [Reference pairs](gallery.md#clean) · Requires 12a merged
 
 ```text
-Execute only Calm 12b (Native composer and voice parity) in Luka Hub. Fable 5.2, high effort.
+Execute only Calm 12b (Native composer and voice parity) in Luka Hub. This is session 09 of docs/ideas/2026-12-16-iphone-and-mac-build-order.md. Check the earlier sessions first. Fable 5.2, high effort.
 Read docs/ideas/2026-12-14-home-workspace/sessions/README.md and follow its execution protocol including the original slice checks. Verify 12a is merged, earlier gates passed and this work is unclaimed. Stop on a failed prerequisite.
 Read the matching sections of design.md, contracts.md, routes.md and proof.md in that package. Open these Mac and phone frame pairs: clean running needs failed morning recording original flow tidied changes picker actions.
-Include M04 from docs/ideas/2026-12-16-iphone-motion-slices.md and ADR 0073. Cover F06, F08 and F12, including the phone Home send moved from 16. Update D07. Preserve compatibility until NavA lands.
+Include M04 from docs/ideas/2026-12-16-iphone-motion-slices.md and ADR 0073. Cover F06, F08 and F12, including the phone Home send moved from 16. Update D07. Apply ADR 0074 F15 and F19 to F21 over the original phone frame. Verify NavA and fallback compatibility.
 Finish original slice 12. Trace ComposerBar, ComposerModel, ComposerTextView, VoiceBridge, VoiceRecorder, NativeComposerDock and nativeComposer. Implement four-control B, waiting work, native editor ownership, draft revision and capability negotiation. Reuse 10e state and Tidy semantics. Preserve Thread C and its two reply actions.
 Inspect 390 pt captures, larger type, hardware keyboard, IME, selection, dictation interruption, background, recovery, Reduce Transparency, touch and physical VoiceOver evidence. Stop if layers disagree, controls obscure text, 44 pt targets overlap or a callback overwrites newer input.
 Cover P02 P03 P05 P06 P08 P09 P10 P11 P15 P16 P18 plus affected regressions. Trace CU18, TU08. Apply all shared checks, evidence, rollback and PR rules. Return the PR, proof, remaining gaps and exact next eligible kickoff. Stop after this slice.
@@ -146,10 +146,10 @@ Cover P02 P03 P05 P06 P08 P09 P10 P11 P15 P16 P18 plus affected regressions. Tra
 Fable 5.2, high effort · [Reference pairs](gallery.md#search) · Requires 12b merged
 
 ```text
-Execute only Calm 13 (Palette and native menus) in Luka Hub. Fable 5.2, high effort.
+Execute only Calm 13 (Palette and native menus) in Luka Hub. This is session 10 of docs/ideas/2026-12-16-iphone-and-mac-build-order.md. Use the shared action names and local message search from 07. Fable 5.2, high effort.
 Read docs/ideas/2026-12-14-home-workspace/sessions/README.md and follow its execution protocol including the original slice checks. Verify 12b is merged, earlier gates passed and this work is unclaimed. Stop on a failed prerequisite.
 Read the matching sections of design.md, contracts.md, routes.md and proof.md in that package. Open these Mac and phone frame pairs: search actions projects inbox.
-Implement slice 13 including command, project and slash prefixes, fuzzy highlights, recency, stable groups and shortcut hints. Trace CommandPalette.tsx and apps/mac/Sources/NativeMenus.swift. Audit collisions and preserve selected text. Keep Search, New and Inbox accessible without a memorized shortcut.
+Implement slice 13 including command, project and slash prefixes, fuzzy highlights, recency, stable groups and shortcut hints. Trace CommandPalette.tsx and apps/mac/Sources/NativeMenus.swift. Audit collisions and preserve selected text. Keep Search, New and Mac Inbox accessible without a memorized shortcut. Use View all and More tools on iPhone.
 Extend keyboard-motion and focus-ring. Find Tidy up, Hand off and Transcript density. Verify every moved action with keyboard and Escape return. Stop on a collision, ordering drift, lost selection or a missing command.
 Cover P01 P08 P12 P13 P15 P16 plus affected regressions. Trace CU19. Apply all shared checks, evidence, rollback and PR rules. Return the PR, proof, remaining gaps and exact next eligible kickoff. Stop after this slice.
 ```
