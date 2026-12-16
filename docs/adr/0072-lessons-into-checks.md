@@ -1,7 +1,7 @@
 # 0072. Lessons become checks: design first, then a check, prose last
 
 - Date: 2026-12-16
-- Status: Accepted by Luka (2026-12-16, four decisions). Slice 1 (this PR) converts luka-hub's `docs/LESSONS.md`; slice 2 changes the retro.
+- Status: Accepted by Luka (2026-12-16, four decisions). Slice 1 converted luka-hub's `docs/LESSONS.md` (PR #332); slice 2 changed the retro (built, below). The shared agent guards (item 4 under "In another repo") are not built yet.
 - Amends [0025](0025-session-retro.md) decision 4 (the lesson ladder) and decision 6 (repeat violations climb the ladder).
 - Ledger rows: S13 in the [hub architecture ledger](../research/2026-12-06-strategy-hub-architecture/ledger.md), B13 in the [AI-native blueprint ledger](../research/2026-12-08-strategy-ai-native-blueprint/ledger.md).
 
@@ -52,7 +52,7 @@ The design changes, each with a kickoff in `docs/state/next/`:
 - `lesson-design-branch-name.md`: the hub never renames a branch under a running agent.
 - `lesson-design-replay.md`: the Decision Replay checks its no-brain arm with a canary and hides option reasons.
 
-## Slice 2 (sketch, not built): the retro proposes a check
+## Slice 2 (built): the retro proposes a check
 
 ### What the retro outputs
 
@@ -99,6 +99,16 @@ Mali Ritam is an iPhone app in Swift with its own `AGENTS.md`, CI and lessons fi
 4. **Guards that are about the agent, not the code** (the question hook, the Bash guard) are the same in every repo. Slice 2 moves them to one shared place the hub installs into each registered project, and only with Luka's yes for each project. Editing the user-level Claude settings is also a choice Luka makes, never a silent default.
 
 Hooks run only in Claude Code. Codex and Antigravity see the same mistakes through the project's lint, tests and CI, which is one more reason to prefer those surfaces when both fit.
+
+### As built
+
+The sketch above holds, with these choices:
+
+- The scan is `scanCheckSurfaces` in `apps/server/src/checkSurfaces.ts`. A surface matches by path, by a file inside a surface folder (a new test in `apps/server/test/`), or by a folder that holds one.
+- A check the parser cannot keep (no real surface, no message, no planted bug, no `whyNotDesign`) drops to a lesson line, and the card says why. Prose without `whyNotCheck` is dropped. Every proposal carries a lesson line, which **A lesson line instead** saves.
+- **Add this check** starts the session through `/api/chat/stream`, like any other turn, in an Edit thread of that project with its default engine. The chip reads the thread's status and its branch's PR through `gh` (no quota): a second failing CI head, a closed PR, or a session that errs, waits or ends without a PR turns it to "needs you". Merged is final.
+- A design card's button is **Save the kickoff**: a file in `docs/state/next/` (or `docs/plans/` in a repo that has only that), written into the retro thread's worktree like a lesson.
+- The cards live in the retro deck; the Inbox does not show them yet.
 
 ## Consequences
 
