@@ -4,6 +4,8 @@ Codex with Luka, 2026-12-13. Design accepted in [ADR 0066](../adr/0066-calm-and-
 
 **Home refinement, 2026-12-14.** [ADR 0067](../adr/0067-home-workspace.md) and [Workspace B](2026-12-14-home-workspace/README.md) refine the Home portions of this plan. For 10 through 13, 16 and 20 use the [scoped kickoffs](2026-12-14-home-workspace/sessions/README.md) in place of the broad prompts below. Retain their checks, ledger rows and stop gates. Complete every sub-slice before advancing. No change to the 05 review gate, intervening work or 21.
 
+**iPhone audit 03, 2026-12-16.** [ADR 0073](../adr/0073-iphone-motion.md) supersedes the phone layouts where they differ. [M01 to M12](2026-12-16-iphone-motion-slices.md) are planned. Integrate M04 into 12b and leave the other audit builds for the combined order from 04. The phone default remains off.
+
 ## Order and session changes (Luka, 2026-12-14)
 
 - Slices 04, 05 and 06 run before 02 and 03, so the calm Mac thread can be seen and judged first. Until 02 and 03 exist, 04 to 06 add no idle life, celebrations or looping motion. Slice 05 uses Soot's existing poses and motion tokens only.
@@ -255,6 +257,8 @@ Stop here if a burst exceeds five seconds or a character moves while typing, rea
 
 ### 08. Waiting and first words
 
+Phone follow-up in M05 and M06 under ADR 0073. Keep Mac timing.
+
 Implemented 2026-12-14, behind `calmUi`, on the Mac thread (where the status slot of slice 05 is). With Calm UI off, and in the phone layout until slice 12, the waiting line and its 1 s, 10 s and 60 s are as before.
 
 | Since the send | The slot on the message bar's edge | The reply's place | Soot |
@@ -285,6 +289,8 @@ Stop here if a short turn flashes, a step is invented or the view shifts.
 ```
 
 ### 09. Finish and return
+
+Phone follow-up in M06. Keep the existing celebration limits.
 
 Implemented 2026-12-15, behind `calmUi`. The hop and the nod are wherever Soot is; the return is on the Mac thread, where the status slot is. With Calm UI off the hop is as before: after a run of over 60 s, and nothing on return.
 
@@ -404,12 +410,14 @@ Stop here if failure is only a dim pose, a thread duplicates or a project comman
 
 ### 12. iPhone root and thread
 
+M04 moves iPhone Home travel into 12b. M01 to M03 replace top-level sheets with Home, Thread and Projects and retain the old bridge fallback.
+
 12a is built: web in #317, native bridge, edge Back and proof in the 12a native PR (simulator light and dark, the real ten-minute boundary, an iPhone 17 Pro Max). 12b is next.
 
 ```text
 Run slice 12 of docs/ideas/2026-12-13-calm-and-fun-execution-plan.md only. Fable 5.2, high effort.
 Read ADR 0066, the plan's references and shared checks. Match the chosen boards. Update CU18.
-Match Board 2 iPhone A and C. Keep the ten-minute rule, notification routing, Projects and Inbox sheets, Back, title menu and Inspector. Use native controls and the existing SwiftUI composer bridge. Guard against web duplicates and glass over text.
+Match Board 2 iPhone A and C. Keep the ten-minute rule, notification routing, Back, title menu and Inspector. Follow ADR 0073 for phone destinations. Use native controls and the existing SwiftUI composer bridge. Guard against web duplicates and glass over text.
 Test at 390 pt, 44 pt targets, absences of 9 min 59 s and 10 min, cold restore, sheet swipes, dictation, selection and Reduce Transparency. Inspect simulator shots and verify VoiceOver on device. Run all five repo checks and attach the shared proof.
 Stop here if a control overlaps text, focus is trapped, or native and web drafts disagree.
 ```
@@ -445,6 +453,8 @@ Stop here if a tint could be mistaken for status or the engine label becomes red
 ```
 
 ### 16. Send and attach
+
+Verify the phone Home path from 12b. Build remaining send and attachment travel here.
 
 ```text
 Run slice 16 of docs/ideas/2026-12-13-calm-and-fun-execution-plan.md only. Fable 5.2, high effort.
