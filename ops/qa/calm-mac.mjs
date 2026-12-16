@@ -53,7 +53,9 @@ try {
       if (fixture === "legacy") assert.equal(bar.titleMenu, "none");
       else {
         assert.match(header[0], /Thread menu$/);
-        assert.equal(header.length, fixture === "idle" ? 1 : 3, header.join(" | "));
+        // #325: the update button closes the bar, "Up to date" (disabled) or "Update available".
+        assert.match(header.at(-1), /^(Up to date|Update available)$/);
+        assert.equal(header.length, fixture === "idle" ? 2 : 4, header.join(" | "));
         assert.deepEqual(JSON.parse(bar.titleMenu), ["rename", "pin", "density", "sound", "search", "usage", "auto-runs", "friction"]);
         assert.equal(bar.dragFree, true);
         assert.equal(bar.closed, "true");
