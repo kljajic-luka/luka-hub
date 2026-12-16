@@ -1,11 +1,11 @@
-Lesson checks 02 (ADR 0072): the session retro proposes a check before a lesson line, with a planted-bug proof and a one-tap card that opens a PR in that project. Opus 5.5 high. Kickoff below.
+Lesson checks 08 (ADR 0072): the agent guards (typed-question Stop hook, Bash guard) move to one shared place the hub installs into each registered project, only with Luka's yes per project. Opus 5.5 high. Kickoff below.
 
-Session title: Lesson checks 02 · Retro proposes checks
-Section: 5 · Lesson checks · 1/7
+Session title: Lesson checks 08 · Shared agent guards
+Section: 5 · Lesson checks
 
-Start from fresh `origin/main` in a worktree. Read ADR 0072 (its "Slice 2" sketch is the spec), ADR 0025, `apps/server/src/retro.ts`, `apps/server/src/distill.ts#graduateReviewItem`, `apps/web/src/components/RetroDeck.tsx`, `apps/server/src/workspaceMap.ts` and `grep -i retro docs/LESSONS.md`.
+Start from fresh `origin/main` in a worktree. Read ADR 0072 ("In another repo", item 4, and "As built"), `ops/hooks/askAsCard.mjs`, `ops/hooks/bashGuard.mjs`, `ops/hooks/hookIo.mjs`, `.claude/settings.json`, `apps/server/src/checkSurfaces.ts` and `apps/server/src/workspaceMap.ts`.
 
-1. A zero-quota scan of a project's check surfaces (package scripts, lint config, test runner, preflight, CI workflows, `.claude/settings.json`, git hooks, `.swiftlint.yml`, XCTest targets).
-2. The writer returns the ADR's proposal shape (`rung`, `check`, `plantedBug`, `whyNotDesign` or `whyNotCheck`); a `design` proposal becomes a `docs/state/next/` kickoff.
-3. The card: Add this check (recommended), A lesson line instead, Drop. Approve starts a worktree session in that project that builds the check, shows its planted bug red, runs the project's checks, opens a PR with squash auto-merge and waits for MERGED. The card becomes a status chip.
-4. Rehearse on luka-hub and on a scratch copy of Mali Ritam (never its real `main`). Ask Luka before any change to the user-level Claude settings. Stop here if the writer cannot name a real surface for most mistakes: report that instead.
+1. One shared home for guards that are about the agent, not the code, versioned with the hub.
+2. Per registered project, a one-tap card: install the guards into that project's `.claude/settings.json` (merged with its own hooks, never replacing them), as a PR in that project, with Luka's yes for each project.
+3. Rehearse on a scratch copy of Mali Ritam (its remote a local bare repo), never its real `main`. Ask Luka with the question tool before any change to user-level Claude settings.
+4. Stop here if a project's own hooks would clash with the shared ones: report the clash instead.

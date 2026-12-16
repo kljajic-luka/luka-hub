@@ -165,6 +165,30 @@ export interface SessionRetroRecord {
   updatedAt: string;
 }
 
+/** Lessons become checks (ADR 0072): a retro proposal's check. */
+export interface ProposedCheck {
+  kind: string;
+  surface: string;
+  surfaceKind: string;
+  surfacePath: string;
+  rule: string;
+  message: string;
+  plantedBug: { input: string; expect: string };
+}
+
+type CheckBuildStatus = "building" | "pr-open" | "merged" | "needs-you";
+
+export interface CheckBuildState {
+  threadId: string;
+  status: CheckBuildStatus;
+  reason: string | null;
+  prNumber: number | null;
+  prUrl: string | null;
+  failedHeads: string[];
+  startedAt: string;
+  checkedAt: string;
+}
+
 export interface RetroReceipt {
   id: string;
   kind: string;

@@ -16,7 +16,7 @@ import {
   extractFrictionSignals,
   isCorrection,
   isRetroDue,
-  parseRetroLessons,
+  parseRetroProposals,
   retroGate
 } from "../src/retro.js";
 import { createAppServer } from "../src/server.js";
@@ -179,35 +179,38 @@ describe("friction extraction (ADR 0025)", () => {
   });
 });
 
-describe("parseRetroLessons", () => {
+describe("parseRetroProposals: lesson lines", () => {
   const messages = [msg("user", "Ship it"), msg("assistant", "Done")];
   const signals = [{ id: "s1", kind: "correction" as const, messageId: messages[0]!.id, summary: "Luka: no" }];
+  const prose = (trigger: string, rule: string, receipts: string[], form = "lesson") => ({
+    mistake: trigger, receipts, rung: "prose", whyNotCheck: "Judgement, not a pattern.", lesson: { trigger, rule, why: "w", form }
+  });
 
   it("keeps only receipted, new lessons and caps at three", () => {
-    const lessons = parseRetroLessons(
+    const lessons = parseRetroProposals(
       {
-        lessons: [
-          { trigger: "When touching UI", rule: "Screenshot it", why: "w", form: "agents-rule", receipts: ["s1"] },
-          { trigger: "When no receipt", rule: "Dropped", receipts: [] },
-          { trigger: "When duplicate", rule: "Existing rule", receipts: ["s1"] },
-          { trigger: "When message receipt", rule: "Use m ids", receipts: ["m2"] },
-          { trigger: "When third", rule: "Kept", receipts: ["S1"] },
-          { trigger: "When fourth", rule: "Capped", receipts: ["s1"] }
+        proposals: [
+          prose("When touching UI", "Screenshot it", ["s1"], "agents-rule"),
+          prose("When no receipt", "Dropped", []),
+          prose("When duplicate", "Existing rule", ["s1"]),
+          prose("When message receipt", "Use m ids", ["m2"]),
+          prose("When third", "Kept", ["S1"]),
+          prose("When fourth", "Capped", ["s1"])
         ]
       },
-      { signals, messages, existingLessons: [{ mistake: "When duplicate", rule: "Existing rule" }], isRepo: true }
+      { signals, messages, existingLessons: [{ mistake: "When duplicate", rule: "Existing rule" }], isRepo: true, surfaces: [] }
     );
-    expect(lessons.map((l) => l.trigger)).toEqual(["When touching UI", "When message receipt", "When third"]);
-    expect(lessons[0]!.form).toBe("agents-rule");
+    expect(lessons.map((l) => l.lesson.trigger)).toEqual(["When touching UI", "When message receipt", "When third"]);
+    expect(lessons[0]!.lesson.form).toBe("agents-rule");
     expect(lessons[1]!.receipts[0]).toMatchObject({ kind: "message", messageId: messages[1]!.id });
   });
 
   it("only allows the AGENTS.md rung for repos", () => {
-    const [lesson] = parseRetroLessons(
-      { lessons: [{ trigger: "When x", rule: "Do y", form: "agents-rule", receipts: ["s1"] }] },
-      { signals, messages, existingLessons: [], isRepo: false }
+    const [lesson] = parseRetroProposals(
+      { proposals: [prose("When x", "Do y", ["s1"], "agents-rule")] },
+      { signals, messages, existingLessons: [], isRepo: false, surfaces: [] }
     );
-    expect(lesson!.form).toBe("lesson");
+    expect(lesson!.lesson.form).toBe("lesson");
   });
 });
 
@@ -218,14 +221,17 @@ describe("session retro cascade", () => {
     );
     const claude = new ScriptedAdapter("claude", (req) => {
       expect(req.prompt).toContain("team playbook");
+      expect(req.prompt).toContain("Check surfaces this project already has:");
       return JSON.stringify({
-        lessons: [
+        proposals: [
           {
-            trigger: "When finishing a change",
-            rule: "Run typecheck before saying done",
-            why: "Luka had to ask twice.",
-            form: "lesson",
-            receipts: ["s1", "s2"]
+            mistake: "Said done without running the typecheck",
+            receipts: ["s1", "s2"],
+            // The global workspace has no check surfaces, so this check drops to a lesson line.
+            rung: "check",
+            check: { kind: "preflight", surface: "ops/qa/preflight.mjs", rule: "r", message: "m", plantedBug: { input: "i", expect: "e" } },
+            whyNotDesign: "The agent decides when it is done.",
+            lesson: { trigger: "When finishing a change", rule: "Run typecheck before saying done", why: "Luka had to ask twice.", form: "lesson" }
           }
         ]
       });
@@ -240,7 +246,9 @@ describe("session retro cascade", () => {
     };
     expect(body.retro.status).toBe("done");
     expect(body.retro.lessonCount).toBe(1);
-    expect(body.items[0]!.payload).toMatchObject({ source: "retro", form: "lesson", rule: "Run typecheck before saying done" });
+    expect(body.items[0]!.payload).toMatchObject({
+      source: "retro", form: "lesson", rule: "Run typecheck before saying done", rung: "prose", demotedFrom: "check", check: null
+    });
     expect((body.items[0]!.payload.receipts as unknown[]).length).toBe(2);
     expect(body.items[0]!.proposedBy).toMatch(/Sonnet/);
 

@@ -7,6 +7,7 @@ import type { AppHono, SharedRouteDeps } from "../../infra/context.js";
 import { HttpError, readJsonBody } from "../../infra/http.js";
 import { registerContextCaptureRoute, registerContextRoutes, type ResolveWorkspaceContext } from "./contextRoutes.js";
 import { registerLearningRoutes, registerReviewItemRoutes, type ThreadWriter } from "./learningRoutes.js";
+import { registerLessonCheckRoutes, type LessonCheckDeps } from "./lessonCheckRoutes.js";
 import { createBrainJournal } from "./memory.js";
 
 interface BrainModuleDeps {
@@ -36,7 +37,11 @@ export function createBrainModule(
       registerReviewItemRoutes(app, { db, resolveWorkspaceContext });
     },
     registerDigestRoutes: () => registerDigestRoutes(app, deps),
-    registerLearningRoutes: () => registerLearningRoutes(app, { db, resolveWorkspaceContext, journaled, threadWriter }),
+    registerLearningRoutes(checks: Pick<LessonCheckDeps, "runs" | "createExecutionThread" | "prRunner">) {
+      registerLearningRoutes(app, { db, resolveWorkspaceContext, journaled, threadWriter });
+      // Lessons become checks (ADR 0072 slice 2): Add this check, its chip, a design kickoff.
+      registerLessonCheckRoutes({ app, expectedGithubUser }, { db, resolveWorkspaceContext, threadWriter, ...checks });
+    },
     registerCaptureRoute: () => registerContextCaptureRoute(app, { db, resolveWorkspaceContext, journaled, adapterMap }),
     registerSyncRoutes: () => registerBrainSyncRoutes(app, deps, expectedGithubUser)
   };
