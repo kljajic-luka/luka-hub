@@ -379,10 +379,15 @@ extension ComposerUITests {
     launch()
     // The pinned fixture stays reachable after other tests have reordered recent threads.
     openThread("Release checklist")
+    let original = "Keep the release checklist here."
     let copy = app.webViews.buttons["Copy message"].firstMatch
-    let edit = app.webViews.buttons["Edit and resend"].firstMatch
+    let edit = app.webViews.buttons["Edit as new message"].firstMatch
     XCTAssertTrue(edit.waitForExistence(timeout: 5))
-    // Earlier tests can leave a draft, the keyboard and a second turn in this thread.
+    // F67: words he has not sent yet wait in the bar while he edits an older message.
+    let unsent = "Unsent: check the store notes"
+    field.tap()
+    field.typeText(unsent)
+    // Earlier tests can leave the keyboard and a second turn in this thread.
     for _ in 0..<3 where !edit.isHittable {
       let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
       start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 280)))
@@ -399,12 +404,42 @@ extension ComposerUITests {
     copy.tap()
     // XCTest's first waitForExistence poll can land after the transient label has cleared.
     wait("Copy to confirm", timeout: 2) { self.app.webViews.buttons["Copied"].firstMatch.exists }
+
     edit.tap()
-    wait("Edit to load the original prompt") {
-      self.fieldText == "Keep the release checklist here."
+    let editor = app.webViews.textViews["Edit as a new message"].firstMatch
+    XCTAssertTrue(editor.waitForExistence(timeout: 5), "the pencil opened no editor of its own")
+    wait("the editor to hold the sent words") { (editor.value as? String) == original }
+    XCTAssertEqual(fieldText, unsent, "the pencil changed the unsent draft in the bar")
+    let cancel = app.webViews.buttons["Cancel"].firstMatch
+    let sendNew = app.webViews.buttons["Send as new message"].firstMatch
+    XCTAssertTrue(sendNew.exists)
+    for button in [cancel, sendNew] {
+      XCTAssertGreaterThanOrEqual(button.frame.height, 44)
     }
-    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
     shot("sent-edit")
+    cancel.tap()
+    wait("Cancel to close the editor") { !editor.exists }
+    XCTAssertEqual(fieldText, unsent, "Cancel changed the draft")
+
+    // Send as new message adds one message at the end; the bar keeps his draft.
+    edit.tap()
+    XCTAssertTrue(editor.waitForExistence(timeout: 5))
+    // Past the last word, so the caret lands at the end.
+    editor.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.9)).tap()
+    let added = " Add the TestFlight note."
+    editor.typeText(added)
+    wait("the edit to be typed") { (editor.value as? String) == original + added }
+    sendNew.tap()
+    wait("the editor to close once the hub took it", timeout: 20) { !editor.exists }
+    let thread = threads["Release checklist"] ?? ""
+    let sent = (hub("GET", "/api/threads/\(thread)")["messages"] as? [[String: Any]] ?? [])
+      .filter { $0["role"] as? String == "user" }
+      .compactMap { $0["content"] as? String }
+    XCTAssertEqual(sent.filter { $0 == original + added }.count, 1, "the edit went out other than once")
+    XCTAssertEqual(sent.filter { $0 == original }.count, 1, "the original message changed")
+    XCTAssertEqual(fieldText, unsent, "sending the edit changed the draft")
+    shot("sent-edit-sent")
+    clearField()
   }
 }
 
