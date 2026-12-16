@@ -38,6 +38,8 @@ F67. Run only the separate sent-message editor in MessageList and the composer b
 
 F71 and the wrong-thread defect in F40. S27. Trace the Inspector selection and file viewer from Home, thread and sheet. Prevent stale reads after switching or reopening. Show distinguishable filenames, full path on demand and consistent engine names. Move Delete under More and confirm the exact file without moving Close. Rehearse with temporary files, changed paths and protected targets. Test Undo only if restoration is guaranteed.
 
+**Status:** built 2026-12-16. Files listed the whole project's outputs in every thread and on Home, and a slow open landed over the next thread. Files now follow the thread on screen. Delete sits under More, asks at the bottom, and the hub refuses links and swapped folders. No Undo: delete is final.
+
 ## Phase 2. Navigation and discovery
 
 ### 04. Native destinations

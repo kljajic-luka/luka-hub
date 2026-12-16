@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import type { HubDatabase, RunOutputKind } from "../../db.js";
 import type { SharedRouteDeps } from "../../infra/context.js";
 import { HttpError } from "../../infra/http.js";
-import { markMissingOutputs, resolveOutputFilePath } from "../../outputs.js";
+import { markMissingOutputs, outputFileState, resolveOutputFilePath } from "../../outputs.js";
 
 export function registerOutputRoutes(
   { app, hubDir }: Pick<SharedRouteDeps, "app" | "hubDir">,
@@ -36,12 +36,12 @@ export function registerOutputRoutes(
     } catch {
       throw new HttpError(403, "Output path is outside the run outputs directory");
     }
+    // Every folder on the way must still be a real one inside the run's outputs, not a link.
+    const state = await outputFileState(hubDir, record);
+    if (state === "protected") throw new HttpError(403, "Output must be a regular file");
+    if (state === "absent") throw new HttpError(404, "Output file not found on disk");
     let content: Buffer;
     try {
-      const stat = await fs.lstat(absPath);
-      if (stat.isSymbolicLink() || !stat.isFile()) {
-        throw new HttpError(403, "Output must be a regular file");
-      }
       if (c.req.raw.method === "HEAD") return c.body(null, 200);
       content = await fs.readFile(absPath);
     } catch (err) {
@@ -68,11 +68,20 @@ export function registerOutputRoutes(
     if (!record) {
       throw new HttpError(404, `Unknown output: ${id}`);
     }
-    try {
-      const absPath = resolveOutputFilePath(hubDir, record);
-      await fs.rm(absPath, { force: true });
-    } catch {
-      // Ignore missing or invalid path during cleanup
+    // Only the run's own regular file goes. A link, a folder or a path that now leads
+    // elsewhere stays where it is, and so does its row (ADR 0075 F71). There is no Undo.
+    const state = await outputFileState(hubDir, record);
+    if (state === "protected") {
+      throw new HttpError(409, `The hub left ${record.filename} in place: its path now leads to a link or out of the run's folder.`);
+    }
+    if (state === "file") {
+      try {
+        await fs.unlink(resolveOutputFilePath(hubDir, record));
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+          throw new HttpError(500, `The hub could not delete ${record.filename}.`);
+        }
+      }
     }
     db.deleteRunOutput(id);
     return c.json({ ok: true });
