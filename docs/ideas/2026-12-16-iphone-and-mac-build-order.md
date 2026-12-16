@@ -1,0 +1,135 @@
+# iPhone audit 05. One build order for iPhone and Mac
+
+Codex with Luka, 2026-12-16. Planning complete. All builds open. Start at **01**. Each numbered row is one session and one PR. Finish and verify it before advancing. Phase boundaries are usable checkpoints. The M numbers refer to the [motion kickoffs](2026-12-16-iphone-motion-slices.md) and are included once below. Do not run a second motion queue.
+
+| Phase | Sessions | Checkpoint |
+| --- | --- | --- |
+| 1. Protect work | 01 to 03 | Exact sends, intact drafts and the correct files |
+| 2. Navigation and discovery | 04 to 10 | Reach the right project, passage or tool and return to the same place |
+| 3. Conversation | 11 to 17 | Read, answer, wait and recover without losing position |
+| 4. Specialist tools | 18 to 22 | Send files knowingly and review through merge in one place |
+| 5. Device proof | 23 to 24 | Demonstrate access, responsiveness and rollback on real devices |
+
+## Use with every kickoff
+
+Read AGENTS.md, the named rows in [0073](../adr/0073-iphone-motion.md) and [0075](../adr/0075-iphone-and-mac-interactions.md), the [audit](2026-12-16-iphone-audit-findings.md) and its evidence. Compare the [motion picks](https://github.com/kljajic-luka/luka-hub/tree/f372280df68beed2d629e6c0708db9b4797f0914/iphone-audit/mocks) and [interaction studies](https://github.com/kljajic-luka/luka-hub/tree/d2de8b1cfc05b5df9ecaba96136614a9732da4bf/iphone-audit/decisions). Use the decisions for behaviour. A frame illustrates only the choice it was made for. Read the named M kickoff for additional checks. Recheck origin/main for work already shipped.
+
+Use high effort, a fresh worktree and synthetic data. For native work use a Mac with Xcode and an isolated simulator. Follow the audit isolation instructions before launch. No live hub, real accounts, paid calls or real user files. Keep phone defaults, attachment activation and existing access controls unchanged. Preserve older bridges and the web fallback. Each S item below is conditional on checking current evidence. If only the fixture was wrong, fix the proof.
+
+Add a regression test that fails first for a bug. Exercise keyboard, VoiceOver focus and reading order, 44 pt phone targets, text scaling, contrast, Reduce Motion and cancellation in each affected phase. Check light and dark, phone portrait and landscape, Mac narrow and wide. Show compact before and after proof and a recording for motion. Apply the [Calm checks](2026-12-13-calm-and-fun-execution-plan.md) and affected [route](2026-12-14-home-workspace/routes.md) and [proof](2026-12-14-home-workspace/proof.md) rows. Run the repository checks, update the affected ledger rows and this plan’s slice status, then advance only the audit handoff. Stop on missing permissions, lost input, hidden warnings, wrong scope or duplicate dispatch.
+
+The [Calm 12b and 13 kickoffs](2026-12-14-home-workspace/kickoffs.md) remain in dependency order. Build navigation and the local search foundation first. Session 09 includes 12b, the prerequisite for session 10’s full native palette. Count those PRs once. Keep the independent Calm 14 through 21 rollout, gates and dates. Slice 16 verifies phone Home travel from 12b without animating it twice. No default switch is implied by finishing this plan.
+
+## Phase 1. Protect work
+
+### 01. Confirm the exact send
+
+F55. Run this slice only. Reproduce the 27-character prompt turning into seven with delayed draft delivery, a heavy file and a test engine. Trace ComposerModel, NativeComposerDock, App.tsx, attachments/send.ts and turnInputs.ts through confirmation, queue and retry. Identify the actual race. Bind the approved words and file choices to the correct revision and engine. Reject or reconfirm changed inputs and never clear a newer draft. Test immediate and delayed sends, paste then delete, reorder, engine change, double tap, cancellation and a late response. Prove the exact engine input once and no unintended residual send. Keep the flag off. Stop if any confirmation can send different text.
+
+### 02. Preserve drafts during edits
+
+F67. Run only the separate sent-message editor in MessageList and the composer bridge. Show Cancel and Send as new message. Keep queued edits distinct. Restore the unrelated draft, attachment order, selection and newer revisions on success, failure, cancellation, thread switch and background. Exercise conflicts on two clients. Update TX17.
+
+### 03. Scope files and protect deletion
+
+F71 and the wrong-thread defect in F40. S27. Trace the Inspector selection and file viewer from Home, thread and sheet. Prevent stale reads after switching or reopening. Show distinguishable filenames, full path on demand and consistent engine names. Move Delete under More and confirm the exact file without moving Close. Rehearse with temporary files, changed paths and protected targets. Test Undo only if restoration is guaranteed.
+
+## Phase 2. Navigation and discovery
+
+### 04. Native destinations
+
+M01, NavA, F09, F10, F52, F69. S21. Run the native destinations kickoff. Keep Home, Thread and Projects through rotation. Open Settings from the gear, label it Settings and put signing diagnostics in Details. Keep offline access. Prove direct slides, cancelled gestures, source-aware Back, rotation with a draft and notification entry. Preserve Mac sidebar behaviour.
+
+### 05. Sheet and Inspector ownership
+
+M03, F11, F36, F40. Extend SheetModel and the existing presenter to own one active iPhone sheet. Migrate remaining presenter entry points without duplicating content or state. Test native and web combinations, touch outside, retained dismissal content and VoiceOver isolation. Open quick summaries at half height and Files and Changes at full height. Preserve the underlying position and the scope guard from 03.
+
+### 06. Home, attention and Projects
+
+M02, F14, F16, F17, F18, F23, F24, F25, F26, F65. S03, S04. Apply NavA to the shared projection, Mac Inbox and phone Home. Group actual work and fresh reports. Test two unique recents, one primary action, View all count, no projects, multiple failures, draft plus failure and a running task. Fold other projects and restore expansion. Route directly to the object. Remove duplicate report text, separate empty-state buttons and move update affordances into Settings. Verify R01 through R27. Update B01, CU16 and CU18.
+
+### 07. Local search and action names
+
+F29, search foundation. S06. Reuse threadSearch and the command registry. Implement local title and message lookup with stable passage identifiers and a jump to the authorized match. Share names and synonyms, put relevant tools first and keep developer commands out of default suggestions. Exercise recent results, exact matches, deletions, rebuild, revoked scope and snippets from other projects. Measure cold and warm search on long history. No private content in logs or external indexing. Update the strategy ledger’s command palette row. Session 10 consumes these results.
+
+### 08. Start in the right project
+
+F27, F28. S05, S20. Reuse the existing draft and first dispatch flow for a one-sentence project start. Keep Start above the keyboard, manual engine choice, clear-field affordances and full title access. Preserve authored text separately from Hub additions. Test cancellation without creating a thread, engine unavailability, keyboard submission, full prompt disclosure and no overlay on the first reply.
+
+### 09. Native composer and Home send
+
+M04, Calm 12b, F06, F08, F12, F15, F19, F20, F21, F32. S01, S26, S28. Run the complete 12b kickoff once with the updated phone placement. Keep project and engine visible, align picker checks and explain unavailable Model, Thinking and voice actions. Apply short hints, one status edge and attachment-first + when enabled. Test keyboard reversal, IME, handoff, hardware send, 260 ms touch travel, F55 and F67 again. Verify the bar with NavA and the fallback. Preserve the Mac five-control bar.
+
+### 10. Native discovery and menus
+
+Calm 13, F29 presentation, F35, F39. Run the complete palette kickoff on the search foundation from 07. Wire More tools, ⌘K, native menus, thread-only actions and native search and rename. Keep the Mac Inbox and phone View all distinct. Verify a first-time user can find Settings, Hand off, Tidy up, Transcript density and Usage without knowing shortcuts. Test VoiceOver, no duplicate keyboard accessory, stable results under focus and Escape return. Update CU19 and the strategy ledger’s command palette row.
+
+## Phase 3. Conversation
+
+### 11. Reading and follow
+
+M05, F01, F04, F31, F33. S07. Run the reading kickoff. Hold incomplete code language labels. Add sent-bubble contrast and tap actions without a layout shift. Keep selection and keyboard access. Dock Jump to latest outside the text and test both the one-viewport and unread triggers. Record interrupted follow and zero drift while reading. Update U12, TX08, TX14 and TX15.
+
+### 12. Waiting, handoff and finish
+
+M06, F02, F03, F05, F07, F22, F37, F38. S08, S09, S25. Run the status kickoff. Use plain tool names, accurate model casing, a compact queue with distinct edit and stop actions and one sent handoff entry. Remove duplicate notices. Test Soot at rest, Quiet and Off, receipt access, short and long waits, reduced motion and a warning during finish. Check the shared 400 ms feedback rule with a fake clock.
+
+### 13. Decisions inside a thread
+
+M12, F34, F72. S02. Run the answer kickoff. Repair the plan header, Markdown, saved location and Needs you state. Inline expansion must preserve focus. Review plan cannot approve or execute. Check answer cancellation, stale questions, activation on another client and restoration of the unrelated draft and attachments.
+
+### 14. Launch, return and permission timing
+
+M07, F13, F46, F66. Run the launch kickoff. Move the notification system request behind Notify me when done on a running task. Verify no request on error, denial, interrupted launch or completed work. Test the exact ten-minute boundary, first visible route and draft continuity.
+
+### 15. Connection, health and usage
+
+M08, F30, F44, F45, F64. S12, S22. Run the Mac-loss kickoff. Separate connection, engine readiness and usage freshness. Reproduce contradictory health with a controlled engine. Show allowance and reset details, keep the 80% alert beside the engine and suppress duplicate raw network text. Verify no silent resend, switch or blocking on unknown quota.
+
+### 16. Recovery actions
+
+F41, F42, F43, F47. S10, S11, S19. Reproduce a persisted failure after relaunch before changing F47. Bind actions to current capability and thread. Verify a working recovery target, sanitized Details and explicit handoff. Test Send, Start building and Review with an unavailable engine. Remove stale Retry after success, name valid alternatives and keep unresolved failures visible. Cover races with a changed engine or newer turn.
+
+### 17. Themes and readable text
+
+M11, F68, F70. Run the appearance kickoff. Extend Dynamic Type across native and web surfaces. Verify largest sizes, keyboard and sheet changes, rotation, contrast and no clipped targets. Capture theme changes frame by frame. Retest later screens in phase 5.
+
+## Phase 4. Specialist tools
+
+### 18. Attachment intake
+
+M09, F56, F57, F60, F61. S24. Run the intake kickoff with test-only attachments. Test direct native pickers and explicit paste, optional long-text conversion, unsupported input, long drafts, handoff and tray limits. Keep count, representative thumbnails and the ordered list. Group sent receipts compactly with per-file detail. Assert removal cannot reorder and paste never uploads before consent gates.
+
+### 19. Attachment review
+
+M10, F58, F59, F62, F63. Run the preview kickoff. Add capability reasons in both locations. Keep omissions visible, numbers in preview and confirmation, and exact payload one tap away. Retest F55 across reorder, page choice, long paste and changed engine. Verify selected accessibility states, stable targets and one gesture to close.
+
+### 20. Reply to exact work
+
+F49, F50 and Mac Inspector return. S17, S18. Extend InspectorShell and ReviewFileScreen. Open a reply’s file, report or change directly. Preserve revisions, scroll and focus through expansion and Escape. Test stale refresh, absent history, renamed or inaccessible files and explicit current-file checkout. Explain unavailable scopes plainly. Verify Previous and Next and return to list. Update U16 and CV14.
+
+### 21. Comment at the right line
+
+F51. S13, S14, S15, S16. Open the editor immediately with scope editable. Distinguish removed and added sides, preserve previous-version comments with a clear route after commit and never retarget silently. Check syntax contrast and non-colour cues. Separate Stage and Revert from Comment and preserve existing Revert undo. Test changed hunks and keyboard cancellation.
+
+### 22. Review through merge
+
+F48. Consolidate existing commit, PR, merge and discard paths inside Changes. Retire duplicated review only after parity. Rehearse with disposable local checkouts and simulated remote outcomes. Test stale revisions, wrong branch, confirmation cancellation, concurrent writes, protected files and rollback. No real publish, merge or discard as a test. Stop if any existing safeguard disappears.
+
+## Phase 5. Device proof
+
+### 23. Accessibility pass
+
+F53. S23. Exercise the integrated app on a real iPhone and Mac with VoiceOver and keyboard. Verify names, hit centres, focus order, one modal, page selection, reading anchors, dynamic text, notifications and no hidden failure after switching. Test the old native bridge too. Record unresolved device checks honestly. Keep the independent user acceptance item open until confirmed.
+
+### 24. End-to-end acceptance
+
+F54. Repeat critical journeys with safe fixtures on phone, Safari, installed web app and Mac. Test instant, 400 ms, slow, failed and interrupted actions, reduced motion, theme, rotation, offline return and disabled-feature rollback. Verify one accessible route for every tucked feature. Compare send latency, frame evidence and all confirmation boundaries. Recheck the exact engine input from 01. Publish the evidence and remaining risks. Do not enable attachments, change defaults or deploy. Activation is a separate decision.
+
+## First build prompt
+
+```text
+Run iPhone audit 05, session 01 only, on the Mac with Xcode and high effort.
+Read AGENTS.md and docs/ideas/2026-12-16-iphone-and-mac-build-order.md, especially “Use with every kickoff” and “01. Confirm the exact send”.
+Read ADR 0075 F55, ADR 0064 §9 and the linked audit evidence. Reproduce first in isolation. Prove exact input, single dispatch and preservation of newer drafts. Keep attachments off on the live hub. One PR. Stop after 01.
+```

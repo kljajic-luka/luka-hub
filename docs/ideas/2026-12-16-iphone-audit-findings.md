@@ -2,7 +2,7 @@
 
 - Date: 2026-12-16
 - Author: Claude Code, for Luka. Sessions 1 and 2 of the iPhone audit.
-- Status: 72 findings and 28 small things. Session 1 stopped early at Luka's request; session 2 walked the rest: attachments, dark mode, losing the hub, large text, dictation, a running run, returning, files, rotation and part of the rest, see [Coverage](#coverage). Nothing was fixed and nothing is decided.
+- Status: 72 findings and 28 small things. Session 1 stopped early at Luka's request; session 2 walked the rest: attachments, dark mode, losing the hub, large text, dictation, a running run, returning, files, rotation and part of the rest, see [Coverage](#coverage). Original observations retained. Decisions are in ADRs 0073 and 0075. Build work is open.
 - Audited, session 1: `main` at `a66e1a1` plus the local branch `feat/calm-12a-native` at `1958631`, merged only in a throwaway worktree. The pushed copy of that branch (`d82c009`) is older.
 - Audited, session 2: `main` at `cf97992`, which has 12a merged as `b757cc9` (PR 331). No local merges. Findings of session 1 that 12a touched were rechecked and say so.
 - Why this layout: on `main` alone the phone showed the same old Home with Calm on or off ([00](https://github.com/kljajic-luka/luka-hub/blob/ea610f9c664d75281a4af8ced6598cfcba3b05e4/iphone-audit/native/00-why-12a.png)). Luka chose Calm with 12a.
@@ -951,7 +951,7 @@ Needs a Mac with Xcode. A Linux or cloud session cannot do the walkthrough, but 
 
 ## Next sessions
 
-Session 02 is done. Next is 03 in Codex on the Mac mini, then 04, then the build slices they write.
+Sessions 03 and 04 are complete. Use the [combined build order](2026-12-16-iphone-and-mac-build-order.md) for session 05. Earlier prompts below are historical.
 
 Decided with Luka on 2026-12-16, after session 02:
 
@@ -996,4 +996,4 @@ Plain short sentences, no em or en dashes.
 
 ### 05 · Build
 
-Written by sessions 03 and 04, one slice per decision group.
+Start with [01. Confirm the exact send](2026-12-16-iphone-and-mac-build-order.md#01-confirm-the-exact-send).

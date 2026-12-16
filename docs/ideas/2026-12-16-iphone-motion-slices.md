@@ -1,6 +1,6 @@
 # iPhone audit 03. Motion build slices
 
-Codex with Luka, 2026-12-16. Decisions accepted in [ADR 0073](../adr/0073-iphone-motion.md). All builds open. Session 04 merges these into one order with the remaining audit, including the F55 send risk. Do not enable the phone default here.
+Codex with Luka, 2026-12-16. Decisions accepted in [ADR 0073](../adr/0073-iphone-motion.md). All builds open. The [combined build order](2026-12-16-iphone-and-mac-build-order.md) owns scheduling, prerequisites and status. Use the M sections here as supporting instructions only. Do not enable the phone default here.
 
 Each kickoff below is one PR. Read AGENTS.md, ADR 0073, the named [findings](2026-12-16-iphone-audit-findings.md), linked audit evidence and selected gallery frames first. Use high effort on a Mac with Xcode. Keep the existing Calm dependencies, device gates and old bridge rollback. Test with synthetic data in an isolated simulator, then verify native behaviour on device. Never point a test build at the live hub. Include a failing regression case, dark and light captures at 390 pt, short motion proof, Reduce Motion, larger type, VoiceOver and cancellation. Run the repo checks. Stop on lost input, duplicate dispatch, hidden approval, inaccessible actions or a moving reading anchor.
 
@@ -10,7 +10,7 @@ Run M01 only after 12a. Implement NavA, F09 and F10 in CalmNavigation, HubWebVie
 
 ## M02. Home and Projects
 
-Run M02 only after M01 and the related 04 content decisions. Bind the existing Home selectors and project handlers to NavA and F65. Show Settings, direct review, recents, running line and searchable Projects. Route utilities separately. Exercise R01 through R27, simultaneous failure, review and run, no projects, no waiting work and a switch while editing. Stop if the new layout buries an urgent item. Update B01 and CU18.
+Run M02 only after M01 with ADR 0075. Bind the existing Home selectors and project handlers to NavA and F65. Show Settings, direct review, recents, running line and searchable Projects. Route utilities separately. Exercise R01 through R27, simultaneous failure, review and run, no projects, no waiting work and a switch while editing. Stop if the new layout buries an urgent item. Update B01 and CU18.
 
 ## M03. Sheet lifetime
 
@@ -18,7 +18,7 @@ Run M03 only after M01. Apply F11 and the F10 fallback in SheetModel, the native
 
 ## M04. Composer and Home send inside Calm 12b
 
-Run M04 as part of [12b](2026-12-14-home-workspace/kickoffs.md#12b--native-composer-and-voice-parity) after 12a. Support the current shell and retest in M02 when NavA lands. Keep all editor, voice and revision gates. Add F06, F08 and F12 in ComposerBar, ComposerModel, ComposerTextView and the page bridge. Dispatch before travel. Compare 50 sends per arm for p95, reverse keyboard dismissal, interrupt with a second draft and test failed sends, IME and hardware Return. Stop if travel delays paint or a late callback steals focus. Update D07 and CU18. Slice 16 keeps the other sends and attachments.
+Run M04 as part of [12b](2026-12-14-home-workspace/kickoffs.md#12b--native-composer-and-voice-parity) after 12a. Verify NavA from M02 and the old shell fallback. Keep all editor, voice and revision gates. Add F06, F08 and F12 in ComposerBar, ComposerModel, ComposerTextView and the page bridge. Dispatch before travel. Compare 50 sends per arm for p95, reverse keyboard dismissal, interrupt with a second draft and test failed sends, IME and hardware Return. Stop if travel delays paint or a late callback steals focus. Update D07 and CU18. Slice 16 keeps the other sends and attachments.
 
 ## M05. Reading during streaming
 

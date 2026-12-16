@@ -4,6 +4,8 @@
 
 ## One sequence
 
+[Combined audit order](../../2026-12-16-iphone-and-mac-build-order.md) schedules 12b and 13 once each. Follow ADR 0075 for action placement.
+
 Follow the [existing plan](../../2026-12-13-calm-and-fun-execution-plan.md). Run 05 with its explicit check-in, then 06, 02, 03, 07, 08 and 09 using that plan's original prompts. Keep the assigned owner where work is active. Compare Home compatibility during these steps without moving Home work forward. A shared bar must allow the two-row layout, scoped tones, native editor and a status slot, without forking its send logic.
 
 Use the 13 prompts below in place of the broad 10, 11, 12, 13, 16 and 20 prompts. These are **thirteen scoped sessions within the existing rollout** (10e2 split from 10e on 2026-12-15). The remaining shared slices keep their existing prompts and order. No parallel edits to the same ownership boundary.
@@ -19,8 +21,8 @@ Use the 13 prompts below in place of the broad 10, 11, 12, 13, 16 and 20 prompts
 | 10f | Mac Inbox and project parity | 10e and 10e2 | Fable 5.2 | Built behind `calmUi`. [Route record and checks](../inbox-proof.md) |
 | 11 | Sidebar and mini Soot | 10f | Fable 5.2 | Built 2026-12-14, ahead of 10a to 10f at Luka's request. It reads no Home state. The Home batch supplies the draft destination and Inbox |
 | 12a | iPhone root and sheets | 11 | Fable 5.2 | Built 2026-12-16 behind `calmUi`, iPhone default off. Web #317, native sheets and edge Back in the 12a native PR, checked on the simulator and an iPhone |
-| 12b | Native composer, voice parity and iPhone Home travel (ADR 0073 M04) | 12a | Fable 5.2 | Next |
-| 13 | Palette and native menus | 12b | Fable 5.2 | Planned |
+| 12b | Native composer, voice parity and iPhone Home travel (ADR 0073 M04) | 12a | Fable 5.2 | Audit 05 session 09 |
+| 13 | Palette and native menus | 12b | Fable 5.2 | Audit 05 session 10 |
 | 16 | Remaining send travel and attachment motion | 15 | Fable 5.2 | Planned |
 | 20a | Mac default on | Luka's call, ahead of 14 to 19 | Opus 5.5 | Built 2026-12-15, [ADR 0071](../../../adr/0071-calm-default-on-the-mac.md). Calm is the Mac default, rollback kept, QA shows Calm without a flag. Shortens the 14 days to about three of Luka's own days |
 | 20 | Release audit and rollout (the rest) | 19 | Opus 5.5 | Planned. Required craft checks, counter review and the annoyance cuts. The default and the window moved to 20a |

@@ -1,3 +1,3 @@
-iPhone audit 04, high effort, any engine. Decide the rest with clickable cards. Read ADR 0073 and the 03 slice list first. Keep the 22 motion picks and bottom navigation A. Merge the build order before session 05.
+iPhone audit 05, session 01. On the Mac with Xcode, high effort, run only “Confirm the exact send” in `docs/ideas/2026-12-16-iphone-and-mac-build-order.md`. Start from its final prompt. Keep attachments off.
 
-Kickoff in `docs/ideas/2026-12-16-iphone-audit-findings.md` under “04 · Decide the rest”. Merge with `docs/ideas/2026-12-16-iphone-motion-slices.md`. Check F55 early. For F16, F17, F23, F24 and F26 ask only what NavA leaves open.
+The combined order includes all motion work, Calm 12b and 13. Read ADRs 0073 and 0075. Keep the app defaults unchanged.
