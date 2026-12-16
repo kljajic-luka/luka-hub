@@ -22,7 +22,8 @@ afterEach(async () => {
 
 async function tmpDir(prefix: string): Promise<string> {
   const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), prefix)));
-  cleanups.push(() => fs.rm(dir, { recursive: true, force: true }));
+  // A finished run may still be writing its turn files for a moment.
+  cleanups.push(() => fs.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
   return dir;
 }
 
@@ -298,7 +299,7 @@ describe("Add this check (routes)", () => {
       };
     };
     const claude = new ScriptedAdapter();
-    const { app, db } = createAppServer({
+    const { app, db, runs } = createAppServer({
       adapters: [claude], hubDir: path.join(root, "hub"), brainDir: path.join(root, "brain"), projectsRoot: path.join(root, "projects"),
       getRemoteAddress: () => "127.0.0.1", personalGitName: "Test Luka", personalGitEmail: "test@example.invalid",
       expectedGithubUser: "kljajic-luka", prRunner
@@ -319,9 +320,8 @@ describe("Add this check (routes)", () => {
     const req = (pathname: string, init?: RequestInit) =>
       app.fetch(new Request(`http://127.0.0.1:3001${pathname}`, { ...init, headers: { host: "127.0.0.1:3001", "content-type": "application/json", ...(init?.headers ?? {}) } }));
     const waitForRun = async (threadId: string) => {
-      for (let i = 0; i < 100 && db.listMessages(threadId).filter((m) => m.role === "assistant").length === 0; i += 1) {
-        await new Promise((r) => setTimeout(r, 20));
-      }
+      const busy = () => db.listMessages(threadId).filter((m) => m.role === "assistant").length === 0 || Boolean(runs.activeForThread(threadId));
+      for (let i = 0; i < 250 && busy(); i += 1) await new Promise((r) => setTimeout(r, 20));
     };
     return { db, ws, item, req, claude, prCalls, setPrState: (s: string) => (prState = s), waitForRun };
   }
