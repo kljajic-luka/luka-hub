@@ -2100,13 +2100,13 @@ button.calm-status-line:hover {
  */
 @media (min-width: 768px) {
   .dock-type {
-    font-size: 12.5px;
+    font-size: var(--text-dock);
     letter-spacing: -0.1px;
     font-kerning: normal;
     font-feature-settings: "kern", "calt";
   }
   .composer-type {
-    font-size: 14px;
+    font-size: var(--text-compose);
     line-height: 20px;
     letter-spacing: -0.15px;
     font-kerning: normal;

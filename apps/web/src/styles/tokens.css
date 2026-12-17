@@ -33,6 +33,8 @@
   --text-reading: 15px; /* agent replies and user messages */
   --text-code: 13px;
   --text-input: 16px; /* phone inputs: 16 px stops iOS focus zoom */
+  --text-dock: 12.5px; /* left dock rows: Mac only, the iPhone keeps --text-ui */
+  --text-compose: 14px; /* the Calm thread box: Mac only, the iPhone keeps --text-title */
   --text-heading: 22px; /* Home and empty-state headlines */
   --text-display: 28px; /* the Home greeting */
   --leading-caption: 14px;
