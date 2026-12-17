@@ -1,9 +1,5 @@
-iPhone audit 05, session 08. On the Mac with Xcode, high effort, run only “Start in the right project” in `docs/ideas/2026-12-16-iphone-and-mac-build-order.md`. Sessions 01 to 07 are built, local search last. Keep attachments off.
+Session 09 is in review, stacked on the integrated 08/11a/14 work. Verify the exact composer candidate on the Mac and iPhone before clearing 12b; keep attachments and rollout defaults unchanged.
 
-```text
-Session title: iPhone audit 05-08 · Start in project
-Section: 4 · iPhone audit · 7/8
-Run iPhone audit 05, session 08 only, on the Mac with Xcode, Opus and high effort.
-Read AGENTS.md and docs/ideas/2026-12-16-iphone-and-mac-build-order.md, especially “Use with every kickoff” and “08. Start in the right project”.
-Read ADR 0075 F27, F28, S05 and S20 and the linked audit evidence. Session 07 added local message search (apps/server/src/infra/db/messageSearch.ts, apps/web/src/utils/localSearch.ts) and one word table for actions (apps/web/src/commands/actionWords.ts); keep both. Reuse the existing draft and first dispatch flow; keep session 05's sheet presenter and every draft. Reproduce first in isolation. One PR. Stop after 08.
-```
+The 260 ms Home-travel prototype was withheld at the p95 gate. Current touch sends are immediate, like keyboard sends. Do not re-enable an effect without new device/latency evidence.
+
+Run the native and motion checks in [the 12b kickoff](../../ideas/2026-12-14-home-workspace/kickoffs.md#12b--native-composer-and-voice-parity) using the fake Hub only. Confirm #355 is merged, retarget only the session 09 diff to main and rerun the required checks on the final head. Session 10, the command palette, is next **after** 09 clears its gates and merges.

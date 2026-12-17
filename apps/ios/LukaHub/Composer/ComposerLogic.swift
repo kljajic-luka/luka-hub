@@ -9,6 +9,12 @@ import Foundation
 enum ComposerLogic {
   /// What the page told the bar to show. Unknown fields keep their defaults.
   struct State: Equatable {
+    struct Editor: Equatable {
+      var session: String
+      var home: Bool
+      var micReason: String?
+    }
+    var editor: Editor?
     var visible = false
     var key = ""
     var placeholder = ""
@@ -37,6 +43,9 @@ enum ComposerLogic {
       hasAttachments = body["hasAttachments"] as? Bool ?? false
       voice = body["voice"] as? String ?? "off"
       voiceElapsed = (body["voiceElapsed"] as? NSNumber)?.intValue ?? 0
+      if let raw = body["editor"] as? [String: Any], let session = raw["session"] as? String, !session.isEmpty {
+        editor = Editor(session: session, home: raw["home"] as? Bool ?? false, micReason: raw["micReason"] as? String)
+      }
       menu = (body["menu"] as? [[String: Any]] ?? []).compactMap(MenuItem.init)
     }
   }

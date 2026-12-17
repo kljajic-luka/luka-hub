@@ -66,6 +66,7 @@ interface AgentStatusBarProps {
    * holds every pick: agent, model, thinking, Ask or Edit, and the worktree branch.
    */
   combined?: boolean;
+  phone?: boolean;
 }
 
 const AGENT_ORDER = ["claude", "antigravity", "codex", "grok"] as const;
@@ -102,6 +103,7 @@ export function AgentStatusBar({
   onPickEffort,
   compactLabel,
   modelHint,
+  phone = false,
   combined = false
 }: AgentStatusBarProps) {
   const grokChipLabel = (selectedPersona || "pm").toUpperCase();
@@ -191,7 +193,7 @@ export function AgentStatusBar({
           >
             {activeTone !== "ok" && <span className={`dot shrink-0 ${toneDotClass(activeTone)}`} />}
             {/* Engine and model, as the mock has it. The thinking level is in the menu, the tooltip and the label. */}
-            <span className="truncate">{pillModel ? `${chipLabel} · ${pillModel}` : chipLabel}</span>
+            <span className="truncate">{!phone && pillModel ? `${chipLabel} · ${pillModel}` : chipLabel}</span>
             {selectedAgent === "antigravity" && agyAccount && <AgyAccountBadge label={agyAccount} active />}
             {pendingGrokCount > 0 && <span className="shrink-0 text-fg-3">· {pendingGrokCount} waiting</span>}
             <ChevronDown className="h-3 w-3 shrink-0 text-fg-3" aria-hidden />
@@ -242,6 +244,7 @@ export function AgentStatusBar({
             // open until a tap outside or Escape. A refocus of the draft (the field takes focus
             // back after a pick) must not count as "clicking away".
             onFocusOutside={(event) => event.preventDefault()}
+            data-phone-engine-menu={phone || undefined}
             className="menu anim-pop max-h-[min(78vh,40rem)] w-[min(22rem,calc(100vw-16px))] overflow-y-auto p-1.5"
           >
             {modeControl && (
@@ -266,7 +269,7 @@ export function AgentStatusBar({
                             <button
                               key={m.id}
                               type="button"
-                              onClick={() => onPickModel(activeSnap.agent, m.id)}
+                              aria-pressed={active} onClick={() => onPickModel(activeSnap.agent, m.id)}
                               className={`min-h-[34px] rounded-md px-2.5 text-meta font-medium transition-colors ${
                                 active
                                   ? "bg-fg text-surface-canvas"
@@ -287,7 +290,7 @@ export function AgentStatusBar({
                               <button
                                 key={eff}
                                 type="button"
-                                onClick={() => onPickEffort(activeSnap.agent, eff)}
+                                aria-pressed={active} onClick={() => onPickEffort(activeSnap.agent, eff)}
                                 className={`min-h-[30px] rounded-sm px-2 text-caption font-medium capitalize transition-colors ${
                                   active
                                     ? "bg-accent-tint text-accent-fg"
@@ -304,6 +307,8 @@ export function AgentStatusBar({
                   <div className={combined ? undefined : "sm:hidden"} data-engine-picks>
                     <div className="menu-label">{modelHint ? "Thinking & model" : "Model & thinking"}</div>
                     <div className="space-y-1.5 px-2 pb-2">
+                      {phone && !activeSnap.models.length && <p className="text-meta text-fg-2">Model choices are unavailable for {chipLabel}.</p>}
+                      {phone && !efforts.length && <p className="text-meta text-fg-2">No Thinking choices for {currentModel?.label ?? chipLabel}. Choose another model or engine.</p>}
                       {modelHint && <p data-model-hint className="text-caption leading-snug text-fg-3">{modelHint.note}</p>}
                       {modelHint ? effortRow : modelRow}
                       {modelHint ? modelRow : effortRow}
@@ -312,6 +317,13 @@ export function AgentStatusBar({
                   </div>
                 );
               }
+              if (phone) return (
+                <p className="px-3 py-2 text-meta text-fg-2">
+                  {isAccountAgent(selectedAgent)
+                    ? "Account details aren’t available yet. Reopen this menu to check Model and Thinking."
+                    : "This engine doesn’t offer Model or Thinking choices here. Choose another engine to change them."}
+                </p>
+              );
               return pickers ? (
                 <div className={combined ? undefined : "sm:hidden"}>
                   <div className="menu-label">Model &amp; thinking</div>
@@ -333,7 +345,7 @@ export function AgentStatusBar({
                   <div className="menu-item !items-start" data-active={isSelected ? "true" : undefined}>
                     <button
                       type="button"
-                      onClick={() => onSelectAgent(id)}
+                      aria-pressed={isSelected} onClick={() => onSelectAgent(id)}
                       className="flex min-h-[44px] min-w-0 flex-1 items-start gap-2.5 text-left sm:min-h-0"
                     >
                       <AgentIcon agentId={id} size={22} className="mt-px" />

@@ -34,7 +34,7 @@ interface UseAttachmentQueueInputs {
   setHeavySendPrompt: (value: SetStateAction<HeavySendPromptState | null>) => void;
   attachmentStripHandlers: { onRemove: (clientItemId: string) => void; onUndo: () => void; onDismissUndo: () => void; onReorder: (fromIndex: number, toIndex: number) => void; onSelectPages: (clientItemId: string, pages: number[] | null) => void; onSelectSize: (clientItemId: string, size: AttachmentImageSize) => void; onSelectMode: (clientItemId: string, mode: AttachmentPictureMode) => void; onApprovePictureSecret: (approvalKey: string) => void; onRevokePictureSecret: (approvalKey: string) => void; onMoveDelta: (clientItemId: string, delta: -1 | 1) => void; onCancel: (clientItemId: string) => void; onRetry: (clientItemId: string) => void; onOpenViewer: (clientItemId: string) => void; onCloseViewer: () => void; };
   /** The send of the moment: an answer given later must not run an older one (F55). */
-  handleSendRef: RefObject<(e?: FormEvent, opts?: { steer?: boolean; consent?: HeavySendConsent; }) => Promise<void>>;
+  handleSendRef: RefObject<(e?: FormEvent, opts?: { steer?: boolean; consent?: HeavySendConsent; accepted?: (target: string) => void }) => Promise<void>>;
   loadThreadMessages: (threadId: string, opts?: { syncSelectedAgent?: boolean; }) => Promise<ThreadRecord>;
   attachmentSyncTimersRef: RefObject<Record<string, number>>;
   hydratedAttachmentDraftKeysRef: RefObject<Set<string>>;
@@ -65,7 +65,8 @@ export function useAttachmentQueue({ attachmentStripKey, flushDraftForSend, upda
     item: QueuedPrompt & { files: AttachmentSendFiles; mode: ThreadMode },
     promptText: string,
     steer: boolean,
-    heavySendApproval?: string
+    heavySendApproval?: string,
+    accepted?: (target: string) => void
   ) {
     const key = attachmentStripKey;
     const { id, threadId, files, text } = item;
@@ -127,6 +128,7 @@ export function useAttachmentQueue({ attachmentStripKey, flushDraftForSend, upda
         };
       }));
       finishSentDraft(key, files);
+      accepted?.(threadId);
       if (steer && runsByThreadRef.current[threadId]) stopGeneration(threadId, id);
       else showToast("Follow-up queued");
     } catch (err) {
@@ -166,7 +168,7 @@ export function useAttachmentQueue({ attachmentStripKey, flushDraftForSend, upda
             if (answered) return;
             answered = true;
             setHeavySendPrompt(null);
-            void handleSendRef.current(undefined, { steer, consent });
+            void handleSendRef.current(undefined, { steer, consent, accepted });
           },
           onCancel: () => setHeavySendPrompt(null)
         });

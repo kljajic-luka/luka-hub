@@ -33,12 +33,24 @@ final class ComposerModel: ObservableObject {
   weak var textView: UITextView?
   private let drafts: ComposerDrafts
   private var syncedKeys = Set<String>()
+  // One page visit owns the field. A page write must have seen the last native edit.
+  private var revision = 0
+  private var pageRevision = 0
+  private var nextRequest = 0
+  private struct Submit {
+    let key: String, session: String
+    let revision: Int, request: Int
+    var canFollowHome: Bool
+    var followed: String?
+    var settled = false
+  }
+  private var pending: Submit?
   private var sentHeight: CGFloat = -1
 
   /// Set before the page's own code runs, so the page knows this app has the native bar.
   /// 2: the bar shows Tidy up's words as they stream (`composerTidy`).
   static let capabilityScript = WKUserScript(
-    source: "window.__lukaNativeComposer = 2;",
+    source: "window.__lukaNativeComposer = 2; window.__lukaCalmComposer = 1;",
     injectionTime: .atDocumentStart,
     forMainFrameOnly: true
   )
@@ -64,26 +76,54 @@ final class ComposerModel: ObservableObject {
       guard let raw = body["state"] as? [String: Any] else { return }
       let next = ComposerLogic.State(raw)
       // Another thread's draft: a height held for the last one's Tidy up row is void.
-      if next.key != state.key { (textView as? ComposerUITextView)?.releaseTidy() }
+      if next.key != state.key || next.editor?.session != state.editor?.session {
+        endTidy(nil)
+        (textView as? ComposerUITextView)?.releaseTidy()
+        if pending?.canFollowHome == true, state.editor?.home == true,
+           next.editor?.home == false, next.key != state.key {
+          pending?.followed = next.key
+          pending?.canFollowHome = false
+        } else { pending = nil }
+        revision = 0
+        pageRevision = 0
+        // Do not temporarily show the previous visit's words while the first write crosses.
+        if next.editor != nil && next.key != state.key {
+          text = drafts.text(for: next.key)
+          textRevision += 1
+        }
+      }
       if next != state { state = next }
       if !next.visible { blur() }
       // A page that just loaded has lost the height it was given.
       if next.visible { resendHeight() }
     case "composerText":
       guard let key = body["key"] as? String, let pageText = body["text"] as? String else { return }
+      guard validScope(body, key: key), acceptsWrite(body) else { return }
       let first = syncedKeys.insert(key).inserted
       let resolved = drafts.resolve(key: key, pageText: pageText, firstSync: first)
       drafts.set(resolved, for: key)
       if resolved != text {
+        if !resolved.isEmpty { pending = nil }
         text = resolved
         textRevision += 1
       }
       // The phone kept a draft the page lost: give it back, so Send has the same text.
-      if resolved != pageText { post(["type": "text", "key": key, "text": resolved]) }
+      if resolved != pageText { revision += 1; post(["type": "text", "key": key, "text": resolved]) }
       if body["focus"] as? Bool == true { focus() }
     case "composerTidy":
       guard let key = body["key"] as? String, let phase = body["phase"] as? String else { return }
+      guard validScope(body, key: key) else { return }
+      if phase == "start", textView?.markedTextRange != nil { return }
+      if phase == "end", body["text"] is String, !acceptsWrite(body) { endTidy(nil); return }
       tidy(phase, key: key, text: body["text"] as? String, settled: (body["settled"] as? NSNumber)?.intValue ?? 0)
+    case "composerAccepted":
+      guard let sent = matchingSubmit(body), let target = body["target"] as? String else { return }
+      pending = nil
+      let same = sent.session == state.editor?.session && sent.key == state.key && sent.revision == revision
+      let followed = sent.followed == target && state.key == target && revision == 0
+      if (same || followed), state.visible, textView?.markedTextRange == nil { blur() }
+    case "composerSettled":
+      if matchingSubmit(body) != nil { pending?.settled = true }
     case "composerFocus":
       focus()
     case "composerHold":
@@ -91,6 +131,25 @@ final class ComposerModel: ObservableObject {
     default:
       break
     }
+  }
+
+  private func matchingSubmit(_ body: [String: Any]) -> Submit? {
+    guard let sent = pending, body["session"] as? String == sent.session,
+          body["key"] as? String == sent.key, body["revision"] as? Int == sent.revision,
+          body["request"] as? Int == sent.request else { return nil }
+    return sent
+  }
+
+  private func validScope(_ body: [String: Any], key: String) -> Bool {
+    if let editor = state.editor { return body["session"] as? String == editor.session && key == state.key }
+    return body["session"] == nil
+  }
+
+  private func acceptsWrite(_ body: [String: Any]) -> Bool {
+    guard state.editor != nil else { return true }
+    guard let page = body["pageRevision"] as? Int, page > pageRevision else { return false }
+    pageRevision = page
+    return body["revision"] as? Int == revision && textView?.markedTextRange == nil
   }
 
   private func tidy(_ phase: String, key: String, text shown: String?, settled: Int) {
@@ -131,6 +190,9 @@ final class ComposerModel: ObservableObject {
     endTidy(nil)
     (textView as? ComposerUITextView)?.releaseTidy()
     syncedKeys.removeAll()
+    pending = nil
+    pageRevision = 0
+    revision = 0
     sentHeight = -1
     if state.visible { state = ComposerLogic.State() }
   }
@@ -139,6 +201,8 @@ final class ComposerModel: ObservableObject {
 
   func userTyped(_ next: String) {
     guard !isTidying, next != text else { return }
+    revision += 1
+    pending = nil
     text = next
     drafts.set(next, for: state.key)
     post(["type": "text", "key": state.key, "text": next])
@@ -146,6 +210,7 @@ final class ComposerModel: ObservableObject {
 
   func setFocused(_ focused: Bool) {
     guard focused != isFocused else { return }
+    if focused { pending = nil }
     isFocused = focused
     post(["type": "focus", "focused": focused])
   }
@@ -167,17 +232,23 @@ final class ComposerModel: ObservableObject {
   }
 
   func insertNewline() {
-    guard let textView, !isTidying else { return }
+    guard let textView = textView as? ComposerUITextView, !isTidying, textView.markedTextRange == nil else { return }
     if !textView.isFirstResponder { textView.becomeFirstResponder() }
-    textView.insertText("\n")
+    textView.insertMenuNewline()
   }
 
   // MARK: actions
 
   /// Return, or the send button: the page sends the text, or queues it while a run works.
   func submit(steer: Bool = false) {
-    guard ComposerLogic.canSubmit(text: text, state: state) else { return }
-    post(["type": "submit", "key": state.key, "text": text, "steer": steer])
+    guard textView?.markedTextRange == nil, ComposerLogic.canSubmit(text: text, state: state) else { return }
+    if let editor = state.editor {
+      guard pending == nil || pending?.settled == true else { return }
+      nextRequest += 1
+      pending = Submit(key: state.key, session: editor.session, revision: revision, request: nextRequest,
+                       canFollowHome: editor.home, followed: nil)
+      post(["type": "submit", "key": state.key, "text": text, "steer": steer, "request": nextRequest])
+    } else { post(["type": "submit", "key": state.key, "text": text, "steer": steer]) }
   }
 
   func stop() {
@@ -193,6 +264,7 @@ final class ComposerModel: ObservableObject {
   }
 
   func pick(_ id: String) {
+    if id == "newline" { insertNewline(); return }
     if id == "steer" { submit(steer: true) } else { post(["type": "menu", "id": id]) }
   }
 
@@ -258,7 +330,14 @@ final class ComposerModel: ObservableObject {
   }
 
   private func post(_ message: [String: Any]) {
-    guard let data = try? JSONSerialization.data(withJSONObject: message),
+    var payload = message
+    if let editor = state.editor {
+      payload["key"] = state.key
+      payload["session"] = editor.session
+      payload["revision"] = revision
+      payload["pageRevision"] = pageRevision
+    }
+    guard let data = try? JSONSerialization.data(withJSONObject: payload),
           let json = String(data: data, encoding: .utf8) else { return }
     let safe = json
       .replacingOccurrences(of: "\u{2028}", with: "\\u2028")

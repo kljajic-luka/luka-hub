@@ -16,6 +16,22 @@ final class HomeUITests: HubUITestCase {
     idle(0.5)
   }
 
+  /// Home's list scrolls in its own room above the bar (home.css). Phone B's two-row bar and its
+  /// Project and Agent row leave less room, so with a card More tools can start at the room's faded
+  /// edge, half under that row. Scroll it fully above the row first, as a reader would.
+  private func revealAboveBar(_ element: XCUIElement) {
+    let row = app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Project:")).firstMatch
+    let bar = app.otherElements["composer-bar"]
+    guard row.exists || bar.exists else { return }
+    func floor() -> CGFloat { row.exists ? row.frame.minY : bar.frame.minY }
+    for _ in 0..<3 where element.exists && element.frame.maxY > floor() {
+      let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45))
+      start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -(element.frame.maxY - floor() + 40))))
+      idle(0.6)
+    }
+    XCTAssertLessThanOrEqual(element.frame.maxY, floor(), "\(element.label) cannot be scrolled above the bar")
+  }
+
   /// A sheet's page is a second window that XCUITest cannot hit-test (isHittable is false and
   /// `tap()` refuses), though a real touch lands. Tap by position, as the other sheet tests do;
   /// the sheet closing afterwards is the proof that the touch reached the control.
@@ -31,6 +47,37 @@ final class HomeUITests: HubUITestCase {
     let reachY = max(0, (44 - frame.height) / 2 - 2)
     app.coordinate(withNormalizedOffset: .zero)
       .withOffset(CGVector(dx: frame.midX + reachX, dy: frame.midY + reachY)).tap()
+  }
+
+  /// The real native field, not another web textarea, owns its selection and newline.
+  /// A keyboard, draft and destination can be checked here; this is not physical VoiceOver proof.
+  func testPhoneBEditingKeepsDestinationAndNewline() throws {
+    try XCTSkipUnless(ProcessInfo.processInfo.environment["QA_CALM"] == "idle", "Use --calm idle")
+    launch(["-calmUi", "YES"])
+    XCTAssertTrue(moreTools.waitForExistence(timeout: 15))
+    XCTAssertTrue(field.waitForExistence(timeout: 10))
+    clearField()
+    field.tap()
+    field.typeText("one")
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+    // Both chips are popover triggers (aria-haspopup): XCUITest sees Other with the pop-up trait, not Button.
+    let project = app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Project:")).firstMatch
+    let engine = app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Agent:")).firstMatch
+    for target in [project, engine, plus, field, mic, send] {
+      XCTAssertTrue(target.exists)
+      XCTAssertGreaterThanOrEqual(target.frame.width, 44)
+      XCTAssertGreaterThanOrEqual(target.frame.height, 44)
+    }
+    XCTAssertFalse(app.webViews.textViews["Message"].exists)
+    plus.tap()
+    let newLine = app.buttons["New line"]
+    XCTAssertTrue(newLine.waitForExistence(timeout: 5))
+    newLine.tap()
+    field.typeText("two")
+    wait("New line inserted into the same draft without sending") { self.fieldText == "one\ntwo" }
+    XCTAssertTrue(moreTools.exists)
+    shot("phone-b-home-keyboard-destination")
+    clearField()
   }
 
   // Run with --calm. Inspect the actual combined tree, including SwiftUI controls.
@@ -98,6 +145,7 @@ final class HomeUITests: HubUITestCase {
       field.typeText("Home draft")
       // More tools can sit under the keyboard when Home has a card: put it away first.
       putKeyboardAway()
+      revealAboveBar(home)
       tapAtCentre(home)
       checkSheet("tools", "large")
       tapAtCentre(app.buttons["Close More tools"])
@@ -212,6 +260,7 @@ final class HomeUITests: HubUITestCase {
       app.otherElements.matching(NSPredicate(format: "label == %@", label + ", web dialog")).firstMatch
     }
     func sheet(_ id: String, from opener: XCUIElement) {
+      if id == "tools" { revealAboveBar(opener) }
       tapAtCentre(opener)
       wait("the \(id) sheet") { probe.exists && probe.label.hasPrefix("sheet=\(id) ") }
       idle(0.6)
@@ -401,6 +450,7 @@ final class HomeUITests: HubUITestCase {
     func any(_ format: String, _ label: String) -> XCUIElement {
       app.webViews.descendants(matching: .any).matching(NSPredicate(format: format, label)).firstMatch
     }
+    revealAboveBar(moreTools)
     tapAtCentre(moreTools)
     wait("More tools") { probe.exists && probe.label.hasPrefix("sheet=tools ") }
     idle(0.6)

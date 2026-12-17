@@ -2,6 +2,10 @@ import { describe, expect, it, vi } from "vitest";
 import { composerPlaceholder } from "../src/utils/composerPlaceholder.ts";
 import {
   buildComposerMenu,
+  hasCalmComposer,
+  phoneWritingMenu,
+  runningComposerActions,
+  composerSession,
   createTextOrigin,
   hasNativeComposer,
   nativeComposerStreamsTidy,
@@ -282,5 +286,53 @@ describe("attachment picker bridge (v3)", () => {
     expect(nativeComposerSupportsAttachments(v3.win)).toBe(true);
     expect(postNativeAttachmentPicker("camera", "t1", v3.win)).toBe(true);
     expect(v3.posted).toEqual([{ cmd: "composerAttach", source: "camera", key: "t1" }]);
+  });
+});
+
+
+describe("Phone B (session 09)", () => {
+  it("negotiates independently from native attachment support and keeps a web fallback", () => {
+    const { win } = fakeWindow({ flag: true, bridge: true });
+    expect(hasCalmComposer(win)).toBe(false);
+    Object.assign(win, { __lukaNativeComposer: 2, __lukaCalmComposer: 1 });
+    expect(hasCalmComposer(win)).toBe(true);
+    expect(nativeComposerSupportsAttachments(win)).toBe(false);
+    Object.assign(win, { webkit: { messageHandlers: { lukaApp: {} } } });
+    expect(hasNativeComposer(win)).toBe(false);
+    expect(hasCalmComposer(win)).toBe(false);
+  });
+
+  it("puts attachments first only when enabled and keeps writing, queue, Stop and New line", () => {
+    const ids = (enabled: boolean) => phoneWritingMenu(buildComposerMenu({
+      ...base, running: true, canStop: true, attachmentsEnabled: enabled
+    })).map(m => m.id);
+    expect(ids(true).slice(0, 4)).toEqual(["attach:photos", "attach:camera", "attach:files", "newline"]);
+    expect(ids(false)).toEqual(["newline", "tidy", "copy", "steer", "stop", "compact", "actions"]);
+    expect(buildComposerMenu(base).map(m => m.id)).toEqual(expect.arrayContaining(["agent", "model", "effort"]));
+  });
+
+  it("keeps bare Stop accessible without deleting a pending follow-up on both phone bars", () => {
+    expect(runningComposerActions(false, false, true)).toEqual([]);
+    expect(runningComposerActions(true, true, false).map(row => row.id)).toEqual(["stop"]);
+    const bundle = buildComposerMenu({ ...base, running: true, canStop: false, hasText: false, hasFiles: true });
+    expect(phoneWritingMenu(bundle).filter(row => row.id === "stop" || row.id === "steer").map(row => row.id))
+      .toEqual(runningComposerActions(true, false, true).map(row => row.id));
+    expect(bundle.find(row => row.id === "stop")?.disabled).toBe(true);
+  });
+
+  it("ignores a previous visit, replayed sends, stale edits, and updates for an older page revision", () => {
+    const session = composerSession("home");
+    const ack = { key: "home", session: session.id, revision: 5, pageRevision: 0 };
+    expect(session.receive({ ...ack, type: "text", text: "one" })).toBe(true);
+    expect(session.receive({ ...ack, type: "text", text: "late", revision: 4 })).toBe(false);
+    const submit = { ...ack, type: "submit" as const, request: 1, text: "one" };
+    expect(session.receive(submit)).toBe(true);
+    expect(session.receive(submit)).toBe(false);
+    expect(session.receive({ ...submit, key: "thread", request: 2 })).toBe(false);
+    expect(composerSession("home").receive(submit)).toBe(false);
+    expect(session.write()).toEqual({ session: session.id, revision: 5, pageRevision: 1 });
+    expect(session.receive({ ...submit, request: 2 })).toBe(false);
+    expect(session.receive({ ...ack, type: "text", text: "two", revision: 6 })).toBe(true);
+    expect(session.receive({ ...submit, pageRevision: 1, request: 3 })).toBe(false);
   });
 });

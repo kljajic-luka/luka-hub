@@ -275,7 +275,10 @@ export async function auditCalm(browser, scratch, out) {
                   try {
                     const after = await page.evaluate(`(() => {
                       const button = document.createElement("button");
-                      button.style.cssText = "position:fixed;left:50%;top:50%;z-index:2147483647";
+                      // visibleControls hit-tests centers. A text-sized overlay in the middle
+                      // of the phone masks the parent's answer field, giving +1 minus 1.
+                      // Use the empty viewport corner; still require exactly one extra control.
+                      button.style.cssText = "position:fixed;left:1px;top:1px;width:8px;height:8px;min-width:0;min-height:0;padding:0;border:0;overflow:hidden;z-index:2147483647";
                       button.textContent = "Probe";
                       document.querySelector("header").append(button);
                       const controls = (${visibleControls})();

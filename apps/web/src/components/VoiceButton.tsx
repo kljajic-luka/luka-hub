@@ -57,6 +57,7 @@ export interface VoiceRemoteState {
   elapsed: number;
   /** False while the hub's transcriber is unknown or off. */
   usable: boolean;
+  reason?: string;
   /** Saved or recent recordings exist. */
   hasSaved: boolean;
 }
@@ -133,6 +134,7 @@ export function VoiceButton({
   workspaceId,
   threadId,
   plain = false,
+  phone = false,
   remote
 }: {
   onTranscript: (text: string) => void;
@@ -142,6 +144,7 @@ export function VoiceButton({
   threadId?: string | null;
   /** Render only the tap-to-talk mic button: no Recent recordings history, Pocket mode, or global shortcut. */
   plain?: boolean;
+  phone?: boolean;
   /**
    * The iPhone app's native mic (ADR 0048 F4): told the recorder's state on every change,
    * with the calls its button needs. The web button stays mounted, out of sight.
@@ -752,7 +755,8 @@ export function VoiceButton({
   );
 
   const disabledReason = browserReason ?? (status ? (!status.available ? status.reason : undefined) : plain ? "Checking microphone…" : undefined);
-  const usable = !disabledReason && status !== null;
+  const usable = !browserReason && status?.available === true;
+  const reason = usable ? undefined : disabledReason || (status ? "Transcription is unavailable." : "Checking microphone…");
   const transcribeReady = status?.available === true;
 
   // ⌘⇧Space / Ctrl⇧Space toggles dictation while the hub is focused.
@@ -771,7 +775,7 @@ export function VoiceButton({
   const savedCount = pending.length + recent.length;
   useEffect(() => {
     remote?.(
-      { phase, elapsed, usable, hasSaved: savedCount > 0 },
+      { phase, elapsed, usable, reason, hasSaved: savedCount > 0 },
       {
         toggle,
         prepare: () => (native ? native.prepare() : mic?.arm()),
@@ -782,9 +786,9 @@ export function VoiceButton({
         }
       }
     );
-  }, [remote, phase, elapsed, usable, savedCount, toggle, native, mic, refreshPending, refreshRecent]);
+  }, [remote, phase, elapsed, usable, reason, savedCount, toggle, native, mic, refreshPending, refreshRecent]);
 
-  if (!plain && status === null && !browserReason) return null;
+  if (!plain && !phone && status === null && !browserReason) return null;
 
   const slotMargin = plain ? "" : "mr-1 ";
 
@@ -840,11 +844,12 @@ export function VoiceButton({
   const micButton = (
     <button
       type="button"
-      onClick={toggle}
-      onPointerEnter={() => void mic?.armIfAllowed()}
-      onPointerDown={() => (native ? native.prepare() : mic?.arm())}
-      onFocus={() => void mic?.armIfAllowed()}
-      disabled={!usable || busy}
+      onClick={usable ? toggle : () => onError([reason, "You can type your message instead."].join(" "))}
+      onPointerEnter={() => { if (usable) void mic?.armIfAllowed(); }}
+      onPointerDown={() => { if (!usable) return; if (native) native.prepare(); else mic?.arm(); }}
+      onFocus={() => { if (usable) void mic?.armIfAllowed(); }}
+      disabled={(!usable && !phone) || busy}
+      aria-description={phone ? reason : undefined}
       aria-label={phase === "transcribing" ? "Transcribing" : "Dictate"}
       title={disabledReason ?? (phase === "transcribing" ? "Transcribing…" : plain ? "Dictate" : "Dictate (⌘⇧Space)")}
       className="btn-icon btn-icon-sm hit-44 relative !h-8 !w-8"
