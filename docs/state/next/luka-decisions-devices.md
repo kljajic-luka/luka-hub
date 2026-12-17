@@ -4,4 +4,4 @@ iPhone: open a waiting plan. Soot says Needs you. Review plan unfolds in place a
 
 Mac: Review plan with Return and Space keeps focus, and holding Return from Home's Review plan approves nothing. The card's own field still works inline.
 
-Record device, OS, HEAD and result in the PR before it merges.
+It merged before this check at Luka's call. Record device, OS, HEAD and result as a comment on #367, and fix anything found in its own change.
