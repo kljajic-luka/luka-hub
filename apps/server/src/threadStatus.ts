@@ -5,7 +5,9 @@
  * - `needs-you`: the agent is waiting on Luka: an unanswered question or a plan to approve.
  *   A wait is never shown as done (the Cursor bug the report cites).
  * - `done-unreviewed`: the run finished and Luka has not seen its footer yet.
- * - `error`: the run failed, or the hub restarted under it, and Luka has not seen it yet.
+ * - `error`: the run failed, or the hub restarted under it. It stays until a later run succeeds or
+ *   Luka dismisses it (ADR 0075 F14): seeing it, opening the thread or starting a retry is not
+ *   enough. A retry carries the failure in `failed`, so a stopped retry brings it back.
  * - `idle`: nothing to look at.
  *
  * The status is derived from run events here, stored per thread by the hub (`thread_status`)
@@ -38,6 +40,8 @@ export interface ThreadStatusRecord {
   reason: string | null;
   /** When this status began (ISO). */
   since: string;
+  /** While a retry of a failed run is working: the failure it has not resolved yet (F14). */
+  failed?: string | null;
 }
 
 export const IDLE: ThreadStatusRecord = { status: "idle", reason: null, since: new Date(0).toISOString() };
@@ -58,28 +62,34 @@ export function nextThreadStatus(
   event: ThreadStatusEvent,
   now: string = new Date().toISOString()
 ): ThreadStatusRecord {
-  const to = (status: ThreadStatus, reason: string | null = null): ThreadStatusRecord =>
-    status === current.status && reason === current.reason ? current : { status, reason, since: now };
+  const held = current.failed ?? null;
+  const to = (status: ThreadStatus, reason: string | null = null, failed: string | null = null): ThreadStatusRecord =>
+    status === current.status && reason === current.reason && failed === held
+      ? current
+      : { status, reason, since: now, ...(failed ? { failed } : {}) };
 
   switch (event.type) {
     case "run-started":
-      return to("working");
+      // A retry does not resolve a failure (F14): it carries it until the run ends.
+      return to("working", null, current.status === "error" ? current.reason : current.status === "working" ? held : null);
     case "run-finished": {
       // A run that ends on a question or a plan is waiting for Luka, whatever else happened.
       if (event.wait && event.outcome !== "cancelled") return to("needs-you", event.wait);
       if (event.outcome === "error") return to("error", oneLine(event.error) ?? "The run failed");
-      // Luka stopped it himself: nothing new to review.
-      if (event.outcome === "cancelled") return current.status === "working" ? to("idle") : current;
+      // Luka stopped it himself: nothing new to review, and a failure it was retrying comes back.
+      if (event.outcome === "cancelled") return current.status === "working" ? (held ? to("error", held) : to("idle")) : current;
       return to("done-unreviewed");
     }
     case "hub-restarted":
-      return current.status === "working" ? to("error", "The hub restarted during the run") : current;
+      return current.status === "working" ? to("error", held ?? "The hub restarted during the run") : current;
     case "answered":
       return current.status === "needs-you" ? to("idle") : current;
     case "reviewed":
-      // Seeing the footer (or the error card) settles a finished or failed run, never a wait.
-      return current.status === "done-unreviewed" || current.status === "error" ? to("idle") : current;
+      // Seeing the footer settles a finished run. A failure and a wait stay (F14, ADR 0066 §2).
+      return current.status === "done-unreviewed" ? to("idle") : current;
     case "dismissed":
+      // Dismissing a failure while its retry runs lets the retry go on, failure-free.
+      if (current.status === "working") return held ? to("working") : current;
       return current.status === "needs-you" || current.status === "error" || current.status === "done-unreviewed"
         ? to("idle")
         : current;

@@ -47,6 +47,8 @@ export interface ThreadStatusView {
   /** The wait kind ("question" or "plan") or the error in a line. */
   reason: string | null;
   since: string;
+  /** While a retry of a failed run works: the failure it has not resolved yet (ADR 0075 F14). */
+  failed?: string | null;
 }
 
 export async function postThreadStatus(threadId: string, event: "reviewed" | "dismissed"): Promise<void> {

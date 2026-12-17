@@ -14,7 +14,8 @@ export const THREAD_STATUS_SCHEMA = `
     thread_id TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,
     status TEXT NOT NULL,
     reason TEXT,
-    since TEXT NOT NULL
+    since TEXT NOT NULL,
+    failed TEXT
   ) STRICT;
 `;
 
@@ -27,22 +28,27 @@ interface StatusRow {
   status: string;
   reason: string | null;
   since: string;
+  failed: string | null;
 }
 
 function mapRow(row: StatusRow): ThreadStatusView | null {
   if (!isThreadStatus(row.status)) return null;
-  return { threadId: row.thread_id, status: row.status, reason: row.reason, since: row.since };
+  return { threadId: row.thread_id, status: row.status, reason: row.reason, since: row.since, ...(row.failed ? { failed: row.failed } : {}) };
 }
 
 export class ThreadStatusStore {
   constructor(
     private readonly db: DatabaseSync,
     private readonly tx: <T>(fn: () => T) => T
-  ) {}
+  ) {
+    // Older hubs made the table before a retry could carry its failure (ADR 0075 F14).
+    const cols = db.prepare(`PRAGMA table_info(thread_status)`).all() as unknown as Array<{ name: string }>;
+    if (cols.length && !cols.some((c) => c.name === "failed")) db.exec(`ALTER TABLE thread_status ADD COLUMN failed TEXT`);
+  }
 
   get(threadId: string): ThreadStatusRecord {
     const row = this.db
-      .prepare(`SELECT thread_id, status, reason, since FROM thread_status WHERE thread_id = ?`)
+      .prepare(`SELECT thread_id, status, reason, since, failed FROM thread_status WHERE thread_id = ?`)
       .get(threadId) as unknown as StatusRow | undefined;
     return (row && mapRow(row)) || IDLE;
   }
@@ -50,7 +56,7 @@ export class ThreadStatusStore {
   /** Every thread that is not Idle. */
   list(): ThreadStatusView[] {
     const rows = this.db
-      .prepare(`SELECT thread_id, status, reason, since FROM thread_status WHERE status != 'idle' ORDER BY since DESC`)
+      .prepare(`SELECT thread_id, status, reason, since, failed FROM thread_status WHERE status != 'idle' ORDER BY since DESC`)
       .all() as unknown as StatusRow[];
     return rows.flatMap((row) => mapRow(row) ?? []);
   }
@@ -65,10 +71,10 @@ export class ThreadStatusStore {
       if (!exists) return null;
       this.db
         .prepare(
-          `INSERT INTO thread_status (thread_id, status, reason, since) VALUES (?, ?, ?, ?)
-           ON CONFLICT(thread_id) DO UPDATE SET status = excluded.status, reason = excluded.reason, since = excluded.since`
+          `INSERT INTO thread_status (thread_id, status, reason, since, failed) VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(thread_id) DO UPDATE SET status = excluded.status, reason = excluded.reason, since = excluded.since, failed = excluded.failed`
         )
-        .run(threadId, next.status, next.reason, next.since);
+        .run(threadId, next.status, next.reason, next.since, next.failed ?? null);
       return next;
     });
   }
