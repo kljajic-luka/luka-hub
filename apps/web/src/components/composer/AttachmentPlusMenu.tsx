@@ -43,6 +43,7 @@ export interface AttachmentPlusMenuProps {
   extra?: PlusMenuRow[];
   project?: PlusMenuProject;
   touch?: boolean;
+  destinationOnly?: boolean;
   onPickPhotos: () => void;
   onPickCamera: () => void;
   onPickFiles: () => void;
@@ -60,6 +61,7 @@ export function AttachmentPlusMenu({
   extra,
   project,
   touch = false,
+  destinationOnly = false,
   onPickPhotos,
   onPickCamera,
   onPickFiles,
@@ -132,11 +134,11 @@ export function AttachmentPlusMenu({
             type="button"
             data-attachment-plus-trigger
             data-home-project
-            aria-label={`${project.name}: where this draft goes. Move it, attach files or open actions`}
-            title={`${project.name}: move this draft, attach files or open actions`}
+            aria-label={destinationOnly ? "Project: " + project.name + ". Choose where this draft goes" : `${project.name}: where this draft goes. Move it, attach files or open actions`}
+            title={destinationOnly ? project.name : `${project.name}: move this draft, attach files or open actions`}
             className="home-project press"
           >
-            <Plus aria-hidden className="h-4 w-4 shrink-0" strokeWidth={1.9} />
+            {!destinationOnly && <Plus aria-hidden className="h-4 w-4 shrink-0" strokeWidth={1.9} />}
             <span className="truncate">{project.name}</span>
             <ChevronDown aria-hidden className="h-3.5 w-3.5 shrink-0 text-fg-3" strokeWidth={1.9} />
           </button>
@@ -159,7 +161,7 @@ export function AttachmentPlusMenu({
           sideOffset={8}
           collisionPadding={12}
           role="menu"
-          aria-label={project ? "Project and actions" : "Attach files or open actions"}
+          aria-label={destinationOnly ? "Project destination" : project ? "Project and actions" : "Attach files or open actions"}
           data-attachment-plus-menu
           className="menu anim-pop att-plus-menu p-1.5"
         >
@@ -185,12 +187,12 @@ export function AttachmentPlusMenu({
                   </button>
                 ))}
               </div>
-              <div role="separator" className="att-plus-divider" />
+              {!destinationOnly && <div role="separator" className="att-plus-divider" />}
             </>
           )}
           {attach && <div className="flex flex-col gap-0.5">{orderedRows}</div>}
           {attach && <div role="separator" className="att-plus-divider" />}
-          <button
+          {!destinationOnly && <button
             type="button"
             role="menuitem"
             data-attachment-pick="commands"
@@ -200,7 +202,7 @@ export function AttachmentPlusMenu({
             <Command aria-hidden className="h-4 w-4 shrink-0 text-fg-2" />
             <span className="min-w-0 flex-1 text-left">{project ? "Search or jump to" : "Actions and review chains"}</span>
             <span className="text-caption text-fg-3">⌘K</span>
-          </button>
+          </button>}
           {extra && extra.length > 0 && (
             <>
               <div role="separator" className="att-plus-divider" />

@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 @testable import Luka_Hub
 
@@ -9,6 +10,73 @@ final class ComposerLogicTests: XCTestCase {
     s.canSend = true
     change(&s)
     return s
+  }
+
+  @MainActor
+  func testPhoneWriteCannotReplaceNewerNativeTypingOrAnotherVisit() throws {
+    let suite = "phone-b-" + UUID().uuidString
+    let store = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { store.removePersistentDomain(forName: suite) }
+    let model = ComposerModel(drafts: ComposerDrafts(defaults: store))
+    func visit(_ key: String, _ session: String) {
+      model.handle("composer", ["state": ["key": key, "visible": true, "canSend": true,
+                   "editor": ["session": session, "home": false]]])
+    }
+    func write(_ key: String, _ session: String, _ revision: Int, _ page: Int, _ value: String) {
+      model.handle("composerText", ["key": key, "session": session, "revision": revision,
+                                   "pageRevision": page, "text": value])
+    }
+    visit("a", "first")
+    write("a", "first", 0, 1, "first draft")
+    model.userTyped("newer draft")
+    write("a", "first", 0, 2, "")
+    XCTAssertEqual(model.text, "newer draft")
+    visit("b", "second")
+    write("a", "first", 1, 3, "late")
+    XCTAssertEqual(model.text, "")
+    write("b", "second", 0, 1, "draft b")
+    visit("a", "third")
+    write("a", "first", 1, 4, "wrong visit")
+    XCTAssertEqual(model.text, "newer draft")
+    write("a", "third", 0, 1, "correct")
+    XCTAssertEqual(model.text, "correct")
+    write("a", "third", 0, 1, "replay")
+    XCTAssertEqual(model.text, "correct")
+  }
+
+  @MainActor
+  func testOnlyCurrentAcceptedSubmitDismissesTheKeyboard() throws {
+    final class Field: UITextView {
+      var dismissals = 0
+      override func resignFirstResponder() -> Bool { dismissals += 1; return true }
+    }
+    let suite = "accept-" + UUID().uuidString
+    let store = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { store.removePersistentDomain(forName: suite) }
+    let model = ComposerModel(drafts: ComposerDrafts(defaults: store))
+    let field = Field()
+    model.textView = field
+    model.handle("composer", ["state": ["key": "a", "visible": true, "canSend": true,
+                 "editor": ["session": "here", "home": false]]])
+    func reply(_ command: String, _ revision: Int, _ request: Int) {
+      model.handle(command, ["session": "here", "key": "a", "target": "a", "revision": revision, "request": request])
+    }
+    model.userTyped("first")
+    model.submit()
+    reply("composerSettled", 1, 1)  // Refused: let the user retry, do not blur.
+    XCTAssertEqual(field.dismissals, 0)
+    model.submit()
+    model.userTyped("second")
+    reply("composerAccepted", 1, 2)
+    XCTAssertEqual(field.dismissals, 0)
+    model.submit()
+    model.setFocused(true)  // A re-focus belongs to the user.
+    reply("composerAccepted", 2, 3)
+    XCTAssertEqual(field.dismissals, 0)
+    model.submit()
+    reply("composerAccepted", 2, 4)
+    reply("composerAccepted", 2, 4)
+    XCTAssertEqual(field.dismissals, 1)
   }
 
   // MARK: Return

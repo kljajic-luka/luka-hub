@@ -48,17 +48,30 @@ struct ComposerBar: View {
   private static let control: CGFloat = 44
   private static let radius: CGFloat = 22
 
+  @State private var micHelp = false
+
   var body: some View {
-    HStack(alignment: .bottom, spacing: 8) {
-      plusMenu
-      field
+    Group {
+      if model.state.editor != nil {
+        PhoneWritingLayout(home: model.homeLayout ? 1 : 0) {
+          plusMenu
+          ComposerTextView(model: model, placeholder: placeholder)
+            .frame(minHeight: ComposerTextView.minHeight)
+          micButton
+          primaryButton
+        }
+        .padding(7)
+        .modifier(BarSurface(shape: RoundedRectangle(cornerRadius: 18, style: .continuous), solid: reduceTransparency))
+      } else { legacy }
     }
-    .padding(.horizontal, 12)
+    .alert("Dictation unavailable", isPresented: $micHelp) {
+      Button("OK") {}
+    } message: { Text([model.state.editor?.micReason, "You can type your message instead."].compactMap { $0 }.joined(separator: " ")) }
+    .padding(.horizontal, model.state.editor == nil ? 12 : 16)
     .padding(.top, 6)
     .padding(.bottom, 8)
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("composer-bar")
-    // A downward swipe on the bar puts the keyboard away, like dragging the thread does.
     .simultaneousGesture(
       DragGesture(minimumDistance: 16).onEnded { drag in
         guard model.textView?.isScrollEnabled != true else { return }
@@ -67,14 +80,20 @@ struct ComposerBar: View {
     )
   }
 
+  private var legacy: some View {
+    HStack(alignment: .bottom, spacing: 8) {
+      plusMenu
+      field
+    }
+
+  }
+
   // MARK: ＋
 
   private var plusMenu: some View {
     Menu {
-      Button {
-        model.insertNewline()
-      } label: {
-        Label("New line", systemImage: "return")
+      if model.state.editor == nil {
+        Button { model.insertNewline() } label: { Label("New line", systemImage: "return") }
       }
       ForEach(Array(ComposerLogic.sections(model.state.menu).enumerated()), id: \.offset) { _, section in
         Section {
@@ -89,7 +108,7 @@ struct ComposerBar: View {
         .modifier(BarSurface(shape: Circle(), solid: reduceTransparency))
     }
     .menuOrder(.fixed)
-    .accessibilityLabel("More: model, mode, new line")
+    .accessibilityLabel(model.state.editor == nil ? "More: model, mode, new line" : "Attachments and writing actions")
     .accessibilityIdentifier("composer-plus")
   }
 
@@ -118,7 +137,8 @@ struct ComposerBar: View {
   @ViewBuilder private var micButton: some View {
     let voice = model.state.voice
     Button {
-      model.mic()
+      if voice == "off", model.state.editor != nil { micHelp = true }
+      else { model.mic() }
     } label: {
       Group {
         switch voice {
@@ -136,11 +156,11 @@ struct ComposerBar: View {
             .foregroundStyle(voice == "off" ? HubPalette.inkTertiary.opacity(0.6) : HubPalette.inkTertiary)
         }
       }
-      .frame(width: 40, height: Self.control)
+      .frame(width: model.state.editor == nil ? 40 : Self.control, height: Self.control)
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
-    .disabled(voice == "off" || voice == "starting" || voice == "transcribing")
+    .disabled((voice == "off" && model.state.editor == nil) || voice == "starting" || voice == "transcribing")
     .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { drag in
       if drag.translation == .zero, voice == "idle" { model.micPrepare() }
     })
@@ -154,7 +174,7 @@ struct ComposerBar: View {
     let active = primary == .send || primary == .queue || (primary == .stop && model.state.canStop)
     Button {
       switch primary {
-      case .send, .queue: model.submit()
+      case .send, .queue: model.submit(touch: true)
       case .stop: model.stop()
       case .stopping, .sending, .idle: break
       }
@@ -174,7 +194,7 @@ struct ComposerBar: View {
       .foregroundStyle(active ? HubPalette.canvas : HubPalette.inkTertiary)
       .frame(width: 32, height: 32)
       .background(active ? HubPalette.ink : HubPalette.selected, in: Circle())
-      .frame(width: 40, height: Self.control)
+      .frame(width: model.state.editor == nil ? 40 : Self.control, height: Self.control)
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
@@ -196,6 +216,35 @@ struct ComposerBar: View {
     case .stopping: return "Stopping generation"
     case .sending: return "Sending message"
     }
+  }
+}
+
+/// Stable subviews matter more than a matching picture: changing Home into a thread must not
+/// replace the UITextView that owns the keyboard, selection, marked text or undo history.
+private struct PhoneWritingLayout: Layout {
+  var home: CGFloat
+  var animatableData: CGFloat { get { home } set { home = newValue } }
+  private let control: CGFloat = 44
+  private func metrics(_ width: CGFloat, _ subviews: Subviews) -> (CGFloat, CGFloat, CGFloat) {
+    let narrow = max(1, width - 3 * control - 8)
+    let fieldWidth = narrow + (width - narrow) * home
+    let fieldHeight = max(control + 10 * home,
+                          subviews[1].sizeThatFits(.init(width: fieldWidth, height: nil)).height)
+    return (fieldWidth, fieldHeight, fieldHeight + (control + 8) * home)
+  }
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    let width = proposal.width ?? 358
+    return CGSize(width: width, height: metrics(width, subviews).2)
+  }
+  func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    let (w, h, total) = metrics(bounds.width, subviews)
+    let row = bounds.minY + total - control
+    let button = ProposedViewSize(width: control, height: control)
+    subviews[0].place(at: .init(x: bounds.minX, y: row), anchor: .topLeading, proposal: button)
+    subviews[1].place(at: .init(x: bounds.minX + (control + 4) * (1 - home), y: bounds.minY),
+                      anchor: .topLeading, proposal: .init(width: w, height: h))
+    subviews[2].place(at: .init(x: bounds.maxX - 2 * control, y: row), anchor: .topLeading, proposal: button)
+    subviews[3].place(at: .init(x: bounds.maxX - control, y: row), anchor: .topLeading, proposal: button)
   }
 }
 

@@ -56,6 +56,8 @@ export interface NativeComposerState {
   voice: NativeVoicePhase;
   voiceElapsed: number;
   menu: NativeMenuItem[];
+  /** Opt-in 12b, independent of v3 file pickers. Absent in the legacy layout. */
+  editor?: { session: string; home: boolean; micReason?: string };
 }
 
 export type NativePickerSource = "photos" | "camera" | "files";
@@ -70,9 +72,15 @@ export interface NativeAttachedFilePayload {
   uploadId?: string;
 }
 
-export type NativeComposerMessage =
+interface Stamp {
+  session: string;
+  revision: number;
+  pageRevision: number;
+}
+
+export type NativeComposerMessage = Partial<Stamp> & { key?: string } & (
   | { type: "text"; key: string; text: string }
-  | { type: "submit"; key: string; text: string; steer?: boolean }
+  | { type: "submit"; key: string; text: string; steer?: boolean; touch?: boolean; request?: number }
   | { type: "stop" }
   | { type: "mic" }
   | { type: "micPrepare" }
@@ -91,7 +99,7 @@ export type NativeComposerMessage =
       source: NativeAttachmentSource;
       reason: "cancelled" | "denied" | "missing_bytes" | "unavailable";
       detail?: string;
-    };
+    });
 
 interface MessageHandler {
   postMessage: (message: unknown) => unknown;
@@ -99,6 +107,7 @@ interface MessageHandler {
 
 type ComposerWindow = Window & {
   __lukaNativeComposer?: boolean | number;
+  __lukaCalmComposer?: number;
   __lukaComposer?: (message: NativeComposerMessage) => void;
   webkit?: { messageHandlers?: Record<string, MessageHandler | undefined> };
 };
@@ -111,11 +120,75 @@ function composerWindow(win?: Window): ComposerWindow | undefined {
 export function nativeComposerBridge(win?: Window): MessageHandler | null {
   const w = composerWindow(win);
   if (!w?.__lukaNativeComposer) return null;
-  return w.webkit?.messageHandlers?.lukaApp ?? null;
+  const bridge = w.webkit?.messageHandlers?.lukaApp;
+  return typeof bridge?.postMessage === "function" ? bridge : null;
 }
 
 export function hasNativeComposer(win?: Window): boolean {
   return nativeComposerBridge(win) !== null;
+}
+
+export function hasCalmComposer(win?: Window): boolean {
+  return nativeComposerStreamsTidy(win) && composerWindow(win)?.__lukaCalmComposer === 1;
+}
+
+// Never enable attachment pickers by incrementing the editor's version. A bridge may
+// carry the new editor protocol but still need the page's Photos/Camera/Files inputs.
+let nextSession = 0;
+export function composerSession(key: string) {
+  const id = String(++nextSession);
+  let revision = 0;
+  let pageRevision = 0;
+  let request = 0;
+  return {
+    id,
+    receive(message: NativeComposerMessage) {
+      if (message.session !== id || message.key !== key || !Number.isSafeInteger(message.revision)) return false;
+      const incoming = message.revision!;
+      if (message.type === "text") {
+        // A key pressed while a page write was crossing the bridge wins over that write.
+        if (incoming <= revision) return false;
+        revision = incoming;
+        return true;
+      }
+      if (message.pageRevision !== pageRevision || incoming < revision) return false;
+      if (message.type === "submit") {
+        if (!Number.isSafeInteger(message.request) || message.request! <= request) return false;
+        request = message.request!;
+        revision = incoming;
+      }
+      return true;
+    },
+    write(): Stamp { return { session: id, revision, pageRevision: ++pageRevision }; }
+  };
+}
+
+/** F21: engine, project, model and thinking are on the edge. Keep the legacy menu intact. */
+export function phoneWritingMenu(rows: NativeMenuItem[]): NativeMenuItem[] {
+  const attachments = rows.filter(m => m.id.startsWith("attach:"));
+  return [
+    ...attachments.map(m => ({ ...m, section: false })),
+    { id: "newline", title: "New line", symbol: "return", section: attachments.length > 0 },
+    ...rows.filter(m => ["tidy", "copy", "recordings"].includes(m.id)).map(m => ({ ...m, section: false })),
+    ...rows.filter(m => ["steer", "stop"].includes(m.id)).map((m, index) => ({ ...m, section: index === 0 })),
+    ...rows.filter(m => ["compact", "actions"].includes(m.id))
+  ];
+}
+
+export function reportNativeSubmit(message: Extract<NativeComposerMessage, { type: "submit" }>, phase: "composerDispatched" | "composerSettled", target?: string) {
+  const { key, session, revision, request } = message;
+  if (session) post({ cmd: phase, key, session, revision, request, target });
+}
+
+/** A send is not accepted just because the optimistic bubble or an empty editor appeared. */
+export function nativeSendReceipt(message: Extract<NativeComposerMessage, { type: "submit" }>) {
+  const { key, session, revision, request } = message;
+  let accepted = false;
+  return (target: string) => {
+    if (!session || accepted) return;
+    accepted = true;
+    post({ cmd: "composerAccepted", key, session, revision, request, target });
+  };
 }
 
 function post(message: Record<string, unknown>, win?: Window): void {
@@ -130,8 +203,8 @@ export function postNativeComposerState(state: NativeComposerState, win?: Window
   post({ cmd: "composer", state }, win);
 }
 
-export function postNativeComposerText(key: string, text: string, focus = false, win?: Window): void {
-  post({ cmd: "composerText", key, text, focus }, win);
+export function postNativeComposerText(key: string, text: string, focus = false, win?: Window, stamp?: Stamp): void {
+  post({ cmd: "composerText", key, text, focus, ...stamp }, win);
 }
 
 /** How often the streaming words reach the native field: about 12 times a second. */
@@ -168,8 +241,8 @@ export type NativeTidyMessage =
   /** The frame row closed: the bar, which held its height since the press, sizes to its text again. */
   | { phase: "release"; key: string };
 
-export function postNativeComposerTidy(message: NativeTidyMessage, win?: Window): void {
-  post({ cmd: "composerTidy", ...message }, win);
+export function postNativeComposerTidy(message: NativeTidyMessage, win?: Window, stamp?: Partial<Stamp>): void {
+  post({ cmd: "composerTidy", ...message, ...stamp }, win);
 }
 
 /**
