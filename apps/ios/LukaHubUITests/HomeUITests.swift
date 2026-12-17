@@ -389,6 +389,47 @@ final class HomeUITests: HubUITestCase {
     print("BOUNDARY-PROOF resumed=\(early) home=\(late)")
   }
 
+  /// Local search (ADR 0075 F29, audit 05 session 07): an empty search starts with recent work,
+  /// a word only a reply says finds its thread with the words around it, and opening the result
+  /// lands in that thread at the reply. Developer commands stay out of the empty list.
+  func testLocalSearch() throws {
+    let fixture = ProcessInfo.processInfo.environment["QA_CALM"] ?? ""
+    try XCTSkipIf(fixture != "idle" && fixture != "active", "Search runs on the idle or active fixture")
+    launch(["-calmUi", "YES"])
+    XCTAssertTrue(moreTools.waitForExistence(timeout: 15))
+    let probe = app.staticTexts["sheet-probe"]
+    func any(_ format: String, _ label: String) -> XCUIElement {
+      app.webViews.descendants(matching: .any).matching(NSPredicate(format: format, label)).firstMatch
+    }
+    tapAtCentre(moreTools)
+    wait("More tools") { probe.exists && probe.label.hasPrefix("sheet=tools ") }
+    idle(0.6)
+    tapAtCentre(app.webViews.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Search or jump to")).firstMatch)
+    let palette = app.otherElements.matching(NSPredicate(format: "label == %@", "Command palette, web dialog")).firstMatch
+    wait("the search sheet", timeout: 10) { palette.exists }
+    idle(1.2)
+    XCTAssertTrue(any("label == %@", "Recent").exists, "an empty search starts with recent work")
+    XCTAssertFalse(any("label BEGINSWITH %@", "Ask @").exists, "no personas in the empty list")
+    XCTAssertFalse(any("label == %@", "Review chains").exists, "no review chains in the empty list")
+    shot("search-empty")
+
+    let input = any("label == %@", "Search threads, messages and actions")
+    XCTAssertTrue(input.waitForExistence(timeout: 5))
+    if !app.keyboards.firstMatch.exists { tapAtCentre(input) }
+    wait("the keyboard") { self.app.keyboards.firstMatch.exists }
+    app.typeText("consecutive")
+    let result = any("label CONTAINS %@", "Count consecutive practice days")
+    wait("a passage from the reply", timeout: 8) { result.exists }
+    XCTAssertTrue(any("label == %@", "In messages").exists)
+    shot("search-passage")
+    print("SEARCH-PROOF passage=\(result.label)")
+
+    tapAtCentre(result)
+    wait("the thread at the reply", timeout: 15) { !palette.exists && self.pageText("Count consecutive practice days. A missed day resets the streak.").exists }
+    idle(0.8)
+    shot("search-jumped")
+  }
+
   /// Rotation with a draft and an open sheet: nothing is lost on the way back. In landscape the
   /// page is 874 pt wide; with Calm UI it keeps the phone's screens and bar (ADR 0075 F69), and
   /// legacy draws its wide layout as before. Portrait before and after must keep the draft, the
