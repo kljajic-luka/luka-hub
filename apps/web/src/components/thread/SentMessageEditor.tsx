@@ -17,8 +17,8 @@ export function focusSentEditor(messageId: string): void {
 
 function focusPencil(messageId: string): void {
   window.requestAnimationFrame(() => {
-    document
-      .querySelector<HTMLButtonElement>(`[data-message-id="${CSS.escape(messageId)}"] button[aria-label="${SENT_EDIT_LABEL}"]`)
+    const row = document.querySelector(`[data-message-id="${CSS.escape(messageId)}"]`);
+    row?.querySelector<HTMLElement>(`[data-sent-disclosure], button[aria-label="${SENT_EDIT_LABEL}"]`)
       ?.focus({ preventScroll: true });
   });
 }

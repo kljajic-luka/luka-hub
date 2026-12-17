@@ -27,10 +27,11 @@ const sent = (id: string, content: string): ThreadMessage => ({
   createdAt: "2026-12-16T10:00:00.000Z"
 });
 
-const list = (messages: ThreadMessage[]) =>
+const list = (messages: ThreadMessage[], touchActions = false) =>
   renderToStaticMarkup(
     createElement(MessageList, {
       messages,
+      touchActions,
       pendingGrokRequests: [],
       personas: [],
       busy: false,
@@ -47,6 +48,14 @@ const list = (messages: ThreadMessage[]) =>
   );
 
 describe("editing a sent message (ADR 0075 F67)", () => {
+  it("starts with just the words on touch, including the latest sent message", () => {
+    const html = list([sent("u-1", "Count practice days")], true);
+    expect(html).toContain("Count practice days");
+    expect(html).not.toContain('aria-label="Edit as new message"');
+    expect(html).not.toContain('aria-label="Copy message"');
+    expect(html).toContain('aria-expanded="false"');
+  });
+
   it("offers an edit as a new message, never the old Edit and resend", () => {
     const html = list([sent("u-1", "Count practice days")]);
     expect(html).toContain('aria-label="Edit as new message"');

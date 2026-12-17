@@ -18,7 +18,6 @@ import { createPortal } from "react-dom";
 import * as Dialog from "@radix-ui/react-dialog";
 import {
   AlertTriangle,
-  ArrowDown,
   ArrowUp,
   Check,
   ChevronDown,
@@ -75,6 +74,7 @@ import { HomeSoot } from "./mascot/homeSoot.ts";
 import { LivingBuddy } from "./components/LivingBuddy.tsx";
 import { MessageList } from "./components/MessageList.tsx";
 import { useAutoRunPage } from "./hooks/useAutoRunPage.ts";
+import { LatestDock } from "./components/thread/ThreadReading.tsx";
 import { useThreadScrollLock } from "./hooks/useThreadScrollLock.ts";
 import { nextNeedsYou, postNeedsYouBadge, statusQueues } from "./utils/needsYou.ts";
 import { useRunActivity } from "./hooks/useRunActivity.ts";
@@ -6150,6 +6150,7 @@ export function App() {
                       density={density}
                       calm={calmUi}
                       calmSheet={narrow}
+                      touchActions={touchOnly || phoneDevice}
                       onRunFooterSeen={handleRunFooterSeen}
                       onQueueAsAutoRun={openAutoRunInput}
                       pendingGrokRequests={pendingGrokRequests}
@@ -6280,17 +6281,14 @@ export function App() {
               </main>
               {!jobPage && <PromptRail prompts={prompts} active={activePrompt} onJump={jumpToPrompt} />}
               {!isNearBottom && messages.length > 0 && (
-                <div className="pointer-events-none absolute inset-x-0 bottom-3 z-20 flex justify-center px-4">
-                  <button
-                    type="button"
-                    aria-label="Jump to latest"
-                    className="btn min-h-[44px] min-w-[44px] anim-rise pointer-events-auto !rounded-full bg-surface-overlay px-3.5 shadow-[var(--shadow-elevated)] hairline"
-                    onClick={(event) => jumpToLatest(event.detail === 0)}
-                  >
-                    <ArrowDown className="h-3.5 w-3.5" aria-hidden />
-                    {busy ? "Streaming…" : "Jump to latest"}
-                  </button>
-                </div>
+                <LatestDock
+                  key={activeViewKey}
+                  scrollRef={mainScrollRef}
+                  tail={messages.at(-1)}
+                  busy={busy}
+                  touch={touchOnly || phoneDevice}
+                  onJump={jumpToLatest}
+                />
               )}
             </div>
 
