@@ -18,7 +18,7 @@ const PROJECT_ROW_LIMIT = 8;
 // The mock's values in px (calm-and-fun-02.html, `.mac aside`): a rem is 13 px here, so a
 // spacing step such as `gap-2` would come out at 81% of the mock.
 const ROW =
-  "relative my-px flex h-[var(--tap-min)] w-full items-center gap-[10px] rounded-sm px-[9px] text-left text-ui transition-colors lg:h-[var(--row-h)]";
+  "relative my-px flex h-[var(--tap-min)] w-full items-center gap-[10px] rounded-sm px-[9px] text-left text-ui dock-type transition-colors lg:h-[var(--row-h)]";
 
 const colourName = (color: ProjectColor) => color[0]!.toUpperCase() + color.slice(1);
 const DOT: Record<ProjectColor, string> = {
@@ -339,7 +339,7 @@ export function CalmSidebar({
                         aria-label={[isOpen ? `Close ${ws.name}` : `Open ${ws.name}`, ...(draftDestination === ws.id ? ["the draft goes here"] : []), ...states.map((s) => CALM_STATE_WORD[s])].join(", ")}
                         aria-describedby={describedBy}
                         title={[ws.name, ...notes].join("\n")}
-                        className="flex h-full min-w-0 flex-1 items-center gap-[6px] rounded-sm px-[9px] text-left text-ui"
+                        className="flex h-full min-w-0 flex-1 items-center gap-[6px] rounded-sm px-[9px] text-left text-ui dock-type"
                       >
                         <ChevronRight
                           aria-hidden

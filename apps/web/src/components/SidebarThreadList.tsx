@@ -353,7 +353,7 @@ function ThreadRow({
           {spokenState && <span className="sr-only">{spokenState}: </span>}
           <span
             key={t.title}
-            className={`min-w-0 flex-1 animate-[fade-in_240ms_ease-out] truncate text-ui ${calm ? calmTitleClass(active) : rowTitleClass(row.state)} ${clampWords ? "line-clamp-1 whitespace-normal! text-clip!" : ""}`}
+            className={`min-w-0 flex-1 animate-[fade-in_240ms_ease-out] truncate text-ui dock-type ${calm ? calmTitleClass(active) : rowTitleClass(row.state)} ${clampWords ? "line-clamp-1 whitespace-normal! text-clip!" : ""}`}
           >
             {/* The line clamp can hide a whole inline box when a word will not fit. */}
             {clampWords ? t.title.split(/(\s+)/).map((part, index) =>
@@ -538,7 +538,7 @@ export function SidebarThreadList({
                   aria-controls={listId}
                   title={isFolded ? `Show ${group.label}` : `Fold ${group.label}`}
                   onClick={() => toggleGroup(group.id)}
-                  className="flex h-[var(--tap-min)] w-full items-center gap-2 rounded-sm px-2 text-left text-ui font-semibold text-fg transition-colors hover:bg-surface-hover lg:h-[var(--row-h)]"
+                  className="flex h-[var(--tap-min)] w-full items-center gap-2 rounded-sm px-2 text-left text-ui dock-type font-semibold text-fg transition-colors hover:bg-surface-hover lg:h-[var(--row-h)]"
                 >
                   <StateGlyph state={SUMMARY_GLYPH[group.id]!} />
                   <span className="min-w-0 flex-1 truncate">{group.label}</span>
@@ -623,7 +623,7 @@ export function SidebarThreadList({
                   data-craft="sidebar-row"
                   data-nav-row=""
                   onClick={() => setShowAll(true)}
-                  className={`flex h-[var(--tap-min)] w-full items-center rounded-sm text-left text-ui text-fg-3 transition-colors hover:bg-surface-hover hover:text-fg lg:h-[var(--row-h)] ${calm ? `my-px font-[450] ${CALM_SLOT} pr-[9px]` : "mt-0.5 gap-2 px-2"}`}
+                  className={`flex h-[var(--tap-min)] w-full items-center rounded-sm text-left text-ui dock-type text-fg-3 transition-colors hover:bg-surface-hover hover:text-fg lg:h-[var(--row-h)] ${calm ? `my-px font-[450] ${CALM_SLOT} pr-[9px]` : "mt-0.5 gap-2 px-2"}`}
                 >
                   <span aria-hidden className={calm ? "status-slot status-slot-mini" : "status-slot"} />
                   Show {hiddenCount} older…
