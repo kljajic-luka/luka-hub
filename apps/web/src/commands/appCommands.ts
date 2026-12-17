@@ -39,6 +39,11 @@ export interface AppCommand {
   checked?: boolean;
   /** In the menus only: the palette doesn't list "open the palette". */
   menuOnly?: boolean;
+  /**
+   * For building the hub, not for using it (S06): out of the palette's empty list, found by
+   * typing, and unchanged in the menus.
+   */
+  advanced?: boolean;
   run: (via?: CommandSource) => void;
 }
 
@@ -123,7 +128,7 @@ export function buildCommands(s: CommandState, actions: () => CommandActions): A
   const list: AppCommand[] = [
     { id: "search", group: "Navigation", label: "Search or jump to", menuTitle: "Search or Jump To…", menu: "view", section: 0, shortcut: cmd("KeyK"), menuOnly: true, run: () => actions().openPalette() },
 
-    ...s.chains.map((c): AppCommand => ({ id: `chain-${c.id}`, group: "Review chains", label: c.label, hint: c.description, menuTitle: `${c.label}…`, menu: "agent", section: 2, submenu: "Review Chains", run: () => actions().openChain(c.id) })),
+    ...s.chains.map((c): AppCommand => ({ id: `chain-${c.id}`, group: "Review chains", label: c.label, hint: c.description, menuTitle: `${c.label}…`, menu: "agent", section: 2, submenu: "Review Chains", advanced: true, run: () => actions().openChain(c.id) })),
 
     { id: "home", group: "Navigation", label: s.macInbox ? "Inbox" : "Go home", menuTitle: s.macInbox ? "Inbox" : "Home", ...(s.macInbox ? { shortcut: cmd("Digit1") } : {}), menu: "go", section: 0, run: () => actions().goHome() },
     { id: "new-thread", group: "Navigation", label: "New thread", menuTitle: "New Thread", menu: "file", section: 0, shortcut: cmd("KeyN"), run: () => actions().newThread() },
@@ -134,7 +139,8 @@ export function buildCommands(s: CommandState, actions: () => CommandActions): A
       id: `ws-${w.id}`,
       group: "Projects",
       label: w.name,
-      hint: w.kind === "brain" ? "~/luka-brain" : w.kind === "scratch" ? "Brainstorms, read-only" : w.path,
+      // A project's name is enough to find it; a folder path reads as a developer tool (S06).
+      hint: w.kind === "brain" ? "Shared notes" : w.kind === "scratch" ? "Brainstorms, read-only" : undefined,
       menu: "go",
       section: 1,
       checked: s.inThread && w.id === s.activeWorkspaceId,
@@ -164,11 +170,11 @@ export function buildCommands(s: CommandState, actions: () => CommandActions): A
     ...(s.calmUi && s.inThread
       ? [{ id: "hand-off", group: "Agents", label: "Hand off the latest reply", hint: "Pick who continues", menuTitle: "Hand Off Latest Reply…", menu: "agent", section: 0, shortcut: cmd("KeyH", { shift: true }), run: () => actions().handOffLatest?.() } satisfies AppCommand]
       : []),
-    ...s.personas.map((p): AppCommand => ({ id: `persona-${p.id}`, group: "Agents", label: `Ask ${p.handle}`, hint: p.role, menu: "agent", section: 1, run: () => actions().selectAgent("persona", p.id) })),
+    ...s.personas.map((p): AppCommand => ({ id: `persona-${p.id}`, group: "Agents", label: `Ask ${p.handle}`, hint: p.role, menu: "agent", section: 1, advanced: true, run: () => actions().selectAgent("persona", p.id) })),
 
     { id: "cap-idea", group: "Capture", label: "Capture idea", menuTitle: "Capture Idea…", menu: "file", section: 1, run: () => actions().capture("idea") },
-    { id: "cap-adr", group: "Capture", label: "Draft ADR", menuTitle: "Draft ADR…", menu: "file", section: 1, run: () => actions().capture("adr") },
-    { id: "cap-state", group: "Capture", label: "Update STATE.md", menuTitle: "Update STATE.md…", menu: "file", section: 1, run: () => actions().capture("state") },
+    { id: "cap-adr", group: "Capture", label: "Draft ADR", menuTitle: "Draft ADR…", menu: "file", section: 1, advanced: true, run: () => actions().capture("adr") },
+    { id: "cap-state", group: "Capture", label: "Update STATE.md", menuTitle: "Update STATE.md…", menu: "file", section: 1, advanced: true, run: () => actions().capture("state") },
     {
       id: "distill-review",
       group: "Capture",
@@ -176,21 +182,22 @@ export function buildCommands(s: CommandState, actions: () => CommandActions): A
       menuTitle: s.pendingReviewCount > 0 ? `Distill & Review (${s.pendingReviewCount} Pending)…` : "Distill Thread & Review…",
       menu: "file",
       section: 1,
+      advanced: s.pendingReviewCount === 0,
       run: () => actions().distillReview()
     },
-    { id: "friction", group: "Capture", label: "This got in my way", hint: "Adds a note to the auto-run queue", menuTitle: "This Got in My Way…", menu: "file", section: 1, run: () => actions().logFriction?.() },
+    { id: "friction", group: "Capture", label: "This got in my way", hint: "Adds a note to the auto-run queue", menuTitle: "This Got in My Way…", menu: "file", section: 1, advanced: true, run: () => actions().logFriction?.() },
     ...(s.calmUi
-      ? [{ id: "annoying-effect", group: "Capture", label: "That effect was annoying", hint: "Counts the last hop, wave or sound on this device", menuTitle: "That Effect Was Annoying", menu: "file", section: 1, shortcut: cmd("KeyX", { alt: true }), run: () => actions().markAnnoyingEffect?.() } satisfies AppCommand]
+      ? [{ id: "annoying-effect", group: "Capture", label: "That effect was annoying", hint: "Counts the last hop, wave or sound on this device", menuTitle: "That Effect Was Annoying", menu: "file", section: 1, advanced: true, shortcut: cmd("KeyX", { alt: true }), run: () => actions().markAnnoyingEffect?.() } satisfies AppCommand]
       : []),
-    { id: "new-decision", group: "Capture", label: "Record decision", menuTitle: "Record Decision…", menu: "file", section: 1, run: () => actions().newDecision() },
+    { id: "new-decision", group: "Capture", label: "Record decision", menuTitle: "Record Decision…", menu: "file", section: 1, advanced: true, run: () => actions().newDecision() },
     ...(s.inThread
-      ? [{ id: "brainstorm", group: "Capture", label: s.brainstorm ? "Not a brainstorm" : "Brainstorm: say back at the end", hint: "Say-Back on this Mac", menuTitle: "Brainstorm Thread", checked: Boolean(s.brainstorm), menu: "file", section: 1, run: () => actions().toggleBrainstorm?.() } satisfies AppCommand,
-         { id: "re-explained", group: "Capture", label: s.reExplained ? "Unmark: had to re-explain myself" : "I had to re-explain myself here", hint: "Counts in the Sunday brain health", menuTitle: "Had to Re-explain Myself", checked: Boolean(s.reExplained), menu: "file", section: 1, run: () => actions().toggleReExplained?.() } satisfies AppCommand]
+      ? [{ id: "brainstorm", group: "Capture", label: s.brainstorm ? "Not a brainstorm" : "Brainstorm: say back at the end", hint: "Say-Back on this Mac", menuTitle: "Brainstorm Thread", checked: Boolean(s.brainstorm), menu: "file", section: 1, advanced: true, run: () => actions().toggleBrainstorm?.() } satisfies AppCommand,
+         { id: "re-explained", group: "Capture", label: s.reExplained ? "Unmark: had to re-explain myself" : "I had to re-explain myself here", hint: "Counts in the Sunday brain health", menuTitle: "Had to Re-explain Myself", checked: Boolean(s.reExplained), menu: "file", section: 1, advanced: true, run: () => actions().toggleReExplained?.() } satisfies AppCommand]
       : []),
 
-    { id: "sync-brain", group: "Git and brain", label: "Sync Global Brain", menu: "file", section: 2, run: () => actions().syncBrain() },
-    { id: "brain-digest", group: "Git and brain", label: "Weekly brain digest", hint: "Records from your walks", menuTitle: "Weekly Brain Digest", menu: "file", section: 2, run: () => actions().openBrainDigest?.() },
-    { id: "grok-safe-pack", group: "Git and brain", label: "Copy Grok-safe pack", hint: "For a Grok Private Chat", menuTitle: "Copy Grok-Safe Pack", menu: "file", section: 2, run: () => actions().copyGrokSafePack?.() },
+    { id: "sync-brain", group: "Git and brain", label: "Sync Global Brain", menu: "file", section: 2, advanced: true, run: () => actions().syncBrain() },
+    { id: "brain-digest", group: "Git and brain", label: "Weekly brain digest", hint: "Records from your walks", menuTitle: "Weekly Brain Digest", menu: "file", section: 2, advanced: true, run: () => actions().openBrainDigest?.() },
+    { id: "grok-safe-pack", group: "Git and brain", label: "Copy Grok-safe pack", hint: "For a Grok Private Chat", menuTitle: "Copy Grok-Safe Pack", menu: "file", section: 2, advanced: true, run: () => actions().copyGrokSafePack?.() },
     // ⇧⌘D as in Claude Code desktop; ⌥⌘1–4 are the inspector's four views (report 5.4).
     { id: "diff-drawer", group: "Git and brain", label: "Review changes", menuTitle: "Review Changes", menu: "view", section: 2, shortcut: cmd("KeyD", { shift: true }), aliases: [cmd("Digit1", { alt: true })], run: () => actions().openInspector("changes") },
 
@@ -213,10 +220,10 @@ export function buildCommands(s: CommandState, actions: () => CommandActions): A
       : []),
 
     { id: "toggle-theme", group: "Preferences", label: s.theme === "dark" ? "Light appearance" : "Dark appearance", menuTitle: s.theme === "dark" ? "Use Light Appearance" : "Use Dark Appearance", menu: "view", section: 3, run: () => actions().toggleTheme() },
-    { id: "toggle-calm-ui", group: "Preferences", label: "Toggle Calm UI", hint: s.calmUi ? "On · Return to the original layout" : "Off · Use the calm layout", menuTitle: s.calmUi ? "Turn Calm UI Off" : "Turn Calm UI On", menu: "view", section: 3, run: () => actions().toggleCalmUi() },
+    { id: "toggle-calm-ui", group: "Preferences", label: "Toggle Calm UI", hint: s.calmUi ? "On · Return to the original layout" : "Off · Use the calm layout", menuTitle: s.calmUi ? "Turn Calm UI Off" : "Turn Calm UI On", menu: "view", section: 3, advanced: true, run: () => actions().toggleCalmUi() },
     { id: "toggle-sound", group: "Preferences", label: s.soundEnabled ? "Turn sounds off" : "Turn sounds on", hint: "Sent, needs you, done", menuTitle: s.soundEnabled ? "Turn Sounds Off" : "Turn Sounds On", menu: "view", section: 3, run: () => actions().toggleSound() },
     ...(s.mascotLab
-      ? [{ id: "mascot-lab", group: "Preferences", label: "Open Mascot Lab", hint: "Pixel rig & motion", menu: "view", section: 3, run: () => actions().openMascotLab() } satisfies AppCommand]
+      ? [{ id: "mascot-lab", group: "Preferences", label: "Open Mascot Lab", hint: "Pixel rig & motion", menu: "view", section: 3, advanced: true, run: () => actions().openMascotLab() } satisfies AppCommand]
       : [])
   ];
   return list;

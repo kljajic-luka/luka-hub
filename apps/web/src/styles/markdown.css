@@ -232,3 +232,16 @@
   margin-right: 0.4em;
   accent-color: var(--color-accent-fg);
 }
+
+/* The passage a message search opened (ADR 0075 F29): a still tint, cleared by the next tap or key. */
+[data-search-hit] {
+  background: var(--color-accent-tint);
+  border-radius: 6px;
+  box-shadow: 0 0 0 4px var(--color-accent-tint);
+}
+/* A sent message keeps its own bubble shape. */
+[data-message-text][data-search-hit] {
+  background: color-mix(in oklab, var(--color-accent) 16%, var(--color-surface-raised));
+  border-radius: 1rem 1rem 0.25rem 1rem;
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--color-accent) 55%, transparent);
+}
