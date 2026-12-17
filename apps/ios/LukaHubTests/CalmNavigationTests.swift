@@ -62,7 +62,7 @@ final class CalmNavigationTests: XCTestCase {
     XCTAssertTrue(sheet.large)
     sheet.open("file", large: true, retarget: true)
     XCTAssertFalse(sheet.resize(large: false, generation: first))
-    sheet.userClosed(generation: first)
+    sheet.userClosed(.web, generation: first)
     XCTAssertEqual(sheet.id, "file")
     sheet.open("inspector", large: true, retarget: true)
     XCTAssertTrue(sheet.large)
@@ -73,19 +73,89 @@ final class CalmNavigationTests: XCTestCase {
     sheet.open("projects", large: true, retarget: true)
     XCTAssertNil(sheet.didDismiss())
     XCTAssertEqual(sheet.id, "projects")
-    sheet.userClosed(generation: sheet.generation)
+    sheet.userClosed(.web, generation: sheet.generation)
     XCTAssertEqual(sheet.didDismiss(), "projects")
     XCTAssertNil(sheet.didDismiss())
     sheet.open("inbox", large: true, retarget: true)
-    sheet.userClosed(generation: sheet.generation)
+    sheet.userClosed(.web, generation: sheet.generation)
     sheet.close()
     XCTAssertNil(sheet.didDismiss())
     sheet.open("inbox", large: true, retarget: true)
-    sheet.userClosed(generation: sheet.generation)
+    sheet.userClosed(.web, generation: sheet.generation)
     sheet.open("inbox", large: false, retarget: true)
     XCTAssertNil(sheet.didDismiss())
     XCTAssertEqual(sheet.id, "inbox")
     XCTAssertFalse(sheet.large)
+  }
+
+  /// F11: a closing sheet slides away with its content, and the page hears of it once.
+  func testAClosingSheetKeepsItsContentUntilItIsGone() {
+    var sheet = SheetSession()
+    XCTAssertFalse(sheet.close(), "nothing on screen, no picture")
+    sheet.open("inspector", large: false, retarget: true)
+    XCTAssertEqual(sheet.presented, .web)
+    XCTAssertTrue(sheet.hostsWebView)
+    // The page closes it (its X): the web view stays in the sheet, under a picture, until it is gone.
+    XCTAssertTrue(sheet.close())
+    XCTAssertNil(sheet.presented)
+    XCTAssertTrue(sheet.hostsWebView)
+    XCTAssertEqual(sheet.coverID, "inspector")
+    XCTAssertTrue(sheet.isActive, "a sheet on its way out still blocks the edge Back")
+    XCTAssertNil(sheet.didDismiss(), "the page closed it itself: nothing to report")
+    XCTAssertFalse(sheet.hostsWebView)
+    XCTAssertNil(sheet.coverID)
+    XCTAssertFalse(sheet.isActive)
+
+    // The reader swipes it away: the live content rides the sheet down, then one report.
+    sheet.open("inspector", large: false, retarget: true)
+    sheet.userClosed(.web, generation: sheet.generation)
+    XCTAssertNil(sheet.presented)
+    XCTAssertTrue(sheet.hostsWebView)
+    XCTAssertNil(sheet.coverID, "nothing was taken away: no picture")
+    XCTAssertEqual(sheet.didDismiss(), "inspector")
+    XCTAssertNil(sheet.didDismiss())
+
+    // Opened again while it leaves: the same live content, no picture over it.
+    sheet.open("inspector", large: false, retarget: true)
+    XCTAssertTrue(sheet.close())
+    sheet.open("inspector", large: false, retarget: true)
+    XCTAssertNil(sheet.coverID)
+    XCTAssertEqual(sheet.presented, .web)
+    XCTAssertNil(sheet.didDismiss())
+    XCTAssertEqual(sheet.presented, .web, "still wanted after the old one left")
+    XCTAssertTrue(sheet.hostsWebView)
+  }
+
+  /// F36: one presenter. Settings waits for the page's sheet to leave, and that sheet comes back.
+  func testOneSheetAtATimeAndSettingsTakesItsTurn() {
+    var sheet = SheetSession()
+    sheet.showSettings()
+    XCTAssertEqual(sheet.presented, .settings)
+    XCTAssertFalse(sheet.hostsWebView)
+    // The page asks for a sheet while Settings is up: it waits.
+    sheet.open("output", large: true, retarget: true)
+    XCTAssertEqual(sheet.presented, .settings)
+    XCTAssertFalse(sheet.hostsWebView)
+    sheet.userClosed(.settings, generation: sheet.generation)
+    XCTAssertNil(sheet.presented, "Settings leaves first")
+    XCTAssertNil(sheet.didDismiss(), "closing Settings tells the page nothing")
+    XCTAssertEqual(sheet.presented, .web)
+    XCTAssertTrue(sheet.hostsWebView)
+
+    // Settings from inside the page's sheet (Health, iPhone app settings): the sheet steps
+    // aside without closing in the page, then comes back when Settings closes.
+    sheet.showSettings()
+    XCTAssertNil(sheet.presented)
+    XCTAssertTrue(sheet.hostsWebView, "the page's sheet leaves with its content")
+    sheet.open("output", large: true, retarget: false)
+    XCTAssertNil(sheet.didDismiss(), "stepping aside is not a dismissal")
+    XCTAssertEqual(sheet.presented, .settings)
+    XCTAssertEqual(sheet.id, "output")
+    sheet.userClosed(.settings, generation: sheet.generation)
+    XCTAssertNil(sheet.didDismiss())
+    XCTAssertEqual(sheet.presented, .web)
+    XCTAssertEqual(sheet.id, "output")
+    XCTAssertTrue(sheet.large)
   }
 
   // MARK: native destinations (ADR 0073 NavA)

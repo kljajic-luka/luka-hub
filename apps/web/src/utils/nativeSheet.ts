@@ -84,6 +84,16 @@ export function createSheetStack(post: (message: Record<string, unknown>) => voi
       entries = entries.filter((e) => e.id !== id);
       if (entries.length !== before) sync(wasTop);
     },
+    /**
+     * The sheet's content now needs the full height (ADR 0075 F40: Files and Changes): it grows
+     * in place, without closing. It never shrinks on its own; going back keeps what the reader has.
+     */
+    grow(id: string): void {
+      const entry = entries.find((e) => e.id === id);
+      if (!entry || entry.detent === "large") return;
+      entries = entries.map((e) => (e.id === id ? { ...e, detent: "large" } : e));
+      if (top()?.id === id && !suspended) sync(true);
+    },
     /** The reader dragged a sheet to another height: coming back to it keeps that height. */
     resized(id: string, detent: SheetDetent): void {
       entries = entries.map((e) => (e.id === id ? { ...e, detent } : e));
@@ -181,6 +191,11 @@ export function nativeSheetRoot(): HTMLElement | null {
   if (!hasNativeSheet()) return null;
   if (host === undefined) host = openHost();
   return host?.root ?? null;
+}
+
+/** The open native sheet `id` needs the full height now (see `grow`). */
+export function growNativeSheet(id: string): void {
+  stack.grow(id);
 }
 
 /** Shows `entry` in the native sheet; the returned function closes it. */

@@ -52,6 +52,8 @@ M01, NavA, F09, F10, F52, F69. S21. Run the native destinations kickoff. Keep Ho
 
 M03, F11, F36, F40. Extend SheetModel and the existing presenter to own one active iPhone sheet. Migrate remaining presenter entry points without duplicating content or state. Test native and web combinations, touch outside, retained dismissal content and VoiceOver isolation. Open quick summaries at half height and Files and Changes at full height. Preserve the underlying position and the scope guard from 03.
 
+**Status:** built 2026-12-17. Closing a sheet moved its content out before the sheet slid, the thread behind a half sheet still took touches (a tap outside did nothing, or went to the page), Settings could not open from inside a sheet, and Files stayed at half height. The app now has one presenter for the page's sheet and Settings; content leaves with the sheet, a touch outside closes it, Files and Changes grow to full height, and the review opens in the same sheet.
+
 ### 06. Home, attention and Projects
 
 M02, F14, F16, F17, F18, F23, F24, F25, F26, F65. S03, S04. Apply NavA to the shared projection, Mac Inbox and phone Home. Group actual work and fresh reports. Test two unique recents, one primary action, View all count, no projects, multiple failures, draft plus failure and a running task. Fold other projects and restore expansion. Route directly to the object. Remove duplicate report text, separate empty-state buttons and move update affordances into Settings. Verify R01 through R27. Update B01, CU16 and CU18.

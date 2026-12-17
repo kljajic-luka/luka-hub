@@ -29,7 +29,9 @@ final class SheetUITests: HubUITestCase {
   private var sheetTop: CGFloat { app.staticTexts["Session"].frame.minY }
   private var screen: CGRect { app.windows.firstMatch.frame }
 
-  func test01_inspectorOpensAtHalfHeightAndTheThreadStaysUsable() {
+  /// ADR 0075 F36: only the sheet is live. The page behind is out of reach (touch and VoiceOver),
+  /// and a touch there closes the sheet without doing anything else.
+  func test01_inspectorOpensAtHalfHeightAndOnlyTheSheetIsLive() {
     launch()
     openThread("Onboarding copy for the first lesson")
     openInspector()
@@ -40,14 +42,19 @@ final class SheetUITests: HubUITestCase {
     print("F5-PROOF inspector detent=\(v.detent) paint=\(Int(v.paint))ms top=\(Int(sheetTop))/\(Int(screen.height))")
     shot("sheet-inspector-medium")
 
-    // The thread behind is live: open the drawer and switch thread with the sheet still up.
-    app.webViews.buttons["Open projects and threads"].tap()
-    let row = app.webViews.buttons.matching(NSPredicate(format: "label CONTAINS %@", ": Lesson plan for week two")).firstMatch
-    XCTAssertTrue(row.waitForExistence(timeout: 10), "the page behind the sheet took no touch")
-    row.tap()
-    XCTAssertTrue(app.webViews.buttons["Lesson plan for week two"].waitForExistence(timeout: 10), "the thread behind the sheet did not change")
-    XCTAssertTrue(app.staticTexts["Session"].exists, "the sheet should still be up")
-    shot("sheet-thread-switched-behind")
+    // A touch on the page's own drawer button, dimmed behind the sheet: it closes the sheet,
+    // the page hears it once, and the drawer does not open. (XCUITest calls web content behind a
+    // sheet hittable, so the touch itself is the check.)
+    let drawer = app.webViews.buttons["Open projects and threads"].frame
+    app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: drawer.midX, dy: drawer.midY)).tap()
+    wait("the sheet to go") { !self.sheetProbe.exists }
+    wait("the page to hear and unmount the inspector") { !self.app.staticTexts["Session"].exists }
+    RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+    XCTAssertFalse(app.webViews.buttons.matching(NSPredicate(format: "label CONTAINS %@", ": Lesson plan for week two")).firstMatch.exists,
+                   "the touch went through to the page")
+    shot("sheet-touch-outside-closed")
+    // Had the page not heard, it would still think the inspector is open and this would do nothing.
+    openInspector()
   }
 
   func test02_swipeDownClosesItAndThePageKnows() {
@@ -152,6 +159,155 @@ final class SheetUITests: HubUITestCase {
     wait("the question to go") { !self.pageText("Delete waveform.svg?").exists }
     XCTAssertTrue(close.exists, "the viewer stays after Cancel")
     XCTAssertEqual(close.frame, closeAt, "Close moved")
+  }
+
+  /// ADR 0073 F11 and M03, ADR 0075 F36 and F40, in Calm with the app's bar (`--calm idle`).
+  /// One sheet at a time, content kept until the sheet is gone, half height for a quick look,
+  /// full height for Files and Changes, the thread behind left where it was.
+  func test06_oneSheetOwnsTheScreen() throws {
+    try XCTSkipIf(ProcessInfo.processInfo.environment["QA_CALM"] != "idle", "Use --calm idle")
+    launch(["-calmUi", "YES"])
+    let projects = app.buttons["nav-projects"]
+    XCTAssertTrue(projects.waitForExistence(timeout: 20), "the bar never appeared")
+    projects.tap()
+    let row = app.webViews.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Practice streaks on the home screen")).firstMatch
+    XCTAssertTrue(row.waitForExistence(timeout: 10))
+    row.tap()
+    let back = app.webViews.buttons["Back to Projects"]
+    XCTAssertTrue(back.waitForExistence(timeout: 10))
+    RunLoop.current.run(until: Date().addingTimeInterval(1))
+    // Something in the thread, to see that it stays where it was.
+    let anchor = app.webViews.staticTexts["How should we count practice days?"].firstMatch
+    XCTAssertTrue(anchor.waitForExistence(timeout: 5))
+    let anchorAt = anchor.frame
+    let inspectorButton = app.webViews.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Open inspector")).firstMatch
+
+    func openQuick() {
+      inspectorButton.tap()
+      XCTAssertTrue(app.buttons["Close inspector"].waitForExistence(timeout: 10), "the inspector never appeared")
+      let session = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Session")).firstMatch
+      if !app.staticTexts["Session"].exists, session.exists { session.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }
+      XCTAssertTrue(app.staticTexts["Session"].waitForExistence(timeout: 10))
+      wait("the inspector at half height") { self.sheetValues()?.id == "inspector" && self.sheetValues()?.detent == "medium" }
+      RunLoop.current.run(until: Date().addingTimeInterval(0.8))
+    }
+
+    // F40: a quick look at half height; the thread behind did not move.
+    openQuick()
+    XCTAssertGreaterThan(sheetTop, screen.height * 0.4)
+    XCTAssertEqual(anchor.frame.minY, anchorAt.minY, accuracy: 1, "the thread behind moved when the inspector opened")
+    shot("own-inspector-half")
+    // F11: a swipe that does not go far enough is cancelled. The same sheet stays, with the
+    // same content, and the page is told nothing.
+    let paintedAt = sheetValues()?.paint
+    let grab = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: screen.midX, dy: sheetTop - 22))
+    grab.press(forDuration: 0.1, thenDragTo: grab.withOffset(CGVector(dx: 0, dy: 70)), withVelocity: .slow, thenHoldForDuration: 0.3)
+    RunLoop.current.run(until: Date().addingTimeInterval(0.8))
+    XCTAssertEqual(sheetValues()?.id, "inspector", "a cancelled swipe closed the sheet")
+    XCTAssertEqual(sheetValues()?.paint, paintedAt, "a cancelled swipe replaced the sheet's content")
+    XCTAssertTrue(app.buttons["Close inspector"].exists, "the page closed the inspector after a cancelled swipe")
+    // F36: only the sheet is live. VoiceOver does not reach the page or the bar behind it.
+    print("F36-PROOF behind the sheet: back exists=\(back.exists) hittable=\(back.exists && back.isHittable) bar exists=\(projects.exists)")
+    print(app.debugDescription.split(separator: "\n").filter { $0.contains("Back to Projects") || $0.contains("nav-projects") || $0.contains("Sheet") }.joined(separator: "\n"))
+
+    // F11: the page's own Close. The sheet leaves with its content: the web view stays in it,
+    // under a picture of what the page has already taken away, until the sheet is gone.
+    print("F11-MARK close \(Date().timeIntervalSince1970)")
+    app.buttons["Close inspector"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    var leaving: [String] = []
+    let until = Date().addingTimeInterval(2)
+    while Date() < until, sheetProbe.exists {
+      let label = sheetProbe.label
+      if label.hasPrefix("sheet=closing") { leaving.append(label) }
+    }
+    print("F11-PROOF while leaving: \(Set(leaving))")
+    XCTAssertTrue(leaving.allSatisfy { $0 == "sheet=closing host=sheet cover=1" }, "the sheet lost its content while leaving: \(Set(leaving))")
+    wait("the sheet to go") { !self.sheetProbe.exists }
+    XCTAssertEqual(anchor.frame.minY, anchorAt.minY, accuracy: 1, "the thread behind moved when the inspector closed")
+
+    // F36: a touch outside closes it. It goes once, and the touch does nothing else: here the
+    // touch lands on the page's Back, which must not go back.
+    openQuick()
+    // The next sheet's probe says how the last one left: its content in it, as a picture.
+    print("F11-PROOF after the page's close: \(sheetProbe.label)")
+    XCTAssertTrue(sheetProbe.label.hasSuffix("left=sheet+cover"), "the closed sheet left empty: \(sheetProbe.label)")
+    let backAt = back.frame
+    app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: backAt.midX, dy: backAt.midY)).tap()
+    wait("the sheet to go") { !self.sheetProbe.exists }
+    wait("the page to hear") { !self.app.buttons["Close inspector"].exists }
+    RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+    XCTAssertTrue(back.exists, "the touch outside went through to the page's Back")
+    XCTAssertTrue(app.buttons["nav-thread"].isSelected, "still the same thread")
+    XCTAssertEqual(anchor.frame.minY, anchorAt.minY, accuracy: 1)
+
+    // F40: Files and Changes take the whole screen, in place; going back keeps it.
+    openQuick()
+    print("F11-PROOF after a touch outside: \(sheetProbe.label)")
+    XCTAssertTrue(sheetProbe.label.hasSuffix("left=sheet"), "the dismissed sheet left empty: \(sheetProbe.label)")
+    app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Files")).firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    wait("Files at full height") { self.sheetValues()?.id == "inspector" && self.sheetValues()?.detent == "large" }
+    RunLoop.current.run(until: Date().addingTimeInterval(0.8))
+    XCTAssertLessThan(app.buttons["Close inspector"].firstMatch.frame.minY, screen.height * 0.25, "Files did not take the screen")
+    shot("own-files-full")
+    app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Session")).firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    XCTAssertTrue(app.staticTexts["Session"].waitForExistence(timeout: 5))
+    XCTAssertEqual(sheetValues()?.detent, "large", "going back does not shrink it under the finger")
+
+    // F36: Settings from inside the sheet (Health, iPhone app settings). One sheet at a time:
+    // the inspector steps aside, Settings shows, and the inspector comes back after.
+    app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Health")).firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    let appSettings = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "iPhone app settings")).firstMatch
+    XCTAssertTrue(appSettings.waitForExistence(timeout: 5))
+    for _ in 0..<6 where !appSettings.isHittable { app.swipeUp() }
+    appSettings.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    let settings = app.navigationBars["Settings"]
+    XCTAssertTrue(settings.waitForExistence(timeout: 5), "Settings did not open from the sheet")
+    XCTAssertFalse(sheetProbe.exists, "two sheets at once")
+    shot("own-settings-over-inspector")
+    app.buttons["Close"].tap()
+    wait("Settings to close") { !settings.exists }
+    wait("the inspector to come back") { self.sheetValues()?.id == "inspector" }
+    XCTAssertTrue(app.buttons["Close inspector"].exists)
+    app.buttons["Close inspector"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    wait("the sheet to go") { !self.sheetProbe.exists }
+    XCTAssertTrue(back.exists, "still the same thread")
+    XCTAssertEqual(anchor.frame.minY, anchorAt.minY, accuracy: 1)
+  }
+
+  /// ADR 0075 F36 and F40 with a real change (`--calm active`): Changes opens full height, and
+  /// Commit… shows the review in the same native sheet instead of a web sheet over a hidden one.
+  func test07_changesAndCommitShareTheOneSheet() throws {
+    try XCTSkipIf(ProcessInfo.processInfo.environment["QA_CALM"] != "active", "Use --calm active")
+    launch(["-calmUi", "YES"])
+    let projects = app.buttons["nav-projects"]
+    XCTAssertTrue(projects.waitForExistence(timeout: 20), "the bar never appeared")
+    projects.tap()
+    let row = app.webViews.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Practice streaks on the home screen")).firstMatch
+    XCTAssertTrue(row.waitForExistence(timeout: 10))
+    row.tap()
+    XCTAssertTrue(app.webViews.buttons["Back to Projects"].waitForExistence(timeout: 10))
+    app.webViews.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Open inspector")).firstMatch.tap()
+    XCTAssertTrue(app.buttons["Close inspector"].waitForExistence(timeout: 10))
+    wait("the inspector") { self.sheetValues()?.id == "inspector" }
+    let changes = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Changes")).firstMatch
+    if changes.exists { changes.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }
+    wait("Changes at full height") { self.sheetValues()?.detent == "large" }
+    let commit = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Commit…")).firstMatch
+    XCTAssertTrue(commit.waitForExistence(timeout: 10), "no Commit… in Changes")
+    RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+    shot("own-changes-full")
+    commit.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    wait("the review to take the sheet") { self.sheetValues()?.id == "review" }
+    RunLoop.current.run(until: Date().addingTimeInterval(0.8))
+    XCTAssertEqual(sheetValues()?.detent, "large")
+    XCTAssertTrue(app.buttons["Close diff drawer"].exists, "the review is not in the native sheet")
+    shot("own-review-in-sheet")
+    app.buttons["Close diff drawer"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    // The page brings the inspector back in the same sheet; a returning sheet reports no new paint.
+    wait("the inspector to come back") { !self.app.buttons["Close diff drawer"].exists && self.app.buttons["Close inspector"].exists }
+    XCTAssertTrue(commit.exists, "Changes came back as it was")
+    app.buttons["Close inspector"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    wait("the sheet to go") { !self.app.buttons["Close inspector"].exists }
   }
 
   /// The way back, and what an older app does: the page draws its own bottom sheet.

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { calmPhoneSupported, createSheetStack, hasNativeSheet, type SheetWindow } from "../src/utils/nativeSheet.ts";
+import { inspectorSheetDetent } from "../src/features/changes-inspector/useInspectorShellState.ts";
 
 function fakeWindow(opts: { flag?: boolean; bridge?: boolean; width?: number }): SheetWindow {
   return {
@@ -56,6 +57,33 @@ describe("native sheets (ADR 0048 F5)", () => {
     stack.open({ id: "review-file", detent: "large", onClose: () => undefined });
     stack.close("review-file");
     expect(posted.at(-1)).toEqual({ cmd: "sheet", open: true, id: "inspector", detent: "large", retarget: true });
+  });
+
+  it("grows in place for Files and Changes, and never shrinks on its own (ADR 0075 F40)", () => {
+    const posted: Record<string, unknown>[] = [];
+    const stack = createSheetStack((m) => posted.push(m));
+    stack.open({ id: "inspector", detent: "medium", onClose: () => undefined });
+    stack.grow("inspector");
+    // One open at full height, never a close in between: the sheet keeps its content and place.
+    expect(posted).toEqual([
+      { cmd: "sheet", open: true, id: "inspector", detent: "medium", retarget: true },
+      { cmd: "sheet", open: true, id: "inspector", detent: "large", retarget: true }
+    ]);
+    stack.grow("inspector");
+    stack.grow("never-opened");
+    expect(posted).toHaveLength(2);
+    // Under another sheet it grows quietly and comes back full height.
+    stack.resized("inspector", "medium");
+    stack.open({ id: "file", detent: "large", onClose: () => undefined });
+    stack.grow("inspector");
+    expect(posted).toHaveLength(3);
+    stack.close("file");
+    expect(posted.at(-1)).toEqual({ cmd: "sheet", open: true, id: "inspector", detent: "large", retarget: true });
+    expect(inspectorSheetDetent("overview")).toBe("medium");
+    expect(inspectorSheetDetent("context")).toBe("medium");
+    expect(inspectorSheetDetent("health")).toBe("medium");
+    expect(inspectorSheetDetent("files")).toBe("large");
+    expect(inspectorSheetDetent("changes")).toBe("large");
   });
 
   it("does not move the sheet when one underneath closes", () => {

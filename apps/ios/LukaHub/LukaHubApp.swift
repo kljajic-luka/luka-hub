@@ -59,9 +59,9 @@ struct ContentView: View {
       }
 
       if let error = model.loadError {
-        OfflineView(message: error, retry: model.load, settings: { model.showSettings = true })
+        OfflineView(message: error, retry: model.load, settings: model.sheets.showSettings)
       } else if !model.hasPainted {
-        ConnectingView(isSlow: model.isSlowLoading, retry: model.load, settings: { model.showSettings = true })
+        ConnectingView(isSlow: model.isSlowLoading, retry: model.load, settings: model.sheets.showSettings)
       }
 
       if !dismissedSigningBanner, let warning = SigningInfo.expiryBannerText {
@@ -75,10 +75,8 @@ struct ContentView: View {
         .padding(.horizontal, 12)
       }
     }
-    .sheet(isPresented: $model.showSettings) {
-      SettingsView(model: model)
-    }
-    .modifier(NativeSheets(model: model.sheets))
+    // One presenter for every sheet, Settings included (ADR 0075 F36).
+    .modifier(NativeSheets(model: model.sheets) { SettingsView(model: model) })
     .onChange(of: scenePhase) { _, phase in
       if phase == .active {
         model.onSceneActive()

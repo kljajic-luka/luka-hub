@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
+  growNativeSheet,
   hasNativeSheet,
   nativeSheetOpen,
   type SheetWindow,
@@ -18,11 +19,19 @@ export function useNativeSheet(open: boolean, onClose: () => void, opts: { id: s
   const close = useRef(onClose);
   close.current = onClose;
   const detent = opts.detent ?? "medium";
+  const opening = useRef(detent);
+  opening.current = detent;
 
   // Before paint, so the app starts presenting in the same frame the content is committed.
+  // The height is read when it opens: a later change must not close and reopen the sheet.
   useLayoutEffect(() => {
     if (!root || !open) return;
-    return presentNativeSheet({ id: opts.id, detent, onClose: () => close.current() });
+    return presentNativeSheet({ id: opts.id, detent: opening.current, onClose: () => close.current() });
+  }, [root, open, opts.id]);
+
+  // Content that needs the full height grows the open sheet in place (ADR 0075 F40).
+  useLayoutEffect(() => {
+    if (root && open && detent === "large") growNativeSheet(opts.id);
   }, [root, open, opts.id, detent]);
 
   return root;

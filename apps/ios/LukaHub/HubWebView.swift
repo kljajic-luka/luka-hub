@@ -14,7 +14,6 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
   /// False until the page posts `firstPaint` (ADR 0048 A4): the web view is revealed only
   /// once it has really painted, so a cold launch shows no white or unstyled frame.
   @Published private(set) var hasPainted = false
-  @Published var showSettings = false
   /// The page's theme ("light" or "dark"); drives the status bar and the app background.
   @Published private(set) var theme: String? = HubSettings.lastTheme
 
@@ -68,7 +67,7 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     #endif
 
     bridge.webView = webView
-    bridge.openSettings = { [weak self] in self?.showSettings = true }
+    bridge.openSettings = { [weak self] in self?.sheets.showSettings() }
     appBridge.onFirstPaint = { [weak self] in self?.hasPainted = true }
     composer.webView = webView
     appBridge.onComposer = { [weak self] cmd, body in self?.composer.handle(cmd, body) }
@@ -218,7 +217,7 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
   }
 
   private var canGoBack: Bool {
-    HubSettings.calmUi && !showSettings && !sheets.isPresented && !isLoading && !webView.isLoading && loadError == nil
+    HubSettings.calmUi && !sheets.isPresented && !isLoading && !webView.isLoading && loadError == nil
       && webView.window?.windowScene?.activationState == .foregroundActive
   }
 
@@ -417,7 +416,7 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
   }
 
   @objc private func onSettingsGesture(_ gesture: UILongPressGestureRecognizer) {
-    if gesture.state == .began { back.cancel(); showSettings = true }
+    if gesture.state == .began { back.cancel(); sheets.showSettings() }
   }
 
   private func isHub(_ url: URL?) -> Bool {
