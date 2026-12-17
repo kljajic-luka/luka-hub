@@ -13,6 +13,8 @@
  *   node ops/qa/iphone-sim.mjs --codex-fake          pictures to a fake Codex (ADR 0064, PR 14)
  *   node ops/qa/iphone-sim.mjs --agy-fake            pictures to a fake Antigravity (ADR 0064, PR 15), and
  *                                                    sent files across an engine switch and workspace copies
+ *   node ops/qa/iphone-sim.mjs --reading follow       a resting finger mid-reply (11b, ReadingUITests); `words` for split words and a code fence
+ *   node ops/qa/iphone-sim.mjs --reading follow --web /path/to/dist   the same page from another web build (before and after)
  *   node ops/qa/iphone-sim.mjs --device "iPhone 17" --out /tmp/shots --appearance dark
  *
  * What it does: builds the web app if stale, boots this checkout's hub on a free port with
@@ -30,7 +32,7 @@ import process from "node:process";
 import { nativeFixture } from "./craft/calmNative.mjs";
 import { cleanGitEnv, liveHub } from "./changes/live.mjs";
 import { bootHub, ensureBuild, ROOT } from "./hub.mjs";
-import { writeLongStream } from "./fixtures/longStream.mjs";
+import { writeLongStream, writeReadingStream } from "./fixtures/longStream.mjs";
 
 const BUNDLE_ID = "com.kljajicluka.lukahub";
 const DEFAULT_DEVICE = "LukaHub-QA";
@@ -43,6 +45,8 @@ function parseArgs(argv) {
     if (a === "--calm") o.calm = next();
     else if (a === "--only") o.only.push(next());
     else if (a === "--unit") o.unit = true;
+    else if (a === "--reading") o.reading = next();
+    else if (a === "--web") o.web = next();
     else if (a === "--boundary") o.boundary = true;
     else if (a === "--content-size") o.contentSize = next();
     else if (a === "--reduce-motion") o.reduceMotion = true;
@@ -177,7 +181,13 @@ async function main() {
   } else {
     console.log(`iphone-sim: web build ${ensureBuild(out)}`);
     scratch = fs.mkdtempSync(path.join(os.tmpdir(), "luka-hub-iphone-qa-"));
-    const agyReplay = writeLongStream(path.join(scratch, "long-stream.jsonl"), { seconds: 900, wordsPerSecond: 8 });
+    if (o.reading && !["follow", "words"].includes(o.reading)) throw new Error("--reading needs follow or words");
+    const agyReplay = o.reading === "words"
+      ? writeReadingStream(path.join(scratch, "reading-stream.jsonl"), { seconds: 45, fenceHoldMs: 1500 })
+      : writeLongStream(path.join(scratch, "long-stream.jsonl"), { seconds: 900, wordsPerSecond: o.reading === "follow" ? 24 : 8 });
+    if (o.reading && only.length === 0) {
+      only.push(`ReadingUITests/${o.reading === "follow" ? "testRestingFingerHoldsTheLineUntilJumpToLatest" : "testStreamedWordsCodeLabelAndLastFragment"}`);
+    }
     cleanGitEnv();
     if (o.calm) {
       if (!["legacy", "idle", "active", "attention"].includes(o.calm)) throw new Error("--calm needs legacy, idle, active or attention");
@@ -205,7 +215,7 @@ async function main() {
       hub = await liveHub(scratch, { [fake.option]: true, realImages: true });
       env[fake.env] = "1";
       if (!(fake.keepOnly && only.length > 0)) only.splice(0, only.length, ...fake.tests);
-    } else hub = await liveHub(scratch, { agyReplay });
+    } else hub = await liveHub(scratch, { agyReplay, ...(o.web ? { webDist: o.web } : {}) });
     const { threads } = await (await fetch(`${hub.base}/api/threads`)).json();
     patchForLocalHttp(path.join(o.derived, "Build", "Products", "Debug-iphonesimulator", "Luka Hub.app"), hub.base);
     spawnSync("xcrun", ["simctl", "boot", udid]);
