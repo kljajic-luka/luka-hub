@@ -52,7 +52,7 @@ M01, NavA, F09, F10, F52, F69. S21. Run the native destinations kickoff. Keep Ho
 
 M03, F11, F36, F40. Extend SheetModel and the existing presenter to own one active iPhone sheet. Migrate remaining presenter entry points without duplicating content or state. Test native and web combinations, touch outside, retained dismissal content and VoiceOver isolation. Open quick summaries at half height and Files and Changes at full height. Preserve the underlying position and the scope guard from 03.
 
-**Status:** built 2026-12-17. Closing a sheet moved its content out before the sheet slid, the thread behind a half sheet still took touches (a tap outside did nothing, or went to the page), Settings could not open from inside a sheet, and Files stayed at half height. The app now has one presenter for the page's sheet and Settings; content leaves with the sheet, a touch outside closes it, Files and Changes grow to full height, and the review opens in the same sheet.
+**Status:** built 2026-12-17. Closing a sheet moved its content out before the sheet slid, the thread behind a half sheet still took touches (a tap outside did nothing, or went to the page), Settings could not open from inside a sheet, and Files stayed at half height. The app now has one presenter for the page's sheet and Settings; content leaves with the sheet, a touch outside closes it, Files and Changes grow to full height, and the review opens in the same sheet. Polish, same day: Settings opened from the inspector a second time made the page close the inspector, because the app took SwiftUI's write for the sheet it set aside as the reader's close; only the sheet still meant to show can be closed now. The bare thread between the inspector and Settings is the system dismissal's settle (kept by F11 A) and Settings' first build, both measured; the presenter already asks for the next sheet the moment UIKit reports the first one gone. The What's happening and Auto-runs cards stay page dialogs until session 12.
 
 ### 06. Home, attention and Projects
 
@@ -82,7 +82,7 @@ M05, F01, F04, F31, F33. S07. Run the reading kickoff. Hold incomplete code lang
 
 ### 12. Waiting, handoff and finish
 
-M06, F02, F03, F05, F07, F22, F37, F38. S08, S09, S25. Run the status kickoff. Use plain tool names, accurate model casing, a compact queue with distinct edit and stop actions and one sent handoff entry. Remove duplicate notices. Test Soot at rest, Quiet and Off, receipt access, short and long waits, reduced motion and a warning during finish. Check the shared 400 ms feedback rule with a fake clock.
+M06, F02, F03, F05, F07, F22, F37, F38. S08, S09, S25. Run the status kickoff. Use plain tool names, accurate model casing, a compact queue with distinct edit and stop actions and one sent handoff entry. Remove duplicate notices. Test Soot at rest, Quiet and Off, receipt access, short and long waits, reduced motion and a warning during finish. Check the shared 400 ms feedback rule with a fake clock. Move the What's happening and Auto-runs cards into the one native sheet presenter from 05; they are still page dialogs the native sheet steps aside for.
 
 ### 13. Decisions inside a thread
 
