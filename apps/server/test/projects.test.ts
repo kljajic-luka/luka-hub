@@ -494,7 +494,9 @@ ${questionsJson}
     expect(questionMsg?.metadata?.kickoffPlan).toEqual({
       v1Summary: "A clean sourdough menu page with a pickup order request form.",
       startingStep: "Build `index.html` and `menu.json`.",
-      nextSteps: ["Add the pickup order form.", "Check mobile responsiveness."]
+      nextSteps: ["Add the pickup order form.", "Check mobile responsiveness."],
+      // Where the hub wrote it, so the card says so (Session 13, F34).
+      savedTo: "STATE.md"
     });
     await (await reqJson("/api/chat/stream", {
       agent: "antigravity",

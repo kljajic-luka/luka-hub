@@ -100,7 +100,7 @@ export function createGrokTurns(t: TurnEngine): Pick<TurnEngine, "ingestGrokRepl
     });
 
     if (targetThread && grokCleanedReply) {
-      await t.syncKickoffStateFromReply({
+      const savedTo = await t.syncKickoffStateFromReply({
         workspace,
         store,
         thread: targetThread,
@@ -108,6 +108,10 @@ export function createGrokTurns(t: TurnEngine): Pick<TurnEngine, "ingestGrokRepl
         questions: parsedGrok.questions,
         precomputedPlan: grokKickoffParsed
       });
+      const plan = injectedMessage?.metadata?.kickoffPlan;
+      if (savedTo && injectedMessage && plan && typeof plan === "object") {
+        injectedMessage = db.updateMessageMetadata(injectedMessage.id, { kickoffPlan: { ...plan, savedTo } }) ?? injectedMessage;
+      }
     }
 
     if (targetThread) {

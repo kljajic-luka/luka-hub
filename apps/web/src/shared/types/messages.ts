@@ -97,6 +97,8 @@ export interface KickoffPlanData {
   v1Summary: string | null;
   startingStep: string | null;
   nextSteps: string[];
+  /** Where the hub wrote the plan in the project, once it did ("STATE.md"). Absent: not saved. */
+  savedTo?: string;
 }
 
 export interface AgentActivityItem {

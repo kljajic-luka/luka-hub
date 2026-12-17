@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { LayeredContextStore} from "@luka-ai-hub/core";
-import { parseStateMarkdown } from "@luka-ai-hub/core";
+import { parseStateMarkdown, STATE_ITEMS_DIR } from "@luka-ai-hub/core";
 import type { WorkspaceRecord } from "../../db.js";
 import { commitLocalFileIfClean } from "../../git.js";
 import { applyKickoffPlanToState, parseKickoffReply, resolveQuestionsInState } from "../../projects.js";
@@ -17,10 +17,10 @@ export function createTurnState(t: TurnEngine): Pick<TurnEngine, "syncKickoffSta
     nextState: string;
     commitMessage: string;
     worktreePath?: string | null;
-  }) {
+  }): Promise<string> {
     if (await opts.store.projectStore?.hasGeneratedState()) {
       await opts.store.writeState(parseStateMarkdown(opts.nextState));
-      return;
+      return STATE_ITEMS_DIR;
     }
     const { roles } = resolveWorkspaceRoles(opts.workspace);
     const stateRel = roles.state || "STATE.md";
@@ -38,18 +38,20 @@ export function createTurnState(t: TurnEngine): Pick<TurnEngine, "syncKickoffSta
       personalGitEmail: deps.personalGitEmail,
       inWorktree: (dir, fn) => writers.run(dir, { label: "Updating STATE.md" }, fn)
     });
+    return stateRel;
   }
 
+  /** Writes the plan into the project's state. Returns where it landed, or null when it did not. */
   async function syncKickoffStateFromReply(opts: Parameters<TurnEngine["syncKickoffStateFromReply"]>[0]) {
     if (opts.workspace.kind !== "repo" || !opts.thread?.title.startsWith("Kickoff:") || !opts.cleanedText.trim()) {
-      return;
+      return null;
     }
     try {
       const currentState = await opts.store.readState();
       const plan = opts.precomputedPlan ?? parseKickoffReply(opts.cleanedText, opts.questions);
       const nextState = applyKickoffPlanToState(currentState, plan);
-      if (!nextState) return;
-      await persistWorkspaceState({
+      if (!nextState) return null;
+      return await persistWorkspaceState({
         workspace: opts.workspace,
         store: opts.store,
         nextState,
@@ -58,6 +60,7 @@ export function createTurnState(t: TurnEngine): Pick<TurnEngine, "syncKickoffSta
       });
     } catch {
       // Never fail a completed turn because post-turn STATE sync hit a filesystem/git snag.
+      return null;
     }
   }
 
