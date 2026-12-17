@@ -5853,6 +5853,7 @@ export function App() {
                 onTogglePin={() => activeThread && handlePinThread(activeThread.id, !activeThread.pinnedAt)}
                 onSearch={() => setCommandOpen(true)}
                 onChanges={() => openChanges(null, !showChangesBadge && aheadCommits > 0 ? "branch" : undefined)}
+                longPress={phone ? { handlers: titleLongPress, fired: titleLongPressFired } : undefined}
               />
             ) : (
             // Title: tap to jump anywhere (command palette); a long press on iPhone opens the Craft Lab.

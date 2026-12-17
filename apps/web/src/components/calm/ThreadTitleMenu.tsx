@@ -1,5 +1,5 @@
 import { ChevronDown } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type HTMLAttributes, type MutableRefObject } from "react";
 import { DENSITY_LABEL, nextDensity, type Density } from "../../utils/turnAnatomy.ts";
 import { showNativeMenuFrom } from "../../commands/nativeMenus.ts";
 import { Menu, MenuItem } from "./Menu.tsx";
@@ -18,7 +18,8 @@ export function ThreadTitleMenu({
   onRename,
   onTogglePin,
   onChanges,
-  onSearch
+  onSearch,
+  longPress
 }: {
   phone?: { usage: string | null; nativeRename: boolean };
   project: string;
@@ -31,6 +32,8 @@ export function ThreadTitleMenu({
   onTogglePin: () => void;
   onChanges: () => void;
   onSearch: () => void;
+  /** iPhone: a long press on the title opens the hidden Craft Lab (ADR 0048 §4, ADR 0075 F35). */
+  longPress?: { handlers: HTMLAttributes<HTMLButtonElement>; fired: MutableRefObject<boolean> };
 }) {
   const [open, setOpen] = useState(false);
   const [renaming, setRenaming] = useState(false);
@@ -116,7 +119,18 @@ export function ThreadTitleMenu({
           ref={button}
           type="button"
           data-craft="title-menu"
+          {...(phone ? longPress?.handlers : undefined)}
           onClickCapture={e => {
+            if (phone && longPress?.fired.current) {
+              // The press already opened Craft Lab; its release opens no menu.
+              longPress.fired.current = false;
+              e.preventDefault();
+              e.stopPropagation();
+              return;
+            }
+            // The Mac keeps the web menu: its ⌃O hint, a density row that stays open, and the
+            // real-click title bar proof (ADR 0066 slice 04). The phone takes the native menu.
+            if (!phone) return;
             const openedFor = thread?.id;
             const nativeRows = rows.map(row => ({
               label: row.id === "density" && density ? row.label + ": " + DENSITY_LABEL[density] : row.label,

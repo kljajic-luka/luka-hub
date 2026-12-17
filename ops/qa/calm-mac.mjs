@@ -56,7 +56,7 @@ try {
         // ADR 0075 F18 retires #325's header update button: a ready update is Inbox news.
         assert(!header.some((label) => /^(Up to date|Update available)$/.test(label)), header.join(" | "));
         assert.equal(header.length, fixture === "idle" ? 1 : 3, header.join(" | "));
-        assert.deepEqual(JSON.parse(bar.titleMenu), ["rename", "pin", "density", "sound", "search", "usage", "auto-runs", "friction"]);
+        assert.deepEqual(JSON.parse(bar.titleMenu), ["rename", "pin", "changes", "density"]);
         assert.equal(bar.dragFree, true);
         assert.equal(bar.closed, "true");
       }

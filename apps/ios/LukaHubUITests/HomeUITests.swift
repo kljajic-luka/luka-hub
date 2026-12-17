@@ -185,6 +185,14 @@ final class HomeUITests: HubUITestCase {
       XCTAssertGreaterThanOrEqual(element.frame.height, 44)
       XCTAssertGreaterThanOrEqual(element.frame.width, 44)
     }
+    // Craft Lab stays hidden behind a long press on the title (ADR 0048 §4, ADR 0075 F35);
+    // the release opens no thread menu.
+    menu.firstMatch.press(forDuration: 1.0)
+    let lab = app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label == 'Craft Lab'")).firstMatch
+    XCTAssertTrue(lab.waitForExistence(timeout: 6), "a long press on the title opens Craft Lab")
+    XCTAssertFalse(app.buttons["Rename"].exists, "the long press opens no thread menu")
+    tapAtCentre(app.webViews.buttons["Close Craft Lab without saving"].firstMatch)
+    wait("Craft Lab to close") { !lab.exists }
     inspector.firstMatch.tap()
     checkSheet("inspector", "medium")
     tapAtCentre(app.buttons["Close inspector"].firstMatch)
