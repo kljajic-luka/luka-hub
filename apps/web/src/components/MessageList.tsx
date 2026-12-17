@@ -1,3 +1,4 @@
+import { SentBubble } from "./thread/ThreadReading.tsx";
 import { useThreadHistory, type MountHistory } from "../hooks/useThreadHistory.ts";
 import * as Popover from "@radix-ui/react-popover";
 import {
@@ -84,6 +85,7 @@ interface MessageListProps {
   /** Calm UI (ADR 0066 slice 06): quiet finished replies. `calmSheet` on a phone, where the options are a sheet. */
   calm?: boolean;
   calmSheet?: boolean;
+  touchActions?: boolean;
   /** The last reply's footer was on screen for a second (ADR 0048 A5: clears Done–unreviewed). */
   onRunFooterSeen?: (threadId: string) => void;
   /** "Queue as Auto Run" on a message: opens the Auto-runs card on its input, filled from that message. */
@@ -179,6 +181,7 @@ interface MessageRowProps {
   density: Density;
   calm: boolean;
   calmSheet: boolean;
+  touchActions: boolean;
   isStreamingThis: boolean;
   isSettled: boolean;
   preserveAnchorDuringToggle: MessageListProps["preserveAnchorDuringToggle"];
@@ -261,7 +264,7 @@ interface MessageRowProps {
 }
 
 /** What Tidy up's frame added after his words (ADR 0061): the bubble shows his words alone. */
-function SentFrame({ text }: { text: string }) {
+function SentFrame({ text, fullPrompt = false }: { text: string; fullPrompt?: boolean }) {
   const [open, setOpen] = useState(false);
   return (
     <div data-sent-frame className="mt-1 flex max-w-full flex-col items-end">
@@ -269,13 +272,13 @@ function SentFrame({ text }: { text: string }) {
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        title="The lines the agent got after your words"
+        title={fullPrompt ? "The request sent to your teammate" : "The lines the agent got after your words"}
         className="hit-44 mr-1 inline-flex items-center gap-0.5 rounded-sm px-1 text-caption text-fg-3 press hover:text-fg"
       >
         <ChevronRight aria-hidden className={`h-3 w-3 ${open ? "rotate-90" : ""}`} />
-        Frame
+        {fullPrompt ? "View full prompt" : "Frame"}
       </button>
-      {open && <p className="tidy-frame-note mt-1 rounded-lg bg-surface-raised px-3 py-2">{text}</p>}
+      {open && <p className="tidy-frame-note mt-1 max-w-full whitespace-pre-wrap rounded-lg bg-surface-raised px-3 py-2 [overflow-wrap:anywhere]">{text}</p>}
     </div>
   );
 }
@@ -286,6 +289,7 @@ const MessageRow = memo(function MessageRow({
   density,
   calm,
   calmSheet,
+  touchActions,
   isStreamingThis,
   isSettled,
   preserveAnchorDuringToggle,
@@ -430,10 +434,50 @@ const MessageRow = memo(function MessageRow({
   const riseClass = animateRise ? " anim-rise" : "";
   const rowClass = `thread-message${isSettled ? " thread-message-settled" : ""}${riseClass}`;
 
+  const request = msg;
   if (isUser) {
+    // Keep the stored request intact. Copy and Edit refer only to the authored words, never
+    // the system context, the plan or a template the Hub composed.
+    const start = meta.projectStart;
+    const msg = start ? { ...request, content: start.kind === "kickoff" ? start.intention : "" } : request;
     const sentFiles = Array.isArray(meta.attachments) ? meta.attachments : [];
     const local = msg.id.startsWith("local-");
     const resendFiles = resendsFiles && sentFiles.length > 0 && !local ? sentFiles : undefined;
+    // A file-only receipt has no bubble to tap. Keep its existing action reachable.
+    const tapActions = touchActions && Boolean(msg.content);
+    const actions = (msg.content || resendFiles) && (
+      <div className="sent-actions reveal-on-hover flex" data-force={touchActions || undefined}>
+        {msg.content && <button
+          type="button"
+          onClick={() => void onCopyText(msg.id, msg.content)}
+          aria-label={isCopied ? "Copied" : "Copy message"}
+          title={isCopied ? "Copied" : "Copy"}
+          className="inline-flex items-center justify-center text-fg-3 press hover:text-fg"
+        >
+          {isCopied ? (
+            <Check className="h-3.5 w-3.5 text-success-fg" />
+          ) : (
+            <Copy className="h-3.5 w-3.5" />
+          )}
+        </button>}
+        {onSendEdited && !local && (
+          <button
+            type="button"
+            onClick={() => {
+              openSentEdit(msg.id, msg.threadId, msg.content);
+              focusSentEditor(msg.id);
+            }}
+            data-sent-edit-action
+            aria-label={SENT_EDIT_LABEL}
+            aria-expanded={Boolean(edit)}
+            title={SENT_EDIT_LABEL}
+            className="inline-flex items-center justify-center text-fg-3 press hover:text-fg"
+          >
+            <Pencil className="h-3.5 w-3.5" />
+          </button>
+        )}
+      </div>
+    );
     return (
       <div data-message-id={msg.id} data-user-prompt data-prompt-key={msg.clientKey} className={`flex justify-end ${rowClass}`}>
         <div className="group flex min-w-0 max-w-[85%] flex-col items-end sm:max-w-[75%]">
@@ -444,47 +488,16 @@ const MessageRow = memo(function MessageRow({
               sending={msg.id.startsWith("local-") || Boolean(meta.attachmentsPending)}
             />
           )}
-          {msg.content && (
-            <div data-message-text className="max-w-full rounded-2xl rounded-br-sm bg-surface-raised px-4 py-2.5 text-title leading-relaxed text-fg">
-              <div className="whitespace-pre-wrap break-words">{msg.content}</div>
-            </div>
-          )}
+          {msg.content && <SentBubble text={msg.content} actions={tapActions ? actions : null} />}
           {meta.tidyFrame?.text && <SentFrame text={meta.tidyFrame.text} />}
+          {start?.kind === "build" && <p className="text-meta font-medium text-fg-2">Start building</p>}
+          {start && <SentFrame key={msg.id} text={request.content} fullPrompt />}
           {meta.sentAfterReset && (
             <div data-sent-after-reset className="mt-1 text-caption text-fg-3">
               Sent by the hub after the usage limit reset
             </div>
           )}
-          {(msg.content || resendFiles) && <div className="sent-actions reveal-on-hover flex">
-            {msg.content && <button
-              type="button"
-              onClick={() => void onCopyText(msg.id, msg.content)}
-              aria-label={isCopied ? "Copied" : "Copy message"}
-              title={isCopied ? "Copied" : "Copy"}
-              className="inline-flex items-center justify-center text-fg-3 press hover:text-fg"
-            >
-              {isCopied ? (
-                <Check className="h-3.5 w-3.5 text-success-fg" />
-              ) : (
-                <Copy className="h-3.5 w-3.5" />
-              )}
-            </button>}
-            {onSendEdited && !local && (
-              <button
-                type="button"
-                onClick={() => {
-                  openSentEdit(msg.id, msg.threadId, msg.content);
-                  focusSentEditor(msg.id);
-                }}
-                aria-label={SENT_EDIT_LABEL}
-                aria-expanded={Boolean(edit)}
-                title={SENT_EDIT_LABEL}
-                className="inline-flex items-center justify-center text-fg-3 press hover:text-fg"
-              >
-                <Pencil className="h-3.5 w-3.5" />
-              </button>
-            )}
-          </div>}
+          {!tapActions && actions}
           {edit && onSendEdited && (
             <SentMessageEditor
               messageId={msg.id}
@@ -1117,6 +1130,7 @@ export function MessageList({
   density = DEFAULT_DENSITY,
   calm = false,
   calmSheet = false,
+  touchActions = false,
   onRunFooterSeen,
   onQueueAsAutoRun,
   pendingGrokRequests,
@@ -1351,6 +1365,7 @@ export function MessageList({
             density={density}
             calm={calm}
             calmSheet={calmSheet}
+            touchActions={touchActions}
             isStreamingThis={isStreamingThis}
             isSettled={idx < messages.length - 1 && !isStreamingThis}
             preserveAnchorDuringToggle={stablePreserveAnchor}

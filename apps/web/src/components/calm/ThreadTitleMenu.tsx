@@ -110,7 +110,7 @@ export function ThreadTitleMenu({
           aria-label={phone && thread
             ? `${thread.title}${phone.usage ? " " + phone.usage : ""}. ${project}. Thread menu`
             : `${thread ? `${project} / ${thread.title}` : project}. Thread menu`}
-          title="Thread menu"
+          title={thread ? thread.title : "Thread menu"}
           className="calm-title thread-header-vt group flex min-w-0 flex-1 items-center gap-1.5 rounded-md text-left transition-colors hover:bg-surface-hover data-[state=open]:bg-surface-hover sm:flex-initial"
         >
           {(!phone || !thread) && <span className={`truncate text-ui ${thread ? "text-fg-3" : "font-semibold text-fg"}`}>{project}</span>}
@@ -125,6 +125,11 @@ export function ThreadTitleMenu({
         </button>
       }
     >
+      {thread && (
+        <p className="max-h-[25dvh] overflow-y-auto whitespace-normal px-3 py-2 text-meta font-medium text-fg [overflow-wrap:anywhere]">
+          {thread.title}
+        </p>
+      )}
       {phone && (
         <>
           <MenuItem onSelect={phone.drawer}>Projects and threads</MenuItem>

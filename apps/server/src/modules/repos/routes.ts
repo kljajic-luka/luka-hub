@@ -189,8 +189,13 @@ export function registerWorkspaceRoutes(
       throw new HttpError(400, `Keep the intention under ${MAX_INTENTION_CHARS} characters.`);
     }
     const requestedAgent = body.defaultAgent?.trim();
-    if (requestedAgent && !adapterMap.has(requestedAgent)) {
-      throw new HttpError(400, `Unknown agent: ${requestedAgent}`);
+    if (requestedAgent) {
+      const adapter = adapterMap.get(requestedAgent);
+      if (!adapter) throw new HttpError(400, `Unknown agent: ${requestedAgent}`);
+      // Telemetry may have changed since the picker opened. Stop before reserving a folder.
+      if (!(await adapter.available().catch(() => false))) {
+        throw new HttpError(409, "This teammate is unavailable. Choose another or try again.");
+      }
     }
     let project;
     try {

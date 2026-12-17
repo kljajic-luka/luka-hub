@@ -380,19 +380,27 @@ extension ComposerUITests {
     // The pinned fixture stays reachable after other tests have reordered recent threads.
     openThread("Release checklist")
     let original = "Keep the release checklist here."
+    // The bubble is a popover trigger (aria-haspopup): XCUITest sees Other with the pop-up trait, not Button.
+    let bubble = app.webViews.otherElements[original].firstMatch
     let copy = app.webViews.buttons["Copy message"].firstMatch
     let edit = app.webViews.buttons["Edit as new message"].firstMatch
-    XCTAssertTrue(edit.waitForExistence(timeout: 5))
+    XCTAssertTrue(bubble.waitForExistence(timeout: 5))
     // F67: words he has not sent yet wait in the bar while he edits an older message.
     let unsent = "Unsent: check the store notes"
     field.tap()
     field.typeText(unsent)
     // Earlier tests can leave the keyboard and a second turn in this thread.
-    for _ in 0..<3 where !edit.isHittable {
+    for _ in 0..<3 where !bubble.isHittable {
       let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
       start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 280)))
       settle()
     }
+    XCTAssertTrue(bubble.isHittable)
+    XCTAssertFalse(edit.exists, "a sent action is permanently visible on touch")
+    let before = bubble.frame
+    bubble.tap()
+    XCTAssertTrue(edit.waitForExistence(timeout: 5))
+    XCTAssertEqual(bubble.frame.minY, before.minY, accuracy: 0.5, "revealing actions moved the sent words")
     shot("sent")
     print("F4-PROOF sent copy \(copy.frame) edit \(edit.frame)")
     for button in [copy, edit] {
@@ -422,6 +430,8 @@ extension ComposerUITests {
     XCTAssertEqual(fieldText, unsent, "Cancel changed the draft")
 
     // Send as new message adds one message at the end; the bar keeps his draft.
+    bubble.tap()
+    XCTAssertTrue(edit.waitForExistence(timeout: 5))
     edit.tap()
     XCTAssertTrue(editor.waitForExistence(timeout: 5))
     // Past the last word, so the caret lands at the end.

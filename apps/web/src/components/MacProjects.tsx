@@ -60,6 +60,8 @@ export function MacProjects(p: MacProps) {
   const start = (
     <StartProjectCard
       prominent
+      embedded={route.view === "start"}
+      onCancel={route.view === "start" ? back : undefined}
       agents={p.agents}
       accounts={p.accounts}
       onStart={async (...args) => {

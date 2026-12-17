@@ -33,6 +33,7 @@ import {
   requestNotificationPermission,
   writeNotificationsEnabled
 } from "../utils/notifications.ts";
+import { runAlertBridge } from "../utils/runPermission.ts";
 import { hasNativeSettingsBridge, openNativeSettings } from "../utils/nativeVoice.ts";
 import { toggleCalmUi, useCalmUi } from "../utils/calmUi.ts";
 import { CompanionSetting } from "./CompanionSetting.tsx";
@@ -237,6 +238,15 @@ export function InspectorPanel({
     }
   }
 
+  const runAlerts = Boolean(runAlertBridge());
+  useEffect(() => {
+    if (!runAlerts) return;
+    const refresh = () => setNotifPerm(getNotificationPermission());
+    refresh();
+    window.addEventListener("luka:runPermission", refresh);
+    return () => window.removeEventListener("luka:runPermission", refresh);
+  }, [runAlerts]);
+  const locked = runAlerts && notifPerm !== "granted";
   const notifStatusLabel = !isDesktopNotificationSupported()
     ? "Unavailable"
     : notifPerm === "denied"
@@ -863,12 +873,12 @@ export function InspectorPanel({
                   <span aria-hidden className="text-meta text-fg-2">{calmUi ? "On" : "Off"}</span>
                 </button>
                 <CompanionSetting />
-                <Row onClick={() => void handleToggleNotifications()}>
-                  <span className="text-fg">Desktop notifications</span>
+                <Row onClick={locked ? undefined : () => void handleToggleNotifications()}>
+                  <span className="text-fg">{runAlerts ? "Run notifications" : "Desktop notifications"}</span>
                   <span className="flex items-center gap-1.5 text-meta text-fg-3">
                     <Bell className="h-3.5 w-3.5" />
-                    {notifStatusLabel}
-                    <ChevronRight className="h-3.5 w-3.5" />
+                    {locked && notifPerm === "default" ? "Enable during a run" : notifStatusLabel}
+                    {!locked && <ChevronRight className="h-3.5 w-3.5" />}
                   </span>
                 </Row>
                 {alwaysEdit && (

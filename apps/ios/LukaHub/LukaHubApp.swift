@@ -50,21 +50,27 @@ struct ContentView: View {
         .accessibilityHidden(true)
       HubWebView(model: model)
         .ignoresSafeArea(.container)
-        .opacity(model.loadError == nil && model.hasPainted ? 1 : 0)
+        .opacity(model.loadError == nil && model.hasPainted && !model.returning ? 1 : 0)
+        .accessibilityHidden(!model.hasPainted || model.returning || model.loadError != nil)
 
       // The message bar sits on the keyboard (or on the app's bar) and the page leaves room for it.
       if model.loadError == nil && model.hasPainted {
-        ComposerLayer(composer: model.composer, nav: model.nav)
-        NavLayer(nav: model.nav)
+        Group {
+          ComposerLayer(composer: model.composer, nav: model.nav)
+          NavLayer(nav: model.nav)
+        }
+        .opacity(model.returning ? 0 : 1)
+        .accessibilityHidden(model.returning)
+        .allowsHitTesting(!model.returning)
       }
 
       if let error = model.loadError {
         OfflineView(message: error, retry: model.load, settings: model.sheets.showSettings)
-      } else if !model.hasPainted {
+      } else if !model.hasPainted || model.returning {
         ConnectingView(isSlow: model.isSlowLoading, retry: model.load, settings: model.sheets.showSettings)
       }
 
-      if !dismissedSigningBanner, let warning = SigningInfo.expiryBannerText {
+      if model.hasPainted, !model.returning, !dismissedSigningBanner, let warning = SigningInfo.expiryBannerText {
         VStack {
           SigningBanner(message: warning) {
             dismissedSigningBanner = true
@@ -186,15 +192,12 @@ private struct ConnectingView: View {
   let retry: () -> Void
   let settings: () -> Void
 
-  /// Nothing says "loading" for the first second (report P6): a fast launch shows only the canvas.
-  @State private var visible = false
-
   var body: some View {
     VStack(spacing: 14) {
-      ProgressView().controlSize(.large)
-      Text("Connecting to Luka Hub…")
-        .font(.subheadline)
-        .foregroundStyle(.secondary)
+      // Still, without a spinner or placeholder cards. Same pixel art as miniSootPaths("working").
+      Image("LaunchSoot").resizable().interpolation(.none)
+        .frame(width: 48, height: 48)
+        .accessibilityLabel("Opening Luka Hub")
       if isSlow {
         HStack(spacing: 12) {
           Button("Retry", action: retry).buttonStyle(.bordered)
@@ -204,11 +207,6 @@ private struct ConnectingView: View {
       }
     }
     .padding(24)
-    .opacity(visible ? 1 : 0)
-    .task {
-      try? await Task.sleep(nanoseconds: 1_000_000_000)
-      visible = true
-    }
   }
 }
 

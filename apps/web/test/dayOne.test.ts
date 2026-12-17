@@ -59,6 +59,15 @@ describe("Day one teammate selection", () => {
     expect(pickDefaultTeammate(choices)).toBe("antigravity");
   });
 
+  it("allows a manual Codex pick but never defaults to Codex, even as the only ready engine", () => {
+    const agents = [makeAgent("antigravity", false), makeAgent("claude", false), makeAgent("codex", true)];
+    const choices = resolveTeammateChoices(agents, []);
+    expect(choices.find((choice) => choice.id === "codex")).toMatchObject({ available: true });
+    expect(pickDefaultTeammate(choices)).not.toBe("codex");
+    expect(pickCodingTeammate(agents)).toBeNull();
+    expect(resolveTeammateChoices([], []).some((choice) => choice.available)).toBe(false);
+  });
+
   it("leaves Grok out when the server does not register it (Grok Bot off)", () => {
     const choices = resolveTeammateChoices([makeAgent("antigravity", true), makeAgent("claude", true)], []);
     expect(choices.map((c) => c.id)).toEqual(["antigravity", "claude"]);
@@ -136,6 +145,27 @@ describe("Day one kickoff plan card and Step 1 build transition", () => {
     ];
     expect(hasKickoffBuildStarted(afterReply, "m-kickoff")).toBe(false);
     expect(hasKickoffBuildStarted([...afterReply, { id: "m-u2", threadId: "t-1", role: "user", agent: "luka", content: "Let's build step 1.", metadata: null, createdAt: "2026-12-08T10:02:00.000Z" }], "m-kickoff")).toBe(true);
+  });
+
+  it("keeps only authored words in the bubble and discloses just the user-facing request", () => {
+    const render = (metadata: ThreadMessage["metadata"]) => renderToStaticMarkup(createElement(MessageList, {
+      messages: [{ id: "u", threadId: "t-1", role: "user", agent: "luka", content: "Public kickoff template", metadata,
+        createdAt: "2026-12-16T00:00:00Z" }],
+      pendingGrokRequests: [], personas: [], busy: false, streamingMessageId: null, threadId: "t-1",
+      canEdit: true, threadMode: "ask", onHandoff: async () => undefined, onCaptureFromMessage: async () => undefined,
+      onCopyForGrok: async () => undefined, onSubmitGrokReply: async () => undefined, onOpenFileDiff: () => undefined,
+      onOpenOutput: () => undefined, onSaveWhatWeLearned: () => undefined, onAnswerQuestions: async () => undefined
+    }));
+    const html = render({ projectStart: { kind: "kickoff", intention: "Our little bakery" }, packedPrompt: "Private context" });
+    expect(html).toContain("Our little bakery");
+    expect(html).not.toContain("Public kickoff template");
+    expect(html).toContain("View full prompt");
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).not.toContain("Private context");
+    const build = render({ projectStart: { kind: "build", planId: "plan" } });
+    expect(build).toContain("Start building");
+    expect(build).not.toContain("Copy message");
+    expect(render(null)).not.toContain("View full prompt");
   });
 
   it("builds a grounded Step-1 prompt and renders KickoffPlanCard cleanly", () => {

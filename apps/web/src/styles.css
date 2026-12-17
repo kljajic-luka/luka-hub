@@ -730,6 +730,8 @@
 
 @import "./styles/inspector.css";
 
+@import "./styles/thread-reading.css";
+
 /* The settled row clips paint. Keep targets inside it and use the inter-turn gap. */
 [data-craft="message-list"] > [data-user-prompt]:not(:last-child) {
   margin-block-end: 6px;
@@ -742,10 +744,10 @@
   height: 44px;
 }
 @media (hover: hover) and (pointer: fine) {
-  .sent-actions {
+  .sent-actions:not([data-force]) {
     gap: 2px;
   }
-  .sent-actions button {
+  .sent-actions:not([data-force]) button {
     width: 32px;
     height: 32px;
   }

@@ -12,6 +12,7 @@ import type { RunSnapshot } from "../../runs.js";
 import type { TurnOrigin, TurnRouteDeps } from "../../turnRouteDeps.js";
 import { tidyFrameMetadata } from "../tidy/index.js";
 import { type ChatStreamBody, takeQueuedFollowUp } from "./chatStreamInput.js";
+import { projectStartMetadata } from "./projectStart.js";
 import { runChatTurn } from "./chatTurn.js";
 import { prepareSession, prepareTurnContext, resolveAgentTurn, resolveSend } from "./turnPrep.js";
 
@@ -157,7 +158,9 @@ export function registerChatStreamRoute(
                 threadId: target.activeThread.id,
                 content: promptText,
                 provenance,
-                ...tidyFrameMetadata(tidyFrameChoice, tidyContext)
+                ...(tidyFrameChoice
+                  ? tidyFrameMetadata(tidyFrameChoice, tidyContext)
+                  : projectStartMetadata(body.projectStart, promptText, workspace.name, priorMessages))
               },
               workspace, workspaceId: workspace.id, runId: streamRunId, files,
               turn: { ...origin, clientSendId: body.clientSendId, observedQuestionId: body.observedQuestionId }

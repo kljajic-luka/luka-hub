@@ -8,18 +8,22 @@
 type Handler = { postMessage(body: unknown): void };
 type BridgeWindow = Window & { webkit?: { messageHandlers?: Record<string, Handler | undefined> } };
 
-export function postFirstPaint(win: BridgeWindow = window as BridgeWindow): void {
+export function postFirstPaint(win: BridgeWindow = window as BridgeWindow, reveal?: number): () => void {
   const handlers = win.webkit?.messageHandlers;
-  if (!handlers) return;
+  let cancelled = false;
+  const cancel = () => { cancelled = true; };
+  if (!handlers) return cancel;
   win.requestAnimationFrame(() =>
     win.requestAnimationFrame(() => {
+      if (cancelled) return;
       for (const name of ["lukaMac", "lukaApp"]) {
         try {
-          handlers[name]?.postMessage({ cmd: "firstPaint" });
+          handlers[name]?.postMessage(reveal === undefined ? { cmd: "firstPaint" } : { cmd: "firstPaint", reveal });
         } catch {
           // A missing or detached bridge is not an error in a browser.
         }
       }
     })
   );
+  return cancel;
 }

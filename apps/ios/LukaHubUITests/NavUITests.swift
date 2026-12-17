@@ -49,6 +49,37 @@ final class NavUITests: HubUITestCase {
                withVelocity: .slow, thenHoldForDuration: 0.1)
   }
 
+  /// Shortened clock on an isolated fixture. The separate --boundary run uses wall time.
+  func testReturnKeepsExactDraftWithKeyboardDown() throws {
+    try XCTSkipIf(ProcessInfo.processInfo.environment["QA_CALM"] != "idle", "Use --calm idle")
+    launch(["-calmUi", "YES", "-reopenAfterSeconds", "8"])
+    let id = try XCTUnwrap(threads["Practice streaks on the home screen"])
+    let link = try XCTUnwrap(URL(string: "lukahub://thread/\(id)"))
+    app.open(link)
+    wait("the linked conversation") { self.selected("thread") && self.field.exists }
+    clearField()
+    let draft = "Unsent test draft"
+    type(draft)
+    wait("the exact draft") { self.fieldText == draft }
+    XCUIDevice.shared.press(.home)
+    idle(1)
+    app.activate()
+    wait("a short return to the thread") { self.selected("thread") && self.fieldText == draft }
+    XCTAssertFalse(app.keyboards.firstMatch.exists)
+    shot("return-short")
+    XCUIDevice.shared.press(.home)
+    idle(9)
+    app.activate()
+    wait("Home after the cutoff") { self.selected("home") && self.field.exists }
+    XCTAssertNotEqual(fieldText, draft)
+    XCTAssertFalse(app.keyboards.firstMatch.exists)
+    shot("return-long")
+    tab("thread").tap()
+    wait("one tap back to the draft") { self.selected("thread") && self.fieldText == draft }
+    XCTAssertFalse(app.keyboards.firstMatch.exists)
+    clearField()
+  }
+
   func testNativeDestinations() throws {
     try XCTSkipIf(ProcessInfo.processInfo.environment["QA_CALM"] != "idle", "Use --calm idle")
     launch(["-calmUi", "YES"])

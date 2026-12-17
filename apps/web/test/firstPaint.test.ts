@@ -23,3 +23,24 @@ describe("firstPaint handshake (ADR 0048 A4)", () => {
     expect(asked).toBe(false);
   });
 });
+
+describe("iPhone launch and return (ADR 0073 M07)", () => {
+  it("acknowledges the requested route only after it has painted", () => {
+    const sent: unknown[] = [];
+    const frames: Array<() => void> = [];
+    const win = {
+      requestAnimationFrame: (cb: () => void) => frames.push(cb),
+      webkit: { messageHandlers: { lukaApp: { postMessage: (b: unknown) => sent.push(b) } } }
+    } as unknown as Parameters<typeof postFirstPaint>[0];
+    const cancel = postFirstPaint(win, 8);
+    frames.shift()!();
+    cancel();
+    frames.shift()!();
+    expect(sent).toEqual([]);
+    postFirstPaint(win, 9);
+    frames.shift()!();
+    expect(sent).toEqual([]);
+    frames.shift()!();
+    expect(sent).toEqual([{ cmd: "firstPaint", reveal: 9 }]);
+  });
+});

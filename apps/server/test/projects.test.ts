@@ -22,6 +22,8 @@ import {
   seedStateMarkdown
 } from "../src/projects.js";
 import { createAppServer } from "../src/server.js";
+import { projectStartMetadata } from "../src/modules/runs/projectStart.js";
+import { buildKickoffBuildPrompt } from "@luka-ai-hub/core/tidyFrame";
 import { runGit } from "../src/git.js";
 
 const cleanups: Array<() => Promise<void>> = [];
@@ -140,14 +142,41 @@ describe("createProjectRepo", () => {
   });
 });
 
+describe("project start provenance", () => {
+  it("never folds a pasted, edited or unrelated request into a Hub action", () => {
+    const origin = { kind: "kickoff", intention: "Tiny bakery" };
+    const prompt = buildKickoffPrompt({ name: "Bakery", intention: origin.intention });
+    expect(projectStartMetadata(null, prompt, "Bakery", [])).toEqual({});
+    expect(projectStartMetadata(origin, prompt + " extra", "Bakery", [])).toEqual({});
+    expect(projectStartMetadata(origin, prompt, "Other project", [])).toEqual({});
+    expect(projectStartMetadata({ ...origin, unrelated: "not public" }, prompt, "Bakery", []))
+      .toEqual({ metadata: { projectStart: origin } });
+  });
+
+  it("only recognises a build request derived from an existing plan and its answers", () => {
+    const origin = { kind: "build", planId: "plan" };
+    const plan = { startingStep: "Publish menu", v1Summary: "Bakery", nextSteps: [] };
+    const prompt = buildKickoffBuildPrompt(plan, [{ question: "Hours?", answer: "8, 9" }]);
+    const card = {
+      id: "plan", role: "assistant" as const, threadId: "here", content: "Ready.", agent: "claude",
+      createdAt: "2026-12-16T00:00:00Z", provenance: null,
+      metadata: { kickoffPlan: plan, questions: [{ id: "q", question: "Hours?" }], questionAnswers: { q: ["8", "9"] } }
+    };
+    expect(projectStartMetadata(origin, prompt, "Bakery", [card])).toEqual({ metadata: { projectStart: origin } });
+    expect(projectStartMetadata(origin, prompt, "Bakery", [])).toEqual({});
+    expect(projectStartMetadata(origin, prompt + " extra", "Bakery", [card])).toEqual({});
+  });
+});
+
 describe("POST /api/projects", () => {
-  async function setup() {
+  async function setup(offline = false) {
     const root = await tmpRoot();
     const hubDir = path.join(root, "hub");
     const brainDir = path.join(root, "luka-brain");
     const projectsRoot = path.join(root, "projects");
     await Promise.all([hubDir, brainDir].map((d) => fs.mkdir(d, { recursive: true })));
     const grok = new GrokBotAdapter({ hubDir, webhookUrl: "" });
+    if (offline) grok.available = async () => false;
     const { app, db } = createAppServer({
       adapters: [grok],
       grokBotAdapter: grok,
@@ -205,6 +234,13 @@ describe("POST /api/projects", () => {
     const a = (await (await post({ intention: "Tiny bakery" })).json()) as { workspace: { path: string } };
     const b = (await (await post({ intention: "Tiny bakery" })).json()) as { workspace: { path: string } };
     expect(a.workspace.path).not.toBe(b.workspace.path);
+  });
+
+  it("refuses an unavailable manual teammate before making a repo or a thread", async () => {
+    const { post, projectsRoot } = await setup(true);
+    const response = await post({ intention: "Tiny bakery", defaultAgent: "grok" });
+    expect(response.status).toBe(409);
+    expect(await fs.readdir(projectsRoot).catch(() => [])).toEqual([]);
   });
 
   it("honours an explicit defaultAgent and rejects unknown agents", async () => {
@@ -420,8 +456,13 @@ ${questionsJson}
       agent: "antigravity",
       threadId: created.thread.id,
       workspaceId: created.workspace.id,
-      prompt: created.kickoffPrompt
+      prompt: created.kickoffPrompt,
+      projectStart: { kind: "kickoff", intention: "Tiny sourdough bakery website" }
     })).text();
+    const turns = db.listMessages(created.thread.id).filter((m) => m.role === "user");
+    expect(turns[0]?.metadata?.projectStart).toBeUndefined();
+    expect(turns[1]?.content).toBe(created.kickoffPrompt);
+    expect(turns[1]?.metadata?.projectStart).toEqual({ kind: "kickoff", intention: "Tiny sourdough bakery website" });
     expect(kickoffSseText).toContain('"kickoffPlan":{"v1Summary":"A clean sourdough menu page with a pickup order request form."');
 
     const stateAfterKickoff = await fs.readFile(path.join(created.workspace.path, "STATE.md"), "utf8");

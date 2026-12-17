@@ -18,7 +18,6 @@ import { createPortal } from "react-dom";
 import * as Dialog from "@radix-ui/react-dialog";
 import {
   AlertTriangle,
-  ArrowDown,
   ArrowUp,
   Check,
   ChevronDown,
@@ -75,6 +74,7 @@ import { HomeSoot } from "./mascot/homeSoot.ts";
 import { LivingBuddy } from "./components/LivingBuddy.tsx";
 import { MessageList } from "./components/MessageList.tsx";
 import { useAutoRunPage } from "./hooks/useAutoRunPage.ts";
+import { LatestDock } from "./components/thread/ThreadReading.tsx";
 import { useThreadScrollLock } from "./hooks/useThreadScrollLock.ts";
 import { nextNeedsYou, postNeedsYouBadge, statusQueues } from "./utils/needsYou.ts";
 import { useRunActivity } from "./hooks/useRunActivity.ts";
@@ -88,6 +88,8 @@ import { calmPhoneSupported, hasNativeSheet } from "./utils/nativeSheet.ts";
 import { hasNativeNav, nextSource, phoneDestination, type NavGo } from "./utils/nativeNav.ts";
 import { useBodyModal, useNativeNav } from "./hooks/useNativeNav.ts";
 import { openNativeSettings } from "./utils/nativeVoice.ts";
+import { usePhoneReveal } from "./hooks/usePhoneReveal.ts";
+import { NotifyWhenDone } from "./components/NotifyWhenDone.tsx";
 import { isIphoneApp, readLeftAt, reopenLimitMs, reopensOnHome, writeLeftAt } from "./utils/reopenRule.ts";
 import { ProjectThreadsSheet } from "./components/ProjectThreadsSheet.tsx";
 import { NativeComposerDock } from "./components/composer/NativeComposerDock.tsx";
@@ -260,7 +262,7 @@ import { SheetGrabber } from "./components/SheetGrabber.tsx";
 import type { MessageSearchHit } from "./shared/api/search.ts";
 import { findPassage, markPassage } from "./utils/passageJump.ts";
 import { reduceMotion } from "./utils/a11yFlags.ts";
-import { coerceTidyFrameChoice, type TidyFrameChoice } from "@luka-ai-hub/core/tidyFrame";
+import { coerceTidyFrameChoice, kickoffDecisions, type ProjectStart, type TidyFrameChoice } from "@luka-ai-hub/core/tidyFrame";
 import { type AttachmentDraftRecord, type MessageAttachmentReceipt, type QueuedFollowUp } from "@luka-ai-hub/core/attachments";
 
 const LAST_THREAD_KEY = "luka_last_thread_id";
@@ -1648,7 +1650,7 @@ export function App() {
    * until the first send, so visiting leaves no empty thread behind.
    */
   const openNewDraft = useCallback(
-    (workspaceId: string) => {
+    (workspaceId: string, focus = true) => {
       const ws = workspaces.find((w) => w.id === workspaceId);
       saveCurrentScrollState();
       activeWorkspaceIdRef.current = workspaceId;
@@ -1663,7 +1665,7 @@ export function App() {
       setWorkspaceRoute(null);
       if (!workspaceHome || phone) saveLastThreadId(null);
       void loadWorkspaceDetails(workspaceId, null, ws?.kind, { onlyIfStale: true }).catch(() => undefined);
-      requestAnimationFrame(() => composerRef.current?.focus());
+      if (focus) requestAnimationFrame(() => composerRef.current?.focus());
     },
     [workspaceHome, phone, workspaces, loadWorkspaceDetails, saveCurrentScrollState]
   );
@@ -2564,6 +2566,7 @@ export function App() {
   const runStreamingTurn = useCallback(
     async (opts: {
       promptText: string;
+      projectStart?: ProjectStart;
       provenance?: TurnProvenance;
       agent: string;
       persona?: string;
@@ -2615,6 +2618,7 @@ export function App() {
         agent: "luka",
         content: opts.promptText,
         metadata: {
+          ...(opts.projectStart ? { projectStart: opts.projectStart } : {}),
           ...(opts.questionReply ? { questionReplyTo: opts.questionReply.messageId } : {}),
           ...(opts.tidyFrame && opts.tidyFrameShown ? { tidyFrame: { ...opts.tidyFrame, text: opts.tidyFrameShown } } : {}),
           ...(opts.files ? { attachments: opts.files.receipts, ...(opts.files.provisional ? { attachmentsPending: true } : {}) } : {})
@@ -2678,6 +2682,7 @@ export function App() {
               mode: opts.mode,
               provenance: opts.provenance,
               questionReply: opts.questionReply,
+              projectStart: opts.projectStart,
               observedQuestionId: observed ?? null,
               clientSendId,
               explicitTarget: opts.explicitTarget,
@@ -4237,10 +4242,19 @@ export function App() {
    * person's words and shows why.
    */
   async function handleStartProject(intention: string, name?: string, defaultAgent?: string) {
-    const { thread, kickoffPrompt } = await createProject({ intention, name, defaultAgent });
-    const { workspaces: wsList, discovered: discList } = await fetchWorkspaces(true);
-    setWorkspaces(wsList);
-    setDiscovered(discList);
+    const { workspace, thread, kickoffPrompt } = await createProject({ intention, name, defaultAgent });
+    // Creation already committed. A failed follow-up refresh must not invite a duplicate project.
+    const refreshed = await fetchWorkspaces(true).catch(() => null);
+    if (refreshed?.workspaces.some((w) => w.id === workspace.id)) {
+      setWorkspaces(refreshed.workspaces);
+      setDiscovered(refreshed.discovered);
+    } else {
+      setWorkspaces((prev) => [...prev.filter((w) => w.id !== workspace.id), {
+        ...workspace, pendingGrokCount: 0, gitChangedCount: 0,
+        summary: { stateHeadline: "Unavailable", openQuestionsCount: 0, ideasCount: 0, adrsCount: 0,
+          decisionsCount: 0, lessonsCount: 0, lastUpdated: null }
+      }]);
+    }
     saveCurrentScrollState();
     setThreads((prev) => [thread, ...prev]);
     activeWorkspaceIdRef.current = thread.workspaceId;
@@ -4259,6 +4273,8 @@ export function App() {
     let accepted = false;
     void runStreamingTurn({
       promptText: kickoffPrompt,
+      explicitTarget: true,
+      projectStart: { kind: "kickoff", intention },
       agent: thread.activeAgent,
       persona: turnPersonaFor(thread.activeAgent, selectedPersona),
       threadId: thread.id,
@@ -4275,7 +4291,6 @@ export function App() {
         showToast("Project created, but the kickoff did not start. It is in the composer: press Send to retry.", "error");
       }
     });
-    showToast("Project created. Starting your kickoff…", "success");
   }
 
   const handleStartKickoffStep = useCallback(
@@ -4310,15 +4325,13 @@ export function App() {
           return;
         }
       }
-      const answeredDecisions = (kickoffMsg.metadata?.questions ?? []).flatMap((q) => {
-        const ans = kickoffMsg.metadata?.questionAnswers?.[q.id];
-        const answer = Array.isArray(ans) ? ans.join(", ").trim() : typeof ans === "string" ? ans.trim() : "";
-        return answer ? [{ question: q.question, answer }] : [];
-      });
+      const answeredDecisions = kickoffDecisions(kickoffMsg.metadata?.questions, kickoffMsg.metadata?.questionAnswers);
       const promptText = buildKickoffBuildPrompt(plan, answeredDecisions);
       void runStreamingTurn({
         promptText,
         agent: buildAgent,
+        explicitTarget: true,
+        projectStart: { kind: "build", planId: kickoffMsg.id },
         threadId: targetThread.id,
         workspaceId: targetThread.workspaceId,
         mode: "edit"
@@ -4468,6 +4481,7 @@ export function App() {
         agent: nextAgent,
         ...(personaRetry ? { persona: personaRetry.persona, explicitTarget: true } : {}),
         // The same request: his words, with the frame Tidy up added to them.
+        ...(prevUser?.metadata?.projectStart ? { projectStart: prevUser.metadata.projectStart, explicitTarget: true } : {}),
         tidyFrame: coerceTidyFrameChoice(prevUser?.metadata?.tidyFrame) ?? undefined,
         tidyFrameShown: (prevUser?.metadata?.tidyFrame as { text?: string } | undefined)?.text,
         threadId: targetThread.id,
@@ -4893,7 +4907,7 @@ export function App() {
     const apply = () => {
       setMobileInspectorOpen(false);
       const destination = workspaces.find(w => w.id === homeDestination.current);
-      openNewDraft(destination?.id ?? activeWorkspaceIdRef.current);
+      openNewDraft(destination?.id ?? activeWorkspaceIdRef.current, !opts?.instant);
     };
     if (navRef.current.active && !opts?.instant) navRef.current.transition(apply);
     else apply();
@@ -4906,7 +4920,10 @@ export function App() {
   const projectsShown = navActive && Boolean(workspaceRoute) && workspaceRoute?.view !== "inbox" && workspaceRoute?.view !== "tools";
   const navDestination = phoneDestination({ threadId: activeThreadId, projects: projectsShown });
   const modalOpen = useBodyModal(navActive);
-  const lastPhoneThread = useRef<string | null>(null);
+  // On a cold ten-minute return Home, keep the Thread tab aimed at the exact saved
+  // conversation even if a different thread was more recently updated.
+  const [resumeTarget] = useState(() => phone && reopenHome ? getSavedLastThreadId() : null);
+  const lastPhoneThread = useRef<string | null>(resumeTarget);
   if (activeThreadId) lastPhoneThread.current = activeThreadId;
   // With no thread opened yet, the Thread tab opens the most recent conversation.
   const threadTabTarget = useMemo(() => {
@@ -5096,6 +5113,7 @@ export function App() {
     }
   );
 
+  const [openingLink, setOpeningLink] = useState<number | null>(null);
   useEffect(() => {
     const win = window as Window & { __lukaDeepLink?: (rawUrl: string) => void };
     win.__lukaDeepLink = (rawUrl: string) => {
@@ -5130,16 +5148,19 @@ export function App() {
           const tid = decodeURIComponent(route.slice("thread/".length));
           const found = threadsRef.current.find((t) => t.id === tid);
           if(workspaceHome && found?.archivedAt) return setError("That thread is archived. Restore it from the sidebar.");
+          if (phone && tid) setOpeningLink(ticket);
+          const settled = () => { if (phone) setOpeningLink((id) => id === ticket ? null : id); };
           if (found) {
-            void selectThreadRef.current(found);
+            void selectThreadRef.current(found).finally(settled);
           } else if (tid) {
             void fetchThread(tid)
               .then((res) => {
                 if (ticket!==linkRequest.current) return;
-                if (res?.thread && !(workspaceHome && res.thread.archivedAt)) void selectThreadRef.current(res.thread);
+                if (res?.thread && !(workspaceHome && res.thread.archivedAt)) return selectThreadRef.current(res.thread);
                 else if(workspaceHome) setError("That thread is unavailable.");
               })
-              .catch(() => { if(workspaceHome && ticket===linkRequest.current) setError("That thread is unavailable. Choose another thread."); });
+              .catch(() => { if(workspaceHome && ticket===linkRequest.current) setError("That thread is unavailable. Choose another thread."); })
+              .finally(settled);
           }
         }
       } catch {
@@ -5154,6 +5175,7 @@ export function App() {
   // Workspace refreshes must not erase the timestamp or reset the pending return decision.
   const onPhoneReturn = useRef(returnToDraft);
   onPhoneReturn.current = returnToDraft;
+  usePhoneReveal(!booting && openingLink === null && threadLoad?.status !== "loading", phone, deepLinkAtRef, onPhoneReturn);
   // iPhone app (ADR 0048 F5): note when the app is left; back after more than ten minutes, show Home.
   useEffect(() => {
     if (!isIphoneApp()) return;
@@ -5167,6 +5189,8 @@ export function App() {
       if (document.visibilityState === "hidden") return left();
       const leftAt = readLeftAt();
       writeLeftAt(null);
+      // A capable shell keeps its cover until usePhoneReveal commits the destination.
+      if (phone && (window as Window & { __lukaReveal?: unknown }).__lukaReveal) return;
       const returned = Date.now();
       const ticket = linkRequest.current;
       // A notification's link may land just after: give it a moment before deciding.
@@ -6150,6 +6174,7 @@ export function App() {
                       density={density}
                       calm={calmUi}
                       calmSheet={narrow}
+                      touchActions={touchOnly || phoneDevice}
                       onRunFooterSeen={handleRunFooterSeen}
                       onQueueAsAutoRun={openAutoRunInput}
                       pendingGrokRequests={pendingGrokRequests}
@@ -6268,6 +6293,10 @@ export function App() {
                     />
                     </CalmStatusHostsContext.Provider>
                   )}
+                  {isIphoneApp() && activeThreadId && activeRunId && !error && !authBlocked && !stopping && !jobPage &&
+                    !workspaceRoute && !modalOpen && !threadLoad && !mobileInspectorOpen && !mobileNavOpen && (
+                      <NotifyWhenDone key={activeRunId} threadId={activeThreadId} runId={activeRunId} />
+                    )}
                   {activeThread?.threadKind === "brainstorm" && !awaitingHistory && messages.length > 0 && (
                     <SayBackCard
                       threadId={activeThread.id}
@@ -6280,17 +6309,14 @@ export function App() {
               </main>
               {!jobPage && <PromptRail prompts={prompts} active={activePrompt} onJump={jumpToPrompt} />}
               {!isNearBottom && messages.length > 0 && (
-                <div className="pointer-events-none absolute inset-x-0 bottom-3 z-20 flex justify-center px-4">
-                  <button
-                    type="button"
-                    aria-label="Jump to latest"
-                    className="btn min-h-[44px] min-w-[44px] anim-rise pointer-events-auto !rounded-full bg-surface-overlay px-3.5 shadow-[var(--shadow-elevated)] hairline"
-                    onClick={(event) => jumpToLatest(event.detail === 0)}
-                  >
-                    <ArrowDown className="h-3.5 w-3.5" aria-hidden />
-                    {busy ? "Streaming…" : "Jump to latest"}
-                  </button>
-                </div>
+                <LatestDock
+                  key={`latest:${activeViewKey}`}
+                  scrollRef={mainScrollRef}
+                  tail={messages.at(-1)}
+                  busy={busy}
+                  touch={touchOnly || phoneDevice}
+                  onJump={jumpToLatest}
+                />
               )}
             </div>
 

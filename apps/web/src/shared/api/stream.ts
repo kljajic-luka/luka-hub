@@ -1,5 +1,5 @@
 import type { AttachmentDraftRecord, AttachmentSendItemInput, QueuedFollowUp, QueuedFollowUpOptions } from "@luka-ai-hub/core/attachments";
-import type { TidyFrameChoice } from "@luka-ai-hub/core/tidyFrame";
+import type { ProjectStart, TidyFrameChoice } from "@luka-ai-hub/core/tidyFrame";
 import type { HandoffOptions } from "../types/messages.ts";
 import type { RunSnapshotWithState, StreamEvent } from "../types/runs.ts";
 import type { ThreadMode } from "../types/workspace.ts";
@@ -232,6 +232,7 @@ export async function* streamChat(
     switchAgent?: boolean;
     /** Tidy up's frame (ADR 0061): the choice only; the server builds the lines and adds them. */
     tidyFrame?: TidyFrameChoice;
+    projectStart?: ProjectStart;
     /** Files by id, in order (ADR 0064). Their contents never go through this request. */
     attachments?: AttachmentSendItemInput[];
     /** The draft these came from: the hub clears that revision once it accepts the message. */

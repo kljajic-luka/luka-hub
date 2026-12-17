@@ -257,3 +257,6 @@ function coerceItems(run: unknown, answers: unknown, open: unknown): Pick<TidyFr
   if (!picked.length && !ids.length) return {};
   return { run, ...(picked.length ? { answers: Object.fromEntries(picked) } : {}), ...(ids.length ? { open: ids } : {}) };
 }
+
+// Project starts are also fixed, browser-safe prompt frames. Both ends use exactly the same text.
+export { buildKickoffBuildPrompt, kickoffDecisions, type ProjectStart } from "./projectStart.js";
