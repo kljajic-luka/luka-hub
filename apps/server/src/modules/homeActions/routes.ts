@@ -240,6 +240,7 @@ export function registerHomeActionRoutes<E extends Env>(app: Hono<E>, deps: Home
       mode: thread.mode,
       explicitTarget: true,
       clientSendId: sendId,
+      ...(request.metadata?.projectStart ? { projectStart: request.metadata.projectStart } : {}),
       ...(request.metadata?.tidyFrame ? { tidyFrame: request.metadata.tidyFrame } : {})
     });
     if (!res.ok) {
@@ -270,7 +271,7 @@ export function registerHomeActionRoutes<E extends Env>(app: Hono<E>, deps: Home
     if (!turn) return c.json({ error: "Answer this one in the app." }, 400);
 
     let agent: string = thread.activeAgent;
-    if (turn.kind === "plan" && agent !== "claude" && agent !== "antigravity") {
+    if (turn.kind === "plan" && agent !== "claude" && agent !== "antigravity" && agent !== "codex") {
       // Building needs a coding agent, as "Start building" picks in the app.
       const coder = (await deps.availableAgents()).find((id) => id === "antigravity" || id === "claude");
       if (!coder) return c.json({ error: "Sign in to Antigravity or Claude first to edit code." }, 409);
@@ -283,7 +284,9 @@ export function registerHomeActionRoutes<E extends Env>(app: Hono<E>, deps: Home
       agent,
       mode: turn.kind === "plan" ? "edit" : thread.mode,
       explicitTarget: true,
-      ...(turn.kind === "question" ? { questionReply: { messageId: message.id, answers: turn.answers } } : {})
+      ...(turn.kind === "question"
+        ? { questionReply: { messageId: message.id, answers: turn.answers } }
+        : { projectStart: { kind: "build", planId: message.id } })
     });
     if (!res.ok) {
       const err = (await res.json().catch(() => ({}))) as { error?: string };

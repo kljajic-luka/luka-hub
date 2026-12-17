@@ -1,8 +1,8 @@
-import type { AccountSnapshot, AgentTelemetry, KickoffPlanData, ThreadMessage } from "../types.ts";
+import type { AccountSnapshot, AgentTelemetry, ThreadMessage } from "../types.ts";
 import { activeAgyAccount, LOW_REMAINING, pct, windowRemaining } from "./capacity.ts";
 import { getAgentVisual } from "./format.ts";
 
-export type TeammateId = "antigravity" | "claude" | "grok";
+export type TeammateId = "antigravity" | "claude" | "codex" | "grok";
 
 export interface TeammateChoice {
   id: TeammateId;
@@ -13,7 +13,7 @@ export interface TeammateChoice {
   reason?: string;
 }
 
-const TEAMMATE_ORDER: TeammateId[] = ["antigravity", "claude", "grok"];
+const TEAMMATE_ORDER: TeammateId[] = ["antigravity", "claude", "codex", "grok"];
 
 function activeQuotaRemaining(snap: AccountSnapshot | undefined, now: number): number | null {
   if (!snap) return null;
@@ -32,12 +32,14 @@ export function resolveTeammateChoices(
   now = Date.now()
 ): TeammateChoice[] {
   // Grok Bot is off unless the server registers it (HUB_GROK_BOT=on).
-  const order = TEAMMATE_ORDER.filter((id) => id !== "grok" || agents.some((a) => a.id === "grok"));
+  const order = TEAMMATE_ORDER.filter((id) =>
+    (id !== "grok" && id !== "codex") || agents.some((a) => a.id === id)
+  );
   return order.map((id) => {
     const telemetry = agents.find((a) => a.id === id);
     const snap = id === "grok" ? undefined : accounts?.find((a) => a.agent === id);
     const label = id === "grok" ? "Grok PM" : getAgentVisual(id).shortName;
-    const available = telemetry?.available ?? true;
+    const available = telemetry?.available ?? false;
     const accountLabel = id === "antigravity" ? activeAgyAccount(snap)?.label ?? null : null;
 
     if (!available) {
@@ -69,10 +71,12 @@ export function resolveTeammateChoices(
 
 /** Picks the first healthy coding teammate, falling back to any available teammate. */
 export function pickDefaultTeammate(choices: ReadonlyArray<TeammateChoice>): TeammateId {
+  // Codex is manual only, even when no other provider is available.
+  const automatic = choices.filter((choice) => choice.id !== "codex");
   return (
-    choices.find((c) => c.id !== "grok" && c.available && c.tone === "ok") ??
-    choices.find((c) => c.id !== "grok" && c.available) ??
-    choices.find((c) => c.available)
+    automatic.find((c) => c.id !== "grok" && c.available && c.tone === "ok") ??
+    automatic.find((c) => c.id !== "grok" && c.available) ??
+    automatic.find((c) => c.available)
   )?.id ?? "antigravity";
 }
 
@@ -110,22 +114,4 @@ export function hasKickoffBuildStarted(messages: ReadonlyArray<ThreadMessage>, k
   return false;
 }
 
-/**
- * Formats the grounded Step-1 build prompt sent when clicking "Start building" on a kickoff plan.
- */
-export function buildKickoffBuildPrompt(
-  plan: KickoffPlanData,
-  answeredDecisions: ReadonlyArray<{ question: string; answer: string }> = []
-): string {
-  const lines: string[] = [
-    plan.startingStep
-      ? `Let's build the first step now: ${plan.startingStep}`
-      : `Let's start building the first version${plan.v1Summary ? `: ${plan.v1Summary}` : "."}`
-  ];
-  if (plan.v1Summary && plan.startingStep) lines.push("", `First version goal: ${plan.v1Summary}`);
-  if (answeredDecisions.length > 0) {
-    lines.push("", "Decisions:", ...answeredDecisions.map((d) => `- ${d.question} -> ${d.answer}`));
-  }
-  lines.push("", "Make the smallest working change first, verify it, and update STATE.md as you move forward.");
-  return lines.join("\n");
-}
+export { buildKickoffBuildPrompt } from "@luka-ai-hub/core/tidyFrame";

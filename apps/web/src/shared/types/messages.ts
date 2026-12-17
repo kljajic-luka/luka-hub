@@ -1,3 +1,4 @@
+import type { ProjectStart } from "@luka-ai-hub/core/tidyFrame";
 import type { MessageAttachmentReceipt, MessageFileRequest } from "@luka-ai-hub/core/attachments";
 import type { AccountAgentId } from "./accounts.ts";
 import type { ResearchRunStatus } from "./hub.ts";
@@ -130,6 +131,7 @@ export interface MessageMetadata {
   };
   /** On Luka's message: the frame Tidy up added after his words, as the agent got it (ADR 0061). */
   tidyFrame?: { kind: string; ambition: string; text: string };
+  projectStart?: ProjectStart;
   routeReason?: string;
   model?: string;
   effort?: string;

@@ -76,6 +76,7 @@ function ProjectsPage(p: MacProps) {
     <section
       aria-label={titles[p.route.view]}
       data-phone-projects={p.route.view}
+      style={p.route.view === "start" ? { height: "var(--app-vvh, 100dvh)", paddingBottom: navH } : undefined}
       className="safe-pt fixed inset-0 z-30 flex flex-col bg-surface-canvas text-ui text-fg [&_button]:min-h-[44px] [&_button]:min-w-[44px]"
       onKeyDown={(e) => {
         if (e.key !== "Escape" || !detail || e.nativeEvent.isComposing) return;
@@ -102,7 +103,7 @@ function ProjectsPage(p: MacProps) {
         tabIndex={-1}
         className="min-h-0 flex-1 space-y-3 overflow-y-auto px-5 pt-1 outline-none"
         // The app's bar lies over the bottom of the page.
-        style={projectsListStyle}
+        style={p.route.view === "start" ? { scrollPaddingBottom: 76 } : projectsListStyle}
       >
         <MacProjects {...p} navigate={navigate} key={JSON.stringify(p.route)} />
       </div>
@@ -226,6 +227,7 @@ function InboxSheet(p: MacProps) {
               ref={p.phone ? projectList : undefined}
               tabIndex={p.phone ? -1 : undefined}
               className="space-y-3 overflow-y-auto px-5 pb-5"
+              style={p.route.view === "start" ? { scrollPaddingBottom: 76 } : undefined}
             >
               <MacProjects {...p} navigate={navigate} key={JSON.stringify(p.route)} />
             </div>

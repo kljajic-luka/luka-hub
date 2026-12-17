@@ -260,7 +260,7 @@ import { SheetGrabber } from "./components/SheetGrabber.tsx";
 import type { MessageSearchHit } from "./shared/api/search.ts";
 import { findPassage, markPassage } from "./utils/passageJump.ts";
 import { reduceMotion } from "./utils/a11yFlags.ts";
-import { coerceTidyFrameChoice, type TidyFrameChoice } from "@luka-ai-hub/core/tidyFrame";
+import { coerceTidyFrameChoice, kickoffDecisions, type ProjectStart, type TidyFrameChoice } from "@luka-ai-hub/core/tidyFrame";
 import { type AttachmentDraftRecord, type MessageAttachmentReceipt, type QueuedFollowUp } from "@luka-ai-hub/core/attachments";
 
 const LAST_THREAD_KEY = "luka_last_thread_id";
@@ -2564,6 +2564,7 @@ export function App() {
   const runStreamingTurn = useCallback(
     async (opts: {
       promptText: string;
+      projectStart?: ProjectStart;
       provenance?: TurnProvenance;
       agent: string;
       persona?: string;
@@ -2615,6 +2616,7 @@ export function App() {
         agent: "luka",
         content: opts.promptText,
         metadata: {
+          ...(opts.projectStart ? { projectStart: opts.projectStart } : {}),
           ...(opts.questionReply ? { questionReplyTo: opts.questionReply.messageId } : {}),
           ...(opts.tidyFrame && opts.tidyFrameShown ? { tidyFrame: { ...opts.tidyFrame, text: opts.tidyFrameShown } } : {}),
           ...(opts.files ? { attachments: opts.files.receipts, ...(opts.files.provisional ? { attachmentsPending: true } : {}) } : {})
@@ -2678,6 +2680,7 @@ export function App() {
               mode: opts.mode,
               provenance: opts.provenance,
               questionReply: opts.questionReply,
+              projectStart: opts.projectStart,
               observedQuestionId: observed ?? null,
               clientSendId,
               explicitTarget: opts.explicitTarget,
@@ -4237,10 +4240,19 @@ export function App() {
    * person's words and shows why.
    */
   async function handleStartProject(intention: string, name?: string, defaultAgent?: string) {
-    const { thread, kickoffPrompt } = await createProject({ intention, name, defaultAgent });
-    const { workspaces: wsList, discovered: discList } = await fetchWorkspaces(true);
-    setWorkspaces(wsList);
-    setDiscovered(discList);
+    const { workspace, thread, kickoffPrompt } = await createProject({ intention, name, defaultAgent });
+    // Creation already committed. A failed follow-up refresh must not invite a duplicate project.
+    const refreshed = await fetchWorkspaces(true).catch(() => null);
+    if (refreshed?.workspaces.some((w) => w.id === workspace.id)) {
+      setWorkspaces(refreshed.workspaces);
+      setDiscovered(refreshed.discovered);
+    } else {
+      setWorkspaces((prev) => [...prev.filter((w) => w.id !== workspace.id), {
+        ...workspace, pendingGrokCount: 0, gitChangedCount: 0,
+        summary: { stateHeadline: "Unavailable", openQuestionsCount: 0, ideasCount: 0, adrsCount: 0,
+          decisionsCount: 0, lessonsCount: 0, lastUpdated: null }
+      }]);
+    }
     saveCurrentScrollState();
     setThreads((prev) => [thread, ...prev]);
     activeWorkspaceIdRef.current = thread.workspaceId;
@@ -4259,6 +4271,8 @@ export function App() {
     let accepted = false;
     void runStreamingTurn({
       promptText: kickoffPrompt,
+      explicitTarget: true,
+      projectStart: { kind: "kickoff", intention },
       agent: thread.activeAgent,
       persona: turnPersonaFor(thread.activeAgent, selectedPersona),
       threadId: thread.id,
@@ -4275,7 +4289,6 @@ export function App() {
         showToast("Project created, but the kickoff did not start. It is in the composer: press Send to retry.", "error");
       }
     });
-    showToast("Project created. Starting your kickoff…", "success");
   }
 
   const handleStartKickoffStep = useCallback(
@@ -4310,15 +4323,13 @@ export function App() {
           return;
         }
       }
-      const answeredDecisions = (kickoffMsg.metadata?.questions ?? []).flatMap((q) => {
-        const ans = kickoffMsg.metadata?.questionAnswers?.[q.id];
-        const answer = Array.isArray(ans) ? ans.join(", ").trim() : typeof ans === "string" ? ans.trim() : "";
-        return answer ? [{ question: q.question, answer }] : [];
-      });
+      const answeredDecisions = kickoffDecisions(kickoffMsg.metadata?.questions, kickoffMsg.metadata?.questionAnswers);
       const promptText = buildKickoffBuildPrompt(plan, answeredDecisions);
       void runStreamingTurn({
         promptText,
         agent: buildAgent,
+        explicitTarget: true,
+        projectStart: { kind: "build", planId: kickoffMsg.id },
         threadId: targetThread.id,
         workspaceId: targetThread.workspaceId,
         mode: "edit"
@@ -4468,6 +4479,7 @@ export function App() {
         agent: nextAgent,
         ...(personaRetry ? { persona: personaRetry.persona, explicitTarget: true } : {}),
         // The same request: his words, with the frame Tidy up added to them.
+        ...(prevUser?.metadata?.projectStart ? { projectStart: prevUser.metadata.projectStart, explicitTarget: true } : {}),
         tidyFrame: coerceTidyFrameChoice(prevUser?.metadata?.tidyFrame) ?? undefined,
         tidyFrameShown: (prevUser?.metadata?.tidyFrame as { text?: string } | undefined)?.text,
         threadId: targetThread.id,

@@ -261,7 +261,7 @@ interface MessageRowProps {
 }
 
 /** What Tidy up's frame added after his words (ADR 0061): the bubble shows his words alone. */
-function SentFrame({ text }: { text: string }) {
+function SentFrame({ text, fullPrompt = false }: { text: string; fullPrompt?: boolean }) {
   const [open, setOpen] = useState(false);
   return (
     <div data-sent-frame className="mt-1 flex max-w-full flex-col items-end">
@@ -269,13 +269,13 @@ function SentFrame({ text }: { text: string }) {
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        title="The lines the agent got after your words"
+        title={fullPrompt ? "The request sent to your teammate" : "The lines the agent got after your words"}
         className="hit-44 mr-1 inline-flex items-center gap-0.5 rounded-sm px-1 text-caption text-fg-3 press hover:text-fg"
       >
         <ChevronRight aria-hidden className={`h-3 w-3 ${open ? "rotate-90" : ""}`} />
-        Frame
+        {fullPrompt ? "View full prompt" : "Frame"}
       </button>
-      {open && <p className="tidy-frame-note mt-1 rounded-lg bg-surface-raised px-3 py-2">{text}</p>}
+      {open && <p className="tidy-frame-note mt-1 max-w-full whitespace-pre-wrap rounded-lg bg-surface-raised px-3 py-2 [overflow-wrap:anywhere]">{text}</p>}
     </div>
   );
 }
@@ -430,7 +430,12 @@ const MessageRow = memo(function MessageRow({
   const riseClass = animateRise ? " anim-rise" : "";
   const rowClass = `thread-message${isSettled ? " thread-message-settled" : ""}${riseClass}`;
 
+  const request = msg;
   if (isUser) {
+    // Keep the stored request intact. Copy and Edit refer only to the authored words, never
+    // the system context, the plan or a template the Hub composed.
+    const start = meta.projectStart;
+    const msg = start ? { ...request, content: start.kind === "kickoff" ? start.intention : "" } : request;
     const sentFiles = Array.isArray(meta.attachments) ? meta.attachments : [];
     const local = msg.id.startsWith("local-");
     const resendFiles = resendsFiles && sentFiles.length > 0 && !local ? sentFiles : undefined;
@@ -450,6 +455,8 @@ const MessageRow = memo(function MessageRow({
             </div>
           )}
           {meta.tidyFrame?.text && <SentFrame text={meta.tidyFrame.text} />}
+          {start?.kind === "build" && <p className="text-meta font-medium text-fg-2">Start building</p>}
+          {start && <SentFrame key={msg.id} text={request.content} fullPrompt />}
           {meta.sentAfterReset && (
             <div data-sent-after-reset className="mt-1 text-caption text-fg-3">
               Sent by the hub after the usage limit reset

@@ -32,6 +32,7 @@ export interface ChatStreamBody {
    * from the fixed lines, follows his words to the agent and is kept on the message.
    */
   tidyFrame?: unknown;
+  projectStart?: unknown;
   /** Files of this turn, by id and in order (ADR 0064). Never their contents. */
   attachments?: unknown;
   /** The draft revision these files and words came from: it is taken once, by one message. */
