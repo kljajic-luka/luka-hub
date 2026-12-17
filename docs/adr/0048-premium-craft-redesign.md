@@ -22,7 +22,7 @@ Luka finds the Mac and iPhone apps not premium yet: a weak app icon, a sidebar w
 
 ### Design decisions (the report's open questions)
 
-5. **Inspector:** a Session overview of four summary cards, **Changes · Files · Context · Health**, each opening a detail view; Changes opens a wide diff pane. It starts closed.
+5. **Inspector:** a Session overview of four summary cards, **Changes · Files · Context · Health**, each opening a detail view; Changes opens in the inspector at its standard width (amended 2026-12-17: it first opened a wide diff pane, half the window; Luka asked for one standard width). It starts closed.
 6. **Minimum OS:** macOS 26.2 and iOS 26.2 (`field-sizing`, invoker commands, `scrollend`, Navigation API).
 7. **Companion:** on by default, narrating real events only (started, phase change, needs you, failed, done), about one pill per 20–30 s, sitting still on long runs, with On / Quiet / Off in Settings. It becomes the icon motif.
 8. **iPhone navigation:** a Home list (Needs you, Running, Projects) is the root; the drawer stays as a secondary edge swipe; a native `NavigationStack` comes in Phase F.

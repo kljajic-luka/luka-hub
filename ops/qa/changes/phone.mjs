@@ -1,6 +1,6 @@
 /* global console */
 // ADR 0058 slice 4. The review with a finger: every control's real size, nothing cut off or hidden
-// behind hover, the full-screen file and the way back, at phone widths and beside a 900 px pane.
+// behind hover, the full-screen file and the way back, at phone widths and in the 340 px inspector at 1440 and 2200 px.
 // Chrome with touch emulation. It proves layout and behaviour, not how iOS or VoiceOver feel.
 import assert from "node:assert/strict";
 import fs from "node:fs";

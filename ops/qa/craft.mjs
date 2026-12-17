@@ -467,7 +467,7 @@ async function runBrowser(chromeBin) {
       await page.press("Meta+Shift+d");
       await page.waitFor('[data-craft="changes-review"][data-state="unavailable"]', 10_000).catch(() => undefined);
       await page.sleep(600);
-      const state = () => page.evaluate(`(() => { const r = document.querySelector('[data-craft="changes-review"]'); if (!r) return null; return { text: r.innerText, id: r.dataset.scope, scope: r.querySelector('[role=tab][aria-selected=true]')?.textContent, files: [...r.querySelectorAll('[data-review-file]')].map((f) => f.dataset.reviewFile), split: r.dataset.split, width: Math.round(r.getBoundingClientRect().width), viewed: r.querySelector('[data-craft="viewed-count"]')?.textContent }; })()`);
+      const state = () => page.evaluate(`(() => { const r = document.querySelector('[data-craft="changes-review"]'); if (!r) return null; return { text: r.innerText, id: r.dataset.scope, scope: r.querySelector('[role=tab][aria-selected=true]')?.textContent, files: [...r.querySelectorAll('[data-review-file]')].map((f) => f.dataset.reviewFile), split: r.dataset.split, width: Math.round(r.getBoundingClientRect().width), shell: Math.round(document.querySelector('[data-craft="inspector-shell"]')?.getBoundingClientRect().width ?? 0), viewed: r.querySelector('[data-craft="viewed-count"]')?.textContent }; })()`);
       let s = await state();
       if (!s) problems.push("⌘⇧D did not open the Changes review");
       else {
@@ -486,6 +486,8 @@ async function runBrowser(chromeBin) {
         if (!/Main folder/.test(s.text)) problems.push("Uncommitted does not name the main folder");
         const badge = await page.evaluate(`document.querySelector("[data-review-badge]")?.title ?? ""`);
         if (!badge.startsWith("Review Uncommitted: 2 changed files")) problems.push(`the badge says "${badge}"`);
+        // Changes keeps the standard inspector width (340 px by default), so it never reaches a 900 px split pane.
+        if (s.shell !== 340) problems.push(`Changes opens the inspector ${s.shell} px wide, not the standard 340`);
         if (s.split !== (s.width >= 900 ? "true" : "false")) problems.push(`split ${s.split} at a ${s.width} px pane`);
         if (await page.evaluate("!!document.querySelector('[data-hunk], [data-review-file] [aria-expanded=true]')")) problems.push("Changes must start folded");
         await page.evaluate(`(() => { document.querySelector('[data-craft="changes-review"] input[type=checkbox]').click(); return true; })()`);
@@ -495,11 +497,11 @@ async function runBrowser(chromeBin) {
         await page.setViewport({ width: 2200, height: 900, mobile: false, scale: 1 });
         await page.sleep(500);
         s = await state();
-        if (s.width < 900 || s.split !== "true") problems.push(`at a ${s.width} px pane split is ${s.split}`);
+        if (s.shell !== 340 || s.split !== "false") problems.push(`at 2200 px Changes is ${s.shell} px wide and split is ${s.split}, not the standard 340 px and unified`);
         await page.setViewport({ width: 1440, height: 900, mobile: false, scale: 1 });
         await page.sleep(500);
         s = await state();
-        if (s.width >= 900 || s.split !== "false") problems.push(`at a ${s.width} px pane split is ${s.split}`);
+        if (s.shell !== 340 || s.split !== "false") problems.push(`at 1440 px Changes is ${s.shell} px wide and split is ${s.split}, not the standard 340 px and unified`);
       }
       // ADR 0066 slice 04: with Calm UI on the badge is still in the title bar, says the same and
       // opens the same review under a real click.
@@ -544,7 +546,7 @@ async function runBrowser(chromeBin) {
       }
       await setCalm(page, false);
       await page.evaluate(clean);
-      record("changes-review", problems.length === 0, problems.length ? `${problems.length} problem(s)` : "opens on This thread, an unsaved turn says so, Uncommitted matches the badge, Viewed 1 of 2, split only at ≥ 900 px, the badge and the reply's Review changes open it the same with Calm UI on", problems.length ? problems : undefined);
+      record("changes-review", problems.length === 0, problems.length ? `${problems.length} problem(s)` : "opens on This thread, an unsaved turn says so, Uncommitted matches the badge, Viewed 1 of 2, the inspector keeps its standard 340 px at 1440 and 2200, the badge and the reply's Review changes open it the same with Calm UI on", problems.length ? problems : undefined);
       await page.close();
     }
 

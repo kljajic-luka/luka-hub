@@ -6894,7 +6894,6 @@ export function App() {
           width={inspector.width}
           layout={inspectorLayoutMode}
           animate={inspector.animate}
-          wide={inspector.view === "changes" && activeWorkspace.kind === "repo"}
           onResize={inspector.resize}
           onResizeEnd={inspector.resizeEnd}
         >
