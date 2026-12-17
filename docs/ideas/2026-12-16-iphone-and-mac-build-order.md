@@ -46,6 +46,8 @@ F71 and the wrong-thread defect in F40. S27. Trace the Inspector selection and f
 
 M01, NavA, F09, F10, F52, F69. S21. Run the native destinations kickoff. Keep Home, Thread and Projects through rotation. Open Settings from the gear, label it Settings and put signing diagnostics in Details. Keep offline access. Prove direct slides, cancelled gestures, source-aware Back, rotation with a draft and notification entry. Preserve Mac sidebar behaviour.
 
+**Status:** built 2026-12-17. Back cut in one frame, Projects was a sheet that blanked, landscape drew the Mac layout and Settings needed a two-finger press. One web view now slides between pictures of the screens it left: the page changes only once the app holds the old screen, and a cancelled swipe never touches the page.
+
 ### 05. Sheet and Inspector ownership
 
 M03, F11, F36, F40. Extend SheetModel and the existing presenter to own one active iPhone sheet. Migrate remaining presenter entry points without duplicating content or state. Test native and web combinations, touch outside, retained dismissal content and VoiceOver isolation. Open quick summaries at half height and Files and Changes at full height. Preserve the underlying position and the scope guard from 03.

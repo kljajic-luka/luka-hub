@@ -69,7 +69,7 @@ Find the row, search for the symbol, then read about 100 lines around it. `App.t
 | Responsibility | Start at | How to check |
 |---|---|---|
 | Mac window, menus, sidebar | `apps/mac/Sources/main.swift`, `apps/mac/Sources/WindowChrome.swift` | `ops/qa/calm-mac.mjs`, `ops/qa/native-probe.mjs` |
-| iPhone app and Live Activity | `apps/ios/LukaHub/HubWebView.swift`, `apps/ios/LukaHub/RunActivityController.swift` | `ops/qa/iphone-sim.mjs` |
+| iPhone app, Live Activity, the bar with Home, Thread and Projects | `apps/ios/LukaHub/HubWebView.swift`, `apps/ios/LukaHub/RunActivityController.swift`, `apps/ios/LukaHub/Sheets/NativeNav.swift`, `apps/web/src/utils/nativeNav.ts` | `ops/qa/iphone-sim.mjs`, `apps/web/test/nativeNav.test.ts` |
 
 ## Checks (`ops/qa/`)
 
