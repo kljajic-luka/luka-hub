@@ -50,7 +50,7 @@ export function PhoneHomeView(
  * up to two recent threads and More tools. Each row is one target, whole-row tappable, and opens
  * the exact object (ADR 0075 F16, F17, F23). Nothing here holds a selected look (F25).
  */
-export function PhoneHome({ home, count, story, onItem, onStory, onDismiss, onViewAll, onMoreTools, onThread }: PhoneHomeProps) {
+function PhoneHome({ home, count, story, onItem, onStory, onDismiss, onViewAll, onMoreTools, onThread }: PhoneHomeProps) {
   const { primary, recents } = home;
   // The hub's one-tap answers or a verified retry, when they belong to the card (slice 10c).
   const extra = story?.actions.filter((a) => a.tone === "option" || a.command.type === "retry" || a.command.type === "later") ?? [];

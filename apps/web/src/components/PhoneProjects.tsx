@@ -6,7 +6,7 @@ import { getAgentVisual } from "../utils/format.ts";
 import type { ThreadRecord } from "../types.ts";
 import { Menu, MenuItem } from "./calm/Menu.tsx";
 import { MiniSoot } from "./calm/MiniSoot.tsx";
-import type { MacProps } from "./MacProjects.tsx";
+import type { CompanyHubProps } from "./CompanyHub.tsx";
 import { showNativeMenuFrom, type MenuEntry } from "../commands/nativeMenus.ts";
 
 /** The iPhone's own pull-down menu when the app can draw it (ADR 0057); else the page's. */
@@ -18,7 +18,7 @@ const native = (entries: MenuEntry[]) => (e: React.MouseEvent<HTMLButtonElement>
  * Where Projects was, kept across visits like any tab (ADR 0075 F26): the search, which projects
  * are open, and the list's scroll. Back from a thread finds it as it was left.
  */
-export const projectsMemory: { query: string; open: string[] | null } = { query: "", open: null };
+const projectsMemory: { query: string; open: string[] | null } = { query: "", open: null };
 
 type RowState = "working" | "needs-you" | "error" | "idle";
 const STATE_WORDS: Record<RowState, string | null> = { working: "Running", "needs-you": "Needs you", error: "Failed", idle: null };
@@ -39,7 +39,14 @@ const RANK: Record<RowState, number> = { "needs-you": 0, error: 1, working: 2, i
  * the current project open and the rest folded, each thread with its state, engine and age, and
  * one creation entry. A project's own tools (New thread, File map, Proposals) sit in its menu.
  */
-export function PhoneProjects(p: MacProps & { current?: string | null }) {
+/** The pages Projects opens itself: a project's own tools and the two ways to add one. */
+type ProjectsRoute = { view: "start" } | { view: "register" } | { view: "files"; id: string } | { view: "proposals"; id: string };
+type PhoneProjectsProps = Pick<CompanyHubProps, "workspaces" | "threads" | "homeState" | "onOpenThread" | "onNewThread"> & {
+  navigate: (route: ProjectsRoute) => void;
+  current?: string | null;
+};
+
+export function PhoneProjects(p: PhoneProjectsProps) {
   const [query, setQuery] = useState(projectsMemory.query);
   const [open, setOpen] = useState<string[]>(() => projectsMemory.open ?? (p.current ? [p.current] : p.workspaces.slice(0, 1).map((w) => w.id)));
   const [menu, setMenu] = useState<string | null>(null);
@@ -66,7 +73,7 @@ export function PhoneProjects(p: MacProps & { current?: string | null }) {
   );
   const current = p.workspaces.find((w) => w.id === p.current) ?? p.workspaces[0];
   // A project's page returns focus to its menu's button, the way the menu was opened.
-  const go = (trigger: string, route: Parameters<MacProps["navigate"]>[0]) => {
+  const go = (trigger: string, route: ProjectsRoute) => {
     document.querySelector<HTMLElement>(`[aria-label="${CSS.escape(trigger)}"]`)?.focus({ preventScroll: true });
     p.navigate(route);
   };

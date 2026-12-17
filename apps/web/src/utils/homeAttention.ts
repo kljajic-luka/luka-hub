@@ -23,7 +23,7 @@ export type AttentionRoute =
   | { to: "health" }
   | { to: "usage"; agent?: string };
 
-export type AttentionTone = "needs" | "failed" | "review" | "brief" | "quiet";
+type AttentionTone = "needs" | "failed" | "review" | "brief" | "quiet";
 
 export interface AttentionItem {
   /** The row's key in Home's state. */
@@ -179,7 +179,7 @@ function contextOf(fact: HomeFact, names: PhoneHomeNames): string {
 }
 
 /** One row as an item: its lead fact's action, place and route. */
-export function attentionItem(row: HomeRow, names: PhoneHomeNames): AttentionItem {
+function attentionItem(row: HomeRow, names: PhoneHomeNames): AttentionItem {
   const fact = leadFact(row);
   const threadId = fact.target?.threadId;
   return {
