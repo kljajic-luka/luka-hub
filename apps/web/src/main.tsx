@@ -6,6 +6,7 @@ import { App } from "./App.tsx";
 import "./styles.css";
 import "./home.css";
 import { installBeepGuard } from "./utils/macKeys.ts";
+import { installPhoneReveal } from "./hooks/usePhoneReveal.ts";
 import { postFirstPaint } from "./utils/firstPaint.ts";
 import { installA11yFlags } from "./utils/a11yFlags.ts";
 import { installNativePower } from "./utils/powerState.ts";
@@ -49,10 +50,11 @@ if ("serviceWorker" in navigator && import.meta.env.PROD) {
   });
 }
 
+const waitsForRoute = installPhoneReveal();
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <ClaudeProvider><HubUpdateProvider><App /></HubUpdateProvider></ClaudeProvider>
   </StrictMode>
 );
 
-postFirstPaint();
+if (!waitsForRoute) postFirstPaint();

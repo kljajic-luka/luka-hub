@@ -15,6 +15,7 @@ import WebKit
 /// | needsYou | `count`                                                  | app icon badge (ADR 0048 B2)   |
 /// | craftSnapshot | `id`, `x`, `y`, `w`, `h` in CSS px                    | PNG of that area back to `window.__lukaCraftSnapshot` (ADR 0048 A7) |
 /// | runActivity | `activity` (thread, step, phase, since) or null       | run Live Activity (ADR 0048 F6) |
+/// | askRunAlerts | `ticket` | single-use tap on a live run, root page only (ADR 0075 F46) |
 /// | notify | `title`, `body`, `tag` (`thread:<id>` opens that thread)    | local notification (ADR 0048 C4) |
 /// | composer, composerText, composerTidy, composerFocus, composerHold | see `ComposerModel` | the native composer (ADR 0048 F4) |
 /// | nav, navWill, navPainted | see `NavController` | the bar with Home, Thread and Projects (ADR 0073 NavA) |
@@ -36,7 +37,7 @@ final class AppBridge: NSObject, WKScriptMessageHandler {
   /// Called with "light" or "dark" when the page's theme changes.
   var onTheme: ((String) -> Void)?
   /// Called once the page has painted (two animation frames after it mounted).
-  var onFirstPaint: (() -> Void)?
+  var onFirstPaint: ((Int?) -> Void)?
   /// The native composer's commands (ADR 0048 F4), handled by `ComposerModel`.
   var onComposer: ((String, [String: Any]) -> Void)?
   /// Only the root document owns the sheet stack and Back revision (CU18).
@@ -68,8 +69,14 @@ final class AppBridge: NSObject, WKScriptMessageHandler {
         });
       }
       LukaNotification.prototype.close = function () {};
-      LukaNotification.permission = "granted";
-      LukaNotification.requestPermission = function () { return Promise.resolve("granted"); };
+      window.__lukaRunAlerts = true;
+      LukaNotification.permission = "default";
+      // Inspector and old pages may read permission, but cannot trigger a system prompt.
+      LukaNotification.requestPermission = function () { return Promise.resolve(LukaNotification.permission); };
+      window.__lukaSetRunPermission = function (value) {
+        LukaNotification.permission = value;
+        window.dispatchEvent(new Event("luka:runPermission"));
+      };
       window.Notification = LukaNotification;
     })();
     """,
@@ -173,7 +180,8 @@ final class AppBridge: NSObject, WKScriptMessageHandler {
     case "sounds":
       if let enabled = body["enabled"] as? Bool, enabled != HubSettings.soundsEnabled { HubSettings.soundsEnabled = enabled }
     case "firstPaint":
-      onFirstPaint?()
+      guard let rootPage, message.webView === rootPage else { return }
+      onFirstPaint?(body["reveal"] as? Int)
     case "craftSnapshot":
       if let webView = message.webView { snapshot(body, in: webView) }
     case "needsYou":
@@ -185,6 +193,10 @@ final class AppBridge: NSObject, WKScriptMessageHandler {
       runActivity.receive(body["activity"] as? [String: Any])
     case "theme":
       if let theme = body["theme"] as? String, ["light", "dark", "system"].contains(theme) { onTheme?(theme) }
+    case "askRunAlerts":
+      guard let rootPage, message.webView === rootPage,
+            let ticket = body["ticket"] as? String, !ticket.isEmpty, ticket.count <= 64 else { return }
+      askRunAlerts(ticket, in: rootPage)
     case "notify":
       notify(title: body["title"] as? String ?? "Luka Hub", body: body["body"] as? String ?? "", tag: body["tag"] as? String ?? "")
     case "composer", "composerText", "composerTidy", "composerFocus", "composerHold":
@@ -199,8 +211,54 @@ final class AppBridge: NSObject, WKScriptMessageHandler {
     }
   }
 
-  /// A run that needs Luka, failed, or finished after a minute (ADR 0048 C4). The page decides
-  /// when (`shouldFireDesktopNotification`); this only asks iOS once and posts it.
+  var canAskForAlerts: () -> Bool = { false }
+  private var askingForAlerts = false
+  private var permissionRevision = 0
+
+  /// Refreshing settings (including after a trip to iOS Settings) never requests access.
+  func refreshRunPermission() {
+    permissionRevision += 1
+    let revision = permissionRevision
+    Task { @MainActor [weak self] in
+      let settings = await UNUserNotificationCenter.current().notificationSettings()
+      guard let self, revision == self.permissionRevision else { return }
+      let value: String
+      switch settings.authorizationStatus {
+      case .authorized, .provisional, .ephemeral: value = "granted"
+      case .notDetermined: value = "default"
+      default: value = "denied"
+      }
+      self.rootPage?.evaluateJavaScript("window.__lukaSetRunPermission?.('\(value)')", completionHandler: nil)
+    }
+  }
+
+  /// The only iOS permission request. A pending tap cannot survive interruption, navigation,
+  /// a run ending, or a second request. Never replay a failure that arrived before consent.
+  private func askRunAlerts(_ ticket: String, in page: WKWebView) {
+    guard !askingForAlerts, canAskForAlerts(), page.window?.windowScene?.activationState == .foregroundActive,
+          !page.isLoading, let encoded = try? JSONEncoder().encode(ticket),
+          let literal = String(data: encoded, encoding: .utf8) else { return }
+    askingForAlerts = true
+    Task { @MainActor [weak self, weak page] in
+      guard let self else { return }
+      defer {
+        self.askingForAlerts = false
+        self.refreshRunPermission()
+      }
+      let center = UNUserNotificationCenter.current()
+      let settings = await center.notificationSettings()
+      guard settings.authorizationStatus == .notDetermined,
+            let page, page === self.rootPage, !page.isLoading,
+            let current = try? await page.evaluateJavaScript("window.__lukaConfirmAlerts?.(\(literal))") as? Bool,
+            current, self.canAskForAlerts(), !page.isLoading,
+            page.window?.windowScene?.activationState == .foregroundActive else { return }
+      if (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) == true {
+        SigningInfo.scheduleExpiryReminderIfNeeded()
+      }
+    }
+  }
+
+  /// Delivery only. Failing or finishing a run must never ask for access (ADR 0075 F46).
   private func notify(title: String, body: String, tag: String) {
     let center = UNUserNotificationCenter.current()
     let content = UNMutableNotificationContent()
@@ -213,10 +271,6 @@ final class AppBridge: NSObject, WKScriptMessageHandler {
       switch settings.authorizationStatus {
       case .authorized, .provisional, .ephemeral:
         center.add(request, withCompletionHandler: nil)
-      case .notDetermined:
-        center.requestAuthorization(options: [.alert, .sound, .badge]) { granted, _ in
-          if granted { center.add(request, withCompletionHandler: nil) }
-        }
       default:
         break
       }

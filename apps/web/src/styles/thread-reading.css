@@ -1,0 +1,9 @@
+.sent-bubble {
+  background: color-mix(in srgb, var(--color-accent) 18%, var(--color-surface-raised));
+  -webkit-user-select: text;
+  user-select: text;
+}
+.sent-bubble[data-sent-disclosure] {
+  min-block-size: 44px;
+  min-inline-size: 44px;
+}

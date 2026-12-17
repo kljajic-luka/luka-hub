@@ -15,6 +15,7 @@ import { clearTiles, openSampleThread, setDraft } from "../openThread.mjs";
 
 const COMPOSER = 'textarea[aria-label="Message"]';
 const PENCIL = 'button[aria-label="Edit as new message"], button[aria-label="Edit and resend"]';
+const LAUNCHER = `${PENCIL}, [data-sent-disclosure]`;
 const EDITOR = 'textarea[aria-label="Edit as a new message"]';
 const CHIPS = "[data-queued-chip]";
 
@@ -56,10 +57,15 @@ export default async function ({ page, width, theme, route, base, assert, contro
   /** The pencil under the message picked below (every width shares one hub, so the newest one). */
   let target = { id: "", text: "" };
   const openEditor = async (p) => {
-    await p.evaluate(`(() => {
-      document.querySelector(${JSON.stringify(`[data-message-id="${target.id}"]`)}).querySelector(${JSON.stringify(PENCIL)}).click();
-      return true;
-    })()`);
+    const row = `document.querySelector(${JSON.stringify(`[data-message-id="${target.id}"]`)})`;
+    const trigger = `${row}.querySelector("[data-sent-disclosure]")`;
+    const touch = await p.evaluate(`Boolean(${trigger})`);
+    if (touch) await p.evaluate(`(${trigger}.click(), true)`);
+    // The phone popover lives outside the settled row. Only use this bubble's own controls.
+    const owner = touch ? `document.getElementById(${trigger}.getAttribute("aria-controls"))` : row;
+    const pencil = `${owner}?.querySelector(${JSON.stringify(PENCIL)})`;
+    await until(p, `Boolean(${pencil})`, "the selected message offers Edit");
+    await p.evaluate(`(${pencil}.click(), true)`);
     await p.sleep(150);
   };
   const editorValue = (p) => p.evaluate(`document.querySelector(${JSON.stringify(EDITOR)})?.value ?? null`);
@@ -106,7 +112,7 @@ export default async function ({ page, width, theme, route, base, assert, contro
   await setDraft(page, "");
 
   target = await page.evaluate(`(() => {
-    const row = [...document.querySelectorAll("[data-user-prompt]")].filter((r) => r.querySelector(${JSON.stringify(PENCIL)})).pop();
+    const row = [...document.querySelectorAll("[data-user-prompt]")].filter((r) => !r.dataset.messageId.startsWith("local-") && r.querySelector(${JSON.stringify(LAUNCHER)})).pop();
     return { id: row.dataset.messageId, text: row.querySelector(".whitespace-pre-wrap").textContent };
   })()`);
   const ORIGINAL = target.text;
@@ -146,7 +152,7 @@ export default async function ({ page, width, theme, route, base, assert, contro
     assert.equal(await editorValue(page), ORIGINAL, "Cancel forgot the change");
     await page.press("Escape");
     await until(page, `!document.querySelector(${JSON.stringify(EDITOR)})`, "Escape closed the editor");
-    assert.ok(await page.evaluate(`document.activeElement?.matches(${JSON.stringify(PENCIL)})`), "focus is back on the pencil");
+    await until(page, `document.activeElement?.matches(${JSON.stringify(LAUNCHER)}) && document.activeElement.closest("[data-message-id]")?.dataset.messageId === ${JSON.stringify(target.id)}`, "focus returned to the same message");
     assert.equal((await composer(page)).value, draft);
   });
 

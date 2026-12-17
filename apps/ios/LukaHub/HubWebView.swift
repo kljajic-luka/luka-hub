@@ -14,6 +14,10 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
   /// False until the page posts `firstPaint` (ADR 0048 A4): the web view is revealed only
   /// once it has really painted, so a cold launch shows no white or unstyled frame.
   @Published private(set) var hasPainted = false
+  /// Keep the mounted thread and its editor behind a neutral cover until the new destination paints.
+  @Published private(set) var returning = false
+  private var revealID = 0
+  private var routeAware = false
   /// The page's theme ("light" or "dark"); drives the status bar and the app background.
   @Published private(set) var theme: String? = HubSettings.lastTheme
   /// A hub update ready to apply, as the page said it when Settings opened (ADR 0075 F18).
@@ -73,7 +77,14 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
       self?.hubUpdate = update
       self?.sheets.showSettings()
     }
-    appBridge.onFirstPaint = { [weak self] in self?.hasPainted = true }
+    appBridge.onFirstPaint = { [weak self] id in
+      guard let self, self.loadError == nil else { return }
+      if let id {
+        guard id == self.revealID else { return }
+        self.routeAware = true
+      } else if self.routeAware { return }
+      self.reveal()
+    }
     composer.webView = webView
     appBridge.onComposer = { [weak self] cmd, body in self?.composer.handle(cmd, body) }
     sheets.page = webView
@@ -83,6 +94,10 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
       self?.composer.blur()
     }
     appBridge.rootPage = webView
+    appBridge.canAskForAlerts = { [weak self] in
+      guard let self else { return false }
+      return self.hasPainted && !self.returning && self.loadError == nil && !self.isLoading && !self.sheets.isPresented
+    }
     appBridge.onCalmCommand = { [weak self] command in
       guard let self else { return }
       switch command {
@@ -149,6 +164,8 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     controller.removeAllUserScripts()
     controller.addUserScript(AppBridge.themeScript)
     controller.addUserScript(AppBridge.notifyScript)
+    controller.addUserScript(WKUserScript(source: "window.__lukaNativeReveal=1;",
+      injectionTime: .atDocumentStart, forMainFrameOnly: true))
     // The way back: `defaults write com.kljajicluka.lukahub webComposer -bool YES` keeps the page's own composer.
     if !UserDefaults.standard.bool(forKey: "webComposer") { controller.addUserScript(ComposerModel.capabilityScript) }
     // UI tests shorten the ten minutes after which the app reopens on Home (ADR 0048 F5).
@@ -346,12 +363,48 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
 
   func onSceneBackground() {
     lastBackgroundAt = Date()
+    guard routeAware, hasPainted, HubSettings.calmUi else { return }
+    revealID += 1
+    returning = true
+    composer.blur()
+    webView.endEditing(true)
+  }
+
+  private func reveal() {
+    slowLoadTask?.cancel()
+    isSlowLoading = false
+    hasPainted = true
+    returning = false
+  }
+
+  /// An old page has no route handshake. Only that page gets the timed fallback. A
+  /// current page that is still booting keeps the quiet cover, with Retry and Settings.
+  private func requestReveal(awayMs: Int? = nil) {
+    revealID += 1
+    let id = revealID
+    let duration = awayMs.map { String($0) } ?? "null"
+    scheduleSlowLoadHint()
+    let script = """
+      (() => {
+        if (typeof window.__lukaReveal !== "function") return false;
+        window.__lukaReveal(\(id), \(duration));
+        return true;
+      })()
+      """
+    Task { @MainActor [weak self] in
+      guard let self, id == self.revealID else { return }
+      let accepted = try? await self.webView.evaluateJavaScript(script) as? Bool
+      guard id == self.revealID, accepted == false, !self.routeAware else { return }
+      try? await Task.sleep(nanoseconds: 800_000_000)
+      if id == self.revealID, self.loadError == nil { self.reveal() }
+    }
   }
 
   func onSceneActive() {
     SigningInfo.scheduleExpiryReminderIfNeeded()
     // A setting changed while the app was suspended: resend it (the page ignores no-op updates).
     if hasLoaded {
+      appBridge.refreshRunPermission()
       accessibilityChanged(Notification(name: UIAccessibility.reduceMotionStatusDidChangeNotification))
       pushPower()
     }
@@ -359,8 +412,11 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
       load()
       return
     }
-    guard hasLoaded, let bgAt = lastBackgroundAt, Date().timeIntervalSince(bgAt) > 5 else { return }
+    guard hasLoaded, let bgAt = lastBackgroundAt else { return }
     lastBackgroundAt = nil
+    let away = max(0, Date().timeIntervalSince(bgAt))
+    if returning { requestReveal(awayMs: Int(away * 1000)) }
+    guard away > 5 else { return }
     Task { [weak self] in
       await self?.probeHealthAfterWake()
     }
@@ -422,7 +478,7 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     isSlowLoading = false
     slowLoadTask = Task { @MainActor [weak self] in
       try? await Task.sleep(nanoseconds: 2_000_000_000)
-      guard !Task.isCancelled, let self, self.isLoading else { return }
+      guard !Task.isCancelled, let self, self.isLoading || !self.hasPainted || self.returning else { return }
       self.isSlowLoading = true
     }
   }
@@ -481,21 +537,22 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     isLoading = false
     isSlowLoading = false
     hasLoaded = true
+    appBridge.refreshRunPermission()
     loadError = nil
-    // An older hub build never sends `firstPaint`: reveal anyway shortly after load.
-    Task { @MainActor [weak self] in
-      try? await Task.sleep(nanoseconds: 800_000_000)
-      self?.hasPainted = true
-    }
     if let pending = pendingDeepLink {
       pendingDeepLink = nil
       dispatchDeepLink(pending)
     }
+    requestReveal()
   }
 
   func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
     // A new document: the old page's composer state is gone with it.
     guard webView === self.webView else { return }
+    revealID += 1
+    hasPainted = false
+    returning = false
+    routeAware = false
     back = CalmBack()
     nav.pageDidStartLoading()
     composer.pageDidStartLoading()

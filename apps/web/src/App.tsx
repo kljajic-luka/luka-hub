@@ -18,7 +18,6 @@ import { createPortal } from "react-dom";
 import * as Dialog from "@radix-ui/react-dialog";
 import {
   AlertTriangle,
-  ArrowDown,
   ArrowUp,
   Check,
   ChevronDown,
@@ -75,6 +74,7 @@ import { HomeSoot } from "./mascot/homeSoot.ts";
 import { LivingBuddy } from "./components/LivingBuddy.tsx";
 import { MessageList } from "./components/MessageList.tsx";
 import { useAutoRunPage } from "./hooks/useAutoRunPage.ts";
+import { LatestDock } from "./components/thread/ThreadReading.tsx";
 import { useThreadScrollLock } from "./hooks/useThreadScrollLock.ts";
 import { nextNeedsYou, postNeedsYouBadge, statusQueues } from "./utils/needsYou.ts";
 import { useRunActivity } from "./hooks/useRunActivity.ts";
@@ -88,6 +88,8 @@ import { calmPhoneSupported, hasNativeSheet } from "./utils/nativeSheet.ts";
 import { hasNativeNav, nextSource, phoneDestination, type NavGo } from "./utils/nativeNav.ts";
 import { useBodyModal, useNativeNav } from "./hooks/useNativeNav.ts";
 import { openNativeSettings } from "./utils/nativeVoice.ts";
+import { usePhoneReveal } from "./hooks/usePhoneReveal.ts";
+import { NotifyWhenDone } from "./components/NotifyWhenDone.tsx";
 import { isIphoneApp, readLeftAt, reopenLimitMs, reopensOnHome, writeLeftAt } from "./utils/reopenRule.ts";
 import { ProjectThreadsSheet } from "./components/ProjectThreadsSheet.tsx";
 import { NativeComposerDock } from "./components/composer/NativeComposerDock.tsx";
@@ -1648,7 +1650,7 @@ export function App() {
    * until the first send, so visiting leaves no empty thread behind.
    */
   const openNewDraft = useCallback(
-    (workspaceId: string) => {
+    (workspaceId: string, focus = true) => {
       const ws = workspaces.find((w) => w.id === workspaceId);
       saveCurrentScrollState();
       activeWorkspaceIdRef.current = workspaceId;
@@ -1663,7 +1665,7 @@ export function App() {
       setWorkspaceRoute(null);
       if (!workspaceHome || phone) saveLastThreadId(null);
       void loadWorkspaceDetails(workspaceId, null, ws?.kind, { onlyIfStale: true }).catch(() => undefined);
-      requestAnimationFrame(() => composerRef.current?.focus());
+      if (focus) requestAnimationFrame(() => composerRef.current?.focus());
     },
     [workspaceHome, phone, workspaces, loadWorkspaceDetails, saveCurrentScrollState]
   );
@@ -4905,7 +4907,7 @@ export function App() {
     const apply = () => {
       setMobileInspectorOpen(false);
       const destination = workspaces.find(w => w.id === homeDestination.current);
-      openNewDraft(destination?.id ?? activeWorkspaceIdRef.current);
+      openNewDraft(destination?.id ?? activeWorkspaceIdRef.current, !opts?.instant);
     };
     if (navRef.current.active && !opts?.instant) navRef.current.transition(apply);
     else apply();
@@ -4918,7 +4920,10 @@ export function App() {
   const projectsShown = navActive && Boolean(workspaceRoute) && workspaceRoute?.view !== "inbox" && workspaceRoute?.view !== "tools";
   const navDestination = phoneDestination({ threadId: activeThreadId, projects: projectsShown });
   const modalOpen = useBodyModal(navActive);
-  const lastPhoneThread = useRef<string | null>(null);
+  // On a cold ten-minute return Home, keep the Thread tab aimed at the exact saved
+  // conversation even if a different thread was more recently updated.
+  const [resumeTarget] = useState(() => phone && reopenHome ? getSavedLastThreadId() : null);
+  const lastPhoneThread = useRef<string | null>(resumeTarget);
   if (activeThreadId) lastPhoneThread.current = activeThreadId;
   // With no thread opened yet, the Thread tab opens the most recent conversation.
   const threadTabTarget = useMemo(() => {
@@ -5108,6 +5113,7 @@ export function App() {
     }
   );
 
+  const [openingLink, setOpeningLink] = useState<number | null>(null);
   useEffect(() => {
     const win = window as Window & { __lukaDeepLink?: (rawUrl: string) => void };
     win.__lukaDeepLink = (rawUrl: string) => {
@@ -5142,16 +5148,19 @@ export function App() {
           const tid = decodeURIComponent(route.slice("thread/".length));
           const found = threadsRef.current.find((t) => t.id === tid);
           if(workspaceHome && found?.archivedAt) return setError("That thread is archived. Restore it from the sidebar.");
+          if (phone && tid) setOpeningLink(ticket);
+          const settled = () => { if (phone) setOpeningLink((id) => id === ticket ? null : id); };
           if (found) {
-            void selectThreadRef.current(found);
+            void selectThreadRef.current(found).finally(settled);
           } else if (tid) {
             void fetchThread(tid)
               .then((res) => {
                 if (ticket!==linkRequest.current) return;
-                if (res?.thread && !(workspaceHome && res.thread.archivedAt)) void selectThreadRef.current(res.thread);
+                if (res?.thread && !(workspaceHome && res.thread.archivedAt)) return selectThreadRef.current(res.thread);
                 else if(workspaceHome) setError("That thread is unavailable.");
               })
-              .catch(() => { if(workspaceHome && ticket===linkRequest.current) setError("That thread is unavailable. Choose another thread."); });
+              .catch(() => { if(workspaceHome && ticket===linkRequest.current) setError("That thread is unavailable. Choose another thread."); })
+              .finally(settled);
           }
         }
       } catch {
@@ -5166,6 +5175,7 @@ export function App() {
   // Workspace refreshes must not erase the timestamp or reset the pending return decision.
   const onPhoneReturn = useRef(returnToDraft);
   onPhoneReturn.current = returnToDraft;
+  usePhoneReveal(!booting && openingLink === null && threadLoad?.status !== "loading", phone, deepLinkAtRef, onPhoneReturn);
   // iPhone app (ADR 0048 F5): note when the app is left; back after more than ten minutes, show Home.
   useEffect(() => {
     if (!isIphoneApp()) return;
@@ -5179,6 +5189,8 @@ export function App() {
       if (document.visibilityState === "hidden") return left();
       const leftAt = readLeftAt();
       writeLeftAt(null);
+      // A capable shell keeps its cover until usePhoneReveal commits the destination.
+      if (phone && (window as Window & { __lukaReveal?: unknown }).__lukaReveal) return;
       const returned = Date.now();
       const ticket = linkRequest.current;
       // A notification's link may land just after: give it a moment before deciding.
@@ -6162,6 +6174,7 @@ export function App() {
                       density={density}
                       calm={calmUi}
                       calmSheet={narrow}
+                      touchActions={touchOnly || phoneDevice}
                       onRunFooterSeen={handleRunFooterSeen}
                       onQueueAsAutoRun={openAutoRunInput}
                       pendingGrokRequests={pendingGrokRequests}
@@ -6280,6 +6293,10 @@ export function App() {
                     />
                     </CalmStatusHostsContext.Provider>
                   )}
+                  {isIphoneApp() && activeThreadId && activeRunId && !error && !authBlocked && !stopping && !jobPage &&
+                    !workspaceRoute && !modalOpen && !threadLoad && !mobileInspectorOpen && !mobileNavOpen && (
+                      <NotifyWhenDone key={activeRunId} threadId={activeThreadId} runId={activeRunId} />
+                    )}
                   {activeThread?.threadKind === "brainstorm" && !awaitingHistory && messages.length > 0 && (
                     <SayBackCard
                       threadId={activeThread.id}
@@ -6292,17 +6309,14 @@ export function App() {
               </main>
               {!jobPage && <PromptRail prompts={prompts} active={activePrompt} onJump={jumpToPrompt} />}
               {!isNearBottom && messages.length > 0 && (
-                <div className="pointer-events-none absolute inset-x-0 bottom-3 z-20 flex justify-center px-4">
-                  <button
-                    type="button"
-                    aria-label="Jump to latest"
-                    className="btn min-h-[44px] min-w-[44px] anim-rise pointer-events-auto !rounded-full bg-surface-overlay px-3.5 shadow-[var(--shadow-elevated)] hairline"
-                    onClick={(event) => jumpToLatest(event.detail === 0)}
-                  >
-                    <ArrowDown className="h-3.5 w-3.5" aria-hidden />
-                    {busy ? "Streaming…" : "Jump to latest"}
-                  </button>
-                </div>
+                <LatestDock
+                  key={activeViewKey}
+                  scrollRef={mainScrollRef}
+                  tail={messages.at(-1)}
+                  busy={busy}
+                  touch={touchOnly || phoneDevice}
+                  onJump={jumpToLatest}
+                />
               )}
             </div>
 
