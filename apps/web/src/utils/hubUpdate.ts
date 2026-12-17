@@ -60,3 +60,9 @@ export function pollDelay(s: HubUpdateState | null): number {
   if (s?.status === "updating") return 1_200;
   return 5 * 60_000;
 }
+
+/** The one line iPhone Settings shows for a ready update (ADR 0075 F18): what, not how. */
+export function hubUpdateLine(s: Pick<HubUpdateState, "behind"> | null | undefined): string {
+  const n = s?.behind ?? 0;
+  return n > 0 ? `${n} ${n === 1 ? "improvement" : "improvements"} ready` : "Update ready";
+}

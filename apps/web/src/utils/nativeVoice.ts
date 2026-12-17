@@ -59,12 +59,14 @@ export function hasNativeSettingsBridge(
 
 /** Opens the iOS native Settings sheet when running inside LukaHub WKWebView. */
 export async function openNativeSettings(
-  win: Window | undefined = typeof window === "undefined" ? undefined : window
+  win: Window | undefined = typeof window === "undefined" ? undefined : window,
+  // A ready hub update, said in Settings (ADR 0075 F18). An older app ignores it.
+  extra?: { update: string }
 ): Promise<boolean> {
   const handler = (win as WebkitWindow | undefined)?.webkit?.messageHandlers?.lukaVoice;
   if (!handler) return false;
   try {
-    await handler.postMessage({ cmd: "settings" });
+    await handler.postMessage({ cmd: "settings", ...(extra ? { update: extra.update } : {}) });
     return true;
   } catch {
     return false;

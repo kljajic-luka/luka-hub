@@ -78,7 +78,7 @@ import { useAutoRunPage } from "./hooks/useAutoRunPage.ts";
 import { useThreadScrollLock } from "./hooks/useThreadScrollLock.ts";
 import { nextNeedsYou, postNeedsYouBadge, statusQueues } from "./utils/needsYou.ts";
 import { useRunActivity } from "./hooks/useRunActivity.ts";
-import { POLL_RUNS_EVENT } from "./utils/runActivity.ts";
+import { POLL_RUNS_EVENT, lockScreenStep } from "./utils/runActivity.ts";
 import { composerKeyAction } from "./utils/composerKeys.ts";
 import { composerPlaceholder } from "./utils/composerPlaceholder.ts";
 import { ClaudeRecovery, useClaudeConnection } from "./components/ClaudeConnection.tsx";
@@ -119,7 +119,8 @@ import { filesToSend, HELD_RETRY_MS, isTakenElsewhere, mergeStoredFollowUps, OTH
 import { WorkspaceSidebar } from "./components/WorkspaceSidebar.tsx";
 import { AutoRunGlanceControl } from "./components/AutoRunCard.tsx";
 import { AutoRunPage } from "./components/AutoRunPage.tsx";
-import { CalmUpdateButton } from "./components/calm/CalmUpdateButton.tsx";
+import { useSharedHubUpdate } from "./components/HubUpdateCard.tsx";
+import { hubUpdateLine } from "./utils/hubUpdate.ts";
 import { useReloadOnNewBuild } from "./components/HubUpdateCard.tsx";
 
 const LazyCommandPalette = lazy(() =>
@@ -238,7 +239,10 @@ import { DensityToggle } from "./components/thread/DensityToggle.tsx";
 import { ThreadTitleMenu } from "./components/calm/ThreadTitleMenu.tsx";
 import { CalmStatus, CalmStatusHostsContext, type CalmStatusHosts } from "./components/calm/CalmStatus.tsx";
 import { HomeSlotLine, HomeStory } from "./components/calm/HomeStory.tsx";
-import { homeStory, type HomeStoryCommand } from "./utils/homeStory.ts";
+import { briefDay, homeStory, type HomeStoryCommand } from "./utils/homeStory.ts";
+import { PhoneHomeView, RunningLine } from "./components/calm/PhoneHome.tsx";
+import { phoneHome, type AttentionItem } from "./utils/homeAttention.ts";
+import { openRoute } from "./components/MacInbox.tsx";
 import { WAIT_CALM_QUIET_MS } from "./utils/waitingTimeline.ts";
 import { usageSignal } from "./utils/usageWarning.ts";
 import { calmStatus } from "./utils/calmStatus.ts";
@@ -4533,10 +4537,10 @@ export function App() {
   /** ADR 0048 A5: the run footer was on screen for a second, so a finished or failed run is reviewed. */
   const handleRunFooterSeen = useCallback(
     (threadId: string) => {
-      // The hub decides: a wait or a live run ignores "reviewed".
+      // The hub decides: a wait, a failure (ADR 0075 F14) or a live run ignores "reviewed".
       setThreadStatuses((prev) => {
         const status = prev.get(threadId)?.status;
-        if (status !== "done-unreviewed" && status !== "error") return prev;
+        if (status !== "done-unreviewed") return prev;
         const next = new Map(prev);
         next.delete(threadId);
         return next;
@@ -4710,6 +4714,37 @@ export function App() {
         : null,
     [homeB, homeProjection, morning.shown, workspaces, threads]
   );
+  // Phone Home (ADR 0073 NavA): one direct action, the running line, two recents (F16, F17, F65).
+  const briefRecent = useMemo(() => morning.feed?.recent.filter((b) => !b.verdictAt).map((b) => b.date) ?? [], [morning.feed]);
+  const phoneHomeParts = useMemo(
+    () =>
+      phone && homeB
+        ? phoneHome(
+            homeProjection,
+            visibleThreads,
+            {
+              project: (id) => (id ? (workspaces.find((w) => w.id === id)?.name ?? null) : null),
+              thread: (id) => (id ? (threads.find((t) => t.id === id)?.title ?? null) : null),
+              agent: (id) => (id ? getAgentVisual(id).shortName : null),
+              day: briefDay
+            },
+            // The step in plain words, as the Lock Screen says it; none reported, the thread's name.
+            (id) => {
+              const run = combinedActiveRuns.find((r) => r.threadId === id && r.status === "running");
+              return run?.latestStep || run?.todos?.length ? lockScreenStep(run) : null;
+            }
+          )
+        : null,
+    [phone, homeB, homeProjection, visibleThreads, workspaces, threads, combinedActiveRuns]
+  );
+  const hubUpdate = useSharedHubUpdate();
+  const updateReady = (hubUpdate?.state?.behind ?? 0) > 0;
+  // Settings' Review update (F18): the update's page, in the one sheet, with its own confirmation.
+  useEffect(() => {
+    const open = () => setWorkspaceRoute({ view: "tools", key: "update" });
+    window.addEventListener("lukahubupdate", open);
+    return () => window.removeEventListener("lukahubupdate", open);
+  }, []);
   // A brief opened from the push or a link counts as read: no offer interrupts that day after it.
   const openMorningBrief = morning.open;
   useEffect(() => {
@@ -4843,7 +4878,7 @@ export function App() {
   // the state; the app slides between pictures of the screens. Projects lies over the thread
   // or the Home draft it was opened from, so both are still there when it closes.
   const navActive = phone && phoneDevice;
-  const projectsShown = navActive && Boolean(workspaceRoute) && workspaceRoute?.view !== "inbox";
+  const projectsShown = navActive && Boolean(workspaceRoute) && workspaceRoute?.view !== "inbox" && workspaceRoute?.view !== "tools";
   const navDestination = phoneDestination({ threadId: activeThreadId, projects: projectsShown });
   const modalOpen = useBodyModal(navActive);
   const lastPhoneThread = useRef<string | null>(null);
@@ -5183,6 +5218,15 @@ export function App() {
    * one-tap answer and retry (slice 10c), the brief's Later and opening (slice 10d), the thread,
    * the auto-run sheet, usage and the Inbox. Nothing here sends the draft or touches it.
    */
+  const dismissFailure = (threadId: string) => {
+    setThreadStatuses((prev) => {
+      if (prev.get(threadId)?.status !== "error") return prev;
+      const next = new Map(prev);
+      next.delete(threadId);
+      return next;
+    });
+    void postThreadStatus(threadId, "dismissed").catch(() => undefined);
+  };
   const runHomeStory = (command: HomeStoryCommand) => {
     const openThread = (threadId: string) => {
       const thread = threads.find((t) => t.id === threadId);
@@ -5212,6 +5256,10 @@ export function App() {
         return setWorkspaceRoute({view:"inbox",key:"brief"});
       case "later":
         morning.later();
+        return backToWords();
+      case "dismiss":
+        // Only an explicit dismissal settles a failure (ADR 0075 F14).
+        dismissFailure(command.threadId);
         return backToWords();
       case "usage":
         if (usageAvailable) return setUsageOpenSignal((n) => n + 1);
@@ -5394,6 +5442,12 @@ export function App() {
       <LivingBuddy
         calm={calmThread}
         calmSlot={calmSlot}
+        homeLine={phoneHomeParts?.running ? (
+          <RunningLine line={phoneHomeParts.running} onOpen={() => {
+            const t = visibleThreads.find((x) => x.id === phoneHomeParts.running!.threadId);
+            if (t) void handleSelectThread(t);
+          }} />
+        ) : null}
         pose={story ? HOME_POSE[story.pose] : undefined}
         calmActive={calmActive}
         returned={returned}
@@ -5428,6 +5482,24 @@ export function App() {
     );
   };
 
+  /** A tap on phone Home's direct action: the exact object, never a relay page (ADR 0075 F23). */
+  const openHomeItem = (item: AttentionItem) => {
+    const route = item.route;
+    if (route.to === "brief") {
+      if (route.date) {
+        morning.open(route.date);
+        setOpenedBriefDate(route.date);
+      }
+      return setWorkspaceRoute({ view: "inbox", key: "brief" });
+    }
+    const owners = {
+      ...hubProps,
+      navigate: setWorkspaceRoute,
+      onHealth: () => openInspector("health"),
+      onUsage: usageAvailable ? () => setUsageOpenSignal((n) => n + 1) : undefined
+    };
+    if (!openRoute(owners, route)) setWorkspaceRoute(route.to === "usage" ? { view: "tools", key: "usage" } : { view: "inbox", key: item.key });
+  };
   const hubProps: CompanyHubProps = {
     workspaces,
     discovered,
@@ -5627,7 +5699,7 @@ export function App() {
               homeB ? (
                 navActive ? (
                   // Projects is in the app's bar (ADR 0073 NavA).
-                  <h1 className="px-2.5 text-title font-semibold">Home</h1>
+                  <h1 className="px-2.5 text-[28px] font-bold leading-none tracking-tight">Home</h1>
                 ) : (
                 <button type="button" className="btn min-h-[44px] rounded-full" aria-label="Open projects and threads"
                   onClick={(e) => { e.currentTarget.focus(); setWorkspaceRoute({view:"projects"}); }}>
@@ -5659,7 +5731,6 @@ export function App() {
             {homeB || (jobPage && narrow) ? null : (calmThread || phone) && !booting ? (
               <ThreadTitleMenu
                 phone={phone ? {
-                  update: () => setWorkspaceRoute({ view: "inbox", key: "update" }),
                   usage: phoneUsage && ("pct" in phoneUsage ? `${phoneUsage.pct}% used` : `Usage ${phoneUsage.kind}`),
                   drawer: () => setMobileNavOpen(true),
                   inbox: goHome,
@@ -5767,16 +5838,14 @@ export function App() {
                 />
               )}
 
-              {phone && homeB && (
-                <button type="button" data-phone-inbox className="btn min-h-[44px] rounded-full" onClick={(e) => { e.currentTarget.focus(); goHome(); }}>
-                  Inbox
-                </button>
-              )}
               {navActive && homeB && (
-                // The app's own Settings (F52): haptics, sounds, the hub's address, Calm UI.
-                <button type="button" data-phone-settings className="btn-icon min-h-[44px] min-w-[44px]" aria-label="Settings"
-                  onClick={() => void openNativeSettings()}>
+                // The app's own Settings (F52): haptics, sounds, the hub's address, Calm UI, and the
+                // hub update when one is ready, marked by a dot on the gear (F18).
+                <button type="button" data-phone-settings data-update-ready={updateReady || undefined} className="btn-icon relative min-h-[44px] min-w-[44px]"
+                  aria-label={updateReady ? "Settings, update ready" : "Settings"}
+                  onClick={() => void openNativeSettings(window, updateReady ? { update: hubUpdateLine(hubUpdate?.state) } : undefined)}>
                   <Settings aria-hidden size={19} />
+                  {updateReady && <span aria-hidden className="absolute right-2 top-2 h-2 w-2 rounded-full bg-accent ring-2 ring-surface-canvas" />}
                 </button>
               )}
               {!phone && <>
@@ -5916,7 +5985,6 @@ export function App() {
                 )}
               </button>
               </>}
-              {!booting && workspaceHome && !phone && <CalmUpdateButton notify={showToast} />}
             </div>
           </div>
         </header>
@@ -6016,7 +6084,23 @@ export function App() {
                   {jobPage && (
                     <AutoRunPage job={jobPage} onState={setAutoRunState} onOpenThread={(id) => void openAutoRunThread(id)} onFix={fixInThread} onWrite={focusMessageBox} />
                   )}
-                  {homeB && story ? (
+                  {homeB && phoneHomeParts ? (
+                    <PhoneHomeView
+                      home={phoneHomeParts}
+                      story={story}
+                      state={homeProjection}
+                      workspaces={workspaces}
+                      threads={visibleThreads}
+                      openedBriefDate={openedBriefDate}
+                      recent={briefRecent}
+                      onItem={openHomeItem}
+                      onStory={runHomeStory}
+                      onDismiss={dismissFailure}
+                      onViewAll={() => setWorkspaceRoute({ view: "inbox" })}
+                      onMoreTools={() => setWorkspaceRoute({ view: "tools" })}
+                      onThread={(t) => void handleSelectThread(t)}
+                    />
+                  ) : homeB && story ? (
                     <HomeStory story={story} onCommand={runHomeStory} />
                   ) : jobPage && !jobPage.open ? null : awaitingHistory ? (
                     <div role="status" className="flex h-full items-center justify-center gap-2 px-6 text-ui text-fg-3">
@@ -6756,8 +6840,8 @@ export function App() {
             search: () => { setWorkspaceRoute(null); setCommandOpen(true); },
             inspector: () => { setWorkspaceRoute(null); setMobileInspectorOpen(true); }
           } : undefined}
-          navigate={setWorkspaceRoute} error={error} onArchive={handleArchiveThread}
-          onHealth={()=>openInspector("health")} recent={morning.feed?.recent.map(b=>b.date)??[]} verdict={morning.verdict}
+          navigate={setWorkspaceRoute} error={error} onArchive={handleArchiveThread} currentWorkspaceId={activeWorkspaceId}
+          onHealth={()=>openInspector("health")} recent={briefRecent} verdict={morning.verdict}
           onUsage={usageAvailable ? () => setUsageOpenSignal(n => n+1) : undefined}
           onReadBrief={openMorningBrief}
         />}

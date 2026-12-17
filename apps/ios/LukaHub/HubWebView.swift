@@ -16,6 +16,8 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
   @Published private(set) var hasPainted = false
   /// The page's theme ("light" or "dark"); drives the status bar and the app background.
   @Published private(set) var theme: String? = HubSettings.lastTheme
+  /// A hub update ready to apply, as the page said it when Settings opened (ADR 0075 F18).
+  @Published private(set) var hubUpdate: String?
 
   let webView: WKWebView
   let bridge = VoiceBridge()
@@ -67,7 +69,10 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     #endif
 
     bridge.webView = webView
-    bridge.openSettings = { [weak self] in self?.sheets.showSettings() }
+    bridge.openSettings = { [weak self] update in
+      self?.hubUpdate = update
+      self?.sheets.showSettings()
+    }
     appBridge.onFirstPaint = { [weak self] in self?.hasPainted = true }
     composer.webView = webView
     appBridge.onComposer = { [weak self] cmd, body in self?.composer.handle(cmd, body) }
@@ -321,6 +326,13 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     webView.load(URLRequest(url: HubSettings.hubURL, cachePolicy: .useProtocolCachePolicy, timeoutInterval: 15))
   }
 
+  /// Settings' Review update: the page opens its update page in the one sheet once Settings has
+  /// gone. Applying it still needs the page's own explicit confirmation.
+  func reviewHubUpdate() {
+    hubUpdate = nil
+    webView.evaluateJavaScript("window.dispatchEvent(new CustomEvent('lukahubupdate'))", completionHandler: nil)
+  }
+
   func reload() {
     if webView.url == nil {
       load()
@@ -416,7 +428,7 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
   }
 
   @objc private func onSettingsGesture(_ gesture: UILongPressGestureRecognizer) {
-    if gesture.state == .began { back.cancel(); sheets.showSettings() }
+    if gesture.state == .began { back.cancel(); hubUpdate = nil; sheets.showSettings() }
   }
 
   private func isHub(_ url: URL?) -> Bool {
