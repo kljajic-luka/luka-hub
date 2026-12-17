@@ -55,7 +55,7 @@ enum SigningInfo {
     return "\(date) (\(days) d)"
   }
 
-  /// Schedules a Day-6 local reminder (~24 hours before expiry) on device builds.
+  /// Schedule only with existing permission. Launch and resume must never request access.
   static func scheduleExpiryReminderIfNeeded() {
     guard let expiry else { return }
     let center = UNUserNotificationCenter.current()
@@ -80,10 +80,6 @@ enum SigningInfo {
       switch settings.authorizationStatus {
       case .authorized, .provisional, .ephemeral:
         schedule()
-      case .notDetermined:
-        center.requestAuthorization(options: [.alert, .sound, .badge]) { granted, _ in
-          if granted { schedule() }
-        }
       default:
         break
       }
