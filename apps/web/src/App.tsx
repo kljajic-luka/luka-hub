@@ -6310,7 +6310,7 @@ export function App() {
               {!jobPage && <PromptRail prompts={prompts} active={activePrompt} onJump={jumpToPrompt} />}
               {!isNearBottom && messages.length > 0 && (
                 <LatestDock
-                  key={activeViewKey}
+                  key={`latest:${activeViewKey}`}
                   scrollRef={mainScrollRef}
                   tail={messages.at(-1)}
                   busy={busy}
