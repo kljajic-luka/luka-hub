@@ -116,6 +116,7 @@ function calmAt(kind: "early" | "stalled" | "streaming", ms: number) {
     firstEventAt: arrived ? SENT + first : undefined,
     lastEventAt: arrived ? now : undefined,
     step: kind === "streaming" && arrived ? "Reading package.json" : null,
+    textAt: kind === "early" && arrived ? now : undefined,
     progressVisible: kind === "early" ? arrived : kind === "streaming" && ms >= 2_000
   }));
 }
@@ -144,7 +145,7 @@ describe("calm waiting timeline (ADR 0066 decision 5, Board 1 Wait A)", () => {
 
   it("10 s: the elapsed time joins the step, on the second", () => {
     expect(calmAt("early", 9_999).text).toBe("Writing reply");
-    expect(calmAt("early", 10_000)).toMatchObject({ text: "Writing reply · 0:10", nextAt: SENT + 11_000 });
+    expect(calmAt("early", 10_000)).toMatchObject({ text: "Writing reply · 0:10", nextAt: SENT + 10_600 });
     expect(calmAt("stalled", 10_000).text).toBe("Starting Claude Code… · 0:10");
     expect(calmAt("streaming", 10_000).text).toBe("Reading package.json · 0:10");
   });
@@ -174,7 +175,7 @@ describe("calm waiting timeline (ADR 0066 decision 5, Board 1 Wait A)", () => {
   });
 
   it("holds the starting line 0.5 s when the first event lands just after it showed", () => {
-    const at = (ms: number) => waitingLine(base({ calm: true, now: SENT + ms, firstEventAt: SENT + 450, lastEventAt: SENT + ms, progressVisible: true }));
+    const at = (ms: number) => waitingLine(base({ calm: true, now: SENT + ms, firstEventAt: SENT + 450, lastEventAt: SENT + ms, textAt: SENT + ms, progressVisible: true }));
     expect(at(460).text).toBe("Starting Claude Code…");
     expect(at(460).nextAt).toBe(SENT + 900);
     expect(at(900).text).toBe("Writing reply");
@@ -216,4 +217,17 @@ describe("calm waiting timeline (ADR 0066 decision 5, Board 1 Wait A)", () => {
     }
     expect(glances).toBe(1);
   });
+});
+
+it("expires writing independently of bookkeeping, ages a real pause and resumes", () => {
+  const at = (ms: number, step?: string, last = 1000) => waitingLine(base({
+    calm: true, firstEventAt: SENT + 1000, lastEventAt: SENT + last, now: SENT + ms,
+    textAt: SENT + 1000, progressVisible: true, step, lastAction: step && "Started tests"
+  }));
+  expect(at(1599)).toMatchObject({ text: "Writing reply", nextAt: SENT + 1600 });
+  expect(at(1600).text).toBe("Working");
+  expect(at(60999, "Running npm test").kind).toBe("working");
+  expect(at(61000, "Running npm test").text).toContain("Last update 1m ago · Started tests");
+  expect(at(301000, "Running npm test").text).toContain("Last update 5m ago");
+  expect(at(301000, "Running npm test", 300000).kind).toBe("working");
 });

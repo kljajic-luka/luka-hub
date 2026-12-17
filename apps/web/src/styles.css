@@ -2091,16 +2091,4 @@ button.calm-status-line:hover {
 /* Inspector shell (ADR 0048 D1, E1): a toolbar click springs the width from script
    (motion/useSpringSize.ts, `--dur-slide` and `--bounce-slide`); keys and drags are instant. */
 
-/* Paint only freshly arrived prose. Keep short bursts legible in both themes. */
-::highlight(prose-0) { color: color-mix(in srgb, var(--color-fg) 70%, transparent); }
-::highlight(prose-1) { color: color-mix(in srgb, var(--color-fg) 73%, transparent); }
-::highlight(prose-2) { color: color-mix(in srgb, var(--color-fg) 76%, transparent); }
-::highlight(prose-3) { color: color-mix(in srgb, var(--color-fg) 79%, transparent); }
-::highlight(prose-4) { color: color-mix(in srgb, var(--color-fg) 82%, transparent); }
-::highlight(prose-5) { color: color-mix(in srgb, var(--color-fg) 85%, transparent); }
-::highlight(prose-6) { color: color-mix(in srgb, var(--color-fg) 88%, transparent); }
-::highlight(prose-7) { color: color-mix(in srgb, var(--color-fg) 91%, transparent); }
-::highlight(prose-8) { color: color-mix(in srgb, var(--color-fg) 94%, transparent); }
-::highlight(prose-9) { color: color-mix(in srgb, var(--color-fg) 97%, transparent); }
-
 @import "./styles/attachments.css";

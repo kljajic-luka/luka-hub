@@ -13,9 +13,10 @@ import { until } from "../wait.mjs";
 // with 44 pt targets on a phone. Edited files and Review changes stay where they were.
 
 const REPLY = "Done. The streak now counts days in the device's time zone.";
-const { start, pause, say, result } = conversation("conv-calm-replies");
+const { start, pause, say, tool, result } = conversation("conv-calm-replies");
 // The prose is on screen for a while before the turn ends, so its place can be compared.
-const TURN = [...start, ...pause(700), ...say(1, REPLY), ...pause(2600), ...result(REPLY, 18)];
+const TURN = [...start, ...pause(700), ...say(1, REPLY), ...pause(850),
+  ...tool(2, "run_command", { CommandLine: "npm test" }, 1000), ...pause(750), ...result(REPLY, 18)];
 
 /** Finished replies, oldest first. */
 const REPLIES = `[...document.querySelectorAll("article[data-message-id]")].filter((a) => a.querySelector("[data-run-footer]"))`;
@@ -144,7 +145,12 @@ export async function replies(browser, scratch, out) {
       window.__calmProse = { id: a.dataset.messageId, top: a.querySelector(".md").getBoundingClientRect().top };
       return true;
     })()`);
+    const inline = 'document.querySelector("[data-live-action]")?.innerText';
+    await until(page, `${inline} === "Running npm test"`, 5000, "the action follows the prose");
+    await until(page, 'document.querySelector(".calm-step")?.innerText === "Working"', 1000, "Soot avoids repeating the visible step");
+    await until(page, `${inline} === "Ran npm test"`, 5000, "the completed action survives a gap");
     await until(page, `!${RUNNING}`, 20_000, "the second run finished");
+    assert.equal(await page.evaluate('document.querySelectorAll("[data-live-action]").length'), 0, "the cue clears at finish");
     await until(page, `${REPLIES}.length >= 2`, 10_000, "the second reply has its footer");
     await page.sleep(700);
     const after = await page.evaluate(`(() => {

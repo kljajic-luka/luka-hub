@@ -136,7 +136,8 @@
    * (`--moment-*`) and loops (`--loop-*`).
    * Nothing here runs after a key press: motion/governor.ts makes keyboard actions instant.
    */
-  --dur-prose: 150ms;
+  --dur-prose: 230ms;
+  --dur-prose-spread: 115ms;
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-in-out: cubic-bezier(0.45, 0, 0.55, 1);
   --ease-sheet: cubic-bezier(0.32, 0.72, 0, 1);

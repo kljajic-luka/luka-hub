@@ -28,6 +28,14 @@ describe("live reply text (ADR 0073 F04 A, audit S07)", () => {
     expect(committedStreamText("```yaml\nkey: 1\n``")).toBe("```yaml\nkey: 1\n");
   });
 
+  it("keeps the prose before a tool visible across later events without exposing partial fences", () => {
+    const prose = "Running tests.";
+    expect(committedStreamText(prose, prose.length)).toBe(prose);
+    expect(committedStreamText(prose + " Next", prose.length)).toBe(prose + " ");
+    const fence = prose + "\n```y";
+    expect(committedStreamText(fence, fence.length)).toBe(prose + "\n");
+  });
+
   it("lets a long run without spaces through instead of holding it", () => {
     const url = "https://example.invalid/" + "a".repeat(40);
     expect(committedStreamText(`See ${url}`)).toBe(`See ${url}`);

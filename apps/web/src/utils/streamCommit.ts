@@ -10,10 +10,12 @@ const MAX_HELD = 32;
  * prefix of `text` and only grows as `text` grows. The finished reply shows `text` itself, which
  * flushes the last fragment.
  */
-export function committedStreamText(text: string): string {
+export function committedStreamText(text: string, toolBoundary = 0): string {
   const lineStart = text.lastIndexOf("\n") + 1;
   if (FENCE_OPENING.test(text.slice(lineStart))) return text.slice(0, lineStart);
   const fragment = /\S+$/.exec(text);
   if (!fragment || fragment[0].length > MAX_HELD) return text;
-  return text.slice(0, fragment.index);
+  // A tool confirms the preceding prose burst, even without a trailing space.
+  // Later thinking or deltas cannot retract an already displayed word.
+  return text.slice(0, Math.max(fragment.index, toolBoundary));
 }

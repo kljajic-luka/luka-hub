@@ -1,4 +1,4 @@
-import { trimActivity } from "@luka-ai-hub/core/activity";
+import { replyProgress, trimActivity, type ReplyProgress } from "@luka-ai-hub/core/activity";
 import { randomUUID } from "node:crypto";
 import {
   appendProgressText,
@@ -44,6 +44,7 @@ export interface RunNarrationEntry {
 }
 
 export interface RunAccumulatedState {
+  progress?: ReplyProgress;
   partialText: string;
   activity: AgentActivityItem[];
   model?: string;
@@ -239,6 +240,9 @@ class AgentRun {
     }
     if (!payload) return;
 
+    const update = replyProgress(this.state.progress, event, payload, Date.now(), this.state.partialText.length);
+    if (update) this.state.progress = { ...this.state.progress, ...update };
+
     const ctx = parseContextUsagePayload(payload.contextUsage);
     if (ctx) {
       this.state.contextUsage = ctx;
@@ -348,6 +352,7 @@ class AgentRun {
     if (this.status !== "running") return;
     if (this.state.outputs?.some(o => o.generating)) this.emit("outputs", { outputs: [] });
     this.status = status;
+    delete this.state.progress;
     this.finishedAt = new Date().toISOString();
     this.emit("end", { runId: this.id, status });
     for (const listener of this.listeners) listener(null);

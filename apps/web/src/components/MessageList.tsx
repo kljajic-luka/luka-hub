@@ -49,7 +49,7 @@ import { finishedAtMs, finishKind } from "../utils/finishedStamp.ts";
 import { summarizePlanTodos } from "../utils/planChecklist.ts";
 import { isPartial, isUnread } from "../utils/reviewRows.ts";
 import { LineTotals } from "./LineTotals.tsx";
-import { summarizeActivity, DEFAULT_DENSITY, stepPhrase, type Density } from "../utils/turnAnatomy.ts";
+import { summarizeActivity, DEFAULT_DENSITY, replyStep, visibleFailures, type Density } from "../utils/turnAnatomy.ts";
 import { keepsWebKitMenu, macMenus, showNativeMenu, showNativeMenuFrom, type MenuEntry } from "../commands/nativeMenus.ts";
 import { queueNoteFrom } from "../utils/autoRun.ts";
 import { seamLine, type SendTarget } from "../utils/sendTargets.ts";
@@ -374,21 +374,25 @@ const MessageRow = memo(function MessageRow({
   const msgDel = changedFiles.reduce((sum, f) => sum + (f.deletions ?? 0), 0);
 
   const summary = useMemo(() => summarizeActivity(activity), [activity]);
+  const warnings = summary.failed.length ? visibleFailures(summary.failed, isStreamingThis) : null;
   const plan = meta.todos?.length ? summarizePlanTodos(meta.todos) : null;
   const [manualOpen, setManualOpen] = useState<boolean>();
   const historyOpen = manualOpen ?? density === "verbose";
   const toggleHistory = activity.length || plan
     ? () => preserveAnchorDuringToggle(null, () => setManualOpen(!historyOpen)) : undefined;
 
-  // Streamed prose is released in whole words, once per frame (ADR 0048 C2, ADR 0073 F04 A).
+  // F04 keeps the unfinished word stable. A tool or terminal event ends the prose burst:
+  // show its final fragment before the action, even when there was no trailing space.
+  const streaming = isStreamingThis && !meta.streamEnded && !meta.cancelled && !meta.interrupted && !meta.error;
   const { displayText, preparingQuestions } = useMemo(
     () => maskStreamingHubQuestions(
-      isStreamingThis && msg.role === "assistant" ? committedStreamText(msg.content) : msg.content,
+      streaming && msg.role === "assistant" ? committedStreamText(msg.content, meta.toolBoundary) : msg.content,
       isStreamingThis || !!(meta.cancelled || meta.error || meta.interrupted)
     ),
-    [msg.content, msg.role, isStreamingThis, meta.cancelled, meta.error, meta.interrupted]
+    [msg.content, msg.role, streaming, meta.toolBoundary, isStreamingThis, meta.cancelled, meta.error, meta.interrupted]
   );
-  const article = useProseReveal(displayText, isStreamingThis && msg.role === "assistant");
+  const live = streaming && !meta.questions?.length && !preparingQuestions;
+  const article = useProseReveal(displayText, live && msg.role === "assistant");
   const showActions = Boolean(msg.content) && !isPendingGrok && !isStreamingThis;
   // The reply's actions as native Mac menus (ADR 0048 F1): right-click, ⋯ and Hand off.
   const handoffEntries: MenuEntry[] = [
@@ -701,24 +705,25 @@ const MessageRow = memo(function MessageRow({
       ) : null}
 
       {/* Calm UI: the reply's first line has its place before any word has come (Wait A). */}
-      {isStreamingThis && !displayText && !preparingQuestions && <ReplyPlaceholder sentAt={Date.parse(msg.createdAt)} />}
+      {live && !displayText && <ReplyPlaceholder sentAt={Date.parse(msg.createdAt)} />}
 
-      <WarningRows failures={summary.failed} />
-
-      {isStreamingThis && !preparingQuestions && (
+      {live && (
         <WaitingLine
           sentAt={Date.parse(msg.createdAt)}
-          firstEventAt={meta.firstModelEventAt ?? (activity.length || msg.content ? meta.lastEventAt : undefined)}
-          lastEventAt={meta.lastModelEventAt ?? (activity.length || msg.content ? meta.lastEventAt : undefined)}
-          step={summary.current ? stepPhrase(summary.current) : plan?.inProgress?.activeForm ||
-            plan?.inProgress?.content || (activity.at(-1)?.kind === "thinking" ? "Thinking" :
-            activity.length && msg.content ? "Writing reply" : null)}
+          firstEventAt={meta.firstModelEventAt}
+          lastEventAt={meta.lastModelEventAt}
+          {...replyStep(meta, summary.current, plan?.inProgress?.activeForm || plan?.inProgress?.content)}
           plan={plan?.label}
-          progressVisible={Boolean(msg.content)}
+          progressVisible={Boolean(displayText)}
           onToggle={toggleHistory}
           expanded={historyOpen}
           agentName={msg.agent === "claude" ? "Claude Code" : visual.shortName}
         />
+      )}
+
+      {warnings?.length ? <WarningRows failures={warnings} /> : null}
+      {isStreamingThis && !live && toggleHistory && (
+        <button type="button" className="btn hit-44" aria-expanded={historyOpen} onClick={toggleHistory}>Activity</button>
       )}
 
       {isStreamingThis && preparingQuestions && (
@@ -937,7 +942,7 @@ const MessageRow = memo(function MessageRow({
           workedMs={meta.durationMs ?? meta.activityDurationMs}
           finishedAtMs={finishedAt}
           files={changedFiles}
-          checks={summary.failed.length ? meta.runSummary?.checks.filter(c => c.status !== "passed") : meta.runSummary?.checks}
+          checks={warnings?.length ? meta.runSummary?.checks.filter(c => c.status !== "passed") : meta.runSummary?.checks}
           onReviewChanges={() => onOpenFileDiff(null)}
           onSaveWhatWeLearned={saveWhatWeLearned}
           distilling={distilling}

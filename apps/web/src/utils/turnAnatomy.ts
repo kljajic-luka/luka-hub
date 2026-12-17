@@ -1,4 +1,4 @@
-import type { AgentActivityItem } from "../types.ts";
+import type { AgentActivityItem, MessageMetadata } from "../types.ts";
 import { isPartial } from "./reviewRows.ts";
 
 import { classifyStep, checkName, unresolvedFailures } from "@luka-ai-hub/core/activity";
@@ -85,6 +85,49 @@ export function stepPhrase(item: AgentActivityItem): string {
     case "plan": return "Updating the plan";
     default: return "Using a tool";
   }
+}
+
+/** Keep recognized checks in the outcome. Command attempts stay inspectable in Activity. */
+export function visibleFailures(items: AgentActivityItem[], live: boolean) {
+  return items.filter(item => {
+    if (checkName(item)) return !live;
+    const kind = classifyStep(item);
+    return kind !== "command" && kind !== "search";
+  });
+}
+
+function settledPhrase(item: AgentActivityItem) {
+  if (item.status === "error") {
+    if (checkName(item)) return `Tried ${commandLabel(item)}`;
+    if (classifyStep(item) === "search") return "Tried a search";
+    return classifyStep(item) === "command" ? "Ran a command" : failedStepLine(item);
+  }
+  const file = safeObject(item.detail);
+  switch (classifyStep(item)) {
+    case "read": return `Read ${file || "files"}`;
+    case "search": return item.detail?.startsWith("git ") ? "Inspected Git" : "Searched the code";
+    case "edit": return `Edited ${file || "files"}`;
+    case "command": return checkName(item) ? `Ran ${commandLabel(item)}` : "Ran a command";
+    case "web": return "Searched the web";
+    case "plan": return "Updated the plan";
+    default: return "Used a tool";
+  }
+}
+
+/** A completion can update an older row in place. Never infer order from the last array slot. */
+export function replyStep(meta: MessageMetadata, current: AgentActivityItem | null, plan?: string) {
+  if (current) {
+    const check = checkName(current);
+    const action = stepPhrase(current);
+    return { step: action, active: true, lastAction: check ? `Started ${check.toLowerCase()}` : `Started ${action[0]!.toLowerCase()}${action.slice(1)}` };
+  }
+  if (plan) return { step: plan, lastAction: plan };
+  if (meta.lastModelEvent === "thinking") return { step: "Thinking" };
+  const item = meta.lastToolId ? meta.activity?.find(a => a.id === meta.lastToolId) : meta.activity?.at(-1);
+  const step = item?.kind === "tool" && item.status !== "running" ? settledPhrase(item)
+    : meta.lastToolStatus === "done" ? "Used a tool" : undefined;
+  if (meta.lastModelEvent === "text") return { textAt: meta.lastModelEventAt, heldStep: step, lastAction: step };
+  return { step, lastAction: step };
 }
 
 export interface ActivitySummary {

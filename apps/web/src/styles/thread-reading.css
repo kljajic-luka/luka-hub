@@ -7,3 +7,26 @@
   min-block-size: 44px;
   min-inline-size: 44px;
 }
+
+[data-live-action] .reply-rib {
+  width: 36px;
+  height: 10px;
+  flex-shrink: 0;
+}
+.reply-edge {
+  width: min(10rem, 45%);
+  height: 2px;
+  background: linear-gradient(to right, var(--color-surface-selected), transparent);
+}
+.buddy-side .calm-status-line {
+  min-width: 0;
+}
+.buddy-lane:not(.calm-lane) .calm-status-line {
+  max-width: min(280px, 58vw);
+  background: var(--color-surface-overlay);
+  box-shadow: 0 0 0 1px var(--color-hairline), var(--shadow-pill);
+}
+.phone-composer-edge .buddy-side .calm-status-line {
+  max-width: 100%;
+  padding-inline: 4px;
+}

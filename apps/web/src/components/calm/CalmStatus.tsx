@@ -4,8 +4,8 @@ import type { CalmStatus as Status } from "../../utils/calmStatus.ts";
 
 /**
  * Where the running turn puts its one live step (ADR 0066 decision 2). The turn in the
- * transcript knows its step and clock; it renders them into `step`, and a stall into `stall`,
- * instead of drawing its own waiting line.
+ * transcript owns the clock and moves the action here when it scrolls out of view.
+ * Only the stall announcement goes into the live region.
  */
 export interface CalmStatusHosts {
   step: HTMLElement | null;

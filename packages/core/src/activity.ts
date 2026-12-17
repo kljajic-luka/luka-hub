@@ -79,3 +79,29 @@ export function trimActivity(items: AgentActivityItem[], limit: number) {
   }
   items[0] = { ...items[0]!, historyTruncated: true, earlierFailedChecks: earlierFailedChecks.length ? earlierFailedChecks : undefined };
 }
+
+/** Ephemeral display state shared by live events and in-memory reconnect snapshots. */
+export interface ReplyProgress {
+  firstModelEventAt?: number;
+  lastModelEventAt?: number;
+  lastModelEvent?: "text" | "thinking" | "tool" | "todos";
+  /** End of the last prose burst preceding a tool, in JS string offsets. */
+  toolBoundary?: number;
+  lastToolId?: string;
+  lastToolStatus?: "done" | "error" | "running";
+}
+
+export function replyProgress(previous: ReplyProgress | undefined, event: string, data: Record<string, unknown>, now: number, textLength: number): ReplyProgress | undefined {
+  const text = typeof data.text === "string" && data.text.length > 0;
+  const timing = { firstModelEventAt: previous?.firstModelEventAt ?? now, lastModelEventAt: now };
+  if (event === "tool" && text && data.text !== "Fresh conversation") {
+    return {
+      ...timing, lastModelEvent: "tool", toolBoundary: textLength,
+      lastToolId: typeof data.toolId === "string" ? data.toolId : undefined,
+      lastToolStatus: data.toolStatus === "done" || data.toolStatus === "error" ? data.toolStatus : "running"
+    };
+  }
+  if (event === "todos" && Array.isArray(data.todos) && data.todos.length) return { ...timing, lastModelEvent: "todos" };
+  if (text && event === "thinking") return { ...timing, lastModelEvent: "thinking" };
+  if (text && (event === "delta" || event === "message")) return { ...timing, lastModelEvent: "text" };
+}

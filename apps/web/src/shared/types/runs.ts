@@ -1,3 +1,4 @@
+import type { ReplyProgress } from "@luka-ai-hub/core/activity";
 import type { AgentActivityItem, ContextWindowUsage, InteractiveQuestion, PlanTodoItem, RunNarrationEntry, RunOutputRecord } from "./messages.ts";
 
 export interface StreamEvent {
@@ -25,6 +26,7 @@ export interface StreamEvent {
 }
 
 export interface RunAccumulatedState {
+  progress?: ReplyProgress;
   partialText: string;
   activity: AgentActivityItem[];
   model?: string;

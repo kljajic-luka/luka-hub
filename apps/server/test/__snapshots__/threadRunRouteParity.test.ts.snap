@@ -474,6 +474,11 @@ exports[`thread, run, Tidy and handoff route parity with the inline handlers (AD
         "state": {
           "activity": [],
           "partialText": "Partial answer",
+          "progress": {
+            "firstModelEventAt": "<n>",
+            "lastModelEvent": "text",
+            "lastModelEventAt": "<n>",
+          },
         },
         "status": "running",
         "threadId": "<id3>",
