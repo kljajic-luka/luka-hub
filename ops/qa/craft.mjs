@@ -10,6 +10,7 @@ import { connect, findChrome, launchChrome, MOUSE_ARGS } from "./cdp.mjs";
 import { BANNED_ON_CARD, cardLimitsInPage, glanceInitScript, glanceStates, stateWith } from "./autoRunCard.mjs";
 import { anyWorkspace, jobPageProblems, openJobPage, pageStates } from "./autoRunPage.mjs";
 import { armEscTimerInPage, armPressInPage, backdropFiltersInPage, calmWaitInPage, composerControlsInPage, focusStopInPage, heldPressInPage, detachedAfterWheelInPage, idleChromaInPage, pillTimerInPage, pointerCursorsInPage, ringOnCanvasInPage, runningAnimationsInPage, selectAllTextInPage, sidebarRowHeightsInPage, calmSidebarRowsInPage, streamPerfInPage, streamShiftInPage, threadOpenInPage, webfontsInPage } from "./craft/browser.mjs";
+import { followCase, readingCase, readingFollowProblems } from "./craft/readingFollow.mjs";
 import { writeLongStream } from "./fixtures/longStream.mjs";
 import { auditCalm } from "./craft/calmAudit.mjs";
 import { rollback } from "./craft/calmRollback.mjs";
@@ -58,7 +59,7 @@ if (opts.help) {
   process.exit(0);
 }
 
-const browserIds = ["idle-chroma", "webfonts", "mac-conventions", "keyboard-motion", "press", "inspector", "inspector-overview", "changes-review", "review-comments", "files-context", "a11y-modes", "focus-ring", "sidebar-row-height", "auto-run-card", "auto-run-page", "stream-perf", "stream-shift", "composer", "tidy-stream", "thread-open", "calm-rollback", "calm-title-bar", "calm-message-bar", "calm-replies", "calm-home", ...CHECK_GROUPS["calm-audit"]];
+const browserIds = ["idle-chroma", "webfonts", "mac-conventions", "keyboard-motion", "press", "inspector", "inspector-overview", "changes-review", "review-comments", "files-context", "a11y-modes", "focus-ring", "sidebar-row-height", "auto-run-card", "auto-run-page", "stream-perf", "stream-shift", "reading-follow", "composer", "tidy-stream", "thread-open", "calm-rollback", "calm-title-bar", "calm-message-bar", "calm-replies", "calm-home", ...CHECK_GROUPS["calm-audit"]];
 
 // --only a,b runs just those checks (the rest show as skipped), for working on one check.
 if (opts.only) {
@@ -993,6 +994,21 @@ async function runBrowser(chromeBin) {
       await page.close();
       }
       record("stream-shift", allProblems.length === 0, allProblems.length ? `${allProblems.length} problem(s)` : summaries.join(" · "), allProblems.length ? allProblems.slice(0, 10) : undefined);
+    }
+    if (CHECKS["reading-follow"].mode !== "skip") {
+      // ADR 0073 F01 B and F04 A, audit S07: the iPhone's follow and stable words (session 11b).
+      try {
+        const report = { follow: await followCase(browser, hub.base, agyReplay), reading: {} };
+        for (const width of [390, 1440]) report.reading[width] = await readingCase(browser, hub.base, agyReplay, width);
+        const problems = readingFollowProblems(report);
+        const { follow, held, selected } = report.follow;
+        const words = Object.entries(report.reading).map(([w, r]) => `${w} px ${r.rewraps} moved word(s), labels ${JSON.stringify(r.labels.filter(Boolean))}`).join(", ");
+        record("reading-follow", problems.length === 0, problems.length ? `${problems.length} problem(s)` :
+          `following: ${follow.jumps} one-frame jumps (at most ${follow.maxFrameMove} px a frame); a finger mid-glide: first line ${held.maxShift} px while the reply grew ${held.grewPx} px, Jump to latest resumed; a selection: ${selected.maxShift} px; ${words}`,
+          problems.length ? problems : undefined);
+      } catch (err) {
+        record("reading-follow", false, `error: ${err instanceof Error ? err.message : String(err)}`);
+      }
     }
     if (CHECKS["composer"].mode !== "skip") {
       writeLongStream(agyReplay, { seconds: 60, wordsPerSecond: 20 });

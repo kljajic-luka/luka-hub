@@ -96,3 +96,48 @@ export function writeMarkdownStream(file, { seconds = 30 } = {}) {
   fs.writeFileSync(file, `${lines.map((l) => JSON.stringify(l)).join("\n")}\n`);
   return file;
 }
+
+/**
+ * Session 11b (ADR 0073 F04, audit S07): long paragraphs, words split across deltas, a code
+ * fence whose language arrives as "```y" then "aml", and a last word with no space after it.
+ */
+export const READING_ANSWER = [
+  Array.from({ length: 4 }, () => WORDS.join(" ")).join(" "),
+  "```yaml\n- uses: actions/cache@v4\n  with:\n    path: ~/.npm\n    key: npm-${{ hashFiles('package-lock.json') }}\n```",
+  Array.from({ length: 3 }, () => WORDS.join(" ")).join(" ") + " The final fragment arrives without a trailing space, so it must still be flushed at the end of the stream"
+].join("\n\n");
+
+/** Uneven deltas (5, 7, 3, 9, 4 characters), with a cut forced right after "```y". */
+export function readingStreamChunks(text = READING_ANSWER) {
+  const fence = text.indexOf("```y") + 4;
+  const sizes = [5, 7, 3, 9, 4];
+  const chunks = [];
+  for (const [from, to] of [[0, fence], [fence, text.length]]) {
+    for (let i = from, k = 0; i < to; k += 1) {
+      const next = Math.min(to, i + sizes[k % sizes.length]);
+      chunks.push(text.slice(i, next));
+      i = next;
+    }
+  }
+  return chunks;
+}
+
+/** `fenceHoldMs` pauses right after "```y", so a recording at a few frames a second can show the label. */
+export function writeReadingStream(file, { seconds = 24, leadMs = 0, fenceHoldMs = 0 } = {}) {
+  const conv = "conv-reading-1";
+  const chunks = readingStreamChunks();
+  const gap = Math.max(0, Math.round((seconds * 1000) / chunks.length) - 15);
+  const lines = [
+    { replay: { everyTurn: true } },
+    { event: "init", conversation_id: conv, init: { model: "gemini-4-hydrogen", permission_mode: "plan" } },
+    { event: "step_update", step_update: { conversation_id: conv, step_index: 0, state: "DONE", step_type: "user_input" } }
+  ];
+  if (leadMs > 0) lines.push({ replay: { sleep: leadMs } });
+  for (const delta of chunks) {
+    lines.push({ event: "step_update", step_update: { conversation_id: conv, step_index: 1, state: "ACTIVE", step_type: "agent_response", text_delta: delta } });
+    lines.push({ replay: { sleep: gap + (delta.endsWith("`y") ? fenceHoldMs : 0) } });
+  }
+  lines.push({ event: "result", result: { conversation_id: conv, status: "SUCCESS", response: READING_ANSWER, duration_seconds: seconds, num_turns: 1, usage: { input_tokens: 1000, output_tokens: 600, total_tokens: 1600 } } });
+  fs.writeFileSync(file, `${lines.map((l) => JSON.stringify(l)).join("\n")}\n`);
+  return file;
+}

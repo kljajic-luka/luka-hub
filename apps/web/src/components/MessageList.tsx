@@ -43,6 +43,7 @@ import { copyToClipboard, formatModelBadge, getAgentVisual } from "../utils/form
 import type { MessageAttachmentReceipt } from "@luka-ai-hub/core/attachments";
 import type { RunErrorAction } from "../utils/runErrors.ts";
 import type { WallTarget } from "../utils/quotaWall.ts";
+import { committedStreamText } from "../utils/streamCommit.ts";
 import { maskStreamingHubQuestions } from "../utils/streamReducer.ts";
 import { finishedAtMs, finishKind } from "../utils/finishedStamp.ts";
 import { summarizePlanTodos } from "../utils/planChecklist.ts";
@@ -379,10 +380,13 @@ const MessageRow = memo(function MessageRow({
   const toggleHistory = activity.length || plan
     ? () => preserveAnchorDuringToggle(null, () => setManualOpen(!historyOpen)) : undefined;
 
-  // Streamed prose is released in whole words, once per frame (ADR 0048 C2).
+  // Streamed prose is released in whole words, once per frame (ADR 0048 C2, ADR 0073 F04 A).
   const { displayText, preparingQuestions } = useMemo(
-    () => maskStreamingHubQuestions(msg.content, isStreamingThis || !!(meta.cancelled || meta.error || meta.interrupted)),
-    [msg.content, isStreamingThis, meta.cancelled, meta.error, meta.interrupted]
+    () => maskStreamingHubQuestions(
+      isStreamingThis && msg.role === "assistant" ? committedStreamText(msg.content) : msg.content,
+      isStreamingThis || !!(meta.cancelled || meta.error || meta.interrupted)
+    ),
+    [msg.content, msg.role, isStreamingThis, meta.cancelled, meta.error, meta.interrupted]
   );
   const article = useProseReveal(displayText, isStreamingThis && msg.role === "assistant");
   const showActions = Boolean(msg.content) && !isPendingGrok && !isStreamingThis;

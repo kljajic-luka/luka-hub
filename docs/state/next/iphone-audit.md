@@ -1,4 +1,4 @@
-Sessions 09 (12b) and 10 (palette and native menus) are built. Next is the first build-order session from 11 on without a Status line; #355 already brought 08, 11a and 14. Keep iPhone Calm off by default.
+Sessions 09 to 11 are built (11a in #355, 11b reading and follow). Next is session 12, “Waiting, handoff and finish”, in the build order, on the Mac with Xcode and high effort. Keep iPhone Calm off by default.
 
 The build order is `docs/ideas/2026-12-16-iphone-and-mac-build-order.md`. The 260 ms Home-travel prototype stays withheld at the p95 gate: touch sends are immediate, like keyboard sends. Do not re-enable it without new device and latency evidence.
 
