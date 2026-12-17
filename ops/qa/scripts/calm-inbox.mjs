@@ -23,7 +23,17 @@ export default async function ({ page, width, assert, control, shot }) {
   await toggle(true);
   await page.sleep(500);
   // A phone-wide window draws the phone's Home (NavA), never the Mac queue.
-  if (width < 900) return assert.equal(await page.evaluate(`!!document.querySelector('${queue}')`), false);
+  if (width < 900) {
+    assert.equal(await page.evaluate(`!!document.querySelector('${queue}')`), false);
+    // The kit's picture comes after this script: let Home settle first, never mid-load.
+    await page.waitFor("[data-phone-home]", 15000);
+    for (let i = 0; i < 100; i += 1) {
+      const busy = await page.evaluate('[...document.querySelectorAll(".animate-spin")].some((e) => e.getClientRects().length) || /Loading/.test(document.body.innerText)');
+      if (!busy) return;
+      await page.sleep(200);
+    }
+    return assert.fail("phone Home did not settle");
+  }
   const before = await threads();
   const question = before.find((t) => t.title === "Metronome click sound");
   const plan = before.find((t) => t.title === "Lesson plan for week two");
