@@ -4,6 +4,17 @@ import XCTest
 final class HomeUITests: HubUITestCase {
   private var onHome: Bool { app.webViews.buttons["Search or jump to…"].exists && !field.exists }
   private func idle(_ seconds: TimeInterval) { RunLoop.current.run(until: Date().addingTimeInterval(seconds)) }
+  /// Calm Home's More tools row (NavA): on Home whatever waits, unlike View all.
+  private var moreTools: XCUIElement { app.webViews.buttons["More tools"] }
+  /// The bar hides while typing (NavA): put the keyboard away, as a reader would.
+  private func putKeyboardAway() {
+    guard app.keyboards.firstMatch.exists else { return }
+    let bar = app.otherElements["composer-bar"]
+    bar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
+      .press(forDuration: 0.05, thenDragTo: bar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 2.5)))
+    wait("the keyboard to go") { !self.app.keyboards.firstMatch.exists }
+    idle(0.5)
+  }
 
   /// A sheet's page is a second window that XCUITest cannot hit-test (isHittable is false and
   /// `tap()` refuses), though a real touch lands. Tap by position, as the other sheet tests do;
@@ -29,7 +40,7 @@ final class HomeUITests: HubUITestCase {
     let options = ["-calmUi", fixture == "legacy" ? "NO" : "YES", "-reopenAfterSeconds", "8"]
     launch(options)
     let calm = fixture != "legacy"
-    let home = app.webViews.buttons[calm ? "Inbox" : "Search or jump to…"]
+    let home = calm ? moreTools : app.webViews.buttons["Search or jump to…"]
     XCTAssertTrue(home.waitForExistence(timeout: 15))
     func measure(_ surface: String) throws {
       idle(1.5)
@@ -85,10 +96,12 @@ final class HomeUITests: HubUITestCase {
       }
       field.tap()
       field.typeText("Home draft")
-      home.tap()
-      checkSheet("inbox", "large")
-      tapAtCentre(app.buttons["Close Inbox"])
-      wait("Inbox to release the keyboard and sheet") {
+      // More tools can sit under the keyboard when Home has a card: put it away first.
+      putKeyboardAway()
+      tapAtCentre(home)
+      checkSheet("tools", "large")
+      tapAtCentre(app.buttons["Close More tools"])
+      wait("More tools to release its sheet") {
         !probe.exists && projects.isHittable && !self.app.keyboards.firstMatch.exists
       }
       XCTAssertEqual(fieldText, "Home draft")
@@ -348,7 +361,7 @@ final class HomeUITests: HubUITestCase {
   func testCalmReturnBoundary() throws {
     try XCTSkipIf(ProcessInfo.processInfo.environment["QA_BOUNDARY"] != "1", "Opt in with --boundary (about 21 minutes)")
     launch(["-calmUi", "YES"])
-    XCTAssertTrue(app.webViews.buttons["Inbox"].waitForExistence(timeout: 15))
+    XCTAssertTrue(moreTools.waitForExistence(timeout: 15))
     let title = "Practice streaks on the home screen"
     let url = try XCTUnwrap(URL(string: "lukahub://thread/\(try XCTUnwrap(threads[title]))"))
     let menu = app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@ AND label ENDSWITH 'Thread menu'", title))
@@ -369,7 +382,7 @@ final class HomeUITests: HubUITestCase {
     XCTAssertEqual(menu.count, 1, "back in the thread after \(early) s")
     shot("boundary-9-59-thread")
     let late = away(601)
-    wait("Home after \(late) s", timeout: 20) { self.app.webViews.buttons["Inbox"].exists && menu.count == 0 }
+    wait("Home after \(late) s", timeout: 20) { self.moreTools.exists && menu.count == 0 }
     // The app is still growing back from the switcher: shoot the settled frame.
     idle(1.5)
     shot("boundary-10-01-home")
@@ -385,7 +398,7 @@ final class HomeUITests: HubUITestCase {
     try XCTSkipIf(fixture != "idle" && fixture != "legacy", "Rotation runs on the idle and legacy fixtures")
     let calm = fixture == "idle"
     launch(["-calmUi", calm ? "YES" : "NO"])
-    let inbox = app.webViews.buttons["Inbox"]
+    let inbox = moreTools
     let projects = calm ? app.buttons["nav-projects"] : app.webViews.buttons["Open projects and threads"]
     let probe = app.staticTexts["sheet-probe"]
     XCTAssertTrue((calm ? inbox : field).waitForExistence(timeout: 15))
@@ -394,7 +407,7 @@ final class HomeUITests: HubUITestCase {
     field.typeText("Rotate draft")
     if calm {
       tapAtCentre(inbox)
-      wait("Inbox") { probe.exists && probe.label.hasPrefix("sheet=inbox ") }
+      wait("More tools") { probe.exists && probe.label.hasPrefix("sheet=tools ") }
     }
     XCUIDevice.shared.orientation = .landscapeLeft
     idle(2)
@@ -408,8 +421,12 @@ final class HomeUITests: HubUITestCase {
       // The landscape page is still the phone's (F69), so the sheet may stay; it must not come
       // back half-alive. Home is whole and its controls are usable.
       print("CALM-PROOF rotation sheet after turning back: \(probe.exists ? probe.label : "closed")")
-      if probe.exists { tapAtCentre(app.buttons["Close Inbox"]) }
-      wait("Home after the turn") { !probe.exists && projects.exists && inbox.exists }
+      if probe.exists { tapAtCentre(app.buttons["Close More tools"]) }
+      wait("the sheet to close") { !probe.exists }
+      // The draft may take its keyboard back, and the bar steps aside for it (NavA).
+      idle(0.8)
+      putKeyboardAway()
+      wait("Home after the turn") { projects.exists && inbox.exists }
       for control in [projects, inbox] {
         XCTAssertGreaterThanOrEqual(control.frame.height, 44)
         XCTAssertGreaterThanOrEqual(control.frame.width, 44)
@@ -505,14 +522,7 @@ final class HomeUITests: HubUITestCase {
     let homeTab = app.buttons["nav-home"]
     let projectsTab = app.buttons["nav-projects"]
     func goHome() {
-      // The bar hides while typing (NavA): put the keyboard away first, as a reader would.
-      if app.keyboards.firstMatch.exists {
-        let bar = app.otherElements["composer-bar"]
-        bar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
-          .press(forDuration: 0.05, thenDragTo: bar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 2.5)))
-        wait("the keyboard to go") { !self.app.keyboards.firstMatch.exists }
-        idle(0.5)
-      }
+      putKeyboardAway()
       XCTAssertTrue(homeTab.waitForExistence(timeout: 5))
       homeTab.tap()
       wait("Home", timeout: 10) { button("View all", prefix: true).exists }

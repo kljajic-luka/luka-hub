@@ -84,7 +84,8 @@ final class NavUITests: HubUITestCase {
 
     // F10: a thread from Projects. Projects stays painted until the thread is, then slides.
     let title = "Practice streaks on the home screen"
-    let row = app.webViews.buttons.matching(NSPredicate(format: "label CONTAINS %@", title)).firstMatch
+    // The Projects row names its engine; Home's recent row behind names the project instead.
+    let row = app.webViews.buttons.matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS 'Claude'", title)).firstMatch
     XCTAssertTrue(row.waitForExistence(timeout: 6))
     row.tap()
     moved("projects>thread slide")
@@ -206,7 +207,7 @@ final class NavUITests: HubUITestCase {
     let probe = app.staticTexts["sheet-probe"]
     wait("the Projects sheet") { probe.exists && probe.label.hasPrefix("sheet=projects ") }
     shot("nav-older-bridge-projects")
-    let row = app.webViews.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Practice streaks on the home screen")).firstMatch
+    let row = app.webViews.buttons.matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS 'Claude'", "Practice streaks on the home screen")).firstMatch
     XCTAssertTrue(row.waitForExistence(timeout: 6))
     let frame = row.frame
     app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.midX, dy: frame.midY)).tap()

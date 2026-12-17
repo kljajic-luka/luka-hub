@@ -22,7 +22,8 @@ export default async function ({ page, width, assert, control, shot }) {
   await page.waitFor('[data-craft="home"]', 15000);
   await toggle(true);
   await page.sleep(500);
-  if (width < 900) return assert.equal(await page.evaluate('!!document.querySelector("[data-home=b]")'), false);
+  // A phone-wide window draws the phone's Home (NavA), never the Mac queue.
+  if (width < 900) return assert.equal(await page.evaluate(`!!document.querySelector('${queue}')`), false);
   const before = await threads();
   const question = before.find((t) => t.title === "Metronome click sound");
   const plan = before.find((t) => t.title === "Lesson plan for week two");
@@ -66,14 +67,19 @@ export default async function ({ page, width, assert, control, shot }) {
       await click('[data-inbox-filter="' + f + '"]');
       assert.ok(await page.evaluate(`document.querySelector('[data-inbox-filter="${f}"]').ariaPressed==="true"`));
     }
+    // ADR 0075 F24: the queue holds work and fresh reports; the tools are one row at its end.
+    for (const id of ["ci", "health", "usage", "jobs", "digest", "tidy", "update"]) assert.equal(await page.evaluate(`!!document.querySelector('[data-inbox-entry="${id}"]')`), false, id);
+    await click('[data-inbox-entry="tools"]');
+    assert.equal(await selected(), "tools");
+    await shot("tools");
     for (const id of ["ci", "health", "usage", "jobs", "digest", "tidy", "update"]) {
-      await click('[data-inbox-entry="' + id + '"]');
-      assert.equal(await selected(), id);
-      assert.ok(await page.evaluate('document.querySelector("[aria-label=Preview]").innerText.length>15'));
+      await click('[data-tool="' + id + '"]');
+      assert.ok(await page.evaluate('document.querySelector("[aria-label=Preview]").innerText.length>30'), id);
+      await click("[data-tools-back]");
     }
     await close();
     await click('[aria-keyshortcuts="Meta+1"]');
-    assert.equal(await selected(), "update");
+    assert.equal(await selected(), "tools");
     await close();
     assert.equal(await page.evaluate('document.activeElement.getAttribute("aria-keyshortcuts")'), "Meta+1");
   });
