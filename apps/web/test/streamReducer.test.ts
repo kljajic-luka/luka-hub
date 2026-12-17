@@ -331,3 +331,34 @@ describe("streamReducer", () => {
     expect(msg.metadata?.personaRole).toBe("Strategist & Critic");
   });
 });
+
+describe("reply event clock", () => {
+  it("does not reset silence on bookkeeping or mistake a long tool for a silent one", () => {
+    let msg = makeMsg();
+    const send = (type: StreamEvent["type"], data: StreamEvent["data"], at: number) => {
+      msg = applyStreamEventToMessage(msg, { type, data }, at).msg;
+    };
+    send("message", { text: "First" }, 100);
+    expect(msg.metadata).toMatchObject({ lastModelEvent: "text", firstModelEventAt: 100 });
+    send("tool", { text: "Bash", toolId: "exec", toolStatus: "running", toolDetail: "npm test" }, 200);
+    for (const time of [40_000, 80_000, 120_000]) {
+      send("thinking", { text: "." }, time);
+      expect(msg.metadata?.lastModelEventAt).toBe(time);
+      expect(msg.metadata?.activity?.[0]?.status).toBe("running");
+    }
+    for (const type of ["run", "narration", "context", "ping", "reconnecting", "route", "outputs", "delta", "thinking", "todos"] as const) {
+      send(type, type === "narration" ? { text: "Still busy" } : {}, 179_000);
+    }
+    expect(msg.metadata?.lastModelEventAt).toBe(120_000);
+    send("tool", { text: "tool_result", toolId: "exec", toolStatus: "done", toolDetail: "npm test", toolDurationMs: 180_000 }, 180_200);
+    expect(msg.metadata).toMatchObject({ firstModelEventAt: 100, lastModelEventAt: 180_200, lastToolId: "exec", lastToolStatus: "done" });
+    send("delta", { text: " 👋" }, 181_000);
+    expect(msg.content).toBe("First 👋");
+    expect(msg.metadata?.lastModelEvent).toBe("text");
+  });
+
+  it.each(["done", "error", "end"] as const)("clears the cue on %s before the view releases its streaming ID", type => {
+    const { msg } = applyStreamEventToMessage(makeMsg(), { type, data: { status: "cancelled" } });
+    expect(msg.metadata?.streamEnded).toBe(true);
+  });
+});

@@ -283,7 +283,7 @@ export default async function ({ page, width, theme, assert, control, agyReplay,
       const end = Math.min(log.ended ?? Infinity, fixtureEnd(name));
       const gap = log.line.find(([ms, text]) => !text && ms > shown[0] && ms < end - 200);
       assert.ok(!gap, `the slot was empty at ${gap?.[0]} ms`);
-      const real = name === "early" ? /^(Writing reply)$/ : name === "streaming" ? /^(Starting Antigravity…|Reading|Read |Writing reply|Working)/ : /^(Starting Antigravity…|No update for)/;
+      const real = name === "early" ? /^(Writing reply|Working)$/ : name === "streaming" ? /^(Starting Antigravity…|Reading|Read |Writing reply|Working)/ : /^(Starting Antigravity…|No update for)/;
       for (const [ms, text] of log.line) {
         if (!text || ms >= end) continue;
         assert.match(text.replace(/ · (\d+s|\d+:\d\d)$/, ""), real, `at ${ms} ms the slot said "${text}"`);
@@ -296,7 +296,8 @@ export default async function ({ page, width, theme, assert, control, agyReplay,
   if (calm.early) await control("Calm early: words from the start, so never a ribbed line", async () => {
     assert.ok(calm.early.firstText !== null && calm.early.firstText < 3000, `first words at ${calm.early.firstText} ms`);
     assert.deepEqual(calm.early.rib.filter(([, v]) => v === "moving" || v === "still"), []);
-    assert.equal(valueAt(calm.early.line, 3000), "Writing reply");
+    assert.ok(calm.early.line.some(([, v]) => v === "Writing reply"), "a text event names writing");
+    assert.ok(calm.early.line.some(([, v]) => v === "Working"), "a gap clears writing");
   });
   if (calm.streaming) await control("Calm streaming: the read is named, the ribbed line shows at 3 s and the first words take its place", async () => {
     const log = calm.streaming;

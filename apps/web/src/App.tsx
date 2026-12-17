@@ -2896,6 +2896,7 @@ export function App() {
         agent: run.agent,
         content: run.state?.partialText ?? "",
         metadata: {
+          ...run.state?.progress,
           ...(run.state?.model ? { model: run.state.model } : {}),
           ...(run.state?.effort ? { effort: run.state.effort } : {}),
           ...(run.state?.contextUsage ? { contextUsage: run.state.contextUsage } : {}),
@@ -5454,11 +5455,12 @@ export function App() {
                     />
   );
 
+  const streamingMsg = viewMode === "thread" && streamingMessageId
+    ? messages.find(m => m.id === streamingMessageId) : null;
+  // Keep the legacy start until prose arrives. The same portal then serves both shells.
+  const replySlot = !jobPage && !blockedClaude && (calmThread ||
+    Boolean(streamingMsg && (phoneBar || streamingMsg.content)));
   const renderLivingBuddy = () => {
-    const streamingMsg =
-      viewMode === "thread" && streamingMessageId
-        ? (messages.find((m) => m.id === streamingMessageId) ?? null)
-        : null;
     const lastAssistant =
       viewMode === "thread"
         ? ([...messages].reverse().find((m) => m.role === "assistant") ?? null)
@@ -5498,7 +5500,7 @@ export function App() {
     let calmSlot: ReactNode = null;
     let calmActive = false;
     let returned: ComponentProps<typeof LivingBuddy>["returned"] = null;
-    if (calmThread) {
+    if (replySlot) {
       const own = calmStatus({
         streaming: Boolean(streamingMsg),
         activity,
@@ -5552,7 +5554,7 @@ export function App() {
       <LivingBuddy
         calm={calmThread}
         calmSlot={calmSlot}
-        homeLine={phoneHomeParts?.running ? (
+        homeLine={!calmThread && replySlot ? calmSlot : phoneHomeParts?.running ? (
           <RunningLine line={phoneHomeParts.running} onOpen={() => {
             const t = visibleThreads.find((x) => x.id === phoneHomeParts.running!.threadId);
             if (t) void handleSelectThread(t);
@@ -6214,7 +6216,7 @@ export function App() {
                       )}
                     </div>
                   ) : (
-                    <CalmStatusHostsContext.Provider value={calmThread ? calmHosts : null}>
+                    <CalmStatusHostsContext.Provider value={replySlot ? calmHosts : null}>
                     <MessageList
                       key={activeViewKey}
                       onHistoryMount={onHistoryMount}

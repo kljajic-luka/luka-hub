@@ -1,4 +1,4 @@
-import { classifyStep, trimActivity } from "@luka-ai-hub/core/activity";
+import { classifyStep, replyProgress, trimActivity } from "@luka-ai-hub/core/activity";
 import type {
   AgentActivityItem,
   ContextWindowUsage,
@@ -260,10 +260,10 @@ export function applyStreamEventToMessage(
   }
   // Only the model's own events move the waiting line (C4): the hub's run, route and
   // narration events would hide a stalled model.
-  const fromModel = ev.type === "thinking" || ev.type === "tool" || ev.type === "todos" ||
-    (ev.type === "delta" && typeof ev.data.text === "string" && ev.data.text.length > 0);
-  if (fromModel) {
-    msg = { ...msg, metadata: { ...msg.metadata, firstModelEventAt: msg.metadata?.firstModelEventAt ?? receivedAt, lastModelEventAt: receivedAt } };
+  const progress = replyProgress(msg.metadata ?? undefined, ev.type, ev.data, receivedAt);
+  if (progress) msg = { ...msg, metadata: { ...msg.metadata, ...progress } };
+  if (ev.type === "done" || ev.type === "error" || ev.type === "end") {
+    msg = { ...msg, metadata: { ...msg.metadata, streamEnded: true } };
   }
   if (ev.type === "done" || ev.type === "error") {
     const elapsed = receivedAt - Date.parse(msg.createdAt);

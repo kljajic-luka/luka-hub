@@ -284,3 +284,25 @@ describe("server Gemini Flash narrator", () => {
     expect(summary(file(".env.example", "Protected"))).toContain("(lines not counted)");
   });
 });
+
+it("resumes the model clock and last tool identity without counting narration", async () => {
+  const runs = new RunManager();
+  let release!: () => void;
+  const hold = new Promise<void>(resolve => { release = resolve; });
+  const snap = runs.start({ threadId: "t", workspaceId: "ws", agent: "claude" }, async emit => {
+    emit("delta", { text: "Checking." });
+    emit("tool", { text: "Bash", toolId: "a", toolDetail: "npm test", toolStatus: "running" });
+    emit("narration", { text: "Checking the files" });
+    await hold;
+  });
+  try {
+    await Promise.resolve();
+    const state = runs.getWithState(snap.id)?.state;
+    expect(state?.partialText).toBe("Checking.");
+    expect(state?.progress).toMatchObject({
+      lastModelEvent: "tool", lastToolId: "a", lastToolStatus: "running", lastModelEventAt: expect.any(Number)
+    });
+  } finally {
+    release();
+  }
+});

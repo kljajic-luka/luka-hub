@@ -48,7 +48,7 @@ import { finishedAtMs, finishKind } from "../utils/finishedStamp.ts";
 import { summarizePlanTodos } from "../utils/planChecklist.ts";
 import { isPartial, isUnread } from "../utils/reviewRows.ts";
 import { LineTotals } from "./LineTotals.tsx";
-import { summarizeActivity, DEFAULT_DENSITY, stepPhrase, type Density } from "../utils/turnAnatomy.ts";
+import { summarizeActivity, DEFAULT_DENSITY, replyStep, visibleFailures, type Density } from "../utils/turnAnatomy.ts";
 import { keepsWebKitMenu, macMenus, showNativeMenu, showNativeMenuFrom, type MenuEntry } from "../commands/nativeMenus.ts";
 import { queueNoteFrom } from "../utils/autoRun.ts";
 import { seamLine, type SendTarget } from "../utils/sendTargets.ts";
@@ -379,12 +379,14 @@ const MessageRow = memo(function MessageRow({
   const toggleHistory = activity.length || plan
     ? () => preserveAnchorDuringToggle(null, () => setManualOpen(!historyOpen)) : undefined;
 
-  // Streamed prose is released in whole words, once per frame (ADR 0048 C2).
+  // The first text paints immediately. Later deltas share a frame.
   const { displayText, preparingQuestions } = useMemo(
     () => maskStreamingHubQuestions(msg.content, isStreamingThis || !!(meta.cancelled || meta.error || meta.interrupted)),
     [msg.content, isStreamingThis, meta.cancelled, meta.error, meta.interrupted]
   );
-  const article = useProseReveal(displayText, isStreamingThis && msg.role === "assistant");
+  const live = isStreamingThis && !meta.streamEnded && !meta.cancelled && !meta.interrupted &&
+    !meta.error && !meta.questions?.length && !preparingQuestions;
+  const article = useProseReveal(displayText, live && msg.role === "assistant");
   const showActions = Boolean(msg.content) && !isPendingGrok && !isStreamingThis;
   // The reply's actions as native Mac menus (ADR 0048 F1): right-click, ⋯ and Hand off.
   const handoffEntries: MenuEntry[] = [
@@ -697,24 +699,25 @@ const MessageRow = memo(function MessageRow({
       ) : null}
 
       {/* Calm UI: the reply's first line has its place before any word has come (Wait A). */}
-      {isStreamingThis && !displayText && !preparingQuestions && <ReplyPlaceholder sentAt={Date.parse(msg.createdAt)} />}
+      {live && !displayText && <ReplyPlaceholder sentAt={Date.parse(msg.createdAt)} />}
 
-      <WarningRows failures={summary.failed} />
-
-      {isStreamingThis && !preparingQuestions && (
+      {live && (
         <WaitingLine
           sentAt={Date.parse(msg.createdAt)}
-          firstEventAt={meta.firstModelEventAt ?? (activity.length || msg.content ? meta.lastEventAt : undefined)}
-          lastEventAt={meta.lastModelEventAt ?? (activity.length || msg.content ? meta.lastEventAt : undefined)}
-          step={summary.current ? stepPhrase(summary.current) : plan?.inProgress?.activeForm ||
-            plan?.inProgress?.content || (activity.at(-1)?.kind === "thinking" ? "Thinking" :
-            activity.length && msg.content ? "Writing reply" : null)}
+          firstEventAt={meta.firstModelEventAt}
+          lastEventAt={meta.lastModelEventAt}
+          {...replyStep(meta, summary.current, plan?.inProgress?.activeForm || plan?.inProgress?.content)}
           plan={plan?.label}
-          progressVisible={Boolean(msg.content)}
+          progressVisible={Boolean(displayText)}
           onToggle={toggleHistory}
           expanded={historyOpen}
           agentName={msg.agent === "claude" ? "Claude Code" : visual.shortName}
         />
+      )}
+
+      <WarningRows failures={visibleFailures(summary.failed, isStreamingThis)} />
+      {isStreamingThis && !live && toggleHistory && (
+        <button type="button" className="btn hit-44" aria-expanded={historyOpen} onClick={toggleHistory}>Activity</button>
       )}
 
       {isStreamingThis && preparingQuestions && (
@@ -937,7 +940,7 @@ const MessageRow = memo(function MessageRow({
           workedMs={meta.durationMs ?? meta.activityDurationMs}
           finishedAtMs={finishedAt}
           files={changedFiles}
-          checks={summary.failed.length ? meta.runSummary?.checks.filter(c => c.status !== "passed") : meta.runSummary?.checks}
+          checks={visibleFailures(summary.failed, false).length ? meta.runSummary?.checks.filter(c => c.status !== "passed") : meta.runSummary?.checks}
           onReviewChanges={() => onOpenFileDiff(null)}
           onSaveWhatWeLearned={saveWhatWeLearned}
           distilling={distilling}

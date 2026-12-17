@@ -31,6 +31,7 @@ export const WAIT_QUIET_MS = 1000;
 export const WAIT_MIN_SHOW_MS = 500;
 export const WAIT_CLOCK_MS = 10_000;
 export const WAIT_STALL_MS = 60_000;
+const WRITING_HOLD_MS = 600;
 /** Calm UI: nothing new on screen before this. */
 export const WAIT_CALM_QUIET_MS = 400;
 /** Calm UI: the ribbed line where the reply will start, while no reply text has come. */
@@ -57,6 +58,10 @@ export interface WaitingInput {
   step?: string | null;
   /** Reply text or thinking is arriving on screen, which says "working" by itself. */
   progressVisible?: boolean;
+  textAt?: number;
+  active?: boolean;
+  lastAction?: string;
+  heldStep?: string;
   plan?: string;
   agentName: string;
   /** The line is drawn in Calm UI's status slot: its timeline (ADR 0066 decision 5). */
@@ -68,6 +73,8 @@ export type WaitingKind = "none" | "starting" | "step" | "working" | "stalled";
 export interface WaitingLine {
   kind: WaitingKind;
   text: string;
+  /** Action in reading order, without elapsed time or generic status. */
+  action?: string;
   /** Shimmer on the text only (the starting line). */
   shimmer: boolean;
   /** When the line will read differently if nothing else happens; null = never. */
@@ -110,6 +117,13 @@ export function waitingLine(input: WaitingInput): WaitingLine {
 
   const quietSince = input.lastEventAt ?? firstEventAt ?? sentAt;
   const stallAt = quietSince + WAIT_STALL_MS;
+  if (now >= stallAt && (input.progressVisible || input.lastAction)) {
+    const minutes = Math.floor((now - quietSince) / 60_000);
+    const age = `Last update ${minutes}m ago`;
+    const action = [age, input.lastAction].filter(Boolean).join(" · ");
+    const text = `${action} · ${clock(elapsed)}`;
+    return { kind: "stalled", text, action, shimmer: false, nextAt: soonest(nextSecond(sentAt), quietSince + (minutes + 1) * 60_000) };
+  }
   if (now >= stallAt) {
     return { kind: "stalled", text: `${input.step ? input.step + " · " : ""}No update for ${stallSpan(now - quietSince)}`, shimmer: false, nextAt: nextSecond(quietSince) };
   }
@@ -129,14 +143,16 @@ export function waitingLine(input: WaitingInput): WaitingLine {
   }
 
   const step = [input.step, input.plan].filter(Boolean).join(" · ");
-  // Reply text on screen and no tool step: the words say it, and the calm slot names it.
-  const unnamed = calm && input.progressVisible ? "Writing reply" : "Working";
+  const expires = input.textAt === undefined || step ? null : input.textAt + WRITING_HOLD_MS;
+  const writing = calm && expires !== null && now < expires;
+  const action = step || (writing ? undefined : input.heldStep);
+  const label = action || (writing ? "Writing reply" : "Working");
   if (!clocked) {
-    if (!step && input.progressVisible && !calm) return { kind: "none", text: "", shimmer: false, nextAt: soonest(sentAt + WAIT_CLOCK_MS, stallAt) };
-    return { kind: "step", text: step || unnamed, shimmer: false, nextAt: soonest(sentAt + WAIT_CLOCK_MS, stallAt) };
+    if (!action && input.progressVisible && !calm) return { kind: "none", text: "", shimmer: false, nextAt: soonest(sentAt + WAIT_CLOCK_MS, stallAt, expires) };
+    return { kind: "step", text: label, action, shimmer: false, nextAt: soonest(sentAt + WAIT_CLOCK_MS, stallAt, expires) };
   }
-  const parts = [step || unnamed, clock(elapsed)].filter(Boolean);
-  return { kind: "working", text: parts.join(" · "), shimmer: false, nextAt: soonest(nextSecond(sentAt), stallAt) };
+  const parts = [label, clock(elapsed)].filter(Boolean);
+  return { kind: "working", text: parts.join(" · "), action, shimmer: false, nextAt: soonest(nextSecond(sentAt), stallAt, expires) };
 }
 
 export interface WaitingPlaceholder {

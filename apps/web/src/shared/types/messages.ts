@@ -1,3 +1,4 @@
+import type { ReplyProgress } from "@luka-ai-hub/core/activity";
 import type { ProjectStart } from "@luka-ai-hub/core/tidyFrame";
 import type { MessageAttachmentReceipt, MessageFileRequest } from "@luka-ai-hub/core/attachments";
 import type { AccountAgentId } from "./accounts.ts";
@@ -119,7 +120,7 @@ export interface RepoGuardCardData {
   items: Array<{ id: string; kind: "hooks" | "mcp"; name: string; files: string[]; lines: string[] }>;
 }
 
-export interface MessageMetadata {
+export interface MessageMetadata extends ReplyProgress {
   /** The seam of this turn (ADR 0057): what the engine was sent, kept so View brief can open it. */
   handoff?: Pick<HandoffSeamPayload, "syncMode" | "decisionReason" | "intent"> & {
     fromAgent?: string | null;
@@ -153,9 +154,8 @@ export interface MessageMetadata {
   contextUsage?: ContextWindowUsage;
   activity?: AgentActivityItem[];
   lastEventAt?: number;
-  /** Client only (ADR 0048 C4): first and latest model event (thinking, a step, reply text), for the waiting line. */
-  firstModelEventAt?: number;
-  lastModelEventAt?: number;
+  /** Terminal events can precede removal of the streaming message ID. */
+  streamEnded?: boolean;
   activityDurationMs?: number;
   /** Saved with the reply: how long the run took (ADR 0048 C1 run footer). */
   durationMs?: number;

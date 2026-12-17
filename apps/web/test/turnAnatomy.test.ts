@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { MessageList } from "../src/components/MessageList.tsx";
 import type { AgentActivityItem, ThreadMessage } from "../src/types.ts";
-import { upsertActivityItem } from "../src/utils/streamReducer.ts";
+import { applyStreamEventToMessage, upsertActivityItem } from "../src/utils/streamReducer.ts";
 import {
   activityLine,
   classifyStep,
@@ -25,7 +25,7 @@ function memoryStore() {
   return { getItem: (k: string) => data.get(k) ?? null, setItem: (k: string, v: string) => void data.set(k, v) };
 }
 
-function renderTurn(density: Density, metadata: ThreadMessage["metadata"], content = FORTY_TOOL_PROSE.join("\n\n")) {
+function renderTurn(density: Density, metadata: ThreadMessage["metadata"], content = FORTY_TOOL_PROSE.join("\n\n"), live = false) {
   const msgs: ThreadMessage[] = [
     { id: "u1", threadId: "t1", role: "user", content: "CI misses the cache on every run. Can you find out why?", createdAt: "2026-12-11T10:00:00.000Z" } as ThreadMessage,
     { id: "a1", threadId: "t1", role: "assistant", agent: "claude", content, createdAt: "2026-12-11T10:04:12.000Z", metadata } as ThreadMessage
@@ -33,10 +33,11 @@ function renderTurn(density: Density, metadata: ThreadMessage["metadata"], conte
   return renderToStaticMarkup(createElement(MessageList, {
     messages: msgs,
     density,
+    calm: live,
     pendingGrokRequests: [],
     personas: [],
     busy: false,
-    streamingMessageId: null,
+    streamingMessageId: live ? "a1" : null,
     preserveAnchorDuringToggle: (_p: HTMLElement | null, toggle: () => void) => toggle(),
     onHandoff: async () => undefined,
     onCaptureFromMessage: async () => undefined,
@@ -199,5 +200,47 @@ describe("turn anatomy (ADR 0048 C1)", () => {
     list = upsertActivityItem(list, { text: " at the cache" }, "thinking", 200, 9_500);
     expect(list).toEqual([{ kind: "thinking", title: "Looking at the cache", startedAt: 1_000, durationMs: 8_500 }]);
     expect(thoughtLabel(summarizeActivity(list), false)).toBe("Thought for 9s");
+  });
+});
+
+describe("live reply", () => {
+  it("keeps recoverable attempts in Activity and unresolved checks in the outcome", () => {
+    const activity: AgentActivityItem[] = [
+      { kind: "tool", title: "Bash", detail: "rg missing", status: "error", outputPreview: "lookup exited 1" },
+      { kind: "tool", title: "Read", detail: "src/App.tsx", status: "done" }
+    ];
+    hasNot(renderTurn("normal", { activity }), 'data-turn-row="failed"');
+    has(renderTurn("verbose", { activity }), "rg missing");
+    activity.push({ kind: "tool", title: "Bash", detail: "npm test", status: "error" });
+    hasNot(renderTurn("normal", { activity }, "All good", true), 'data-turn-row="failed"');
+    has(renderTurn("normal", { activity }, "All good"), "npm test failed");
+    activity.push({ kind: "tool", title: "Bash", detail: "npm test", status: "done" });
+    hasNot(renderTurn("normal", { activity }), 'data-turn-row="failed"');
+  });
+
+  it("removes stale cues for choices, cancellation and terminal blockers", () => {
+    const activity: AgentActivityItem[] = [{ kind: "tool", title: "Edit", detail: "app.ts", status: "running" }];
+    const blocked = renderTurn("normal", { activity, error: "Permission denied" }, "Error: Permission denied", true);
+    expect(blocked.match(/data-recovery-card/g)).toHaveLength(1);
+    for (const html of [
+      blocked,
+      renderTurn("normal", { activity, cancelled: true }, "Partial", true),
+      renderTurn("normal", { activity }, "Choose\n```hub-questions\n{", true)
+    ]) hasNot(html, "data-waiting-line");
+  });
+
+  it("holds the last completed step, even when an earlier tool finishes last", () => {
+    let msg = { content: "Exact prose.", createdAt: new Date().toISOString() } as ThreadMessage;
+    const tool = (text: string, toolId: string, toolStatus: string, toolDetail?: string) => {
+      msg = applyStreamEventToMessage(msg, { type: "tool", data: { text, toolId, toolStatus, toolDetail } }).msg;
+    };
+    tool("Edit", "a", "running", "app.ts");
+    tool("Bash", "b", "running", "npm test");
+    tool("tool_result", "b", "done");
+    has(renderTurn("normal", msg.metadata, msg.content, true), "Editing app.ts");
+    tool("tool_result", "a", "done");
+    has(renderTurn("normal", msg.metadata, msg.content, true), "Edited app.ts");
+    tool("Bash", "c", "done", "npm test");
+    has(renderTurn("normal", msg.metadata, msg.content, true), "Ran npm test");
   });
 });
