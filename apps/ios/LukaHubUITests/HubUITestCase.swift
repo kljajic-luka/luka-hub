@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 /// Shared plumbing for the simulator checks (ADR 0048 F4/F5). `ops/qa/iphone-sim.mjs` boots a
@@ -112,7 +113,14 @@ class HubUITestCase: XCTestCase {
   /// Saves a screenshot next to the run's other proof (`QA_SHOTS_DIR`, a folder on the Mac).
   func shot(_ name: String) {
     guard let dir = env["QA_SHOTS_DIR"], !dir.isEmpty else { return }
-    let data = XCUIScreen.main.screenshot().pngRepresentation
+    var data = XCUIScreen.main.screenshot().pngRepresentation
+    // A landscape capture is stored in the portrait frame with an orientation flag that most
+    // viewers ignore: draw it upright once, so the picture reads as the screen did.
+    if let image = UIImage(data: data), image.imageOrientation != .up {
+      let format = UIGraphicsImageRendererFormat()
+      format.scale = image.scale
+      data = UIGraphicsImageRenderer(size: image.size, format: format).pngData { _ in image.draw(at: .zero) }
+    }
     try? data.write(to: URL(fileURLWithPath: dir).appendingPathComponent("\(name).png"))
   }
 }
