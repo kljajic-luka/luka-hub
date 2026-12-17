@@ -36,6 +36,8 @@ import type {
   ThreadMode
 } from "../types.ts";
 import { hasKickoffBuildStarted } from "../utils/dayOne.ts";
+import { decisionWait } from "../utils/decisions.ts";
+import type { BarAnswerHost } from "../hooks/useBarAnswer.ts";
 import { loadCommandRuns } from "../utils/commandRuns.ts";
 import { QuestionReceipt } from "./QuestionReceipt.tsx";
 import { answerReplyIds } from "../utils/questionCard.ts";
@@ -158,6 +160,8 @@ interface MessageListProps {
   ) => Promise<void>;
   /** The other engines an answer can be sent to (ADR 0057). */
   sendTargets?: SendTarget[];
+  /** On a phone, an open card's typed answer borrows the message bar (ADR 0073 F72 A). */
+  answerInBar?: BarAnswerHost;
   researchRuns?: ResearchRunRecord[];
   researchWeeklyRuns?: number;
   threadOutputs?: RunOutputRecord[];
@@ -246,6 +250,8 @@ interface MessageRowProps {
   onSaveWhatWeLearned?: () => void;
   threadMode?: ThreadMode;
   kickoffBuildStarted?: boolean;
+  /** This turn's plan is what the thread waits on (the hub's Needs you · plan). */
+  kickoffWaiting?: boolean;
   kickoffBuildAgentLabel?: string;
   onStartKickoffStep?: (kickoffMessage: ThreadMessage, plan: KickoffPlanData) => Promise<void> | void;
   onAnswerQuestions: (
@@ -257,6 +263,8 @@ interface MessageRowProps {
   ) => Promise<void>;
   /** The other engines an answer can be sent to (ADR 0057). */
   sendTargets?: SendTarget[];
+  /** On a phone, an open card's typed answer borrows the message bar (ADR 0073 F72 A). */
+  answerInBar?: BarAnswerHost;
   researchRuns?: ResearchRunRecord[];
   researchWeeklyRuns?: number;
   threadOutputs?: RunOutputRecord[];
@@ -338,10 +346,12 @@ const MessageRow = memo(function MessageRow({
   onSaveWhatWeLearned,
   threadMode = "ask",
   kickoffBuildStarted = false,
+  kickoffWaiting = false,
   kickoffBuildAgentLabel,
   onStartKickoffStep,
   onAnswerQuestions,
   sendTargets,
+  answerInBar,
   onViewBrief
 }: MessageRowProps) {
   noteTurnRender(msg.id);
@@ -786,6 +796,8 @@ const MessageRow = memo(function MessageRow({
           questions={questions}
           busy={busy}
           threadCard
+          threadId={msg.threadId}
+          answerInBar={answerInBar}
           sendTargets={sendTargets}
           onSubmitAnswers={(messageId, answers, formattedReply, targetAgent) =>
             onAnswerQuestions(msg.threadId, messageId, answers, formattedReply, targetAgent)
@@ -810,6 +822,8 @@ const MessageRow = memo(function MessageRow({
           busy={busy}
           buildStarted={kickoffBuildStarted}
           hasUnansweredQuestions={questions.length > 0 && !meta.questionAnswers}
+          waiting={kickoffWaiting}
+          onToggle={preserveAnchorDuringToggle}
           mode={threadMode}
           canStartBuild={Boolean(onStartKickoffStep)}
           buildAgentLabel={kickoffBuildAgentLabel}
@@ -1180,6 +1194,7 @@ export function MessageList({
   onSaveWhatWeLearned,
   onAnswerQuestions,
   sendTargets,
+  answerInBar,
   researchRuns,
   researchWeeklyRuns = 0,
   threadOutputs,
@@ -1223,6 +1238,8 @@ export function MessageList({
   const stableSaveWhatWeLearned = useStable(onSaveWhatWeLearned);
   const stableStartKickoffStep = useStable(onStartKickoffStep);
   const stableAnswerQuestions = useStable(onAnswerQuestions)!;
+  // What the thread waits on, by the hub's own rule: only that plan says it waits for approval.
+  const wait = useMemo(() => decisionWait(messages), [messages]);
   const [briefTarget, setBriefTarget] = useState<HandoffBriefTarget | null>(null);
   const handleViewBrief = useCallback((msg: ThreadMessage) => {
     const seam = seamLine(msg.metadata?.handoff);
@@ -1424,11 +1441,13 @@ export function MessageList({
             kickoffBuildStarted={
               msg.metadata?.kickoffPlan ? hasKickoffBuildStarted(messages, msg.id) : false
             }
+            kickoffWaiting={wait?.kind === "plan" && wait.message.id === msg.id}
             kickoffBuildAgentLabel={kickoffBuildAgentLabel}
             onStartKickoffStep={stableStartKickoffStep}
             onAnswerQuestions={stableAnswerQuestions}
             // Only an open card reads the targets, so a usage poll leaves answered turns alone.
             sendTargets={hasOpenQuestions(msg) ? sendTargets : undefined}
+            answerInBar={hasOpenQuestions(msg) ? answerInBar : undefined}
             onViewBrief={handleViewBrief}
           />
         );
