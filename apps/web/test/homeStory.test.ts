@@ -111,16 +111,18 @@ describe("Home B's story (Calm 10e)", () => {
     expect(s.actions.map((a) => a.label)).toEqual(["Open thread"]);
   });
 
-  it("a failure offers Retry only with the hub's verified retry, and always Inspect", () => {
+  it("a failure offers Retry only with the hub's verified retry, always Inspect, and Dismiss (F14)", () => {
     const safe = homeStory(project([failure()]), null, names);
     expect(safe.kind).toBe("failed");
     expect(safe.eyebrow).toBe("Failed · MaliRitam / Night feed timer");
     expect(safe.title).toBe("The simulator disconnected.");
     expect(safe.detail).toMatch(/retry safely/);
-    expect(safe.actions.map((a) => [a.label, a.tone])).toEqual([["Retry", "primary"], ["Inspect failure", "quiet"]]);
+    expect(safe.actions.map((a) => [a.label, a.tone])).toEqual([["Retry", "primary"], ["Inspect failure", "quiet"], ["Dismiss", "quiet"]]);
+    // Only an explicit dismissal settles a failure: opening or retrying it does not.
+    expect(safe.actions.at(-1)?.command).toMatchObject({ type: "dismiss" });
 
     const unsafe = homeStory(project([failure({ retry: undefined, actions: ["inspect-failure"] })]), null, names);
-    expect(unsafe.actions.map((a) => a.label)).toEqual(["Inspect failure"]);
+    expect(unsafe.actions.map((a) => a.label)).toEqual(["Inspect failure", "Dismiss"]);
     expect(unsafe.detail).not.toMatch(/safely/);
     expect(unsafe.title).toBe("Simulator gone");
   });

@@ -112,6 +112,8 @@ interface LivingBuddyProps {
   calm?: boolean;
   /** The status line of the calm slot. It holds the slot's one live region. */
   calmSlot?: ReactNode;
+  /** Phone Home's running line beside Soot (ADR 0075 F65): in place of the timer and pill. */
+  homeLine?: ReactNode;
   /** A status is showing: Soot opens What's happening. */
   calmActive?: boolean;
   /** Luka is back and the line says what ended meanwhile (slice 09): its worst outcome, one id per return. */
@@ -207,6 +209,7 @@ export function LivingBuddy({
   onOpenMascotLab,
   calm = false,
   calmSlot = null,
+  homeLine = null,
   calmActive = false,
   pose,
   returned = null
@@ -932,6 +935,11 @@ export function LivingBuddy({
       <div className="buddy-lane calm-lane is-plain pointer-events-none" data-step={step} data-companion={prefs.mode}>
         {calmSlot}
       </div>
+    ) : homeLine ? (
+      // Soot off: the running line stays, the same truth as text.
+      <div className="buddy-lane is-plain pointer-events-none" data-companion={prefs.mode}>
+        <div className="buddy-side">{homeLine}</div>
+      </div>
     ) : null;
   }
 
@@ -982,7 +990,7 @@ export function LivingBuddy({
 
         {companionMenu}
 
-        {calm ? <div className="buddy-side">{calmSlot}</div> : <div className="buddy-side" aria-hidden={pillAction ? undefined : true}>
+        {calm ? <div className="buddy-side">{calmSlot}</div> : homeLine ? <div className="buddy-side">{homeLine}</div> : <div className="buddy-side" aria-hidden={pillAction ? undefined : true}>
           <BuddyTimer startedAt={startedAt} active={streaming && !isNearBottom} />
           {pill && !(isNearBottom && pill.kind === "phase") &&
             (pillAction ? (

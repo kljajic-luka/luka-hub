@@ -4,19 +4,21 @@ import { ChevronLeft, ChevronRight, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { fetchWatchReviews, type WatchReading } from "../utils/watchApi.ts";
 import { reconcileSelection, type HomeFilter } from "../utils/homeState.ts";
-import { factTitle, inboxEntries, reviewLink, scopedThread, type Entry } from "../utils/macInbox.ts";
+import { attentionEntries, factTitle, inboxEntries, reviewLink, scopedThread, toolMatches, type Entry, type InboxNews } from "../utils/macInbox.ts";
+import type { AttentionRoute } from "../utils/homeAttention.ts";
+import { getAgentVisual } from "../utils/format.ts";
 import { useCompanies, ProjectCard } from "./ProjectCards.tsx";
 import { BrainDigestCard } from "./BrainDigestCard.tsx";
 import { MorningBriefCard } from "./MorningBriefCard.tsx";
 import { TidyWeekLine } from "./TidyWeekLine.tsx";
-import { HubUpdateCard } from "./HubUpdateCard.tsx";
-import { MacProjects, titles, type MacProps, type Selection } from "./MacProjects.tsx";
+import { HubUpdateCard, useSharedHubUpdate } from "./HubUpdateCard.tsx";
+import { Brain, MacProjects, titles, type MacProps, type Selection } from "./MacProjects.tsx";
 
 /** Where the Projects screen was, so coming back from a thread finds the same row (ADR 0073 NavA). */
 const projectsPlace: { current: { scroll: number; name: string | null } | null } = { current: null };
 
 export function MacInbox(p: MacProps & { asPage?: boolean }) {
-  const inbox = p.route.view === "inbox";
+  const inbox = p.route.view === "inbox" || p.route.view === "tools";
   if (p.asPage && !inbox) return <ProjectsPage {...p} />;
   return <InboxSheet {...p} />;
 }
@@ -109,9 +111,9 @@ function ProjectsPage(p: MacProps) {
 }
 
 function InboxSheet(p: MacProps) {
-  const inbox = p.route.view === "inbox";
+  const inbox = p.route.view === "inbox" || p.route.view === "tools";
   const root = useNativeSheet(!!p.phone, () => p.navigate(null), {
-    id: inbox ? "inbox" : "projects",
+    id: p.route.view === "tools" ? "tools" : inbox ? "inbox" : "projects",
     detent: "large"
   });
   const sheet = p.phone ? root : null;
@@ -205,8 +207,8 @@ function InboxSheet(p: MacProps) {
                 Back
               </button>
             )}
-            <Dialog.Title className="text-title font-semibold">{titles[p.route.view]}</Dialog.Title>
-            <Dialog.Close className="btn-icon" aria-label={"Close " + titles[p.route.view]}>
+            <Dialog.Title className="text-title font-semibold">{sheetTitle(p)}</Dialog.Title>
+            <Dialog.Close className="btn-icon" aria-label={"Close " + sheetTitle(p)}>
               <X aria-hidden size={17} />
             </Dialog.Close>
           </div>
@@ -215,8 +217,10 @@ function InboxSheet(p: MacProps) {
               {p.error}
             </p>
           )}
-          {inbox ? (
-            <Queue {...p} detailBack={detailBack} key={p.route.view === "inbox" ? p.route.key : undefined} />
+          {p.phone && p.route.view === "tools" ? (
+            <PhoneTools {...p} detailBack={detailBack} key={p.route.key} />
+          ) : inbox ? (
+            <Queue {...p} detailBack={detailBack} key={"key" in p.route ? p.route.key : undefined} />
           ) : (
             <div
               ref={p.phone ? projectList : undefined}
@@ -232,24 +236,77 @@ function InboxSheet(p: MacProps) {
   );
 }
 
-const filters: Record<HomeFilter, string> = { all: "All", followUp: "Follow up", reviews: "Reviews", autoRuns: "Auto-runs" };
-function Queue(p: MacProps & { detailBack: { current: (() => void) | null } }) {
+/** The phone has no Inbox label (ADR 0073 NavA): its list is View all's "All work". */
+const sheetTitle = (p: MacProps) => (p.phone && p.route.view === "inbox" ? "All work" : titles[p.route.view]);
+
+/**
+ * What makes a report fresh, from the sources the Inbox already reads: failed checks in the last
+ * watch reading and an update ready to apply. Home counts View all with the same list.
+ */
+export function useInboxNews() {
   const companies = useCompanies();
   const watch = useWatchHistory();
+  const update = useSharedHubUpdate();
+  const news: InboxNews = { ciFailures: watch.failures, updateReady: (update?.state?.behind ?? 0) > 0 };
+  return { companies, watch, news };
+}
+
+/**
+ * Opens the object a row is about (ADR 0075 F23): the question, the failure, the draft, the
+ * changes or the proposals, never a page that leads to it. False when the target is gone: the
+ * caller then shows the row's own page, which says so.
+ */
+export type RouteOwners = Pick<MacProps, "threads" | "navigate" | "onResumeThread" | "onOpenThread" | "onReviewWorktree" | "onReviewProposals" | "onOpenAutoRuns" | "onHealth" | "onUsage">;
+export function openRoute(p: RouteOwners, route: AttentionRoute): boolean {
+  const thread = "threadId" in route && route.threadId ? p.threads.find((t) => t.id === route.threadId && !t.archivedAt && (!route.workspaceId || t.workspaceId === route.workspaceId)) : undefined;
+  const leave = (action: () => void) => {
+    p.navigate(null);
+    action();
+    return true;
+  };
+  switch (route.to) {
+    case "thread":
+      if (!thread) return false;
+      if (route.focus === "draft") return leave(() => p.onResumeThread(thread, "Unsent draft", true));
+      if (route.focus === "answer") return leave(() => p.onResumeThread(thread, "Needs reply", true));
+      return leave(() => (p.onOpenThread ? p.onOpenThread(thread) : p.onResumeThread(thread, "Needs reply", true)));
+    case "changes":
+      return thread && p.onReviewWorktree ? leave(() => p.onReviewWorktree!(thread)) : false;
+    case "proposals":
+      return p.onReviewProposals ? leave(() => p.onReviewProposals!({ workspaceId: route.workspaceId, threadId: route.threadId ?? null })) : false;
+    case "auto-runs":
+      return p.onOpenAutoRuns ? leave(() => p.onOpenAutoRuns!()) : false;
+    case "health":
+      return leave(p.onHealth);
+    case "usage":
+      return p.onUsage ? leave(p.onUsage) : false;
+    case "brief":
+      return false;
+  }
+}
+
+const filters: Record<HomeFilter, string> = { all: "All", followUp: "Follow up", reviews: "Reviews", autoRuns: "Auto-runs" };
+/** The Mac Inbox's last row: the tools, apart from attention (F24). */
+const TOOLS_ROW: Entry = { key: "tools", title: "More tools", note: "Health, usage, briefs, digests and more", group: "tool", filters: [] };
+
+function Queue(p: MacProps & { detailBack: { current: (() => void) | null } }) {
+  const { companies, watch, news } = useInboxNews();
   const glance = p.autoRunState?.glance;
   const jobs = [...(glance?.needsYou ?? []), ...(glance?.otherNeeds ?? []), ...(glance?.running ?? [])];
   const memory = p.position.current;
   const request = p.route.view === "inbox" ? p.route.key : undefined;
   const [filter, setFilter] = useState<HomeFilter>(request ? "all" : (memory.filter ?? "all"));
   const state = p.homeState;
-  const entries = state ? inboxEntries(state, p.workspaces, p.threads, companies.projects, p.openedBriefDate, p.recent) : [];
+  const entries = state ? inboxEntries(state, p.workspaces, p.threads, companies.projects, p.openedBriefDate, p.recent, news) : [];
   for (const entry of entries) {
-    if (entry.key === "ci") entry.note = watch.summary;
+    if (entry.key === "ci" && entry.group === "tool") entry.note = watch.summary;
     if (entry.key === "health" && state?.checking.length) entry.note = "Checking " + state.checking.join(", ");
     const job = jobs.find((j) => entry.key === "auto:" + j.key || ("runId" in j && entry.key === "auto-run:" + j.runId));
     if (job) entry.title = job.title;
   }
-  const rows = entries.filter((r) => filter === "all" || r.filters.includes(filter));
+  // Work and fresh reports; on the Mac the tools follow as one row of their own.
+  const listed = attentionEntries(entries).filter((r) => filter === "all" || r.filters.includes(filter));
+  const rows = !p.phone && filter === "all" && state ? [...listed, TOOLS_ROW] : listed;
   const keys = rows.map((r) => r.key);
   const list = useRef<HTMLDivElement>(null);
   const preview = useRef<HTMLDivElement>(null);
@@ -260,13 +317,15 @@ function Queue(p: MacProps & { detailBack: { current: (() => void) | null } }) {
     request === "brief"
       ? p.openedBriefDate
         ? "brief:" + p.openedBriefDate
-        : (keys.find((k) => k.startsWith("brief")) ?? null)
+        : (keys.find((k) => k.startsWith("brief")) ?? "brief")
       : (request ?? last.current?.selected ?? null)
   );
+  // A page asked for by name (from Home, a menu or a link) opens alone: its Close goes back.
   const [detail, setDetail] = useState(Boolean(p.phone && request));
+  const direct = useRef(Boolean(p.phone && request));
   const selected =
     detail && choice ? choice : last.current ? reconcileSelection(last.current.keys, keys, choice) : (choice ?? keys[0] ?? null);
-  const item = rows.find((r) => r.key === selected);
+  const item = selected === "tools" ? TOOLS_ROW : entries.find((r) => r.key === selected);
   const focused = useRef(false);
   const restore = useRef(true);
   const focusRow = (key: string | null) => {
@@ -298,10 +357,11 @@ function Queue(p: MacProps & { detailBack: { current: (() => void) | null } }) {
   }, [detail]);
   function back() {
     setDetail(false);
+    direct.current = false;
     requestAnimationFrame(() => focusRow(selected));
   }
   useLayoutEffect(() => {
-    p.detailBack.current = detail ? back : null;
+    p.detailBack.current = detail && !direct.current ? back : null;
     return () => {
       p.detailBack.current = null;
     };
@@ -325,7 +385,7 @@ function Queue(p: MacProps & { detailBack: { current: (() => void) | null } }) {
           {c.notice}
         </p>
       ))}
-      <div hidden={detail} className="mx-5 mb-3 flex rounded-lg bg-surface-canvas p-1 hairline" role="group" aria-label="Inbox filters">
+      <div hidden={detail} className="mx-5 mb-3 flex rounded-lg bg-surface-canvas p-1 hairline" role="group" aria-label={p.phone ? "Filters" : "Inbox filters"}>
         {(Object.keys(filters) as HomeFilter[]).map((f) => (
           <button
             key={f}
@@ -345,7 +405,7 @@ function Queue(p: MacProps & { detailBack: { current: (() => void) | null } }) {
         <div
           hidden={detail}
           className={p.phone ? "w-full overflow-y-auto p-2" : "w-[315px] shrink-0 overflow-y-auto border-r border-hairline p-2 thin-scroll"}
-          aria-label="Inbox items"
+          aria-label={p.phone ? "All work" : "Inbox items"}
           role="group"
           ref={list}
           onScroll={(e) => {
@@ -376,43 +436,50 @@ function Queue(p: MacProps & { detailBack: { current: (() => void) | null } }) {
             }
           }}
         >
-          {!rows.length && (
+          {!listed.length && (
             <div className="space-y-3 p-3">
-              <p>{state ? "No items in " + filters[filter] : "Loading Inbox…"}</p>
-              {filter !== "all" && (
-                <button className="btn btn-sm" onClick={() => change("all")}>
-                  Show All
-                </button>
-              )}
+              <p>{state ? (filter === "all" ? "Nothing needs you." : "Nothing in " + filters[filter] + ".") : "Loading…"}</p>
               {filter === "autoRuns" && !p.autoRunState?.glance && <p>Supervisor unavailable.</p>}
-              {filter === "autoRuns" && p.autoRunState?.glance && (
-                <button
-                  className="btn btn-sm"
-                  onClick={() => {
-                    p.navigate(null);
-                    p.onOpenAutoRuns?.();
-                  }}
-                >
-                  Open supervisor
-                </button>
-              )}
+              {/* Two separate targets with room between them (S03). */}
+              <div className="flex flex-wrap gap-3">
+                {filter !== "all" && (
+                  <button className="btn btn-sm" onClick={() => change("all")}>
+                    Show All
+                  </button>
+                )}
+                {filter === "autoRuns" && p.autoRunState?.glance && (
+                  <button
+                    className="btn btn-sm"
+                    onClick={() => {
+                      p.navigate(null);
+                      p.onOpenAutoRuns?.();
+                    }}
+                  >
+                    Open supervisor
+                  </button>
+                )}
+              </div>
             </div>
           )}
           {rows.map((r) => (
             <button
               key={r.key}
               data-inbox-entry={r.key}
-              aria-current={r.key === selected}
+              data-inbox-group={r.group}
+              aria-current={p.phone ? undefined : r.key === selected}
               tabIndex={r.key === (selected ?? keys[0]) ? 0 : -1}
               onFocus={() => choose(r.key)}
               onClick={() => {
                 choose(r.key);
-                if (p.phone) setDetail(true);
                 if (r.date) p.onReadBrief(r.date);
+                // The phone opens the object itself; only a report has a page to read (F23).
+                if (p.phone && !(r.route && openRoute(p, r.route))) setDetail(true);
               }}
               className={
                 "flex w-full items-center gap-2 rounded-lg px-3 py-2.5 text-left " +
-                (r.key === selected ? "bg-surface-selected" : "hover:bg-surface-hover")
+                (r.key === "tools" ? "mt-2 border-t border-hairline pt-3 text-fg-2 " : "") +
+                // A touch screen keeps no selected look between taps (F25).
+                (p.phone ? "active:bg-surface-hover" : r.key === selected ? "bg-surface-selected" : "hover:bg-surface-hover")
               }
             >
               <span className="min-w-0 flex-1">
@@ -432,17 +499,143 @@ function Queue(p: MacProps & { detailBack: { current: (() => void) | null } }) {
             aria-label="Preview"
             className="min-w-0 flex-1 space-y-4 overflow-y-auto p-6 thin-scroll [overflow-wrap:anywhere]"
           >
-            {detail && (
+            {detail && !direct.current && (
               <button className="btn" onClick={back}>
-                Back to Inbox
+                Back
               </button>
             )}
             {detail && !item && <p role="status">Item unavailable.</p>}
-            {item && <Preview {...p} entry={item} companies={companies} watch={watch} />}
+            {item?.key === "tools" ? (
+              <ToolList {...p} detailBack={undefined} entries={entries} watch={watch} companies={companies} />
+            ) : (
+              item && <Preview {...p} entry={item} companies={companies} watch={watch} />
+            )}
           </div>
         )}
       </div>
     </>
+  );
+}
+
+/**
+ * The tools with no news (ADR 0075 F24): Health, usage, the latest plan, checks, digests, tidy up
+ * and the hub update, findable by name or a familiar word. Picking one shows its page in place,
+ * with Back to the list. Session 10 adds them to the shared palette.
+ */
+function ToolList(
+  p: MacProps & {
+    entries: Entry[];
+    watch: ReturnType<typeof useWatchHistory>;
+    companies: ReturnType<typeof useCompanies>;
+    initial?: string;
+    /** Tools that leave the list for their own place (the palette, the drawer). */
+    run?: Partial<Record<string, () => void>>;
+    /** Escape on a tool's page goes back to the list, as Back does. */
+    detailBack?: { current: (() => void) | null };
+  }
+) {
+  // Most used first, in a stable order that never moves under a finger (ADR 0075).
+  const tools = p.entries.filter((e) => e.group === "tool").sort((a, b) => toolRank(a.key) - toolRank(b.key));
+  const [query, setQuery] = useState("");
+  const [open, setOpen] = useState<string | null>(p.initial ?? null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const back = () => {
+    const was = open;
+    setOpen(null);
+    requestAnimationFrame(() => listRef.current?.querySelector<HTMLElement>(`[data-tool="${CSS.escape(was ?? "")}"]`)?.focus());
+  };
+  useLayoutEffect(() => {
+    if (!p.detailBack) return;
+    p.detailBack.current = open && !p.initial ? back : null;
+    return () => {
+      if (p.detailBack) p.detailBack.current = null;
+    };
+  });
+  const tool = p.entries.find((e) => e.key === open);
+  const found = tools.filter((t) => toolMatches(t, query));
+  if (open)
+    return (
+      <>
+        {!p.initial && (
+          <button className="btn" data-tools-back onClick={back}>
+            Back to tools
+          </button>
+        )}
+        {tool?.key === "brain" ? (
+          <Brain {...p} />
+        ) : tool ? (
+          <Preview {...p} entry={tool} companies={p.companies} watch={p.watch} />
+        ) : (
+          <p role="status">Tool unavailable.</p>
+        )}
+      </>
+    );
+  return (
+    <div className="space-y-2" data-tool-list ref={listRef}>
+      <input
+        type="search"
+        aria-label="Find a tool"
+        placeholder="Find a tool…"
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+        className="w-full rounded-lg bg-surface-canvas px-3 py-2.5 text-input hairline sm:text-ui"
+      />
+      {!found.length && <p role="status">No tool matches.</p>}
+      {found.map((t) => (
+        <button
+          key={t.key}
+          data-tool={t.key}
+          className="flex w-full items-center gap-2 rounded-lg px-3 py-2.5 text-left hover:bg-surface-hover active:bg-surface-hover"
+          onClick={() => {
+            if (t.date) p.onReadBrief(t.date);
+            const run = p.run?.[t.key];
+            if (run) run();
+            else setOpen(t.key);
+          }}
+        >
+          <span className="min-w-0 flex-1">
+            <span className="block truncate font-medium">{t.title}</span>
+            <span className="block truncate text-meta text-fg-2">{t.note}</span>
+          </span>
+          <ChevronRight size={15} className="text-fg-3" aria-hidden />
+        </button>
+      ))}
+    </div>
+  );
+}
+
+const TOOL_ORDER = ["search", "usage", "health", "brief", "jobs", "ci", "digest", "tidy", "update", "brain", "drawer", "inspector"];
+const toolRank = (key: string) => {
+  const at = TOOL_ORDER.indexOf(key);
+  return at < 0 ? TOOL_ORDER.length : at;
+};
+
+/** More tools on the phone: its own sheet from Home, a tool's page opens inside it. */
+function PhoneTools(p: MacProps & { detailBack: { current: (() => void) | null } }) {
+  const { companies, watch, news } = useInboxNews();
+  const state = p.homeState;
+  const entries = state ? inboxEntries(state, p.workspaces, p.threads, companies.projects, p.openedBriefDate, p.recent, news) : [];
+  for (const entry of entries) if (entry.key === "ci" && entry.group === "tool") entry.note = watch.summary;
+  const initial = p.route.view === "tools" ? p.route.key : undefined;
+  if (!state) return <p className="px-5">Loading…</p>;
+  // The phone's other tools, moved here from the bottom of Projects (ADR 0075 F26).
+  const app: Entry[] = [
+    { key: "brain", title: "Global Brain", note: "Pull, sync and push the shared notes", group: "tool", filters: [] },
+    { key: "search", title: "Search or jump to…", note: "Threads, actions and files", group: "tool", filters: [] },
+    { key: "drawer", title: "Projects and threads", note: "The full list, archived included", group: "tool", filters: [] },
+    { key: "inspector", title: "Inspector", note: "Context, files and health", group: "tool", filters: [] }
+  ];
+  return (
+    <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 pb-5 [overflow-wrap:anywhere]">
+      <ToolList
+        {...p}
+        entries={[...entries, ...app]}
+        watch={watch}
+        companies={companies}
+        initial={initial}
+        run={p.phone ? { search: p.phone.search, drawer: p.phone.drawer, inspector: p.phone.inspector } : undefined}
+      />
+    </div>
   );
 }
 
@@ -466,7 +659,8 @@ function Preview(p: MacProps & { entry: Entry; companies: ReturnType<typeof useC
     <>
       <div>
         <h2 className="text-title font-semibold">{e.title}</h2>
-        <p className="mt-1 text-fg-2">{e.note}</p>
+        {/* A tool's page says its own state below; its row note would say it twice (S04). */}
+        {(row || e.date || e.company) && <p className="mt-1 text-fg-2">{e.note}</p>}
       </div>
       {row?.facts.map((f) => (
         <div key={f.key}>
@@ -542,7 +736,7 @@ function Preview(p: MacProps & { entry: Entry; companies: ReturnType<typeof useC
         <>
           {state?.providers.map((a) => (
             <p key={a.agent}>
-              {a.agent} · {a.freshness}
+              {getAgentVisual(a.agent).shortName} · {FRESHNESS[a.freshness]}
             </p>
           ))}
           {p.onUsage ? (
@@ -595,6 +789,9 @@ function Preview(p: MacProps & { entry: Entry; companies: ReturnType<typeof useC
   );
 }
 
+/** A usage reading's freshness in words (S04): never a raw id in lower case. */
+const FRESHNESS: Record<string, string> = { current: "Current", stale: "Last checked a while ago", offline: "Offline", loading: "Checking", unavailable: "Unavailable" };
+
 function useWatchHistory() {
   const [readings, setReadings] = useState<WatchReading[]>([]);
   const [message, setMessage] = useState("Loading watch history…");
@@ -626,6 +823,7 @@ function useWatchHistory() {
   return {
     readings,
     message,
+    failures,
     refresh: () => reload((n) => n + 1),
     summary: readings.length ? readings.length + " observed · " + failures + " failed" : message
   };

@@ -563,7 +563,8 @@ describe("Mac Inbox (Calm 10f)", () => {
     expect(all.slice(0,3).map(r=>r.key)).toEqual(["thread:one","thread:two","thread:failed"]);
     expect(all[1].row?.facts.map(f=>f.kind).sort()).toEqual(["proposal","uncommitted","unsent-draft","wait"]);
     expect(all[1].filters).toEqual(["followUp","reviews"]);
-    expect(all.filter(r=>r.filters.includes("reviews")).map(r=>r.key)).toEqual(["thread:two","thread:merge","ci"]);
+    // Checks with no failures are a tool, not Inbox news (ADR 0075 F24).
+    expect(all.filter(r=>r.filters.includes("reviews")).map(r=>r.key)).toEqual(["thread:two","thread:merge"]);
     expect(all.filter(r=>r.filters.includes("autoRuns")).map(r=>r.key)).toEqual(["auto-run:ar-1"]);
     expect(all.filter(r=>r.date)).toHaveLength(2);
     expect(all.some(r=>r.key==="usage:claude")).toBe(true);

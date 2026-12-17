@@ -23,6 +23,8 @@ export type HomeStoryCommand =
   | { type: "auto-runs" }
   | { type: "review-plan"; date: string }
   | { type: "later" }
+  // Only an explicit dismissal settles a failure (ADR 0075 F14).
+  | { type: "dismiss"; threadId: string }
   | { type: "inbox" }
   | { type: "usage"; agent?: string };
 
@@ -216,6 +218,7 @@ function leadStory(p: HomeProjection | null, shown: OfferShown | null, names: Ho
       }
       if (thread) actions.push({ id: "inspect", label: "Inspect failure", tone: "quiet", command: { type: "inspect", ...thread } });
       else actions.push({ id: "inspect", label: "Open Inbox", tone: "quiet", command: { type: "inbox" } });
+      if (thread) actions.push({ id: "dismiss", label: "Dismiss", tone: "quiet", command: { type: "dismiss", threadId: thread.threadId } });
       const title = inline?.offer.diagnosis ?? fact.detail ?? "The run failed";
       return {
         ...EMPTY,
