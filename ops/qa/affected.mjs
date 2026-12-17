@@ -43,6 +43,7 @@ export const CRAFT_SCRIPTS = {
   "ops/qa/craft/calmAudit.mjs": CHECK_GROUPS["calm-audit"],
   "ops/qa/craft/calmMessageBar.mjs": ["calm-message-bar"],
   "ops/qa/craft/calmReplies.mjs": ["calm-replies"],
+  "ops/qa/craft/sootScenes.mjs": ["soot-scenes"],
   "ops/qa/craft/calmRollback.mjs": ["calm-rollback"],
   "ops/qa/craft/calmTitleBar.mjs": ["calm-title-bar"],
   "ops/qa/craft/baseline.json": STATIC
