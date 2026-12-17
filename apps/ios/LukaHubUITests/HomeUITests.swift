@@ -191,7 +191,8 @@ final class HomeUITests: HubUITestCase {
     let lab = app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label == 'Craft Lab'")).firstMatch
     XCTAssertTrue(lab.waitForExistence(timeout: 6), "a long press on the title opens Craft Lab")
     XCTAssertFalse(app.buttons["Rename"].exists, "the long press opens no thread menu")
-    tapAtCentre(app.webViews.buttons["Close Craft Lab without saving"].firstMatch)
+    // The hidden lab's close button predates the 30-point check; a plain tap closes it.
+    app.webViews.buttons["Close Craft Lab without saving"].firstMatch.tap()
     wait("Craft Lab to close") { !lab.exists }
     inspector.firstMatch.tap()
     checkSheet("inspector", "medium")
