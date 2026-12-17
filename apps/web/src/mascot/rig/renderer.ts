@@ -107,6 +107,8 @@ export interface PixelBuddyControls {
   slowBlink(): void;
   triggerMoment(kind: MomentKind): void;
   setCalm(calm: boolean): void;
+  /** On the shared clock: his work scene under the reply is on screen, so this Soot stands still. */
+  setYielding(yielding: boolean): void;
   setSpeedMultiplier(speed: number): void;
   /** Look somewhere, or null to let the idle life director wander on its own. */
   setGaze(gaze: Gaze | null): void;
@@ -157,6 +159,7 @@ export class PixelBuddy implements PixelBuddyControls {
   private readonly now: () => number;
   private readonly clock: RigClock | null;
   private hold: BuddyHold;
+  private yielding = false;
   private readonly pad: number;
   private readonly wallNow: () => Date;
   private readonly pickFidget: (last: Fidget | null) => Fidget | null;
@@ -434,6 +437,12 @@ export class PixelBuddy implements PixelBuddyControls {
     this.catchUp(wasUnseen);
   }
 
+  setYielding(yielding: boolean): void {
+    if (yielding === this.yielding) return;
+    this.yielding = yielding;
+    this.updateRunning();
+  }
+
   /** It came into view while still held: show what changed meanwhile. */
   private catchUp(wasUnseen: boolean): void {
     if (wasUnseen && !this.unseen() && this.resting()) this.render();
@@ -457,7 +466,7 @@ export class PixelBuddy implements PixelBuddyControls {
 
   private shouldRun(): boolean {
     if (this.disposed || !this.onScreen) return false;
-    return this.clock ? this.hold === null : this.pageVisible && this.windowFocused;
+    return this.clock ? this.hold === null && !this.yielding : this.pageVisible && this.windowFocused;
   }
 
   private framesIn(ms: number): number {

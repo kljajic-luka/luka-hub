@@ -71,6 +71,8 @@ import { RunFooter } from "./thread/RunFooter.tsx";
 import { ReplyActions, type ReplyOption, type ReplyOptionRow } from "./calm/ReplyActions.tsx";
 import { EditChips, TurnActivity, WarningRows } from "./thread/TurnActivity.tsx";
 import { ReplyPlaceholder, WaitingLine } from "./thread/WaitingLine.tsx";
+import { useSootScenes, VerdictScene } from "./thread/ActionScene.tsx";
+import { liveScene, turnVerdict } from "../utils/sootScene.ts";
 import { buildLiveFileChips } from "./LiveFileChips.tsx";
 import { TurnCardChip } from "./TurnCardChip.tsx";
 import { FileRequestCard } from "./composer/FileRequestCard.tsx";
@@ -402,6 +404,13 @@ const MessageRow = memo(function MessageRow({
     [msg.content, msg.role, streaming, meta.toolBoundary, isStreamingThis, meta.cancelled, meta.error, meta.interrupted]
   );
   const live = streaming && !meta.questions?.length && !preparingQuestions;
+  // Soot at work (ADR 0078): the scene of the running step, then what the turn ended on.
+  const scene = useMemo(() => (live ? liveScene(meta, summary.current) : null), [live, msg.metadata, summary.current]);
+  const witnessed = useRef(false);
+  if (live) witnessed.current = true;
+  const asks = questions.length > 0 && !meta.questionSupersededBy && !meta.questionAnswers;
+  const verdict = useSootScenes() && isLastAssistant && !isStreamingThis && msg.role === "assistant"
+    ? turnVerdict(msg.clientKey ?? msg.id, meta, asks ? "question" : kickoffWaiting ? "plan" : null) : null;
   const article = useProseReveal(displayText, live && msg.role === "assistant");
   const showActions = Boolean(msg.content) && !isPendingGrok && !isStreamingThis;
   // The reply's actions as native Mac menus (ADR 0048 F1): right-click, ⋯ and Hand off.
@@ -721,7 +730,9 @@ const MessageRow = memo(function MessageRow({
         <WaitingLine
           sentAt={Date.parse(msg.createdAt)}
           firstEventAt={meta.firstModelEventAt}
-          lastEventAt={meta.lastModelEventAt}
+          lastEventAt={scene?.kind === "ci" && summary.current ? Math.max(meta.lastModelEventAt ?? 0, meta.ci!.observedAt) : meta.lastModelEventAt}
+          scene={scene}
+          meta={meta}
           {...replyStep(meta, summary.current, plan?.inProgress?.activeForm || plan?.inProgress?.content)}
           plan={plan?.label}
           progressVisible={Boolean(displayText)}
@@ -729,6 +740,10 @@ const MessageRow = memo(function MessageRow({
           expanded={historyOpen}
           agentName={msg.agent === "claude" ? "Claude Code" : visual.shortName}
         />
+      )}
+
+      {verdict && (witnessed.current || verdict.scene.kind === "needs") && (
+        <VerdictScene key={verdict.scene.event} verdict={verdict} witnessed={witnessed.current} expanded={historyOpen} onToggle={toggleHistory} />
       )}
 
       {warnings?.length ? <WarningRows failures={warnings} /> : null}
@@ -979,7 +994,7 @@ const MessageRow = memo(function MessageRow({
       )}
 
       {toggleHistory && (
-        <TurnActivity activity={activity} density={density} streaming={isStreamingThis}
+        <TurnActivity activity={activity} ci={meta.ci} density={density} streaming={isStreamingThis}
           todos={meta.todos} open={historyOpen} onOpenWorkspaceFile={onOpenWorkspaceFile} />
       )}
 

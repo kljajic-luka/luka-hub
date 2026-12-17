@@ -1,9 +1,12 @@
 import { replyProgress, trimActivity, type ReplyProgress } from "@luka-ai-hub/core/activity";
 import { randomUUID } from "node:crypto";
 import {
+  acceptCi,
   appendProgressText,
   finalTurnText,
+  parseCi,
   type AgentActivityItem,
+  type CiEvidence,
   type ContextWindowUsage,
   type PlanTodoItem
 } from "@luka-ai-hub/core";
@@ -60,6 +63,8 @@ export interface RunAccumulatedState {
   questions?: InteractiveQuestion[];
   narrations?: RunNarrationEntry[];
   todos?: PlanTodoItem[];
+  /** What was really seen of this run's latest CI wait (ADR 0078). */
+  ci?: CiEvidence;
 }
 
 export interface RunSnapshot extends RunMeta {
@@ -139,6 +144,8 @@ export function upsertRunActivity(
       }
     }
     if (!title || title === "tool_result") return;
+    // The engine said "running" again for a step that is already listed. A finished one stays finished.
+    if (ev.toolId && list.some((a) => a.kind === "tool" && a.id === ev.toolId)) return;
     list.push({
       ...(ev.toolId ? { id: ev.toolId } : {}),
       kind: "tool",
@@ -276,6 +283,11 @@ class AgentRun {
           if (list.length > 12) list.splice(0, list.length - 12);
           this.state.narrations = list;
         }
+        break;
+      }
+      case "ci": {
+        const ci = parseCi(payload);
+        if (ci) this.state.ci = acceptCi(this.state.ci, ci);
         break;
       }
       case "todos": {

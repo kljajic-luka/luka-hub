@@ -116,6 +116,7 @@ export function createFinalize(t: TurnEngine): Pick<TurnEngine, "finalizeComplet
                 ? { partialText: cleanedText }
                 : {}),
               ...(opts.activity && opts.activity.length > 0 ? { activity: opts.activity } : {}),
+              ...(opts.ci ? { ci: opts.ci } : {}),
               ...(opts.personaEngine ? personaFields : {}),
               // ADR 0048 C1: the run footer's "Worked for" survives a reload.
               ...(opts.durationMs > 0 ? { durationMs: opts.durationMs } : {}),
@@ -151,6 +152,7 @@ export function createFinalize(t: TurnEngine): Pick<TurnEngine, "finalizeComplet
               ...(questions.length > 0 ? { questions } : {}),
               ...(fileRequest ? { fileRequest } : {}),
               ...(opts.activity && opts.activity.length > 0 ? { activity: opts.activity } : {}),
+              ...(opts.ci ? { ci: opts.ci } : {}),
               ...(opts.todos && opts.todos.length > 0 ? { todos: opts.todos } : {}),
               ...(opts.runSummary ? { runSummary: opts.runSummary } : {}),
               ...(kickoffPlan ? { kickoffPlan } : {}),

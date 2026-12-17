@@ -15,6 +15,8 @@ A December capture showed 47 visible controls on Mac Thread, 40 on Home and 24 a
 
 This amends decisions 2 and 5 and the original TX01 and TX07 choices. After prose starts, keep one confirmed action below it. Use past tense for completed work. The bar keeps Soot, generic state, elapsed time and access to Activity. When the reader scrolls away, the same clock and action supply the bar. Never announce elapsed time. After a minute without a model event, show update age and the last confirmed action without diagnosing the pause.
 
+[ADR 0078](0078-soot-at-work.md) draws that action as a scene when the companion is On.
+
 Recoverable command attempts stay in Activity with their sanitized details. Keep unresolved checks in the outcome even when the prose claims success. Preserve questions, approvals, safety warnings and terminal recovery. Execution and evidence rules are unchanged.
 
 Start new prose at once with 25% ink and a soft 1.8 px shadow. Stagger word starts within 115 ms of each burst and ease each to sharp ink over 230 ms. Flush on termination. Keep existing text, interactive content, tables, code and Reduce Motion instant.

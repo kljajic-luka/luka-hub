@@ -1,4 +1,5 @@
 import type { ReplyProgress } from "@luka-ai-hub/core/activity";
+import type { CiEvidence } from "@luka-ai-hub/core/ciEvidence";
 import type { AgentActivityItem, ContextWindowUsage, InteractiveQuestion, PlanTodoItem, RunNarrationEntry, RunOutputRecord } from "./messages.ts";
 
 export interface StreamEvent {
@@ -10,6 +11,9 @@ export interface StreamEvent {
     | "delta"
     | "message"
     | "tool"
+    | "tool_output"
+    | "background"
+    | "ci"
     | "todos"
     | "context"
     | "outputs"
@@ -21,7 +25,8 @@ export interface StreamEvent {
     | "run"
     | "end"
     | "ping"
-    | "reconnecting";
+    | "reconnecting"
+    | "reconnected";
   data: Record<string, unknown>;
 }
 
@@ -42,6 +47,7 @@ export interface RunAccumulatedState {
   questions?: InteractiveQuestion[];
   narrations?: RunNarrationEntry[];
   todos?: PlanTodoItem[];
+  ci?: CiEvidence;
 }
 
 export interface RunSnapshot {

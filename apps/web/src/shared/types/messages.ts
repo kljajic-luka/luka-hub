@@ -1,4 +1,5 @@
 import type { ReplyProgress } from "@luka-ai-hub/core/activity";
+import type { CiEvidence } from "@luka-ai-hub/core/ciEvidence";
 import type { ProjectStart } from "@luka-ai-hub/core/tidyFrame";
 import type { MessageAttachmentReceipt, MessageFileRequest } from "@luka-ai-hub/core/attachments";
 import type { AccountAgentId } from "./accounts.ts";
@@ -123,6 +124,10 @@ export interface RepoGuardCardData {
 }
 
 export interface MessageMetadata extends ReplyProgress {
+  /** The CI this turn waited for, as GitHub reported it (ADR 0078). */
+  ci?: CiEvidence;
+  /** Live only: the stream to the hub dropped at this time and is not back. */
+  lostAt?: number;
   /** The seam of this turn (ADR 0057): what the engine was sent, kept so View brief can open it. */
   handoff?: Pick<HandoffSeamPayload, "syncMode" | "decisionReason" | "intent"> & {
     fromAgent?: string | null;

@@ -17,6 +17,7 @@ import { rollback } from "./craft/calmRollback.mjs";
 import { titleBar } from "./craft/calmTitleBar.mjs";
 import { messageBar } from "./craft/calmMessageBar.mjs";
 import { replies } from "./craft/calmReplies.mjs";
+import { sootScenes } from "./craft/sootScenes.mjs";
 import { home } from "./craft/calmHome.mjs";
 import { closeCalmPage, openCalmPage, setCalm } from "./craft/calmPage.mjs";
 import { flourishes } from "./craft/flourishes.mjs";
@@ -59,7 +60,7 @@ if (opts.help) {
   process.exit(0);
 }
 
-const browserIds = ["idle-chroma", "webfonts", "mac-conventions", "keyboard-motion", "press", "inspector", "inspector-overview", "changes-review", "review-comments", "files-context", "a11y-modes", "focus-ring", "sidebar-row-height", "auto-run-card", "auto-run-page", "stream-perf", "stream-shift", "reading-follow", "composer", "tidy-stream", "thread-open", "calm-rollback", "calm-title-bar", "calm-message-bar", "calm-replies", "calm-home", ...CHECK_GROUPS["calm-audit"]];
+const browserIds = ["idle-chroma", "webfonts", "mac-conventions", "keyboard-motion", "press", "inspector", "inspector-overview", "changes-review", "review-comments", "files-context", "a11y-modes", "focus-ring", "sidebar-row-height", "auto-run-card", "auto-run-page", "stream-perf", "stream-shift", "reading-follow", "composer", "tidy-stream", "thread-open", "calm-rollback", "calm-title-bar", "calm-message-bar", "calm-replies", "soot-scenes", "calm-home", ...CHECK_GROUPS["calm-audit"]];
 
 // --only a,b runs just those checks (the rest show as skipped), for working on one check.
 if (opts.only) {
@@ -1243,6 +1244,10 @@ async function runBrowser(chromeBin) {
       ["calm-home", async () => {
         const notes = await home(browser, path.join(scratch, "home"), proof);
         record("calm-home", true, "Home B: a 646 × 130 bar centred on the canvas, 5 controls, a story 50 px above that moves nothing, the draft's project marked, Inter from this hub only, dark and light", notes);
+      }],
+      ["soot-scenes", async () => {
+        const notes = await sootScenes(browser, path.join(scratch, "soot-scenes"), proof);
+        record("soot-scenes", true, "each confirmed action shows its own scene and words at one height, Mac and phone; still within five seconds and no draw at rest; failed, unknown and lost never celebrate; typing, scrolling, reconnecting and Reduce Motion replay nothing", notes);
       }],
       ["calm-replies", async () => {
         const notes = await replies(browser, path.join(scratch, "replies"), proof);

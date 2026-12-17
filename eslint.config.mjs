@@ -115,8 +115,8 @@ export default tseslint.config(
               message: "apps/web must communicate over HTTP/SSE APIs and never import server, core source paths, or node:* internals."
             },
             {
-              regex: "^@luka-ai-hub/core(?:/(?!(?:activity|attachments|tidyFrame|effort)$).+)?$",
-              message: "apps/web may only import browser-safe @luka-ai-hub/core/{activity,attachments,tidyFrame,effort} subpaths, never @luka-ai-hub/core root or Node internals."
+              regex: "^@luka-ai-hub/core(?:/(?!(?:activity|attachments|ciEvidence|tidyFrame|effort)$).+)?$",
+              message: "apps/web may only import browser-safe @luka-ai-hub/core/{activity,attachments,ciEvidence,tidyFrame,effort} subpaths, never @luka-ai-hub/core root or Node internals."
             }
           ]
         }
@@ -151,7 +151,7 @@ export default tseslint.config(
       ],
       "boundaries/files": [
         {
-          pattern: "packages/core/src/{activity,attachments,tidyFrame,effort}.ts",
+          pattern: "packages/core/src/{activity,attachments,ciEvidence,tidyFrame,effort}.ts",
           category: "core-shared"
         }
       ],

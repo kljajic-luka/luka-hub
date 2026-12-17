@@ -577,6 +577,9 @@ function errorEvent(agent: string, message: string, conversationId?: string, std
   return { type: "error", agent, error: message, ...(conversationId ? { conversationId } : {}), usage };
 }
 
+/** Output closer together than this is one burst. */
+const OUTPUT_BURST_MS = 1500;
+
 /**
  * Folds one turn's notifications into hub items and `AgentEvent`s. Kept apart from the
  * transport so replay tests feed it recorded streams directly.
@@ -595,10 +598,12 @@ export class CodexTurnState {
   private contextUsage?: AgentEvent["contextUsage"];
   private warnings: string[] = [];
   private readonly requests = new CodexRequestReader();
+  private readonly outputAt = new Map<string, number>();
 
   constructor(
     private readonly agent: string,
-    private readonly onRateLimit?: (snapshot: CodexRateLimitSnapshot) => void
+    private readonly onRateLimit?: (snapshot: CodexRateLimitSnapshot) => void,
+    private readonly now: () => number = Date.now
   ) {}
 
   handle(method: string, p: Record<string, unknown>, threadId?: string): AgentEvent[] {
@@ -642,6 +647,14 @@ export class CodexTurnState {
         this.messageText.set(itemId, (this.messageText.get(itemId) ?? "") + delta);
         this.streamedAny = true;
         return [{ type: "delta", ...base, text: delta }];
+      }
+      case "item/commandExecution/outputDelta": {
+        // Only that something was printed, and at most once per burst window.
+        const itemId = typeof p.itemId === "string" ? p.itemId : "";
+        const at = this.now();
+        if (!itemId || !p.delta || at - (this.outputAt.get(itemId) ?? Number.NEGATIVE_INFINITY) < OUTPUT_BURST_MS) return [];
+        this.outputAt.set(itemId, at);
+        return [{ type: "tool_output", ...base, toolId: itemId }];
       }
       case "item/reasoning/summaryTextDelta": {
         const delta = typeof p.delta === "string" ? p.delta : "";
