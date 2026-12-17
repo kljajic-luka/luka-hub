@@ -47,7 +47,7 @@ describe("the model-change hint", () => {
     expect(modelChangeHint(thread(62_000), "claude", COLD)).toBeNull();
     expect(modelChangeHint(thread(62_000), "claude", WARM)).toEqual({
       reread: "rereads 62.0k",
-      note: "Thinking keeps the cache. Another model reads about 62.0k tokens again."
+      note: "Thinking keeps the cache. Another model may reread about 62.0k tokens again."
     });
   });
 

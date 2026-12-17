@@ -25,13 +25,13 @@ module.exports = {
     },
     {
       name: "web-no-server-or-core",
-      comment: "apps/web must talk to the server over HTTP/SSE and only import browser-safe @luka-ai-hub/core/{activity,attachments,tidyFrame} subpaths.",
+      comment: "apps/web must talk to the server over HTTP/SSE and only import browser-safe @luka-ai-hub/core/{activity,attachments,tidyFrame,effort} subpaths.",
       severity: "error",
       from: {
         path: "^apps/web/src"
       },
       to: {
-        path: "^(?:apps/server/|node:|packages/core/(?!src/(?:activity|attachments|tidyFrame)\\.ts$|dist/(?:activity|attachments|tidyFrame)(?:\\.d\\.ts|\\.js)$))"
+        path: "^(?:apps/server/|node:|packages/core/(?!src/(?:activity|attachments|tidyFrame|effort)\\.ts$|dist/(?:activity|attachments|tidyFrame|effort)(?:\\.d\\.ts|\\.js)$))"
       }
     },
     {

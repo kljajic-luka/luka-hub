@@ -1,6 +1,9 @@
 import * as Popover from "@radix-ui/react-popover";
 import { ArrowRightLeft, Check, ChevronDown, GitBranch, Lock, Zap } from "lucide-react";
-import type { ReactNode } from "react";
+import { ModelWheels } from "./ModelWheels.tsx";
+import { PickerUsage } from "./PickerUsage.tsx";
+import type { AccountsState } from "./AccountControls.tsx";
+import { useState, type ReactNode } from "react";
 import { AgentIcon } from "./AgentIcon.tsx";
 import { AgyAccountBadge, MiniUsage, activeAgyAccountLabel, isAccountAgent } from "./AccountControls.tsx";
 import type {
@@ -67,6 +70,11 @@ interface AgentStatusBarProps {
    */
   combined?: boolean;
   phone?: boolean;
+  scope: string;
+  onPickPair: AccountsState["savePair"];
+  onPreview: (preview: boolean) => void;
+  accountBusy?: boolean;
+  coldHint?: string;
 }
 
 const AGENT_ORDER = ["claude", "antigravity", "codex", "grok"] as const;
@@ -103,6 +111,7 @@ export function AgentStatusBar({
   onPickEffort,
   compactLabel,
   modelHint,
+  scope, onPickPair, onPreview, accountBusy, coldHint,
   phone = false,
   combined = false
 }: AgentStatusBarProps) {
@@ -133,9 +142,18 @@ export function AgentStatusBar({
         ? `@${selectedPersona} · ${engineLabel}`
         : visual.shortName;
   const modeLabel = mode === "edit" ? "Edit" : "Ask";
-  // "Sonnet 5.5 · High" → the model alone, for the calm pill.
-  const pillSplit = compactLabel ? compactLabel.lastIndexOf(" · ") : -1;
-  const pillModel = compactLabel ? (pillSplit > 0 ? compactLabel.slice(0, pillSplit) : compactLabel) : null;
+  const [open, setOpen] = useState(false);
+  const [details, setDetails] = useState(false);
+  const active = accounts.find(a => a.agent === selectedAgent);
+  const wheels = combined && !details;
+  const locked = selectedAgent === "antigravity" && !!accountBusy;
+  const identity = (id: string, name: string) => (
+    <span className="pair-name">
+      <span aria-hidden><AgentIcon agentId={id} size={20} /></span>
+      {name}
+      {id === "antigravity" && agyAccount && <AgyAccountBadge label={agyAccount} active />}
+    </span>
+  );
 
   // Grok Bot is off unless the server registers it (HUB_GROK_BOT=on).
   const rows = AGENT_ORDER.map((id) => ({
@@ -181,7 +199,10 @@ export function AgentStatusBar({
 
   return (
     <div className="flex min-w-0 items-center gap-1.5">
-      <Popover.Root>
+      <Popover.Root onOpenChange={next => {
+        setOpen(next);
+        if (!next) setDetails(false);
+      }}>
         <Popover.Trigger asChild>
           {combined ? (
           <button
@@ -192,8 +213,8 @@ export function AgentStatusBar({
             className="calm-engine hit-44"
           >
             {activeTone !== "ok" && <span className={`dot shrink-0 ${toneDotClass(activeTone)}`} />}
-            {/* Engine and model, as the mock has it. The thinking level is in the menu, the tooltip and the label. */}
-            <span className="truncate">{!phone && pillModel ? `${chipLabel} · ${pillModel}` : chipLabel}</span>
+            {compactLabel && <span aria-hidden><AgentIcon agentId={selectedAgent} size={16} /></span>}
+            <span className="truncate">{compactLabel ? phone ? compactLabel : `${chipLabel} · ${compactLabel}` : chipLabel}</span>
             {selectedAgent === "antigravity" && agyAccount && <AgyAccountBadge label={agyAccount} active />}
             {pendingGrokCount > 0 && <span className="shrink-0 text-fg-3">· {pendingGrokCount} waiting</span>}
             <ChevronDown className="h-3 w-3 shrink-0 text-fg-3" aria-hidden />
@@ -243,17 +264,55 @@ export function AgentStatusBar({
             // Picking an agent, model or thinking level is one continuous action: the menu stays
             // open until a tap outside or Escape. A refocus of the draft (the field takes focus
             // back after a pick) must not count as "clicking away".
+            onOpenAutoFocus={event => {
+              if (combined && event.target instanceof HTMLElement) {
+                event.preventDefault();
+                event.target.focus({ preventScroll: true });
+              }
+            }}
             onFocusOutside={(event) => event.preventDefault()}
             data-phone-engine-menu={phone || undefined}
-            className="menu anim-pop max-h-[min(78vh,40rem)] w-[min(22rem,calc(100vw-16px))] overflow-y-auto p-1.5"
+            aria-label="Agent and model"
+            className={combined ? "menu anim-pop pair-menu" : "menu anim-pop max-h-[min(78vh,40rem)] w-[min(22rem,calc(100vw-16px))] overflow-y-auto p-1.5"}
           >
+            {wheels && (
+              <>
+                <div className="pair-heading">
+                  {identity(selectedAgent, chipLabel)}
+                  {isAccountAgent(selectedAgent) && <PickerUsage snap={active} />}
+                </div>
+                {active ? (
+                  <ModelWheels key={JSON.stringify([open, scope, selectedAgent, active.activeAccount, locked, active.models])}
+                    snap={active} save={onPickPair} hint={modelHint?.note ?? coldHint}
+                    onPreview={onPreview} locked={locked} />
+                ) : <p className="p-2">{isAccountAgent(selectedAgent) ? "Waiting for account details. Check your connection if choices don’t appear." : "This engine doesn’t offer Model or Thinking choices here."}</p>}
+                <div className="pair-providers">
+                  {rows.filter(row => row.id !== selectedAgent).map(({ id, visual: v, telemetry: t }) => (
+                    <button type="button" key={id} onClick={() => onSelectAgent(id)}>
+                      {identity(id, v.shortName)}
+                      {isAccountAgent(id) && <PickerUsage snap={accounts.find(a => a.agent === id)} />}
+                      {t && (!t.available || t.lastStatus === "rate_limited") && <span className="text-attention">{t.statusLabel}</span>}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+            {combined && (
+              <div className="pair-footer">
+                <span>{activeAgentTelemetry?.statusLabel ?? "Status unknown"} · Quota used</span>
+                <button type="button" aria-expanded={details} onClick={e => {
+                  e.currentTarget.closest('[role="dialog"]')?.scrollTo(0, 0);
+                  setDetails(!details);
+                }}>{details ? "Back to picker" : "Usage & handoff"}</button>
+              </div>
+            )}
             {modeControl && (
               <div className={combined ? "flex items-center justify-between gap-2 px-2.5 pb-1 pt-1" : "hidden items-center justify-between gap-2 px-2.5 pb-1 pt-1 max-[420px]:flex"}>
                 <span className="text-meta text-fg-3">Thread mode</span>
                 {modeControl}
               </div>
             )}
-            {(() => {
+            {!combined && (() => {
               const activeSnap =
                 isAccountAgent(selectedAgent)
                   ? accounts.find((a) => a.agent === selectedAgent)
@@ -332,6 +391,7 @@ export function AgentStatusBar({
                 </div>
               ) : null;
             })()}
+            {!wheels && <>
             <div className="menu-label">Agents</div>
             {rows.map(({ id, visual: v, telemetry: t }) => {
               const tone = t ? getHonestTone(t.statusLabel, t.available) : "ok";
@@ -355,7 +415,7 @@ export function AgentStatusBar({
                           {id === "antigravity" && agyAccount && <AgyAccountBadge label={agyAccount} />}
                           <span className={`dot ${toneDotClass(tone)}`} />
                           <span className="text-meta text-fg-3">
-                            {t?.statusLabel ?? "Ready"}
+                            {t?.statusLabel ?? "Unknown"}
                           </span>
                         </span>
                         <span
@@ -368,7 +428,7 @@ export function AgentStatusBar({
                           {hint}
                         </span>
                         {isAccountAgent(id) && (
-                          <MiniUsage snap={accounts.find((a) => a.agent === id)} />
+                          combined ? <PickerUsage detail snap={accounts.find(a => a.agent === id)} /> : <MiniUsage snap={accounts.find((a) => a.agent === id)} />
                         )}
                         {t && t.turns > 0 && (
                           <span className="mt-0.5 block text-caption text-fg-3">
@@ -394,6 +454,7 @@ export function AgentStatusBar({
               );
             })}
 
+            </>}
             {personas.length > 0 && (
               <div className="px-1 pb-1">
                 <div className="menu-sep" />
@@ -456,6 +517,7 @@ export function AgentStatusBar({
               </div>
             )}
 
+            {!wheels && <>
             {activeAgentConstrained && hasLastAssistantMessage && (
               <div className="mx-1 mt-1.5 flex items-center justify-between gap-2 rounded-md bg-surface-raised px-3 py-2 text-meta">
                 <span className="text-fg-2">
@@ -533,6 +595,7 @@ export function AgentStatusBar({
                 </div>
               )}
             </div>
+            </>}
           </Popover.Content>
         </Popover.Portal>
       </Popover.Root>

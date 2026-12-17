@@ -1,3 +1,5 @@
+import type { EffortLevel } from "./effort.js";
+export * from "./effort.js";
 import type { ModelRequestUsage, PromptPrefix, TurnRequestUsage } from "./adapters/requestUsage.js";
 import type { PreparedAttachmentImage } from "./attachments.js";
 
@@ -149,14 +151,6 @@ export interface AgentRequest {
   images?: readonly PreparedAttachmentImage[];
   /** Server-side tool evidence for non-streaming sends. */
   onToolEvent?: (event: AgentEvent) => void;
-}
-
-/** Reasoning effort levels shared by `claude --effort` and `agy --effort`. */
-export const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"] as const;
-export type EffortLevel = (typeof EFFORT_LEVELS)[number];
-
-export function isEffortLevel(value: unknown): value is EffortLevel {
-  return typeof value === "string" && (EFFORT_LEVELS as readonly string[]).includes(value);
 }
 
 /** The model/effort a user picked for one agent; empty fields mean "CLI default". */

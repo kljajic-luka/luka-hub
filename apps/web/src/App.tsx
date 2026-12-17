@@ -1995,6 +1995,8 @@ export function App() {
   }, [needsLogin, updateQueuedPrompts]);
   const accountsState = useAccounts({ busy: anyRunBusy, selectedAgent, thread: viewMode === "thread" ? activeThread : null, onError: showToast });
   const { waitForSelection } = accountsState;
+  const previewingPair = useRef(false);
+  const markPairPreview = useCallback((active: boolean) => { previewingPair.current = active; }, []);
   const showAccountControls = isAccountAgent(selectedAgent);
   const usageAccount = showAccountControls ? accountsState.accounts?.find(a => a.agent === selectedAgent) : undefined;
   const usageAvailable = Boolean(usageAccount);
@@ -3356,6 +3358,10 @@ export function App() {
     steer?: boolean; consent?: HeavySendConsent; accepted?: (target: string) => void
   } = {}) {
     e?.preventDefault();
+    if (previewingPair.current) {
+      showToast("Let the model settle before sending.");
+      return;
+    }
     const trimmed = prompt.trim();
     const stripTiles = attachmentStripsRef.current[attachmentStripKey]?.tiles ?? [];
     const filePlan: AttachmentSendPlan = attachmentsEnabled
@@ -5445,6 +5451,11 @@ export function App() {
                     );
   const renderAgentBar = () => (
     <AgentStatusBar
+                      scope={draftKey}
+                      onPickPair={accountsState.savePair}
+                      accountBusy={accountsState.accountBusy !== null}
+                      onPreview={markPairPreview}
+                      coldHint={busy ? undefined : sendHints.cold?.text}
                       combined={calmThread || phoneBar}
                       phone={phoneBar}
                       selectedAgent={selectedAgent}

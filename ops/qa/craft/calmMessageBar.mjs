@@ -126,17 +126,20 @@ export async function messageBar(browser, scratch, out) {
             assert.deepEqual(await accessibilityIssues(page), [], "axe with the engine menu open");
             await shot(page, "engine-menu");
             const picked = await page.evaluate(`(() => {
-              const picks = [...document.querySelectorAll("[data-engine-picks] button")];
-              const models = picks.filter((b) => b.className.includes("min-h-[34px]"));
-              const next = models.find((b) => !b.className.includes("bg-fg "));
+              const models = [...document.querySelectorAll('[data-engine-picks] [aria-label="Model"] [role="option"]')];
+              const next = models.find((b) => b.getAttribute("aria-selected") === "false");
               next?.click();
-              return { models: models.length, efforts: picks.length - models.length, next: next?.textContent.trim() ?? null, agents: [...document.querySelectorAll('[role="dialog"] button')].filter((b) => /Claude|Antigravity/.test(b.textContent)).length };
+              return { models: models.length, next: next?.textContent.trim() ?? null, agents: [...document.querySelectorAll('[role="dialog"] .pair-name')].filter((b) => /Claude|Antigravity/.test(b.textContent)).length };
             })()`);
             assert.ok(picked.models >= 2 && picked.next, `the engine menu lists ${picked.models} model(s)`);
             assert.ok(picked.agents >= 2, "the engine menu does not list the agents");
             await until(page, `${pill} !== ${JSON.stringify(before)} && ${pill}.includes(${JSON.stringify(picked.next.replace(/^Claude\s+/i, ""))})`, 3000, `the pill shows the pick (${picked.next})`);
+            assert.equal(await page.evaluate(`document.querySelectorAll('.pair-menu button[title^="Hand the last answer"]').length`), 0, "handoff actions leaked into provider selection");
+            const selected = await page.evaluate(pill);
+            await page.click(".pair-detail button");
+            await until(page, `${pill} === ${JSON.stringify(before)}`, 3000, "Undo restores the committed model and effort");
             await page.press("Escape");
-            notes.push(`engine pill "${before}" → picked ${picked.next}: "${await page.evaluate(pill)}"`);
+            notes.push(`engine pill "${before}" → picked ${picked.next}: "${selected}", Undo restored the pair`);
             await openSampleThread(page, 1440);
             await page.waitFor("[data-calm-status]", 10_000);
             await page.sleep(400);
