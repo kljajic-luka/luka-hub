@@ -214,7 +214,8 @@ export async function seedDatabase(root, dbPath, repoDir, calmFixture) {
     const t4 = db.createThread({ workspaceId: ws.id, title: "Lesson plan for week two", activeAgent: "claude", mode: "edit", titleSource: "model" });
     db.addMessage({ threadId: t4.id, role: "user", content: "Plan week two of the beginner lessons." });
     db.addMessage({ threadId: t4.id, role: "assistant", agent: "claude", content: "Here is a plan for week two: rudiments on Monday, a first groove on Wednesday, a recap on Friday. Approve it and I'll write the lessons.",
-      metadata: { kickoffPlan: { v1Summary: "Week two of the beginner lessons", startingStep: "Write Monday's rudiments lesson", nextSteps: ["Wednesday: a first groove", "Friday: recap"] } } });
+      // Markdown and a saved location, as a real plan has them (ADR 0075 F34).
+      metadata: { kickoffPlan: { v1Summary: "Week two of the **beginner** lessons", startingStep: "Write Monday's rudiments lesson", nextSteps: ["Wednesday: a **first** groove", "Friday: recap"], savedTo: "STATE.md" } } });
     const t5 = db.createThread({ workspaceId: ws.id, title: "Sync the practice log to iCloud", activeAgent: "antigravity", mode: "edit", titleSource: "model" });
     db.addMessage({ threadId: t5.id, role: "user", content: "Sync the practice log to iCloud." });
     // A pinned thread and an archived one (ADR 0048 B4).
