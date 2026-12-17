@@ -6,7 +6,7 @@ import {
 import type { BodySource } from "../../api.ts";
 import { useReviewBody } from "../../hooks/useChanges.ts";
 import type { ReviewRow } from "../../types.ts";
-import { parseUnifiedDiff, type DiffFile, type DiffHunk, type DiffLine, type SplitRow } from "../../utils/diffParse.ts";
+import { parseUnifiedDiff, type DiffFile, type DiffHunk, type DiffLine } from "../../utils/diffParse.ts";
 import { commentAnchor, type ReviewComment } from "../../utils/reviewComments.ts";
 import { LONG_LINE, WHOLE_LINES, blocksOf, estimateHeight, hunkLabel, type Block, type LineMetrics, type Segment } from "../../utils/reviewRows.ts";
 import { scrollerOf } from "../../utils/scroller.ts";
@@ -38,7 +38,6 @@ export interface ReviewActions {
 export interface FileBodyProps {
   file: ReviewFile;
   source: BodySource | null;
-  split: boolean;
   touch: boolean;
   canComment: boolean;
   hunkMode: HunkMode;
@@ -60,11 +59,11 @@ export const closedReason = (row: ReviewRow): string | null =>
 
 /** One file's lines: loaded while mounted, and only the part near the screen is in the page. */
 export function FileBody(p: FileBodyProps) {
-  const { file, split, touch, act } = p;
+  const { file, touch, act } = p;
   const closed = closedReason(file.row);
   const detail = useReviewBody(p.source, closed ? undefined : file.row);
   const hunks = useMemo(() => (detail?.body ? parseUnifiedDiff(detail.body.diff)[0]?.hunks ?? [] : null), [detail]);
-  const blocks = useMemo(() => (hunks ? blocksOf(hunks, split) : []), [hunks, split]);
+  const blocks = useMemo(() => (hunks ? blocksOf(hunks) : []), [hunks]);
   const saved = useMemo(() => new Map(p.comments.map((c) => [lineId(c), c])), [p.comments]);
   const lineAt = (id: LineId) => hunks?.flatMap((h) => h.lines).find((l) => l.kind !== "note" && lineId(commentAnchor(file.path, l)) === id);
 
@@ -93,7 +92,7 @@ export function FileBody(p: FileBodyProps) {
       {!closed && !detail && <p className="px-3 py-2 text-fg-3">Loading lines…</p>}
       {detail?.error && <p role="alert" className="px-3 py-2 text-fg-3">{detail.error}</p>}
       {hunks && !hunks.length && <p className="px-3 py-2 text-fg-3">{file.row.label ?? "No text changes"}</p>}
-      <Blocks blocks={blocks} split={split} touch={touch} render={(block) => (
+      <Blocks blocks={blocks} touch={touch} render={(block) => (
         <LineBlock block={block} file={file} touch={touch} canComment={p.canComment} hunkMode={p.hunkMode} frozen={p.frozen}
           saved={saved} editing={inBlock(block, p.editing)} draft={p.draft} picked={inBlock(block, p.picked)} act={act} />
       )} />
@@ -105,15 +104,15 @@ export function FileBody(p: FileBodyProps) {
 /** Only the block that holds the line draws again when it is tapped or commented on. */
 function inBlock(block: Block, id: LineId | null): LineId | null {
   if (!id) return null;
-  const is = (l: DiffLine | null) => l !== null && l.kind !== "note" && lineId(commentAnchor("", l)) === id;
-  return block.segments.some((s) => s.rows.some((r) => ("kind" in r ? is(r) : is(r.left) || is(r.right)))) ? id : null;
+  const is = (l: DiffLine) => l.kind !== "note" && lineId(commentAnchor("", l)) === id;
+  return block.segments.some((s) => s.rows.some(is)) ? id : null;
 }
 
 /** How far beyond the screen lines are kept drawn. */
 const MARGIN = 1000;
 
 /** Draws the blocks near the screen and keeps the exact room of the others. */
-function Blocks({ blocks, split, touch, render }: { blocks: Block[]; split: boolean; touch: boolean; render: (block: Block) => ReactNode }) {
+function Blocks({ blocks, touch, render }: { blocks: Block[]; touch: boolean; render: (block: Block) => ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   const windowed = useMemo(() => blocks.reduce((n, b) => n + b.lines, 0) > WHOLE_LINES, [blocks]);
   const [metrics, setMetrics] = useState<(LineMetrics & { width: number }) | null>(null);
@@ -137,11 +136,11 @@ function Blocks({ blocks, split, touch, render }: { blocks: Block[]; split: bool
     const char = probe.getBoundingClientRect().width / 100 || 7;
     probe.remove();
     const lineHeight = parseFloat(view.getComputedStyle(el).lineHeight) || 17;
-    // Number columns, sign and padding: 100 px in one column, 52 px in each of two.
-    const columns = Math.floor((split ? width / 2 - 52 : width - 100) / char);
+    // Number columns, sign and padding take about 100 px.
+    const columns = Math.floor((width - 100) / char);
     setMetrics((m) => (m && m.width === width && m.columns === columns && m.lineHeight === lineHeight ? m
       : { width, columns, lineHeight, headerHeight: touch ? 50 : 24 }));
-  }, [split, touch]);
+  }, [touch]);
 
   const look = useCallback(() => {
     const el = ref.current;
@@ -261,14 +260,9 @@ function SegmentLines({ segment, ...p }: Omit<BlockProps, "block"> & { segment: 
         </div>
       )}
       {rows.map((row, i) => {
-        if ("kind" in row) {
-          const tab = stop && row.kind !== "note";
-          if (tab) stop = false;
-          return <Unified key={i} line={row} tab={tab} {...p} />;
-        }
-        const tab = stop && (row.right ?? row.left)?.kind !== "note";
+        const tab = stop && row.kind !== "note";
         if (tab) stop = false;
-        return <Split key={i} row={row} tab={tab} {...p} />;
+        return <Unified key={i} line={row} tab={tab} {...p} />;
       })}
     </div>
   );
@@ -304,26 +298,6 @@ function Unified({ line: l, ...p }: LineProps & { line: DiffLine }) {
       </span>
       <span data-selectable className="min-w-0 flex-1 whitespace-pre-wrap pr-3 text-fg-2 [overflow-wrap:anywhere]"><Code line={l} /></span>
       {id && <LineTools id={id} line={l} {...p} />}
-    </div>
-  );
-}
-
-function Split({ row, ...p }: LineProps & { row: SplitRow }) {
-  return (
-    <div className="grid grid-cols-2">
-      {[row.left, row.right].map((l, side) => {
-        // Unchanged lines are on both sides; their tools and their spoken text are on the right.
-        const own = l && l.kind !== "note" && (side === 1 ? l.kind !== "del" : l.kind === "del");
-        const id = own ? lineId(commentAnchor(p.file.path, l)) : undefined;
-        return (
-          <div key={side} data-kind={l?.kind ?? "empty"} data-line={id} aria-hidden={(side === 0 && l?.kind === "ctx") || undefined}
-            className={`group/line relative flex min-w-0 flex-wrap ${side === 1 ? "border-l border-hairline" : ""} ${rowClass(l && l.kind !== "ctx" ? l.kind : null)}`}>
-            <span aria-hidden className="w-9 shrink-0 select-none pr-1 text-right text-fg-3 tabular-nums">{l ? (side === 0 ? l.oldNo : l.newNo) ?? "" : ""}</span>
-            <span data-selectable className="min-w-0 flex-1 whitespace-pre-wrap px-2 text-fg-2 [overflow-wrap:anywhere]">{l && <Code line={l} />}</span>
-            {id && l && <LineTools id={id} line={l} {...p} />}
-          </div>
-        );
-      })}
     </div>
   );
 }

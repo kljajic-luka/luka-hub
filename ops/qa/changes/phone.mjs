@@ -107,8 +107,6 @@ try {
     await page.evaluate(`${row}.querySelector("button").click()`);
     await until(`${row}.querySelector("[data-hunk]")`);
     await check("open file");
-    const pane = await page.evaluate(`({ split: ${list}.dataset.split, width: ${list}.clientWidth })`);
-    assert.equal(pane.split, pane.width >= 900 ? "true" : "false");
 
     if (touch) {
       // A tap picks the line. Nothing needs hover, and the arrows reach the lines beside it.

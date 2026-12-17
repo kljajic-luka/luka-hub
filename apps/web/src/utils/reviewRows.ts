@@ -2,7 +2,7 @@
  * What the review draws and how much of it (ADR 0058, slice 4): a large file's lines are cut into
  * blocks, and only the blocks near the screen exist in the page.
  */
-import { splitRows, type DiffHunk, type DiffLine, type SplitRow } from "./diffParse.ts";
+import type { DiffHunk, DiffLine } from "./diffParse.ts";
 
 /** Lines in one block. Small enough to draw within a frame, large enough to keep blocks few. */
 export const BLOCK_LINES = 80;
@@ -14,7 +14,7 @@ export const LONG_LINE = 4000;
 /** Part of one hunk. Only the first part carries the hunk's header and actions. */
 export interface Segment {
   hunk: DiffHunk;
-  rows: DiffLine[] | SplitRow[];
+  rows: DiffLine[];
   first: boolean;
 }
 export interface Block {
@@ -23,7 +23,7 @@ export interface Block {
   lines: number;
 }
 
-export function blocksOf(hunks: readonly DiffHunk[], split: boolean, size = BLOCK_LINES): Block[] {
+export function blocksOf(hunks: readonly DiffHunk[], size = BLOCK_LINES): Block[] {
   const blocks: Block[] = [];
   let block: Block = { index: 0, segments: [], lines: 0 };
   const next = () => {
@@ -31,12 +31,12 @@ export function blocksOf(hunks: readonly DiffHunk[], split: boolean, size = BLOC
     block = { index: blocks.length, segments: [], lines: 0 };
   };
   for (const hunk of hunks) {
-    const rows = split ? splitRows(hunk) : hunk.lines;
+    const rows = hunk.lines;
     for (let from = 0; from === 0 || from < rows.length;) {
       // A header never sits alone at the end of a block.
       if (block.lines > size - 4) next();
       const to = Math.min(rows.length, from + size - block.lines);
-      block.segments.push({ hunk, rows: rows.slice(from, to) as Segment["rows"], first: from === 0 });
+      block.segments.push({ hunk, rows: rows.slice(from, to), first: from === 0 });
       // A header takes about the room of a line, so many tiny hunks stay bounded too.
       block.lines += to - from + (from === 0 ? 1 : 0);
       if (to >= rows.length) break;
@@ -50,7 +50,7 @@ export function blocksOf(hunks: readonly DiffHunk[], split: boolean, size = BLOC
 export interface LineMetrics {
   lineHeight: number;
   headerHeight: number;
-  /** Characters that fit on one row of one side. */
+  /** Characters that fit on one row. */
   columns: number;
 }
 const rowsFor = (text: string | undefined, columns: number) => Math.max(1, Math.ceil(Math.min(text?.length ?? 0, LONG_LINE) / Math.max(8, columns)));
@@ -60,10 +60,7 @@ export function estimateHeight(block: Block, m: LineMetrics): number {
   let height = 0;
   for (const s of block.segments) {
     if (s.first) height += m.headerHeight;
-    for (const row of s.rows) {
-      const n = "kind" in row ? rowsFor(row.text, m.columns) : Math.max(rowsFor(row.left?.text, m.columns), rowsFor(row.right?.text, m.columns));
-      height += n * m.lineHeight;
-    }
+    for (const row of s.rows) height += rowsFor(row.text, m.columns) * m.lineHeight;
   }
   return Math.round(height);
 }

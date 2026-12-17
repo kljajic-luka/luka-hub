@@ -7,7 +7,6 @@ import {
   liveScope,
   scopeWithFile,
   selectScope,
-  splitViewFor,
   turnSaved,
   viewedCount,
   type ChangesScope
@@ -107,11 +106,6 @@ describe("Changes comparisons (ADR 0058)", () => {
     expect(validPublication(publication({ thread: { state: "ready", view: wrong } }), "w", "t")).toBe(false);
     expect(validPublication(publication({ last: { state: "ready", view: wrong } }), "w", "t")).toBe(false);
     expect(validPublication(publication({ thread: { state: "moved", view: null, preview: wrong } }), "w", "t")).toBe(false);
-  });
-
-  it("splits only at a pane width of 900 px or more", () => {
-    expect(splitViewFor(899)).toBe(false);
-    expect(splitViewFor(900)).toBe(true);
   });
 
   it("a Viewed mark lapses when the file's content changes", () => {

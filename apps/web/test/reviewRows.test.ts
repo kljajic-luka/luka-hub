@@ -8,29 +8,27 @@ const diff = (hunks: string[]) => parseUnifiedDiff(`diff --git a/x b/x\n--- a/x\
 const added = (n: number) => `@@ -0,0 +1,${n} @@\n${Array.from({ length: n }, (_, i) => `+line ${i}`).join("\n")}`;
 
 describe("blocks", () => {
-  it("keeps every line once and in order, in one and two columns", () => {
+  it("keeps every line once and in order", () => {
     const mixed = `@@ -1,200 +1,200 @@\n${Array.from({ length: 200 }, (_, i) => `-old ${i}\n+new ${i}`).join("\n")}`;
     const hunks = diff([added(1000), mixed]);
-    for (const split of [false, true]) {
-      const blocks = blocksOf(hunks, split);
-      expect(blocks.map((b) => b.index)).toEqual(blocks.map((_, i) => i));
-      expect(Math.max(...blocks.map((b) => b.lines))).toBeLessThanOrEqual(BLOCK_LINES + 1);
-      const lines = blocks.flatMap((b) => b.segments.flatMap((s) => s.rows.flatMap((r) => ("kind" in r ? [r] : [r.left, r.right]))));
-      expect(new Set(lines.filter(Boolean)).size).toBe(hunks.reduce((n, h) => n + h.lines.length, 0));
-      // One header per hunk, always with lines under it.
-      expect(blocks.flatMap((b) => b.segments).filter((s) => s.first)).toHaveLength(2);
-      expect(blocks.flatMap((b) => b.segments).every((s) => s.rows.length > 0)).toBe(true);
-    }
+    const blocks = blocksOf(hunks);
+    expect(blocks.map((b) => b.index)).toEqual(blocks.map((_, i) => i));
+    expect(Math.max(...blocks.map((b) => b.lines))).toBeLessThanOrEqual(BLOCK_LINES + 1);
+    const lines = blocks.flatMap((b) => b.segments.flatMap((s) => s.rows));
+    expect(lines).toEqual(hunks.flatMap((h) => h.lines));
+    // One header per hunk, always with lines under it.
+    expect(blocks.flatMap((b) => b.segments).filter((s) => s.first)).toHaveLength(2);
+    expect(blocks.flatMap((b) => b.segments).every((s) => s.rows.length > 0)).toBe(true);
   });
 
   it("bounds a file of many tiny hunks and handles none at all", () => {
     const tiny = Array.from({ length: 500 }, (_, i) => `@@ -${i * 10 + 1} +${i * 10 + 1} @@\n+x`);
-    expect(Math.max(...blocksOf(diff(tiny), false).map((b) => b.segments.length))).toBeLessThanOrEqual(BLOCK_LINES / 2);
-    expect(blocksOf([], false)).toEqual([]);
+    expect(Math.max(...blocksOf(diff(tiny)).map((b) => b.segments.length))).toBeLessThanOrEqual(BLOCK_LINES / 2);
+    expect(blocksOf([])).toEqual([]);
   });
 
   it("guesses a height from the wrapped text", () => {
-    const [block] = blocksOf(diff([`@@ -0,0 +1,2 @@\n+short\n+${"x".repeat(95)}`]), false);
+    const [block] = blocksOf(diff([`@@ -0,0 +1,2 @@\n+short\n+${"x".repeat(95)}`]));
     expect(estimateHeight(block!, { lineHeight: 10, headerHeight: 24, columns: 40 })).toBe(24 + 10 + 30);
   });
 });
