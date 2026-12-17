@@ -20,10 +20,12 @@ export default async function ({ page, base, width, assert, shot }) {
     };
   `);
   await page.goto(base);
-  await page.waitFor(width < 768 ? "[data-phone-inbox]" : "[data-home-project]", 15000);
-  const available = 'header button[aria-label="Update available"]';
-  const current = 'header button[aria-label="Up to date"]';
-  assert.equal(await page.evaluate(`document.querySelectorAll('${available},${current}').length`), 0);
+  await page.waitFor(width < 768 ? "[data-phone-more-tools]" : "[data-home-project]", 15000);
+  // ADR 0075 F18: never an update button in the header, idle or ready. A ready update is news
+  // (the Mac Inbox, iPhone Settings' dot) and always a tool; applying it still asks first.
+  const header = 'header button[aria-label="Update available"], header button[aria-label="Up to date"]';
+  const none = async () => assert.equal(await page.evaluate(`document.querySelectorAll('${header}').length`), 0);
+  await none();
   await shot("before");
   const refresh = (patch) => page.evaluate(`(() => {
     window.update = { enabled: true, running: "abc", behind: 1, canApply: true,
@@ -31,38 +33,32 @@ export default async function ({ page, base, width, assert, shot }) {
     document.dispatchEvent(new Event("visibilitychange"));
   })()`);
   await refresh({ behind: 0 });
+  await page.sleep(300);
+  await none();
+  const cardButton = 'section[aria-labelledby="hub-update-heading"] button';
   if (width < 768) {
-    const cardButton = 'section[aria-labelledby="hub-update-heading"] button';
-    await page.click("[data-phone-inbox]");
-    await page.waitFor('[data-inbox-entry="update"]');
+    await page.click("[data-phone-more-tools]");
+    await page.waitFor('[data-tool="update"]');
+    await page.click('[data-tool="update"]');
+  } else {
+    await page.press("Meta+1");
+    await page.waitFor("[data-mac-inbox]");
+    // Up to date: the update is a tool, not Inbox news.
+    assert.equal(await page.evaluate(`document.querySelector('[data-inbox-entry="update"]')`), null);
+    await refresh({ behind: 1 });
+    await page.waitFor('[data-inbox-entry="update"][data-inbox-group="report"]');
     await page.click('[data-inbox-entry="update"]');
-    await page.waitFor('[aria-label="Preview"]');
-    await refresh({ canApply: false, blockers: ["A chat is working."] });
-    await page.waitFor(cardButton + ":disabled");
-    assert.ok(await page.evaluate('document.body.innerText.includes("A chat is working.")'));
-    assert.equal(await page.evaluate("window.posts"), 0);
-    assert.equal(await page.evaluate(`document.querySelectorAll('${available},${current}').length`), 0);
-    await refresh({});
-    await page.waitFor(cardButton + ":enabled");
-    await shot("after");
-    await page.click(cardButton);
-    await page.sleep(250);
-    assert.equal(await page.evaluate("window.posts"), 1);
-    assert.equal(await page.evaluate(`document.querySelector('${cardButton}')`), null);
-    return;
   }
-  await page.waitFor(current + ":disabled");
   await refresh({ canApply: false, blockers: ["A chat is working."] });
-  await page.waitFor(available);
-  await shot("after");
-  await page.click(available);
+  await page.waitFor(cardButton + ":disabled");
   assert.ok(await page.evaluate('document.body.innerText.includes("A chat is working.")'));
   assert.equal(await page.evaluate("window.posts"), 0);
+  await none();
   await refresh({});
-  await page.sleep(150);
-  await page.click(available);
-  await page.waitFor(available + '[aria-busy=true]:disabled');
+  await page.waitFor(cardButton + ":enabled");
+  await shot("after");
+  await page.click(cardButton);
+  await page.sleep(250);
   assert.equal(await page.evaluate("window.posts"), 1);
-  const size = await page.evaluate(`(() => { const b = document.querySelector('${available}'); return [b.offsetWidth, b.offsetHeight]; })()`);
-  assert.deepEqual(size, [44, 44]);
+  await none();
 }

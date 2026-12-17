@@ -5,7 +5,7 @@
  *
  *   node ops/qa/iphone-sim.mjs                       every UI test
  *   node ops/qa/iphone-sim.mjs --only ComposerUITests/test04_twentyKeyboardCyclesKeepTheThreadOnTheBar
- *   node ops/qa/iphone-sim.mjs --calm idle --appearance dark   legacy, idle or active (ADR 0066)
+ *   node ops/qa/iphone-sim.mjs --calm idle --appearance dark   legacy, idle, active or attention (ADR 0066, 0075)
  *   node ops/qa/iphone-sim.mjs --calm idle --only NavUITests/testNativeDestinations   one test on a fixture
  *   node ops/qa/iphone-sim.mjs --calm idle --boundary   the real 9:59 and 10:00 return, about 21 minutes
  *   node ops/qa/iphone-sim.mjs --unit                the unit tests only (no hub)
@@ -180,13 +180,16 @@ async function main() {
     const agyReplay = writeLongStream(path.join(scratch, "long-stream.jsonl"), { seconds: 900, wordsPerSecond: 8 });
     cleanGitEnv();
     if (o.calm) {
-      if (!["legacy", "idle", "active"].includes(o.calm)) throw new Error("--calm needs legacy, idle or active");
-      hub = await bootHub(scratch, nativeFixture(ROOT, scratch, o.calm, true));
+      if (!["legacy", "idle", "active", "attention"].includes(o.calm)) throw new Error("--calm needs legacy, idle, active or attention");
+      // Attention (ADR 0075 F65): a replayed Antigravity run that a test starts and watches from Home.
+      const replay = o.calm === "attention" ? { agyReplay: writeLongStream(path.join(scratch, "attention-stream.jsonl"), { seconds: 600, wordsPerSecond: 4, toolEvery: 6, edits: true }) } : {};
+      hub = await bootHub(scratch, { ...nativeFixture(ROOT, scratch, o.calm, true), ...replay });
       env.TEST_RUNNER_QA_CALM = o.calm;
       // `--only` with `--calm` runs just those tests on the fixture.
       if (only.length === 0) {
         only.push("HomeUITests/testCalmControls");
         if (o.calm === "active") only.push("HomeUITests/testCalmRoutes");
+        if (o.calm === "attention") only.splice(0, only.length, "HomeUITests/testHomeAttention");
         else only.push("HomeUITests/testCalmRotation");
         if (o.calm === "idle") only.push("NavUITests/testNativeDestinations", "NavUITests/testOlderBridgeKeepsThePagesOwnNavigation");
       }

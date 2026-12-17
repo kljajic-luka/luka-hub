@@ -126,10 +126,11 @@ export async function seedDatabase(root, dbPath, repoDir, calmFixture) {
   const db = new HubDatabase(dbPath);
   try {
     // New uses the project default. Match the agent whose two quota windows seedCalm supplies.
-    const measured = calmFixture === "idle" || calmFixture === "active";
+    const measured = calmFixture === "idle" || calmFixture === "active" || calmFixture === "attention";
     const ws = db.upsertWorkspace({ id: "qa-rhythm", name: "Rhythm", path: repoDir, kind: "repo", ...(measured ? { defaultAgent: "claude" } : {}) });
     if (measured) {
-      await seedCalm(db, path.dirname(dbPath), repoDir, ws, calmFixture === "active");
+      await seedCalm(db, path.dirname(dbPath), repoDir, ws, calmFixture !== "idle");
+      if (calmFixture === "attention") seedAttention(db);
       return;
     }
     const t1 = db.createThread({ workspaceId: ws.id, title: "Practice streaks on the home screen", activeAgent: "antigravity", mode: "edit" });
@@ -414,6 +415,34 @@ export function seedAutoRunLedger(stateDir, { receiptShotsDir } = {}) {
 }
 
 // ADR 0066. The old --auto-runs scene remains separate from these matched samples.
+/**
+ * Home with real work on it (ADR 0075 F14, F16, F17, F65): a plan waiting, two failures in two
+ * projects, and an Antigravity thread the replayed stream can run. All sample words.
+ */
+function seedAttention(db) {
+  const at = (minutes) => new Date(Date.now() + minutes * 60_000).toISOString();
+  const threads = db.listThreads ? db.listThreads() : [];
+  const byTitle = (title) => threads.find((t) => t.title === title);
+  const plan = db.createThread({ workspaceId: "qa-rhythm", title: "Lesson plan for week two", activeAgent: "claude", mode: "edit" });
+  db.addMessage({ threadId: plan.id, role: "user", content: "Plan week two of the drum lessons." });
+  db.addMessage({ threadId: plan.id, role: "assistant", agent: "claude", content: "Week two: rudiments on Monday, a slow groove on Wednesday, and a short recording on Friday. Shall I go ahead?" });
+  db.markThreadReviewed(plan.id);
+  db.threadStatus.apply(plan.id, { type: "run-finished", outcome: "done", wait: "plan" }, at(-30));
+  const failed = [
+    [byTitle("Tap tempo"), "Claude could not sign in", -12],
+    [byTitle("Session notes"), "The run timed out", -6]
+  ];
+  for (const [thread, error, minutes] of failed) {
+    if (!thread) continue;
+    db.addMessage({ threadId: thread.id, role: "user", content: "Keep going from where we stopped." });
+    db.addMessage({ threadId: thread.id, role: "assistant", agent: "claude", content: "", metadata: { error } });
+    db.markThreadReviewed(thread.id);
+    db.threadStatus.apply(thread.id, { type: "run-finished", outcome: "error", error }, at(minutes));
+  }
+  const rehearsal = byTitle("Arrange a rehearsal");
+  if (rehearsal) db.updateThread(rehearsal.id, { activeAgent: "antigravity" });
+}
+
 async function seedCalm(db, stateDir, repo, rhythm, active) {
   const other = seedProjectRepo(path.join(path.dirname(repo), "studio"));
   git(other, ["restore", "."]);
