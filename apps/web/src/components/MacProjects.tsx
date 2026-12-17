@@ -7,15 +7,20 @@ import { ProjectCard, useCompanies } from "./ProjectCards.tsx";
 import { RoleMapForm } from "./CompanyHub.tsx";
 import { projectSheetRows } from "./ProjectThreadsSheet.tsx";
 import { StartProjectCard } from "./StartProjectCard.tsx";
+import { PhoneProjects } from "./PhoneProjects.tsx";
 
 export type MacRoute =
   | { view: "inbox"; key?: string }
+  // More tools (ADR 0075 F24): the utilities apart from attention; `key` opens one directly.
+  | { view: "tools"; key?: string }
   | { view: "project" | "files" | "proposals" | "company"; id: string }
   | { view: "projects" | "start" | "register" | "brain" | "pull" | "push" | "sync" };
 export type Selection = { keys: string[]; selected: string | null; scroll: number };
 export type InboxPosition = { filter?: HomeFilter; byFilter?: Partial<Record<HomeFilter, Selection>> };
 export interface MacProps extends CompanyHubProps {
   phone?: { drawer: () => void; search: () => void; inspector: () => void };
+  /** The project Home writes in: Projects opens with it unfolded (ADR 0075 F26). */
+  currentWorkspaceId?: string | null;
   route: MacRoute;
   navigate: (route: MacRoute | null) => void;
   error: string | null;
@@ -30,6 +35,7 @@ export interface MacProps extends CompanyHubProps {
 
 export const titles: Record<MacRoute["view"], string> = {
   inbox: "Inbox",
+  tools: "More tools",
   projects: "Projects",
   project: "Project threads",
   files: "File map",
@@ -62,14 +68,10 @@ export function MacProjects(p: MacProps) {
   );
   switch (route.view) {
     case "projects":
+      if (p.phone) return <PhoneProjects {...p} current={p.currentWorkspaceId} />;
       return (
         <>
-          {workspaces.map((w) =>
-            p.phone ? (
-              <section key={w.id} className="space-y-2 border-b border-hairline pb-3">
-                <ProjectActions {...p} workspace={w} />
-              </section>
-            ) : (
+          {workspaces.map((w) => (
               <button
                 key={w.id}
                 data-project-choice={w.id}
@@ -78,8 +80,7 @@ export function MacProjects(p: MacProps) {
               >
                 {w.name}
               </button>
-            )
-          )}
+          ))}
           {workspaces.some((w) => w.kind === "repo") ? (
             <button className="btn" onClick={() => navigate({ view: "start" })}>
               Start a project
@@ -90,24 +91,6 @@ export function MacProjects(p: MacProps) {
           <button className="btn ml-2" onClick={() => navigate({ view: "register" })}>
             Register repository
           </button>
-          {p.phone && (
-            <div className="flex flex-wrap gap-2">
-              <button className="btn" onClick={p.phone.drawer}>
-                Open drawer
-              </button>
-              <button className="btn" onClick={p.phone.search}>
-                Search or jump to…
-              </button>
-              <button className="btn" onClick={p.phone.inspector}>
-                Inspector
-              </button>
-              {(["brain", "pull", "sync", "push"] as const).map((view) => (
-                <button key={view} className="btn" onClick={() => navigate({ view })}>
-                  {titles[view]}
-                </button>
-              ))}
-            </div>
-          )}
         </>
       );
     case "start":
@@ -278,7 +261,7 @@ function Proposals({ companyId, workspaceId }: { companyId?: string; workspaceId
   );
 }
 
-function Brain(p: MacProps) {
+export function Brain(p: MacProps) {
   const { brainSyncStatus: s, brainSyncBusy: busy, lastBrainSyncResult: result } = p;
   const [confirmedStatus, setConfirmation] = useState<typeof s>(null);
   const confirm = !!s && s === confirmedStatus;
