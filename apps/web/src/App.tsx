@@ -282,7 +282,7 @@ const HOME_PLACEHOLDER = "Describe a task or ask a question";
 /** Soot's pose for Home B's story: the raised hand only for Needs you. */
 const HOME_POSE = { idle: "idle", needs: "waiting", failed: "dizzy", working: "thinking" } as const;
 /** The calm bar's one-line field: 15 px text, 34 px tall like the buttons beside it. */
-const CALM_COMPOSER_TEXT = "px-0 py-[6px] text-title leading-[22px]";
+const CALM_COMPOSER_TEXT = "px-0 py-[6px] text-title composer-type leading-[22px]";
 
 function pendingBatch(messages: readonly ThreadMessage[]) {
   const latest = messages.findLast(m => m.role === "user" || m.role === "assistant");

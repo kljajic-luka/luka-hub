@@ -2092,3 +2092,24 @@ button.calm-status-line:hover {
    (motion/useSpringSize.ts, `--dur-slide` and `--bounce-slide`); keys and drags are instant. */
 
 @import "./styles/attachments.css";
+
+/*
+ * Premium type for the left dock and the thread box (Mac only: the iPhone keeps Apple's larger
+ * sizes, and its 16 px field still stops iOS focus zoom). Half a point to a point smaller than
+ * the base scale, with SF Text's tight tracking for those sizes and kerning on. Weights stay 400 to 600.
+ */
+@media (min-width: 768px) {
+  .dock-type {
+    font-size: var(--text-dock);
+    letter-spacing: -0.1px;
+    font-kerning: normal;
+    font-feature-settings: "kern", "calt";
+  }
+  .composer-type {
+    font-size: var(--text-compose);
+    line-height: 20px;
+    letter-spacing: -0.15px;
+    font-kerning: normal;
+    font-feature-settings: "kern", "calt";
+  }
+}
