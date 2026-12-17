@@ -193,7 +193,7 @@ Hold **⌥** and click any element (on iPhone: a **two-finger long press**). Hol
 - **Reading them:** a design session reads `GET /api/findings?invariant=craft` first.
 
 ### Companion v2 "Soot" (ADR 0049, ADR 0048 E5, report 5.5)
-- **Character:** Soot, a round soot ball with two tufts, two big eyes and mitten hands, drawn on a 32 grid. Ink body (three UI greys) on both themes; eyes in `accent-text` lilac. No sparkles and no props.
+- **Character:** Soot, a round soot ball with two tufts, two big eyes and mitten hands, drawn on a 32 grid. Ink body (three UI greys) on both themes; eyes in `accent-text` lilac. No sparkles and no props, except in the work scenes below.
 - **Amber means Needs you:** the eyes turn `attention` amber only in the `waiting` state. Failed eyes are flat and dim (`text-tertiary`).
 - **Expressions:** idle; working (eyes on the work: up for thinking, down for editing with tapping mittens, aside for the terminal, scanning for search); long run (`sitting`: one slow breath every six seconds, slow blinks); needs you (amber eyes, looks up, raised hand); done (happy eyes, hands up, one hop); failed (slumped, dim eyes).
 - **Rendering:** 32 pt on the composer edge, whole multiples of 32 px only, `image-rendering: pixelated`. The rig redraws only when a pose changes and not at all while hidden, off-screen or in a window that is not focused; with Calm UI on it runs on one shared clock (see Soot's clock). Reduce Motion: one still pose per state.
@@ -250,6 +250,11 @@ Motion tokens v2 (ADR 0048 E1, report 4.6; replaces the ADR 0023 tokens). The to
 - **Limits:** at most 6 big moments in 24 hours and one per 30 minutes, one celebration per batch of finishes, never the same variant twice in a row. Decoration keeps still while Luka types (and 1.5 s after), 3 s after a scroll by hand, while text is selected, and when the window is hidden, unfocused or on low power.
 - **The mark:** "That effect was annoying" (⌘K, File menu, ⌥⌘X) counts the last effect once, on this device. It changes nothing else.
 - **Proof:** `apps/web/test/flourish.test.ts` (eight synthetic eight-hour days) and the craft check `keyboard-motion`.
+
+### Soot at work (ADR 0077, Calm UI with the companion On)
+- **Slot:** one scene 74 px high under the live prose: a canvas of 152 to 184 px, then the action in words and one quiet note. The whole row opens Activity. It is a plain 24 px line before the first action, in Quiet and Off.
+- **Motion:** up to 60 fps, at most 5 s, once per event (`apps/web/src/mascot/scenes/player.ts`). Nothing is drawn at rest. The Soot on the message bar stands still meanwhile.
+- **Honesty:** words and picture come from the same evidence (`apps/web/src/utils/sootScene.ts`). CI names only checks GitHub reported, with no total, percentage or estimate.
 
 ### Soot's clock (ADR 0066 slices 03 and 07, Calm UI only)
 - **One clock:** every Soot on the page shares one alarm on a grid of 125 ms, 8 frames a second (`apps/web/src/mascot/rig/scheduler.ts`). Each one names the tick where its pose changes next; with nothing to change there is no timer. A pose is drawn only when it differs from the last one.
