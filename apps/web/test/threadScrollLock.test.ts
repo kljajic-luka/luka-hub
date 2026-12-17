@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { nextScrollLock, replySpace, restoredTop } from "../src/hooks/useThreadScrollLock.ts";
+import { glideStep, mayRepin, nextScrollLock, replySpace, restoredTop, touchStopsFollowing } from "../src/hooks/useThreadScrollLock.ts";
 
 const styles = new URL("../src/styles/", import.meta.url);
 /** styles.css and the feature files it imports (ADR 0070 A9). */
@@ -66,4 +66,42 @@ describe("thread scroll anchoring (ADR 0048 C3)", () => {
 it("restores a detached message after earlier rows have mounted", () => {
   expect(restoredTop({ top: 300, offset: 270 }, 1270)).toBe(1300);
   expect(restoredTop({ top: 300, offset: 270 })).toBe(300);
+});
+
+describe("iPhone follow (ADR 0073 F01 B)", () => {
+  it("stops following on touch or selection while a reply is live or a glide is in flight", () => {
+    expect(touchStopsFollowing(true, true, false)).toBe(true);
+    expect(touchStopsFollowing(true, false, true)).toBe(true);
+    expect(touchStopsFollowing(true, false, false)).toBe(false);
+    // The Mac keeps its gate: a wheel up detaches, a touch event does nothing.
+    expect(touchStopsFollowing(false, true, true)).toBe(false);
+  });
+
+  it("resumes only by Jump to latest while live on touch; the Mac still re-pins near the bottom", () => {
+    expect(mayRepin(true, true)).toBe(false);
+    expect(mayRepin(true, false)).toBe(true);
+    expect(mayRepin(false, true)).toBe(true);
+  });
+
+  it("glides to a new line without a one-frame jump, never past the end, and retargets with its velocity", () => {
+    const dt = 1 / 60;
+    let s = { position: 0, velocity: 0, done: false };
+    const moves: number[] = [];
+    let target = 28;
+    for (let frame = 0; frame < 60 && !s.done; frame += 1) {
+      if (frame === 6) target = 28 + 65; // a code block starts mid-glide
+      const next = glideStep(s.position, s.velocity, target, dt);
+      moves.push(next.position - s.position);
+      expect(next.position).toBeLessThanOrEqual(target);
+      s = next;
+    }
+    expect(s.done).toBe(true);
+    expect(s.position).toBe(93);
+    expect(Math.max(...moves)).toBeLessThan(12);
+    for (let i = 1; i < moves.length; i += 1) expect(Math.abs(moves[i]! - moves[i - 1]!)).toBeLessThan(6);
+  });
+
+  it("keeps a thread reply's lines where they were set (F04 A)", () => {
+    expect(css).toMatch(/\.md-stream p\s*\{\s*text-wrap:\s*wrap;/);
+  });
 });

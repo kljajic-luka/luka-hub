@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { prefersReducedMotion } from "../motion/governor.ts";
 
 type ScrollLock = "PINNED" | "DETACHED";
 type ScrollIntent = "up" | "down" | "none";
@@ -19,6 +20,33 @@ export function nextScrollLock(
     case "resize":
       return current;
   }
+}
+
+/**
+ * iPhone follow (ADR 0073 F01 B). While a reply is live, any touch or selection stops following
+ * at once, even mid-glide, and only Jump to latest resumes it. Elsewhere, and on the Mac, the
+ * earlier rules stand: an upward move detaches, and coming back within 28 px re-pins.
+ */
+export function touchStopsFollowing(touch: boolean, live: boolean, gliding: boolean) {
+  return touch && (live || gliding);
+}
+
+export function mayRepin(touch: boolean, live: boolean) {
+  return !(touch && live);
+}
+
+/** Critically damped, so a new target keeps the current velocity and nothing overshoots the end. */
+const GLIDE_STIFFNESS = 320;
+
+export function glideStep(position: number, velocity: number, target: number, dt: number) {
+  const accel = GLIDE_STIFFNESS * (target - position) - 2 * Math.sqrt(GLIDE_STIFFNESS) * velocity;
+  let v = velocity + accel * dt;
+  let p = position + v * dt;
+  if (p >= target || (Math.abs(target - p) < 0.5 && Math.abs(v) < 8)) {
+    p = target;
+    v = 0;
+  }
+  return { position: p, velocity: v, done: p === target };
 }
 
 function bottomDistance(el: HTMLElement) {
@@ -77,10 +105,14 @@ export function replySpace(viewport: number, promptHeight: number, fromPrompt: n
   return Math.max(0, viewport - top - fromPrompt);
 }
 
-type Placement = { thread: string; key: string; row?: HTMLElement };
+type Placement = { thread: string; key: string; row?: HTMLElement; placed?: boolean };
+/** `live`: a reply is streaming in this thread. `touch`: the native iPhone app, else `(hover: none)`. */
+type Follow = { live?: boolean; touch?: boolean };
 
-export function useThreadScrollLock(threadKey: string | null, messageCount: number) {
+export function useThreadScrollLock(threadKey: string | null, messageCount: number, follow: Follow = {}) {
   const hasMessages = messageCount > 0;
+  const followRef = useRef(follow);
+  followRef.current = follow;
   const placement = useRef<Placement | null>(null);
   const rollback = useRef<{ top: number; pinned: boolean } | null>(null);
   const scrollRef = useRef<HTMLElement>(null);
@@ -206,6 +238,79 @@ export function useThreadScrollLock(threadKey: string | null, messageCount: numb
       }
       anchor.current = findScrollAnchor(el, content);
     };
+    const touchMode = () => Boolean(followRef.current.touch) || matchMedia("(hover: none)").matches;
+    // The glide (ADR 0073 F01 B): pinned growth eases to the end instead of a one-frame jump. The
+    // line at the top is held against growth above it (older turns, a header), as when detached.
+    let glide = 0;
+    let glidePosition = 0;
+    let glideVelocity = 0;
+    let glideAt = 0;
+    let followAnchor: Anchor | null = null;
+    let viewport = el.clientHeight;
+    const stopGlide = () => {
+      cancelAnimationFrame(glide);
+      glide = 0;
+      glideVelocity = 0;
+    };
+    // `selectionchange` can arrive a frame late: the glide looks before every step.
+    const selecting = () => {
+      const selection = getSelection();
+      return Boolean(selection && !selection.isCollapsed && selection.anchorNode && content.contains(selection.anchorNode));
+    };
+    const glideFrame = (now: number) => {
+      if (lock.current !== "PINNED") return stopGlide();
+      if (selecting()) return stopFollowing();
+      glide = 0;
+      const target = el.scrollHeight - el.clientHeight;
+      if (Math.abs(el.scrollTop - glidePosition) > 2) glidePosition = el.scrollTop;
+      const dt = Math.min(0.05, Math.max(0, now - glideAt) / 1000);
+      glideAt = now;
+      const step = glideStep(glidePosition, glideVelocity, target, dt);
+      glidePosition = step.position;
+      glideVelocity = step.velocity;
+      el.scrollTop = glidePosition;
+      previousScrollTop = el.scrollTop;
+      if (!step.done) glide = requestAnimationFrame(glideFrame);
+    };
+    const holdFollowLine = () => {
+      const a = followAnchor;
+      if (a?.node.isConnected && content.contains(a.node)) {
+        const delta = offsetIn(a.node, content) - a.offset;
+        if (delta) {
+          el.scrollTop += delta;
+          glidePosition += delta;
+          previousScrollTop = el.scrollTop;
+        }
+      }
+      followAnchor = findScrollAnchor(el, content);
+    };
+    const glides = () => touchMode() && !prefersReducedMotion();
+    const followTail = (instant: boolean) => {
+      const resized = el.clientHeight !== viewport;
+      viewport = el.clientHeight;
+      const gliding = glides();
+      if (instant || resized || !gliding) {
+        // The keyboard, a send and Reduce Motion move with the layout, in the same frame.
+        stopGlide();
+        pinElement(el);
+        followAnchor = gliding ? findScrollAnchor(el, content) : null;
+        return;
+      }
+      holdFollowLine();
+      if (followRef.current.live && selecting()) return stopFollowing();
+      if (el.scrollHeight - el.clientHeight - el.scrollTop < 0.5) return;
+      if (!glide) {
+        glidePosition = el.scrollTop;
+        glideAt = performance.now();
+        glide = requestAnimationFrame(glideFrame);
+      }
+    };
+    const stopFollowing = () => {
+      if (lock.current !== "PINNED" || !touchStopsFollowing(touchMode(), Boolean(followRef.current.live), glide !== 0)) return;
+      stopGlide();
+      followAnchor = null;
+      setIntent("up");
+    };
     const setIntent = (direction: ScrollIntent) => {
       downwardIntentUntil.current = direction === "down" ? performance.now() + 250 : 0;
       if (direction === "up") {
@@ -221,6 +326,10 @@ export function useThreadScrollLock(threadKey: string | null, messageCount: numb
     };
     const onTouchStart = (event: TouchEvent) => {
       touchY = event.touches.length === 1 ? event.touches[0]?.clientY : undefined;
+      stopFollowing();
+    };
+    const onSelectionChange = () => {
+      if (selecting()) stopFollowing();
     };
     const onTouchMove = (event: TouchEvent) => {
       const currentY = event.touches.length === 1 ? event.touches[0]?.clientY : undefined;
@@ -255,7 +364,8 @@ export function useThreadScrollLock(threadKey: string | null, messageCount: numb
     const onScroll = () => {
       const top = el.scrollTop;
       if (scrollbarPointer !== undefined && top < previousScrollTop) setIntent("up");
-      if ((performance.now() < downwardIntentUntil.current || scrollbarPointer !== undefined) && top > previousScrollTop) {
+      if ((performance.now() < downwardIntentUntil.current || scrollbarPointer !== undefined) && top > previousScrollTop &&
+          mayRepin(touchMode(), Boolean(followRef.current.live))) {
         downwardIntentUntil.current = performance.now() + 250;
         dispatch("toward-bottom", bottomDistance(el));
         if (lock.current === "PINNED") {
@@ -271,11 +381,15 @@ export function useThreadScrollLock(threadKey: string | null, messageCount: numb
     onHistoryMount.current = () => {
       const active = placement.current;
       let space = 0;
+      // The send's own placement is instant; the reply that grows after it glides.
+      let placing = false;
       if (active && active.thread === threadKey) {
         if (!active.row?.isConnected) {
           active.row = content.querySelector<HTMLElement>(`[data-prompt-key="${CSS.escape(active.key)}"]`) ?? undefined;
         }
         if (active.row) {
+          placing = !active.placed;
+          active.placed = true;
           const prompt = active.row.getBoundingClientRect();
           space = replySpace(el.clientHeight, prompt.height, content.getBoundingClientRect().bottom - prompt.top);
         }
@@ -295,11 +409,16 @@ export function useThreadScrollLock(threadKey: string | null, messageCount: numb
         el.scrollTop = rollback.current.top;
         dispatch("upward-intent");
       }
+      const undone = rollback.current !== null;
       rollback.current = null;
       if (lock.current === "PINNED") {
         content.style.top = "";
-        pinElement(el);
-      } else settleAnchor();
+        followTail(placing || undone);
+      } else {
+        stopGlide();
+        followAnchor = null;
+        settleAnchor();
+      }
     };
     const observer = new ResizeObserver(onHistoryMount.current);
     observer.observe(el);
@@ -312,9 +431,13 @@ export function useThreadScrollLock(threadKey: string | null, messageCount: numb
     window.addEventListener("pointerup", onPointerEnd);
     window.addEventListener("pointercancel", onPointerEnd);
     el.addEventListener("scroll", onScroll, { passive: true });
+    document.addEventListener("selectionchange", onSelectionChange);
     settleAnchor();
+    if (lock.current === "PINNED" && glides()) followAnchor = findScrollAnchor(el, content);
     return () => {
       cancelAnimationFrame(anchorFrame);
+      stopGlide();
+      document.removeEventListener("selectionchange", onSelectionChange);
       anchor.current = null;
       onHistoryMount.current = null;
       if (placement.current?.thread === threadKey) placement.current = null;

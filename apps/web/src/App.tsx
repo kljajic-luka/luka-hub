@@ -630,7 +630,10 @@ export function App() {
     navigateToHistory,
     preserveAnchorDuringToggle
     // A job's page reads from the top and stays where Luka left it.
-  } = useThreadScrollLock(activeThread?.autoRunId ? null : activeViewKey, activeThread?.autoRunId ? 0 : messages.length);
+  } = useThreadScrollLock(activeThread?.autoRunId ? null : activeViewKey, activeThread?.autoRunId ? 0 : messages.length, {
+    live: Boolean(activeViewKey && runsByThread[activeViewKey]),
+    touch: phoneDevice
+  });
   const { density, setDensity } = useThreadDensity(activeViewKey);
   const threadLoad = activeThreadId ? threadLoads[activeThreadId] : undefined;
   const awaitingHistory = Boolean(threadLoad && activeThreadId && messagesByThread[activeThreadId] === undefined);
