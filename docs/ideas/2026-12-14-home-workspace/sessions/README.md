@@ -22,7 +22,7 @@ Use the 13 prompts below in place of the broad 10, 11, 12, 13, 16 and 20 prompts
 | 11 | Sidebar and mini Soot | 10f | Fable 5.2 | Built 2026-12-14, ahead of 10a to 10f at Luka's request. It reads no Home state. The Home batch supplies the draft destination and Inbox |
 | 12a | iPhone root and sheets | 11 | Fable 5.2 | Built 2026-12-16 behind `calmUi`, iPhone default off. Web #317, native sheets and edge Back in the 12a native PR, checked on the simulator and an iPhone |
 | 12b | Native composer, voice parity and iPhone Home travel (ADR 0073 M04) | 12a | Fable 5.2 | Session 09 in review. Keep physical VoiceOver, simulator and dispatch timing as explicit gates; not rollout approval. |
-| 13 | Palette and native menus | 12b | Fable 5.2 | Audit 05 session 10 |
+| 13 | Palette and native menus | 12b | Fable 5.2 | Built 2026-12-17 as session 10. Simulator, Mac app and craft checked; physical VoiceOver, hardware keyboard and IME are Luka's device check. No rollout change |
 | 16 | Remaining send travel and attachment motion | 15 | Fable 5.2 | Planned |
 | 20a | Mac default on | Luka's call, ahead of 14 to 19 | Opus 5.5 | Built 2026-12-15, [ADR 0071](../../../adr/0071-calm-default-on-the-mac.md). Calm is the Mac default, rollback kept, QA shows Calm without a flag. Shortens the 14 days to about three of Luka's own days |
 | 20 | Release audit and rollout (the rest) | 19 | Opus 5.5 | Planned. Required craft checks, counter review and the annoyance cuts. The default and the window moved to 20a |

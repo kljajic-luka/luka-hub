@@ -1,12 +1,13 @@
 import { ChevronDown } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type HTMLAttributes, type MutableRefObject } from "react";
 import { DENSITY_LABEL, nextDensity, type Density } from "../../utils/turnAnatomy.ts";
-import { Menu, MenuItem, MenuSeparator } from "./Menu.tsx";
+import { showNativeMenuFrom } from "../../commands/nativeMenus.ts";
+import { Menu, MenuItem } from "./Menu.tsx";
 
 /**
  * The calm Mac title bar's one control beside the inspector button (ADR 0066 decision 1, mock
- * board 1 "Thread B"): `Project / Thread ⌄`. Its menu holds what the title bar used to show
- * all the time: rename, pin, transcript detail, sounds, search, usage, auto-runs and the flag.
+ * board 1 "Thread B"): `Project / Thread ⌄`. Only actions on this thread live here (ADR 0075 F35).
+ * App-wide tools remain available through the command registry.
  */
 export function ThreadTitleMenu({
   phone,
@@ -14,31 +15,25 @@ export function ThreadTitleMenu({
   thread,
   density,
   onDensity,
-  soundEnabled,
-  onToggleSound,
   onRename,
   onTogglePin,
+  onChanges,
   onSearch,
-  onUsage,
-  onAutoRuns,
-  onFriction
+  longPress
 }: {
-  phone?: { usage: string | null; drawer: () => void; inbox: () => void; newThread: () => void; changes?: () => void; lab: () => void };
+  phone?: { usage: string | null; nativeRename: boolean };
   project: string;
   /** Null on a thread that has no message yet: there is nothing to rename or pin. */
   thread: { id: string; title: string; pinned: boolean } | null;
   /** Null when the thread has no transcript to fold. */
   density: Density | null;
   onDensity: (d: Density) => void;
-  soundEnabled: boolean;
-  onToggleSound: () => void;
   onRename: (title: string) => void;
   onTogglePin: () => void;
+  onChanges: () => void;
   onSearch: () => void;
-  /** Absent for an agent without a subscription account. */
-  onUsage?: () => void;
-  onAutoRuns?: () => void;
-  onFriction: () => void;
+  /** iPhone: a long press on the title opens the hidden Craft Lab (ADR 0048 §4, ADR 0075 F35). */
+  longPress?: { handlers: HTMLAttributes<HTMLButtonElement>; fired: MutableRefObject<boolean> };
 }) {
   const [open, setOpen] = useState(false);
   const [renaming, setRenaming] = useState(false);
@@ -65,6 +60,24 @@ export function ThreadTitleMenu({
     // After React has put the button back.
     requestAnimationFrame(() => button.current?.focus());
   };
+
+  const rename = () => {
+    if (phone?.nativeRename && thread) {
+      // HubWebView owns the native UIAlertController; cancelling it never writes.
+      const value = window.prompt("Rename thread", thread.title)?.trim();
+      if (value && value.length <= 120 && value !== thread.title) onRename(value);
+      requestAnimationFrame(() => button.current?.focus());
+    } else setRenaming(true);
+  };
+
+  const rows = thread ? [
+    { id: "rename", label: "Rename", run: rename },
+    { id: "pin", label: thread.pinned ? "Unpin thread" : "Pin thread", run: onTogglePin },
+    { id: "changes", label: "Changes", run: onChanges },
+    ...(density ? [{ id: "density", label: "Transcript density", run: () => onDensity(nextDensity(density)) }] : [])
+  ] : [{ id: "search", label: "Search or jump to…", run: onSearch }];
+  const identity = useRef(thread?.id);
+  identity.current = thread?.id;
 
   if (renaming && thread) {
     return (
@@ -106,6 +119,27 @@ export function ThreadTitleMenu({
           ref={button}
           type="button"
           data-craft="title-menu"
+          {...(phone ? longPress?.handlers : undefined)}
+          onClickCapture={e => {
+            if (phone && longPress?.fired.current) {
+              // The press already opened Craft Lab; its release opens no menu.
+              longPress.fired.current = false;
+              e.preventDefault();
+              e.stopPropagation();
+              return;
+            }
+            // The Mac keeps the web menu: its ⌃O hint, a density row that stays open, and the
+            // real-click title bar proof (ADR 0066 slice 04). The phone takes the native menu.
+            if (!phone) return;
+            const openedFor = thread?.id;
+            const nativeRows = rows.map(row => ({
+              label: row.id === "density" && density ? row.label + ": " + DENSITY_LABEL[density] : row.label,
+              run: () => { if (identity.current === openedFor && button.current?.isConnected) row.run(); }
+            }));
+            if (!showNativeMenuFrom(e.currentTarget, nativeRows, { phone: !!phone })) return;
+            e.preventDefault();
+            e.stopPropagation();
+          }}
           style={phone ? { minHeight: 44, justifyContent: "center" } : undefined}
           aria-label={phone && thread
             ? `${thread.title}${phone.usage ? " " + phone.usage : ""}. ${project}. Thread menu`
@@ -130,59 +164,13 @@ export function ThreadTitleMenu({
           {thread.title}
         </p>
       )}
-      {phone && (
-        <>
-          <MenuItem onSelect={phone.drawer}>Projects and threads</MenuItem>
-          <MenuItem data-menu-item="all-work" onSelect={phone.inbox}>All work</MenuItem>
-          <MenuItem onSelect={phone.newThread}>New thread</MenuItem>
-          {phone.changes && <MenuItem onSelect={phone.changes}>Review changes</MenuItem>}
-          <MenuSeparator />
-        </>
-      )}
-      {thread && (
-        <>
-          <MenuItem data-menu-item="rename" onSelect={() => setRenaming(true)}>
-            Rename
-          </MenuItem>
-          <MenuItem data-menu-item="pin" onSelect={onTogglePin}>
-            {thread.pinned ? "Unpin thread" : "Pin thread"}
-          </MenuItem>
-          <MenuSeparator />
-        </>
-      )}
-      {density && (
-        <MenuItem
-          data-menu-item="density"
-          keepOpen
-          value={DENSITY_LABEL[density]}
-          shortcut="⌃O"
-          aria-keyshortcuts="Control+O"
-          onSelect={() => onDensity(nextDensity(density))}
-        >
-          Transcript density
+      {rows.map(row => (
+        <MenuItem key={row.id} data-menu-item={row.id} onSelect={row.run}
+          keepOpen={row.id === "density"} value={row.id === "density" && density ? DENSITY_LABEL[density] : undefined}
+          shortcut={row.id === "density" ? "⌃O" : row.id === "search" ? "⌘K" : undefined}>
+          {row.label}
         </MenuItem>
-      )}
-      <MenuItem data-menu-item="sound" keepOpen checked={soundEnabled} value={soundEnabled ? "On" : "Off"} onSelect={onToggleSound}>
-        Sounds
-      </MenuItem>
-      <MenuSeparator />
-      <MenuItem data-menu-item="search" shortcut="⌘K" onSelect={onSearch}>
-        Search or jump to…
-      </MenuItem>
-      {onUsage && (
-        <MenuItem data-menu-item="usage" onSelect={onUsage}>
-          Usage and limits
-        </MenuItem>
-      )}
-      {onAutoRuns && (
-        <MenuItem data-menu-item="auto-runs" onSelect={onAutoRuns}>
-          Auto-runs
-        </MenuItem>
-      )}
-      <MenuItem data-menu-item="friction" onSelect={onFriction}>
-        This got in my way…
-      </MenuItem>
-      {phone && <MenuItem onSelect={phone.lab}>Craft Lab</MenuItem>}
+      ))}
     </Menu>
   );
 }

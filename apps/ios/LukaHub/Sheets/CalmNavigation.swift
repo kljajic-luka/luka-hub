@@ -90,7 +90,7 @@ struct CalmBack {
 
 /// What the app's one sheet presenter shows (ADR 0075 F36): the page's sheet or Settings.
 enum SheetKind: String, Identifiable {
-  case web, settings
+  case web, settings, discovery
   var id: String { rawValue }
 }
 
@@ -108,6 +108,7 @@ struct SheetSession {
   private var dismissedID: String?
   /// Settings was asked for and not closed yet.
   private(set) var settingsWanted = false
+  private(set) var discoveryWanted = false
   /// What SwiftUI has on screen, a sheet still sliding away included. Cleared by `didDismiss`.
   private(set) var onScreen: SheetKind?
   /// The page closed its sheet while it showed: its last picture stays until the sheet is gone.
@@ -116,8 +117,9 @@ struct SheetSession {
   /// What the presenter should show now. Nil while the sheet on screen has to leave first.
   var presented: SheetKind? {
     switch onScreen {
-    case .web: settingsWanted || id == nil ? nil : .web
+    case .web: settingsWanted || discoveryWanted || id == nil ? nil : .web
     case .settings: settingsWanted ? .settings : nil
+    case .discovery: discoveryWanted ? .discovery : nil
     case nil: nil
     }
   }
@@ -127,7 +129,7 @@ struct SheetSession {
   var hostsWebView: Bool { onScreen == .web }
 
   /// Anything presented, asked for or still leaving.
-  var isActive: Bool { onScreen != nil || id != nil || settingsWanted }
+  var isActive: Bool { onScreen != nil || id != nil || settingsWanted || discoveryWanted }
 
   mutating func open(_ id: String, large: Bool, retarget: Bool) {
     if self.id != id || retarget {
@@ -158,7 +160,15 @@ struct SheetSession {
     return true
   }
 
+  mutating func showDiscovery() {
+    guard !settingsWanted else { return }
+    discoveryWanted = true
+    settle()
+  }
+  mutating func hideDiscovery() { discoveryWanted = false }
+
   mutating func showSettings() {
+    discoveryWanted = false
     settingsWanted = true
     settle()
   }
@@ -171,6 +181,7 @@ struct SheetSession {
     // meant to show is the reader's to close.
     guard presented == kind else { return }
     switch kind {
+    case .discovery: discoveryWanted = false
     case .settings:
       settingsWanted = false
     case .web:
@@ -194,7 +205,7 @@ struct SheetSession {
   /// Nothing on screen: show what is wanted, Settings first.
   private mutating func settle() {
     guard onScreen == nil else { return }
-    onScreen = settingsWanted ? .settings : id != nil ? .web : nil
+    onScreen = settingsWanted ? .settings : discoveryWanted ? .discovery : id != nil ? .web : nil
   }
 }
 

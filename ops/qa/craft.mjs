@@ -241,11 +241,13 @@ async function runBrowser(chromeBin) {
     }
 
     if (CHECKS["keyboard-motion"].mode !== "skip") {
-      const page = await open("dark");
+      // Earlier legacy probes share this origin and can leave Calm off. Prefixes need Calm on.
+      const page = await openCalmPage(browser, hub.base, { theme: "dark", calm: true, thread: false });
       const found = [];
       // Headless Chrome stops producing frames after a real Escape key press, and then nothing
       // could animate or be seen to. So the palette is closed with a synthetic Escape, which
       // the dialog takes the same way.
+      const dismissPalette = () => page.evaluate(`((document.activeElement || document.body).dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", keyCode: 27, bubbles: true, cancelable: true })), true)`);
       const after = async (label, keys, closeWithEscape = false) => {
         for (const k of keys) await page.press(k);
         // The palette's code loads on first use: measure once it is on screen.
@@ -255,13 +257,21 @@ async function runBrowser(chromeBin) {
         // Script springs (motion/spring.ts) are not in getAnimations(): they report themselves.
         const springs = await page.evaluate("window.__lukaMotion ? window.__lukaMotion.running() : 0");
         if (springs > 0) found.push(`${label}: ${springs} script spring(s)`);
-        if (closeWithEscape) await page.evaluate(`((document.activeElement || document.body).dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", keyCode: 27, bubbles: true, cancelable: true })), true)`);
+        if (closeWithEscape) await dismissPalette();
         await page.sleep(400);
       };
       const frames = () => page.evaluate(`new Promise((done) => { let n = 0; const t = () => { n += 1; requestAnimationFrame(t); }; requestAnimationFrame(t); setTimeout(() => done(n), 200); })`);
       await after("⌘K", ["Meta+k"], true);
       if (await page.evaluate(`Boolean(document.querySelector('[role="dialog"]'))`)) found.push("⌘K: the palette did not close");
       await page.evaluate(`(() => { const el = document.querySelector('aside button, aside a'); el && el.focus(); return true; })()`);
+      await page.press("Meta+k");
+      await page.waitFor('input[role="combobox"]');
+      await page.type('input[role="combobox"]', ">settings");
+      const scopedResult = await page.waitFor('[data-command="settings"]', 5_000).then(() => true, () => false);
+      if (scopedResult) await after("Scoped command navigation", ["ArrowDown"]);
+      else found.push("Scoped command navigation: >settings did not show Settings");
+      await dismissPalette();
+      await page.sleep(250);
       await after("↓", ["ArrowDown"]);
       await after("↑", ["ArrowUp"]);
       await after("⌥⌘I", ["Alt+Meta+i"]);
@@ -274,7 +284,7 @@ async function runBrowser(chromeBin) {
       await after("⏎ on a thread", ["Enter"]);
       // The page must still be drawing, or "nothing is animating" would prove nothing.
       if ((await frames()) < 5) found.push("the page stopped producing frames during the check");
-      await page.close();
+      await closeCalmPage(page);
       // The flourish limits (ADR 0066 slice 02): real keys against real finishes, with Calm UI on.
       let notes = [];
       try {
@@ -756,6 +766,13 @@ async function runBrowser(chromeBin) {
         await page.sleep(400);
         await page.evaluate(`(() => { document.querySelector("article[data-message-id] [data-run-footer]")?.closest("article").querySelector("button")?.focus(); return true; })()`);
         await walk("calm reply", 8);
+        await page.press("Meta+k");
+        await page.waitFor('input[role="combobox"]');
+        await page.type('input[role="combobox"]', ">transcript");
+        await page.waitFor('[data-command="transcript-detail"]');
+        await walk("scoped palette", 4);
+        await page.press("Escape");
+        await page.sleep(220);
         for (const want of ["Copy reply", "Reply options"]) {
           if (![...seen].some((key) => key.startsWith("calm reply") && key.includes(want))) problems.push(`${theme}: Tab did not reach ${want} with Calm UI on`);
         }
@@ -1199,7 +1216,7 @@ async function runBrowser(chromeBin) {
       }],
       ["calm-title-bar", async () => {
         const notes = await titleBar(browser, path.join(scratch, "title-bar"), proof);
-        record("calm-title-bar", true, "3 controls at rest, 8 menu actions by pointer and keys, ⌃O, 79/80% on both windows, out, stale, dirty, and every send went out", notes);
+        record("calm-title-bar", true, "Thread-only title menu and relocated global commands by pointer and keys, ⌃O, usage boundaries, stale data, dirty changes and send", notes);
       }],
       ["calm-message-bar", async () => {
         const notes = await messageBar(browser, path.join(scratch, "message-bar"), proof);

@@ -87,7 +87,7 @@ import { useNativeThreadBack, usePrewarmNativeSheet } from "./hooks/useNativeShe
 import { calmPhoneSupported, hasNativeSheet } from "./utils/nativeSheet.ts";
 import { hasNativeNav, nextSource, phoneDestination, type NavGo } from "./utils/nativeNav.ts";
 import { useBodyModal, useNativeNav } from "./hooks/useNativeNav.ts";
-import { openNativeSettings } from "./utils/nativeVoice.ts";
+import { hasNativeSettingsBridge, openNativeSettings } from "./utils/nativeVoice.ts";
 import { usePhoneReveal } from "./hooks/usePhoneReveal.ts";
 import { NotifyWhenDone } from "./components/NotifyWhenDone.tsx";
 import { isIphoneApp, readLeftAt, reopenLimitMs, reopensOnHome, writeLeftAt } from "./utils/reopenRule.ts";
@@ -447,7 +447,15 @@ export function App() {
     document.querySelector<HTMLElement>(target)?.focus({preventScroll:true});
   };
   const [handoffDrafts, setHandoffDrafts] = useState<Record<string, { intent: HandoffIntentMode; brief?: string }>>({});
-  const [commandOpen, setCommandOpen] = useState(false);
+  const [commandOpen, setPaletteOpen] = useState(false);
+  const paletteInvoker = useRef<HTMLElement | null>(null);
+  const paletteState = useRef(false);
+  const setCommandOpen = useCallback((value: boolean | ((was: boolean) => boolean)) => {
+    const next = typeof value === "function" ? value(paletteState.current) : value;
+    if (next && !paletteState.current) paletteInvoker.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    paletteState.current = next;
+    setPaletteOpen(next);
+  }, []);
   /** The review chain the palette asks a goal for; null = the command list. */
   const [commandChain, setCommandChain] = useState<string | null>(null);
   const [previewOutput, setPreviewOutput] = useState<RunOutputRecord | null>(null);
@@ -5069,17 +5077,28 @@ export function App() {
       inspectorOpen: inspectorLayoutMode === "sheet" ? mobileInspectorOpen : inspector.open,
       sidebarCollapsed: narrow ? !mobileNavOpen : sidebarCollapsed,
       inThread: viewMode === "thread",
+      hasThread: Boolean(activeThread && viewMode === "thread"),
+      hasDraftText: Boolean(prompt.trim()),
       brainstorm: viewMode === "thread" && activeThread?.threadKind === "brainstorm",
       reExplained: viewMode === "thread" && Boolean(activeThread?.preferenceCorrectionAt),
       activeWorkspaceId,
       touch: touchOnly,
       mascotLab: mascotLabAllowed,
-      usage: showAccountControls,
+      usage: showAccountControls || phone,
       macInbox: workspaceHome,
       draftMovable: calmUi && viewMode === "thread" && !activeThreadId
     },
     {
       openPalette: () => setCommandOpen((v) => !v),
+      openTool: key => {
+        if (key === "brief") openMorningBrief();
+        else setWorkspaceRoute({ view: phone ? "tools" : "inbox", key });
+      },
+      openSettings: () => {
+        if (phone && hasNativeSettingsBridge()) void openNativeSettings(window);
+        else openInspector("health");
+      },
+      tidyPrompt: handleStartTidy,
       openChain: (id) => {
         setCommandChain(id);
         setCommandOpen(true);
@@ -5127,7 +5146,7 @@ export function App() {
       toggleCalmUi,
       toggleSound,
       openMascotLab: () => setMascotLabOpen(true),
-      openUsage: () => setUsageOpenSignal((n) => n + 1),
+      openUsage: () => phone && !usageAvailable ? setWorkspaceRoute({ view: "tools", key: "usage" }) : setUsageOpenSignal((n) => n + 1),
       openAutoRuns: () => setAutoRunSheetOpen(true),
       logFriction: () => openAutoRunInput(),
       markAnnoyingEffect: () => showToast(markLastFlourish()),
@@ -5823,26 +5842,18 @@ export function App() {
               <ThreadTitleMenu
                 phone={phone ? {
                   usage: phoneUsage && ("pct" in phoneUsage ? `${phoneUsage.pct}% used` : `Usage ${phoneUsage.kind}`),
-                  drawer: () => setMobileNavOpen(true),
-                  inbox: goHome,
-                  newThread: () => void handleNewThread(activeWorkspaceId),
-                  changes: showChangesBadge || aheadCommits > 0 ? () => openChanges(null, showChangesBadge ? undefined : "branch") : undefined,
-                  lab: () => setCraftLabOpen(true)
+                  nativeRename: isIphoneApp()
                 } : undefined}
                 project={activeWorkspace.name}
                 // A job's page carries its own title.
                 thread={activeThread && !jobPage ? { id: activeThread.id, title: activeThread.title, pinned: Boolean(activeThread.pinnedAt) } : null}
                 density={activeThreadId && messages.length > 0 ? density : null}
                 onDensity={setDensity}
-                soundEnabled={soundEnabled}
-                onToggleSound={toggleSound}
                 onRename={(title) => activeThread && void handleRenameThread(activeThread.id, title)}
                 onTogglePin={() => activeThread && handlePinThread(activeThread.id, !activeThread.pinnedAt)}
                 onSearch={() => setCommandOpen(true)}
-                onUsage={phone && !usageAvailable ? () => setWorkspaceRoute({view:"inbox",key:"usage"}) :
-                  showAccountControls ? () => setUsageOpenSignal((n) => n + 1) : undefined}
-                onAutoRuns={autoRunState ? () => setAutoRunSheetOpen(true) : undefined}
-                onFriction={() => openAutoRunInput()}
+                onChanges={() => openChanges(null, !showChangesBadge && aheadCommits > 0 ? "branch" : undefined)}
+                longPress={phone ? { handlers: titleLongPress, fired: titleLongPressFired } : undefined}
               />
             ) : (
             // Title: tap to jump anywhere (command palette); a long press on iPhone opens the Craft Lab.
@@ -6892,6 +6903,8 @@ export function App() {
 
         {commandOpen && (
           <LazyCommandPalette
+            discovery={calmUi}
+            returnTarget={paletteInvoker.current}
             open={commandOpen}
             onOpenChange={setCommandOpen}
             commands={commands}
@@ -6954,6 +6967,9 @@ export function App() {
         {workspaceHome && workspaceRoute && !booting && <MacInbox {...hubProps} route={workspaceRoute} position={inboxPosition}
           asPage={projectsShown}
           phone={phone ? {
+            discovery: commands.filter(c => ["settings", "tidy-prompt", "hand-off", "transcript-detail"].includes(c.id)).map(c => ({
+              ...c, run: () => { setWorkspaceRoute(null); c.run("pointer"); }
+            })),
             drawer: () => { setWorkspaceRoute(null); setMobileNavOpen(true); },
             search: () => { setWorkspaceRoute(null); setCommandOpen(true); },
             inspector: () => { setWorkspaceRoute(null); setMobileInspectorOpen(true); }

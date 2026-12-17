@@ -78,6 +78,8 @@ M04, Calm 12b, F06, F08, F12, F15, F19, F20, F21, F32. S01, S26, S28. Run the co
 
 Calm 13, F29 presentation, F35, F39. Run the complete palette kickoff on the search foundation from 07. Wire More tools, ⌘K, native menus, thread-only actions and native search and rename. Keep the Mac Inbox and phone View all distinct. Verify a first-time user can find Settings, Hand off, Tidy up, Transcript density and Usage without knowing shortcuts. Test VoiceOver, no duplicate keyboard accessory, stable results under focus and Escape return. Update CU19 and the strategy ledger’s command palette row.
 
+**Status:** built 2026-12-17. Search takes `>` for actions, `@` for threads and projects and `/` for quick actions, highlights matched letters and never sends a scoped query to the message index. The iPhone shows the same rows in a native search field inside the one sheet presenter, with a native rename prompt; older shells keep the web palette. The thread menu holds Rename, Pin, Changes and Transcript density; the phone's is native, the Mac keeps the web menu with ⌃O. Craft Lab stays behind a long press on the iPhone title. Physical VoiceOver, hardware keyboard and IME are Luka's check.
+
 ## Phase 3. Conversation
 
 ### 11. Reading and follow

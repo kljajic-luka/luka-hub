@@ -117,6 +117,9 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     webView.addGestureRecognizer(edge)
     NotificationCenter.default.addObserver(self, selector: #selector(interruptBack),
                                            name: UIApplication.willResignActiveNotification, object: nil)
+    sheets.discovery.page = webView
+    sheets.discovery.sheets = sheets
+    appBridge.onDiscovery = { [weak self] body in self?.sheets.discovery.receive(body) }
     pageMenu.webView = webView
     appBridge.onPageMenu = { [weak self] body in self?.pageMenu.open(body) }
     appBridge.onTheme = { [weak self] theme in
@@ -179,6 +182,9 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     // And `webNav` keeps the page's own Projects button and Back, without the bar.
     if NavController.enabled { controller.addUserScript(NavController.capabilityScript) }
     // And `webMenus` keeps the page's own menus.
+    if !UserDefaults.standard.bool(forKey: "webDiscovery") {
+      controller.addUserScript(WKUserScript(source: "window.__lukaNativeDiscovery=true;", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+    }
     if !UserDefaults.standard.bool(forKey: "webMenus") { controller.addUserScript(PageMenu.capabilityScript) }
     controller.addUserScript(WKUserScript(
       source: AppBridge.accessibilitySource(AppBridge.accessibilityFlags()),
@@ -528,6 +534,7 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
   }
 
   func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+    sheets.discovery.reset()
     back.cancel()
     linkDelivery?.cancel()
   }
@@ -620,7 +627,16 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
   func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?,
                initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor (String?) -> Void) {
     let alert = UIAlertController(title: nil, message: prompt, preferredStyle: .alert)
-    alert.addTextField { $0.text = defaultText }
+    alert.addTextField { field in
+      field.text = defaultText
+      if prompt == "Rename thread" {
+        field.accessibilityLabel = "Thread name"
+        field.clearButtonMode = .whileEditing
+        field.inputAssistantItem.leadingBarButtonGroups = []
+        field.inputAssistantItem.trailingBarButtonGroups = []
+        field.selectAll(nil)
+      }
+    }
     present(alert, actions: [
       UIAlertAction(title: "Cancel", style: .cancel) { _ in completionHandler(nil) },
       UIAlertAction(title: "OK", style: .default) { _ in completionHandler(alert.textFields?.first?.text) }

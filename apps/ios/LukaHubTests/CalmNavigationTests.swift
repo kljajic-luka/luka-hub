@@ -127,6 +127,24 @@ final class CalmNavigationTests: XCTestCase {
   }
 
   /// F36: one presenter. Settings waits for the page's sheet to leave, and that sheet comes back.
+  func testDiscoveryWaitsForToolsAndYieldsToSettings() {
+    var sheet = SheetSession()
+    sheet.open("tools", large: true, retarget: false)
+    sheet.showDiscovery()
+    XCTAssertNil(sheet.presented)
+    sheet.close()
+    XCTAssertNil(sheet.didDismiss())
+    XCTAssertEqual(sheet.presented, .discovery)
+    XCTAssertFalse(sheet.hostsWebView)
+    sheet.showSettings()
+    XCTAssertNil(sheet.presented)
+    XCTAssertNil(sheet.didDismiss())
+    XCTAssertEqual(sheet.presented, .settings)
+    sheet.userClosed(.settings, generation: sheet.generation)
+    XCTAssertNil(sheet.didDismiss())
+    XCTAssertFalse(sheet.isActive)
+  }
+
   func testOneSheetAtATimeAndSettingsTakesItsTurn() {
     var sheet = SheetSession()
     sheet.showSettings()

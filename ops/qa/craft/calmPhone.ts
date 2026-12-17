@@ -64,12 +64,8 @@ try {
     await page.sleep(400);
     await checkHeader(page, 3);
     await clickDrawn(page, '[data-craft="title-menu"]');
-    await page.waitFor('[data-menu-item="search"]');
-    // Updates live in Settings (F18): the thread menu has no Hub update; All work, not Inbox.
-    assert.equal(await page.evaluate('!!document.querySelector(\'[data-menu-item="update"]\')'), false);
-    await clickDrawn(page, '[data-menu-item="all-work"]');
-    await page.waitFor('[data-mac-inbox="queue"]');
-    assert.equal(await page.evaluate(`document.querySelector('[data-mac-inbox="queue"] h2')?.innerText`), "All work");
+    await page.waitFor('[data-menu-item="rename"]');
+    assert.deepEqual(await page.evaluate(`[...document.querySelectorAll('[role^="menuitem"]')].map(el => el.dataset.menuItem)`), ["rename","pin","changes","density"]);
     await escape();
     assert(await page.evaluate(`document.activeElement.matches('[data-craft="title-menu"]')`));
     await clickDrawn(page, 'button[aria-label^="Open inspector"]');

@@ -185,6 +185,15 @@ final class HomeUITests: HubUITestCase {
       XCTAssertGreaterThanOrEqual(element.frame.height, 44)
       XCTAssertGreaterThanOrEqual(element.frame.width, 44)
     }
+    // Craft Lab stays hidden behind a long press on the title (ADR 0048 §4, ADR 0075 F35);
+    // the release opens no thread menu.
+    menu.firstMatch.press(forDuration: 1.0)
+    let lab = app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label == 'Craft Lab'")).firstMatch
+    XCTAssertTrue(lab.waitForExistence(timeout: 6), "a long press on the title opens Craft Lab")
+    XCTAssertFalse(app.buttons["Rename"].exists, "the long press opens no thread menu")
+    // The hidden lab's close button predates the 30-point check; a plain tap closes it.
+    app.webViews.buttons["Close Craft Lab without saving"].firstMatch.tap()
+    wait("Craft Lab to close") { !lab.exists }
     inspector.firstMatch.tap()
     checkSheet("inspector", "medium")
     tapAtCentre(app.buttons["Close inspector"].firstMatch)
@@ -350,11 +359,12 @@ final class HomeUITests: HubUITestCase {
       sheet("tools", from: moreTools)
       if route == "R27" { findTool("sidebar") }
       tapAtCentre(button(key, prefix: true))
-      wait("\(route) \(heading)", timeout: 10) { dialog(heading).exists && !probe.exists }
+      let search = app.searchFields["Search threads, messages and actions"]
+      wait("\(route) \(heading)", timeout: 10) { (route == "R06" ? search.exists : dialog(heading).exists) && !probe.exists }
       idle(1.2)
       shot("route-" + heading.replacingOccurrences(of: " ", with: "-"))
       print("CALM-PROOF route \(route) \(key) taps=2")
-      tapAtCentre(button(closer))
+      tapAtCentre(route == "R06" ? app.buttons["Cancel"] : button(closer))
       wait("Home after \(heading)", timeout: 15) { !dialog(heading).exists && !probe.exists && moreTools.exists }
     }
     sheet("tools", from: moreTools)
@@ -447,30 +457,23 @@ final class HomeUITests: HubUITestCase {
     launch(["-calmUi", "YES"])
     XCTAssertTrue(moreTools.waitForExistence(timeout: 15))
     let probe = app.staticTexts["sheet-probe"]
-    func any(_ format: String, _ label: String) -> XCUIElement {
-      app.webViews.descendants(matching: .any).matching(NSPredicate(format: format, label)).firstMatch
-    }
     revealAboveBar(moreTools)
     tapAtCentre(moreTools)
     wait("More tools") { probe.exists && probe.label.hasPrefix("sheet=tools ") }
     idle(0.6)
     tapAtCentre(app.webViews.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Search or jump to")).firstMatch)
-    let palette = app.otherElements.matching(NSPredicate(format: "label == %@", "Command palette, web dialog")).firstMatch
-    wait("the search sheet", timeout: 10) { palette.exists }
-    idle(1.2)
-    XCTAssertTrue(any("label == %@", "Recent").exists, "an empty search starts with recent work")
-    XCTAssertFalse(any("label BEGINSWITH %@", "Ask @").exists, "no personas in the empty list")
-    XCTAssertFalse(any("label == %@", "Review chains").exists, "no review chains in the empty list")
+    let palette = app.searchFields["Search threads, messages and actions"]
+    wait("one native search field", timeout: 10) { palette.exists && self.app.webViews.searchFields.count == 0 }
+    let rows = app.tables.cells
+    XCTAssertTrue(rows.matching(NSPredicate(format: "label CONTAINS %@", "Recent")).firstMatch.waitForExistence(timeout: 5))
+    XCTAssertFalse(rows.matching(NSPredicate(format: "label CONTAINS %@", "Ask @")).firstMatch.exists)
     shot("search-empty")
-
-    let input = any("label == %@", "Search threads, messages and actions")
-    XCTAssertTrue(input.waitForExistence(timeout: 5))
-    if !app.keyboards.firstMatch.exists { tapAtCentre(input) }
+    if !app.keyboards.firstMatch.exists { tapAtCentre(palette) }
     wait("the keyboard") { self.app.keyboards.firstMatch.exists }
     app.typeText("consecutive")
-    let result = any("label CONTAINS %@", "Count consecutive practice days")
+    let result = rows.matching(NSPredicate(format: "label CONTAINS %@", "Count consecutive practice days")).firstMatch
     wait("a passage from the reply", timeout: 8) { result.exists }
-    XCTAssertTrue(any("label == %@", "In messages").exists)
+    XCTAssertTrue(result.label.contains("In messages"))
     shot("search-passage")
     print("SEARCH-PROOF passage=\(result.label)")
 
