@@ -35,6 +35,8 @@ export interface NativeComposerDockProps {
   editor?: { home: boolean; target: string };
   text: string;
   placeholder: string;
+  /** The field's spoken name when it is not the message (a card's answer). */
+  label?: string;
   running: boolean;
   canStop: boolean;
   stopping: boolean;
@@ -42,6 +44,8 @@ export interface NativeComposerDockProps {
   canSend: boolean;
   /** Files alone can be sent (ADR 0064). */
   hasAttachments: boolean;
+  /** The mic stays off: the bar holds a card's answer, and a transcript belongs to the draft. */
+  voiceOff?: boolean;
   menu: Omit<ComposerMenuInput, "hasText" | "hasRecordings" | "running" | "canStop">;
   /** Tidy up's words while they stream (ADR 0061); null otherwise. */
   tidyStream: TidyStream | null;
@@ -159,12 +163,13 @@ export function NativeComposerDock(props: NativeComposerDockProps) {
   }, []);
 
   const hasText = Boolean(text.trim());
-  const voicePhase: NativeVoicePhase = voiceState.usable || voiceState.phase !== "idle" ? voiceState.phase : "off";
+  const voicePhase: NativeVoicePhase = props.voiceOff ? "off" : voiceState.usable || voiceState.phase !== "idle" ? voiceState.phase : "off";
   const state = useMemo<NativeComposerState>(
     () => ({
       visible: !covered,
       key: draftKey,
       placeholder,
+      ...(props.label ? { label: props.label } : {}),
       running,
       canStop,
       stopping,
@@ -178,7 +183,7 @@ export function NativeComposerDock(props: NativeComposerDockProps) {
         buildComposerMenu({ ...menu, running, canStop, hasText, hasFiles: Boolean(session && hasAttachments), hasRecordings: voiceState.hasSaved })
       )
     }),
-    [session, props.editor?.home, voiceState.reason, covered, draftKey, placeholder, running, canStop, stopping, sending, canSend, hasAttachments, voicePhase, voiceState.elapsed, voiceState.hasSaved, menu, hasText]
+    [session, props.editor?.home, voiceState.reason, covered, draftKey, placeholder, props.label, running, canStop, stopping, sending, canSend, hasAttachments, voicePhase, voiceState.elapsed, voiceState.hasSaved, menu, hasText]
   );
 
   // Send only what changed: the menu is rebuilt on every render of the app.

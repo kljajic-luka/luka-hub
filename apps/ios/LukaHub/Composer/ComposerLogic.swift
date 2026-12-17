@@ -18,6 +18,8 @@ enum ComposerLogic {
     var visible = false
     var key = ""
     var placeholder = ""
+    /// VoiceOver's name for the field when it is not "Message" (a card's answer).
+    var label = ""
     var running = false
     var canStop = false
     var stopping = false
@@ -35,6 +37,7 @@ enum ComposerLogic {
       visible = body["visible"] as? Bool ?? false
       key = body["key"] as? String ?? ""
       placeholder = body["placeholder"] as? String ?? ""
+      label = body["label"] as? String ?? ""
       running = body["running"] as? Bool ?? false
       canStop = body["canStop"] as? Bool ?? false
       stopping = body["stopping"] as? Bool ?? false
@@ -104,6 +107,35 @@ enum ComposerLogic {
     if dictating || shift { return .newline }
     if !hasDraft(text, state) { return .nothing }
     return canSubmit(text: text, state: state) ? .submit : .nothing
+  }
+
+  /// The key the page writes a question card's typed answer under (ADR 0073 F72 A,
+  /// `barAnswerKey` in `apps/web/src/utils/decisions.ts`): the bar is lent, not the draft.
+  static func isAnswerKey(_ key: String) -> Bool {
+    key.hasPrefix("answer:")
+  }
+
+  /// Where the caret was in a draft when the bar was lent to an answer.
+  struct HeldSelection: Equatable {
+    var key: String
+    var text: String
+    var range: NSRange
+  }
+
+  /// What to remember when the field moves from `old` to `new`: a draft's caret, only when the
+  /// bar goes to an answer.
+  static func holdSelection(leaving old: String, for new: String, text: String, range: NSRange) -> HeldSelection? {
+    guard isAnswerKey(new), !isAnswerKey(old), !old.isEmpty else { return nil }
+    return HeldSelection(key: old, text: text, range: range)
+  }
+
+  /// The caret to give back when the field shows `text` for `key` again: the held one, if the
+  /// draft is exactly as it was; else nil (the caret goes to the end, as for any new text).
+  static func restoredSelection(_ held: HeldSelection?, key: String, text: String) -> NSRange? {
+    guard let held, held.key == key, held.text == text else { return nil }
+    let length = (text as NSString).length
+    let start = min(max(0, held.range.location), length)
+    return NSRange(location: start, length: min(max(0, held.range.length), length - start))
   }
 
   static func hasText(_ text: String) -> Bool {

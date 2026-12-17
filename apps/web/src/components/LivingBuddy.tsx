@@ -83,6 +83,8 @@ interface LivingBuddyProps {
   recentlyFinished?: boolean;
   isPendingGrok?: boolean;
   pendingQuestionsCount?: number;
+  /** A plan waits for approval and no question is open (S02): Needs you, like a question. */
+  planWaiting?: boolean;
   isNearBottom?: boolean;
   /** The user is typing in the composer: the buddy holds still. */
   composerTyping?: boolean;
@@ -187,7 +189,8 @@ export function LivingBuddy({
   errorRecoverable,
   recentlyFinished,
   isPendingGrok,
-  pendingQuestionsCount = 0,
+  pendingQuestionsCount: questionsWaiting = 0,
+  planWaiting = false,
   isNearBottom = true,
   composerTyping = false,
   threadId,
@@ -214,6 +217,8 @@ export function LivingBuddy({
   pose,
   returned = null
 }: LivingBuddyProps) {
+  // What waits on Luka: the open questions, or one plan waiting for approval (S02).
+  const pendingQuestionsCount = questionsWaiting > 0 ? questionsWaiting : planWaiting ? 1 : 0;
   const reducedMotion = usePrefersReducedMotion();
   // Calm UI limits every optional effect here (ADR 0066 slice 02); without it they play as before.
   const limited = useCalmUi();
@@ -280,9 +285,10 @@ export function LivingBuddy({
         hasError,
         recentlyFinished: finishActive,
         isPendingGrok,
-        pendingQuestionsCount
+        pendingQuestionsCount: questionsWaiting,
+        planWaiting
       }),
-    [streaming, activity, longWait, partialText, todos, hasError, finishActive, isPendingGrok, pendingQuestionsCount]
+    [streaming, activity, longWait, partialText, todos, hasError, finishActive, isPendingGrok, questionsWaiting, planWaiting]
   );
   // Calm UI's wait (ADR 0066 decision 5): Soot stays as he was for 400 ms, looks at Luka once at
   // 10 s and sits at 60 s, not 12. Each change comes on its own timer, never a polling tick.

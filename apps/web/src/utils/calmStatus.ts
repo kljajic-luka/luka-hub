@@ -16,6 +16,8 @@ export interface CalmStatusInput {
   pendingQuestions: number;
   /** The first waiting question, in its own words. */
   question?: string | null;
+  /** A plan waits for approval and no question is open (S02: the hub's Needs you · plan). */
+  planWaiting?: boolean;
   /** A Grok request is out and no reply is logged. */
   isPendingGrok: boolean;
   /** The run in view ended a moment ago. */
@@ -36,6 +38,7 @@ export interface CalmStatus {
 }
 
 const IDLE: CalmStatus = { kind: "idle", text: "", announce: "" };
+const PLAN_WAITING = "Plan waiting for your approval";
 const QUESTION_MAX = 48;
 
 /** One line of at most 48 characters. */
@@ -67,6 +70,8 @@ export function calmStatus(input: CalmStatusInput): CalmStatus {
     const what = input.pendingQuestions > 1 ? `${input.pendingQuestions} questions` : shortLine(input.question ?? "") || "Answer to continue";
     return { kind: "needs-you", text: `Needs you · ${what}`, announce: `Needs you. ${what}` };
   }
+  // Home, the sidebar and the push say the same words (apps/server/src/needsYou.ts).
+  if (input.planWaiting) return { kind: "needs-you", text: `Needs you · ${PLAN_WAITING}`, announce: `Needs you. ${PLAN_WAITING}` };
   if (input.isPendingGrok) return { kind: "working", text: "Waiting on Grok", announce: "Waiting on Grok" };
   if (input.recentlyFinished) {
     const done = companionDoneText(input.changedFiles);

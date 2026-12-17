@@ -3,7 +3,8 @@ import { ArrowRight, Check, ChevronDown, ChevronUp, HelpCircle, Send } from "luc
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { InteractiveQuestion } from "../types.ts";
 import { useQuestionDraft } from "../utils/questionDrafts.ts";
-import { fillBlanks, formatAnswerReply, OTHER_KEY, resolvedChoices } from "../utils/questionCard.ts";
+import { fillBlanks, formatAnswerReply, OTHER_KEY, ownAnswerName, resolvedChoices, withOwnAnswer } from "../utils/questionCard.ts";
+import type { BarAnswerHost } from "../hooks/useBarAnswer.ts";
 import { hapticFor } from "../utils/haptics.ts";
 import { sendTargetLabel, type SendTarget } from "../utils/sendTargets.ts";
 import { showNativeMenuFrom } from "../commands/nativeMenus.ts";
@@ -34,6 +35,13 @@ interface InteractiveQuestionCardProps {
    * Needs you jumps to, and takes keyboard focus when it appears and nothing is being typed.
    */
   threadCard?: boolean;
+  /** The thread the card is in: a borrowed bar answers this card in this thread only. */
+  threadId?: string;
+  /**
+   * On a phone, "Write my own answer" borrows the message bar (ADR 0073 F72 A): no field in
+   * the card, so no second keyboard bar and no page pan. Absent on the Mac.
+   */
+  answerInBar?: BarAnswerHost;
 }
 
 function focusComposer(): boolean {
@@ -52,7 +60,9 @@ export function InteractiveQuestionCard({
   sendTargets,
   submitLabel,
   secondaryAction,
-  threadCard = false
+  threadCard = false,
+  threadId,
+  answerInBar
 }: InteractiveQuestionCardProps) {
   const [draft, updateDraft] = useQuestionDraft(messageId);
   const selected = draft.selected;
@@ -146,6 +156,8 @@ export function InteractiveQuestionCard({
   }
 
   function choose(q: InteractiveQuestion, label: string) {
+    // Picking an option instead: the bar goes back to the thread's draft.
+    if (barTicket.current !== null && holding(q)) releaseBar?.(barTicket.current);
     pick(q, label);
     if (batch && !q.multiSelect) advance();
   }
@@ -158,8 +170,11 @@ export function InteractiveQuestionCard({
     else navigate(-1);
   }
 
-  async function handleSubmit(target?: SendTarget) {
-    if (!allAnswered || disabled || submitLock.current || (batch && !review)) return;
+  /** Sends the card. Resolves to why it did not go, or null once the hub took it. */
+  async function handleSubmit(target?: SendTarget): Promise<string | null> {
+    if (batch && !review) return "Review the answers first.";
+    if (!allAnswered) return "Choose the missing answers first.";
+    if (disabled || submitLock.current) return "Already sending.";
     submitLock.current = true;
     const answers = Object.fromEntries(questions.map((q, i) => [q.id, q.multiSelect ? choices[i] : choices[i][0]]));
     setSubmitting(true);
@@ -168,14 +183,56 @@ export function InteractiveQuestionCard({
     hapticFor("question-submit");
     try {
       await onSubmitAnswers(messageId, answers, formatAnswerReply(questions, answers), target?.agent);
+      return null;
     } catch (err) {
-      setSubmitError(err instanceof Error ? err.message : "Could not send answers.");
+      const message = err instanceof Error ? err.message : "Could not send answers.";
+      setSubmitError(message);
+      return message;
     } finally {
       submitLock.current = false;
       setSubmitting(false);
       setSendingTo(null);
     }
   }
+
+  // Answer in the bar (ADR 0073 F72 A). The bar holds one question of this card at a time.
+  const inBar = threadCard && threadId && answerInBar ? answerInBar : null;
+  const barTicket = useRef<number | null>(null);
+  const holding = (q: InteractiveQuestion) =>
+    Boolean(inBar?.holder && inBar.holder.messageId === messageId && inBar.holder.questionId === q.id);
+  // The bar's send acts on the card as it is now: a batch moves on, one question sends.
+  const fromBar = useRef<() => Promise<string | null>>(async () => null);
+  fromBar.current = async () => {
+    if (!batch) return handleSubmit();
+    if (!choices[index]?.length) return "Write an answer first.";
+    advance();
+    return null;
+  };
+  function focusOwnAnswer(questionId: string) {
+    cardRef.current?.querySelector<HTMLElement>(`[data-own-answer="${CSS.escape(questionId)}"]`)?.focus({ preventScroll: true });
+  }
+  function borrowBar(q: InteractiveQuestion) {
+    if (!inBar || !threadId || disabled) return;
+    // Words already written for it are the pick again.
+    if (customText[q.id]?.trim() && !selected[q.id]?.includes(OTHER_KEY)) pick(q, OTHER_KEY);
+    barTicket.current = inBar.borrow({
+      threadId, messageId, questionId: q.id, question: q.question, multiSelect: Boolean(q.multiSelect),
+      submit: () => fromBar.current(),
+      onCancel: () => focusOwnAnswer(q.id)
+    });
+  }
+  const releaseBar = inBar?.release;
+  // Another question on screen, or the card is gone (answered, replaced, left): the bar goes back.
+  const shownQuestion = current?.id;
+  const holdsShown = current ? holding(current) : false;
+  useEffect(() => {
+    const ticket = barTicket.current;
+    if (ticket === null || !releaseBar) return;
+    return () => {
+      barTicket.current = null;
+      releaseBar(ticket);
+    };
+  }, [releaseBar, shownQuestion, review, folded, holdsShown]);
 
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
     if (e.metaKey || e.ctrlKey || e.altKey || e.nativeEvent.isComposing || e.defaultPrevented) return;
@@ -368,6 +425,25 @@ export function InteractiveQuestionCard({
                   })}
 
                   {/* A typed answer: always there, so choosing it never grows the card. */}
+                  {inBar ? (
+                    <button
+                      type="button"
+                      data-own-answer={q.id}
+                      disabled={busy || submitting}
+                      // A plain button: it opens the bar, it does not toggle. The name says whether it is the pick.
+                      aria-label={ownAnswerName({ text: customText[q.id] ?? "", question: q.question, chosen: otherSelected, held: holding(q) })}
+                      onClick={() => borrowBar(q)}
+                      className={`flex min-h-[44px] w-full items-center gap-2.5 rounded-lg border px-2.5 py-2 text-left transition-colors motion-reduce:transition-none ${
+                        holding(q) || otherSelected ? "border-accent-fg bg-accent-tint" : "border-hairline bg-surface-raised"
+                      }`}
+                    >
+                      <OptionMark index={otherNumber} active={otherSelected && Boolean(customText[q.id]?.trim())} multi={Boolean(q.multiSelect)} />
+                      <span className={`min-w-0 flex-1 [overflow-wrap:anywhere] text-ui ${customText[q.id]?.trim() ? "font-medium text-fg" : "text-fg-3"}`}>
+                        {customText[q.id]?.trim() || "Write my own answer"}
+                      </span>
+                      {holding(q) && <span className="shrink-0 text-caption font-medium text-accent-fg">In the message bar</span>}
+                    </button>
+                  ) : (
                   <label
                     className={`flex min-h-[44px] w-full cursor-text items-center gap-2.5 rounded-lg border px-2.5 transition-colors motion-reduce:transition-none focus-within:border-accent-fg ${
                       otherSelected ? "border-accent-fg bg-accent-tint" : "border-hairline bg-surface-raised"
@@ -384,19 +460,12 @@ export function InteractiveQuestionCard({
                       onClick={() => { if (!otherSelected && customText[q.id]?.trim()) pick(q, OTHER_KEY); }}
                       onChange={(e) => {
                         const val = e.target.value;
-                        updateDraft((prev) => {
-                          const current = prev.selected[q.id] ?? [];
-                          const withOther = current.includes(OTHER_KEY) ? current : q.multiSelect ? [...current, OTHER_KEY] : [OTHER_KEY];
-                          return {
-                            ...prev,
-                            selected: { ...prev.selected, [q.id]: withOther },
-                            customText: { ...prev.customText, [q.id]: val }
-                          };
-                        });
+                        updateDraft((prev) => withOwnAnswer(prev, q, val));
                       }}
                       className="h-9 min-w-0 flex-1 bg-transparent text-base sm:text-ui text-fg placeholder:text-fg-3 focus:outline-none"
                     />
                   </label>
+                  )}
                 </div>
               </div>
             );

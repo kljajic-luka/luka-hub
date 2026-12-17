@@ -66,7 +66,7 @@ export function createFinalize(t: TurnEngine): Pick<TurnEngine, "finalizeComplet
       opts.thread?.title.startsWith("Kickoff:")
         ? parseKickoffReply(cleanedText, questions)
         : null;
-    const kickoffPlan = kickoffParsed ? toKickoffPlanMeta(kickoffParsed) : null;
+    let kickoffPlan = kickoffParsed ? toKickoffPlanMeta(kickoffParsed) : null;
 
     const outputs = opts.adapterIsStub
       ? []
@@ -353,7 +353,7 @@ export function createFinalize(t: TurnEngine): Pick<TurnEngine, "finalizeComplet
         output: cleanedText
       });
       if (!opts.pending) {
-        await t.syncKickoffStateFromReply({
+        const savedTo = await t.syncKickoffStateFromReply({
           workspace: opts.workspace,
           store: opts.store,
           thread: opts.thread,
@@ -361,6 +361,11 @@ export function createFinalize(t: TurnEngine): Pick<TurnEngine, "finalizeComplet
           questions,
           precomputedPlan: kickoffParsed
         });
+        // The card names where the plan went only once it is there (ADR 0075 F34).
+        if (savedTo && kickoffPlan && savedMessageId) {
+          kickoffPlan = { ...kickoffPlan, savedTo };
+          db.updateMessageMetadata(savedMessageId, { kickoffPlan });
+        }
       }
     }
 

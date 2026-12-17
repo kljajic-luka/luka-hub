@@ -65,7 +65,7 @@ interface TurnExtras {
     cleanedText: string;
     questions: InteractiveQuestion[];
     precomputedPlan?: KickoffPlan | null;
-  }): Promise<void>;
+  }): Promise<string | null>;
   waitThenStartResearchDecisionTurn(runId: string, since: number): void;
 }
 

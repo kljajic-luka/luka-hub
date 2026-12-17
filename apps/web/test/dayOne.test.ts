@@ -186,15 +186,16 @@ describe("Day one kickoff plan card and Step 1 build transition", () => {
       onSubmitGrokReply: async () => undefined, onOpenFileDiff: () => undefined, onOpenOutput: () => undefined,
       onSaveWhatWeLearned: () => undefined, onAnswerQuestions: async () => undefined
     }));
-    expect(html).toContain("First plan");
+    expect(html).toContain("Waiting for your approval");
+    expect(html).toContain("Review plan");
     expect(html).toContain("Start building");
-    expect(html).toContain("Switches to Edit in an isolated worktree");
+    expect(html).toContain("Switches to Edit and builds in a separate copy");
     expect(html).not.toContain("Save what we learned?");
 
     const startedHtml = renderToStaticMarkup(createElement(KickoffPlanCard, {
-      plan, busy: false, buildStarted: true, hasUnansweredQuestions: false, mode: "edit", canStartBuild: true, onStartBuilding: async () => undefined
+      plan, busy: false, buildStarted: true, hasUnansweredQuestions: false, waiting: false, mode: "edit", canStartBuild: true, onStartBuilding: async () => undefined
     }));
-    expect(startedHtml).toContain("First plan · Started");
+    expect(startedHtml).toContain("Plan · Started");
     expect(startedHtml).not.toContain("Start building");
   });
 });

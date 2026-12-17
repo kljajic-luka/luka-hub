@@ -9,6 +9,7 @@
  *                `lukaApp` `{cmd: "composerText", key, text, focus}`  the page changed the text
  *                `lukaApp` `{cmd: "composerTidy", key, phase, text, settled}`  Tidy up streams (version 2)
  *                `lukaApp` `{cmd: "composerHold"}`           this tap must not take the keyboard away
+ *                `lukaApp` `{cmd: "composerBlur"}`           the keyboard goes (an answer in the bar was cancelled)
  *   app → page   `window.__lukaComposer(message)`            text typed, send, stop, mic, a menu pick
  *
  * The app says it has the bar by setting `window.__lukaNativeComposer` before the page loads,
@@ -44,6 +45,8 @@ export interface NativeComposerState {
   /** The draft this text belongs to (the thread id, or the new-thread key). */
   key: string;
   placeholder: string;
+  /** VoiceOver's name for the field when it is not "Message" (a card's answer). An older app ignores it. */
+  label?: string;
   /** A run is working in this thread: Return queues, the empty send button stops. */
   running: boolean;
   canStop: boolean;
@@ -280,6 +283,11 @@ export function focusNativeComposer(win?: Window): void {
   post({ cmd: "composerFocus" }, win);
 }
 
+/** Takes the keyboard away from the native field. An older app ignores it. */
+export function blurNativeComposer(win?: Window): void {
+  post({ cmd: "composerBlur" }, win);
+}
+
 /**
  * Keeps the keyboard up for the tap that is landing now. A tap in the page normally takes the
  * focus from the native field; the buttons that only change its text (Cancel, Undo, Restore)
@@ -375,6 +383,8 @@ export interface ComposerMenuInput {
   contextFraction: number | null;
   /** Test-only flag enabling attachment picker items in the native ＋ menu. */
   attachmentsEnabled?: boolean;
+  /** The bar holds a card's typed answer (ADR 0073 F72 A): nothing to attach, pick or tidy. */
+  answering?: boolean;
 }
 
 /**
@@ -391,6 +401,7 @@ export function runningComposerActions(running: boolean, canStop: boolean, hasDr
 }
 
 export function buildComposerMenu(i: ComposerMenuInput): NativeMenuItem[] {
+  if (i.answering) return [];
   const items = runningComposerActions(i.running, i.canStop, i.hasText || Boolean(i.hasFiles));
 
   if (i.attachmentsEnabled) {

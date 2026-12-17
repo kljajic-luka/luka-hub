@@ -243,6 +243,8 @@ export interface KickoffPlanMeta {
   v1Summary: string | null;
   startingStep: string | null;
   nextSteps: string[];
+  /** Where the plan was written in the project, set only after the write landed (ADR 0075 F34). */
+  savedTo?: string;
 }
 
 export function toKickoffPlanMeta(plan: KickoffPlan): KickoffPlanMeta | null {

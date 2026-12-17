@@ -43,16 +43,25 @@ struct ComposerTextView: UIViewRepresentable {
     // to the newly selected thread. On the same route, an IME owns its marked range.
     if context.coordinator.key != model.state.key {
       view.unmarkText()
+      // Lent to a card's answer: the draft's caret waits for the bar to come back.
+      if let held = ComposerLogic.holdSelection(leaving: context.coordinator.key, for: model.state.key,
+                                                text: view.text ?? "", range: view.selectedRange) {
+        context.coordinator.heldSelection = held
+      }
       context.coordinator.key = model.state.key
     }
     if view.placeholderLabel.text != placeholder { view.placeholderLabel.text = placeholder }
+    let spoken = model.state.label.isEmpty ? "Message" : model.state.label
+    if view.accessibilityLabel != spoken { view.accessibilityLabel = spoken }
     // Only a change from the page replaces what is in the field; typing never round-trips.
     // While Tidy up streams the field shows the stream; its end puts `model.text` in.
     if !view.isTidying, view.markedTextRange == nil, context.coordinator.appliedRevision != model.textRevision {
       context.coordinator.appliedRevision = model.textRevision
+      let restored = ComposerLogic.restoredSelection(context.coordinator.heldSelection, key: model.state.key, text: model.text)
+      if restored != nil || context.coordinator.heldSelection?.key == model.state.key { context.coordinator.heldSelection = nil }
       if view.text != model.text {
         view.text = model.text
-        view.selectedRange = NSRange(location: (model.text as NSString).length, length: 0)
+        view.selectedRange = restored ?? NSRange(location: (model.text as NSString).length, length: 0)
         view.refreshPlaceholder()
         view.invalidateIntrinsicContentSize()
       }
@@ -79,6 +88,7 @@ struct ComposerTextView: UIViewRepresentable {
     let model: ComposerModel
     var appliedRevision = 0
     var key: String
+    var heldSelection: ComposerLogic.HeldSelection?
 
     init(model: ComposerModel) {
       self.model = model

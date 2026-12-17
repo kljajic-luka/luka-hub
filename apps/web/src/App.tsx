@@ -83,7 +83,9 @@ import { POLL_RUNS_EVENT, lockScreenStep } from "./utils/runActivity.ts";
 import { composerKeyAction } from "./utils/composerKeys.ts";
 import { composerPlaceholder } from "./utils/composerPlaceholder.ts";
 import { ClaudeRecovery, useClaudeConnection } from "./components/ClaudeConnection.tsx";
-import { focusNativeComposer, hasCalmComposer, hasNativeComposer, runningComposerActions } from "./utils/nativeComposer.ts";
+import { blurNativeComposer, focusNativeComposer, hasCalmComposer, hasNativeComposer, runningComposerActions } from "./utils/nativeComposer.ts";
+import { decisionWait, isLiveQuestionCard } from "./utils/decisions.ts";
+import { useBarAnswer } from "./hooks/useBarAnswer.ts";
 import { useNativeThreadBack, usePrewarmNativeSheet } from "./hooks/useNativeSheet.ts";
 import { calmPhoneSupported, hasNativeSheet } from "./utils/nativeSheet.ts";
 import { hasNativeNav, nextSource, phoneDestination, type NavGo } from "./utils/nativeNav.ts";
@@ -94,6 +96,7 @@ import { NotifyWhenDone } from "./components/NotifyWhenDone.tsx";
 import { isIphoneApp, readLeftAt, reopenLimitMs, reopensOnHome, writeLeftAt } from "./utils/reopenRule.ts";
 import { ProjectThreadsSheet } from "./components/ProjectThreadsSheet.tsx";
 import { NativeComposerDock } from "./components/composer/NativeComposerDock.tsx";
+import { AnswerEdge, AnswerField } from "./components/composer/AnswerInBar.tsx";
 import { QueueChips } from "./components/composer/QueueChips.tsx";
 import { loadQueuedTexts, safeLocalStorage, saveQueuedTexts } from "./utils/queuedTexts.ts";
 import type { MountHistory } from "./hooks/useThreadHistory.ts";
@@ -3855,6 +3858,10 @@ export function App() {
       if (runsByThreadRef.current[targetThread.id]) {
         throw new Error("Wait for the active turn to finish, then try again.");
       }
+      // Only the card the thread waits on takes an answer; the hub checks the same (`assertPending`).
+      if (!isLiveQuestionCard(messagesByThreadRef.current[targetThread.id] ?? [], messageId)) {
+        throw new Error("This question was answered or replaced. Nothing was sent.");
+      }
       let accepted = false;
       const turnAgent = targetAgent ?? getAgentForThread(targetThread);
       const result = await runStreamingTurn({
@@ -4889,6 +4896,24 @@ export function App() {
   // Inside the iPhone app the composer is a native bar (ADR 0048 F4); the page keeps the rules.
   const nativeComposer = hasNativeComposer();
   const phoneBar = phone && !jobPage && (!nativeComposer || hasCalmComposer());
+  // A phone's bar lends itself to a card's typed answer (ADR 0073 F72 A); the Mac keeps the field in the card.
+  const { host: answerHost, answer: barAnswer } = useBarAnswer({
+    enabled: (nativeComposer && !jobPage) || phoneBar,
+    threadId: viewMode === "thread" ? activeThreadId : null,
+    draftKey,
+    draftText: prompt,
+    field: composerRef
+  });
+  const barAnswerKeyNow = barAnswer?.key ?? null;
+  // The native bar takes the caret once it holds the answer: its effects ran first, as a child's do.
+  useEffect(() => {
+    if (barAnswerKeyNow && nativeComposer) focusNativeComposer();
+  }, [barAnswerKeyNow, nativeComposer]);
+  const cancelBarAnswer = useCallback(() => {
+    if (nativeComposer) blurNativeComposer();
+    barAnswer?.cancel();
+  }, [barAnswer, nativeComposer]);
+  const refuseAnswerFiles = useCallback(() => showToast("An answer cannot carry files. Send them in a message after it."), [showToast]);
   const tidyRowProps = {
     stream: tidyStreamHere,
     current: prompt,
@@ -5471,6 +5496,8 @@ export function App() {
         : null;
     const contextMsg = streamingMsg ?? lastAssistant;
     const pendingQuestionsCount = streamingMsg || viewMode !== "thread" ? 0 : pendingQuestionCount(messages);
+    // S02: a plan waiting for approval is Needs you here too, as on Home and in the sidebar.
+    const planWaiting = !streamingMsg && viewMode === "thread" && decisionWait(messages)?.kind === "plan";
     const isPendingGrok =
       !streamingMsg &&
       pendingGrokRequests.some((r) => r.threadId === activeThreadId && r.status === "pending");
@@ -5482,6 +5509,7 @@ export function App() {
     const canOfferDistill =
       isRecentlyFinished &&
       pendingQuestionsCount === 0 &&
+      !planWaiting &&
       !isPendingGrok &&
       shouldOfferDistill({
         threadId: activeThreadId,
@@ -5512,6 +5540,7 @@ export function App() {
         errorRecoverable,
         pendingQuestions: pendingQuestionsCount,
         question: pendingQuestionsCount > 0 ? pendingBatch(messages)?.metadata?.questions?.[0]?.question : null,
+        planWaiting,
         isPendingGrok,
         recentlyFinished: isRecentlyFinished,
         changedFiles: contextMsg?.metadata?.changedFiles?.length ?? 0,
@@ -5535,7 +5564,7 @@ export function App() {
         ? openReturned
         : away
           ? jumpToLatest
-          : status.kind === "needs-you" && pendingQuestionsCount > 0
+          : status.kind === "needs-you" && (pendingQuestionsCount > 0 || planWaiting)
             ? () => jumpToQuestion(true)
             : status.kind === "done" && wrapUpOffer
               ? () => void handleSaveWhatWeLearned()
@@ -5576,6 +5605,7 @@ export function App() {
         recentlyFinished={isRecentlyFinished}
         isPendingGrok={isPendingGrok}
         pendingQuestionsCount={pendingQuestionsCount}
+        planWaiting={planWaiting}
         isNearBottom={isNearBottom}
         threadId={activeThreadId}
         workspaceId={activeWorkspaceId}
@@ -6351,6 +6381,7 @@ export function App() {
                       onSaveWhatWeLearned={handleSaveWhatWeLearned}
                       onAnswerQuestions={handleAnswerQuestions}
                       sendTargets={questionSendTargets}
+                      answerInBar={answerHost}
                       researchRuns={activeResearchRuns}
                       researchWeeklyRuns={activeResearchWeeklyRuns}
                       threadOutputs={outputs}
@@ -6545,15 +6576,15 @@ export function App() {
                 {selectedAgent === "claude" && <ClaudeRecovery />}
                 {!phoneBar && !blockedClaude && !jobPage && <HomeSoot.Provider value={homeB}>{renderLivingBuddy()}</HomeSoot.Provider>}
 
-                {nativeComposer && tidyHere && <TidyRow {...tidyRowProps} state={tidyHere} placement="dock" />}
-                {nativeComposer && missingBytesKey === attachmentStripKey && (
+                {nativeComposer && tidyHere && !barAnswer && <TidyRow {...tidyRowProps} state={tidyHere} placement="dock" />}
+                {nativeComposer && !barAnswer && missingBytesKey === attachmentStripKey && (
                   <MissingBytesNotice
                     placement="dock"
                     onChoose={() => openAttachmentPicker("files")}
                     onDismiss={() => setMissingBytesKey(null)}
                   />
                 )}
-                {nativeComposer && stripHere && (stripHere.tiles.length > 0 || stripHere.undo) && (
+                {nativeComposer && !barAnswer && stripHere && (stripHere.tiles.length > 0 || stripHere.undo) && (
                   <AttachmentTileStrip
                     state={stripHere}
                     placement="dock"
@@ -6571,7 +6602,7 @@ export function App() {
                 {phoneBar && (
                   <div className="phone-composer-edge" data-phone-edge>
                     {!blockedClaude && <HomeSoot.Provider value={homeB}>{renderLivingBuddy()}</HomeSoot.Provider>}
-                    <div className="phone-destination">
+                    {barAnswer ? <AnswerEdge answer={{ ...barAnswer, cancel: cancelBarAnswer }} placement="edge" /> : <div className="phone-destination">
                       {homeB ? renderComposerPlus(true) : (
                         <button type="button" className="home-project" aria-label={"Project: " + activeWorkspace.name + ". Browse projects"}
                           onClick={() => openPhoneProjects({ view: "projects" })}>
@@ -6580,22 +6611,25 @@ export function App() {
                         </button>
                       )}
                       {renderAgentBar()}
-                    </div>
+                    </div>}
                   </div>
                 )}
+                {nativeComposer && !phoneBar && barAnswer && <AnswerEdge answer={{ ...barAnswer, cancel: cancelBarAnswer }} placement="dock" />}
                 {nativeComposer ? (
                   <NativeComposerDock
                     editor={phoneBar ? { home: homeB, target: JSON.stringify([activeWorkspaceId, selectedAgent, selectedPersona,
                       accountsState.accounts?.find(a => a.agent === selectedAgent)?.selection, activeThread?.mode]) } : undefined}
-                    draftKey={draftKey}
-                    text={prompt}
-                    placeholder={composerPlaceholderText}
-                    running={composerRunning}
-                    canStop={Boolean(activeRunId)}
-                    stopping={stopping}
-                    sending={sending}
-                    canSend={!awaitingHistory && !blockedClaude}
-                    hasAttachments={hasFiles}
+                    draftKey={barAnswer?.key ?? draftKey}
+                    text={barAnswer ? barAnswer.text : prompt}
+                    placeholder={barAnswer ? "Your answer" : composerPlaceholderText}
+                    label={barAnswer ? `Your answer to ${barAnswer.question}` : undefined}
+                    running={!barAnswer && composerRunning}
+                    canStop={!barAnswer && Boolean(activeRunId)}
+                    stopping={!barAnswer && stopping}
+                    sending={barAnswer ? barAnswer.sending : sending}
+                    canSend={barAnswer ? !barAnswer.sending : !awaitingHistory && !blockedClaude}
+                    hasAttachments={!barAnswer && hasFiles}
+                    voiceOff={Boolean(barAnswer)}
                     menu={{
                       agents: (["claude", "codex", "antigravity", "grok"] as const)
                         .map((id) => ({ id, telemetry: telemetry?.agents.find((a) => a.id === id) }))
@@ -6608,16 +6642,17 @@ export function App() {
                       editLocked: activeWorkspace.kind === "brain" || activeWorkspace.kind === "scratch",
                       tidyWorking: tidyRunning,
                       contextFraction: activeThread && messages.length > 0 && contextFraction >= 0.01 ? contextFraction : null,
-                      attachmentsEnabled
+                      attachmentsEnabled,
+                      answering: Boolean(barAnswer)
                     }}
-                    tidyStream={tidyStreamHere}
-                    tidyOpen={Boolean(tidyHere)}
-                    onText={handlePromptChange}
-                    onSubmit={(options) => handleSend(undefined, options)}
+                    tidyStream={barAnswer ? null : tidyStreamHere}
+                    tidyOpen={!barAnswer && Boolean(tidyHere)}
+                    onText={barAnswer ? barAnswer.setText : handlePromptChange}
+                    onSubmit={(options) => barAnswer ? barAnswer.submit(options.accepted) : handleSend(undefined, options)}
                     onStop={() => stopGeneration(activeThreadId)}
                     onMenu={handleNativeComposerMenu}
                     onTyping={markComposerTyping}
-                    onNativeAttachFiles={handleNativeAttachFiles}
+                    onNativeAttachFiles={barAnswer ? refuseAnswerFiles : handleNativeAttachFiles}
                     onNativeAttachUnavailable={handleNativeAttachUnavailable}
                     voice={{
                       onTranscript: handleVoiceTranscript,
@@ -6627,6 +6662,8 @@ export function App() {
                       threadId: activeThreadId
                     }}
                   />
+                ) : barAnswer ? (
+                  <AnswerField answer={{ ...barAnswer, cancel: cancelBarAnswer }} fieldClassName={CALM_COMPOSER_TEXT} />
                 ) : (
                 <form
                   data-craft="composer"

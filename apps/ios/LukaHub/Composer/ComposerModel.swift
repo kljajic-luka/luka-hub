@@ -13,6 +13,7 @@ import WebKit
 /// | composerTidy  | `key`, `phase`, `text`, `settled` | Tidy up streams: `start` dims and locks the field, `text` shows the words so far, `end` gives the field back, `release` (the row closed) lets the bar size to its text again |
 /// | composerFocus | —                            | puts the caret in the field                    |
 /// | composerHold  | —                            | the tap landing now leaves the keyboard up     |
+/// | composerBlur  | —                            | the keyboard goes (a card's answer was cancelled) |
 ///
 /// App → page: `window.__lukaComposer({type, …})` with `text`, `submit`, `stop`, `mic`,
 /// `micPrepare`, `menu` and `focus` (see `apps/web/src/utils/nativeComposer.ts`), and
@@ -128,6 +129,8 @@ final class ComposerModel: ObservableObject {
       focus()
     case "composerHold":
       heldUntil = Date().addingTimeInterval(Self.holdTime)
+    case "composerBlur":
+      blur()
     default:
       break
     }

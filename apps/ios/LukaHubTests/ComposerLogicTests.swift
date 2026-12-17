@@ -244,4 +244,30 @@ final class ComposerLogicTests: XCTestCase {
     drafts.set("x", for: "")
     XCTAssertNil(defaults.dictionary(forKey: ComposerDrafts.key))
   }
+  // MARK: a card's answer in the bar (ADR 0073 F72 A)
+
+  func testTheDraftsCaretWaitsWhileTheBarHoldsAnAnswer() {
+    let answer = "answer:m1:q1"
+    XCTAssertTrue(ComposerLogic.isAnswerKey(answer))
+    XCTAssertFalse(ComposerLogic.isAnswerKey("t1"))
+    let range = NSRange(location: 4, length: 3)
+    // Only lending the bar to an answer holds the caret: thread to thread does not.
+    XCTAssertNil(ComposerLogic.holdSelection(leaving: "t1", for: "t2", text: "half a thought", range: range))
+    XCTAssertNil(ComposerLogic.holdSelection(leaving: answer, for: "answer:m1:q2", text: "", range: range))
+    let held = ComposerLogic.holdSelection(leaving: "t1", for: answer, text: "half a thought", range: range)
+    XCTAssertEqual(held, ComposerLogic.HeldSelection(key: "t1", text: "half a thought", range: range))
+    // Back to the same, untouched draft: the same caret and selection.
+    XCTAssertEqual(ComposerLogic.restoredSelection(held, key: "t1", text: "half a thought"), range)
+    // Another thread, or a draft another device changed meanwhile: the caret goes to the end as before.
+    XCTAssertNil(ComposerLogic.restoredSelection(held, key: "t2", text: "half a thought"))
+    XCTAssertNil(ComposerLogic.restoredSelection(held, key: "t1", text: "half a thought, finished"))
+    XCTAssertNil(ComposerLogic.restoredSelection(nil, key: "t1", text: "half a thought"))
+  }
+
+  func testTheAnswersSpokenNameAndAnOlderPagesState() {
+    var s = ComposerLogic.State(["visible": true, "key": "answer:m1:q1", "label": "Your answer to Which click?"])
+    XCTAssertEqual(s.label, "Your answer to Which click?")
+    s = ComposerLogic.State(["visible": true, "key": "t1"])
+    XCTAssertEqual(s.label, "", "an older page sends no label: the field stays \"Message\"")
+  }
 }

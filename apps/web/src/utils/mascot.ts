@@ -99,6 +99,8 @@ export function deriveMascotMood(opts: {
   recentlyFinished?: boolean;
   isPendingGrok?: boolean;
   pendingQuestionsCount?: number;
+  /** A plan waits for approval and no question is open (S02). */
+  planWaiting?: boolean;
 }): MascotMood {
   if (opts.hasError) {
     const lastTool = [...opts.activity].reverse().find((a) => a.kind === "tool");
@@ -120,6 +122,10 @@ export function deriveMascotMood(opts: {
       narration: `I need your pick on ${n} ${n === 1 ? "question" : "questions"}.`,
       tone: "amber"
     };
+  }
+
+  if (opts.planWaiting) {
+    return { state: "waiting", narration: "The plan is ready. Review it before I start.", tone: "amber" };
   }
 
   if (opts.isPendingGrok) {

@@ -51,6 +51,28 @@ export function answerRecord(
   };
 }
 
+/**
+ * Typing an answer of his own picks it: alone on a single choice, beside the others on a
+ * multiple one. The card's field and the borrowed message bar (ADR 0073 F72 A) both write here.
+ */
+export function withOwnAnswer(prev: QuestionDraft, q: Pick<InteractiveQuestion, "id" | "multiSelect">, text: string): QuestionDraft {
+  const current = prev.selected[q.id] ?? [];
+  const withOther = current.includes(OTHER_KEY) ? current : q.multiSelect ? [...current, OTHER_KEY] : [OTHER_KEY];
+  return { ...prev, selected: { ...prev.selected, [q.id]: withOther }, customText: { ...prev.customText, [q.id]: text } };
+}
+
+/**
+ * The spoken name of the phone's own-answer row, which opens the message bar. It starts with
+ * the words on screen (WCAG 2.5.3), so "Tap Write my own answer" works in Voice Control, and
+ * it says whether the typed answer is the pick without exposing a toggle.
+ */
+export function ownAnswerName(input: { text: string; question: string; chosen: boolean; held: boolean }): string {
+  const text = input.text.trim();
+  if (!text) return `Write my own answer in the message bar, to ${input.question}`;
+  const mine = `Your own answer${input.chosen ? ", chosen" : ""}`;
+  return input.held ? `${text}, in the message bar. ${mine}` : `${text}. ${mine}. Edit in the message bar`;
+}
+
 /** The row the thread view rests on after an answer is sent: the record, not a bubble. */
 export const answersPromptKey = (messageId: string) => `answers-${messageId}`;
 
