@@ -122,7 +122,8 @@ export function readingStreamChunks(text = READING_ANSWER) {
   return chunks;
 }
 
-export function writeReadingStream(file, { seconds = 24, leadMs = 0 } = {}) {
+/** `fenceHoldMs` pauses right after "```y", so a recording at a few frames a second can show the label. */
+export function writeReadingStream(file, { seconds = 24, leadMs = 0, fenceHoldMs = 0 } = {}) {
   const conv = "conv-reading-1";
   const chunks = readingStreamChunks();
   const gap = Math.max(0, Math.round((seconds * 1000) / chunks.length) - 15);
@@ -134,7 +135,7 @@ export function writeReadingStream(file, { seconds = 24, leadMs = 0 } = {}) {
   if (leadMs > 0) lines.push({ replay: { sleep: leadMs } });
   for (const delta of chunks) {
     lines.push({ event: "step_update", step_update: { conversation_id: conv, step_index: 1, state: "ACTIVE", step_type: "agent_response", text_delta: delta } });
-    lines.push({ replay: { sleep: gap } });
+    lines.push({ replay: { sleep: gap + (delta.endsWith("`y") ? fenceHoldMs : 0) } });
   }
   lines.push({ event: "result", result: { conversation_id: conv, status: "SUCCESS", response: READING_ANSWER, duration_seconds: seconds, num_turns: 1, usage: { input_tokens: 1000, output_tokens: 600, total_tokens: 1600 } } });
   fs.writeFileSync(file, `${lines.map((l) => JSON.stringify(l)).join("\n")}\n`);

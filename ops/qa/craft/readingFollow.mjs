@@ -1,4 +1,4 @@
-/* global document, getSelection, performance, requestAnimationFrame, ResizeObserver, window, NodeFilter */
+/* global document, getSelection, Response, performance, requestAnimationFrame, ResizeObserver, window, NodeFilter */
 /**
  * Session 11b reading probes (ADR 0073 F01 B and F04 A, audit S07), shared by the craft check
  * `reading-follow` and `ops/qa/reading-follow.mjs`. Chromium at 390 px with touch emulation:
@@ -10,6 +10,7 @@
  * language label shown, and the last fragment after the stream ends.
  */
 import { closeCalmPage, openCalmPage } from "./calmPage.mjs";
+import { openSampleThread } from "../openThread.mjs";
 import { writeLongStream, writeReadingStream } from "../fixtures/longStream.mjs";
 
 const MAIN = `document.querySelector('main[aria-label="Conversation"]')`;
@@ -212,14 +213,69 @@ function readingInPage(finishedIds, maxMs) {
   });
 }
 
+/**
+ * Prepends `turns` finished turns to every thread the page loads, before the app's own code runs,
+ * so a long history stays through the send, the stream and every refetch.
+ */
+function longHistoryInPage(turns) {
+  const at = (i, k) => new Date(Date.parse("2026-12-01T09:00:00Z") + i * 60000 + k * 1000).toISOString();
+  const fake = [];
+  for (let i = 0; i < turns; i += 1) {
+    fake.push({ id: `qa-hu${i}`, role: "user", content: `Step ${i}: tighten the cache key for job ${i}.`, createdAt: at(i, 0) });
+    fake.push({
+      id: `qa-ha${i}`, role: "assistant", agent: "antigravity", createdAt: at(i, 30), metadata: { durationMs: 42000 },
+      content: `Changed the key for job ${i} to hash only the lockfile.\n\n- restore keys keep a partial hit\n- tests pass\n\nThe next run should restore in a few seconds.`
+    });
+  }
+  const orig = window.fetch;
+  window.fetch = async (url, init) => {
+    const res = await orig(url, init);
+    if ((init?.method ?? "GET") !== "GET" || !/\/api\/threads\/[^/?]+(\?|$)/.test(String(url))) return res;
+    const body = await res.clone().json().catch(() => null);
+    if (!body || !Array.isArray(body.messages)) return res;
+    const thread = body.messages[0]?.threadId;
+    body.messages = [...fake.map((m) => ({ ...m, threadId: thread })), ...body.messages];
+    return new Response(JSON.stringify(body), { status: res.status, headers: { "content-type": "application/json" } });
+  };
+}
+
+/** From the newest turn's first paint: how far it moves while older turns mount above it. */
+function openInPage(ms) {
+  return new Promise((resolve) => {
+    let first = null;
+    let maxMove = 0;
+    let end = Infinity;
+    let main = null;
+    const frame = () => {
+      main = document.querySelector('main[aria-label="Conversation"]');
+      const last = main && [...main.querySelectorAll("article[data-message-id]")].at(-1);
+      if (last && !last.dataset.messageId.startsWith("qa-h")) {
+        const pos = last.getBoundingClientRect().bottom - main.getBoundingClientRect().bottom;
+        if (first === null) {
+          first = pos;
+          end = performance.now() + ms;
+        }
+        maxMove = Math.max(maxMove, Math.abs(pos - first));
+      }
+      if (performance.now() < end) return requestAnimationFrame(frame);
+      resolve({ maxMove: Math.round(maxMove * 10) / 10, turns: main.querySelectorAll("article[data-message-id]").length });
+    };
+    requestAnimationFrame(frame);
+  });
+}
+
 const fn = (f, ...a) => `(${f.toString()})(${a.map((x) => JSON.stringify(x)).join(", ")})`;
 
-export async function followCase(browser, base, replay, { reducedMotion = false } = {}) {
+export async function followCase(browser, base, replay, { reducedMotion = false, history = 300 } = {}) {
   writeLongStream(replay, { seconds: 120, wordsPerSecond: 20, toolEvery: 1e9 });
-  const page = await openCalmPage(browser, base, { width: 390, calm: true, reducedMotion });
+  const page = await openCalmPage(browser, base, { width: 390, calm: true, reducedMotion, thread: false, init: fn(longHistoryInPage, history) });
   try {
+    await page.evaluate(`(window.__openProbe = ${fn(openInPage, 2500)}, true)`);
+    await openSampleThread(page, 390);
+    const opened = await page.evaluate("window.__openProbe");
+    await until(page, `!${STREAMING}`, 15_000, "the sample thread is idle");
     await send(page, "Explain the streak helper in detail");
-    await until(page, `${MAIN}.scrollHeight > ${MAIN}.clientHeight * 2`, 40_000, "the reply grew past two screens");
+    await until(page, `[...document.querySelectorAll("article[data-message-id]")].at(-1).getBoundingClientRect().height > ${MAIN}.clientHeight * 1.5`, 40_000, "the reply grew past a screen and a half");
     const follow = await page.evaluate(fn(followInPage, 4000));
     const at = await page.evaluate(`(() => { const r = ${MAIN}.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height * 0.45 }; })()`);
     const dockAt = () => page.evaluate(`(() => { const b = document.querySelector("[data-latest-dock] button"); if (!b) return null; const r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height }; })()`);
@@ -255,7 +311,7 @@ export async function followCase(browser, base, replay, { reducedMotion = false 
     await until(page, "window.__probe", 6000, "the selection probe");
     const selected = await page.evaluate("window.__probe");
     selected.kept = await page.evaluate(`!getSelection().isCollapsed`);
-    return { reducedMotion, follow, held, dock, resumed, selected };
+    return { reducedMotion, opened, follow, held, dock, resumed, selected };
   } finally {
     await page.evaluate(`document.querySelector('button[aria-label^="Stop"]')?.click()`).catch(() => undefined);
     await closeCalmPage(page);
@@ -277,6 +333,9 @@ export async function readingCase(browser, base, replay, width, { reducedMotion 
 export function readingFollowProblems({ follow, reading }) {
   const p = [];
   if (follow) {
+    // Rounding at a 1x scale moves it 0.7 px before and after 11b: the limit is under a pixel.
+    if (follow.opened.maxMove >= 1) p.push(`long history: the newest turn moved ${follow.opened.maxMove} px while older turns mounted`);
+    if (follow.opened.turns < 50) p.push(`long history: only ${follow.opened.turns} turns mounted`);
     // Reduce Motion replaces travel with an immediate change (ADR 0073): no glide to measure.
     if (!follow.reducedMotion && follow.follow.jumps > 0) p.push(`following: ${follow.follow.jumps} one-frame jump(s), up to ${follow.follow.maxJerk} px`);
     if (follow.held.error) p.push(`resting finger: ${follow.held.error}`);
