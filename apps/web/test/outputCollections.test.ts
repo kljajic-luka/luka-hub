@@ -1,0 +1,98 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
+import type { RunOutputRecord as Output, ThreadMessage } from "../src/types.ts";
+import { RunOutputs } from "../src/components/RunOutputs.tsx";
+import { outputAvailable } from "../src/shared/api/outputs.ts";
+import { outputRuns, presentRun } from "../src/utils/outputCollections.ts";
+import { applyStreamEventToMessage } from "../src/utils/streamReducer.ts";
+
+function file(relPath: string, changes: Partial<Output> = {}): Output {
+  return {
+    id: relPath, relPath, filename: relPath.split("/").at(-1)!, threadId: "thread", agent: null,
+    messageId: "reply", workspaceId: "project", runId: "run", createdAt: "2026-12-01", title: "Example",
+    kind: "image", mimeType: "image/png", sizeBytes: 83, previewText: null, ...changes
+  };
+}
+const mock = (i: number) => file(`v${i}.html`, { kind: "mockup", mimeType: "text/html" });
+const log = (dir: string) => file(dir + "/shots.json", { kind: "report", mimeType: "application/json" });
+const captures = ["one", "two", "three"].flatMap((dir, i) => [
+  log(dir), ...Array.from({ length: i === 2 ? 10 : 12 }, (_, n) => file(`${dir}/failed-${n}-dark.png`))
+]);
+const pending = captures.map(o => ({ ...o, id: "pending-" + o.id, generating: true, sizeBytes: 0 }));
+const render = (outputs: Output[], live = false) =>
+  renderToStaticMarkup(createElement(RunOutputs, { outputs, live, onOpen: () => {} }));
+
+describe("run output collections", () => {
+  it("keeps pending paths inert, even on reconnect, then replaces them with indexed paths", () => {
+    const html = render(pending, true);
+    expect(html.match(/data-output-collection/g)).toHaveLength(1);
+    expect(html).not.toMatch(/Generating|<img|\/content|failed-|shimmer/);
+    expect(render(pending)).toBe("");
+    const ready = render(captures);
+    expect(ready.match(/<img/g)).toHaveLength(3);
+    expect(ready).toContain("34 screenshots · 3 logs");
+    expect(ready.match(/data-output-collection/g)).toHaveLength(1);
+    const records = outputRuns([...pending, file("hint", { generating: true }), ...captures], true);
+    expect(records).toEqual(outputRuns([...captures].reverse(), false));
+    expect(records[0]!.outputs).toHaveLength(37);
+  });
+
+  it.each([0, 1, 2, 3, 4, 50])("keeps all %i results and avoids a privileged first three", n => {
+    const files = Array.from({ length: n }, (_, i) => mock(i));
+    const group = presentRun(files);
+    expect(group.direct).toHaveLength(n <= 3 ? n : 0);
+    expect([...group.direct, ...group.collection]).toEqual(files);
+    if (n > 3) expect(group.label).toBe("Designs");
+    expect(render(files)).not.toContain("<iframe");
+  });
+
+  it("shows explicit deliverables before evidence while keeping even a small check together", () => {
+    const proof = [log("qa"), file("qa/cancelled-815-light.png")];
+    const pair = [mock(1), mock(2)];
+    expect(presentRun([...proof, ...pair])).toMatchObject({ direct: pair, collection: proof, label: "Visual checks" });
+    expect(presentRun(proof, [proof[1]!.id]).direct).toEqual([]);
+    const report = file("report.md", { kind: "report", mimeType: "text/markdown", previewText: "# Summary" });
+    expect(presentRun([report, ...proof]).direct).toEqual([report]);
+    const named = file("hero.png");
+    expect(presentRun([named, ...proof], ["hero.png"]).direct).toEqual([named]);
+  });
+
+  it("requires sibling evidence and keeps ambiguous sets neutral", () => {
+    for (const files of [[log("qa")], [file("failed-300-dark.png")], [file("a.png"), file("b.png")],
+      [log("qa"), file("other/demo-768-light.png")], [log("qa"), file("qa/failed.png")],
+      [{ ...mock(1), messageId: null }]]) {
+      expect(presentRun(files)).toMatchObject({ direct: [], label: "Files", collection: files });
+    }
+  });
+
+  it("never previews unavailable or active formats in the strip and separates identical names by run", () => {
+    const image = file("same.png", { missing: true });
+    const svg = file("a.svg", { mimeType: "image/svg+xml" });
+    expect(render([image, svg])).not.toContain("<img");
+    expect(outputRuns([image, image, { ...image, runId: "other" }], false).map(g => g.outputs.length)).toEqual([1, 1]);
+    expect(outputRuns(["/outside", "../other", ".hidden", "a/../../b"].map(path => file(path, { generating: true })), true)).toEqual([]);
+  });
+
+  it.each(["done", "error"] as const)("keeps indexed evidence on %s and drops hint-only snapshots", type => {
+    const msg: ThreadMessage = { id: "reply", threadId: "thread", role: "assistant", agent: null,
+      content: "", metadata: { outputs: pending }, createdAt: "2026-12-01" };
+    const finish = (message: ThreadMessage) => applyStreamEventToMessage(message, { type, data: { cancelled: true } }).msg;
+    expect(outputRuns(finish(msg).metadata!.outputs!, false)).toEqual([]);
+    const saved = applyStreamEventToMessage(msg, { type: "outputs", data: { outputs: captures } }).msg;
+    expect(finish(saved).metadata!.outputs).toEqual(captures);
+    expect(applyStreamEventToMessage(msg, { type: "done", data: { outputs: [] } }).msg.metadata!.outputs).toEqual([]);
+  });
+
+  it.each([403, 404])("refuses a %i before opening and invalidates stale cards", async status => {
+    const dispatchEvent = vi.fn();
+    vi.stubGlobal("window", { dispatchEvent });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status })));
+    try {
+      expect(await outputAvailable("blocked")).toBe(false);
+      expect(dispatchEvent.mock.calls[0]?.[0]).toMatchObject({ detail: "blocked", type: "hub-output-missing" });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});

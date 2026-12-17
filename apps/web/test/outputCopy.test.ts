@@ -138,7 +138,7 @@ describe("OutputCard copy button markup", () => {
       onOpen: () => {}
     }));
     expect(html).toContain("disabled");
-    expect(html).toContain(state === "missing" ? "File is missing" : "Generating");
+    expect(html).toContain(state === "missing" ? "File unavailable" : "Generating");
     expect(html).toContain(state === "missing" ? "line-through" : "shimmer-text");
     expect(html).not.toContain("Copy notes.md");
     expect(html).not.toContain("stale preview");

@@ -260,7 +260,7 @@ export function applyStreamEventToMessage(
   }
   // Only the model's own events move the waiting line (C4): the hub's run, route and
   // narration events would hide a stalled model.
-  const progress = replyProgress(msg.metadata ?? undefined, ev.type, ev.data, receivedAt);
+  const progress = replyProgress(msg.metadata ?? undefined, ev.type, ev.data, receivedAt, msg.content.length);
   if (progress) msg = { ...msg, metadata: { ...msg.metadata, ...progress } };
   if (ev.type === "done" || ev.type === "error" || ev.type === "end") {
     msg = { ...msg, metadata: { ...msg.metadata, streamEnded: true } };

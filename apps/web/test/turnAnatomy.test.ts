@@ -237,7 +237,9 @@ describe("live reply", () => {
     tool("Edit", "a", "running", "app.ts");
     tool("Bash", "b", "running", "npm test");
     tool("tool_result", "b", "done");
-    has(renderTurn("normal", msg.metadata, msg.content, true), "Editing app.ts");
+    const editing = renderTurn("normal", msg.metadata, msg.content, true);
+    has(editing, "Exact prose.");
+    has(editing, "Editing app.ts");
     tool("tool_result", "a", "done");
     has(renderTurn("normal", msg.metadata, msg.content, true), "Edited app.ts");
     tool("Bash", "c", "done", "npm test");

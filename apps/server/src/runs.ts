@@ -240,7 +240,7 @@ class AgentRun {
     }
     if (!payload) return;
 
-    const update = replyProgress(this.state.progress, event, payload, Date.now());
+    const update = replyProgress(this.state.progress, event, payload, Date.now(), this.state.partialText.length);
     if (update) this.state.progress = { ...this.state.progress, ...update };
 
     const ctx = parseContextUsagePayload(payload.contextUsage);

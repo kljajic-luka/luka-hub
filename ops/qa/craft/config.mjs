@@ -38,7 +38,8 @@ export const CHECKS = {
   "thread-open": { mode: "enforce", title: "A 500-turn thread shows its newest turn within 500 ms of the click" },
   "composer": { mode: "enforce", title: "Composer: every control keeps its x-position idle, running and dictating, in the original bar and the calm one; ⏎ queues an editable chip; Esc stops the agent within 300 ms" },
   "tidy-stream": { mode: "enforce", title: "Tidy up: the button is pressed and the box dimmed within 100 ms, the first words show within 100 ms of arriving, the box keeps its size and place while the words stream and when they land, no frame over 50 ms; at 1440 and 390 px" },
-  "stream-shift": { mode: "enforce", title: "While scrolled up during a stream: the first visible line moves 0 px; a 1 px wheel up stops following and shows Jump to latest within 100 ms; Calm UI's wait: nothing new before 400 ms, the step at 400 ms, the ribbed line at 3 s in a reserved place, and neither it nor the first words move a line (0 px)" }
+  "stream-shift": { mode: "enforce", title: "While scrolled up during a stream: the first visible line moves 0 px; a 1 px wheel up stops following and shows Jump to latest within 100 ms; Calm UI's wait: nothing new before 400 ms, the step at 400 ms, the ribbed line at 3 s in a reserved place, and neither it nor the first words move a line (0 px)" },
+  "reading-follow": { mode: "enforce", title: "iPhone reading at 390 px touch (ADR 0073 F01 B, F04 A, audit S07): following glides with no one-frame jump; a finger resting mid-glide or a selection keeps the first visible line still (0 px) and only Jump to latest resumes; streamed words never change place, a code label never shows partly, and the last fragment arrives" }
 };
 
 /** Named groups accepted by `craft.mjs --only`. */

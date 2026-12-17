@@ -85,16 +85,18 @@ export interface ReplyProgress {
   firstModelEventAt?: number;
   lastModelEventAt?: number;
   lastModelEvent?: "text" | "thinking" | "tool" | "todos";
+  /** End of the last prose burst preceding a tool, in JS string offsets. */
+  toolBoundary?: number;
   lastToolId?: string;
   lastToolStatus?: "done" | "error" | "running";
 }
 
-export function replyProgress(previous: ReplyProgress | undefined, event: string, data: Record<string, unknown>, now: number): ReplyProgress | undefined {
+export function replyProgress(previous: ReplyProgress | undefined, event: string, data: Record<string, unknown>, now: number, textLength: number): ReplyProgress | undefined {
   const text = typeof data.text === "string" && data.text.length > 0;
   const timing = { firstModelEventAt: previous?.firstModelEventAt ?? now, lastModelEventAt: now };
   if (event === "tool" && text && data.text !== "Fresh conversation") {
     return {
-      ...timing, lastModelEvent: "tool",
+      ...timing, lastModelEvent: "tool", toolBoundary: textLength,
       lastToolId: typeof data.toolId === "string" ? data.toolId : undefined,
       lastToolStatus: data.toolStatus === "done" || data.toolStatus === "error" ? data.toolStatus : "running"
     };

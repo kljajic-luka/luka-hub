@@ -72,6 +72,7 @@ import { emptyDraftOrigin, notePaste, turnProvenance, type DraftOrigin, type Tur
 import { LineTotals } from "./components/LineTotals.tsx";
 import { HomeSoot } from "./mascot/homeSoot.ts";
 import { LivingBuddy } from "./components/LivingBuddy.tsx";
+import { OutputDelete } from "./components/RunOutputs.tsx";
 import { MessageList } from "./components/MessageList.tsx";
 import { useAutoRunPage } from "./hooks/useAutoRunPage.ts";
 import { LatestDock } from "./components/thread/ThreadReading.tsx";
@@ -630,7 +631,10 @@ export function App() {
     navigateToHistory,
     preserveAnchorDuringToggle
     // A job's page reads from the top and stays where Luka left it.
-  } = useThreadScrollLock(activeThread?.autoRunId ? null : activeViewKey, activeThread?.autoRunId ? 0 : messages.length);
+  } = useThreadScrollLock(activeThread?.autoRunId ? null : activeViewKey, activeThread?.autoRunId ? 0 : messages.length, {
+    live: Boolean(activeViewKey && runsByThread[activeViewKey]),
+    touch: phoneDevice
+  });
   const { density, setDensity } = useThreadDensity(activeViewKey);
   const threadLoad = activeThreadId ? threadLoads[activeThreadId] : undefined;
   const awaitingHistory = Boolean(threadLoad && activeThreadId && messagesByThread[activeThreadId] === undefined);
@@ -2552,7 +2556,7 @@ export function App() {
       } finally {
         document.removeEventListener("visibilitychange", flushIfHidden);
         if (currentMsg.metadata?.outputs?.some(o => o.generating)) {
-          currentMsg = { ...currentMsg, metadata: { ...currentMsg.metadata, outputs: [] } };
+          currentMsg = { ...currentMsg, metadata: { ...currentMsg.metadata, outputs: currentMsg.metadata.outputs.filter(o => !o.generating) } };
         }
         flushNow();
         if (acknowledged && streamErr && !cancelled) pauseFollowUps(opts.threadId);
@@ -5733,7 +5737,17 @@ export function App() {
   // The Session overview's headlines (ADR 0048 D2): computed from data the app already polls.
   const { renderInspector } = useInspectorPanel({ activeWorkspace, activeThread, selectedAgent, activeAccountModel, telemetry, activeRuns, activeWorkspaceId, activeThreadId, threadStatuses, selectedChanges, shownChanges, threads, runsByThreadRef, updateQueuedPrompts, selectedPersona, showToast, mainFolder, chooseMainFolder, changesScope, chooseScope, reviewFocus, inspectorLayoutMode, reloadChanges, busy, gitError, openDiffDrawer, gitStatus, contextData, messages, refreshAll, inspector, openChanges, draftsByThreadRef, draftKeyRef, handleEditResend, closeMobileInspector, decisions, lessons, decisionsSource, lessonsSource, inspectorFiles, filesNoThread: !filesThreadId, reviewItems, brainSyncStatus, brainSyncBusy, lastBrainSyncResult, identity, theme, alwaysEdit, handleSyncBrain, setCaptureDraft, setCaptureModalOpen, setDecisionModalTopic, setDecisionModalOpen, setDistillSheetOpen, openOutputPreview, toggleTheme, setTelemetry });
 
+  async function removeOutput(id: string) {
+    await deleteOutput(id);
+    // Gone on the hub: leave the list now; a failed refresh is not a failed delete.
+    setOutputs((prev) => prev.filter((o) => o.id !== id));
+    showToast("Deleted output");
+    void loadWorkspaceDetails(activeWorkspaceId, activeThreadId).catch(() => undefined);
+    if (activeThreadId) void loadThreadMessages(activeThreadId).catch(() => undefined);
+  }
+
   return (
+    <OutputDelete.Provider value={removeOutput}>
     <div data-calm-ui={calmUi} className="studio-shell flex w-full overflow-hidden bg-surface-canvas text-fg">
       {/* Desktop sidebar: shown from 900 px, hidden (drawer) below (ADR 0048 B4); 220–360 px, remembered. */}
       <aside
@@ -7004,18 +7018,12 @@ export function App() {
           <LazyOutputPreviewModal
             output={previewOutput}
             onClose={() => setPreviewOutput(null)}
-            onDelete={async (id) => {
-              await deleteOutput(id);
-              // Gone on the hub: leave the list now; a failed refresh is not a failed delete.
-              setOutputs((prev) => prev.filter((o) => o.id !== id));
-              showToast("Deleted output");
-              void loadWorkspaceDetails(activeWorkspaceId, activeThreadId).catch(() => undefined);
-              if (activeThreadId) void loadThreadMessages(activeThreadId).catch(() => undefined);
-            }}
+            onDelete={removeOutput}
           />
         )}
       </Suspense>
       <AttachmentInputs destinationPrompt={destinationPrompt} attachmentsEnabled={attachmentsEnabled} heavySendPrompt={heavySendPrompt} mobileUploadPrompt={mobileUploadPrompt} photosInputRef={photosInputRef} setMissingBytesKey={setMissingBytesKey} attachmentStripKey={attachmentStripKey} enqueuePickedFiles={enqueuePickedFiles} cameraInputRef={cameraInputRef} filesInputRef={filesInputRef} reselectInputRef={reselectInputRef} reselectItemIdRef={reselectItemIdRef} handleReselectFile={handleReselectFile} />
     </div>
+    </OutputDelete.Provider>
   );
 }

@@ -21,6 +21,11 @@
   margin: 0 0 0.75em;
   text-wrap: pretty;
 }
+/* A thread reply keeps every line where it was first set (ADR 0073 F04 A): `pretty` re-balances
+   earlier lines as words arrive and again when the reply finishes. Width and type changes still reflow. */
+.md-stream p {
+  text-wrap: wrap;
+}
 /* Prose keeps a readable measure (report 4.2: at most 68ch); code and tables may run wider. */
 .md > p,
 .md > ul,

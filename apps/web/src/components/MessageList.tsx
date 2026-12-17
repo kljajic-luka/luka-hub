@@ -43,6 +43,7 @@ import { copyToClipboard, formatModelBadge, getAgentVisual } from "../utils/form
 import type { MessageAttachmentReceipt } from "@luka-ai-hub/core/attachments";
 import type { RunErrorAction } from "../utils/runErrors.ts";
 import type { WallTarget } from "../utils/quotaWall.ts";
+import { committedStreamText } from "../utils/streamCommit.ts";
 import { maskStreamingHubQuestions } from "../utils/streamReducer.ts";
 import { finishedAtMs, finishKind } from "../utils/finishedStamp.ts";
 import { summarizePlanTodos } from "../utils/planChecklist.ts";
@@ -58,7 +59,7 @@ import { InteractiveQuestionCard } from "./InteractiveQuestionCard.tsx";
 import { RepoGuardCard } from "./RepoGuardCard.tsx";
 import { KickoffPlanCard } from "./KickoffPlanCard.tsx";
 import { Markdown } from "./Markdown.tsx";
-import { OutputCard } from "./OutputCard.tsx";
+import { RunOutputs } from "./RunOutputs.tsx";
 import { ResearchCard } from "./ResearchCard.tsx";
 import { RunErrorCard, type RecoveryHandoff } from "./RunErrorCard.tsx";
 import { showCalmFailedFooter } from "../utils/calmRecovery.ts";
@@ -380,13 +381,17 @@ const MessageRow = memo(function MessageRow({
   const toggleHistory = activity.length || plan
     ? () => preserveAnchorDuringToggle(null, () => setManualOpen(!historyOpen)) : undefined;
 
-  // The first text paints immediately. Later deltas share a frame.
+  // F04 keeps the unfinished word stable. A tool or terminal event ends the prose burst:
+  // show its final fragment before the action, even when there was no trailing space.
+  const streaming = isStreamingThis && !meta.streamEnded && !meta.cancelled && !meta.interrupted && !meta.error;
   const { displayText, preparingQuestions } = useMemo(
-    () => maskStreamingHubQuestions(msg.content, isStreamingThis || !!(meta.cancelled || meta.error || meta.interrupted)),
-    [msg.content, isStreamingThis, meta.cancelled, meta.error, meta.interrupted]
+    () => maskStreamingHubQuestions(
+      streaming && msg.role === "assistant" ? committedStreamText(msg.content, meta.toolBoundary) : msg.content,
+      isStreamingThis || !!(meta.cancelled || meta.error || meta.interrupted)
+    ),
+    [msg.content, msg.role, streaming, meta.toolBoundary, isStreamingThis, meta.cancelled, meta.error, meta.interrupted]
   );
-  const live = isStreamingThis && !meta.streamEnded && !meta.cancelled && !meta.interrupted &&
-    !meta.error && !meta.questions?.length && !preparingQuestions;
+  const live = streaming && !meta.questions?.length && !preparingQuestions;
   const article = useProseReveal(displayText, live && msg.role === "assistant");
   const showActions = Boolean(msg.content) && !isPendingGrok && !isStreamingThis;
   // The reply's actions as native Mac menus (ADR 0048 F1): right-click, ⋯ and Hand off.
@@ -814,11 +819,7 @@ const MessageRow = memo(function MessageRow({
 
       {/* Outputs (screenshots, mockups, reports) */}
       {outputs.length > 0 && (
-        <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-          {outputs.map((out) => (
-            <OutputCard key={out.relPath} output={out} onOpen={onOpenOutput} />
-          ))}
-        </div>
+        <RunOutputs outputs={outputs} live={isStreamingThis} artifacts={meta.baton?.artifacts} onOpen={onOpenOutput} />
       )}
 
       {proposedLessonsCount > 0 && (
