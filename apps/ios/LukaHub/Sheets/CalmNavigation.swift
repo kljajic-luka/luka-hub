@@ -166,6 +166,10 @@ struct SheetSession {
   // SwiftUI writes the binding on user dismissal (swipe, tap outside, Done). Wait for
   // onDismiss before reporting it, since the page may close, suspend or replace the presentation.
   mutating func userClosed(_ kind: SheetKind, generation: Int) {
+    // SwiftUI also writes nil when the app took the sheet away (stepping aside for Settings,
+    // the page's own close) and again when a closed sheet has gone. Only the sheet still
+    // meant to show is the reader's to close.
+    guard presented == kind else { return }
     switch kind {
     case .settings:
       settingsWanted = false

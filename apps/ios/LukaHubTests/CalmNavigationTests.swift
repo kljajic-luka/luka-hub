@@ -158,6 +158,34 @@ final class CalmNavigationTests: XCTestCase {
     XCTAssertTrue(sheet.large)
   }
 
+  /// SwiftUI writes nil to the binding it presented with once a sheet it took away has gone,
+  /// with the generation of that sheet. Stepping aside for Settings is not the reader's close:
+  /// the page must not hear "dismissed", or Settings opened a second time loses the inspector.
+  func testSteppingAsideForSettingsIsNotTheReadersClose() {
+    var sheet = SheetSession()
+    sheet.open("inspector", large: false, retarget: true)
+    for round in 1...2 {
+      let generation = sheet.generation
+      sheet.showSettings()
+      XCTAssertNil(sheet.presented, "round \(round): the inspector steps aside first")
+      sheet.userClosed(.web, generation: generation)
+      XCTAssertNil(sheet.didDismiss(), "round \(round): the page heard a dismissal for stepping aside")
+      XCTAssertEqual(sheet.presented, .settings)
+      XCTAssertEqual(sheet.id, "inspector", "round \(round): the inspector was dropped")
+      // The reader closes Settings, and SwiftUI writes nil again when it has gone.
+      sheet.userClosed(.settings, generation: sheet.generation)
+      sheet.userClosed(.settings, generation: sheet.generation)
+      XCTAssertNil(sheet.didDismiss())
+      XCTAssertEqual(sheet.presented, .web, "round \(round): the inspector did not come back")
+    }
+    // The reader's own close still reaches the page, once.
+    sheet.userClosed(.web, generation: sheet.generation)
+    XCTAssertNil(sheet.presented)
+    XCTAssertEqual(sheet.didDismiss(), "inspector")
+    sheet.userClosed(.web, generation: sheet.generation)
+    XCTAssertNil(sheet.didDismiss())
+  }
+
   // MARK: native destinations (ADR 0073 NavA)
 
   func testNavWireTypes() {
