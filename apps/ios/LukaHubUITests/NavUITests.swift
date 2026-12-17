@@ -110,6 +110,8 @@ final class NavUITests: HubUITestCase {
     edgeSwipe(app.frame.width * 0.7)
     moved("thread>projects swiped")
     messageBar("held")
+    // The bar picks Projects as the swipe is released, not once the spring's tail has settled.
+    XCTAssertTrue(navProbe.label.contains("bar=projects"), "the bar lagged the screen: \(navProbe.label)")
     XCTAssertTrue(projectsHeading.waitForExistence(timeout: 5))
     XCTAssertTrue(selected("projects"))
     shot("nav-back-to-projects")

@@ -74,6 +74,8 @@ final class NavController: ObservableObject {
   private var carried: UIView?
   /// UI tests: whether the last swipe showed a real picture under the thread or the plain fallback.
   private var underKind = "plain"
+  /// UI tests: what the bar showed as the last released swipe's spring started.
+  private var barAtRelease = "-"
   private var sentInset: CGFloat = -1
   /// UI tests only: what the bar last did, read through an invisible label.
   @Published private(set) var probeText = ""
@@ -183,6 +185,9 @@ final class NavController: ObservableObject {
     let width = stage.bounds.width
     let commit = NavState.commits(translation: x, velocity: velocity, width: width)
     let distance = commit ? width - x : -x
+    // The bar shows where the screen is going as it starts to go, not after the spring's last,
+    // invisible points (F10 A, NavA: no frame with Projects in place and Thread still selected).
+    if commit { arriving = state.backTarget }
     let animator = Self.spring(velocity: distance == 0 ? 0 : velocity / distance)
     animator.addAnimations {
       self.webView.transform = commit ? CGAffineTransform(translationX: width, y: 0) : .identity
@@ -199,7 +204,6 @@ final class NavController: ObservableObject {
         self.swipe = nil
         self.cover = under
         self.coveredAt = Date()
-        self.arriving = self.state.backTarget
         self.nextID += 1
         self.wait(Pending(fromApp: true, id: self.nextID, from: .thread, swiped: true))
         self.send("{type:'go',to:'back',id:\(self.nextID)}")
@@ -212,6 +216,7 @@ final class NavController: ObservableObject {
     }
     self.animator = animator
     animator.startAnimation()
+    barAtRelease = shown?.rawValue ?? "-"
   }
 
   /// Interrupted before release (a sheet, the keyboard, the app leaving): the thread settles back.
@@ -282,7 +287,8 @@ final class NavController: ObservableObject {
       // place before the picture goes, so no frame is without it.
       removeCover(lingering: pending.swiped || direction == 0)
       releaseMessageBar(fade: false)
-      log("wait=\(waited) msg=\(probe) \(pending.from.rawValue)>\(to.rawValue) \(pending.swiped ? "swiped" : "instant")")
+      let bar = pending.swiped ? " bar=\(barAtRelease)" : ""
+      log("wait=\(waited) msg=\(probe)\(bar) \(pending.from.rawValue)>\(to.rawValue) \(pending.swiped ? "swiped" : "instant")")
       announce()
       return
     }
