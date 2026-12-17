@@ -1,7 +1,5 @@
-Session 09 is in review, stacked on the integrated 08/11a/14 work. Verify the exact composer candidate on the Mac and iPhone before clearing 12b; keep attachments and rollout defaults unchanged.
+Sessions 09 (12b) and 10 (palette and native menus) are built. Next is the first build-order session from 11 on without a Status line; #355 already brought 08, 11a and 14. Keep iPhone Calm off by default.
 
-The 260 ms Home-travel prototype was withheld at the p95 gate. Current touch sends are immediate, like keyboard sends. Do not re-enable an effect without new device/latency evidence.
+The build order is `docs/ideas/2026-12-16-iphone-and-mac-build-order.md`. The 260 ms Home-travel prototype stays withheld at the p95 gate: touch sends are immediate, like keyboard sends. Do not re-enable it without new device and latency evidence.
 
-Run the native and motion checks in [the 12b kickoff](../../ideas/2026-12-14-home-workspace/kickoffs.md#12b--native-composer-and-voice-parity) using the fake Hub only. Confirm #355 is merged, retarget only the session 09 diff to main and rerun the required checks on the final head. Session 10, the command palette, is next **after** 09 clears its gates and merges.
-
-Session 10 development is isolated on the draft 09 head. Do not merge it or change rollout defaults until 09 is merged and scoped discovery passes the integrated Mac, iPhone and normal PR checks.
+The idle `testCalmControls` step "Home after the cutoff" is flaky on main as well (paired runs in #360); fix or quarantine it in its own change.
