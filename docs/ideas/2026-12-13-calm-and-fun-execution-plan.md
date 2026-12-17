@@ -424,7 +424,7 @@ Stop here if a control overlaps text, focus is trapped, or native and web drafts
 
 ### 13. Palette and shortcuts
 
-Use session 10 and the local authorized search foundation from 07. Keep action names shared across More tools, native menus and ⌘K.
+Session 10 is in development on the 12b draft. Native verification and the integrated merge gate remain open. Use the local authorized search foundation from 07. Keep action names shared across More tools, native menus and ⌘K.
 
 ```text
 Run slice 13 of docs/ideas/2026-12-13-calm-and-fun-execution-plan.md only. Fable 5.2, high effort.

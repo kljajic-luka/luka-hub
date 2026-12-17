@@ -1,4 +1,4 @@
-import { actionWords } from "../commands/actionWords.ts";
+import { actionWords, commandWords } from "../commands/actionWords.ts";
 import type { HomeFactKind, HomeFilter, HomeProjection, HomeRow, HomeSourceId } from "./homeState.ts";
 import { leadFact, routeOf, type AttentionRoute } from "./homeAttention.ts";
 import { getAgentVisual } from "./format.ts";
@@ -160,7 +160,7 @@ export function attentionEntries(entries: readonly Entry[]) {
 /** Tools, findable by their names and the words people use for them (F24, ADR 0075); ⌘K shares the words. */
 export function toolMatches(entry: Entry, query: string) {
   const words = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
-  const hay = [entry.title, entry.note, actionWords(entry.key)].join(" ").toLowerCase();
+  const hay = [entry.title, entry.note, actionWords(entry.key), commandWords(entry.key)].join(" ").toLowerCase();
   return words.every((w) => hay.includes(w));
 }
 

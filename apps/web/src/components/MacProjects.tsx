@@ -18,7 +18,7 @@ export type MacRoute =
 export type Selection = { keys: string[]; selected: string | null; scroll: number };
 export type InboxPosition = { filter?: HomeFilter; byFilter?: Partial<Record<HomeFilter, Selection>> };
 export interface MacProps extends CompanyHubProps {
-  phone?: { drawer: () => void; search: () => void; inspector: () => void };
+  phone?: { discovery?: Array<{ id: string; label: string; hint?: string; run: () => void }>; drawer: () => void; search: () => void; inspector: () => void };
   /** The project Home writes in: Projects opens with it unfolded (ADR 0075 F26). */
   currentWorkspaceId?: string | null;
   route: MacRoute;

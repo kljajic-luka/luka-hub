@@ -663,15 +663,17 @@ function PhoneTools(p: MacProps & { detailBack: { current: (() => void) | null }
     { key: "drawer", title: "Projects and threads", note: "The full list, archived included", group: "tool", filters: [] },
     { key: "inspector", title: "Inspector", note: "Context, files and health", group: "tool", filters: [] }
   ];
+  const discovery = p.phone?.discovery ?? [];
+  const actions: Entry[] = discovery.map(c => ({ key: c.id, title: c.label, note: c.hint ?? "", group: "tool", filters: [] }));
   return (
     <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 pb-5 [overflow-wrap:anywhere]">
       <ToolList
         {...p}
-        entries={[...entries, ...app]}
+        entries={[...entries, ...app, ...actions]}
         watch={watch}
         companies={companies}
         initial={initial}
-        run={p.phone ? { search: p.phone.search, drawer: p.phone.drawer, inspector: p.phone.inspector } : undefined}
+        run={p.phone ? { ...Object.fromEntries(discovery.map(c => [c.id, c.run])), search: p.phone.search, drawer: p.phone.drawer, inspector: p.phone.inspector } : undefined}
       />
     </div>
   );

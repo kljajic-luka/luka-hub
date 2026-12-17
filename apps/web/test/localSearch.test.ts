@@ -100,6 +100,16 @@ describe("typed search", () => {
     expect(ids(rankCommands(commands(), "files"))[0]).toBe("open-outputs");
   });
 
+  it("finds tucked actions by compact queries without leaving thread-only rows on Home", () => {
+    for (const [query, id] of [["td", "tidy-prompt"], ["ho", "hand-off"], ["dn", "transcript-detail"]]) {
+      expect(ids(rankCommands(commands(), query!, { fuzzy: true, threadTitle: "Practice" })).slice(0, 2)).toContain(id);
+    }
+    const home = commands({ hasThread: false });
+    expect(home.map(c => c.id)).not.toContain("hand-off");
+    expect(home.map(c => c.id)).not.toContain("transcript-detail");
+    expect(ids(rankCommands(home, "preferences"))).toContain("settings");
+  });
+
   it("folds accents the way the hub does", () => {
     expect(foldText("Šetnja ĐAK")).toBe("setnja đak");
     expect(foldText("Šetnja").length).toBe("Šetnja".length);

@@ -262,6 +262,13 @@ async function runBrowser(chromeBin) {
       await after("⌘K", ["Meta+k"], true);
       if (await page.evaluate(`Boolean(document.querySelector('[role="dialog"]'))`)) found.push("⌘K: the palette did not close");
       await page.evaluate(`(() => { const el = document.querySelector('aside button, aside a'); el && el.focus(); return true; })()`);
+      await page.press("Meta+k");
+      await page.waitFor('input[role="combobox"]');
+      await page.type('input[role="combobox"]', ">settings");
+      await page.waitFor('[data-command="settings"]');
+      await after("Scoped command navigation", ["ArrowDown"]);
+      await page.press("Escape");
+      await page.sleep(250);
       await after("↓", ["ArrowDown"]);
       await after("↑", ["ArrowUp"]);
       await after("⌥⌘I", ["Alt+Meta+i"]);
@@ -756,6 +763,13 @@ async function runBrowser(chromeBin) {
         await page.sleep(400);
         await page.evaluate(`(() => { document.querySelector("article[data-message-id] [data-run-footer]")?.closest("article").querySelector("button")?.focus(); return true; })()`);
         await walk("calm reply", 8);
+        await page.press("Meta+k");
+        await page.waitFor('input[role="combobox"]');
+        await page.type('input[role="combobox"]', ">transcript");
+        await page.waitFor('[data-command="transcript-detail"]');
+        await walk("scoped palette", 4);
+        await page.press("Escape");
+        await page.sleep(220);
         for (const want of ["Copy reply", "Reply options"]) {
           if (![...seen].some((key) => key.startsWith("calm reply") && key.includes(want))) problems.push(`${theme}: Tab did not reach ${want} with Calm UI on`);
         }
@@ -1199,7 +1213,7 @@ async function runBrowser(chromeBin) {
       }],
       ["calm-title-bar", async () => {
         const notes = await titleBar(browser, path.join(scratch, "title-bar"), proof);
-        record("calm-title-bar", true, "3 controls at rest, 8 menu actions by pointer and keys, ⌃O, 79/80% on both windows, out, stale, dirty, and every send went out", notes);
+        record("calm-title-bar", true, "Thread-only title menu and relocated global commands by pointer and keys, ⌃O, usage boundaries, stale data, dirty changes and send", notes);
       }],
       ["calm-message-bar", async () => {
         const notes = await messageBar(browser, path.join(scratch, "message-bar"), proof);

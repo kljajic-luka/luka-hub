@@ -34,11 +34,15 @@ import { searchMessages, type MessageSearchHit, type MessageSearchResult } from 
 import type { ThreadRecord, TwoStepChainPreset, WorkspaceWithMeta } from "../types.ts";
 import { CHAIN_PRESETS } from "../utils/format.ts";
 import { authorizedHits, rankCommands, recentThreads } from "../utils/localSearch.ts";
+import { fuzzyMatch, parsePaletteMode, readHistory, rememberChoice, slashAction } from "../utils/paletteModes.ts";
+import { useNativeDiscovery } from "../hooks/useNativeDiscovery.ts";
 import { searchThreads } from "../utils/threadSearch.ts";
 import { CopyFieldButton, FieldWithCopy } from "./CopyFieldButton.tsx";
 import { SheetGrabber } from "./SheetGrabber.tsx";
 
 interface CommandPaletteProps {
+  discovery?: boolean;
+  returnTarget?: HTMLElement | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /** Every command, the same list the Mac menu bar shows (ADR 0048 F1). */
@@ -134,6 +138,8 @@ function Snippet({ text, ranges }: { text: string; ranges: Array<[number, number
 }
 
 export function CommandPalette({
+  discovery = false,
+  returnTarget,
   open,
   onOpenChange,
   commands,
@@ -161,6 +167,39 @@ export function CommandPalette({
   const replySelection = useRef<Range | null>(null);
   const restoreReply = useRef(false);
   const listId = useId();
+  const invoker = useRef<HTMLElement | null>(null);
+  const cancelled = useRef(false);
+  const { mode, text } = discovery ? parsePaletteMode(query) : { mode: "all", text: query };
+  // Freeze usage for this appearance; activating a row cannot reorder an open menu.
+  const usage = useMemo(() => open && discovery ? { history: readHistory(), now: Date.now() } : {}, [open, discovery]);
+  const saved = useRef<{ owner: HTMLInputElement | HTMLTextAreaElement; start: number; end: number; direction: "forward" | "backward" | "none" } | null>(null);
+  const captureInvoker = () => {
+    invoker.current = returnTarget ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+    const el = invoker.current;
+    saved.current = null;
+    if ((el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) && el.selectionStart !== null && el.selectionEnd !== null)
+      saved.current = { owner: el, start: el.selectionStart, end: el.selectionEnd, direction: el.selectionDirection ?? "none" };
+    const sel = window.getSelection();
+    replySelection.current = sel && sel.rangeCount && !sel.isCollapsed ? sel.getRangeAt(0).cloneRange() : null;
+    restoreReply.current = false;
+    cancelled.current = true;
+  };
+  const restoreInvoker = () => {
+    if (cancelled.current) {
+      const target = invoker.current?.isConnected ? invoker.current :
+        document.querySelector<HTMLElement>('[data-phone-more-tools], [data-craft="title-menu"], [data-attachment-plus-trigger]');
+      target?.focus({ preventScroll: true });
+      const field = saved.current;
+      if (field?.owner.isConnected) field.owner.setSelectionRange(field.start, field.end, field.direction);
+    }
+    const range = replySelection.current;
+    if ((cancelled.current || restoreReply.current) && range && !range.collapsed && range.commonAncestorContainer.isConnected) {
+      const selection = window.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+    }
+  };
+
 
   function changeQuery(value: string) {
     setQuery(value);
@@ -179,7 +218,7 @@ export function CommandPalette({
   }
 
   // Message text is searched on the hub, never by a model; titles and actions answer at once.
-  const messageQuery = query.trim().replace(/\s+/g, " ");
+  const messageQuery = (mode === "all" ? text : "").trim().replace(/\s+/g, " ");
   useEffect(() => {
     if (!open || !messageQuery) {
       setMessages(null);
@@ -195,6 +234,7 @@ export function CommandPalette({
     const timer = window.setTimeout(() => {
       searchMessages(messageQuery, { signal: abort.signal })
         .then((result) => {
+          if (abort.signal.aborted) return;
           messageCache.current.set(messageQuery, result);
           setMessages({ query: messageQuery, status: "done", result });
         })
@@ -225,11 +265,14 @@ export function CommandPalette({
       hint: workspaceNames.get(thread.workspaceId),
       icon: MessageSquare,
       run: () => {
+        cancelled.current = false;
         closeAndReset();
         onSelectThread(thread);
       }
     });
-    const commandItems = rankCommands(commands, query, { threadTitle: activeThread?.title }).map(({ command: c, group }): PaletteItem => ({
+    const scoped = commands.filter(c => mode === "work" ? c.id.startsWith("ws-")
+      : mode === "slash" ? slashAction(c.id) : mode === "commands" ? !c.id.startsWith("ws-") : true);
+    const commandItems = rankCommands(scoped, text, { threadTitle: activeThread?.title, fuzzy: discovery, ...usage }).map(({ command: c, group }): PaletteItem => ({
       id: c.id,
       group,
       label: c.label,
@@ -238,20 +281,24 @@ export function CommandPalette({
       icon: iconFor(c),
       // A review chain asks for its goal here; everything else closes the palette first.
       run: () => {
+        if (discovery) rememberChoice(c.id);
+        cancelled.current = false;
         restoreReply.current = c.id === "toggle-calm-ui";
         if (c.group !== "Review chains") closeAndReset();
         c.run();
       }
     }));
 
-    if (!query.trim()) {
+    if (mode === "commands" || mode === "slash") return commandItems;
+    if (!text.trim()) {
       // F29: an empty search starts with recent work, as Claude and Codex do. In a thread, the
       // actions on it lead (ADR 0075: relevant first), then recent work, then the stable groups.
       const recent = recentThreads(threads, activeThread?.id ?? null).map((t) => threadItem(t, "Recent"));
+      if (mode === "work") return [...recent, ...commandItems];
       const lead = activeThread ? commandItems.filter((i) => i.group === `In ${activeThread.title}`) : [];
       return [...lead, ...recent, ...commandItems.slice(lead.length)];
     }
-    const titles = searchThreads(threads, workspaceNames, query).slice(0, TITLE_LIMIT);
+    const titles = searchThreads(threads, workspaceNames, text).slice(0, TITLE_LIMIT);
     const titleItems = titles.map((t) => threadItem(t, "Threads"));
     const answered = messages?.status === "done" && messages.query === messageQuery ? messages.result : null;
     // Last, so a passage that arrives later never moves a row above the selection.
@@ -265,13 +312,14 @@ export function CommandPalette({
           icon: MessageSquare,
           run: () => {
             closeAndReset();
+            cancelled.current = false;
             if (onOpenPassage) onOpenPassage(thread, hit, answered.terms);
             else onSelectThread(thread);
           }
         }))
       : [];
     return [...titleItems, ...commandItems, ...passages];
-  }, [query, messageQuery, messages, commands, workspaces, threads, activeThread, onSelectThread, onOpenPassage]);
+  }, [text, mode, discovery, usage, messageQuery, messages, commands, workspaces, threads, activeThread, onSelectThread, onOpenPassage]);
 
   const groups = actions.reduce<Array<{ group: string; items: typeof actions }>>((acc, item) => {
     const last = acc[acc.length - 1];
@@ -281,8 +329,14 @@ export function CommandPalette({
   }, []);
   const flat = actions;
   const keyedIndex = activeKey ? flat.findIndex((f) => f.id === activeKey) : -1;
-  const clampedIndex = keyedIndex >= 0 ? keyedIndex : 0;
+  // A removed/revoked row cannot turn Return into a click on a different item.
+  const clampedIndex = activeKey ? keyedIndex : 0;
   const activeId = flat[clampedIndex]?.id;
+  const initialThread = useRef(activeThread?.id);
+  useEffect(() => {
+    if (!open) { initialThread.current = activeThread?.id; return; }
+    if (initialThread.current !== activeThread?.id) closeAndReset();
+  }, [open, activeThread?.id]);
   const optionId = (id: string) => `${listId}-${id}`;
   const messageStatus = !messageQuery || selectedChain ? null
     : messages?.status === "error" && messages.query === messageQuery ? "error"
@@ -294,7 +348,7 @@ export function CommandPalette({
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       const offset = e.key === "ArrowDown" ? 1 : -1;
-      const next = (clampedIndex + offset + flat.length) % flat.length;
+      const next = clampedIndex < 0 ? (offset > 0 ? 0 : flat.length - 1) : (clampedIndex + offset + flat.length) % flat.length;
       keyboardNavigation.current = next !== clampedIndex;
       setActiveKey(flat[next]?.id ?? null);
     } else if (e.key === "Enter") {
@@ -309,6 +363,25 @@ export function CommandPalette({
     if (activeId) document.getElementById(`${listId}-${activeId}`)?.scrollIntoView({ block: "nearest" });
   }, [activeId, listId]);
 
+  const nativeStatus = messageStatus === "pending" ? "Searching messages…" : messageStatus === "error" ? "Messages couldn’t be searched. Titles and actions still work." : "";
+  const nativeRows = messageStatus === "error" ? [...actions, {
+    id: "search-retry", group: "Message search", label: "Try message search again", hint: nativeStatus,
+    run: () => { setRetry(n => n + 1); setRetrySurface(n => n + 1); }
+  }] : actions;
+  const [retrySurface, setRetrySurface] = useState(0);
+  const native = useNativeDiscovery(discovery && open && !selectedChain, query, nativeRows, nativeStatus, changeQuery, closeAndReset, captureInvoker, restoreInvoker, retrySurface);
+  const labelFor = (label: string) => {
+    const match = discovery && fuzzyMatch(label, text);
+    if (!match) return label;
+    let end = 0;
+    const parts = match.ranges.map(([a, b]) => {
+      const before = label.slice(end, a);
+      end = b;
+      return <Fragment key={a}>{before}<mark className="bg-transparent font-semibold text-fg">{label.slice(a, b)}</mark></Fragment>;
+    });
+    return <>{parts}{label.slice(end)}</>;
+  };
+  if (native) return null;
   return (
     <Dialog.Root
       open={open}
@@ -321,22 +394,11 @@ export function CommandPalette({
         <Dialog.Overlay className="anim-palette-overlay fixed inset-0 z-50 bg-[var(--scrim)]" />
         <Dialog.Content
           aria-describedby={undefined}
-          // Focusing the search input clears document selection. Only a layout toggle
-          // should put it back. Other commands may deliberately move to another view.
-          onOpenAutoFocus={() => {
-            const selection = window.getSelection();
-            if (!selection?.rangeCount || selection.isCollapsed) return;
-            const range = selection.getRangeAt(0);
-            const list = document.querySelector('[data-craft="message-list"]');
-            if (list?.contains(range.commonAncestorContainer)) replySelection.current = range.cloneRange();
-          }}
+          onOpenAutoFocus={captureInvoker}
           onCloseAutoFocus={(event) => {
-            const range = replySelection.current;
-            if (!restoreReply.current || !range || range.collapsed || !range.commonAncestorContainer.isConnected) return;
+            if (!cancelled.current && !restoreReply.current) return;
             event.preventDefault();
-            const selection = window.getSelection();
-            selection?.removeAllRanges();
-            selection?.addRange(range);
+            restoreInvoker();
           }}
           className="anim-palette fixed inset-x-0 bottom-0 z-50 flex max-h-[85dvh] flex-col rounded-t-2xl bg-surface-overlay shadow-[var(--shadow-elevated)] sm:inset-x-auto sm:bottom-auto sm:left-[calc(50%-17.5rem)] sm:top-[14vh] sm:max-h-[68vh] sm:w-[35rem] sm:rounded-xl"
         >
@@ -447,19 +509,19 @@ export function CommandPalette({
                         {item.snippet ? (
                           <span className="min-w-0 flex-1">
                             <span className="flex items-baseline gap-2">
-                              <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                              <span className="min-w-0 flex-1 truncate">{labelFor(item.label)}</span>
                               {item.hint && <span className="max-w-[45%] shrink-0 truncate text-caption text-fg-3">{item.hint}</span>}
                             </span>
                             <Snippet {...item.snippet} />
                           </span>
                         ) : item.id.startsWith("chain-") ? (
                           <span className="min-w-0 flex-1">
-                            <span className="block truncate">{item.label}</span>
+                            <span className="block truncate">{labelFor(item.label)}</span>
                             <span className="block truncate text-meta text-fg-3">{item.hint}</span>
                           </span>
                         ) : (
                           <>
-                            <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                            <span className="min-w-0 flex-1 truncate">{labelFor(item.label)}</span>
                             {item.hint && (
                               <span className="max-w-[40%] shrink-0 truncate font-mono text-caption text-fg-3">{item.hint}</span>
                             )}
@@ -486,6 +548,9 @@ export function CommandPalette({
               )}
             </div>
           )}
+          {discovery && !selectedChain && <footer aria-label="Search tips" className="min-h-9 shrink-0 border-t border-subtle px-4 py-2 text-caption text-fg-3">
+            &gt; Actions · @ Projects and threads · / Quick actions <span className="float-right hidden sm:inline">↑↓ Choose · ↵ Open · Esc Close</span>
+          </footer>}
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
