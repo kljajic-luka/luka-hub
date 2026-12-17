@@ -1,7 +1,7 @@
 import { useNativeSheet } from "../hooks/useNativeSheet.ts";
 import * as Dialog from "@radix-ui/react-dialog";
 import { Check, Copy, Download, FolderOpen, Monitor, MoreHorizontal, Smartphone, Trash2, X } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { fetchOutputText, getOutputContentUrl, outputAvailable } from "../api.ts";
 import type { RunOutputRecord } from "../types.ts";
 import { copyToClipboard } from "../utils/format.ts";
@@ -17,12 +17,13 @@ import { outputPath, outputSubtitle } from "../utils/fileScope.ts";
 interface OutputPreviewModalProps {
   output: RunOutputRecord | null;
   onClose: () => void;
+  collection?: { label: string; list: ReactNode; back: () => void; trigger: HTMLButtonElement | null };
   onDelete?: (id: string) => Promise<void>;
 }
 
-export function OutputPreviewModal({ output, onClose, onDelete }: OutputPreviewModalProps) {
+export function OutputPreviewModal({ output, onClose, onDelete, collection }: OutputPreviewModalProps) {
   // The iPhone app shows this in its own full-height sheet (ADR 0048 F5).
-  const sheetRoot = useNativeSheet(Boolean(output), onClose, { id: "output", detent: "large" });
+  const sheetRoot = useNativeSheet(Boolean(output || collection), onClose, { id: "output", detent: "large" });
   // Text is kept with the id it was read for: another file's text is never shown or copied.
   const [text, setText] = useState<{ id: string; text: string } | null>(null);
   const textContent = output && text?.id === output.id ? text.text : null;
@@ -110,12 +111,9 @@ export function OutputPreviewModal({ output, onClose, onDelete }: OutputPreviewM
     };
   }, [output]);
 
-  if (!output) return null;
+  if (!output && !collection) return null;
 
-  const contentUrl = getOutputContentUrl(output.id);
-  const isMarkdown = output.filename.toLowerCase().endsWith(".md");
-  const copyable = isTextCopyableOutput(output);
-
+  const copyable = Boolean(output && isTextCopyableOutput(output));
   async function handleCopy() {
     if (!output || !copyable || copyStatus === "copying") return;
     if (copyTimerRef.current) {
@@ -171,29 +169,59 @@ export function OutputPreviewModal({ output, onClose, onDelete }: OutputPreviewM
     }
   }
 
+  function shell(preview?: ReactNode) {
+    return (
+      <Dialog.Root open onOpenChange={(open) => !open && (output && collection ? collection.back() : onClose())} modal={!sheetRoot}>
+        <Dialog.Portal container={sheetRoot ?? undefined}>
+          {!sheetRoot && <Dialog.Overlay className="anim-overlay fixed inset-0 z-50 bg-[var(--scrim)]" />}
+          <Dialog.Content
+            aria-describedby={undefined}
+            data-craft={output ? "output-viewer" : "output-list"}
+            onCloseAutoFocus={collection ? e => {
+              e.preventDefault();
+              collection.trigger?.focus({ preventScroll: true });
+            } : undefined}
+            onInteractOutside={sheetRoot ? (e) => e.preventDefault() : undefined}
+            onEscapeKeyDown={(e) => {
+              // Escape backs out of the question first; the file stays open.
+              if (!confirmDelete) return;
+              e.preventDefault();
+              cancelDelete();
+            }}
+            className={
+              sheetRoot
+                ? "native-sheet-content native-sheet-overlay"
+                : !output
+                  ? "fixed inset-x-0 bottom-0 z-50 flex max-h-[92dvh] flex-col overflow-hidden rounded-t-xl bg-surface-overlay pb-[env(safe-area-inset-bottom)] shadow-[var(--shadow-elevated)] sm:inset-0 sm:m-auto sm:h-fit sm:max-h-[80dvh] sm:max-w-xl sm:rounded-xl"
+                  : "anim-dialog fixed inset-0 z-50 flex flex-col overflow-hidden bg-surface-overlay pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] shadow-[var(--shadow-elevated)] sm:inset-8 sm:rounded-xl sm:pt-0 sm:pb-0"
+            }
+          >
+            {collection && (
+              <div className={output ? "hidden" : "flex min-h-0 flex-col"}>
+                {!output && <Dialog.Title className="sr-only">{collection.label}</Dialog.Title>}
+                {collection.list}
+              </div>
+            )}
+            {preview}
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
+    );
+  }
+
+  if (!output) return shell();
   const subtitle = outputSubtitle(output);
   const fullPath = outputPath(output);
+  const contentUrl = getOutputContentUrl(output.id);
+  const isMarkdown = output.filename.toLowerCase().endsWith(".md");
 
-  return (
-    <Dialog.Root open={Boolean(output)} onOpenChange={(open) => !open && onClose()} modal={!sheetRoot}>
-      <Dialog.Portal container={sheetRoot ?? undefined}>
-        {!sheetRoot && <Dialog.Overlay className="anim-overlay fixed inset-0 z-50 bg-[var(--scrim)]" />}
-        <Dialog.Content
-          aria-describedby={undefined}
-          data-craft="output-viewer"
-          onInteractOutside={sheetRoot ? (e) => e.preventDefault() : undefined}
-          onEscapeKeyDown={(e) => {
-            // Escape backs out of the question first; the file stays open.
-            if (!confirmDelete) return;
-            e.preventDefault();
-            cancelDelete();
-          }}
-          className={
-            sheetRoot
-              ? "native-sheet-content native-sheet-overlay"
-              : "anim-dialog fixed inset-0 z-50 flex flex-col overflow-hidden bg-surface-overlay pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] shadow-[var(--shadow-elevated)] sm:inset-8 sm:rounded-xl sm:pt-0 sm:pb-0"
-          }
-        >
+  return shell(
+        <>
+          {collection && (
+            <button type="button" autoFocus className="btn btn-ghost hit-44 self-start" onClick={collection.back}>
+              ‹ Back to files
+            </button>
+          )}
           <div className="sticky top-0 z-10 border-b border-hairline bg-surface-overlay px-3.5 py-2.5 sm:px-5 sm:py-3">
             {/* Read in order: title, file line, path, then the actions. Close is always last and
                 never moves; nothing beside it grows (ADR 0075 F71). */}
@@ -444,8 +472,6 @@ export function OutputPreviewModal({ output, onClose, onDelete }: OutputPreviewM
               </div>
             </div>
           )}
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+        </>
   );
 }

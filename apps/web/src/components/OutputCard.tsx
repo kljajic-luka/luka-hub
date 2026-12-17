@@ -2,6 +2,7 @@ import { Check, Copy, FileCode2, FileText, Image as ImageIcon, Paperclip } from 
 import { useEffect, useRef, useState } from "react";
 import { fetchOutputText, getOutputContentUrl, outputAvailable } from "../api.ts";
 import type { RunOutputRecord } from "../types.ts";
+import { raster } from "../utils/outputCollections.ts";
 import { copyToClipboard } from "../utils/format.ts";
 import { copyOutputToClipboard, isTextCopyableOutput } from "../utils/outputCopy.ts";
 
@@ -14,7 +15,7 @@ function formatBytes(bytes: number): string {
 interface OutputCardProps {
   output: RunOutputRecord;
   compact?: boolean;
-  onOpen: (output: RunOutputRecord) => void;
+  onOpen: (output: RunOutputRecord, button?: HTMLButtonElement) => void;
 }
 
 export function OutputCard({ output, compact = false, onOpen }: OutputCardProps) {
@@ -30,7 +31,8 @@ export function OutputCard({ output, compact = false, onOpen }: OutputCardProps)
   const url = getOutputContentUrl(output.id);
   const state = output.generating ? "generating" : output.missing ? "missing" : "done";
   const ready = state === "done";
-  const status = output.generating ? "Generating" : output.missing ? "File is missing" : "Open";
+  const status = output.generating ? "Generating" : output.missing ? "File unavailable" : "Open";
+  const name = compact ? output.relPath : output.filename;
   const copyable = ready && isTextCopyableOutput(output);
   const Icon =
     output.kind === "image"
@@ -77,8 +79,8 @@ export function OutputCard({ output, compact = false, onOpen }: OutputCardProps)
       <button
         type="button"
         disabled={!ready}
-        aria-label={`${status}, ${output.filename}, ${output.kind}`}
-        onClick={() => onOpen(output)}
+        aria-label={`${status}, ${name}, ${output.kind}`}
+        onClick={event => onOpen(output, event.currentTarget)}
         className="flex w-full flex-col text-left"
       >
         {output.kind === "image" && !compact && (
@@ -100,7 +102,7 @@ export function OutputCard({ output, compact = false, onOpen }: OutputCardProps)
         )}
 
         <div className={`flex w-full items-center gap-2.5 py-2.5 pl-3.5 ${copyable ? "pr-12" : "pr-3.5"}`}>
-          {output.kind === "image" && ready && compact ? (
+          {raster(output) && ready && compact ? (
             <img
               onError={() => void outputAvailable(output.id)}
               src={url}
@@ -114,15 +116,15 @@ export function OutputCard({ output, compact = false, onOpen }: OutputCardProps)
             </span>
           )}
           <div className="min-w-0 flex-1">
-            <div className={`truncate text-ui font-medium ${output.generating ? "shimmer-text" : output.missing ? "text-fg-3 line-through" : "text-fg"}`}>
+            <div className={`${compact ? "break-all" : "truncate"} text-ui font-medium ${output.generating ? "shimmer-text" : output.missing ? "text-fg-3 line-through" : "text-fg"}`}>
               {output.title}
             </div>
-            <div className="flex items-center gap-1.5 text-caption text-fg-3">
+            <div className={`flex ${compact ? "flex-wrap" : ""} items-center gap-1.5 text-caption text-fg-3`}>
               {ready ? (
                 <>
                   <span className="uppercase">{output.kind}</span>
                   <span>·</span>
-                  <span className="truncate font-mono">{output.filename}</span>
+                  <span className={compact ? "break-all font-mono" : "truncate font-mono"}>{output.filename}</span>
                   <span>·</span>
                   <span className="shrink-0">{formatBytes(output.sizeBytes)}</span>
                 </>
@@ -139,10 +141,10 @@ export function OutputCard({ output, compact = false, onOpen }: OutputCardProps)
           onClick={() => void handleQuickCopy()}
           aria-label={
             copyStatus === "copied"
-              ? `Copied ${output.filename}`
+              ? `Copied ${name}`
               : copyStatus === "error"
-                ? `Copy failed for ${output.filename}`
-                : `Copy ${output.filename}`
+                ? `Copy failed for ${name}`
+                : `Copy ${name}`
           }
           title={
             copyStatus === "copied"
@@ -151,7 +153,7 @@ export function OutputCard({ output, compact = false, onOpen }: OutputCardProps)
                 ? "Copy failed"
                 : "Copy file contents"
           }
-          className="btn-icon btn-icon-sm absolute right-2 bottom-2.5 text-fg-3 hover:text-fg"
+          className="btn-icon btn-icon-sm hit-44 absolute right-2 bottom-2.5 text-fg-3 hover:text-fg"
         >
           {copyStatus === "copied" ? (
             <Check className="h-3.5 w-3.5 text-success-fg" />

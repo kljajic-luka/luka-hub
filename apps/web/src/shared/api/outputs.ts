@@ -29,10 +29,10 @@ function notifyMissing(id: string) {
 export async function outputAvailable(id: string): Promise<boolean> {
   try {
     const res = await fetch(getOutputContentUrl(id), { method: "HEAD", headers: buildHeaders(), cache: "no-store" });
-    if (res.status === 404) notifyMissing(id);
-    return res.status !== 404;
+    if (res.status === 404 || res.status === 403) notifyMissing(id);
+    return res.ok;
   } catch {
-    return true; // A network failure is not evidence that the file disappeared.
+    return false; // Allow retry without marking the file missing.
   }
 }
 
@@ -42,7 +42,7 @@ export async function fetchOutputText(id: string): Promise<string> {
     cache: "no-store",
     headers: token ? { authorization: `Bearer ${token}` } : undefined
   });
-  if (res.status === 404) notifyMissing(id);
+  if (res.status === 404 || res.status === 403) notifyMissing(id);
   if (!res.ok) {
     throw new ApiError(res.status, await readErrorText(res));
   }
