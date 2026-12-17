@@ -82,7 +82,7 @@ import { POLL_RUNS_EVENT, lockScreenStep } from "./utils/runActivity.ts";
 import { composerKeyAction } from "./utils/composerKeys.ts";
 import { composerPlaceholder } from "./utils/composerPlaceholder.ts";
 import { ClaudeRecovery, useClaudeConnection } from "./components/ClaudeConnection.tsx";
-import { focusNativeComposer, hasNativeComposer } from "./utils/nativeComposer.ts";
+import { focusNativeComposer, hasCalmComposer, hasNativeComposer, runningComposerActions } from "./utils/nativeComposer.ts";
 import { useNativeThreadBack, usePrewarmNativeSheet } from "./hooks/useNativeSheet.ts";
 import { calmPhoneSupported, hasNativeSheet } from "./utils/nativeSheet.ts";
 import { hasNativeNav, nextSource, phoneDestination, type NavGo } from "./utils/nativeNav.ts";
@@ -461,7 +461,7 @@ export function App() {
   // lands after a newer one is dropped (ADR 0067, "reject older updates").
   const activityGenRef = useRef(0);
   const activityAppliedRef = useRef(0);
-  // Keep the existing phone composer until 12b.
+  // Mac Calm has five controls. Phone B negotiates its own four-control editor below.
   const calmThread = calmUi && !narrow && viewMode === "thread";
   // Home B (ADR 0067): the draft without a thread is Home. Inbox overlays the same editor.
   const homeB = workspaceHome && !activeThreadId;
@@ -2001,13 +2001,14 @@ export function App() {
   const handleVoiceTranscript = useCallback(
     (text: string) => {
       const key = voiceDraftKeyRef.current ?? draftKeyRef.current;
+      if (key === draftKeyRef.current) editing.current.change++;
       draftOriginRef.current = { ...draftOriginRef.current, dictated: true };
       setVoiceNote(text.split(/\s+/).length >= VOICE_TIDY_MIN_WORDS ? { raw: text } : null);
       setPromptForKey(key, (cur) => (cur.trim() ? `${cur.replace(/\s+$/, "")} ${text}` : text));
       if (key !== draftKeyRef.current) return;
       requestAnimationFrame(() => {
         const el = composerRef.current;
-        if (!el) return;
+        if (!el || key !== draftKeyRef.current) return;
         el.focus();
         el.setSelectionRange(el.value.length, el.value.length);
       });
@@ -2300,8 +2301,12 @@ export function App() {
     return () => el.removeEventListener("beforeinput", refuse);
   }, [tidyRunning]);
 
+  // User edits (including clearing and retyping the same words) are newer than
+  // a send already being acknowledged. Focus and input are separate ownership changes.
+  const editing = useRef({ change: 0, focus: 0 });
   // Auto-detect @<role> / @grok-<role> in the prompt input for smooth persona switching
   function handlePromptChange(value: string) {
+    if (value !== prompt) editing.current.change++;
     setPrompt(value);
     markComposerTyping();
     const tid = activeThreadIdRef.current;
@@ -3331,7 +3336,9 @@ export function App() {
 
   /** "Move this draft here" (Calm 10b, R23): the only way a draft changes project. */
 
-  async function handleSend(e?: FormEvent, opts: { steer?: boolean; consent?: HeavySendConsent } = {}) {
+  async function handleSend(e?: FormEvent, opts: {
+    steer?: boolean; consent?: HeavySendConsent; accepted?: (target: string) => void
+  } = {}) {
     e?.preventDefault();
     const trimmed = prompt.trim();
     const stripTiles = attachmentStripsRef.current[attachmentStripKey]?.tiles ?? [];
@@ -3394,6 +3401,12 @@ export function App() {
       showToast("Your message changed after you confirmed. Nothing was sent: check it, then send again.");
       return;
     }
+    const { change, focus } = editing.current;
+    const acceptedEditor = opts.accepted ?? (phoneBar && !nativeComposer ? (target: string) => {
+      const field = composerRef.current;
+      if (editing.current.change === change && editing.current.focus === focus && field === document.activeElement &&
+          (draftKeyRef.current === draftKey || draftKeyRef.current === target)) field?.blur();
+    } : undefined);
     let heavySendApproval = opts.consent?.approvalKey;
     if (opts.consent) approvedHeavyKeyRef.current = opts.consent;
     /** One "Send anyway" sends once, with the send of the moment he answers. */
@@ -3403,7 +3416,7 @@ export function App() {
         if (answered) return;
         answered = true;
         setHeavySendPrompt(null);
-        void handleSendRef.current(undefined, { steer: opts.steer, consent: { ...consentNow, approvalKey, draftKey: key } });
+        void handleSendRef.current(undefined, { ...opts, accepted: acceptedEditor, consent: { ...consentNow, approvalKey, draftKey: key } });
       };
     };
     if (files) {
@@ -3519,13 +3532,15 @@ export function App() {
           },
           prompt,
           Boolean(opts.steer),
-          heavySendApproval
+          heavySendApproval,
+          acceptedEditor
         );
         workspaceCopies.clear(currentThread.id, workspaceTiles);
         return;
       }
       updateQueuedPrompts((prev) => [...prev, queuedItem]);
       setPromptForKey(currentThread.id, "");
+      acceptedEditor?.(currentThread.id);
       clearHandoffDraft();
       // ⌘⏎ steers (ADR 0048 C6, Luka's choice): stop the run, then send this one first.
       if (opts.steer) stopGeneration(currentThread.id, queuedItem.id);
@@ -3666,6 +3681,7 @@ export function App() {
         if (
           activeThreadIdRef.current === activeThreadId &&
           activeWorkspaceIdRef.current === activeWorkspaceId &&
+          (!phoneBar || editing.current.change === change || workspaceTiles.length > 0) &&
           (viewModeRef.current === "thread" || workspaceTiles.length > 0)
         ) {
           keys.push(created.id);
@@ -3674,7 +3690,9 @@ export function App() {
           sendingKeys.add(created.id);
           setSendingByThread(new Set(sendingKeys));
           setPromptForKey(created.id, (current) => current || prompt);
-          setPromptForKey(draftKey, (current) => current === prompt ? "" : current);
+          if (!phoneBar || editing.current.change === change) {
+            setPromptForKey(draftKey, (current) => current === prompt ? "" : current);
+          }
           activeThreadIdRef.current = created.id;
           setActiveThreadId(created.id);
           if (workspaceTiles.length > 0) setViewMode("thread");
@@ -3699,7 +3717,9 @@ export function App() {
       // The message shows in the thread now, so the box empties with it and does not wait for the
       // hub: words typed since stay. If the hub takes nothing, the finally below gives them back.
       boxEmptied = true;
-      for (const key of keys) setPromptForKey(key, (current) => current === prompt ? "" : current);
+      if (!phoneBar || editing.current.change === change) {
+        for (const key of keys) setPromptForKey(key, (current) => current === prompt ? "" : current);
+      }
       const result = await runStreamingTurn({
         promptText: trimmed,
         ...(files && draft
@@ -3733,7 +3753,9 @@ export function App() {
           accepted = true;
           reportTidied();
           clearHandoffDraft();
-          for (const key of keys) setPromptForKey(key, (current) => current === prompt ? "" : current);
+          // The optimistic send already emptied this box. Clearing it again on
+          // ACK would eat a second draft with the same words.
+          acceptedEditor?.(sentTo.id);
           setPendingSend(keys, null);
           settlePendingIn(sentTo.id);
           workspaceCopies.clear(sentTo.id, workspaceTiles);
@@ -3795,7 +3817,7 @@ export function App() {
     } finally {
       finishSending();
       // The draft lives under the last key: a new thread's own key once it has one.
-      if (!accepted && boxEmptied) setPromptForKey(keys[keys.length - 1], (current) => current || prompt);
+      if (!accepted && boxEmptied && (!phoneBar || editing.current.change === change)) setPromptForKey(keys[keys.length - 1], (current) => current || prompt);
       // Nothing was sent and his text is back in the box: the row comes back with its frame.
       if (!accepted && tidied && tidyRef.current.phase === "idle") {
         const key = keys.find((k) => { const held = (draftsByThreadRef.current[k] ?? "").trim(); return held === trimmed || (boxEmptied && !held); });
@@ -4853,6 +4875,7 @@ export function App() {
   const isEditMode = activeThread?.mode === "edit" && activeWorkspace.kind === "repo";
   // Inside the iPhone app the composer is a native bar (ADR 0048 F4); the page keeps the rules.
   const nativeComposer = hasNativeComposer();
+  const phoneBar = phone && !jobPage && (!nativeComposer || hasCalmComposer());
   const tidyRowProps = {
     stream: tidyStreamHere,
     current: prompt,
@@ -4881,7 +4904,7 @@ export function App() {
   isMobileUploadRef.current = Boolean(nativeComposer || touchOnly || narrow);
 
   const { openAttachmentPicker, dispatchDropZone, dropZoneRef, handleThreadCanvasDrop, dropOverlayState, attachmentCostHint, attachmentScope, chipsHere, handleScreenshotChip, handleNativeComposerMenu, handleNativeAttachFiles, handleNativeAttachUnavailable, enqueuePickedFiles, handleReselectFile } = useAttachmentComposer({ attachmentsEnabled, stripHere, alwaysEdit, activeThread, selectedAgent, activeAccountModel, pictureSecretApprovals, approvedHeavyKeyRef, attachmentStripKey, selectedPersona, activeWorkspaceId, setAttachmentPreview, setAttachmentPreviewLoading, activeThreadId, openThreadWorkspaceId, draftsByThreadRef, draftKey, attachmentPreview, tidyRunning, prompt, pendingCaretRef, setPrompt, markComposerTyping, nativeComposer, touchOnly, composerRef, agentDisplayName, attachmentUploadManagerRef, attachmentStripsRef, setAttachmentStripsByKey, scheduleAttachmentDraftSyncRef, showToast, isMobileUploadRef, setMobileUploadPrompt, requestReselectRef, reselectItemIdRef, reselectInputRef, photosInputRef, cameraInputRef, filesInputRef, attachmentDraftTargetRef, attachmentPromptKeyRef, draftOriginRef, setPromptForKey, setMissingBytesKey, scheduleAttachmentDraftSync, handleStartTidy, handleCompactSession, setCommandOpen, handleSelectAgent, handleToggleMode, accountsState, viewMode });
-  const composerPlaceholderText = homeB ? HOME_PLACEHOLDER : composerPlaceholder({
+  const composerPlaceholderText = phoneBar ? (homeB ? "Ask anything" : "Reply") : homeB ? HOME_PLACEHOLDER : composerPlaceholder({
     job: activeThread?.autoRunId ? (activeAutoRun?.page?.input.placeholder ?? "Ask or change something…") : null,
     busy,
     persona: isPersonaSelection(selectedAgent),
@@ -5324,17 +5347,32 @@ export function App() {
   // The + and the engine chip, placed by each layout: the calm bar puts + before the draft and
   // the engine pill among the right-hand controls (ADR 0066 slice 05). On Home B the + carries
   // the draft's project and the engine pill sits beside it (ADR 0067, slice 10e).
-  const renderComposerPlus = () =>
-    attachmentsEnabled || calmThread || (phone && homeB) ? (
+  const renderComposerPlus = (destination = false) =>
+    attachmentsEnabled || calmThread || phoneBar || (phone && homeB) ? (
                       <AttachmentPlusMenu
-                        attach={attachmentsEnabled}
-                        extra={calmThread ? calmPlusRows : phone && homeB ? calmPlusRows.filter(row => !["projects","tidy","context"].includes(row.id)) : undefined}
+                        attach={!destination && attachmentsEnabled}
+                        destinationOnly={destination}
+                        extra={destination ? undefined : phoneBar ? [
+                          { id: "newline", label: "New line", icon: null, run: () => {
+                            const field = composerRef.current;
+                            if (!field || tidyRunning) return;
+                            field.setRangeText("\n", field.selectionStart, field.selectionEnd, "end");
+                            handlePromptChange(field.value);
+                            field.focus();
+                          } },
+                          ...calmPlusRows.filter(row => ["tidy", "copy-draft", "context"].includes(row.id)),
+                          ...runningComposerActions(composerRunning, Boolean(activeRunId) && !stopping, Boolean(prompt.trim()) || hasFiles)
+                            .map(row => ({ id: row.id, label: row.title, icon: null, disabled: row.disabled, run: () => {
+                              if (row.id === "stop") stopGeneration(activeThreadId);
+                              else void handleSend(undefined, { steer: true });
+                            } }))
+                        ] : calmThread ? calmPlusRows : undefined}
                         project={
-                          homeB
+                          homeB && (!phoneBar || destination)
                             ? {
                                 name: activeWorkspace.name,
                                 destinations: workspaces.map((w) => ({ id: w.id, name: w.name, current: w.id === activeWorkspaceId })),
-                                onBrowse: (id) => setWorkspaceRoute({view:"project",id}),
+                                onBrowse: (id) => phoneBar ? openPhoneProjects({ view: "project", id }) : setWorkspaceRoute({view:"project",id}),
                                 onMove: moveDraftHere
                               }
                             : undefined
@@ -5358,7 +5396,8 @@ export function App() {
                     );
   const renderAgentBar = () => (
     <AgentStatusBar
-                      combined={calmThread}
+                      combined={calmThread || phoneBar}
+                      phone={phoneBar}
                       selectedAgent={selectedAgent}
                       selectedPersona={selectedPersona}
                       personas={personas}
@@ -5704,7 +5743,7 @@ export function App() {
         inert={projectsShown || undefined}
         data-craft={homeB ? "home" : undefined}
         data-home-state={homeB && homeProjection ? homeStateSummary(homeProjection) : undefined}
-        data-home={homeB && !nativeComposer ? "b" : undefined}
+        data-home={homeB && !nativeComposer && !phoneBar ? "b" : undefined}
         onDragEnter={(e) => {
           if (!attachmentsEnabled || viewMode !== "thread") return;
           if (!hasFileDragPayload(e.dataTransfer)) return;
@@ -6477,7 +6516,7 @@ export function App() {
                 )}
 
                 {selectedAgent === "claude" && <ClaudeRecovery />}
-                {!blockedClaude && !jobPage && <HomeSoot.Provider value={homeB}>{renderLivingBuddy()}</HomeSoot.Provider>}
+                {!phoneBar && !blockedClaude && !jobPage && <HomeSoot.Provider value={homeB}>{renderLivingBuddy()}</HomeSoot.Provider>}
 
                 {nativeComposer && tidyHere && <TidyRow {...tidyRowProps} state={tidyHere} placement="dock" />}
                 {nativeComposer && missingBytesKey === attachmentStripKey && (
@@ -6502,8 +6541,25 @@ export function App() {
                   />
                 )}
 
+                {phoneBar && (
+                  <div className="phone-composer-edge" data-phone-edge>
+                    {!blockedClaude && <HomeSoot.Provider value={homeB}>{renderLivingBuddy()}</HomeSoot.Provider>}
+                    <div className="phone-destination">
+                      {homeB ? renderComposerPlus(true) : (
+                        <button type="button" className="home-project" aria-label={"Project: " + activeWorkspace.name + ". Browse projects"}
+                          onClick={() => openPhoneProjects({ view: "projects" })}>
+                          <span className="truncate">{activeWorkspace.name}</span>
+                          <ChevronDown aria-hidden size={14} className="shrink-0" />
+                        </button>
+                      )}
+                      {renderAgentBar()}
+                    </div>
+                  </div>
+                )}
                 {nativeComposer ? (
                   <NativeComposerDock
+                    editor={phoneBar ? { home: homeB, target: JSON.stringify([activeWorkspaceId, selectedAgent, selectedPersona,
+                      accountsState.accounts?.find(a => a.agent === selectedAgent)?.selection, activeThread?.mode]) } : undefined}
                     draftKey={draftKey}
                     text={prompt}
                     placeholder={composerPlaceholderText}
@@ -6530,7 +6586,7 @@ export function App() {
                     tidyStream={tidyStreamHere}
                     tidyOpen={Boolean(tidyHere)}
                     onText={handlePromptChange}
-                    onSubmit={({ steer }) => void handleSend(undefined, { steer })}
+                    onSubmit={(options) => handleSend(undefined, options)}
                     onStop={() => stopGeneration(activeThreadId)}
                     onMenu={handleNativeComposerMenu}
                     onTyping={markComposerTyping}
@@ -6550,6 +6606,7 @@ export function App() {
                   onSubmit={handleSend}
                   aria-busy={sending}
                   className="composer-card"
+                  data-phone-editor={phoneBar ? (homeB ? "home" : "thread") : undefined}
                   data-job={jobPage && !calmThread ? "" : undefined}
                   data-mode={isEditMode ? "edit" : "ask"}
                   data-calm={calmThread ? "true" : undefined}
@@ -6577,7 +6634,8 @@ export function App() {
                     />
                   )}
                   {calmThread && !jobPage && <div data-calm-plus className="flex min-w-0 items-center gap-[8px]">{renderComposerPlus()}{homeB && renderAgentBar()}</div>}
-                  <div className="relative" data-calm-field={calmThread ? "" : undefined}>
+                  {phoneBar && <div data-phone-plus>{renderComposerPlus()}</div>}
+                  <div className="relative" data-calm-field={calmThread || phoneBar ? "" : undefined}>
                   <textarea
                     ref={composerRef}
                     rows={1}
@@ -6585,6 +6643,7 @@ export function App() {
                     aria-readonly={tidyRunning || undefined}
                     aria-busy={tidyRunning || undefined}
                     placeholder={composerPlaceholderText}
+                    onFocus={() => { editing.current.focus++; }}
                     value={prompt}
                     // The height from the press holds until the row closes, so nothing moves when the text lands.
                     style={tidyHere && tidyField.height ? { minHeight: tidyField.height } : undefined}
@@ -6662,14 +6721,14 @@ export function App() {
 
                   <div data-composer-controls className={calmThread ? "flex items-center" : "flex items-center gap-1 px-2 pb-2"}>
                     {/* A job's own agent reads the message, so there is nothing to attach or pick. */}
-                    {!calmThread && !jobPage && renderComposerPlus()}
-                    {!calmThread && !jobPage && renderAgentBar()}
+                    {!calmThread && !phoneBar && !jobPage && renderComposerPlus()}
+                    {!calmThread && !phoneBar && !jobPage && renderAgentBar()}
 
                     <div className={calmThread ? "ml-auto flex shrink-0 items-center gap-[12px]" : "ml-auto flex shrink-0 items-center gap-0.5"}>
-                      {!calmThread && <CopyFieldButton value={prompt} label="message" compact />}
+                      {!calmThread && !phoneBar && <CopyFieldButton value={prompt} label="message" compact />}
                       {!jobPage && <ContextRing
-                        {...(calmThread
-                          ? { anchorOnly: !calmContextShown, open: calmContextOpen, onOpenChange: setCalmContextOpen, returnFocusTo: composerPlusButton }
+                        {...(calmThread || phoneBar
+                          ? { anchorOnly: phoneBar || !calmContextShown, open: calmContextOpen, onOpenChange: setCalmContextOpen, returnFocusTo: composerPlusButton }
                           : {})}
                         thread={activeThread}
                         selectedAgent={selectedAgent}
@@ -6681,7 +6740,7 @@ export function App() {
                         onCompactSession={handleCompactSession}
                         onResetSession={handleResetSession}
                       />}
-                      {(!calmThread || calmTidyShown) && <button
+                      {!phoneBar && (!calmThread || calmTidyShown) && <button
                         type="button"
                         // The field keeps the focus, and a phone its keyboard.
                         onMouseDown={(e) => e.preventDefault()}
@@ -6698,6 +6757,7 @@ export function App() {
                       </button>}
                       {calmThread && !jobPage && !homeB && renderAgentBar()}
                       <VoiceButton
+                        phone={phoneBar}
                         onTranscript={handleVoiceTranscript}
                         onError={showToast}
                         onBusyChange={setVoiceBusy}
@@ -6713,7 +6773,7 @@ export function App() {
                         >
                           <Loader2 className="h-4 w-4 motion-safe:animate-spin" />
                         </button>
-                      ) : composerRunning ? (
+                      ) : composerRunning && !(phoneBar && (prompt.trim() || hasFiles)) ? (
                         <button
                           type="button"
                           disabled={!activeRunId || stopping}
@@ -6729,10 +6789,11 @@ export function App() {
                       ) : (
                         <button
                           type="submit"
+                          onMouseDown={phoneBar ? e => e.preventDefault() : undefined}
                           disabled={(!prompt.trim() && !hasFiles) || awaitingHistory || blockedClaude}
-                          aria-label="Send message"
+                          aria-label={phoneBar && composerRunning ? "Queue follow-up" : "Send message"}
                           // Wake the Taptic Engine at touch-down, so the send haptic lands on time.
-                          onPointerDown={() => prepareHaptic("send")}
+                          onPointerDown={e => { if (phoneBar && e.isPrimary) e.preventDefault(); prepareHaptic("send"); }}
                           data-lit={calmThread && (prompt.trim() || hasFiles) && !awaitingHistory && !blockedClaude ? "true" : undefined}
                           className={calmThread ? "calm-send hit-44 press" : "hit-44 inline-flex h-8 w-8 items-center justify-center rounded-full bg-fg text-surface-canvas press hover:opacity-85 disabled:bg-surface-selected disabled:text-fg-3 disabled:opacity-100"}
                         >
@@ -6744,7 +6805,7 @@ export function App() {
                 </form>
                 )}
                 {/* Home B: Tidy up's row under the bar, so the bar keeps its place (slice 10e). */}
-                {tidyHere && homeB && <TidyRow {...tidyRowProps} state={tidyHere} />}
+                {!nativeComposer && tidyHere && homeB && <TidyRow {...tidyRowProps} state={tidyHere} />}
               </div>
             </footer>
           </>

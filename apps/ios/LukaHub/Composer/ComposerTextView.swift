@@ -39,10 +39,16 @@ struct ComposerTextView: UIViewRepresentable {
   }
 
   func updateUIView(_ view: ComposerUITextView, context: Context) {
+    // A route change ends composition for the old editor; never commit its marked word
+    // to the newly selected thread. On the same route, an IME owns its marked range.
+    if context.coordinator.key != model.state.key {
+      view.unmarkText()
+      context.coordinator.key = model.state.key
+    }
     if view.placeholderLabel.text != placeholder { view.placeholderLabel.text = placeholder }
     // Only a change from the page replaces what is in the field; typing never round-trips.
     // While Tidy up streams the field shows the stream; its end puts `model.text` in.
-    if !view.isTidying, context.coordinator.appliedRevision != model.textRevision {
+    if !view.isTidying, view.markedTextRange == nil, context.coordinator.appliedRevision != model.textRevision {
       context.coordinator.appliedRevision = model.textRevision
       if view.text != model.text {
         view.text = model.text
@@ -72,16 +78,21 @@ struct ComposerTextView: UIViewRepresentable {
   final class Coordinator: NSObject, UITextViewDelegate {
     let model: ComposerModel
     var appliedRevision = 0
+    var key: String
 
     init(model: ComposerModel) {
       self.model = model
+      key = model.state.key
     }
 
     func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
       if model.isTidying {
         // Read only while the words stream, but still the first responder: the keyboard stays.
         // Return sends his own text: Send never waits for Tidy up.
-        if text == "\n" { model.submit() }
+        if text == "\n", let view = textView as? ComposerUITextView, textView.markedTextRange == nil,
+           textView.textInputMode?.primaryLanguage != "dictation", !view.newlineModifierDown, !view.insertingMenuNewline {
+          model.submit(steer: view.steerModifierDown)
+        }
         return false
       }
       guard text == "\n", let view = textView as? ComposerUITextView else { return true }
@@ -89,12 +100,12 @@ struct ComposerTextView: UIViewRepresentable {
         text: textView.text ?? "",
         composing: textView.markedTextRange != nil,
         dictating: textView.textInputMode?.primaryLanguage == "dictation",
-        shift: view.newlineModifierDown,
+        shift: view.newlineModifierDown || view.insertingMenuNewline,
         state: model.state
       )
       switch action {
       case .submit:
-        model.submit()
+        model.submit(steer: view.steerModifierDown)
         return false
       case .nothing:
         return false
@@ -104,7 +115,7 @@ struct ComposerTextView: UIViewRepresentable {
     }
 
     func textViewDidChange(_ textView: UITextView) {
-      guard !model.isTidying else { return }
+      guard key == model.state.key, appliedRevision == model.textRevision, !model.isTidying else { return }
       (textView as? ComposerUITextView)?.refreshPlaceholder()
       textView.invalidateIntrinsicContentSize()
       // Marked text is an input method's unfinished word: the page gets the text once it is committed.
@@ -120,7 +131,9 @@ struct ComposerTextView: UIViewRepresentable {
     }
 
     func textViewDidEndEditing(_ textView: UITextView) {
-      model.userTyped(textView.text ?? "")
+      if key == model.state.key, appliedRevision == model.textRevision, textView.markedTextRange == nil {
+        model.userTyped(textView.text ?? "")
+      }
       model.setFocused(false)
     }
   }
@@ -130,6 +143,13 @@ struct ComposerTextView: UIViewRepresentable {
 final class ComposerUITextView: UITextView {
   let placeholderLabel = UILabel()
   private(set) var newlineModifierDown = false
+  private(set) var steerModifierDown = false
+  private(set) var insertingMenuNewline = false
+  func insertMenuNewline() {
+    insertingMenuNewline = true
+    defer { insertingMenuNewline = false }
+    insertText("\n")
+  }
 
   override init(frame: CGRect, textContainer: NSTextContainer?) {
     super.init(frame: frame, textContainer: textContainer)
@@ -323,17 +343,20 @@ final class ComposerUITextView: UITextView {
   override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
     super.pressesEnded(presses, with: event)
     newlineModifierDown = false
+    steerModifierDown = false
   }
 
   override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
     super.pressesCancelled(presses, with: event)
     newlineModifierDown = false
+    steerModifierDown = false
   }
 
   private func track(_ presses: Set<UIPress>) {
     for press in presses {
       guard let key = press.key, key.keyCode == .keyboardReturnOrEnter || key.keyCode == .keypadEnter else { continue }
       newlineModifierDown = key.modifierFlags.contains(.shift) || key.modifierFlags.contains(.alternate)
+      steerModifierDown = key.modifierFlags.contains(.command) || key.modifierFlags.contains(.control)
     }
   }
 }

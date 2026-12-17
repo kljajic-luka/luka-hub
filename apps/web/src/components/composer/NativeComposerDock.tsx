@@ -3,6 +3,10 @@ import { flushSync } from "react-dom";
 import {
   buildComposerMenu,
   createTextOrigin,
+  composerSession,
+  phoneWritingMenu,
+  nativeSendReceipt,
+  settleNativeSubmit,
   nativeComposerStreamsTidy,
   onNativeComposerMessage,
   postNativeComposerState,
@@ -28,6 +32,7 @@ import { VoiceButton, type VoiceRemoteApi, type VoiceRemoteState } from "../Voic
  */
 export interface NativeComposerDockProps {
   draftKey: string;
+  editor?: { home: boolean; target: string };
   text: string;
   placeholder: string;
   running: boolean;
@@ -45,7 +50,7 @@ export interface NativeComposerDockProps {
   /** The bar typed: same as the web field's change. */
   onText: (text: string) => void;
   /** Return or the send button. `steer` stops the run and sends now. */
-  onSubmit: (opts: { steer: boolean }) => void;
+  onSubmit: (opts: { steer: boolean; accepted?: (target: string) => void }) => Promise<void>;
   onStop: () => void;
   /** A ＋ menu pick the dock doesn't handle itself (model, mode, agent, tidy, …). */
   onMenu: (id: string) => void;
@@ -98,12 +103,20 @@ export function NativeComposerDock(props: NativeComposerDockProps) {
   const [covered, setCovered] = useState(false);
   const [voiceState, setVoiceState] = useState<VoiceRemoteState>({ phase: "idle", elapsed: 0, usable: false, hasSaved: false });
   const voiceApi = useRef<VoiceRemoteApi | null>(null);
-  const origin = useMemo(() => createTextOrigin(), []);
+  // Leaving and returning to the same thread is a different visit. Engine changes
+  // also invalidate a previously presented menu or Submit, but never stored drafts.
+  const target = props.editor?.target;
+  const session = useMemo(() => target ? composerSession(draftKey) : undefined, [draftKey, target]);
+  const current = useRef(session);
+  current.current = session;
+  const origin = useMemo(() => createTextOrigin(), [session]);
+  const activeOrigin = useRef(origin);
+  activeOrigin.current = origin;
 
   const remote = useCallback((state: VoiceRemoteState, api: VoiceRemoteApi) => {
     voiceApi.current = api;
     setVoiceState((prev) =>
-      prev.phase === state.phase && prev.elapsed === state.elapsed && prev.usable === state.usable && prev.hasSaved === state.hasSaved
+      prev.phase === state.phase && prev.elapsed === state.elapsed && prev.usable === state.usable && prev.hasSaved === state.hasSaved && prev.reason === state.reason
         ? prev
         : state
     );
@@ -160,9 +173,12 @@ export function NativeComposerDock(props: NativeComposerDockProps) {
       hasAttachments,
       voice: voicePhase,
       voiceElapsed: Math.floor(voiceState.elapsed),
-      menu: buildComposerMenu({ ...menu, running, canStop, hasText, hasRecordings: voiceState.hasSaved })
+      editor: session && { session: session.id, home: Boolean(props.editor?.home), micReason: voiceState.reason },
+      menu: (session ? phoneWritingMenu : (rows: NativeComposerState["menu"]) => rows)(
+        buildComposerMenu({ ...menu, running, canStop, hasText, hasFiles: Boolean(session && hasAttachments), hasRecordings: voiceState.hasSaved })
+      )
     }),
-    [covered, draftKey, placeholder, running, canStop, stopping, sending, canSend, hasAttachments, voicePhase, voiceState.elapsed, voiceState.hasSaved, menu, hasText]
+    [session, props.editor?.home, voiceState.reason, covered, draftKey, placeholder, running, canStop, stopping, sending, canSend, hasAttachments, voicePhase, voiceState.elapsed, voiceState.hasSaved, menu, hasText]
   );
 
   // Send only what changed: the menu is rebuilt on every render of the app.
@@ -177,8 +193,8 @@ export function NativeComposerDock(props: NativeComposerDockProps) {
   // The page's own text changes (cleared after send, a tidied prompt, a transcript, another
   // thread's draft) go to the bar; what the bar typed is never sent back.
   useEffect(() => {
-    if (origin.shouldSend(draftKey, text)) postNativeComposerText(draftKey, text);
-  }, [origin, draftKey, text]);
+    if (origin.shouldSend(draftKey, text)) postNativeComposerText(draftKey, text, false, undefined, session?.write());
+  }, [origin, draftKey, text, session]);
 
   // Tidy up's words go to the native field in batches while they stream. React runs this
   // cleanup before the text effect above, with the text of the same commit: the field gets its
@@ -187,39 +203,49 @@ export function NativeComposerDock(props: NativeComposerDockProps) {
   useEffect(() => {
     if (!tidyStream || !nativeComposerStreamsTidy()) return;
     const key = draftKey;
-    postNativeComposerTidy({ phase: "start", key });
-    const stop = reduceMotion() ? () => undefined : pumpTidyToNative(tidyStream, (shown, settled) => postNativeComposerTidy({ phase: "text", key, text: shown, settled }));
+    const scope = session && { session: session.id };
+    postNativeComposerTidy({ phase: "start", key }, undefined, scope);
+    const stop = reduceMotion() ? () => undefined : pumpTidyToNative(tidyStream, (shown, settled) => postNativeComposerTidy({ phase: "text", key, text: shown, settled }, undefined, scope));
     return () => {
       stop();
       const now = handlers.current;
       const changed = now.draftKey === key && origin.shouldSend(key, now.text);
-      postNativeComposerTidy({ phase: "end", key, text: changed ? now.text : null });
+      postNativeComposerTidy({ phase: "end", key, text: changed ? now.text : null }, undefined, changed ? session?.write() : scope);
     };
-  }, [origin, tidyStream, draftKey]);
+  }, [origin, tidyStream, draftKey, session]);
 
   // The bar held its height from the press; when the row closes it may size to its text again.
   // After the effect above, so a cancelled stream ends first.
   useEffect(() => {
     if (!tidyOpen || !nativeComposerStreamsTidy()) return;
     const key = draftKey;
-    return () => postNativeComposerTidy({ phase: "release", key });
-  }, [tidyOpen, draftKey]);
+    return () => postNativeComposerTidy({ phase: "release", key }, undefined, session && { session: session.id });
+  }, [tidyOpen, draftKey, session]);
 
   useEffect(() => {
     const off = onNativeComposerMessage((message: NativeComposerMessage) => {
       const h = handlers.current;
+      const live = current.current;
+      if (live ? !live.receive(message) : message.session !== undefined) {
+        if (message.type === "submit") settleNativeSubmit(message);
+        return;
+      }
       switch (message.type) {
         case "text":
           if (message.key !== h.draftKey) return;
-          origin.typed(message.key, message.text);
+          activeOrigin.current.typed(message.key, message.text);
           h.onText(message.text);
           return;
         case "submit":
           if (message.key !== h.draftKey) return;
           // The send reads the text from the app's state: make sure it is the bar's text first.
-          origin.typed(message.key, message.text);
+          activeOrigin.current.typed(message.key, message.text);
           flushSync(() => h.onText(message.text));
-          handlers.current.onSubmit({ steer: Boolean(message.steer) });
+          if (current.current !== live || handlers.current.draftKey !== message.key) return;
+          void handlers.current.onSubmit({
+            steer: Boolean(message.steer),
+            accepted: live ? nativeSendReceipt(message) : undefined
+          }).finally(() => settleNativeSubmit(message));
           return;
         case "stop":
           h.onStop();
@@ -255,7 +281,7 @@ export function NativeComposerDock(props: NativeComposerDockProps) {
       lastSent.current = "";
       postNativeComposerState({ ...EMPTY_STATE, key: handlers.current.draftKey });
     };
-  }, [origin]);
+  }, []);
 
   return (
     <div

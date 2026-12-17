@@ -33,6 +33,36 @@ final class HomeUITests: HubUITestCase {
       .withOffset(CGVector(dx: frame.midX + reachX, dy: frame.midY + reachY)).tap()
   }
 
+  /// The real native field, not another web textarea, owns its selection and newline.
+  /// A keyboard, draft and destination can be checked here; this is not physical VoiceOver proof.
+  func testPhoneBEditingKeepsDestinationAndNewline() throws {
+    try XCTSkipUnless(ProcessInfo.processInfo.environment["QA_CALM"] == "idle", "Use --calm idle")
+    launch(["-calmUi", "YES"])
+    XCTAssertTrue(moreTools.waitForExistence(timeout: 15))
+    XCTAssertTrue(field.waitForExistence(timeout: 10))
+    clearField()
+    field.tap()
+    field.typeText("one")
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+    let project = app.webViews.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Project:")).firstMatch
+    let engine = app.webViews.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Agent:")).firstMatch
+    for target in [project, engine, plus, field, mic, send] {
+      XCTAssertTrue(target.exists)
+      XCTAssertGreaterThanOrEqual(target.frame.width, 44)
+      XCTAssertGreaterThanOrEqual(target.frame.height, 44)
+    }
+    XCTAssertFalse(app.webViews.textViews["Message"].exists)
+    plus.tap()
+    let newLine = app.buttons["New line"]
+    XCTAssertTrue(newLine.waitForExistence(timeout: 5))
+    newLine.tap()
+    field.typeText("two")
+    wait("New line inserted into the same draft without sending") { self.fieldText == "one\ntwo" }
+    XCTAssertTrue(moreTools.exists)
+    shot("phone-b-home-keyboard-destination")
+    clearField()
+  }
+
   // Run with --calm. Inspect the actual combined tree, including SwiftUI controls.
   func testCalmControls() throws {
     let fixture = ProcessInfo.processInfo.environment["QA_CALM"] ?? ""

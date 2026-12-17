@@ -486,3 +486,110 @@
 .buddy-side:has(> .phone-home-running) {
   bottom: -4px;
 }
+
+
+/* Phone B (0075 F15, F32). One edge shared by WebKit and the browser. Unlike the
+   desktop slot there is no idle band: the two destinations are always here. */
+.phone-composer-edge,
+.phone-destination {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+}
+.phone-composer-edge {
+  margin: 0 4px;
+  gap: 4px;
+  font-family: "Inter Home", var(--font-sans);
+}
+.phone-destination { flex: 0 1 auto; min-width: 45%; }
+.phone-destination :is(.home-project, .calm-engine) {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  min-width: 44px;
+  max-width: min(128px, 32vw);
+  padding: 0 5px;
+  gap: 4px;
+  border: 0;
+  background: none;
+  font-size: var(--text-ui);
+  font-weight: 500;
+  color: var(--color-fg-2);
+}
+.phone-destination :is(.home-project, .calm-engine):is(:hover, [data-state="open"]) {
+  color: var(--color-accent-fg);
+  background: var(--color-accent-tint);
+}
+[data-phone-engine-menu] button { min-height: 44px; min-width: 44px; }
+.phone-composer-edge .buddy-lane {
+  min-width: 44px;
+  height: 44px;
+  margin: 0;
+}
+.phone-composer-edge .buddy-walker {
+  display: flex;
+  position: static;
+  transform: none !important;
+  align-items: center;
+  min-width: 0;
+  height: 44px;
+}
+.phone-composer-edge .buddy-button { height: 44px; flex: 0 0 44px; align-items: center; }
+.phone-composer-edge .buddy-side {
+  min-width: 0;
+  position: static;
+  flex-direction: row;
+  white-space: normal;
+}
+.phone-composer-edge .buddy-side > * { min-width: 0; max-width: 100%; }
+.phone-composer-edge .buddy-lane:has(.buddy-side:not(:empty)) { flex: 1; }
+.phone-composer-edge .phone-home-running { min-height: 44px; gap: 3px; }
+.phone-composer-edge .is-plain { display: flex; align-items: center; }
+.phone-composer-edge .is-plain .buddy-side { max-width: 100%; }
+
+/* The fallback has the same four touch targets; only the native bar owns text in
+   the phone app. Tidy and attachment rows never cover either field. */
+.composer-card[data-phone-editor] {
+  margin: 0 4px;
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) auto;
+  align-items: end;
+  min-height: 58px;
+  border-radius: var(--radius-xl);
+  padding: 6px;
+  border-color: var(--color-hairline-strong);
+}
+.composer-card[data-phone-editor]:focus-within { border-color: var(--color-accent-fg); }
+.composer-card[data-phone-editor] > * { grid-column: 1 / -1; min-width: 0; }
+.composer-card[data-phone-editor] > [data-phone-plus] { grid-column: 1; }
+.composer-card[data-phone-editor] > [data-calm-field] { grid-column: 2; }
+.composer-card[data-phone-editor] > [data-composer-controls] { grid-column: 3; padding: 0; }
+.composer-card[data-phone-editor] :is([data-composer-controls], [data-phone-plus]) button {
+  min-width: 44px;
+  min-height: 44px;
+}
+.composer-card[data-phone-editor] textarea {
+  padding: 10px 3px;
+  font: 1.0625rem/1.4 "Inter Home", var(--font-sans);
+  min-height: 44px;
+  max-height: min(156px, 25dvh);
+}
+.composer-card[data-phone-editor] button[type=submit] {
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+  scale: 1;
+  border: 5px solid var(--color-surface-raised);
+}
+.composer-card[data-phone-editor] button[type=submit]:disabled {
+  background: var(--color-accent-tint);
+  color: var(--color-accent-fg);
+}
+.composer-card[data-phone-editor=home] {
+  min-height: 128px;
+  padding: 10px;
+  row-gap: 8px;
+}
+.composer-card[data-phone-editor=home] > [data-calm-field] { grid-column: 1 / -1; }
+.composer-card[data-phone-editor=home] textarea { min-height: 54px; }
+.composer-card[data-phone-editor=home] > :is([data-phone-plus], [data-composer-controls]) { order: 1; }
+.composer-card[data-phone-editor] > [data-craft="tidy-row"] { order: 2; }
