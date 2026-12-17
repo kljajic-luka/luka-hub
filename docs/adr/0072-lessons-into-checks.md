@@ -19,7 +19,7 @@ ADR 0025 already has a ladder (a lesson line, an `AGENTS.md` rule, later a hook 
 |---|---|---|
 | 1 | Scope | **A hub feature for every project**, not only luka-hub. Mali Ritam and any later repo get the same loop. |
 | 2 | Retro | **The session retro proposes a check first**, and a `LESSONS.md` line only when no check fits. The order is fixed: design change, then check, then prose. |
-| 3 | Approval | **One tap.** Luka approves a proposed check on one card. The agent then opens a PR in that project with squash auto-merge, which lands once CI is green. |
+| 3 | Approval | **One tap.** Luka approves building a proposed check and opening a PR, not its merge. Target- and change-specific restrictions take precedence. A separately authorized landing workflow may merge under those restrictions. |
 | 4 | First step | **Convert luka-hub's own `docs/LESSONS.md` first** (slice 1, this PR), by hand, so the retro change in slice 2 has worked examples to copy. |
 
 ### What every check must have
@@ -87,7 +87,7 @@ One card per proposal in the retro deck (and the Inbox), at most three choices (
 - **Body:** the kind and surface, the message exactly as the agent will see it, and the planted bug in two lines.
 - **Buttons:** **Add this check** (recommended), **A lesson line instead**, **Drop**.
 
-**Add this check** starts a session in that project's own worktree from fresh `main`, with the project's default engine. Its kickoff: build the check on the named surface, add the planted-bug test and show it red without the check, run the project's own full checks, open a PR, enable squash auto-merge, wait for MERGED, and remove the lesson line if there was one. The card turns into a status chip (building, PR open, merged). If CI fails twice, the card comes back as "needs you" with the reason. Nothing reaches `main` without the project's CI.
+**Add this check** starts a session in that project's own worktree from fresh `main`, with the project's default engine. Its kickoff: build the check on the named surface, add the planted-bug test and show it red without the check, run the project's own full checks, remove the lesson line if there was one, open a PR, and stop. The card does not carry a trusted merge grant bound to the target, changed paths, and checked head; even a Hub display name or green CI cannot supply it. The card turns into a status chip (building, owner review, merged only when reported by GitHub). If CI fails twice, the card comes back as "needs you" with the reason. A separate Hub-authorized workflow can still merge an eligible Hub PR after verifying the target, change class, and exact-head checks. For founder-gated changes, the founder owns the merge. Do not use the build card to bypass either path. In-flight sessions started with an older kickoff retain their original status labeling; this change does not cancel any already-queued merge.
 
 ### In another repo (Mali Ritam)
 

@@ -11,7 +11,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { matchCheckSurface, scanCheckSurfaces, type CheckSurface } from "../src/checkSurfaces.js";
 import type { MessageRecord } from "../src/db.js";
 import type { PrCommandRunner } from "../src/gitPr.js";
-import { buildCheckKickoff, designKickoffFile, nextCheckBuild, type CheckBuildState } from "../src/lessonChecks.js";
+import { buildCheckKickoff, checkTargetFromRemote, designKickoffFile, nextCheckBuild, type CheckBuildState } from "../src/lessonChecks.js";
 import { buildWriterPrompt, parseRetroProposals } from "../src/retro.js";
 import { createAppServer } from "../src/server.js";
 
@@ -208,6 +208,28 @@ describe("the check session and its chip", () => {
     expect(step(s, { pr: pr({ state: "CLOSED" }) }).status).toBe("merged");
   });
 
+  it("a green rollup, a stale/new head and missing proof cannot promote a PR-only build", () => {
+    let s: CheckBuildState = { ...start, landing: "pr-only", targetRepo: "o/r" };
+    for (const [headRefOid, checkStatus] of [["old", "passing"], ["new", "pending"], ["new", "none"], ["new", "passing"]] as const) {
+      s = step(s, { pr: pr({ headRefOid, checkStatus }) });
+      expect(s).toMatchObject({ status: "owner-review", landing: "pr-only", prNumber: 7 });
+    }
+  });
+
+  it("never reports a different target or previously unseen PR number as merged", () => {
+    const approved: CheckBuildState = { ...start, landing: "pr-only", targetRepo: "o/r", prNumber: 7 };
+    expect(checkTargetFromRemote("git@github.com:O/R.git")).toBe("o/r");
+    expect(checkTargetFromRemote("https://mirror.example/github.com/o/r")).toBeNull();
+    expect(checkTargetFromRemote("https://github.com/o/r?alias=hub")).toBeNull();
+    const merged = pr({ state: "MERGED", checkStatus: "passing" });
+    for (const candidate of [{ ...merged, url: "https://github.com/o/another/pull/7" },
+      { ...merged, number: 8, url: "https://github.com/o/r/pull/8" }]) {
+      expect(step(approved, { pr: candidate })).toMatchObject({ status: "needs-you", prNumber: 7 });
+    }
+    expect(step({ ...approved, targetRepo: null }, { pr: merged }).status).toBe("needs-you");
+    expect(step(approved, { pr: merged }).status).toBe("merged");
+  });
+
   it("needs Luka when the PR closes, or the session errs, waits or ends without a PR", () => {
     expect(step(start, { pr: pr({ state: "CLOSED" }) }).status).toBe("needs-you");
     expect(step(start, { running: false, threadStatus: "error" }).reason).toMatch(/error/);
@@ -232,8 +254,8 @@ describe("the check session and its chip", () => {
     expect(text).toContain('Message the agent will see: "Subclass CleanStateUITestCase so the app starts empty."');
     expect(text).toContain("Show it red without the check");
     expect(text).toContain("git merge --ff-only origin/main");
-    expect(text).toContain("gh pr merge --squash --auto --delete-branch");
-    expect(text).toContain("wait until GitHub says MERGED");
+    expect(text).toContain("Leave the PR open for review");
+    expect(text).not.toMatch(/gh pr merge|turn on squash auto-merge|enable auto-merge/i);
     expect(text).toContain('Remove this line from `docs/LESSONS.md`: "Reset the simulator before UI tests"');
     expect(text).toContain("Never push to main");
     // Rehearsal on Mali Ritam: its AGENTS.md asks for a lesson after a correction, so say the check is the lesson.
@@ -275,9 +297,9 @@ class ScriptedAdapter implements AgentAdapter {
 }
 
 describe("Add this check (routes)", () => {
-  async function setup() {
+  async function setup(repo = "app") {
     const root = await tmpDir("lc-app-");
-    const repoDir = path.join(root, "projects", "app");
+    const repoDir = path.join(root, "projects", repo);
     await fs.mkdir(repoDir, { recursive: true });
     await write(repoDir, "ops/hooks/bashGuard.mjs", "export const BASH_RULES = [];\n");
     const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Test Luka", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd: repoDir, stdio: "ignore" });
@@ -289,12 +311,12 @@ describe("Add this check (routes)", () => {
     let prState = "OPEN";
     const prRunner: PrCommandRunner = async (bin, args) => {
       prCalls.push([bin, ...args]);
-      if (bin === "git" && args.includes("get-url")) return { stdout: "https://github.com/kljajic-luka/app.git\n", stderr: "", exitCode: 0 };
+      if (bin === "git" && args.includes("get-url")) return { stdout: `https://github.com/kljajic-luka/${repo}.git\n`, stderr: "", exitCode: 0 };
       if (bin === "git") return { stdout: "check/branch\n", stderr: "", exitCode: 0 };
       if (args[0] === "api") return { stdout: "kljajic-luka\n", stderr: "", exitCode: 0 };
       if (args[0] === "auth") return { stdout: "", stderr: "", exitCode: 0 };
       return {
-        stdout: JSON.stringify({ number: 9, url: "https://github.com/kljajic-luka/app/pull/9", title: "t", state: prState, headRefOid: "h1", statusCheckRollup: [] }),
+        stdout: JSON.stringify({ number: 9, url: `https://github.com/kljajic-luka/${repo}/pull/9`, title: "t", state: prState, headRefOid: "h1", statusCheckRollup: [] }),
         stderr: "", exitCode: 0
       };
     };
@@ -305,7 +327,7 @@ describe("Add this check (routes)", () => {
       expectedGithubUser: "kljajic-luka", prRunner
     });
     cleanups.push(() => db.close());
-    const ws = db.upsertWorkspace({ id: "ws_app", name: "App", path: repoDir, kind: "repo", defaultAgent: "claude" });
+    const ws = db.upsertWorkspace({ id: "ws_app", name: "Luka Hub", path: repoDir, kind: "repo", defaultAgent: "claude" });
     const retroThread = db.createThread({ workspaceId: ws.id, title: "Squash day" });
     const item = db.addReviewItem({
       workspaceId: ws.id, threadId: retroThread.id, kind: "lesson", origin: "distill", title: "Reset onto a moved main",
@@ -326,8 +348,8 @@ describe("Add this check (routes)", () => {
     return { db, ws, item, req, claude, prCalls, setPrState: (s: string) => (prState = s), waitForRun };
   }
 
-  it("starts one session in the project's own worktree and follows it to merged", async () => {
-    const s = await setup();
+  it.each(["luka-hub", "founder-gated", "unknown"])("builds once in %s without granting merge, even when every workspace has the Hub display name", async (repo) => {
+    const s = await setup(repo);
     const res = await s.req(`/api/lesson-checks/${s.item.id}/build`, { method: "POST", body: "{}" });
     expect(res.status).toBe(201);
     const body = (await res.json()) as { item: { status: string; payload: Record<string, unknown> }; thread: { id: string; workspaceId: string; title: string } };
@@ -338,6 +360,8 @@ describe("Add this check (routes)", () => {
     const turn = s.claude.calls.at(-1)!;
     expect(turn.prompt).toContain('Message the agent will see: "Reset to the merge-base."');
     expect(turn.executionMode).toBe("edit");
+    expect(turn.prompt).toContain("Leave the PR open for review");
+    expect(turn.prompt).not.toMatch(/gh pr merge|turn on squash auto-merge/i);
     const thread = s.db.getThread(body.thread.id)!;
     expect(thread.worktreePath).toContain(path.join(".hub", "worktrees"));
     expect(turn.cwd).toBe(thread.worktreePath);
@@ -348,7 +372,10 @@ describe("Add this check (routes)", () => {
     expect(s.db.listThreads(s.ws.id).filter((t) => t.title.startsWith("Check ·"))).toHaveLength(1);
 
     const open = (await (await s.req(`/api/lesson-checks/${s.item.id}`)).json()) as { build: CheckBuildState };
-    expect(open.build).toMatchObject({ status: "pr-open", prNumber: 9 });
+    expect(open.build).toMatchObject({ status: "owner-review", landing: "pr-only", prNumber: 9 });
+    expect(s.prCalls.filter(([, a, b]) => a === "pr" && b === "merge")).toEqual([]);
+    // Outside this build, the owner or a separately authorized Hub workflow can land it.
+    // The chip only observes GitHub's confirmed outcome, it never initiates that operation.
     s.setPrState("MERGED");
     const merged = (await (await s.req(`/api/lesson-checks/${s.item.id}`)).json()) as { build: CheckBuildState };
     expect(merged.build.status).toBe("merged");
