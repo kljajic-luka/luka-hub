@@ -1,14 +1,5 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 
-function useWindowWidth(): number {
-  const [w, setW] = useState(() => (typeof window === "undefined" ? 1440 : window.innerWidth));
-  useEffect(() => {
-    const on = () => setW(window.innerWidth);
-    window.addEventListener("resize", on);
-    return () => window.removeEventListener("resize", on);
-  }, []);
-  return w;
-}
 import {
   INSPECTOR_WIDTH_DEFAULT,
   INSPECTOR_WIDTH_MAX,
@@ -24,13 +15,13 @@ import { useSpringSize } from "../../motion/useSpringSize.ts";
  * the thread at ≥ 1100 px and overlays it below. Opening and closing run the slide spring
  * (`--dur-slide`, `--bounce-slide`) only when `animate` is set (the toolbar button); from the
  * keyboard it is instant. A second click mid-slide turns it around without losing its speed.
+ * Every view, Changes included, keeps this one width; only the drag handle changes it.
  */
 export function InspectorShell({
   open,
   width,
   layout,
   animate,
-  wide = false,
   onResize,
   onResizeEnd,
   children
@@ -39,25 +30,17 @@ export function InspectorShell({
   width: number;
   layout: Exclude<InspectorLayout, "sheet">;
   animate: boolean;
-  /**
-   * The Changes drill-in (report 5.4): at least half the window when the inspector pushes, and
-   * the whole window (in place of the thread) below 1100 px.
-   */
-  wide?: boolean;
   onResize: (px: number) => void;
   onResizeEnd: (px: number) => void;
   children: ReactNode;
 }) {
-  const windowWidth = useWindowWidth();
-  const shownWidth = !wide ? width : layout === "push" ? Math.max(width, Math.round(windowWidth / 2)) : windowWidth;
-
   // Keep the content mounted while an animated close runs, so it slides out instead of vanishing.
   const [mounted, setMounted] = useState(open);
   if (open && !mounted) setMounted(true);
   const shell = useRef<HTMLDivElement | null>(null);
   const openRef = useRef(open);
   openRef.current = open;
-  useSpringSize(shell, open ? shownWidth : 0, open, {
+  useSpringSize(shell, open ? width : 0, open, {
     animate,
     onSettled: () => {
       if (!openRef.current) setMounted(false);
@@ -72,7 +55,6 @@ export function InspectorShell({
       data-animate={animate ? "spring" : undefined}
       data-open={open ? "true" : "false"}
       inert={!open}
-      data-wide={wide ? "true" : undefined}
       className={`inspector-shell hidden justify-end overflow-hidden lg:flex ${
         layout === "push"
           ? "relative shrink-0"
@@ -81,11 +63,11 @@ export function InspectorShell({
     >
       <aside
         aria-label="Inspector"
-        style={{ width: shownWidth }}
+        style={{ width }}
         className="safe-pt relative flex h-full shrink-0 flex-col bg-surface-sidebar hairline-l"
       >
         {mounted && children}
-        {open && !wide && <InspectorResizeHandle width={width} onResize={onResize} onResizeEnd={onResizeEnd} />}
+        {open && <InspectorResizeHandle width={width} onResize={onResize} onResizeEnd={onResizeEnd} />}
       </aside>
     </div>
   );
