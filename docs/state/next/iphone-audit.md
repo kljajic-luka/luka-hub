@@ -1,9 +1,9 @@
-iPhone audit 05, session 06. On the Mac with Xcode, high effort, run only “Home, attention and Projects” in `docs/ideas/2026-12-16-iphone-and-mac-build-order.md`. Sessions 01 to 05 are built, sheet ownership last. Keep attachments off.
+iPhone audit 05, session 07. On the Mac, high effort, run only “Local search and action names” in `docs/ideas/2026-12-16-iphone-and-mac-build-order.md`. Sessions 01 to 06 are built, Home and Projects last. Keep attachments off.
 
 ```text
-Session title: iPhone audit 05-06 · Home and Projects
-Section: 4 · iPhone audit · 5/6
-Run iPhone audit 05, session 06 only, on the Mac with Xcode, Opus and high effort.
-Read AGENTS.md and docs/ideas/2026-12-16-iphone-and-mac-build-order.md, especially “Use with every kickoff” and “06. Home, attention and Projects”.
-Read ADR 0073 (M02, NavA) and ADR 0075 F14, F16 to F18, F23 to F26 and F65, the M02 kickoff in docs/ideas/2026-12-16-iphone-motion-slices.md and the linked audit evidence. Session 04 put Home, Thread and Projects in a native bar; session 05 gave the app one sheet presenter (apps/ios/LukaHub/Sheets/SheetModel.swift): only the sheet is live, Settings shares it, and the inspector grows for Files and Changes. Keep both, session 03's file scope and every draft. Reproduce first in isolation. One PR. Stop after 06.
+Session title: iPhone audit 05-07 · Search and names
+Section: 4 · iPhone audit · 6/7
+Run iPhone audit 05, session 07 only, on the Mac, Opus and high effort.
+Read AGENTS.md and docs/ideas/2026-12-16-iphone-and-mac-build-order.md, especially “Use with every kickoff” and “07. Local search and action names”.
+Read ADR 0075 F29 and S06, the “One action, two ways to find it” rules and the linked audit evidence. Session 06 gave phone Home one action, View all and More tools (apps/web/src/utils/homeAttention.ts, apps/web/src/utils/macInbox.ts#toolMatches) and searchable, folded Projects (apps/web/src/components/PhoneProjects.tsx). Reuse threadSearch and the command registry; share the tool names and words with More tools. Keep session 05's sheet presenter and every draft. Reproduce first in isolation. One PR. Stop after 07.
 ```
