@@ -31,6 +31,8 @@ export interface MacProps extends CompanyHubProps {
   onUsage?: () => void;
   onReadBrief: (date?: string) => void;
   onArchive: (id: string, archived: boolean) => void;
+  /** Settles a thread's failure explicitly, the only thing besides a success that does (F14). */
+  onDismissFailure?: (threadId: string) => void;
 }
 
 export const titles: Record<MacRoute["view"], string> = {

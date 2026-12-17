@@ -241,7 +241,7 @@ import { CalmStatus, CalmStatusHostsContext, type CalmStatusHosts } from "./comp
 import { HomeSlotLine, HomeStory } from "./components/calm/HomeStory.tsx";
 import { briefDay, homeStory, type HomeStoryCommand } from "./utils/homeStory.ts";
 import { PhoneHomeView, RunningLine } from "./components/calm/PhoneHome.tsx";
-import { phoneHome, type AttentionItem } from "./utils/homeAttention.ts";
+import { failureHeld, phoneHome, type AttentionItem } from "./utils/homeAttention.ts";
 import { openRoute } from "./components/MacInbox.tsx";
 import { WAIT_CALM_QUIET_MS } from "./utils/waitingTimeline.ts";
 import { usageSignal } from "./utils/usageWarning.ts";
@@ -5220,9 +5220,12 @@ export function App() {
    */
   const dismissFailure = (threadId: string) => {
     setThreadStatuses((prev) => {
-      if (prev.get(threadId)?.status !== "error") return prev;
+      const current = prev.get(threadId);
+      if (!current || !failureHeld(current)) return prev;
       const next = new Map(prev);
-      next.delete(threadId);
+      // A retry that is running goes on, failure-free; a failed thread goes quiet.
+      if (current.status === "error") next.delete(threadId);
+      else next.set(threadId, { ...current, failed: null });
       return next;
     });
     void postThreadStatus(threadId, "dismissed").catch(() => undefined);
@@ -6167,6 +6170,7 @@ export function App() {
                       distilling={distillBusy}
                       onOpenMascotLab={mascotLabAllowed ? openMascotLab : undefined}
                       onRunErrorAction={handleRunErrorAction}
+                      onDismissFailure={activeThread && failureHeld(threadStatuses.get(activeThread.id)) ? () => dismissFailure(activeThread.id) : undefined}
                       recoveryHandoff={failedTurn && recoveryTarget ? {
                         messageId: failedTurn.id,
                         open: recoveryOpen,
@@ -6843,7 +6847,7 @@ export function App() {
           navigate={setWorkspaceRoute} error={error} onArchive={handleArchiveThread} currentWorkspaceId={activeWorkspaceId}
           onHealth={()=>openInspector("health")} recent={briefRecent} verdict={morning.verdict}
           onUsage={usageAvailable ? () => setUsageOpenSignal(n => n+1) : undefined}
-          onReadBrief={openMorningBrief}
+          onReadBrief={openMorningBrief} onDismissFailure={dismissFailure}
         />}
         {projectSheetId && (viewMode === "hub" || calmUi) && (
           <ProjectThreadsSheet

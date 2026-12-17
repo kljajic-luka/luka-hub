@@ -541,6 +541,10 @@ final class HomeUITests: HubUITestCase {
     print("CALM-PROOF recents \(recents.map(\.label))")
     XCTAssertLessThanOrEqual(recents.count, 2)
     XCTAssertFalse(recents.contains { $0.label.hasPrefix("Lesson plan") }, "the card's thread is not repeated")
+    // A failed thread is never a plain recent: it is in View all with its state (F16, F14).
+    for failed in ["Tap tempo", "Session notes"] {
+      XCTAssertFalse(recents.contains { $0.label.hasPrefix(failed) }, "\(failed) is not a plain recent")
+    }
     // F17: View all with the actual count.
     let viewAll = button("View all", prefix: true)
     XCTAssertTrue(viewAll.exists)
@@ -558,10 +562,20 @@ final class HomeUITests: HubUITestCase {
     }
     let failedRow = sheetRow("Tap tempo", "Failed")
     XCTAssertTrue(failedRow.waitForExistence(timeout: 5))
+    // F14: each failure can be dismissed from its row, also behind the waiting plan.
+    for failed in ["Tap tempo", "Session notes"] {
+      let dismiss = button("Dismiss failure: \(failed)")
+      XCTAssertTrue(dismiss.exists, "\(failed) has Dismiss")
+      XCTAssertGreaterThanOrEqual(dismiss.frame.height, 44)
+    }
     print("CALM-PROOF failed-row \(failedRow.label)")
     tapAtCentre(failedRow)
     wait("Tap tempo opens directly", timeout: 15) { !probe.exists && self.field.exists && self.pageText("Claude needs a fresh sign-in").exists }
     print("CALM-PROOF route R01 failure taps=2")
+    // F14: the thread's failure card offers Dismiss too, quiet and last.
+    XCTAssertTrue(button("Dismiss").waitForExistence(timeout: 5), "the failure card has Dismiss")
+    idle(0.5)
+    shot("attention-thread-failure")
     // Seeing the failure for more than a second, and writing a draft beside it (F14).
     idle(2)
     clearField()
@@ -580,6 +594,22 @@ final class HomeUITests: HubUITestCase {
     print("CALM-PROOF F14 \(both.label)")
     XCTAssertTrue(both.label.contains("Failed") && both.label.contains("Unsent draft"), "draft and failure together: \(both.label)")
     shot("attention-failure-and-draft")
+    // F14: Dismiss settles one failure; the other, with its draft, stays.
+    tapAtCentre(button("Dismiss failure: Session notes"))
+    wait("Session notes' failure to leave", timeout: 10) { !self.sheetRowExists("Session notes", "Failed") }
+    XCTAssertTrue(sheetRow("Tap tempo", "Failed").exists, "the other failure stays")
+    idle(0.8)
+    shot("attention-dismissed")
+    // S03: an empty filter says so, its buttons apart.
+    // A pressed filter reads as a toggle to XCUITest, not a button: find it by its name.
+    func filter(_ name: String) -> XCUIElement {
+      app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label == %@ AND elementType != %d", name, XCUIElement.ElementType.staticText.rawValue)).firstMatch
+    }
+    tapAtCentre(filter("Auto-runs"))
+    XCTAssertTrue(app.webViews.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Nothing in Auto-runs'")).firstMatch.waitForExistence(timeout: 5))
+    idle(0.5)
+    shot("attention-empty-filter")
+    tapAtCentre(filter("All"))
     tapAtCentre(button("Close All work"))
     wait("All work to close") { !probe.exists }
 
@@ -642,5 +672,9 @@ final class HomeUITests: HubUITestCase {
     app.webViews.buttons["Back to Projects"].tap()
     wait("Projects with its search", timeout: 10) { (search.value as? String) == "tempo" }
     print("CALM-PROOF F26 search kept")
+  }
+
+  private func sheetRowExists(_ title: String, _ words: String) -> Bool {
+    app.webViews.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS %@", title, words)).firstMatch.exists
   }
 }

@@ -64,8 +64,14 @@ describe("one failure, two places", () => {
   });
 });
 
-function render(calm: boolean, reply: { content: string; metadata: Metadata }, handoffOpen: boolean | null = false) {
+function render(
+  calm: boolean,
+  reply: { content: string; metadata: Metadata },
+  handoffOpen: boolean | null = false,
+  extra: { onDismissFailure?: () => void; earlier?: { content: string; metadata: Metadata } } = {}
+) {
   const messages: ThreadMessage[] = [
+    ...(extra.earlier ? [{ id: "a0", threadId: "t1", role: "assistant", agent: "antigravity", createdAt: "2026-12-14T09:00:04.000Z", ...extra.earlier } as ThreadMessage] : []),
     { id: "u1", threadId: "t1", role: "user", content: "Sync the practice log.", createdAt: "2026-12-14T10:00:00.000Z" } as ThreadMessage,
     { id: "a1", threadId: "t1", role: "assistant", agent: "antigravity", createdAt: "2026-12-14T10:00:04.000Z", ...reply } as ThreadMessage
   ];
@@ -84,6 +90,7 @@ function render(calm: boolean, reply: { content: string; metadata: Metadata }, h
     onOpenOutput: () => undefined,
     onAnswerQuestions: async () => undefined,
     onRunErrorAction: () => undefined,
+    onDismissFailure: extra.onDismissFailure,
     recoveryHandoff: handoffOpen === null ? null : {
       messageId: "a1",
       open: handoffOpen,
@@ -124,6 +131,22 @@ describe("a failed turn in the thread with Calm UI on", () => {
 
   it("has no Hand off button where nobody can take the turn", () => {
     expect(text(render(true, bare, null))).toMatch(/Continue Retry Details/);
+  });
+
+  it("offers Dismiss, quiet and last, while the thread holds the failure (F14)", () => {
+    const html = render(true, bare, false, { onDismissFailure: () => undefined });
+    expect(text(html)).toMatch(/Continue Retry Hand off Details Dismiss/);
+    expect(html).toContain('data-recovery-action="dismiss"');
+    // Without a held failure (dismissed, or a later run succeeded) there is nothing to dismiss.
+    expect(html.split('data-recovery-action="dismiss"')).toHaveLength(2);
+    expect(render(true, bare)).not.toContain('data-recovery-action="dismiss"');
+  });
+
+  it("offers Dismiss only on the latest failed turn, the one the failure is about", () => {
+    const html = render(true, bare, false, { onDismissFailure: () => undefined, earlier: bare });
+    expect(html.split("data-recovery-card").length - 1).toBe(2);
+    expect(html.split('data-recovery-action="dismiss"').length - 1).toBe(1);
+    expect(html.indexOf('data-recovery-action="dismiss"')).toBeGreaterThan(html.lastIndexOf("data-recovery-card"));
   });
 
   it("is unchanged with Calm UI off", () => {

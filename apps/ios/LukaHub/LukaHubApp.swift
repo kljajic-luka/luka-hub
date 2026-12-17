@@ -108,7 +108,8 @@ private struct ComposerLayer: View {
       if composer.probing {
         Text(composer.probeText)
           .font(.system(size: 6))
-          .opacity(0.02)
+          // Read by UI tests only: clear ink keeps it in the accessibility tree and out of every screenshot.
+          .foregroundStyle(.clear)
           .accessibilityIdentifier("composer-probe")
       }
     }
@@ -170,7 +171,8 @@ private struct NavLayer: View {
       if nav.probing {
         Text(nav.probeText)
           .font(.system(size: 6))
-          .opacity(0.02)
+          // Read by UI tests only: clear ink keeps it in the accessibility tree and out of every screenshot.
+          .foregroundStyle(.clear)
           .accessibilityIdentifier("nav-probe")
       }
     }

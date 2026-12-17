@@ -7,7 +7,7 @@ import type { ThreadStatusView } from "../src/api.ts";
 import type { RunSnapshot, ThreadRecord } from "../src/types.ts";
 import { homeState, type HomeInputs } from "../src/utils/homeSources.ts";
 import { ago, phoneHome, type PhoneHomeNames } from "../src/utils/homeAttention.ts";
-import { attentionEntries, inboxEntries, toolMatches } from "../src/utils/macInbox.ts";
+import { attentionEntries, emptyLine, inboxEntries, toolMatches } from "../src/utils/macInbox.ts";
 
 const T0 = Date.parse("2026-12-17T09:00:00.000Z");
 const iso = (minutes: number) => new Date(T0 + minutes * 60_000).toISOString();
@@ -101,6 +101,27 @@ describe("phone Home (NavA)", () => {
     expect(phoneHome(p, threads, names).running?.text).toBe("Studio · Title run");
   });
 
+  it("recents never list a thread that needs Luka as a plain row: it is in View all with its state", () => {
+    // A plan leads; two failed threads wait behind it and are the newest threads.
+    const threads = [thread("plan", -30), thread("f1", 0), thread("f2", -1, { workspaceId: "studio" }), thread("quiet", -40), thread("older", -50)];
+    const p = homeState(
+      inputs(threads, { statuses: new Map([status("plan", "needs-you", iso(-30), "plan"), status("f1", "error", iso(-2), "Timed out"), status("f2", "error", iso(-3), "Timed out")]) })
+    );
+    const home = phoneHome(p, threads, names, undefined, T0);
+    expect(home.primary?.title).toBe("Review plan");
+    expect(home.recents.map((r) => r.thread.id)).toEqual(["quiet", "older"]);
+    // Both failures are in View all, each with its own Dismiss (F14).
+    const rows = attentionEntries(inboxEntries(p, [], threads, [], null));
+    expect(rows.filter((r) => r.failure).map((r) => r.failure!.threadId).sort()).toEqual(["f1", "f2"]);
+    expect(rows.find((r) => r.key === "thread:plan")!.failure).toBeUndefined();
+  });
+
+  it("a draft alone is quiet: that thread may still be a recent", () => {
+    const threads = [thread("d", -1), thread("e", -2)];
+    const p = homeState(inputs(threads, {}, { drafts: { d: "half a thought" } }));
+    expect(phoneHome(p, threads, names, undefined, T0).recents.map((r) => r.thread.id)).toEqual(["d", "e"]);
+  });
+
   it("work in progress alone is the line, not a card", () => {
     const threads = [thread("run", -1)];
     const home = phoneHome(homeState(inputs(threads, { runs: [run("run", iso(-1))] })), threads, names);
@@ -149,6 +170,16 @@ describe("View all and the Mac Inbox hold work and fresh reports (F24)", () => {
 
   it("each work row carries its direct route (F23)", () => {
     expect(inboxEntries(p, [], threads, [], null)[0]!.route).toEqual({ to: "thread", threadId: "q", workspaceId: "rhythm", focus: "answer" });
+  });
+
+  it("an empty list says Checking, never all clear, while a source loads or is offline (CU16)", () => {
+    const none = (freshness: "loading" | "offline" | "current") =>
+      homeState(inputs([], {}, { threads: { freshness, list: [] }, activity: { freshness, statuses: new Map(), runs: [], awaitingReply: new Set(), unseen: [], pendingReviews: [] } }));
+    expect(emptyLine(none("loading"), null)).toBe("Checking threads and activity…");
+    expect(emptyLine(none("offline"), "Reviews")).toBe("Checking threads and activity…");
+    expect(emptyLine(none("current"), null)).toBe("Nothing needs you.");
+    expect(emptyLine(none("current"), "Reviews")).toBe("Nothing in Reviews.");
+    expect(emptyLine(null, null)).toBe("Loading…");
   });
 
   it("finds a tool by its name or a familiar word", () => {

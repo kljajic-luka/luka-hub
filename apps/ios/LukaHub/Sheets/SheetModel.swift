@@ -215,7 +215,8 @@ struct SheetContent: View {
         if model.probing {
           Text(model.probeText)
             .font(.system(size: 6))
-            .opacity(0.02)
+            // Read by UI tests only: clear ink keeps it in the accessibility tree and out of every screenshot.
+            .foregroundStyle(.clear)
             .accessibilityIdentifier("sheet-probe")
         }
       }

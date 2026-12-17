@@ -7,11 +7,14 @@ export function RunErrorFrame({
   headline,
   rawDetail,
   children,
+  aside,
   ...rest
 }: {
   headline: string;
   rawDetail: string;
   children: ReactNode;
+  /** A quiet control on the Details line, at its end (Dismiss, ADR 0075 F14). */
+  aside?: ReactNode;
 } & Record<`data-${string}`, string | undefined>) {
   const [detailsOpen, setDetailsOpen] = useState(false);
   return (
@@ -24,15 +27,18 @@ export function RunErrorFrame({
           <div className="text-ui font-semibold text-fg">{headline}</div>
           {children}
           <div className="mt-2">
-            <button
-              type="button"
-              onClick={() => setDetailsOpen((v) => !v)}
-              aria-expanded={detailsOpen}
-              className="inline-flex items-center gap-1 text-caption text-fg-3 transition-colors hover:text-fg"
-            >
-              {detailsOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
-              Details
-            </button>
+            <div className="flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => setDetailsOpen((v) => !v)}
+                aria-expanded={detailsOpen}
+                className="inline-flex items-center gap-1 text-caption text-fg-3 transition-colors hover:text-fg"
+              >
+                {detailsOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+                Details
+              </button>
+              {aside}
+            </div>
             {detailsOpen && (
               <pre className="mt-1.5 max-h-40 overflow-auto rounded-md bg-surface-raised p-2.5 font-mono text-caption leading-snug text-fg-3 hairline">
                 {rawDetail}

@@ -63,10 +63,21 @@
 }
 [data-home="b"] > [data-home-content] > main > div {
   display: flex;
+  /* Grows past the room when the story is taller (phone Home in a narrow window): the room then
+     scrolls from the top, so the card and View all are never pushed above it out of reach. */
+  height: auto;
   min-height: 100%;
   flex-direction: column;
   justify-content: flex-end;
   padding: 16px 0 calc(var(--home-story-gap) - var(--home-lane));
+}
+/* A narrow window: phone Home is taller than its room, so the room's lower edge fades as a
+   scroll edge does instead of cutting a row in half. Wide windows keep their story unmasked. */
+@media (max-width: 899px) {
+  [data-home="b"] > [data-home-content] > main {
+    -webkit-mask-image: linear-gradient(to bottom, black calc(100% - 40px), transparent);
+    mask-image: linear-gradient(to bottom, black calc(100% - 40px), transparent);
+  }
 }
 [data-home="b"] > [data-home-footer] {
   flex: 1 1 auto;
