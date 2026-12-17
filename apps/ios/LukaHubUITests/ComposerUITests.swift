@@ -380,7 +380,8 @@ extension ComposerUITests {
     // The pinned fixture stays reachable after other tests have reordered recent threads.
     openThread("Release checklist")
     let original = "Keep the release checklist here."
-    let bubble = app.webViews.buttons[original].firstMatch
+    // The bubble is a popover trigger (aria-haspopup): XCUITest sees Other with the pop-up trait, not Button.
+    let bubble = app.webViews.otherElements[original].firstMatch
     let copy = app.webViews.buttons["Copy message"].firstMatch
     let edit = app.webViews.buttons["Edit as new message"].firstMatch
     XCTAssertTrue(bubble.waitForExistence(timeout: 5))
