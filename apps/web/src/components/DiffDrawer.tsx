@@ -45,6 +45,7 @@ import { copyOutputToClipboard, resolveDiffCopyMarkdownPath } from "../utils/out
 import { FieldWithCopy } from "./CopyFieldButton.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { SheetGrabber } from "./SheetGrabber.tsx";
+import { useNativeSheet } from "../hooks/useNativeSheet.ts";
 
 interface DiffDrawerProps {
   calmReview?: boolean;
@@ -77,6 +78,8 @@ export function DiffDrawer({
   reload,
   onAfterMutate
 }: DiffDrawerProps) {
+  // On the iPhone the app's one sheet shows it, over the inspector when it came from there (ADR 0075 F36, F40).
+  const sheetRoot = useNativeSheet(open, () => onOpenChange(false), { id: "review", detent: "large" });
   const [selectedFile, setSelectedFile] = useState<string | null>(initialFilePath ?? null);
   const [commitMsg, setCommitMsg] = useState("");
   const [busy, setBusy] = useState(false);
@@ -370,15 +373,20 @@ export function DiffDrawer({
     : null;
 
   return (
-    <Dialog.Root open={open} onOpenChange={onOpenChange}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="anim-overlay fixed inset-0 z-40 bg-[var(--scrim)]" />
+    <Dialog.Root open={open} onOpenChange={onOpenChange} modal={!sheetRoot}>
+      <Dialog.Portal container={sheetRoot ?? undefined}>
+        {!sheetRoot && <Dialog.Overlay className="anim-overlay fixed inset-0 z-40 bg-[var(--scrim)]" />}
         <Dialog.Content
           aria-describedby={undefined}
           data-review-drawer={status?.id} data-revision={status?.revision}
-          className="anim-sheet fixed inset-x-0 bottom-0 z-50 flex max-h-[92dvh] flex-col rounded-t-2xl bg-surface-raised shadow-[var(--shadow-elevated)] md:inset-y-0 md:left-auto md:right-0 md:max-h-none md:w-full md:max-w-2xl md:rounded-none md:border-l md:border-hairline"
+          onInteractOutside={sheetRoot ? (e) => e.preventDefault() : undefined}
+          className={
+            sheetRoot
+              ? "native-sheet-content mdfile-sheet"
+              : "anim-sheet fixed inset-x-0 bottom-0 z-50 flex max-h-[92dvh] flex-col rounded-t-2xl bg-surface-raised shadow-[var(--shadow-elevated)] md:inset-y-0 md:left-auto md:right-0 md:max-h-none md:w-full md:max-w-2xl md:rounded-none md:border-l md:border-hairline"
+          }
         >
-          <SheetGrabber className="md:hidden" />
+          {!sheetRoot && <SheetGrabber className="md:hidden" />}
 
           {/* Header */}
           <div className="flex items-start justify-between gap-2 px-3.5 pb-3 pt-3 sm:gap-3 sm:px-5 md:pt-[max(1.25rem,env(safe-area-inset-top))]">
