@@ -38,6 +38,8 @@ const page = () => window as unknown as SheetWindow;
  * changed: a gate that read it got a different answer from the layout and never recovered.
  */
 function phoneWide(win: SheetWindow): boolean {
+  // A phone with the app's bar keeps the phone layout when it turns (ADR 0075 F69).
+  if ((win as SheetWindow & { __lukaNativeNav?: number }).__lukaNativeNav === 1) return true;
   return typeof win.matchMedia === "function" ? win.matchMedia(`(max-width: ${PHONE_MAX - 0.02}px)`).matches : win.innerWidth < PHONE_MAX;
 }
 

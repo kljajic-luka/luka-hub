@@ -3,7 +3,7 @@ import * as Popover from "@radix-ui/react-popover";
 import { Bot, Check, ChevronDown, ChevronLeft, ChevronRight, Clock, Flag, Pause, Play, Search, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { approveQaFindings, fetchAutoRuns, reportFriction, requeueFinding, setAutoRunsPaused } from "../api.ts";
-import { useMediaQuery } from "../hooks/useMediaQuery.ts";
+import { usePhoneLayout } from "../hooks/useMediaQuery.ts";
 import { useNow } from "../hooks/useNow.ts";
 import type { AutoRunGlance, AutoRunGlanceJob, AutoRunGlanceNeed, AutoRunJobPick, AutoRunPickOption, AutoRunState } from "../types.ts";
 import { EFFORTS, NOTE_MAX, clockTime, effortWord, elapsed, foundLine, noteProblem, pendingTitle, pickChip, pickFor, pickLine, type PendingAdd } from "../utils/autoRun.ts";
@@ -103,7 +103,7 @@ export function AutoRunGlanceControl({
    */
   quiet?: boolean;
 }) {
-  const phone = useMediaQuery("(max-width: 767px)");
+  const phone = usePhoneLayout();
   const content = useRef<HTMLDivElement>(null);
   // Whatever asked for the card gets the focus back when it closes.
   const opener = useRef<HTMLElement | null>(null);

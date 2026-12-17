@@ -2,7 +2,7 @@ import { Check, ChevronDown, ChevronRight, Square, Undo2 } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { addJobDetail, closeAutoRun, mergeAutoRun, requeueFinding, revertAutoRun, stopAutoRun } from "../api.ts";
 import type { JobPageState } from "../hooks/useAutoRunPage.ts";
-import { useMediaQuery } from "../hooks/useMediaQuery.ts";
+import { usePhoneLayout } from "../hooks/useMediaQuery.ts";
 import { useNow } from "../hooks/useNow.ts";
 import type { AutoRunPage as Page, AutoRunPageAction, AutoRunState } from "../types.ts";
 import { tookLine } from "../utils/autoRun.ts";
@@ -36,7 +36,7 @@ export function AutoRunPage({ job, ...rest }: JobPageProps) {
 
 function ResultBlock({ page, job, onState, onOpenThread, onFix, onWrite }: JobPageProps & { page: Page }) {
   const actions = useActions(onState);
-  const phone = useMediaQuery("(max-width: 767px)");
+  const phone = usePhoneLayout();
   const now = useNow(20_000);
   const { by } = page;
   const key = (id: string) => `${id}:${page.runId}`;
