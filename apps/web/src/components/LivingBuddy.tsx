@@ -13,6 +13,7 @@ import { usePrefersReducedMotion } from "../mascot/PixelBuddyCanvas.tsx";
 import { askFlourish, watchDecorationHold } from "../motion/governor.ts";
 import { calmHopsForRun, durationToken, hopsForRun } from "../motion/tokens.ts";
 import type { Gaze } from "../mascot/rig/motion.ts";
+import { useSceneOnStage } from "../mascot/scenes/stage.ts";
 import type { FinishClip } from "../mascot/rig/idleSpec.ts";
 import type { PixelBuddyControls } from "../mascot/rig/renderer.ts";
 import type {
@@ -335,6 +336,11 @@ export function LivingBuddy({
     if (gaze) laneRef.current?.setAttribute("data-gaze", gaze);
     else laneRef.current?.removeAttribute("data-gaze");
   }, [awaitingWords, glancing, about, rigState]);
+
+  // One Soot moves at a time: the one at work under the reply (ADR 0077). Told after every render,
+  // because a new canvas brings new controls; the same answer costs nothing.
+  const yielding = useSceneOnStage();
+  useEffect(() => rigControlsRef.current?.setYielding(yielding));
 
   useEffect(() => {
     if (rigState !== "dizzy") {

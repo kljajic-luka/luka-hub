@@ -1,7 +1,8 @@
 import type { AgentActivityItem, MessageMetadata } from "../types.ts";
 import { isPartial } from "./reviewRows.ts";
 
-import { classifyStep, checkName, unresolvedFailures } from "@luka-ai-hub/core/activity";
+import { classifyStep, checkName, isBackgroundWait, unresolvedFailures } from "@luka-ai-hub/core/activity";
+import { ciPhrase } from "@luka-ai-hub/core/ciEvidence";
 export { classifyStep, type StepKind } from "@luka-ai-hub/core/activity";
 
 export type Density = "summary" | "normal" | "verbose";
@@ -74,7 +75,10 @@ function commandLabel(item: AgentActivityItem) {
   return item.detail!.trim().match(/^(?:(?:npm|pnpm|yarn|bun) (?:run )?|npx )?(?:node --test|vite build|[\w-]+)/)?.[0] ?? "command";
 }
 
+const backgroundJobs = (jobs: number) => jobs > 1 ? `Waiting on ${jobs} background jobs` : "Waiting on a background job";
+
 export function stepPhrase(item: AgentActivityItem): string {
+  if (isBackgroundWait(item)) return backgroundJobs(1);
   const file = safeObject(item.detail);
   switch (classifyStep(item)) {
     case "read": return `Reading ${file || "files"}`;
@@ -97,6 +101,7 @@ export function visibleFailures(items: AgentActivityItem[], live: boolean) {
 }
 
 function settledPhrase(item: AgentActivityItem) {
+  if (isBackgroundWait(item)) return "Checked a background job";
   if (item.status === "error") {
     if (checkName(item)) return `Tried ${commandLabel(item)}`;
     if (classifyStep(item) === "search") return "Tried a search";
@@ -116,6 +121,14 @@ function settledPhrase(item: AgentActivityItem) {
 
 /** A completion can update an older row in place. Never infer order from the last array slot. */
 export function replyStep(meta: MessageMetadata, current: AgentActivityItem | null, plan?: string) {
+  if (current && meta.ci?.toolId === current.id) {
+    const { action } = ciPhrase(meta.ci!);
+    return { step: action, active: true, lastAction: action };
+  }
+  if (!current && meta.backgroundJobs) {
+    const action = backgroundJobs(meta.backgroundJobs);
+    return { step: action, active: true, lastAction: action };
+  }
   if (current) {
     const check = checkName(current);
     const action = stepPhrase(current);
@@ -124,7 +137,8 @@ export function replyStep(meta: MessageMetadata, current: AgentActivityItem | nu
   if (plan) return { step: plan, lastAction: plan };
   if (meta.lastModelEvent === "thinking") return { step: "Thinking" };
   const item = meta.lastToolId ? meta.activity?.find(a => a.id === meta.lastToolId) : meta.activity?.at(-1);
-  const step = item?.kind === "tool" && item.status !== "running" ? settledPhrase(item)
+  const step = item?.id !== undefined && meta.ci?.toolId === item.id ? ciPhrase({ ...meta.ci, ended: true }).action
+    : item?.kind === "tool" && item.status !== "running" ? settledPhrase(item)
     : meta.lastToolStatus === "done" ? "Used a tool" : undefined;
   if (meta.lastModelEvent === "text") return { textAt: meta.lastModelEventAt, heldStep: step, lastAction: step };
   return { step, lastAction: step };

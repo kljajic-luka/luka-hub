@@ -30,3 +30,38 @@
   max-width: 100%;
   padding-inline: 4px;
 }
+
+/* Soot at work (ADR 0077). One height for every scene, so an action never moves the thread. */
+.action-scene {
+  display: flex;
+  width: 100%;
+  height: 74px;
+  align-items: center;
+  gap: 12px;
+  border-radius: var(--radius-md);
+  text-align: left;
+}
+button.action-scene:hover .action-scene-label {
+  color: var(--color-fg);
+}
+.action-scene-art {
+  flex: 0 0 clamp(152px, 30%, 184px);
+  width: clamp(152px, 30%, 184px);
+  height: 74px;
+}
+.action-scene-label,
+.action-scene-note {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+}
+.action-scene-label {
+  font-size: var(--text-ui);
+  font-weight: 500;
+}
+.action-scene-note {
+  font-size: var(--text-meta);
+  color: var(--color-fg-3);
+}

@@ -4,9 +4,34 @@ import { createPortal } from "react-dom";
 import { prefersReducedMotion, watchDecorationHold } from "../../motion/governor.ts";
 import { WAIT_RIB_CYCLES, WAIT_RIB_CYCLE_MS, waitingLine, waitingPlaceholder, type WaitingInput } from "../../utils/waitingTimeline.ts";
 import { CalmStatusHostsContext } from "../calm/CalmStatus.tsx";
+import { ciPhrase } from "@luka-ai-hub/core/ciEvidence";
+import type { MessageMetadata } from "../../types.ts";
+import { ageScene, earlierEvents, type SootScene } from "../../utils/sootScene.ts";
+import { ActionScene, useSootScenes } from "./ActionScene.tsx";
+
+/** The words beside a scene. The line above the message bar says the same when this is scrolled away. */
+function sceneWords(scene: SootScene, meta: MessageMetadata, props: Pick<WaitingInput, "heldStep" | "lastAction">, action: string | undefined) {
+  const { ci } = meta;
+  if (scene.kind === "lost") return { label: "Connection lost", note: props.lastAction && `Last seen · ${props.lastAction}` };
+  if (scene.kind === "quiet") return { label: "No recent update", note: action };
+  if (scene.kind === "ci") {
+    const { action: label, note } = ciPhrase(scene.ci!);
+    return { label: props.lastAction ?? label, note, tone: scene.ci!.state === "failed" ? "danger" as const : null };
+  }
+  // A failed CI stays in sight while the work goes on.
+  const open = ci?.state === "failed" ? ciPhrase(ci).action : undefined;
+  const aged = scene.kind === "background" && action?.startsWith("Last update ") ? action.split(" · ")[0] : undefined;
+  return { label: (aged ? props.lastAction : action) ?? props.heldStep ?? "Working", note: aged ?? open };
+}
 
 /** One deadline drives both the inline action and the composer portal. */
-export function WaitingLine({ expanded, onToggle, ...props }: Omit<WaitingInput, "now" | "calm"> & { expanded: boolean; onToggle?: () => void }) {
+export function WaitingLine({ expanded, onToggle, scene: confirmed, meta, ...props }: Omit<WaitingInput, "now" | "calm"> & {
+  expanded: boolean;
+  onToggle?: () => void;
+  /** The confirmed action as Soot's scene (ADR 0077), or null before the first one. */
+  scene: SootScene | null;
+  meta: MessageMetadata;
+}) {
   const hosts = useContext(CalmStatusHostsContext);
   const [, setTick] = useState(0);
   const line = waitingLine({ ...props, calm: Boolean(hosts), now: Date.now() });
@@ -31,7 +56,11 @@ export function WaitingLine({ expanded, onToggle, ...props }: Omit<WaitingInput,
     observer.observe(el);
     return () => observer.disconnect();
   }, [showInline, hosts?.step]);
-  const pulse = showInline && props.active && !stalled && !prefersReducedMotion();
+  const lost = meta.lostAt !== undefined;
+  const [earlier] = useState(() => earlierEvents(meta, confirmed));
+  const scenes = useSootScenes();
+  const scene = showInline && scenes && confirmed ? ageScene(confirmed, { lost, stalled }) : null;
+  const pulse = showInline && !scene && props.active && !stalled && !prefersReducedMotion();
   useEffect(() => {
     setHeld(false);
     if (pulse) return watchDecorationHold(hold => { if (hold) setHeld(true); });
@@ -41,9 +70,11 @@ export function WaitingLine({ expanded, onToggle, ...props }: Omit<WaitingInput,
   // The calm slot counts seconds the way the mock does: "· 12s", then "· 1:05".
   const clock = hosts ? fullClock.replace(/^ · 0:(\d\d)$/, (_, s: string) => ` · ${Number(s)}s`) : fullClock;
   const label = line.text.slice(0, line.text.length - fullClock.length);
-  const action = showInline ? line.action : undefined;
-  const generic = stalled ? "Waiting for update" : "Working";
-  const compact = action && visible ? generic : label;
+  const action = showInline ? (lost && !scene ? "Connection lost" : line.action) : undefined;
+  const generic = lost ? "Reconnecting" : stalled ? "Waiting for update" : "Working";
+  const compact = (action || scene) && visible ? generic : lost ? "Connection lost" : label;
+  // One announcement each: a lost connection is said by the app's own "Reconnecting" message.
+  const news = lost ? "" : meta.ci?.state === "failed" ? ciPhrase(meta.ci).action : stalled ? "No update" : "";
   const content = (
     <>
       <span className={`min-w-0 truncate ${line.shimmer ? "shimmer-text" : ""}`}>{compact}</span>
@@ -56,8 +87,8 @@ export function WaitingLine({ expanded, onToggle, ...props }: Omit<WaitingInput,
     return (
       <>
         {showInline && (
-          <div ref={inline} data-live-action className="mt-2 flex h-6 min-w-0 items-center gap-2 text-meta text-fg-3">
-            {action ? <>
+          <div ref={inline} data-live-action data-live-scene={scene?.kind} className={`mt-2 flex min-w-0 items-center gap-2 text-meta text-fg-3 ${scene ? "" : "h-6"}`}>
+            {scene ? <ActionScene scene={scene} still={earlier.has(scene.event)} {...sceneWords(scene, meta, props, line.action)} expanded={expanded} onToggle={onToggle} /> : action ? <>
               {props.active && !stalled && <span key={props.step} aria-hidden className="reply-rib" data-rib={pulse && !held ? "moving" : "still"}>
                 <span style={{ animationDuration: `${WAIT_RIB_CYCLE_MS}ms`, animationIterationCount: WAIT_RIB_CYCLES }} />
               </span>}
@@ -67,7 +98,7 @@ export function WaitingLine({ expanded, onToggle, ...props }: Omit<WaitingInput,
         )}
         {createPortal(
           !label ? <span data-waiting-line="none" hidden /> : onToggle ? (
-            <button type="button" data-waiting-line={line.kind} aria-expanded={expanded} onClick={onToggle} title="Activity" aria-label={`Activity · ${compact}`}
+            <button type="button" data-waiting-line={line.kind} aria-expanded={expanded} onClick={onToggle} title="Activity"
               className="calm-status-line pointer-events-auto tabular-nums">
               {content}
             </button>
@@ -76,7 +107,7 @@ export function WaitingLine({ expanded, onToggle, ...props }: Omit<WaitingInput,
           ),
           hosts.step
         )}
-        {hosts.stall && stalled && createPortal("No update", hosts.stall)}
+        {hosts.stall && news && createPortal(news, hosts.stall)}
       </>
     );
   }

@@ -2488,6 +2488,11 @@ export function App() {
             }
             continue;
           }
+          if (ev.type === "reconnecting" || ev.type === "reconnected") {
+            currentMsg = applyStreamEventToMessage(currentMsg, ev).msg;
+            flushNow();
+          }
+          if (ev.type === "reconnected") continue;
           if (ev.type === "reconnecting") {
             if (opts.threadId === activeThreadIdRef.current) {
               showToast("Reconnecting… Your agent is still running.");
@@ -2918,7 +2923,8 @@ export function App() {
           ...(run.state?.outputs ? { outputs: run.state.outputs } : {}),
           ...(run.state?.questions ? { questions: run.state.questions } : {}),
           ...(run.state?.narrations ? { narrations: run.state.narrations } : {}),
-          ...(run.state?.todos && run.state.todos.length > 0 ? { todos: run.state.todos } : {})
+          ...(run.state?.todos && run.state.todos.length > 0 ? { todos: run.state.todos } : {}),
+          ...(run.state?.ci ? { ci: run.state.ci } : {})
         },
         createdAt: run.startedAt
       };

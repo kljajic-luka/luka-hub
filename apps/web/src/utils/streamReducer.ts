@@ -1,4 +1,5 @@
 import { classifyStep, replyProgress, trimActivity } from "@luka-ai-hub/core/activity";
+import { acceptCi, parseCi } from "@luka-ai-hub/core/ciEvidence";
 import type {
   AgentActivityItem,
   ContextWindowUsage,
@@ -81,6 +82,8 @@ export function upsertActivityItem(
   }
 
   if (!text || text === "tool_result") return cur;
+  // "Running" again for a step that is already listed is not a new step.
+  if (toolId && next.some((a) => a.kind === "tool" && a.id === toolId)) return cur;
 
   next.push({
     ...(toolId ? { id: toolId } : {}),
@@ -253,6 +256,18 @@ export function applyStreamEventToMessage(
       ...(ev.data.fellBack === true ? { fellBack: true } : {})
     };
     return { msg: { ...msg, metadata: { ...msg.metadata, handoff } } };
+  }
+
+  if (ev.type === "reconnecting") {
+    return { msg: { ...msg, metadata: { ...msg.metadata, lostAt: msg.metadata?.lostAt ?? receivedAt } } };
+  }
+  if (msg.metadata?.lostAt !== undefined) msg = { ...msg, metadata: { ...msg.metadata, lostAt: undefined } };
+  if (ev.type === "reconnected") return { msg };
+  if (ev.type === "ci") {
+    const seen = parseCi(ev.data);
+    if (!seen) return { msg };
+    const ci = acceptCi(msg.metadata?.ci, { ...seen, observedAt: receivedAt });
+    return { msg: ci === msg.metadata?.ci ? msg : { ...msg, metadata: { ...msg.metadata, ci } } };
   }
 
   if (ACTIVITY_EVENTS.has(ev.type)) {

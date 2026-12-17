@@ -157,6 +157,7 @@ async function* followRun(
   let lastSeq = afterSeq;
   let response = firstResponse;
   let failures = 0;
+  let dropped = false;
 
   while (!signal?.aborted) {
     if (!response) {
@@ -186,7 +187,9 @@ async function* followRun(
         await sleep(Math.min(1000 * failures, 5000), signal);
         continue;
       }
+      if (dropped) yield { type: "reconnected", data: { runId } };
     }
+    dropped = false;
 
     let ended = false;
     try {
@@ -206,6 +209,7 @@ async function* followRun(
     }
     response = null;
     if (!ended && runId) {
+      dropped = true;
       yield { type: "reconnecting", data: { runId } };
     }
     if (!runId) return;

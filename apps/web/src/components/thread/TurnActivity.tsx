@@ -1,6 +1,7 @@
 import { AlertCircle, Brain, Check, ChevronRight, FileText, Loader2, Pencil, Search, Terminal, Wrench } from "lucide-react";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { AgentActivityItem, PlanTodoItem } from "../../types.ts";
+import { type CiEvidence, type CiState } from "@luka-ai-hub/core/ciEvidence";
 import { groupToolActivity } from "../../utils/streamReducer.ts";
 import {
   classifyStep,
@@ -11,6 +12,7 @@ import {
 import { PlanChecklist } from "../PlanChecklist.tsx";
 
 interface TurnActivityProps {
+  ci?: CiEvidence;
   activity: AgentActivityItem[];
   density: Density;
   streaming: boolean;
@@ -207,8 +209,30 @@ function WarningRow({ item }: { item: AgentActivityItem }) {
   );
 }
 
+const CI_WORD: Record<CiState, string> = {
+  queued: "Queued", running: "Running", passed: "Passed", skipped: "Skipped", cancelled: "Cancelled",
+  superseded: "Superseded", failed: "Failed", unknown: "Unknown"
+};
+
+/** The checks GitHub named for this turn's wait, each with the state it was last seen in. */
+function CiChecks({ ci }: { ci: CiEvidence }) {
+  return (
+    <ul data-turn-ci aria-label="CI checks" className="rounded-lg bg-surface-raised px-3.5 py-2.5 text-meta hairline">
+      {ci.checks.length === 0 && <li className="text-fg-3">CI requested. Step details are unavailable.</li>}
+      {ci.checks.map((check) => (
+        <li key={check.id} className="flex items-center justify-between gap-3 py-0.5">
+          <span className="min-w-0 truncate text-fg-2" title={check.label}>{check.label}</span>
+          <span className={`shrink-0 ${check.state === "failed" ? "text-danger-fg" : check.state === "passed" ? "text-success-fg" : "text-fg-3"}`}>
+            {CI_WORD[check.state]}
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /** Owned by the stable message row, including when the stream receives its saved ID. */
-export function TurnActivity({ activity, density, streaming, open, todos, onOpenWorkspaceFile }: TurnActivityProps) {
+export function TurnActivity({ activity, ci, density, streaming, open, todos, onOpenWorkspaceFile }: TurnActivityProps) {
   const [choices, setChoices] = useState<Map<string, boolean>>(() => new Map());
   const mounted = useRef(open);
   const timeline = useRef<HTMLDivElement>(null);
@@ -229,6 +253,7 @@ export function TurnActivity({ activity, density, streaming, open, todos, onOpen
       <div className="min-h-0 overflow-hidden">
       {visible && <div data-turn-activity className="mt-1 min-w-0 space-y-1">
       {!!todos?.length && <PlanChecklist todos={todos} defaultOpen />}
+      {ci && <CiChecks ci={ci} />}
       {!!groups.length && (
         <div ref={timeline} onScroll={e => {
           const el = e.currentTarget;
