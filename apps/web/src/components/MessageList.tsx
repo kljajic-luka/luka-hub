@@ -58,7 +58,7 @@ import { InteractiveQuestionCard } from "./InteractiveQuestionCard.tsx";
 import { RepoGuardCard } from "./RepoGuardCard.tsx";
 import { KickoffPlanCard } from "./KickoffPlanCard.tsx";
 import { Markdown } from "./Markdown.tsx";
-import { OutputCard } from "./OutputCard.tsx";
+import { RunOutputs } from "./RunOutputs.tsx";
 import { ResearchCard } from "./ResearchCard.tsx";
 import { RunErrorCard, type RecoveryHandoff } from "./RunErrorCard.tsx";
 import { showCalmFailedFooter } from "../utils/calmRecovery.ts";
@@ -810,11 +810,7 @@ const MessageRow = memo(function MessageRow({
 
       {/* Outputs (screenshots, mockups, reports) */}
       {outputs.length > 0 && (
-        <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-          {outputs.map((out) => (
-            <OutputCard key={out.relPath} output={out} onOpen={onOpenOutput} />
-          ))}
-        </div>
+        <RunOutputs outputs={outputs} live={isStreamingThis} artifacts={meta.baton?.artifacts} onOpen={onOpenOutput} />
       )}
 
       {proposedLessonsCount > 0 && (

@@ -43,6 +43,8 @@ import type { ChangesSummary, ContextSummary, HealthSummary } from "../utils/ins
 import type { InspectorDetailView, InspectorView } from "../utils/inspectorPrefs.ts";
 import { SessionOverview } from "./inspector/SessionOverview.tsx";
 import { Markdown } from "./Markdown.tsx";
+import { Collection } from "./RunOutputs.tsx";
+import { presentRun } from "../utils/outputCollections.ts";
 import { OutputCard } from "./OutputCard.tsx";
 
 export type InspectorTab = InspectorDetailView;
@@ -643,9 +645,9 @@ export function InspectorPanel({
                       </span>
                     </div>
                     <div className="space-y-2.5">
-                      {group.outputs.map((out) => (
+                      {group.outputs.some(o => o.generating) ? <Collection group={presentRun(group.outputs)} /> : group.outputs.map((out) => (
                         <div key={out.relPath}>
-                          <OutputCard output={out} onOpen={onOpenOutput} />
+                          <OutputCard compact={group.outputs.length > 3} output={out} onOpen={onOpenOutput} />
                           {onSendFeedback && (
                             <button
                               type="button"
