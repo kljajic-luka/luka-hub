@@ -9,6 +9,7 @@ const POLL_MS = 20_000;
 const LABEL: Record<CheckBuildState["status"], string> = {
   building: "Building",
   "pr-open": "PR open",
+  "owner-review": "Owner review",
   merged: "Merged",
   "needs-you": "Needs you"
 };
@@ -69,7 +70,7 @@ export function CheckBuildChips({
       {items.map((item) => {
         const build = buildOf(item)!;
         const Icon =
-          build.status === "merged" ? CircleCheck : build.status === "needs-you" ? CircleAlert : build.status === "pr-open" ? GitPullRequest : Loader2;
+          build.status === "merged" ? CircleCheck : build.status === "needs-you" ? CircleAlert : (build.status === "pr-open" || build.status === "owner-review") ? GitPullRequest : Loader2;
         const tone = build.status === "needs-you" ? "text-danger-fg" : build.status === "merged" ? "text-success-fg" : "text-fg-2";
         const body = (
           <>

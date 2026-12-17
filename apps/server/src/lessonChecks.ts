@@ -7,10 +7,14 @@ import type { ProposedCheck, RetroReceipt } from "./retro.js";
  * follows it to a status chip: building, PR open, merged, or needs you.
  */
 
-type CheckBuildStatus = "building" | "pr-open" | "merged" | "needs-you";
+type CheckBuildStatus = "building" | "pr-open" | "owner-review" | "merged" | "needs-you";
 
 export interface CheckBuildState {
   threadId: string;
+  /** New one-tap builds end at an open PR; old in-flight sessions may have a different kickoff. */
+  landing?: "pr-only";
+  /** Observational identity, never permission. Legacy builds predate this binding. */
+  targetRepo?: string | null;
   status: CheckBuildStatus;
   reason: string | null;
   prNumber: number | null;
@@ -43,6 +47,7 @@ export function readCheckBuild(payload: Record<string, unknown>): CheckBuildStat
   if (!raw || typeof raw !== "object" || typeof raw.threadId !== "string") return null;
   return {
     threadId: raw.threadId,
+    ...(raw.landing === "pr-only" ? { landing: raw.landing, targetRepo: raw.targetRepo ?? null } : {}),
     status: raw.status ?? "building",
     reason: raw.reason ?? null,
     prNumber: raw.prNumber ?? null,
@@ -53,6 +58,12 @@ export function readCheckBuild(payload: Record<string, unknown>): CheckBuildStat
   };
 }
 
+/** Only canonical github.com remotes are comparable with a returned PR. Names and paths are not identities. */
+export function checkTargetFromRemote(remote: string): string | null {
+  const match = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([a-z0-9-]+\/[a-z0-9_.-]+?)\/?$/i.exec(remote.trim());
+  return match?.[1]?.replace(/\.git$/i, "").toLowerCase() || null;
+}
+
 /** The session's thread title: one line, under the sidebar's 40-character habit where it can be. */
 export function checkThreadTitle(mistake: string): string {
   return `Check · ${clip(mistake, 60)}`;
@@ -61,7 +72,7 @@ export function checkThreadTitle(mistake: string): string {
 /**
  * The first turn of the session that builds the check. It holds everything the session needs:
  * the check exactly as the card showed it, the proof the ADR asks for, and how to land it. The
- * project's own `AGENTS.md` decides branch names, checks and merge rules.
+ * project's own `AGENTS.md` decides branch names and checks. The build tap is not a merge grant.
  */
 export function buildCheckKickoff(opts: {
   workspaceName: string;
@@ -84,11 +95,11 @@ export function buildCheckKickoff(opts: {
       ? `Remove this line from \`${opts.lessonsPath}\`: "${opts.replaces}". If the repo keeps a lessons log, add a one-line pointer to the check there.`
       : `Add no line to \`${opts.lessonsPath}\` for this mistake: the check replaces the lesson, even where AGENTS.md asks for one after a correction.`,
     "Run the project's own full checks, as its AGENTS.md says.",
-    "Open a PR on Luka's personal GitHub account, turn on squash auto-merge (`gh pr merge --squash --auto --delete-branch`), check that it can merge, and wait until GitHub says MERGED. If CI fails, find the cause, fix it and push again. If it fails a second time, stop and say why.",
+    "Open a PR in the target project and run its required checks. Leave the PR open for review. Do not merge it, request automatic merge, or bypass a gate. If CI fails, fix it and push again; if it fails a second time, stop and say why.",
     "Never push to main. Ask Luka with the question tool before any change to user-level Claude settings."
   ];
   return [
-    `Add one check to ${opts.workspaceName}, from a session retro (Luka Hub ADR 0072: design first, then a check, prose last). Follow this repo's AGENTS.md for branch names, checks and merge rules.`,
+    `Add one check to ${opts.workspaceName}, from a session retro (Luka Hub ADR 0072: design first, then a check, prose last). Follow this repo's AGENTS.md for branch names and checks. This approval is to build a reviewable PR only, even where agents normally land their own changes.`,
     "",
     `The mistake: ${opts.mistake}`,
     ...(receipts.length ? ["Receipts:", ...receipts] : []),
@@ -166,6 +177,12 @@ export function nextCheckBuild(
   const base = { ...prev, checkedAt: facts.now };
   const pr = facts.pr;
   if (pr) {
+    // A moved workspace/same-number PR or replaced branch must not claim somebody else's merge.
+    if (prev.landing === "pr-only" && (!prev.targetRepo ||
+        pr.url.toLowerCase() !== `https://github.com/${prev.targetRepo}/pull/${pr.number}` ||
+        (prev.prNumber !== null && prev.prNumber !== pr.number))) {
+      return { ...base, status: "needs-you", reason: "Could not bind this PR to the original project and pull request. Review it in the project; no merge was confirmed." };
+    }
     const withPr = { ...base, prNumber: pr.number, prUrl: pr.url };
     if (pr.state === "MERGED") return { ...withPr, status: "merged", reason: null };
     if (pr.state === "CLOSED") return { ...withPr, status: "needs-you", reason: "The PR was closed without merging." };
@@ -176,6 +193,9 @@ export function nextCheckBuild(
     if (pr.checkStatus === "failing" && failedHeads.length >= CHECK_BUILD_MAX_CI_FAILURES) {
       const which = pr.failingChecks.length ? `: ${pr.failingChecks.slice(0, 3).join(", ")}` : ".";
       return { ...withPr, failedHeads, status: "needs-you", reason: `CI failed twice${which}` };
+    }
+    if (prev.landing === "pr-only" && pr.state === "OPEN") {
+      return { ...withPr, failedHeads, status: "owner-review", reason: "Open for review. The build did not authorize merging; check the target’s requirements before landing." };
     }
     return { ...withPr, failedHeads, status: "pr-open", reason: null };
   }

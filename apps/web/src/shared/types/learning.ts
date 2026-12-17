@@ -176,7 +176,7 @@ export interface ProposedCheck {
   plantedBug: { input: string; expect: string };
 }
 
-type CheckBuildStatus = "building" | "pr-open" | "merged" | "needs-you";
+type CheckBuildStatus = "building" | "pr-open" | "owner-review" | "merged" | "needs-you";
 
 export interface CheckBuildState {
   threadId: string;

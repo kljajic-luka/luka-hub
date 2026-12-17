@@ -8,11 +8,12 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import type { CreateThreadInput, HubDatabase, ReviewItemRecord, ThreadRecord } from "../../db.js";
 import { resolveLessonWorktree } from "../../distill.js";
-import { getBranchPrStatus, getPrByNumber, type BranchPrInfo, type PrCommandRunner } from "../../gitPr.js";
+import { defaultRunPrCmd, getBranchPrStatus, getPrByNumber, type BranchPrInfo, type PrCommandRunner } from "../../gitPr.js";
 import type { AppEnv, SharedRouteDeps } from "../../infra/context.js";
 import { HttpError } from "../../infra/http.js";
 import {
   buildCheckKickoff,
+  checkTargetFromRemote,
   checkThreadTitle,
   designKickoffFile,
   nextCheckBuild,
@@ -84,9 +85,13 @@ export function registerLessonCheckRoutes(
         activeAgent: workspace.defaultAgent,
         mode: "edit"
       });
+      // Only bind an observed PR to where the owner actually started this work. This read
+      // never grants landing authority, even for the Hub itself.
+      const origin = await (deps.prRunner ?? defaultRunPrCmd)("git", ["remote", "get-url", "origin"], workspace.path).catch(() => null);
+      const targetRepo = origin?.exitCode === 0 ? checkTargetFromRemote(origin.stdout) : null;
       const now = new Date().toISOString();
       const build: CheckBuildState = {
-        threadId: thread.id, status: "building", reason: null, prNumber: null, prUrl: null, failedHeads: [], startedAt: now, checkedAt: now
+        threadId: thread.id, landing: "pr-only", targetRepo, status: "building", reason: null, prNumber: null, prUrl: null, failedHeads: [], startedAt: now, checkedAt: now
       };
       // Recorded before the turn starts, so a second tap from another device finds it.
       let updated = db.updateReviewItem(id, {
