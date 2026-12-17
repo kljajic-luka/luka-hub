@@ -22,6 +22,19 @@ export function MacInbox(p: MacProps & { asPage?: boolean }) {
 }
 
 /**
+ * The Projects list under the app's glass bar (CU18). Rows fade out before they pass under the
+ * bar, as iOS's own scroll edge does, so no text shows through the glass. The last row still
+ * scrolls clear of the fade. Without the bar (`--native-nav-h` unset or 0) nothing fades.
+ */
+const navH = "var(--native-nav-h, 0px)";
+const projectsEdge = `linear-gradient(to top, transparent calc(${navH} * 0.75), black calc(${navH} * 1.3))`;
+const projectsListStyle = {
+  paddingBottom: `calc(${navH} * 1.3 + 24px)`,
+  WebkitMaskImage: projectsEdge,
+  maskImage: projectsEdge
+} as const;
+
+/**
  * Projects as one of the iPhone app's three screens (ADR 0073 NavA): a page under the app's bar,
  * not a sheet. It covers the thread or Home it was opened from, which stay as they were. A
  * project's own page has Back; leaving for a thread keeps the scroll and the row for Back.
@@ -87,7 +100,7 @@ function ProjectsPage(p: MacProps) {
         tabIndex={-1}
         className="min-h-0 flex-1 space-y-3 overflow-y-auto px-5 pt-1 outline-none"
         // The app's bar lies over the bottom of the page.
-        style={{ paddingBottom: "calc(var(--native-nav-h, 0px) + 24px)" }}
+        style={projectsListStyle}
       >
         <MacProjects {...p} navigate={navigate} key={JSON.stringify(p.route)} />
       </div>

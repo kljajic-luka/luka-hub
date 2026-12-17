@@ -20,6 +20,13 @@ final class NavUITests: HubUITestCase {
 
   private func selected(_ name: String) -> Bool { tab(name).isSelected }
 
+  /// F10 A: the live message bar never stands still over a moving screen. It waits, hidden, while
+  /// its screen moves (`held`), or a picture of it rides the thread under the finger (`carried`).
+  private func messageBar(_ expected: String, file: StaticString = #filePath, line: UInt = #line) {
+    print("MSG-PROOF \(navProbe.label)")
+    XCTAssertTrue(navProbe.label.contains("msg=\(expected)"), "message bar: \(navProbe.label)", file: file, line: line)
+  }
+
   private func putKeyboardAway() {
     guard app.keyboards.firstMatch.exists else { return }
     let bar = app.otherElements["composer-bar"]
@@ -68,6 +75,7 @@ final class NavUITests: HubUITestCase {
     // Projects slides in from the right. The message bar is not there.
     tab("projects").tap()
     moved("home>projects slide")
+    messageBar("held")
     XCTAssertTrue(selected("projects"))
     XCTAssertTrue(projectsHeading.waitForExistence(timeout: 5))
     wait("no message bar on Projects") { !self.field.exists }
@@ -80,6 +88,7 @@ final class NavUITests: HubUITestCase {
     XCTAssertTrue(row.waitForExistence(timeout: 6))
     row.tap()
     moved("projects>thread slide")
+    messageBar("held")
     XCTAssertTrue(back("Projects").waitForExistence(timeout: 5), "Back names where it goes")
     XCTAssertTrue(selected("thread"))
     XCTAssertTrue(field.waitForExistence(timeout: 5))
@@ -93,11 +102,14 @@ final class NavUITests: HubUITestCase {
     edgeSwipe(60)
     moved("swipe cancelled")
     XCTAssertTrue(navProbe.label.contains("under=picture"), "Projects itself, not a blank, lies under the thread")
+    messageBar("carried")
+    XCTAssertTrue(field.isHittable, "the message bar is back after a cancelled swipe")
     XCTAssertTrue(back("Projects").exists)
     XCTAssertEqual(fieldText, "Thread draft")
     // A long one goes back to Projects, where the thread came from.
     edgeSwipe(app.frame.width * 0.7)
     moved("thread>projects swiped")
+    messageBar("held")
     XCTAssertTrue(projectsHeading.waitForExistence(timeout: 5))
     XCTAssertTrue(selected("projects"))
     shot("nav-back-to-projects")
@@ -105,7 +117,9 @@ final class NavUITests: HubUITestCase {
     // The Thread tab brings the same conversation and its draft back.
     tab("thread").tap()
     moved("projects>thread slide")
+    messageBar("held")
     wait("the thread's draft") { self.fieldText == "Thread draft" }
+    XCTAssertTrue(field.isHittable, "the message bar came in with its thread")
     XCTAssertTrue(back("Projects").exists)
 
     // Home keeps its own draft.

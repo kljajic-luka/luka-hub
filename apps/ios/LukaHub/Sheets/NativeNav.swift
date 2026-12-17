@@ -11,6 +11,10 @@ import WebKit
 /// thread moves and the picture of where it came from moves in beside it. A cancelled swipe
 /// changes nothing in the page, so the draft, focus and scroll stay exactly as they were.
 ///
+/// The message bar belongs to its screen (F10 A): a screen's picture carries its message bar,
+/// the thread under the finger carries a picture of its own, and the live message bar stays
+/// hidden until its screen has settled. Only while typing does it stay put, on the keyboard.
+///
 /// page → app: `nav` (a report), `navWill`, `navPainted` (see `CalmCommand`).
 /// app → page: `window.__lukaNav({type: "ready" | "go", ...})` (see `apps/web/src/utils/nativeNav.ts`).
 @MainActor
@@ -38,6 +42,13 @@ final class NavController: ObservableObject {
   @Published private(set) var barTop: CGFloat?
   /// From the bar's top to the bottom of the screen: the page pads its lists by this much.
   private var barInset: CGFloat = 0
+  /// The live message bar waits, hidden, while its screen moves (F10 A): no frame shows it over
+  /// a screen it does not belong to. It comes back at once where a picture of it lay in the
+  /// same place, and fades in where its screen slid in without one.
+  @Published private(set) var messageBarHeld = false
+  @Published private(set) var messageBarFadesIn = false
+  /// Where the live message bar is on screen, in window points; nil when there is none.
+  var messageBarFrame: CGRect?
 
   let stage: NavStage
   private var webView: WKWebView { stage.webView }
@@ -59,6 +70,8 @@ final class NavController: ObservableObject {
   private var timeout: Task<Void, Never>?
   private var nextID = 0
   private var swipe: (under: UIView, target: NavDestination)?
+  /// A picture of the thread's message bar, riding the thread under the finger.
+  private var carried: UIView?
   /// UI tests: whether the last swipe showed a real picture under the thread or the plain fallback.
   private var underKind = "plain"
   private var sentInset: CGFloat = -1
@@ -112,6 +125,7 @@ final class NavController: ObservableObject {
     arriving = nil
     timeout?.cancel()
     pictures.removeAll()
+    releaseMessageBar(fade: false)
     state.reset()
     sentInset = -1
   }
@@ -151,10 +165,16 @@ final class NavController: ObservableObject {
       let under = picture(of: target)
       underKind = under === pictures[target] ? "picture" : "plain"
       stage.insertSubview(under, belowSubview: webView)
+      if let bar = messageBarPicture() {
+        stage.insertSubview(bar, aboveSubview: webView)
+        carried = bar
+      }
+      holdMessageBar()
       swipe = (under, target)
     }
     let x = min(max(0, x), width)
     webView.transform = CGAffineTransform(translationX: x, y: 0)
+    carried?.transform = webView.transform
     swipe?.under.transform = CGAffineTransform(translationX: x - width, y: 0)
   }
 
@@ -166,12 +186,16 @@ final class NavController: ObservableObject {
     let animator = Self.spring(velocity: distance == 0 ? 0 : velocity / distance)
     animator.addAnimations {
       self.webView.transform = commit ? CGAffineTransform(translationX: width, y: 0) : .identity
+      self.carried?.transform = self.webView.transform
       under.transform = commit ? .identity : CGAffineTransform(translationX: -width, y: 0)
     }
     animator.addCompletion { [weak self] position in
       guard let self, position == .end else { return }
       if commit {
-        // The picture now covers the screen; the page goes back behind it.
+        // The picture now covers the screen; the page goes back behind it. The thread's message
+        // bar left with the thread; the live one waits for the screen it goes back to.
+        self.carried?.removeFromSuperview()
+        self.carried = nil
         self.swipe = nil
         self.cover = under
         self.coveredAt = Date()
@@ -179,10 +203,11 @@ final class NavController: ObservableObject {
         self.nextID += 1
         self.wait(Pending(fromApp: true, id: self.nextID, from: .thread, swiped: true))
         self.send("{type:'go',to:'back',id:\(self.nextID)}")
-        self.log("under=\(self.underKind) swipe back")
+        self.log("under=\(self.underKind) msg=\(self.messageBarProbe) swipe back")
       } else {
+        let probe = self.messageBarProbe
         self.endSwipe()
-        self.log("under=\(self.underKind) swipe cancelled")
+        self.log("under=\(self.underKind) msg=\(probe) swipe cancelled")
       }
     }
     self.animator = animator
@@ -208,15 +233,17 @@ final class NavController: ObservableObject {
     }
     let picture: UIView
     if moving || cover != nil, let composite = stage.snapshotView(afterScreenUpdates: false) {
-      picture = composite
+      // A message bar already fading in on the arriving screen is in the picture too.
+      picture = withMessageBar(composite)
     } else if let shot = webView.snapshotView(afterScreenUpdates: false) {
-      picture = shot
-      pictures[from] = shot
+      picture = withMessageBar(shot)
+      pictures[from] = picture
     } else {
       picture = Self.plain(stage.bounds)
     }
     endSwipe()
     removeCover()
+    holdMessageBar()
     webView.transform = .identity
     picture.frame = stage.bounds
     picture.transform = .identity
@@ -242,13 +269,20 @@ final class NavController: ObservableObject {
     self.pending = nil
     arriving = nil
     timeout?.cancel()
-    guard let cover, let to = state.destination else { return removeCover() }
+    guard let cover, let to = state.destination else {
+      removeCover()
+      return releaseMessageBar(fade: false)
+    }
     let direction = NavState.direction(from: pending.from, to: to)
     let waited = Int(Date().timeIntervalSince(coveredAt) * 1000)
+    let probe = messageBarProbe
     if pending.swiped || direction == 0 || UIAccessibility.isReduceMotionEnabled {
       webView.transform = .identity
-      removeCover()
-      log("wait=\(waited) \(pending.from.rawValue)>\(to.rawValue) \(pending.swiped ? "swiped" : "instant")")
+      // A swipe's picture is this very screen, its message bar included: the live one takes its
+      // place before the picture goes, so no frame is without it.
+      removeCover(lingering: pending.swiped || direction == 0)
+      releaseMessageBar(fade: false)
+      log("wait=\(waited) msg=\(probe) \(pending.from.rawValue)>\(to.rawValue) \(pending.swiped ? "swiped" : "instant")")
       announce()
       return
     }
@@ -262,18 +296,33 @@ final class NavController: ObservableObject {
     animator.addCompletion { [weak self] position in
       guard let self, position == .end, self.cover === cover else { return }
       self.removeCover()
+      // The screen has settled: its message bar comes in on it.
+      self.releaseMessageBar(fade: true)
       self.announce()
     }
     self.animator = animator
     animator.startAnimation()
-    log("wait=\(waited) \(pending.from.rawValue)>\(to.rawValue) slide")
+    // The spring's last few points take as long as the rest and cannot be seen: the message bar
+    // starts to fade in once the screen is all but in place, not after.
+    DispatchQueue.main.asyncAfter(deadline: .now() + Self.messageBarLead) { [weak self] in
+      guard let self, self.animator === animator, self.cover === cover else { return }
+      self.releaseMessageBar(fade: true)
+    }
+    log("wait=\(waited) msg=\(probe) \(pending.from.rawValue)>\(to.rawValue) slide")
   }
 
-  private func removeCover() {
+  /// `lingering`: the picture shows what the live screen shows, so it stays a moment longer,
+  /// letting the live message bar be drawn before its picture goes.
+  private func removeCover(lingering: Bool = false) {
     guard let cover else { return }
-    cover.removeFromSuperview()
-    cover.transform = .identity
     self.cover = nil
+    let remove = {
+      cover.removeFromSuperview()
+      cover.transform = .identity
+    }
+    guard lingering else { return remove() }
+    cover.isUserInteractionEnabled = false
+    DispatchQueue.main.asyncAfter(deadline: .now() + Self.handover, execute: remove)
   }
 
   private func endSwipe() {
@@ -282,6 +331,60 @@ final class NavController: ObservableObject {
     swipe.under.transform = .identity
     self.swipe = nil
     webView.transform = .identity
+    // Cancelled: the thread is back where it was, and so is its message bar.
+    if let carried {
+      self.carried = nil
+      carried.transform = .identity
+      carried.isUserInteractionEnabled = false
+      DispatchQueue.main.asyncAfter(deadline: .now() + Self.handover) { carried.removeFromSuperview() }
+    }
+    releaseMessageBar(fade: false)
+  }
+
+  /// Long enough for the live message bar to be drawn (a few frames), too short to see.
+  private static let handover: TimeInterval = 0.05
+  /// When a slide is all but in place (about 97 % of the way on the 0.42 s spring).
+  private static let messageBarLead: TimeInterval = 0.2
+
+  // MARK: the message bar moves with its screen (F10 A, NavA)
+
+  private func holdMessageBar() {
+    // While typing the message bar belongs to the keyboard, which does not move.
+    guard !keyboardUp, !messageBarHeld else { return }
+    messageBarHeld = true
+  }
+
+  private func releaseMessageBar(fade: Bool) {
+    guard messageBarHeld else { return }
+    messageBarFadesIn = fade
+    messageBarHeld = false
+  }
+
+  /// A picture of the live message bar where it lies, in the stage's points.
+  private func messageBarPicture() -> UIView? {
+    guard !keyboardUp, !messageBarHeld, let frame = messageBarFrame, !frame.isEmpty, let window = stage.window,
+          let shot = window.resizableSnapshotView(from: frame, afterScreenUpdates: false, withCapInsets: .zero)
+    else { return nil }
+    shot.frame = stage.convert(frame, from: nil)
+    return shot
+  }
+
+  /// The picture of a screen with its message bar on it, as it showed.
+  private func withMessageBar(_ shot: UIView) -> UIView {
+    guard let bar = messageBarPicture() else { return shot }
+    let picture = UIView(frame: CGRect(origin: .zero, size: shot.bounds.size))
+    shot.frame = picture.bounds
+    picture.addSubview(shot)
+    picture.addSubview(bar)
+    return picture
+  }
+
+  /// UI tests: where the live message bar was as a screen moved. `held` and `carried` are right;
+  /// `over` is a message bar standing still over a moving screen.
+  private var messageBarProbe: String {
+    if carried != nil { return "carried" }
+    if messageBarHeld { return "held" }
+    return messageBarFrame == nil ? "none" : "over"
   }
 
   /// The picture of a screen left behind, or the plain background where there is none (a cold
@@ -326,7 +429,10 @@ final class NavController: ObservableObject {
     // In the keyboard's own update, not an animation of ours: the message bar then moves on the
     // keyboard's one curve from above the bar to above the keys, with no overshoot.
     keyboardUp = up
-    if up { swipeCancelled() }
+    if up {
+      swipeCancelled()
+      releaseMessageBar(fade: false)
+    }
     sendInset()
   }
 

@@ -129,10 +129,22 @@ private struct ComposerLayer: View {
           } action: { top in
             composer.barMoved(top: top)
           }
+          .onGeometryChange(for: CGRect.self) { proxy in
+            proxy.frame(in: .global)
+          } action: { frame in
+            nav.messageBarFrame = frame
+          }
+          .onDisappear { nav.messageBarFrame = nil }
           .transition(.opacity)
       }
       Color.clear.frame(height: room)
     }
+    // While its screen moves the message bar waits, hidden; a picture of it moves instead (F10 A).
+    // Still laid out, so the page keeps its room.
+    .opacity(nav.messageBarHeld ? 0 : 1)
+    .allowsHitTesting(!nav.messageBarHeld)
+    .accessibilityHidden(nav.messageBarHeld)
+    .animation(!nav.messageBarHeld && nav.messageBarFadesIn ? .easeOut(duration: 0.15) : nil, value: nav.messageBarHeld)
   }
 }
 
