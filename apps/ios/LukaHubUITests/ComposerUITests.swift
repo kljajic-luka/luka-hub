@@ -1078,3 +1078,136 @@ extension ComposerUITests {
     return result
   }
 }
+
+/// Build order session 13 (ADR 0075 F34, ADR 0073 F72 A, S02): a plan and a question inside a
+/// thread, on the phone's default (legacy) bar. Run: `node ops/qa/iphone-sim.mjs --only DecisionUITests`.
+final class DecisionUITests: HubUITestCase {
+  private let draft = "Half a thought about the release"
+  private let answer = "Try a softer woodblock"
+
+  /// Review plan unfolds the rest in place and approves nothing; the thread says Needs you (S02).
+  func test01_reviewPlanUnfoldsInPlaceAndApprovesNothing() {
+    launch()
+    openThread("Lesson plan for week two")
+    let thread = threads["Lesson plan for week two"] ?? ""
+    XCTAssertTrue(pageText("Waiting for your approval").waitForExistence(timeout: 10), "the plan does not wait for approval")
+    XCTAssertTrue(pageText("Week two of the beginner lessons").exists, "Markdown signs show as text")
+    XCTAssertFalse(pageText("**").exists)
+    let needsYou = app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Needs you")).firstMatch
+    XCTAssertTrue(needsYou.waitForExistence(timeout: 10), "Soot does not say Needs you on a waiting plan (S02)")
+    let review = app.webViews.buttons["Review plan"]
+    XCTAssertTrue(review.waitForExistence(timeout: 5))
+    XCTAssertFalse(app.webViews.buttons["Start building"].exists, "the approval waits inside Review plan")
+    let before = messages(thread).count
+    shot("decision-plan-collapsed")
+
+    review.tap()
+    let hide = app.webViews.buttons["Hide plan"]
+    XCTAssertTrue(hide.waitForExistence(timeout: 5))
+    // A thread resting at its end follows what unfolds (the scroll lock, unchanged here); the button stays reachable.
+    XCTAssertTrue(hide.isHittable, "Hide plan went out of reach")
+    XCTAssertTrue(app.webViews.buttons["Start building"].waitForExistence(timeout: 5))
+    XCTAssertTrue(pageText("Friday: recap").exists)
+    XCTAssertTrue(pageText("Saved to STATE.md").exists)
+    XCTAssertTrue(pageText("Waiting for your approval").exists, "reviewing approved the plan")
+    shot("decision-plan-reviewed")
+    RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+    XCTAssertEqual(messages(thread).count, before, "Review plan sent a turn")
+
+    hide.tap()
+    XCTAssertTrue(review.waitForExistence(timeout: 5))
+    XCTAssertFalse(app.webViews.buttons["Start building"].exists)
+  }
+
+  /// "Write my own answer" borrows the bar: the thread's draft waits and comes back on Cancel,
+  /// one keyboard bar, and an answer from another device takes the bar back while the app was away.
+  func test02_answerInTheBarKeepsTheDraftAndBindsToTheCard() {
+    launch()
+    openThread("Metronome click sound")
+    let thread = threads["Metronome click sound"] ?? ""
+    field.tap()
+    field.typeText(draft)
+    XCTAssertEqual(fieldText, draft)
+
+    let own = app.webViews.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Write my own answer")).firstMatch
+    if !own.waitForExistence(timeout: 10) {
+      shot("failure-own-answer")
+      print("WEB-BUTTONS", app.webViews.buttons.allElementsBoundByIndex.map(\.label))
+      print("WEB-FIELDS", app.webViews.textFields.allElementsBoundByIndex.map { "\($0.label)|\($0.placeholderValue ?? "")" })
+      return XCTFail("the card's own answer is not a bar button on the phone")
+    }
+    XCTAssertFalse(app.webViews.textFields.matching(NSPredicate(format: "placeholderValue == %@", "Write my own answer")).firstMatch.exists,
+                   "a field inside the card would bring a second keyboard bar")
+    let back = app.webViews.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Back")).firstMatch
+    let header = back.exists ? back.frame : .zero
+    own.tap()
+    wait("the bar to hold the answer") { self.fieldText.isEmpty && self.field.label.hasPrefix("Your answer to Use the woodblock") }
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "the bar did not take the keyboard")
+    let cancel = app.webViews.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Cancel the answer")).firstMatch
+    XCTAssertTrue(cancel.exists, "no Cancel on the bar's edge")
+    field.typeText(answer)
+    XCTAssertEqual(fieldText, answer)
+    XCTAssertFalse(app.toolbars.firstMatch.exists, "a web form bar stacks over the message bar")
+    if back.exists { XCTAssertEqual(back.frame.minY, header.minY, accuracy: 1, "the page panned") }
+    shot("decision-answer-in-bar")
+
+    cancel.tap()
+    wait("the draft to come back") { self.fieldText == self.draft && self.field.label == "Message" }
+    XCTAssertTrue(app.webViews.buttons.matching(NSPredicate(format: "label CONTAINS %@", answer)).firstMatch.exists, "the typed answer left its card")
+    shot("decision-answer-cancelled")
+
+    // Borrow again: the typed answer is there. Then the app goes away and another device answers.
+    app.webViews.buttons.matching(NSPredicate(format: "label CONTAINS %@", answer)).firstMatch.tap()
+    wait("the bar to hold the answer again") { self.fieldText == self.answer }
+    let card = messages(thread).last { ($0["metadata"] as? [String: Any])?["questions"] != nil }?["id"] as? String ?? ""
+    XCTAssertFalse(card.isEmpty)
+    XCUIDevice.shared.press(.home)
+    RunLoop.current.run(until: Date().addingTimeInterval(1))
+    fire("/api/chat/stream", [
+      "threadId": thread, "agent": "antigravity", "switchAgent": true,
+      "prompt": "My choice for \"Use the woodblock or the rimshot for the click?\": Woodblock",
+      "questionReply": ["messageId": card, "answers": ["q1": "Woodblock"]]
+    ])
+    wait("the other device's answer to land", timeout: 15) { self.replies(thread, to: card).count == 1 }
+    app.activate()
+    wait("the bar to go back to the draft", timeout: 20) { self.fieldText == self.draft && self.field.label == "Message" }
+    XCTAssertFalse(app.webViews.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Cancel the answer")).firstMatch.exists)
+    shot("decision-answer-elsewhere")
+    let sent = replies(thread, to: card)
+    XCTAssertEqual(sent.count, 1, "the card was answered twice")
+    XCTAssertFalse((sent.first?["content"] as? String ?? "").contains(answer), "the old screen's answer went")
+    clearField()
+  }
+
+  // MARK: the QA hub
+
+  private func messages(_ thread: String) -> [[String: Any]] {
+    (request("GET", "/api/threads/\(thread)")["messages"] as? [[String: Any]]) ?? []
+  }
+
+  private func replies(_ thread: String, to card: String) -> [[String: Any]] {
+    messages(thread).filter { ($0["metadata"] as? [String: Any])?["questionReplyTo"] as? String == card }
+  }
+
+  /// A request whose answer streams for a long time: sent, not waited for.
+  private func fire(_ path: String, _ body: [String: Any]) {
+    var request = URLRequest(url: URL(string: hubURL + path)!)
+    request.httpMethod = "POST"
+    request.httpBody = try? JSONSerialization.data(withJSONObject: body)
+    request.setValue("application/json", forHTTPHeaderField: "content-type")
+    URLSession.shared.dataTask(with: request).resume()
+  }
+
+  private func request(_ method: String, _ path: String) -> [String: Any] {
+    var request = URLRequest(url: URL(string: hubURL + path)!)
+    request.httpMethod = method
+    var result: [String: Any] = [:]
+    let answered = expectation(description: "\(method) \(path)")
+    URLSession.shared.dataTask(with: request) { data, _, _ in
+      result = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+      answered.fulfill()
+    }.resume()
+    wait(for: [answered], timeout: 15)
+    return result
+  }
+}
