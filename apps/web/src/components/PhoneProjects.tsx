@@ -148,7 +148,7 @@ export function PhoneProjects(p: PhoneProjectsProps) {
                 disabled={Boolean(q)}
               >
                 {expanded ? <ChevronDown aria-hidden size={16} className="shrink-0 text-fg-3" /> : <ChevronRight aria-hidden size={16} className="shrink-0 text-fg-3" />}
-                <span className="truncate text-[17px] font-semibold">{w.name}</span>
+                <span className="truncate text-title font-semibold">{w.name}</span>
                 {!expanded && busy > 0 && <span className="shrink-0 text-meta text-fg-2">{busy} active</span>}
               </button>
               <Menu
@@ -216,7 +216,7 @@ function ThreadRow({ thread, state, onOpen }: { thread: ThreadRecord; state: Row
         {state !== "idle" && <MiniSoot state={state} />}
       </span>
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-[16px]">{thread.title}</span>
+        <span className="block truncate text-title">{thread.title}</span>
         <span className={`block truncate text-meta ${state === "error" ? "text-danger-fg" : state === "needs-you" ? "text-attention" : "text-fg-2"}`}>{line}</span>
       </span>
     </button>

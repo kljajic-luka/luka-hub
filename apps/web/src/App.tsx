@@ -5699,7 +5699,7 @@ export function App() {
               homeB ? (
                 navActive ? (
                   // Projects is in the app's bar (ADR 0073 NavA).
-                  <h1 className="px-2.5 text-[28px] font-bold leading-none tracking-tight">Home</h1>
+                  <h1 className="px-2.5 text-heading font-bold leading-none tracking-tight">Home</h1>
                 ) : (
                 <button type="button" className="btn min-h-[44px] rounded-full" aria-label="Open projects and threads"
                   onClick={(e) => { e.currentTarget.focus(); setWorkspaceRoute({view:"projects"}); }}>
