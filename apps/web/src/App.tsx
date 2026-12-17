@@ -82,7 +82,6 @@ import { POLL_RUNS_EVENT, lockScreenStep } from "./utils/runActivity.ts";
 import { composerKeyAction } from "./utils/composerKeys.ts";
 import { composerPlaceholder } from "./utils/composerPlaceholder.ts";
 import { ClaudeRecovery, useClaudeConnection } from "./components/ClaudeConnection.tsx";
-import { observePhoneHome, phoneSendOrigin } from "./utils/phoneSend.ts";
 import { focusNativeComposer, hasCalmComposer, hasNativeComposer, runningComposerActions } from "./utils/nativeComposer.ts";
 import { useNativeThreadBack, usePrewarmNativeSheet } from "./hooks/useNativeSheet.ts";
 import { calmPhoneSupported, hasNativeSheet } from "./utils/nativeSheet.ts";
@@ -2580,7 +2579,6 @@ export function App() {
       workspaceId: string;
       mode: ThreadMode;
       onAccepted?: () => void;
-      onDispatch?: (id: string) => void;
       placeAtTop?: boolean;
       observedQuestionId?: string;
       questionReply?: { messageId: string; answers: Record<string, string | string[]> };
@@ -2678,7 +2676,7 @@ export function App() {
 
       try {
         await waitForSelection(opts.threadId, opts.agent);
-        const response = consumeRunEvents({
+        const result = await consumeRunEvents({
           events: streamChat(
             {
               agent: opts.agent,
@@ -2716,8 +2714,6 @@ export function App() {
             opts.onAccepted?.();
           }
         });
-        opts.onDispatch?.(userId);
-        const result = await response;
         finalText = result.finalText;
         streamErr = result.error;
         hasPendingQuestions = result.hasPendingQuestions;
@@ -3341,7 +3337,7 @@ export function App() {
   /** "Move this draft here" (Calm 10b, R23): the only way a draft changes project. */
 
   async function handleSend(e?: FormEvent, opts: {
-    steer?: boolean; consent?: HeavySendConsent; touch?: boolean; dispatched?: (target: string) => void; accepted?: (target: string) => void
+    steer?: boolean; consent?: HeavySendConsent; accepted?: (target: string) => void
   } = {}) {
     e?.preventDefault();
     const trimmed = prompt.trim();
@@ -3553,7 +3549,6 @@ export function App() {
     }
 
     setError(null);
-    const travel = phoneBar ? phoneSendOrigin(Boolean(homeB && opts.touch)) : undefined;
     const sendingKeys = sendingKeysRef.current;
     const keys = [draftKey];
     sendingKeys.add(draftKey);
@@ -3726,11 +3721,6 @@ export function App() {
         for (const key of keys) setPromptForKey(key, (current) => current === prompt ? "" : current);
       }
       const result = await runStreamingTurn({
-        onDispatch: createdHere && promptKey === createdHere.id ? (id) => {
-          if (editing.current.change !== change || activeThreadIdRef.current !== sentTo.id) return;
-          opts.dispatched?.(sentTo.id);
-          travel?.(id);
-        } : undefined,
         promptText: trimmed,
         ...(files && draft
           ? {
@@ -6612,7 +6602,6 @@ export function App() {
                   />
                 ) : (
                 <form
-                  ref={phoneBar && homeB ? observePhoneHome : undefined}
                   data-craft="composer"
                   onSubmit={handleSend}
                   aria-busy={sending}
@@ -6801,10 +6790,6 @@ export function App() {
                         <button
                           type="submit"
                           onMouseDown={phoneBar ? e => e.preventDefault() : undefined}
-                          onClick={phoneBar ? e => {
-                            e.preventDefault();
-                            void handleSend(undefined, { touch: e.detail > 0 });
-                          } : undefined}
                           disabled={(!prompt.trim() && !hasFiles) || awaitingHistory || blockedClaude}
                           aria-label={phoneBar && composerRunning ? "Queue follow-up" : "Send message"}
                           // Wake the Taptic Engine at touch-down, so the send haptic lands on time.

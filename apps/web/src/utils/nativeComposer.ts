@@ -80,7 +80,7 @@ interface Stamp {
 
 export type NativeComposerMessage = Partial<Stamp> & { key?: string } & (
   | { type: "text"; key: string; text: string }
-  | { type: "submit"; key: string; text: string; steer?: boolean; touch?: boolean; request?: number }
+  | { type: "submit"; key: string; text: string; steer?: boolean; request?: number }
   | { type: "stop" }
   | { type: "mic" }
   | { type: "micPrepare" }
@@ -175,9 +175,9 @@ export function phoneWritingMenu(rows: NativeMenuItem[]): NativeMenuItem[] {
   ];
 }
 
-export function reportNativeSubmit(message: Extract<NativeComposerMessage, { type: "submit" }>, phase: "composerDispatched" | "composerSettled", target?: string) {
+export function settleNativeSubmit(message: Extract<NativeComposerMessage, { type: "submit" }>) {
   const { key, session, revision, request } = message;
-  if (session) post({ cmd: phase, key, session, revision, request, target });
+  if (session) post({ cmd: "composerSettled", key, session, revision, request });
 }
 
 /** A send is not accepted just because the optimistic bubble or an empty editor appeared. */

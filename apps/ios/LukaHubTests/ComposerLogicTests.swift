@@ -79,27 +79,6 @@ final class ComposerLogicTests: XCTestCase {
     XCTAssertEqual(field.dismissals, 1)
   }
 
-  @MainActor
-  func testDispatchAndActualThreadCanArriveInEitherOrder() throws {
-    for routeFirst in [false, true] {
-      let suite = "travel-" + UUID().uuidString
-      let store = try XCTUnwrap(UserDefaults(suiteName: suite))
-      defer { store.removePersistentDomain(forName: suite) }
-      let model = ComposerModel(drafts: ComposerDrafts(defaults: store))
-      func visit(_ key: String, _ home: Bool) {
-        model.handle("composer", ["state": ["key": key, "visible": true, "canSend": true,
-                     "editor": ["session": key + "-visit", "home": home]]])
-      }
-      visit("home", true)
-      model.userTyped("Example")
-      model.submit(touch: true)
-      if routeFirst { visit("actual", false) }
-      model.handle("composerDispatched", ["session": "home-visit", "key": "home", "target": "actual", "revision": 1, "request": 1])
-      if !routeFirst { visit("actual", false) }
-      XCTAssertFalse(model.homeLayout)
-    }
-  }
-
   // MARK: Return
 
   func testReturnSendsText() {

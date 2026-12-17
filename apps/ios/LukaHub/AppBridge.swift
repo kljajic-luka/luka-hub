@@ -199,7 +199,7 @@ final class AppBridge: NSObject, WKScriptMessageHandler {
       askRunAlerts(ticket, in: rootPage)
     case "notify":
       notify(title: body["title"] as? String ?? "Luka Hub", body: body["body"] as? String ?? "", tag: body["tag"] as? String ?? "")
-    case "composer", "composerText", "composerTidy", "composerFocus", "composerHold", "composerAccepted", "composerDispatched", "composerSettled":
+    case "composer", "composerText", "composerTidy", "composerFocus", "composerHold", "composerAccepted", "composerSettled":
       guard let rootPage, message.webView === rootPage else { return }
       onComposer?(cmd, body)
     case "sheet", "sheetPainted", "calmBack", "nav", "navWill", "navPainted":

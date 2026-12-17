@@ -6,7 +6,7 @@ import {
   composerSession,
   phoneWritingMenu,
   nativeSendReceipt,
-  reportNativeSubmit,
+  settleNativeSubmit,
   nativeComposerStreamsTidy,
   onNativeComposerMessage,
   postNativeComposerState,
@@ -20,7 +20,6 @@ import {
   type NativeComposerState,
   type NativeVoicePhase
 } from "../../utils/nativeComposer.ts";
-import { observePhoneHome } from "../../utils/phoneSend.ts";
 import { reduceMotion } from "../../utils/a11yFlags.ts";
 import type { TidyStream } from "../../utils/promptTidy.ts";
 import { VoiceButton, type VoiceRemoteApi, type VoiceRemoteState } from "../VoiceButton.tsx";
@@ -51,7 +50,7 @@ export interface NativeComposerDockProps {
   /** The bar typed: same as the web field's change. */
   onText: (text: string) => void;
   /** Return or the send button. `steer` stops the run and sends now. */
-  onSubmit: (opts: { steer: boolean; touch?: boolean; dispatched?: (target: string) => void; accepted?: (target: string) => void }) => Promise<void>;
+  onSubmit: (opts: { steer: boolean; accepted?: (target: string) => void }) => Promise<void>;
   onStop: () => void;
   /** A ＋ menu pick the dock doesn't handle itself (model, mode, agent, tidy, …). */
   onMenu: (id: string) => void;
@@ -98,9 +97,6 @@ export function isCovered(el: HTMLElement, doc: Document = document): boolean | 
 export function NativeComposerDock(props: NativeComposerDockProps) {
   const { draftKey, text, placeholder, running, canStop, stopping, sending, canSend, hasAttachments, menu, voice, tidyStream, tidyOpen } = props;
   const spaceRef = useRef<HTMLDivElement | null>(null);
-  useEffect(() => {
-    if (props.editor?.home) return observePhoneHome(spaceRef.current);
-  }, [props.editor?.home]);
   const handlers = useRef(props);
   handlers.current = props;
 
@@ -231,7 +227,7 @@ export function NativeComposerDock(props: NativeComposerDockProps) {
       const h = handlers.current;
       const live = current.current;
       if (live ? !live.receive(message) : message.session !== undefined) {
-        if (message.type === "submit") reportNativeSubmit(message, "composerSettled");
+        if (message.type === "submit") settleNativeSubmit(message);
         return;
       }
       switch (message.type) {
@@ -248,10 +244,8 @@ export function NativeComposerDock(props: NativeComposerDockProps) {
           if (current.current !== live || handlers.current.draftKey !== message.key) return;
           void handlers.current.onSubmit({
             steer: Boolean(message.steer),
-            touch: Boolean(live && message.touch),
-            dispatched: live ? (target) => reportNativeSubmit(message, "composerDispatched", target) : undefined,
             accepted: live ? nativeSendReceipt(message) : undefined
-          }).finally(() => reportNativeSubmit(message, "composerSettled"));
+          }).finally(() => settleNativeSubmit(message));
           return;
         case "stop":
           h.onStop();

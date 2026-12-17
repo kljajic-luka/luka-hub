@@ -45,23 +45,6 @@ final class ComposerModel: ObservableObject {
     var settled = false
   }
   private var pending: Submit?
-  @Published private(set) var homeLayout = false
-  // Only touch sends travel. Keyboard sends and reduced motion use the final layout immediately.
-  private var travelRequest: Int?
-  private var travelDestination: String?
-  private func showDispatchedLayout() {
-    guard let target = travelDestination, let sent = pending, sent.request == travelRequest,
-          let followed = sent.followed else { return }
-    endTravel(animate: state.key == target && followed == target)
-  }
-  private func endTravel(animate: Bool) {
-    travelRequest = nil
-    travelDestination = nil
-    let home = state.editor?.home == true
-    if animate && !UIAccessibility.isReduceMotionEnabled {
-      withAnimation(.timingCurve(0.22, 0.8, 0.24, 1, duration: 0.26)) { homeLayout = home }
-    } else { homeLayout = home }
-  }
   private var sentHeight: CGFloat = -1
 
   /// Set before the page's own code runs, so the page knows this app has the native bar.
@@ -110,9 +93,6 @@ final class ComposerModel: ObservableObject {
         }
       }
       if next != state { state = next }
-      if pending == nil || travelRequest == nil || !next.visible { endTravel(animate: false) }
-      else if next.editor?.home == true { homeLayout = true }
-      else { showDispatchedLayout() }
       if !next.visible { blur() }
       // A page that just loaded has lost the height it was given.
       if next.visible { resendHeight() }
@@ -123,7 +103,7 @@ final class ComposerModel: ObservableObject {
       let resolved = drafts.resolve(key: key, pageText: pageText, firstSync: first)
       drafts.set(resolved, for: key)
       if resolved != text {
-        if !resolved.isEmpty { pending = nil; endTravel(animate: false) }
+        if !resolved.isEmpty { pending = nil }
         text = resolved
         textRevision += 1
       }
@@ -136,21 +116,14 @@ final class ComposerModel: ObservableObject {
       if phase == "start", textView?.markedTextRange != nil { return }
       if phase == "end", body["text"] is String, !acceptsWrite(body) { endTidy(nil); return }
       tidy(phase, key: key, text: body["text"] as? String, settled: (body["settled"] as? NSNumber)?.intValue ?? 0)
-    case "composerDispatched":
-      guard let sent = matchingSubmit(body), travelRequest == sent.request,
-            let target = body["target"] as? String, !target.isEmpty else { return }
-      // React may flush the new destination either side of actual network dispatch.
-      travelDestination = target
-      showDispatchedLayout()
     case "composerAccepted":
       guard let sent = matchingSubmit(body), let target = body["target"] as? String else { return }
       pending = nil
-      endTravel(animate: false)
       let same = sent.session == state.editor?.session && sent.key == state.key && sent.revision == revision
       let followed = sent.followed == target && state.key == target && revision == 0
       if (same || followed), state.visible, textView?.markedTextRange == nil { blur() }
     case "composerSettled":
-      if matchingSubmit(body) != nil { pending?.settled = true; endTravel(animate: false) }
+      if matchingSubmit(body) != nil { pending?.settled = true }
     case "composerFocus":
       focus()
     case "composerHold":
@@ -218,7 +191,6 @@ final class ComposerModel: ObservableObject {
     (textView as? ComposerUITextView)?.releaseTidy()
     syncedKeys.removeAll()
     pending = nil
-    endTravel(animate: false)
     pageRevision = 0
     revision = 0
     sentHeight = -1
@@ -231,7 +203,6 @@ final class ComposerModel: ObservableObject {
     guard !isTidying, next != text else { return }
     revision += 1
     pending = nil
-    endTravel(animate: false)
     text = next
     drafts.set(next, for: state.key)
     post(["type": "text", "key": state.key, "text": next])
@@ -239,7 +210,7 @@ final class ComposerModel: ObservableObject {
 
   func setFocused(_ focused: Bool) {
     guard focused != isFocused else { return }
-    if focused { pending = nil; endTravel(animate: false) }
+    if focused { pending = nil }
     isFocused = focused
     post(["type": "focus", "focused": focused])
   }
@@ -269,15 +240,14 @@ final class ComposerModel: ObservableObject {
   // MARK: actions
 
   /// Return, or the send button: the page sends the text, or queues it while a run works.
-  func submit(steer: Bool = false, touch: Bool = false) {
+  func submit(steer: Bool = false) {
     guard textView?.markedTextRange == nil, ComposerLogic.canSubmit(text: text, state: state) else { return }
     if let editor = state.editor {
       guard pending == nil || pending?.settled == true else { return }
       nextRequest += 1
-      travelRequest = touch && editor.home && !UIAccessibility.isReduceMotionEnabled ? nextRequest : nil
       pending = Submit(key: state.key, session: editor.session, revision: revision, request: nextRequest,
                        canFollowHome: editor.home, followed: nil)
-      post(["type": "submit", "key": state.key, "text": text, "steer": steer, "touch": touch, "request": nextRequest])
+      post(["type": "submit", "key": state.key, "text": text, "steer": steer, "request": nextRequest])
     } else { post(["type": "submit", "key": state.key, "text": text, "steer": steer]) }
   }
 

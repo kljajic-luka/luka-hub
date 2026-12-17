@@ -53,7 +53,7 @@ struct ComposerBar: View {
   var body: some View {
     Group {
       if model.state.editor != nil {
-        PhoneWritingLayout(home: model.homeLayout ? 1 : 0) {
+        PhoneWritingLayout(home: model.state.editor?.home == true) {
           plusMenu
           ComposerTextView(model: model, placeholder: placeholder)
             .frame(minHeight: ComposerTextView.minHeight)
@@ -174,7 +174,7 @@ struct ComposerBar: View {
     let active = primary == .send || (primary == .queue && model.state.canSend) || (primary == .stop && model.state.canStop)
     Button {
       switch primary {
-      case .send, .queue: model.submit(touch: true)
+      case .send, .queue: model.submit()
       case .stop: model.stop()
       case .stopping, .sending, .idle: break
       }
@@ -222,15 +222,14 @@ struct ComposerBar: View {
 /// Stable subviews matter more than a matching picture: changing Home into a thread must not
 /// replace the UITextView that owns the keyboard, selection, marked text or undo history.
 private struct PhoneWritingLayout: Layout {
-  var home: CGFloat
-  var animatableData: CGFloat { get { home } set { home = newValue } }
+  let home: Bool
   private let control: CGFloat = 44
   private func metrics(_ width: CGFloat, _ subviews: Subviews) -> (CGFloat, CGFloat, CGFloat) {
     let narrow = max(1, width - 3 * control - 8)
-    let fieldWidth = narrow + (width - narrow) * home
-    let fieldHeight = max(control + 10 * home,
+    let fieldWidth = home ? width : narrow
+    let fieldHeight = max(home ? control + 10 : control,
                           subviews[1].sizeThatFits(.init(width: fieldWidth, height: nil)).height)
-    return (fieldWidth, fieldHeight, fieldHeight + (control + 8) * home)
+    return (fieldWidth, fieldHeight, fieldHeight + (home ? control + 8 : 0))
   }
   func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
     let width = proposal.width ?? 358
@@ -241,7 +240,7 @@ private struct PhoneWritingLayout: Layout {
     let row = bounds.minY + total - control
     let button = ProposedViewSize(width: control, height: control)
     subviews[0].place(at: .init(x: bounds.minX, y: row), anchor: .topLeading, proposal: button)
-    subviews[1].place(at: .init(x: bounds.minX + (control + 4) * (1 - home), y: bounds.minY),
+    subviews[1].place(at: .init(x: bounds.minX + (home ? 0 : control + 4), y: bounds.minY),
                       anchor: .topLeading, proposal: .init(width: w, height: h))
     subviews[2].place(at: .init(x: bounds.maxX - 2 * control, y: row), anchor: .topLeading, proposal: button)
     subviews[3].place(at: .init(x: bounds.maxX - control, y: row), anchor: .topLeading, proposal: button)
