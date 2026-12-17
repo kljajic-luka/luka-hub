@@ -1,3 +1,4 @@
+import { actionWords } from "../commands/actionWords.ts";
 import type { HomeFactKind, HomeFilter, HomeProjection, HomeRow, HomeSourceId } from "./homeState.ts";
 import { leadFact, routeOf, type AttentionRoute } from "./homeAttention.ts";
 import { getAgentVisual } from "./format.ts";
@@ -156,24 +157,10 @@ export function attentionEntries(entries: readonly Entry[]) {
   return entries.filter((e) => e.group !== "tool");
 }
 
-/** Tools, findable by their names and the words people use for them (F24, ADR 0075). */
-const TOOL_WORDS: Record<string, string> = {
-  brief: "plan morning today",
-  ci: "github checks builds pr pull requests",
-  health: "status engines agents alerts",
-  usage: "quota limits allowance accounts",
-  jobs: "automations supervisor schedules",
-  digest: "brain suggestions lessons",
-  tidy: "archive restore clean",
-  update: "version release upgrade install",
-  brain: "notes sync pull push memory",
-  search: "find palette jump command",
-  drawer: "sidebar list archive",
-  inspector: "context files health changes"
-};
+/** Tools, findable by their names and the words people use for them (F24, ADR 0075); ⌘K shares the words. */
 export function toolMatches(entry: Entry, query: string) {
   const words = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
-  const hay = [entry.title, entry.note, TOOL_WORDS[entry.key] ?? ""].join(" ").toLowerCase();
+  const hay = [entry.title, entry.note, actionWords(entry.key)].join(" ").toLowerCase();
   return words.every((w) => hay.includes(w));
 }
 

@@ -445,7 +445,7 @@ const MessageRow = memo(function MessageRow({
             />
           )}
           {msg.content && (
-            <div className="max-w-full rounded-2xl rounded-br-sm bg-surface-raised px-4 py-2.5 text-title leading-relaxed text-fg">
+            <div data-message-text className="max-w-full rounded-2xl rounded-br-sm bg-surface-raised px-4 py-2.5 text-title leading-relaxed text-fg">
               <div className="whitespace-pre-wrap break-words">{msg.content}</div>
             </div>
           )}

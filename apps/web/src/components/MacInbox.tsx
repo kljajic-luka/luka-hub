@@ -657,7 +657,7 @@ function PhoneTools(p: MacProps & { detailBack: { current: (() => void) | null }
   // The phone's other tools, moved here from the bottom of Projects (ADR 0075 F26).
   const app: Entry[] = [
     { key: "brain", title: "Global Brain", note: "Pull, sync and push the shared notes", group: "tool", filters: [] },
-    { key: "search", title: "Search or jump to…", note: "Threads, actions and files", group: "tool", filters: [] },
+    { key: "search", title: "Search or jump to…", note: "Threads, messages and actions", group: "tool", filters: [] },
     { key: "drawer", title: "Projects and threads", note: "The full list, archived included", group: "tool", filters: [] },
     { key: "inspector", title: "Inspector", note: "Context, files and health", group: "tool", filters: [] }
   ];

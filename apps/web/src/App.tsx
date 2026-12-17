@@ -257,6 +257,8 @@ import {
   type ActiveThreadRun
 } from "./utils/threadSessions.ts";
 import { SheetGrabber } from "./components/SheetGrabber.tsx";
+import type { MessageSearchHit } from "./shared/api/search.ts";
+import { findPassage, markPassage } from "./utils/passageJump.ts";
 import { reduceMotion } from "./utils/a11yFlags.ts";
 import { coerceTidyFrameChoice, type TidyFrameChoice } from "@luka-ai-hub/core/tidyFrame";
 import { type AttachmentDraftRecord, type MessageAttachmentReceipt, type QueuedFollowUp } from "@luka-ai-hub/core/attachments";
@@ -512,7 +514,8 @@ export function App() {
   const noteRunEndRef = useRef<(threadId: string, outcome: ReturnOutcome) => void>(() => undefined);
   const [pendingReviewItems, setPendingReviewItems] = useState<PendingReviewSummary[]>([]);
   const pendingReviewRef = useRef(new Set<string>());
-  const pendingJumpMessageRef = useRef<{ threadId: string; messageId: string } | null>(null);
+  /** With `terms`, a message search opened it: the passage that says them is marked (F29). */
+  const pendingJumpMessageRef = useRef<{ threadId: string; messageId: string; terms?: string[] } | null>(null);
   const reviewedAckRef = useRef<string | null>(null);
   const [errorThreadIds, setErrorThreadIds] = useState<Set<string>>(() => new Set());
 
@@ -1558,7 +1561,9 @@ export function App() {
     const el = scroll.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(jump.messageId)}"]`);
     if (!el) return;
     pendingJumpMessageRef.current = null;
-    navigateToHistory(el, "center");
+    const passage = jump.terms ? findPassage(el, jump.terms) : el;
+    navigateToHistory(passage, "center");
+    if (jump.terms) markPassage(passage);
   }, [activeViewKey, mainScrollRef, messages.length, navigateToHistory, threadLoad]);
 
   const handleSelectThread = useCallback(
@@ -1615,6 +1620,26 @@ export function App() {
     },
     [loadThreadMessages, loadWorkspaceDetails, saveCurrentScrollState, setSelectedAgentForThread]
   );
+
+  /** A message search result (F29): the thread, scrolled to the passage, if it is still Luka's to open. */
+  const openPassage = useCallback((thread: ThreadRecord, hit: MessageSearchHit, terms: string[]) => {
+    const current = threadsRef.current.find((t) => t.id === thread.id && t.workspaceId === hit.workspaceId && !t.autoRunId);
+    if (!current) {
+      showToast("That thread is no longer here.");
+      return;
+    }
+    if (viewModeRef.current === "thread" && activeThreadIdRef.current === current.id) {
+      mountHistory.current?.(hit.messageId);
+      const el = mainScrollRef.current?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(hit.messageId)}"]`);
+      if (!el) return;
+      const passage = findPassage(el, terms);
+      navigateToHistory(passage, "center");
+      markPassage(passage);
+      return;
+    }
+    pendingJumpMessageRef.current = { threadId: current.id, messageId: hit.messageId, terms };
+    void handleSelectThread(current);
+  }, [handleSelectThread, mainScrollRef, navigateToHistory, showToast]);
 
   selectThreadRef.current = handleSelectThread;
 
@@ -6788,6 +6813,8 @@ export function App() {
             chainId={commandChain}
             onChainId={setCommandChain}
             onSelectThread={(thread) => void handleSelectThread(thread)}
+            onOpenPassage={openPassage}
+            activeThread={viewMode === "thread" ? activeThread : null}
             onStartChain={(preset, goal) => void handleStartChain(preset, goal)}
           />
         )}

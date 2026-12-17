@@ -1,6 +1,7 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import {
   Activity,
+  ArrowRightLeft,
   BellDot,
   BookmarkPlus,
   Brain,
@@ -27,10 +28,12 @@ import {
   Volume2,
   X
 } from "lucide-react";
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { formatShortcut, paletteCommands, type AppCommand } from "../commands/appCommands.ts";
+import { Fragment, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { formatShortcut, type AppCommand } from "../commands/appCommands.ts";
+import { searchMessages, type MessageSearchHit, type MessageSearchResult } from "../shared/api/search.ts";
 import type { ThreadRecord, TwoStepChainPreset, WorkspaceWithMeta } from "../types.ts";
 import { CHAIN_PRESETS } from "../utils/format.ts";
+import { authorizedHits, rankCommands, recentThreads } from "../utils/localSearch.ts";
 import { searchThreads } from "../utils/threadSearch.ts";
 import { CopyFieldButton, FieldWithCopy } from "./CopyFieldButton.tsx";
 import { SheetGrabber } from "./SheetGrabber.tsx";
@@ -46,14 +49,30 @@ interface CommandPaletteProps {
   chainId: string | null;
   onChainId: (id: string | null) => void;
   onSelectThread: (thread: ThreadRecord) => void;
+  /** Opens the thread at the passage that matched (ADR 0075 F29). */
+  onOpenPassage?: (thread: ThreadRecord, hit: MessageSearchHit, terms: string[]) => void;
+  /** The open thread: its actions lead, and Recent leaves it out. */
+  activeThread?: Pick<ThreadRecord, "id" | "title"> | null;
   onStartChain: (preset: TwoStepChainPreset, prompt: string) => void;
 }
+
+/** Hub message search for the typed words, one request at a time, answers kept while open. */
+type MessageState =
+  | { query: string; status: "loading" }
+  | { query: string; status: "done"; result: MessageSearchResult }
+  | { query: string; status: "error" };
+
+const MESSAGE_DEBOUNCE_MS = 120;
+/** ADR 0075: at 400 ms name the pending work in its own space. */
+const PENDING_NAME_MS = 400;
+const TITLE_LIMIT = 8;
 
 /** Icons by command id, then by id prefix for the lists (projects, agents, chains). */
 const ICONS: Record<string, typeof Home> = {
   home: Home,
   "new-thread": MessageSquarePlus,
   "next-needs-you": BellDot,
+  "hand-off": ArrowRightLeft,
   "agent-claude": Brain,
   "agent-agy": FileCode2,
   "cap-idea": BookmarkPlus,
@@ -89,9 +108,29 @@ interface PaletteItem {
   group: string;
   label: string;
   hint?: string;
+  /** A passage: the words around the match, and where the matched words are. */
+  snippet?: { text: string; ranges: Array<[number, number]> };
   shortcut?: string;
   icon: typeof Home;
   run: () => void;
+}
+
+/** The snippet with its matched words in the text colour, the rest quieter. */
+function Snippet({ text, ranges }: { text: string; ranges: Array<[number, number]> }) {
+  const parts: Array<{ text: string; hit: boolean }> = [];
+  let at = 0;
+  for (const [start, end] of [...ranges].sort((a, b) => a[0] - b[0])) {
+    if (start < at || end > text.length) continue;
+    if (start > at) parts.push({ text: text.slice(at, start), hit: false });
+    parts.push({ text: text.slice(start, end), hit: true });
+    at = end;
+  }
+  if (at < text.length) parts.push({ text: text.slice(at), hit: false });
+  return (
+    <span className="block truncate text-meta text-fg-3">
+      {parts.map((p, i) => (p.hit ? <mark key={i} className="bg-transparent font-medium text-fg">{p.text}</mark> : <Fragment key={i}>{p.text}</Fragment>))}
+    </span>
+  );
 }
 
 export function CommandPalette({
@@ -103,12 +142,19 @@ export function CommandPalette({
   chainId,
   onChainId,
   onSelectThread,
+  onOpenPassage,
+  activeThread,
   onStartChain
 }: CommandPaletteProps) {
   const [query, setQuery] = useState("");
+  const [messages, setMessages] = useState<MessageState | null>(null);
+  const [pendingNamed, setPendingNamed] = useState(false);
+  const [retry, setRetry] = useState(0);
+  const messageCache = useRef(new Map<string, MessageSearchResult>());
   const selectedChain = CHAIN_PRESETS.find((p) => p.id === chainId) ?? null;
   const [chainPrompt, setChainPrompt] = useState("");
-  const [activeIndex, setActiveIndex] = useState(0);
+  /** By id, so results that arrive later never move the selection to another row. */
+  const [activeKey, setActiveKey] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const keyboardNavigation = useRef(false);
@@ -118,7 +164,7 @@ export function CommandPalette({
 
   function changeQuery(value: string) {
     setQuery(value);
-    setActiveIndex(0);
+    setActiveKey(null);
     if (listRef.current) listRef.current.scrollTop = 0;
   }
 
@@ -126,14 +172,66 @@ export function CommandPalette({
     setQuery("");
     onChainId(null);
     setChainPrompt("");
-    setActiveIndex(0);
+    setActiveKey(null);
+    setMessages(null);
+    messageCache.current.clear();
     onOpenChange(false);
   }
 
+  // Message text is searched on the hub, never by a model; titles and actions answer at once.
+  const messageQuery = query.trim().replace(/\s+/g, " ");
+  useEffect(() => {
+    if (!open || !messageQuery) {
+      setMessages(null);
+      return;
+    }
+    const cached = messageCache.current.get(messageQuery);
+    if (cached) {
+      setMessages({ query: messageQuery, status: "done", result: cached });
+      return;
+    }
+    setMessages({ query: messageQuery, status: "loading" });
+    const abort = new AbortController();
+    const timer = window.setTimeout(() => {
+      searchMessages(messageQuery, { signal: abort.signal })
+        .then((result) => {
+          messageCache.current.set(messageQuery, result);
+          setMessages({ query: messageQuery, status: "done", result });
+        })
+        .catch(() => {
+          if (!abort.signal.aborted) setMessages({ query: messageQuery, status: "error" });
+        });
+    }, MESSAGE_DEBOUNCE_MS);
+    return () => {
+      window.clearTimeout(timer);
+      abort.abort();
+    };
+  }, [open, messageQuery, retry]);
+
+  const loading = messages?.status === "loading";
+  useEffect(() => {
+    setPendingNamed(false);
+    if (!loading) return;
+    const timer = window.setTimeout(() => setPendingNamed(true), PENDING_NAME_MS);
+    return () => window.clearTimeout(timer);
+  }, [loading, messageQuery]);
+
   const actions = useMemo(() => {
-    const items = paletteCommands(commands).map((c): PaletteItem => ({
+    const workspaceNames = new Map(workspaces.map((workspace) => [workspace.id, workspace.name]));
+    const threadItem = (thread: ThreadRecord, group: string): PaletteItem => ({
+      id: `thread-${thread.id}`,
+      group,
+      label: thread.title,
+      hint: workspaceNames.get(thread.workspaceId),
+      icon: MessageSquare,
+      run: () => {
+        closeAndReset();
+        onSelectThread(thread);
+      }
+    });
+    const commandItems = rankCommands(commands, query, { threadTitle: activeThread?.title }).map(({ command: c, group }): PaletteItem => ({
       id: c.id,
-      group: c.group,
+      group,
       label: c.label,
       hint: c.hint,
       shortcut: c.shortcut && formatShortcut(c.shortcut),
@@ -146,28 +244,34 @@ export function CommandPalette({
       }
     }));
 
-    const q = query.trim().toLowerCase();
-    if (!q) return items;
-    const matchingActions = items.filter(
-      (i) =>
-        i.label.toLowerCase().includes(q) ||
-        i.group.toLowerCase().includes(q) ||
-        (i.hint?.toLowerCase().includes(q) ?? false)
-    );
-    const workspaceNames = new Map(workspaces.map((workspace) => [workspace.id, workspace.name]));
-    const matchingThreads = searchThreads(threads, workspaceNames, query).map((thread): PaletteItem => ({
-      id: `thread-${thread.id}`,
-      group: "Threads",
-      label: thread.title,
-      hint: workspaceNames.get(thread.workspaceId),
-      icon: MessageSquare,
-      run: () => {
-        closeAndReset();
-        onSelectThread(thread);
-      }
-    }));
-    return [...matchingThreads, ...matchingActions];
-  }, [query, commands, workspaces, threads, onSelectThread]);
+    if (!query.trim()) {
+      // F29: an empty search starts with recent work, as Claude and Codex do. In a thread, the
+      // actions on it lead (ADR 0075: relevant first), then recent work, then the stable groups.
+      const recent = recentThreads(threads, activeThread?.id ?? null).map((t) => threadItem(t, "Recent"));
+      const lead = activeThread ? commandItems.filter((i) => i.group === `In ${activeThread.title}`) : [];
+      return [...lead, ...recent, ...commandItems.slice(lead.length)];
+    }
+    const titles = searchThreads(threads, workspaceNames, query).slice(0, TITLE_LIMIT);
+    const titleItems = titles.map((t) => threadItem(t, "Threads"));
+    const answered = messages?.status === "done" && messages.query === messageQuery ? messages.result : null;
+    // Last, so a passage that arrives later never moves a row above the selection.
+    const passages = answered
+      ? authorizedHits(answered.hits, threads, new Set(titles.map((t) => t.id))).map(({ hit, thread }): PaletteItem => ({
+          id: `passage-${hit.passageId}`,
+          group: "In messages",
+          label: thread.title,
+          hint: [workspaceNames.get(thread.workspaceId), hit.matches > 1 ? `${hit.matches}${answered.complete ? "" : "+"} messages` : null].filter(Boolean).join(" · "),
+          snippet: { text: hit.snippet, ranges: hit.ranges },
+          icon: MessageSquare,
+          run: () => {
+            closeAndReset();
+            if (onOpenPassage) onOpenPassage(thread, hit, answered.terms);
+            else onSelectThread(thread);
+          }
+        }))
+      : [];
+    return [...titleItems, ...commandItems, ...passages];
+  }, [query, messageQuery, messages, commands, workspaces, threads, activeThread, onSelectThread, onOpenPassage]);
 
   const groups = actions.reduce<Array<{ group: string; items: typeof actions }>>((acc, item) => {
     const last = acc[acc.length - 1];
@@ -176,9 +280,14 @@ export function CommandPalette({
     return acc;
   }, []);
   const flat = actions;
-  const clampedIndex = Math.min(activeIndex, Math.max(flat.length - 1, 0));
+  const keyedIndex = activeKey ? flat.findIndex((f) => f.id === activeKey) : -1;
+  const clampedIndex = keyedIndex >= 0 ? keyedIndex : 0;
   const activeId = flat[clampedIndex]?.id;
   const optionId = (id: string) => `${listId}-${id}`;
+  const messageStatus = !messageQuery || selectedChain ? null
+    : messages?.status === "error" && messages.query === messageQuery ? "error"
+    : loading && pendingNamed ? "pending"
+    : null;
 
   function onListKeyDown(e: KeyboardEvent<HTMLInputElement>) {
     if (e.nativeEvent.isComposing || flat.length === 0) return;
@@ -187,7 +296,7 @@ export function CommandPalette({
       const offset = e.key === "ArrowDown" ? 1 : -1;
       const next = (clampedIndex + offset + flat.length) % flat.length;
       keyboardNavigation.current = next !== clampedIndex;
-      setActiveIndex(next);
+      setActiveKey(flat[next]?.id ?? null);
     } else if (e.key === "Enter") {
       e.preventDefault();
       flat[clampedIndex]?.run();
@@ -240,12 +349,12 @@ export function CommandPalette({
               ref={inputRef}
               type="text"
               role="combobox"
-              aria-label="Search threads and actions"
+              aria-label="Search threads, messages and actions"
               aria-expanded={!selectedChain}
               aria-controls={selectedChain ? undefined : listId}
               aria-autocomplete="list"
               aria-activedescendant={!selectedChain && activeId ? optionId(activeId) : undefined}
-              placeholder={selectedChain ? selectedChain.label : "Search threads, companies and actions"}
+              placeholder={selectedChain ? selectedChain.label : "Search threads, messages and actions"}
               value={query}
               onChange={(e) => changeQuery(e.target.value)}
               onKeyDown={selectedChain ? undefined : onListKeyDown}
@@ -330,12 +439,20 @@ export function CommandPalette({
                         tabIndex={-1}
                         aria-selected={activeId === item.id}
                         data-active={activeId === item.id ? "true" : undefined}
-                        onMouseMove={() => setActiveIndex(flat.findIndex((f) => f.id === item.id))}
+                        onMouseMove={() => setActiveKey(item.id)}
                         onClick={item.run}
                         className="menu-item menu-item-roving"
                       >
                         <Icon className="h-4 w-4 shrink-0" />
-                        {group === "Review chains" ? (
+                        {item.snippet ? (
+                          <span className="min-w-0 flex-1">
+                            <span className="flex items-baseline gap-2">
+                              <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                              {item.hint && <span className="max-w-[45%] shrink-0 truncate text-caption text-fg-3">{item.hint}</span>}
+                            </span>
+                            <Snippet {...item.snippet} />
+                          </span>
+                        ) : item.id.startsWith("chain-") ? (
                           <span className="min-w-0 flex-1">
                             <span className="block truncate">{item.label}</span>
                             <span className="block truncate text-meta text-fg-3">{item.hint}</span>
@@ -355,8 +472,17 @@ export function CommandPalette({
                 </div>
               ))}
 
-              {actions.length === 0 && (
-                  <div role="status" className="px-3 py-10 text-center text-ui text-fg-3">No matching threads or actions</div>
+              {messageStatus === "pending" && (
+                <div role="status" className="px-3 py-3 text-meta text-fg-3" data-message-search="pending">Searching messages…</div>
+              )}
+              {messageStatus === "error" && (
+                <div role="status" className="flex items-center gap-2 px-3 py-2 text-meta text-fg-3" data-message-search="error">
+                  <span className="min-w-0 flex-1">Messages couldn’t be searched. Titles and actions still work.</span>
+                  <button type="button" className="btn btn-ghost btn-sm shrink-0" onClick={() => setRetry((n) => n + 1)}>Try again</button>
+                </div>
+              )}
+              {actions.length === 0 && !messageStatus && !loading && (
+                  <div role="status" className="px-3 py-10 text-center text-ui text-fg-3">No matching threads, messages or actions</div>
               )}
             </div>
           )}
