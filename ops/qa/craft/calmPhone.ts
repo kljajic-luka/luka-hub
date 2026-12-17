@@ -10,7 +10,8 @@ import { openSampleThread, setDraft } from "../openThread.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "calm-phone-"));
 const projects = 'button[aria-label="Open projects and threads"]';
-const inbox = "[data-phone-inbox]";
+// No Inbox label on the phone (ADR 0073 NavA): Home's More tools row opens the tools sheet.
+const tools = "[data-phone-more-tools]";
 const field = 'textarea[aria-label="Message"]';
 const header = '[data-craft="thread-header"]';
 const chrome = await launchChrome(findChrome(), join(dir, "chrome"));
@@ -33,38 +34,44 @@ try {
       await page.press("Escape");
       await page.sleep(400);
     };
-    await checkHeader(page, 2);
+    await checkHeader(page, 1);
     await setDraft(page, "Home draft");
-    await clickDrawn(page, inbox);
-    await page.click('[data-inbox-filter="followUp"]');
-    await page.click('[data-inbox-entry="health"]');
-    await page.waitFor('[aria-label="Preview"]');
+    // More tools: a tool's page, Escape back to its row, Escape back to Home's row (F24).
+    await clickDrawn(page, tools);
+    await page.click('[data-tool="health"]');
+    await page.waitFor("[data-tools-back]");
     await escape();
-    assert(await page.evaluate('document.activeElement.dataset.inboxEntry==="health"'));
+    assert(await page.evaluate('document.activeElement.dataset.tool==="health"'));
     await escape();
-    assert(await page.evaluate('document.activeElement.innerText==="Inbox"'));
+    assert(await page.evaluate(`document.activeElement.matches('${tools}')`));
+    // Projects: a project's tools are in its menu; Back returns to the menu's button (F26).
     await clickDrawn(page, projects);
-    await page.waitFor("[data-edit-map]");
-    await page.click("[data-edit-map]");
+    await page.waitFor('button[aria-label="Rhythm actions"]');
+    await page.click('button[aria-label="Rhythm actions"]');
+    await page.waitFor('[data-menu-item="file-map"]');
+    await page.click('[data-menu-item="file-map"]');
     await page.clickText("Back");
-    await page.waitFor("[data-edit-map]");
-    assert(await page.evaluate('document.activeElement.hasAttribute("data-edit-map")'));
-    await page.clickText("Open drawer");
+    await page.waitFor('button[aria-label="Rhythm actions"]');
+    assert(await page.evaluate('document.activeElement.getAttribute("aria-label")==="Rhythm actions"'));
+    await escape();
+    // The drawer moved from the bottom of Projects into More tools.
+    await clickDrawn(page, tools);
+    await page.click('[data-tool="drawer"]');
     await page.waitFor('[role="dialog"] aside, [role="dialog"] [data-craft="sidebar-row"]');
     assert.equal(await page.evaluate('document.querySelectorAll(\'[role="dialog"][data-state="open"]\').length'), 1);
     await escape();
-    assert(await page.evaluate(`document.activeElement.matches('${projects}')`));
     await openSampleThread(page, 390);
     await page.sleep(400);
     await checkHeader(page, 3);
     await clickDrawn(page, '[data-craft="title-menu"]');
     await page.waitFor('[data-menu-item="search"]');
-    await clickDrawn(page, '[data-menu-item="update"]');
-    await page.waitFor('[aria-label="Preview"]');
-    assert.equal(await page.evaluate(`document.querySelector('[aria-label="Preview"] h2').innerText`), "Hub update");
+    // Updates live in Settings (F18): the thread menu has no Hub update; All work, not Inbox.
+    assert.equal(await page.evaluate('!!document.querySelector(\'[data-menu-item="update"]\')'), false);
+    await clickDrawn(page, '[data-menu-item="all-work"]');
+    await page.waitFor('[data-mac-inbox="queue"]');
+    assert.equal(await page.evaluate(`document.querySelector('[data-mac-inbox="queue"] h2')?.innerText`), "All work");
     await escape();
-    assert(await page.evaluate('document.activeElement.dataset.inboxEntry==="update"'));
-    await escape();
+    assert(await page.evaluate(`document.activeElement.matches('[data-craft="title-menu"]')`));
     await clickDrawn(page, 'button[aria-label^="Open inspector"]');
     await page.waitFor('[role="dialog"]');
     await escape();
@@ -101,32 +108,32 @@ try {
         await p.click(projects);
         await p.waitFor('[role="dialog"] [data-craft="sidebar-row"]');
       } else {
-        await p.click(inbox);
+        await p.click(tools);
         if (version === 2) {
-          await p.waitFor("[data-inbox-entry]");
+          await p.waitFor("[data-tool]");
           assert.equal(await p.evaluate('sent.some(m=>m.cmd==="sheet"&&m.open)'), false);
         } else {
           assert.equal(await p.evaluate('document.querySelectorAll("textarea[aria-label=Message]").length'), 0);
           assert(await p.evaluate('sent.some(m=>m.cmd==="composer" && m.state.visible)'));
           assert.deepEqual(await p.evaluate('sent.filter(m=>m.cmd==="sheet"&&m.open)'), [
-            { cmd: "sheet", open: true, id: "inbox", detent: "large", retarget: true }
+            { cmd: "sheet", open: true, id: "tools", detent: "large", retarget: true }
           ]);
-          assert.equal(await p.evaluate('document.querySelectorAll("[data-inbox-entry]").length'), 0);
-          assert(await p.evaluate('!!child.document.querySelector("[data-inbox-entry]")'));
+          assert.equal(await p.evaluate('document.querySelectorAll("[data-tool]").length'), 0);
+          assert(await p.evaluate('!!child.document.querySelector("[data-tool]")'));
           // A parent modal suspends the sheet. A late dismissal cannot consume it.
           await p.evaluate('document.body.style.pointerEvents="none"');
           await p.sleep(80);
           assert.equal(await p.evaluate('sent.findLast(m=>m.cmd==="sheet").open'), false);
-          await p.evaluate('window.__lukaSheet({type:"dismissed",id:"inbox"}); document.body.style.pointerEvents=""');
+          await p.evaluate('window.__lukaSheet({type:"dismissed",id:"tools"}); document.body.style.pointerEvents=""');
           await p.sleep(80);
-          assert.equal(await p.evaluate('sent.findLast(m=>m.cmd==="sheet").id'), "inbox");
-          await p.evaluate('window.__lukaSheet({type:"dismissed",id:"inbox"})');
+          assert.equal(await p.evaluate('sent.findLast(m=>m.cmd==="sheet").id'), "tools");
+          await p.evaluate('window.__lukaSheet({type:"dismissed",id:"tools"})');
           await p.sleep(350);
-          assert.equal(await p.evaluate("document.activeElement.innerText"), "Inbox");
+          assert(await p.evaluate(`document.activeElement.matches('${tools}')`));
           await p.click(projects);
-          assert(await p.evaluate('!!child.document.querySelector("[data-edit-map]")'));
-          await p.evaluate('window.__lukaSheet({type:"dismissed",id:"inbox"})');
-          assert(await p.evaluate('!!child.document.querySelector("[data-edit-map]")'));
+          assert(await p.evaluate('!!child.document.querySelector(\'button[aria-label="Rhythm actions"]\')'));
+          await p.evaluate('window.__lukaSheet({type:"dismissed",id:"tools"})');
+          assert(await p.evaluate('!!child.document.querySelector(\'button[aria-label="Rhythm actions"]\')'));
           await p.evaluate(`child.document.querySelector('[data-craft="sidebar-row"] button').click()`);
           await p.waitFor('[data-craft="title-menu"]');
           await p.sleep(400);
@@ -135,7 +142,7 @@ try {
           await p.evaluate(`window.__lukaCalmBack({revision:${revision - 1}})`);
           assert(await p.evaluate(`!!document.querySelector('[data-craft="title-menu"]')`));
           await p.evaluate(`window.__lukaCalmBack({revision:${revision}}); window.__lukaCalmBack?.({revision:${revision}})`);
-          await p.waitFor(inbox);
+          await p.waitFor(tools);
           assert.equal(await p.evaluate('sent.filter(m=>m.cmd==="calmBack" && !m.enabled).length'), 1);
         }
       }
@@ -144,7 +151,12 @@ try {
   });
   await withHub(join(dir, "active"), { calmFixture: "active" }, async (hub) => {
     const active = await openCalmPage(browser, hub.base, { width: 390, thread: false });
-    await checkHeader(active, 2);
+    await checkHeader(active, 1);
+    // NavA: one direct action, View all with the real count, More tools; all 44 pt targets.
+    await active.waitFor("[data-phone-card]");
+    assert.equal(await active.evaluate('document.querySelectorAll("[data-phone-card]").length'), 1);
+    assert(await active.evaluate('[...document.querySelectorAll("[data-phone-home] button")].every(b=>b.offsetHeight>=44)'));
+    assert.deepEqual(await accessibilityIssues(active), []);
     await openSampleThread(active, 390);
     await active.waitFor('[data-craft="title-menu"]');
     await active.waitFor('[data-review-badge]');
@@ -156,5 +168,10 @@ try {
   await browser.shutdown();
   browser.close();
   chrome.child.kill();
-  rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+  // Chrome may still be writing its profile: a late cleanup error must not hide the result.
+  try {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+  } catch (error) {
+    console.warn("calmPhone: cleanup", (error as Error).message);
+  }
 }

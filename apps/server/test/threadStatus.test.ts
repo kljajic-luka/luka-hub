@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import { HubDatabase } from "../src/db.js";
 import { RunManager, type RunLifecycleEvent } from "../src/runs.js";
@@ -55,9 +56,26 @@ describe("thread status transitions", () => {
     expect(step(at("working"), { type: "run-finished", outcome: "cancelled", wait: "plan" }).status).toBe("idle");
   });
 
-  it("8. seeing the footer clears done-unreviewed, and seeing the error clears error", () => {
+  it("8. seeing the footer clears done-unreviewed; seeing a failure never clears it (ADR 0075 F14)", () => {
     expect(step(at("done-unreviewed"), { type: "reviewed" }).status).toBe("idle");
-    expect(step(at("error", "boom"), { type: "reviewed" }).status).toBe("idle");
+    const failed = at("error", "boom");
+    expect(step(failed, { type: "reviewed" })).toBe(failed);
+  });
+
+  it("8b. a retry holds the failure until it succeeds: a stopped retry brings it back (F14)", () => {
+    const retrying = step(at("error", "Claude could not sign in"), { type: "run-started" });
+    expect(retrying).toMatchObject({ status: "working", failed: "Claude could not sign in" });
+    expect(step(retrying, { type: "reviewed" })).toBe(retrying);
+    expect(step(retrying, { type: "run-finished", outcome: "cancelled" })).toMatchObject({ status: "error", reason: "Claude could not sign in" });
+    expect(step(retrying, { type: "hub-restarted" })).toMatchObject({ status: "error" });
+    const done = step(retrying, { type: "run-finished", outcome: "done" });
+    expect(done.status).toBe("done-unreviewed");
+    expect(done.failed ?? null).toBeNull();
+    expect(step(retrying, { type: "run-finished", outcome: "error", error: "Again" })).toMatchObject({ status: "error", reason: "Again" });
+    const dismissed = step(retrying, { type: "dismissed" });
+    expect(dismissed.status).toBe("working");
+    expect(dismissed.failed ?? null).toBeNull();
+    expect(step(dismissed, { type: "run-finished", outcome: "cancelled" }).status).toBe("idle");
   });
 
   it("9. seeing the reply never clears a wait or a live run", () => {
@@ -151,6 +169,41 @@ describe("thread status store", () => {
     expect(db.threadStatus.waitOf(thread)).toBeNull();
     // A user message clears the wait in the same transaction.
     expect(db.threadStatus.get(thread).status).toBe("idle");
+  });
+
+  it("keeps a failure across a reopen until it is dismissed, also while a retry runs (F14)", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "thread-status-"));
+    cleanup.push(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const file = path.join(dir, "hub.db");
+    const first = new HubDatabase(file);
+    const thread = seedThread(first);
+    first.threadStatus.apply(thread, { type: "run-finished", outcome: "error", error: "Claude could not sign in" });
+    first.threadStatus.apply(thread, { type: "reviewed" });
+    first.threadStatus.apply(thread, { type: "run-started" });
+    first.close();
+
+    const second = openDb(file);
+    expect(second.threadStatus.get(thread)).toMatchObject({ status: "working", failed: "Claude could not sign in" });
+    second.threadStatus.apply(thread, { type: "run-finished", outcome: "cancelled" });
+    expect(second.threadStatus.get(thread)).toMatchObject({ status: "error", reason: "Claude could not sign in" });
+    second.threadStatus.apply(thread, { type: "dismissed" });
+    expect(second.threadStatus.get(thread).status).toBe("idle");
+  });
+
+  it("adds the failure column to an older hub's table on first use", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "thread-status-"));
+    cleanup.push(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const file = path.join(dir, "hub.db");
+    const first = new HubDatabase(file);
+    const thread = seedThread(first);
+    first.threadStatus.apply(thread, { type: "run-finished", outcome: "error", error: "Old" });
+    first.close();
+    const raw = new DatabaseSync(file);
+    raw.exec("ALTER TABLE thread_status DROP COLUMN failed");
+    raw.close();
+    const second = openDb(file);
+    second.threadStatus.apply(thread, { type: "run-started" });
+    expect(second.threadStatus.get(thread)).toMatchObject({ status: "working", failed: "Old" });
   });
 
   it("lists only threads that are not idle", () => {

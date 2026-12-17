@@ -14,7 +14,7 @@ private let log = Logger(subsystem: "com.kljajicluka.lukahub", category: "voice"
 /// | stop     |                      | the finished recording                          |
 /// | read     | `id, offset, length` | base64 of that byte range of the m4a            |
 /// | delete   | `id`                 | `{ok: true}`                                    |
-/// | settings |                      | opens the app's Settings sheet                  |
+/// | settings | `update?`            | opens the app's Settings sheet; `update` names a ready hub update |
 ///
 /// Errors reject the Promise with a plain-language message. State changes (including a stop from
 /// the lock screen or the 30-minute limit) are also sent as a `lukavoice` window event.
@@ -23,7 +23,8 @@ final class VoiceBridge: NSObject, WKScriptMessageHandlerWithReply {
   static let name = "lukaVoice"
 
   weak var webView: WKWebView?
-  var openSettings: (() -> Void)?
+  /// Opens Settings. The page passes a ready hub update's line, or nil (ADR 0075 F18).
+  var openSettings: ((String?) -> Void)?
   private let recorder = VoiceRecorder.shared
 
   override init() {
@@ -81,7 +82,7 @@ final class VoiceBridge: NSObject, WKScriptMessageHandlerWithReply {
       recorder.delete(id: id)
       return ["ok": true]
     case "settings":
-      openSettings?()
+      openSettings?((body["update"] as? String).map { String($0.prefix(120)) })
       return ["ok": true]
     default:
       throw VoiceError.failed("Unknown command \(cmd)")

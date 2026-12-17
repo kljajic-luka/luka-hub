@@ -1,4 +1,6 @@
 import type { HomeFactKind, HomeFilter, HomeProjection, HomeRow } from "./homeState.ts";
+import { leadFact, routeOf, type AttentionRoute } from "./homeAttention.ts";
+import { getAgentVisual } from "./format.ts";
 import type { ProjectCompany, ThreadRecord, WorkspaceWithMeta } from "../types.ts";
 import type { WatchReading } from "./watchApi.ts";
 
@@ -24,14 +26,32 @@ export const factTitle: Record<HomeFactKind, string> = {
   "usage-warning": "Usage warning"
 };
 
+/**
+ * Real work (Home's rows), fresh reports (an unread brief, failed checks, a ready update, waiting
+ * proposals) and tools (the same pages with no news). The Mac Inbox and phone View all list work
+ * and reports; tools sit behind More tools, where they stay findable (ADR 0075 F24).
+ */
+export type EntryGroup = "work" | "report" | "tool";
+
 export interface Entry {
   key: string;
   title: string;
   note: string;
+  group: EntryGroup;
   row?: HomeRow;
+  /** Where a tap on a work row goes on the phone: the object itself (F23). */
+  route?: AttentionRoute;
   company?: ProjectCompany;
   date?: string;
   filters: HomeFilter[];
+}
+
+/** What makes a report fresh. Unknown is not news: a report with no reading stays a tool. */
+export interface InboxNews {
+  /** Failed checks or pull requests in the last watch reading. */
+  ciFailures?: number;
+  /** The hub has an update ready to apply. */
+  updateReady?: boolean;
 }
 
 export function inboxEntries(
@@ -40,7 +60,8 @@ export function inboxEntries(
   threads: ThreadRecord[],
   projects: ProjectCompany[],
   openedDate: string | null,
-  recent: readonly string[] = []
+  recent: readonly string[] = [],
+  news: InboxNews = {}
 ) {
   const entries: Entry[] = [];
   const dates = new Set<string>(recent);
@@ -55,37 +76,71 @@ export function inboxEntries(
     const labels = [...new Set(row.facts.map((f) => factTitle[f.kind]))].join(" · ");
     const filters = (["followUp", "reviews", "autoRuns"] as const).filter((f) => state.filters[f].includes(row.key));
     if (row.facts.some((f) => f.kind === "ready-to-merge") && !filters.includes("reviews")) filters.push("reviews");
+    // A row about an engine names the engine, not a reading ("Claude usage", not "5h 95%").
+    const agent = !thread && row.target?.agent ? getAgentVisual(row.target.agent).shortName : null;
+    const usage = agent && row.facts[0]?.kind.startsWith("usage");
     entries.push({
       key: row.key,
-      title: thread?.title || row.facts[0]?.detail || labels,
-      note: [workspace?.name, labels].filter(Boolean).join(" · "),
+      title: thread?.title || (usage ? agent + " usage" : row.facts[0]?.detail) || labels,
+      note: [workspace?.name, usage ? row.facts[0]?.detail : null, labels].filter(Boolean).join(" · "),
+      group: "work",
       row,
+      route: routeOf(leadFact(row)),
       filters
     });
   }
-  const reading = (key: string, title: string, note: string, filters: HomeFilter[] = ["followUp"]) =>
-    entries.push({ key, title, note, filters });
+  const page = (key: string, title: string, note: string, group: EntryGroup, filters: HomeFilter[] = ["followUp"]) =>
+    entries.push({ key, title, note, group, filters: group === "tool" ? [] : filters });
   if (openedDate) dates.add(openedDate);
-  if (!dates.size) reading("brief", "Morning brief", "Latest plan");
+  // A brief waiting for a verdict is news; the latest plan is a tool.
   for (const date of [...dates].sort().reverse())
-    entries.push({ key: "brief:" + date, title: "Morning brief", date, note: date, filters: ["followUp"] });
+    entries.push({ key: "brief:" + date, title: "Morning brief", date, note: date, group: "report", filters: ["followUp"] });
   for (const company of projects)
     entries.push({
       key: "company:" + company.id,
       title: company.name,
       note: company.proposals.length + " proposals · " + company.queued.length + " queued",
+      group: company.proposals.length > 0 ? "work" : "tool",
       company,
-      filters: ["reviews", "followUp"]
+      filters: company.proposals.length > 0 ? ["reviews", "followUp"] : []
     });
-  reading("ci", "Pull requests and CI", "Watch history", ["reviews", "followUp"]);
-  reading("health", "Health", "Services and agent alerts");
-  reading("usage", "Usage and limits", "Accounts and recovery");
+  const ci = news.ciFailures ?? 0;
+  page("ci", "Pull requests and CI", ci ? ci + " failed" : "Watch history", ci ? "report" : "tool", ["reviews", "followUp"]);
   const extra = state.counts.autoRuns - state.filters.autoRuns.length;
-  reading("jobs", "Auto-runs", extra ? extra + " more · Open supervisor" : "Supervisor", extra ? ["autoRuns", "followUp"] : []);
-  reading("digest", "Brain digest", "Review suggestions");
-  reading("tidy", "Weekly tidy up", "Archive or restore threads");
-  reading("update", "Hub update", "Version and release notes");
+  page("jobs", "Auto-runs", extra ? extra + " more · Open supervisor" : "Supervisor", extra ? "report" : "tool", ["autoRuns", "followUp"]);
+  page("update", "Hub update", news.updateReady ? "Update ready" : "Version and release notes", news.updateReady ? "report" : "tool");
+  if (!dates.size) page("brief", "Morning brief", "Latest plan", "tool");
+  page("health", "Health", "Services and agent alerts", "tool");
+  page("usage", "Usage and limits", "Accounts and recovery", "tool");
+  page("digest", "Brain digest", "Review suggestions", "tool");
+  page("tidy", "Weekly tidy up", "Archive or restore threads", "tool");
   return entries;
+}
+
+/** Work and fresh reports: the Mac Inbox queue and phone View all, and the count Home shows. */
+export function attentionEntries(entries: readonly Entry[]) {
+  return entries.filter((e) => e.group !== "tool");
+}
+
+/** Tools, findable by their names and the words people use for them (F24, ADR 0075). */
+const TOOL_WORDS: Record<string, string> = {
+  brief: "plan morning today",
+  ci: "github checks builds pr pull requests",
+  health: "status engines agents alerts",
+  usage: "quota limits allowance accounts",
+  jobs: "automations supervisor schedules",
+  digest: "brain suggestions lessons",
+  tidy: "archive restore clean",
+  update: "version release upgrade install",
+  brain: "notes sync pull push memory",
+  search: "find palette jump command",
+  drawer: "sidebar list archive",
+  inspector: "context files health changes"
+};
+export function toolMatches(entry: Entry, query: string) {
+  const words = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
+  const hay = [entry.title, entry.note, TOOL_WORDS[entry.key] ?? ""].join(" ").toLowerCase();
+  return words.every((w) => hay.includes(w));
 }
 
 export function scopedThread(row: HomeRow, threads: ThreadRecord[]) {

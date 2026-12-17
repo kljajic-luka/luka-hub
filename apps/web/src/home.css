@@ -322,3 +322,156 @@
 :root[data-reduce-motion] [data-home="b"] :is(.home-story-button, .home-project, .calm-engine) {
   transition: none;
 }
+
+/* Phone Home (ADR 0073 NavA, ADR 0075 F16, F17): one direct action, View all, two recents and
+   More tools, on the phone's 16 pt margins. Rows are whole-row targets of at least 44 pt and keep
+   no selected look between taps (F25). */
+.phone-home {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 16px 24px;
+}
+.phone-home-lead {
+  margin-bottom: 12px;
+}
+.phone-home-card {
+  display: flex;
+  width: 100%;
+  min-height: 72px;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 14px 14px 16px;
+  border-radius: var(--radius-2xl);
+  background: var(--color-surface-raised);
+  box-shadow: inset 0 0 0 1px var(--color-hairline-strong);
+  text-align: left;
+}
+.phone-home-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  color: var(--color-fg-2);
+}
+.phone-home-icon[data-tone="needs"],
+.phone-home-icon[data-tone="brief"] {
+  color: var(--color-attention);
+}
+.phone-home-icon[data-tone="failed"] {
+  color: var(--color-danger-fg);
+}
+.phone-home-icon[data-tone="review"] {
+  color: var(--color-accent-fg);
+}
+.phone-home-title {
+  display: block;
+  overflow-wrap: anywhere;
+  font-size: var(--text-title);
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--color-fg);
+}
+.phone-home-context {
+  display: block;
+  margin-top: 2px;
+  overflow-wrap: anywhere;
+  font-size: var(--text-reading);
+  line-height: 1.3;
+  color: var(--color-fg-2);
+}
+.phone-home-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 4px 0;
+}
+.phone-home-action {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  gap: 6px;
+  padding: 0 14px;
+  border-radius: 9999px;
+  background: var(--color-surface-raised);
+  box-shadow: inset 0 0 0 1px var(--color-hairline-strong);
+  font-size: var(--text-reading);
+  color: var(--color-fg);
+}
+.phone-home-action[data-tone="quiet"] {
+  background: transparent;
+  box-shadow: none;
+  color: var(--color-fg-2);
+}
+.phone-home-action[aria-pressed="true"] {
+  background: var(--color-accent-tint);
+}
+.phone-home-action[aria-disabled="true"] {
+  opacity: 0.55;
+}
+.phone-home-notice {
+  flex-basis: 100%;
+  font-size: var(--text-ui);
+  color: var(--color-fg-2);
+}
+.phone-home-warning {
+  margin-bottom: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-lg);
+  background: var(--color-attention-tint);
+  font-size: var(--text-reading);
+  text-align: left;
+  color: var(--color-fg);
+}
+.phone-home-heading {
+  padding: 14px 2px 4px;
+  font-size: var(--text-reading);
+  font-weight: 400;
+  color: var(--color-fg-2);
+}
+.phone-home-row {
+  display: flex;
+  width: 100%;
+  min-height: 56px;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 2px;
+  border-bottom: 1px solid var(--color-hairline);
+  text-align: left;
+}
+.phone-home-quiet {
+  min-height: 48px;
+  border-bottom: 0;
+  font-size: var(--text-reading);
+  color: var(--color-fg-2);
+}
+.phone-home-count {
+  min-width: 24px;
+  padding: 1px 8px;
+  border-radius: 9999px;
+  background: var(--color-surface-selected);
+  font-size: var(--text-ui);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  color: var(--color-fg);
+}
+.phone-home-running {
+  display: inline-flex;
+  max-width: min(420px, 72vw);
+  min-height: 44px;
+  align-items: center;
+  gap: 4px;
+  padding: 0 6px;
+  font-size: var(--text-reading);
+  line-height: 1.2;
+  white-space: nowrap;
+  color: var(--color-fg-2);
+}
+:is(.phone-home-card, .phone-home-row, .phone-home-action, .phone-home-running):focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+/* Beside Soot: the line's middle on Soot's middle, not on the pill's baseline. */
+.buddy-side:has(> .phone-home-running) {
+  bottom: -4px;
+}

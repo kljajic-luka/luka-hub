@@ -109,6 +109,8 @@ export interface HomeFact {
   actions: readonly HomeAction[];
   /** Words the owner gave (the question, the error line). Display only; never matched. */
   detail?: string;
+  /** What a wait waits for, from the hub's status store: a question or a plan to approve. */
+  wait?: "question" | "plan";
   /** The hub's one-tap answer for this wait, when it offered one (slice 10c). */
   answer?: HomeAnswerOffer;
   /** The hub's retry for this failure, when it verified the failed turn did nothing. */

@@ -4,6 +4,17 @@ import XCTest
 final class HomeUITests: HubUITestCase {
   private var onHome: Bool { app.webViews.buttons["Search or jump to…"].exists && !field.exists }
   private func idle(_ seconds: TimeInterval) { RunLoop.current.run(until: Date().addingTimeInterval(seconds)) }
+  /// Calm Home's More tools row (NavA): on Home whatever waits, unlike View all.
+  private var moreTools: XCUIElement { app.webViews.buttons["More tools"] }
+  /// The bar hides while typing (NavA): put the keyboard away, as a reader would.
+  private func putKeyboardAway() {
+    guard app.keyboards.firstMatch.exists else { return }
+    let bar = app.otherElements["composer-bar"]
+    bar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
+      .press(forDuration: 0.05, thenDragTo: bar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 2.5)))
+    wait("the keyboard to go") { !self.app.keyboards.firstMatch.exists }
+    idle(0.5)
+  }
 
   /// A sheet's page is a second window that XCUITest cannot hit-test (isHittable is false and
   /// `tap()` refuses), though a real touch lands. Tap by position, as the other sheet tests do;
@@ -29,7 +40,7 @@ final class HomeUITests: HubUITestCase {
     let options = ["-calmUi", fixture == "legacy" ? "NO" : "YES", "-reopenAfterSeconds", "8"]
     launch(options)
     let calm = fixture != "legacy"
-    let home = app.webViews.buttons[calm ? "Inbox" : "Search or jump to…"]
+    let home = calm ? moreTools : app.webViews.buttons["Search or jump to…"]
     XCTAssertTrue(home.waitForExistence(timeout: 15))
     func measure(_ surface: String) throws {
       idle(1.5)
@@ -85,10 +96,12 @@ final class HomeUITests: HubUITestCase {
       }
       field.tap()
       field.typeText("Home draft")
-      home.tap()
-      checkSheet("inbox", "large")
-      tapAtCentre(app.buttons["Close Inbox"])
-      wait("Inbox to release the keyboard and sheet") {
+      // More tools can sit under the keyboard when Home has a card: put it away first.
+      putKeyboardAway()
+      tapAtCentre(home)
+      checkSheet("tools", "large")
+      tapAtCentre(app.buttons["Close More tools"])
+      wait("More tools to release its sheet") {
         !probe.exists && projects.isHittable && !self.app.keyboards.firstMatch.exists
       }
       XCTAssertEqual(fieldText, "Home draft")
@@ -184,123 +197,161 @@ final class HomeUITests: HubUITestCase {
     let fixture = ProcessInfo.processInfo.environment["QA_CALM"] ?? ""
     try XCTSkipIf(fixture != "active", "Routes run on the active fixture")
     launch(["-calmUi", "YES"])
-    let inbox = app.webViews.buttons["Inbox"]
+    let viewAll = app.webViews.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "View all")).firstMatch
+    let moreTools = app.webViews.buttons["More tools"]
     let projects = app.buttons["nav-projects"]
+    let homeTab = app.buttons["nav-home"]
     let projectsPage = app.webViews.staticTexts["Projects"].firstMatch
     let probe = app.staticTexts["sheet-probe"]
-    XCTAssertTrue(inbox.waitForExistence(timeout: 15))
+    XCTAssertTrue(moreTools.waitForExistence(timeout: 15))
+    XCTAssertFalse(app.webViews.buttons["Inbox"].exists, "no Inbox label on the phone (NavA)")
     func button(_ label: String, prefix: Bool = false) -> XCUIElement {
       app.webViews.buttons.matching(NSPredicate(format: prefix ? "label BEGINSWITH %@" : "label == %@", label)).firstMatch
     }
     func dialog(_ label: String) -> XCUIElement {
       app.otherElements.matching(NSPredicate(format: "label == %@", label + ", web dialog")).firstMatch
     }
-    func open(_ id: String) {
-      if id == "projects" {
-        projects.tap()
-        wait("the Projects screen") { projectsPage.exists && !probe.exists }
-        return
-      }
-      tapAtCentre(inbox)
+    func sheet(_ id: String, from opener: XCUIElement) {
+      tapAtCentre(opener)
       wait("the \(id) sheet") { probe.exists && probe.label.hasPrefix("sheet=\(id) ") }
+      idle(0.6)
     }
-    /// Scroll until the control is inside the visible part, clear of the app's bar at the bottom.
-    func reveal(_ label: String) {
-      for _ in 0..<4 {
-        let frame = button(label).frame
-        let bottom = projects.exists ? projects.frame.minY - 12 : app.frame.height - 30
-        if frame.minY > 150 && frame.maxY < bottom { return }
-        let down = frame.minY >= 150
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: down ? 0.8 : 0.3))
-          .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: down ? 0.2 : 0.8)))
-        idle(0.6)
-      }
+    func openProjects() {
+      projects.tap()
+      wait("the Projects screen") { projectsPage.exists && !probe.exists }
     }
     func close(_ label: String) {
       tapAtCentre(button(label))
-      wait("\(label) to close") { !button(label).exists }
+      wait("\(label) to close") { !probe.exists }
+    }
+    func backHome() {
+      homeTab.tap()
+      wait("Home") { moreTools.exists && !probe.exists }
+      idle(0.6)
     }
 
-    // Inbox: one tap on a row opens its detail inside the same sheet; Back returns to the list.
-    open("inbox")
-    let rows: [(String, String, String?)] = [
-      ("R01 R11", "Practice streaks on the home screen", nil), ("R22", "5h 95%", "Usage warning"),
-      ("R03", "Morning brief", "No morning brief available."), ("R16", "Pull requests and CI", "Watch service unavailable."),
-      ("R02", "Health", "No agent alerts."), ("R22", "Usage and limits", "claude · current"),
-      ("R15", "Auto-runs", nil), ("R04", "Brain digest", nil),
-      ("R05", "Weekly tidy up", "Tap tempo · Rhythm"), ("R09", "Hub update", "Update information unavailable.")
-    ]
-    for (route, title, text) in rows {
-      tapAtCentre(button(title, prefix: true))
-      wait("\(route) \(title) detail") { button("Back to Inbox").exists }
-      if let text { XCTAssertTrue(app.staticTexts[text].waitForExistence(timeout: 5), "\(route): \(text)") }
-      XCTAssertTrue(probe.label.hasPrefix("sheet=inbox "), "\(route) stays in the Inbox sheet")
-      shot("route-" + title.replacingOccurrences(of: " ", with: "-"))
-      print("CALM-PROOF route \(route) \(title) taps=2")
-      close("Back to Inbox")
-      XCTAssertTrue(button(title, prefix: true).waitForExistence(timeout: 5), "\(route) returns to the list")
-    }
-    // R10: the four filters, each with its selected state.
+    // R01 R11 (F17, F23): Home's one action opens the thread at the question, in one tap.
+    let card = button("Allow a rest day?", prefix: true)
+    XCTAssertTrue(card.waitForExistence(timeout: 10), "the question is Home's one action")
+    shot("route-home")
+    tapAtCentre(card)
+    wait("R01 the thread", timeout: 15) { self.field.exists && self.pageText("Allow a rest day?").exists }
+    print("CALM-PROOF route R01 R11 card taps=1")
+    backHome()
+
+    // R10 and R12: All work (View all) with its filters; a review row opens its thread directly.
+    sheet("inbox", from: viewAll)
+    shot("route-All-work")
     for name in ["Follow up", "Reviews", "Auto-runs", "All"] {
       let filter = app.webViews.switches[name]
       tapAtCentre(filter)
       wait("filter \(name) selected") { (filter.value as? String) == "1" }
     }
     print("CALM-PROOF route R10 filters")
-    close("Close Inbox")
-    wait("Inbox to close") { !probe.exists }
+    let row = app.webViews.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS %@", "Practice streaks", "Uncommitted")).firstMatch
+    tapAtCentre(row)
+    wait("R12 R13 the thread", timeout: 15) { !probe.exists && self.field.exists }
+    print("CALM-PROOF route R12 R13 taps=2")
+    backHome()
 
-    // Projects: each tool opens as a page of the Projects screen, and Back gives the list back.
-    let dialogs: [(String, String, String)] = [
-      ("R07", "Start a project", "Start a project"), ("R20", "Register repository", "Register repository"),
-      ("R08", "Proposals for Rhythm", "Proposals"), ("R19", "File map for Rhythm", "File map"),
-      ("R21", "Global Brain", "Global Brain")
+    // More tools (F24): each tool's page opens in the same sheet, with Back to the list.
+    let tools: [(String, String, String, String?)] = [
+      ("R03", "brief", "Morning brief", "No morning brief available."),
+      ("R16", "ci", "Pull requests and CI", "Watch service unavailable."),
+      ("R02", "health", "Health", "No agent alerts."),
+      ("R22", "usage", "Usage and limits", "Claude · Current"),
+      ("R15", "jobs", "Auto-runs", nil),
+      ("R04", "digest", "Brain digest", nil),
+      ("R05", "tidy", "Weekly tidy up", "Tap tempo · Rhythm"),
+      ("R09", "update", "Hub update", "Update information unavailable."),
+      ("R21", "brain", "Global Brain", "Global Brain · Markdown across all projects")
     ]
-    open("projects")
-    for (route, label, heading) in dialogs {
-      reveal(label)
-      tapAtCentre(button(label))
-      wait("\(route) \(heading)") { button("Back to Projects").exists && self.app.webViews.staticTexts[heading].exists }
-      shot("route-" + label.replacingOccurrences(of: " ", with: "-"))
-      print("CALM-PROOF route \(route) \(label) taps=2")
-      close("Back to Projects")
-      wait("Projects after \(route)") { projectsPage.exists && !probe.exists }
+    func findTool(_ words: String) {
+      let find = app.webViews.searchFields["Find a tool"].firstMatch
+      tapAtCentre(find)
+      wait("the keyboard") { self.app.keyboards.firstMatch.exists }
+      app.typeText(words)
+      idle(0.4)
     }
-    // R21 keeps the Brain actions; they are checked, not run: pull, sync and push touch a remote.
-    reveal("Push Global Brain")
-    for name in ["Pull Global Brain", "Sync Global Brain", "Push Global Brain"] {
-      XCTAssertTrue(button(name).exists, name)
-      XCTAssertGreaterThanOrEqual(button(name).frame.height, 44)
+    sheet("tools", from: moreTools)
+    shot("route-More-tools")
+    for (route, _, title, text) in tools {
+      // The last tools sit below the fold: found by name, as a reader would.
+      if route == "R21" { findTool("brain") }
+      tapAtCentre(button(title, prefix: true))
+      wait("\(route) \(title)") { button("Back to tools").exists }
+      if let text {
+        XCTAssertTrue(app.staticTexts[text].waitForExistence(timeout: 5), "\(route): \(text)")
+        // S04: a page says its state once.
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == %@", text)).count, 1, "\(route) says it once")
+      }
+      XCTAssertTrue(probe.label.hasPrefix("sheet=tools "), "\(route) stays in the sheet")
+      shot("route-" + title.replacingOccurrences(of: " ", with: "-"))
+      print("CALM-PROOF route \(route) \(title) taps=2")
+      // R21 keeps its actions on its page: Pull, Sync and Push with a git brain (none here), and Inspect.
+      if route == "R21" { XCTAssertTrue(button("Inspect Global Brain").exists) }
+      tapAtCentre(button("Back to tools"))
+      XCTAssertTrue(button(title, prefix: true).waitForExistence(timeout: 5), "\(route) returns to the list")
     }
-    // R06 and R27: Search and the drawer are page dialogs. Choosing one leaves Projects first, so
-    // cancelling lands on Home (not back in Projects) with no sheet and no dialog left behind.
-    for (route, label, heading, closer) in [("R06", "Search or jump to…", "Command palette", "Close command palette"),
-                                            ("R27", "Open drawer", "Companies and threads", "Home")] {
-      reveal(label)
-      tapAtCentre(button(label))
-      wait("\(route) \(heading)") { dialog(heading).exists && !probe.exists }
-      idle(1.5)  // settled: nothing of the page's own bar may show through the dialog
+    close("Close More tools")
+
+    // R06, R27 and the inspector: the page's own dialogs, from More tools.
+    for (route, key, heading, closer) in [("R06", "Search or jump to…", "Command palette", "Close command palette"),
+                                          ("R27", "Projects and threads", "Companies and threads", "Home")] {
+      sheet("tools", from: moreTools)
+      if route == "R27" { findTool("sidebar") }
+      tapAtCentre(button(key, prefix: true))
+      wait("\(route) \(heading)", timeout: 10) { dialog(heading).exists && !probe.exists }
+      idle(1.2)
       shot("route-" + heading.replacingOccurrences(of: " ", with: "-"))
-      print("CALM-PROOF route \(route) \(label) taps=3")
+      print("CALM-PROOF route \(route) \(key) taps=2")
       tapAtCentre(button(closer))
-      wait("Home after \(heading)", timeout: 15) { !dialog(heading).exists && !probe.exists && !projectsPage.exists && projects.isHittable }
-      open("projects")
+      wait("Home after \(heading)", timeout: 15) { !dialog(heading).exists && !probe.exists && moreTools.exists }
     }
-    reveal("Inspector")
-    tapAtCentre(button("Inspector"))
+    sheet("tools", from: moreTools)
+    findTool("inspector")
+    tapAtCentre(button("Inspector", prefix: true))
     wait("R27 Inspector") { probe.exists && probe.label.hasPrefix("sheet=inspector ") }
-    print("CALM-PROOF route Inspector")
+    print("CALM-PROOF route Inspector taps=2")
     tapAtCentre(app.buttons["Close inspector"].firstMatch)
     wait("Inspector to close") { !probe.exists }
 
-    // R18: New thread leaves Projects and writes in the chosen project, creating nothing yet.
-    open("projects")
-    // Projects keeps its place between visits, like any tab: bring the row into view first.
-    reveal("New thread in Rhythm")
-    tapAtCentre(button("New thread in Rhythm"))
+    // Projects (F26): one creation entry, a project's tools in its menu, Back to Projects.
+    let pages: [(String, String, String, String)] = [
+      ("R07", "New", "Start a project", "Start a project"),
+      ("R20", "New", "Register repository", "Register repository"),
+      ("R08", "Rhythm actions", "Proposals", "Proposals"),
+      ("R19", "Rhythm actions", "File map", "File map")
+    ]
+    // A menu's button (aria-haspopup) reaches XCUITest as a plain element, not a button.
+    func menuButton(_ label: String) -> XCUIElement {
+      app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label)).firstMatch
+    }
+    openProjects()
+    shot("route-Projects")
+    for (route, menu, item, heading) in pages {
+      tapAtCentre(menuButton(menu))
+      // The app's own pull-down menu (ADR 0057), outside the page.
+      let choice = app.buttons.matching(NSPredicate(format: "label == %@", item)).firstMatch
+      XCTAssertTrue(choice.waitForExistence(timeout: 5), "\(route) \(item)")
+      idle(0.5)
+      choice.tap()
+      wait("\(route) \(heading)") { button("Back to Projects").exists && self.app.webViews.staticTexts[heading].exists }
+      shot("route-" + heading.replacingOccurrences(of: " ", with: "-"))
+      print("CALM-PROOF route \(route) \(menu) \(item) taps=3")
+      tapAtCentre(button("Back to Projects"))
+      wait("Projects after \(route)") { projectsPage.exists && !probe.exists && menuButton("New").exists }
+    }
+
+    // R17 and R18: a thread from Projects; New thread writes in the chosen project, creating nothing yet.
+    tapAtCentre(menuButton("Rhythm actions"))
+    let newThread = app.buttons.matching(NSPredicate(format: "label == %@", "New thread")).firstMatch
+    XCTAssertTrue(newThread.waitForExistence(timeout: 5))
+    idle(0.5)
+    newThread.tap()
     wait("New thread to leave Projects") { !probe.exists && !projectsPage.exists }
     XCTAssertTrue(field.waitForExistence(timeout: 5))
-    print("CALM-PROOF route R18 taps=2")
+    print("CALM-PROOF route R18 taps=3")
   }
 
   /// The real ten-minute rule with the app genuinely suspended (no shortened interval): back in
@@ -310,7 +361,7 @@ final class HomeUITests: HubUITestCase {
   func testCalmReturnBoundary() throws {
     try XCTSkipIf(ProcessInfo.processInfo.environment["QA_BOUNDARY"] != "1", "Opt in with --boundary (about 21 minutes)")
     launch(["-calmUi", "YES"])
-    XCTAssertTrue(app.webViews.buttons["Inbox"].waitForExistence(timeout: 15))
+    XCTAssertTrue(moreTools.waitForExistence(timeout: 15))
     let title = "Practice streaks on the home screen"
     let url = try XCTUnwrap(URL(string: "lukahub://thread/\(try XCTUnwrap(threads[title]))"))
     let menu = app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@ AND label ENDSWITH 'Thread menu'", title))
@@ -331,7 +382,7 @@ final class HomeUITests: HubUITestCase {
     XCTAssertEqual(menu.count, 1, "back in the thread after \(early) s")
     shot("boundary-9-59-thread")
     let late = away(601)
-    wait("Home after \(late) s", timeout: 20) { self.app.webViews.buttons["Inbox"].exists && menu.count == 0 }
+    wait("Home after \(late) s", timeout: 20) { self.moreTools.exists && menu.count == 0 }
     // The app is still growing back from the switcher: shoot the settled frame.
     idle(1.5)
     shot("boundary-10-01-home")
@@ -347,7 +398,7 @@ final class HomeUITests: HubUITestCase {
     try XCTSkipIf(fixture != "idle" && fixture != "legacy", "Rotation runs on the idle and legacy fixtures")
     let calm = fixture == "idle"
     launch(["-calmUi", calm ? "YES" : "NO"])
-    let inbox = app.webViews.buttons["Inbox"]
+    let inbox = moreTools
     let projects = calm ? app.buttons["nav-projects"] : app.webViews.buttons["Open projects and threads"]
     let probe = app.staticTexts["sheet-probe"]
     XCTAssertTrue((calm ? inbox : field).waitForExistence(timeout: 15))
@@ -356,7 +407,7 @@ final class HomeUITests: HubUITestCase {
     field.typeText("Rotate draft")
     if calm {
       tapAtCentre(inbox)
-      wait("Inbox") { probe.exists && probe.label.hasPrefix("sheet=inbox ") }
+      wait("More tools") { probe.exists && probe.label.hasPrefix("sheet=tools ") }
     }
     XCUIDevice.shared.orientation = .landscapeLeft
     idle(2)
@@ -370,8 +421,12 @@ final class HomeUITests: HubUITestCase {
       // The landscape page is still the phone's (F69), so the sheet may stay; it must not come
       // back half-alive. Home is whole and its controls are usable.
       print("CALM-PROOF rotation sheet after turning back: \(probe.exists ? probe.label : "closed")")
-      if probe.exists { tapAtCentre(app.buttons["Close Inbox"]) }
-      wait("Home after the turn") { !probe.exists && projects.exists && inbox.exists }
+      if probe.exists { tapAtCentre(app.buttons["Close More tools"]) }
+      wait("the sheet to close") { !probe.exists }
+      // The draft may take its keyboard back, and the bar steps aside for it (NavA).
+      idle(0.8)
+      putKeyboardAway()
+      wait("Home after the turn") { projects.exists && inbox.exists }
       for control in [projects, inbox] {
         XCTAssertGreaterThanOrEqual(control.frame.height, 44)
         XCTAssertGreaterThanOrEqual(control.frame.width, 44)
@@ -452,5 +507,140 @@ final class HomeUITests: HubUITestCase {
     idle(7)
     launch(["-reopenAfterSeconds", "6"])
     wait("Home after a late relaunch", timeout: 20) { self.onHome }
+  }
+
+  /// Phone Home with real work (ADR 0073 NavA; ADR 0075 F14, F16, F17, F23, F24, F25, F26, F65).
+  /// Runs with `--calm attention`: a plan waiting, a question with changes, two failures in two
+  /// projects and a replayed Antigravity run. Every row opens its object in one tap.
+  func testHomeAttention() throws {
+    try XCTSkipIf(ProcessInfo.processInfo.environment["QA_CALM"] != "attention", "Use --calm attention")
+    launch(["-calmUi", "YES"])
+    func button(_ label: String, prefix: Bool = false) -> XCUIElement {
+      app.webViews.buttons.matching(NSPredicate(format: prefix ? "label BEGINSWITH %@" : "label == %@", label)).firstMatch
+    }
+    let probe = app.staticTexts["sheet-probe"]
+    let homeTab = app.buttons["nav-home"]
+    let projectsTab = app.buttons["nav-projects"]
+    func goHome() {
+      putKeyboardAway()
+      XCTAssertTrue(homeTab.waitForExistence(timeout: 5))
+      homeTab.tap()
+      wait("Home", timeout: 10) { button("View all", prefix: true).exists }
+      idle(0.8)
+    }
+
+    // F17: one direct action with its project, the whole row one 44 pt target.
+    let card = button("Review plan Rhythm · Lesson plan for week two")
+    XCTAssertTrue(card.waitForExistence(timeout: 20), "the plan is Home's one action")
+    XCTAssertGreaterThanOrEqual(card.frame.height, 44)
+    XCTAssertFalse(app.webViews.buttons["Inbox"].exists, "no Inbox label on the phone (NavA)")
+    let settings = button("Settings")
+    XCTAssertTrue(settings.exists, "Settings stays visible on Home")
+    // F16: two recents, unique, none of them the card's thread.
+    let recents = app.webViews.buttons.matching(NSPredicate(format: "label MATCHES %@", ".* (Rhythm|Studio) · (Just now|[0-9]+ (min|h) ago|Yesterday)")).allElementsBoundByIndex
+    print("CALM-PROOF recents \(recents.map(\.label))")
+    XCTAssertLessThanOrEqual(recents.count, 2)
+    XCTAssertFalse(recents.contains { $0.label.hasPrefix("Lesson plan") }, "the card's thread is not repeated")
+    // F17: View all with the actual count.
+    let viewAll = button("View all", prefix: true)
+    XCTAssertTrue(viewAll.exists)
+    print("CALM-PROOF view-all \(viewAll.label)")
+    shot("attention-home")
+
+    // F23 and F24: All work holds work, and a row opens its thread at once, no relay page.
+    tapAtCentre(viewAll)
+    wait("All work", timeout: 10) { probe.exists && probe.label.hasPrefix("sheet=inbox ") }
+    idle(1)
+    shot("attention-all-work")
+    XCTAssertFalse(button("Health", prefix: true).exists, "tools are not work (F24)")
+    func sheetRow(_ title: String, _ words: String) -> XCUIElement {
+      app.webViews.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS %@", title, words)).firstMatch
+    }
+    let failedRow = sheetRow("Tap tempo", "Failed")
+    XCTAssertTrue(failedRow.waitForExistence(timeout: 5))
+    print("CALM-PROOF failed-row \(failedRow.label)")
+    tapAtCentre(failedRow)
+    wait("Tap tempo opens directly", timeout: 15) { !probe.exists && self.field.exists && self.pageText("Claude needs a fresh sign-in").exists }
+    print("CALM-PROOF route R01 failure taps=2")
+    // Seeing the failure for more than a second, and writing a draft beside it (F14).
+    idle(2)
+    clearField()
+    field.tap()
+    field.typeText("ok")
+    goHome()
+
+    // F14: after a relaunch the failure and the draft are both still there.
+    app.terminate()
+    launch(["-calmUi", "YES"])
+    wait("Home again", timeout: 20) { button("View all", prefix: true).exists }
+    tapAtCentre(button("View all", prefix: true))
+    wait("All work again", timeout: 10) { probe.exists && probe.label.hasPrefix("sheet=inbox ") }
+    let both = sheetRow("Tap tempo", "Failed")
+    XCTAssertTrue(both.waitForExistence(timeout: 5))
+    print("CALM-PROOF F14 \(both.label)")
+    XCTAssertTrue(both.label.contains("Failed") && both.label.contains("Unsent draft"), "draft and failure together: \(both.label)")
+    shot("attention-failure-and-draft")
+    tapAtCentre(button("Close All work"))
+    wait("All work to close") { !probe.exists }
+
+    // F65: a run started in a thread shows on Home as one line beside Soot that opens it.
+    projectsTab.tap()
+    // Projects opens with Home's project unfolded and the others folded (F26).
+    let studio = app.webViews.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Studio' AND NOT (label CONTAINS 'actions')")).firstMatch
+    XCTAssertTrue(studio.waitForExistence(timeout: 10))
+    let rehearsal = sheetRow("Arrange a rehearsal", "Antigravity")
+    XCTAssertFalse(rehearsal.exists, "Studio starts folded")
+    shot("attention-projects")
+    tapAtCentre(studio)
+    XCTAssertTrue(rehearsal.waitForExistence(timeout: 5))
+    tapAtCentre(rehearsal)
+    XCTAssertTrue(field.waitForExistence(timeout: 15))
+    clearField()
+    field.tap()
+    field.typeText("Plan the rehearsal")
+    send.tap()
+    wait("the message to be sent", timeout: 20) { self.pageText("Plan the rehearsal").exists }; idle(6)
+    goHome()
+    let running = app.webViews.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Running. Studio")).firstMatch
+    XCTAssertTrue(running.waitForExistence(timeout: 15), "the running line on Home")
+    print("CALM-PROOF F65 \(running.label)")
+    idle(2.5)
+    shot("attention-running")
+    tapAtCentre(running)
+    wait("the run's thread", timeout: 15) { self.field.exists && self.pageText("Plan the rehearsal").exists }
+    print("CALM-PROOF route R01 running taps=1")
+    goHome()
+
+    // F24: More tools, found by a familiar word.
+    tapAtCentre(button("More tools"))
+    wait("More tools", timeout: 10) { probe.exists && probe.label.hasPrefix("sheet=tools ") }
+    idle(1)
+    shot("attention-more-tools")
+    let find = app.webViews.searchFields["Find a tool"].firstMatch
+    XCTAssertTrue(find.waitForExistence(timeout: 5))
+    // The sheet's page is a second window XCUITest cannot hit-test: touch by position, then type.
+    tapAtCentre(find)
+    wait("the keyboard") { self.app.keyboards.firstMatch.exists }
+    app.typeText("quota")
+    XCTAssertTrue(button("Usage and limits", prefix: true).waitForExistence(timeout: 5))
+    XCTAssertFalse(button("Health", prefix: true).exists)
+    tapAtCentre(button("Close More tools"))
+    wait("More tools to close") { !probe.exists }
+
+    // F26: Projects searches every project and keeps its search and folds after a thread.
+    projectsTab.tap()
+    let search = app.webViews.searchFields["Search projects and threads"].firstMatch
+    XCTAssertTrue(search.waitForExistence(timeout: 10))
+    search.tap()
+    search.typeText("tempo")
+    let tempo = sheetRow("Tap tempo", "Claude ·")
+    XCTAssertTrue(tempo.waitForExistence(timeout: 5))
+    XCTAssertFalse(sheetRow("Session notes", "Claude ·").exists)
+    shot("attention-projects-search")
+    tapAtCentre(tempo)
+    XCTAssertTrue(field.waitForExistence(timeout: 15))
+    app.webViews.buttons["Back to Projects"].tap()
+    wait("Projects with its search", timeout: 10) { (search.value as? String) == "tempo" }
+    print("CALM-PROOF F26 search kept")
   }
 }

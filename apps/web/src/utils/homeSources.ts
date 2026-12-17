@@ -162,6 +162,7 @@ export function collectHomeFacts(inputs: HomeInputs): {
         revision: since,
         since,
         actions: answer ? ["answer-on-home", "answer-in-thread"] : ["answer-in-thread"],
+        ...(view?.reason === "plan" || view?.reason === "question" ? { wait: view.reason } : {}),
         ...(answer ? { answer } : {}),
         // The status store's reason is the wait's kind, not words: never show "plan" as a title.
         ...(clean(question ?? WAIT_WORDS[view?.reason ?? ""]) ? { detail: clean(question ?? WAIT_WORDS[view?.reason ?? ""]) } : {})
@@ -181,6 +182,12 @@ export function collectHomeFacts(inputs: HomeInputs): {
         ...(clean(view?.reason) ? { detail: clean(view?.reason) } : {})
       });
     } else if (state === "working") {
+      // A retry does not resolve the failure it retries (F14): both stay until it ends well.
+      const failed = view?.failed ?? (view?.status === "error" ? view.reason : null);
+      if (view && failed !== null) {
+        const since = ms(view.since);
+        facts.push({ ...base, key: `failure:${id}`, kind: "failure", revision: since, since, actions: ["inspect-failure"], ...(clean(failed) ? { detail: clean(failed) } : {}) });
+      }
       const run = running.get(id);
       const since = ms(run?.startedAt ?? view?.since);
       const target = run ? { ...base.target, runId: run.id } : base.target;

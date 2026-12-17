@@ -53,7 +53,8 @@ export async function titleBar(browser, scratch, out) {
       await withCalmPage(browser, hub.base, { name: theme, shot, theme, ready: READY }, async (page) => {
         const { click, header, openMenu, text } = on(page);
         const title = "Rhythm / Practice streaks on the home screen. Thread menu";
-        assert.deepEqual(await header(), [title, "Show inspector", "Up to date"], `${theme}: the title bar at rest`);
+        // ADR 0075 F18: no idle update button; a ready update is news in the Inbox.
+        assert.deepEqual(await header(), [title, "Show inspector"], `${theme}: the title bar at rest`);
         assert.deepEqual(await accessibilityIssues(page), [], `${theme}: at rest`);
         await shot(page, `idle-${theme}`);
         // Empty title bar between the two controls still moves the window (utils/windowDrag.ts).
@@ -204,7 +205,7 @@ export async function titleBar(browser, scratch, out) {
       const { click, header } = on(page);
       const got = await page.evaluate(`(() => { const p = document.querySelector("header [data-usage-pill]"); return p ? p.dataset.usageSignal ?? "shown" : null; })()`);
       assert.equal(got, want, `usage ${name}`);
-      assert.equal((await header()).length, want ? 4 : 3, `usage ${name}: title bar controls`);
+      assert.equal((await header()).length, want ? 3 : 2, `usage ${name}: title bar controls`);
       if (want) {
         await shot(page, `usage-${name}-dark`);
         await click("header [data-usage-pill]");
@@ -250,7 +251,7 @@ export async function titleBar(browser, scratch, out) {
         }
       })()`);
       assert(drag.normal.free && drag.narrow.free && !drag.covered.free, `active drag region ${JSON.stringify(drag)}`);
-      assert.equal(labels.length, 5, `dirty at 95%: ${JSON.stringify(labels)}`);
+      assert.equal(labels.length, 4, `dirty at 95%: ${JSON.stringify(labels)}`);
       assert.deepEqual(await accessibilityIssues(page), [], "dirty at 95%");
       await shot(page, "dirty-warn-dark");
       await page.cdp("Network.enable");

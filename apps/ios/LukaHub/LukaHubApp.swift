@@ -300,6 +300,18 @@ struct SettingsView: View {
           Text("Your Mac's Tailscale address. Tailscale on this iPhone handles the sign-in.")
         }
 
+        // Updates live in Settings (ADR 0075 F18): only when one is ready, never an idle button.
+        if let update = model.hubUpdate {
+          Section("Hub update") {
+            LabeledContent("Ready", value: update)
+            Button("Review update") {
+              dismiss()
+              model.reviewHubUpdate()
+            }
+            .accessibilityIdentifier("settings-review-update")
+          }
+        }
+
         Section {
           Button("Reload the hub") {
             model.reload()
