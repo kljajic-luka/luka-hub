@@ -1,0 +1,58 @@
+{
+  "reducedMotion": false,
+  "follow": {
+    "reducedMotion": false,
+    "opened": {
+      "maxMove": 0.7,
+      "turns": 301
+    },
+    "follow": {
+      "frames": 241,
+      "moved": 272,
+      "maxFrameMove": 5,
+      "jumps": 0,
+      "maxJerk": 4,
+      "maxGap": 39,
+      "endGap": 1
+    },
+    "held": {
+      "how": "touch",
+      "gliding": true,
+      "line": "commit invalidates it and every run star",
+      "maxShift": 0,
+      "samples": 380,
+      "scrolled": 0,
+      "grewPx": 442,
+      "dock": true,
+      "attempts": 1
+    },
+    "dock": {
+      "x": 352.5,
+      "y": 708.75,
+      "w": 45,
+      "h": 44
+    },
+    "resumed": {
+      "frames": 121,
+      "moved": 164,
+      "maxFrameMove": 6,
+      "jumps": 0,
+      "maxJerk": 3,
+      "maxGap": 46,
+      "endGap": 5,
+      "dockGone": true
+    },
+    "selected": {
+      "how": "selection",
+      "gliding": false,
+      "line": "only the lockfile keeps the key stable u",
+      "maxShift": 0,
+      "samples": 193,
+      "scrolled": 0,
+      "grewPx": 220,
+      "dock": true,
+      "kept": true
+    }
+  },
+  "problems": []
+}

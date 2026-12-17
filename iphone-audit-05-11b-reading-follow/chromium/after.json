@@ -1,0 +1,77 @@
+{
+  "reducedMotion": false,
+  "follow": {
+    "follow": {
+      "frames": 241,
+      "moved": 151,
+      "maxFrameMove": 3,
+      "jumps": 0,
+      "maxJerk": 2,
+      "maxGap": 26,
+      "endGap": 0
+    },
+    "held": {
+      "how": "touch",
+      "gliding": true,
+      "line": "hashes the whole repository so any commi",
+      "maxShift": 0,
+      "samples": 373,
+      "scrolled": 0,
+      "grewPx": 285,
+      "dock": true
+    },
+    "dock": {
+      "x": 352.5,
+      "y": 708.75,
+      "w": 45,
+      "h": 44
+    },
+    "resumed": {
+      "frames": 121,
+      "moved": 55,
+      "maxFrameMove": 3,
+      "jumps": 0,
+      "maxJerk": 2,
+      "maxGap": 26,
+      "endGap": 0,
+      "dockGone": true
+    },
+    "selected": {
+      "how": "selection",
+      "gliding": false,
+      "line": "commit invalidates it and every run star",
+      "maxShift": 0,
+      "samples": 188,
+      "scrolled": 0,
+      "grewPx": 169,
+      "dock": true,
+      "kept": true
+    }
+  },
+  "reading390": {
+    "frames": 1124,
+    "finished": true,
+    "rewraps": 0,
+    "rewrapsWhileStreaming": 0,
+    "rewrapsAtFinish": 0,
+    "examples": [],
+    "labels": [
+      "",
+      "yaml"
+    ],
+    "tail": " space, so it must still be flushed at the end of the stream"
+  },
+  "reading1440": {
+    "frames": 1120,
+    "finished": true,
+    "rewraps": 0,
+    "rewrapsWhileStreaming": 0,
+    "rewrapsAtFinish": 0,
+    "examples": [],
+    "labels": [
+      "",
+      "yaml"
+    ],
+    "tail": " space, so it must still be flushed at the end of the stream"
+  }
+}

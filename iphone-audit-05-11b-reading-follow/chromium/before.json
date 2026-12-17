@@ -1,0 +1,223 @@
+{
+  "reducedMotion": false,
+  "follow": {
+    "follow": {
+      "frames": 241,
+      "moved": 156,
+      "maxFrameMove": 26,
+      "jumps": 12,
+      "maxJerk": 26,
+      "maxGap": 26,
+      "endGap": 0
+    },
+    "held": {
+      "how": "touch",
+      "gliding": false,
+      "line": "hashes the whole repository so any commi",
+      "maxShift": 285,
+      "samples": 383,
+      "scrolled": 285,
+      "grewPx": 285,
+      "dock": false
+    },
+    "dock": null,
+    "resumed": null,
+    "selected": {
+      "how": "selection",
+      "gliding": false,
+      "line": "repository so any commit invalidates it ",
+      "maxShift": 104,
+      "samples": 190,
+      "scrolled": 104,
+      "grewPx": 104,
+      "dock": false,
+      "kept": true
+    }
+  },
+  "reading390": {
+    "frames": 1122,
+    "finished": true,
+    "rewraps": 806,
+    "rewrapsWhileStreaming": 806,
+    "rewrapsAtFinish": 0,
+    "examples": [
+      {
+        "word": "so",
+        "at": 7,
+        "from": [
+          3,
+          332.9
+        ],
+        "to": [
+          29,
+          0
+        ],
+        "final": false
+      },
+      {
+        "word": "any",
+        "at": 8,
+        "from": [
+          29,
+          0
+        ],
+        "to": [
+          29,
+          22.4
+        ],
+        "final": false
+      },
+      {
+        "word": "commit",
+        "at": 9,
+        "from": [
+          29,
+          31.3
+        ],
+        "to": [
+          29,
+          53.7
+        ],
+        "final": false
+      },
+      {
+        "word": "invalidates",
+        "at": 10,
+        "from": [
+          29,
+          92.5
+        ],
+        "to": [
+          29,
+          115
+        ],
+        "final": false
+      },
+      {
+        "word": "it",
+        "at": 11,
+        "from": [
+          29,
+          177.2
+        ],
+        "to": [
+          29,
+          199.6
+        ],
+        "final": false
+      },
+      {
+        "word": "and",
+        "at": 12,
+        "from": [
+          29,
+          191
+        ],
+        "to": [
+          29,
+          213.5
+        ],
+        "final": false
+      }
+    ],
+    "labels": [
+      "",
+      "y",
+      "yaml"
+    ],
+    "tail": " space, so it must still be flushed at the end of the stream"
+  },
+  "reading1440": {
+    "frames": 1123,
+    "finished": true,
+    "rewraps": 457,
+    "rewrapsWhileStreaming": 457,
+    "rewrapsAtFinish": 0,
+    "examples": [
+      {
+        "word": "every",
+        "at": 13,
+        "from": [
+          27,
+          0
+        ],
+        "to": [
+          3,
+          522
+        ],
+        "final": false
+      },
+      {
+        "word": "every",
+        "at": 13,
+        "from": [
+          3,
+          522
+        ],
+        "to": [
+          27,
+          0
+        ],
+        "final": false
+      },
+      {
+        "word": "run",
+        "at": 14,
+        "from": [
+          27,
+          0
+        ],
+        "to": [
+          27,
+          41.6
+        ],
+        "final": false
+      },
+      {
+        "word": "starts",
+        "at": 15,
+        "from": [
+          27,
+          26.5
+        ],
+        "to": [
+          27,
+          68.1
+        ],
+        "final": false
+      },
+      {
+        "word": "cold.",
+        "at": 16,
+        "from": [
+          27,
+          69.6
+        ],
+        "to": [
+          27,
+          111.2
+        ],
+        "final": false
+      },
+      {
+        "word": "Hashing",
+        "at": 17,
+        "from": [
+          27,
+          107.1
+        ],
+        "to": [
+          27,
+          148.7
+        ],
+        "final": false
+      }
+    ],
+    "labels": [
+      "",
+      "y",
+      "yaml"
+    ],
+    "tail": " space, so it must still be flushed at the end of the stream"
+  }
+}

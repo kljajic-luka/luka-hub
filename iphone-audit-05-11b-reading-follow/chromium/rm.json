@@ -1,0 +1,54 @@
+{
+  "reducedMotion": true,
+  "follow": {
+    "reducedMotion": true,
+    "follow": {
+      "frames": 241,
+      "moved": 299,
+      "maxFrameMove": 39,
+      "jumps": 22,
+      "maxJerk": 39,
+      "maxGap": 39,
+      "endGap": 0
+    },
+    "held": {
+      "how": "touch",
+      "gliding": false,
+      "line": "repository so any commit invalidates it ",
+      "maxShift": 0,
+      "samples": 377,
+      "scrolled": 0,
+      "grewPx": 441,
+      "dock": true,
+      "attempts": 1
+    },
+    "dock": {
+      "x": 352.5,
+      "y": 708.75,
+      "w": 45,
+      "h": 44
+    },
+    "resumed": {
+      "frames": 122,
+      "moved": 169,
+      "maxFrameMove": 39,
+      "jumps": 12,
+      "maxJerk": 39,
+      "maxGap": 39,
+      "endGap": 0,
+      "dockGone": true
+    },
+    "selected": {
+      "how": "selection",
+      "gliding": false,
+      "line": "and every run starts cold. Hashing only ",
+      "maxShift": 0,
+      "samples": 190,
+      "scrolled": 0,
+      "grewPx": 221,
+      "dock": true,
+      "kept": true
+    }
+  },
+  "problems": []
+}

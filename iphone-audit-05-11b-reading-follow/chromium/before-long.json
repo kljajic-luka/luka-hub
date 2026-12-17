@@ -1,0 +1,51 @@
+{
+  "reducedMotion": false,
+  "follow": {
+    "reducedMotion": false,
+    "opened": {
+      "maxMove": 0.7,
+      "turns": 301
+    },
+    "follow": {
+      "frames": 241,
+      "moved": -6,
+      "maxFrameMove": 6,
+      "jumps": 0,
+      "maxJerk": 6,
+      "maxGap": 39,
+      "endGap": 0
+    },
+    "held": {
+      "how": "touch",
+      "gliding": false,
+      "line": "The cache key hashes the whole repositor",
+      "maxShift": 442,
+      "samples": 394,
+      "scrolled": 442,
+      "grewPx": 442,
+      "dock": false,
+      "attempts": 1
+    },
+    "dock": null,
+    "resumed": null,
+    "selected": {
+      "how": "selection",
+      "gliding": false,
+      "line": "repository so any commit invalidates it ",
+      "maxShift": 220,
+      "samples": 200,
+      "scrolled": 220,
+      "grewPx": 220,
+      "dock": false,
+      "kept": true
+    }
+  },
+  "problems": [
+    "long history: the newest turn moved 0.7 px while older turns mounted",
+    "resting finger: no glide was in flight when the finger landed",
+    "resting finger: the first visible line moved 442 px",
+    "resting finger: Jump to latest did not show for unread output",
+    "Jump to latest was not there to tap",
+    "selection: the first visible line moved 220 px"
+  ]
+}
