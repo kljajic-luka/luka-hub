@@ -29,6 +29,15 @@ final class SheetModel: ObservableObject {
   )
 
   @Published private var session = SheetSession()
+  let discovery = DiscoveryPresenter()
+  var canShowDiscovery: Bool { !session.settingsWanted }
+  var discoveryOnScreen: Bool { session.onScreen == .discovery }
+  func showDiscovery() {
+    if !isPresented { onPresent?() }
+    session.showDiscovery()
+  }
+  func hideDiscovery() { session.hideDiscovery() }
+
   /// The page's sheet, Settings, or one of them still leaving (ADR 0075 F36).
   var isPresented: Bool { session.isActive }
   var hostsWebView: Bool { session.hostsWebView }
@@ -124,7 +133,9 @@ final class SheetModel: ObservableObject {
   /// The sheet finished leaving. Tells the page once, and only when the reader closed it.
   func didDismiss() {
     if session.hostsWebView { lastLeave = (webInSheet ? "sheet" : "page") + (cover != nil ? "+cover" : "") }
+    let wasDiscovery = discoveryOnScreen
     let dismissed = session.didDismiss()
+    if wasDiscovery { discovery.didDismiss() }
     if session.coverID == nil { cover = nil }
     if let dismissed { post(["type": "dismissed", "id": dismissed]) }
   }
@@ -235,6 +246,8 @@ struct NativeSheets<Settings: View>: ViewModifier {
       switch kind {
       case .web: SheetContent(model: model)
       case .settings: settings()
+      case .discovery:
+        if let nav = model.discovery.controller { DiscoverySurface(navigation: nav) }
       }
     }
   }

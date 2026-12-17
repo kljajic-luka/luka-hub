@@ -63,7 +63,7 @@ export async function titleBar(browser, scratch, out) {
 
         await openMenu();
         const rows = await page.evaluate(`[...document.querySelectorAll('[role="menu"] [role^="menuitem"]')].map((el) => el.dataset.menuItem)`);
-        assert.deepEqual(rows, ["rename", "pin", "density", "sound", "search", "usage", "auto-runs", "friction"], `${theme}: menu rows`);
+        assert.deepEqual(rows, ["rename", "pin", "changes", "density"], `${theme}: menu rows`);
         assert.deepEqual(await accessibilityIssues(page), [], `${theme}: menu open`);
         await shot(page, `menu-${theme}`);
         if (theme === "light") return;
@@ -74,11 +74,11 @@ export async function titleBar(browser, scratch, out) {
         await page.press("ArrowDown");
         assert.equal(await focused(), "pin");
         await page.press("End");
-        assert.equal(await focused(), "friction");
+        assert.equal(await focused(), "density");
         await page.press("ArrowDown");
         assert.equal(await focused(), "rename");
-        await page.press("s");
-        assert.equal(await focused(), "sound");
+        await page.press("c");
+        assert.equal(await focused(), "changes");
         await page.press("Escape");
         await page.sleep(250);
         assert.equal(await focused(), "title-menu", "Esc returns to the title");
@@ -98,14 +98,6 @@ export async function titleBar(browser, scratch, out) {
         assert.match(await text(item("density")), /Summary/, "⌃O cycles the same setting");
         await click(item("density"));
         assert.match(await text(item("density")), /Normal/);
-
-        // Sounds.
-        const sound = () => page.evaluate(`document.querySelector(${JSON.stringify(item("sound"))}).getAttribute("aria-checked")`);
-        const before = await sound();
-        await click(item("sound"));
-        assert.notEqual(await sound(), before);
-        await click(item("sound"));
-        assert.equal(await sound(), before);
 
         // Rename: Esc keeps the name, Enter saves it, the sidebar follows.
         await click(item("rename"));
@@ -137,37 +129,30 @@ export async function titleBar(browser, scratch, out) {
         await click(item("pin"));
         await page.sleep(300);
 
-        // Search, usage and the flag each open what the old title bar opened. The flag and Auto-runs
-        // open the one card (ADR 0065): the flag on its input.
-        await openMenu();
-        await click(item("search"));
-        await page.waitFor('[role="combobox"]');
-        await page.press("Escape");
-        await page.sleep(250);
-        await openMenu();
-        await click(item("usage"));
+        // Global rows left the title menu. Search them in the real palette, then send
+        // Return to its selected row, rather than invoking the command callback in a probe.
+        const search = async (value, target) => {
+          await page.press("Meta+k");
+          await page.waitFor('[role="combobox"]');
+          await page.type('[role="combobox"]', value);
+          await page.waitFor(`[data-command="${target}"][aria-selected="true"]`);
+          await page.press("Enter");
+        };
+        await search(">usage", "usage");
         await page.waitFor('[aria-label="Usage across accounts"]');
         assert.match(await text('[aria-label="Usage across accounts"]'), /22%/);
         await shot(page, "usage-on-demand-dark");
         await page.press("Escape");
         await page.sleep(250);
-        assert.equal(await focused(), "title-menu", "usage gives the focus back");
-        await openMenu();
-        await click(item("friction"));
+        await search(">this got in my way", "friction");
         await page.waitFor('.glance-card textarea[aria-label="What should be fixed?"]');
-        assert.equal(await page.evaluate("document.activeElement?.getAttribute('aria-label')"), "What should be fixed?", "the flag puts the caret in the card's input");
+        assert.equal(await page.evaluate("document.activeElement?.getAttribute('aria-label')"), "What should be fixed?");
         await page.press("Escape");
         await page.sleep(250);
-        assert.equal(await focused(), "title-menu", "the card gives the focus back");
-        if (rows.includes("auto-runs")) {
-          await openMenu();
-          await click(item("auto-runs"));
-          await page.waitFor(".glance-card");
-          await shot(page, "auto-runs-on-demand-dark");
-          await page.press("Escape");
-          await page.sleep(300);
-          assert.equal(await focused(), "title-menu", "the card gives the focus back");
-        }
+        await search(">auto-runs", "auto-runs");
+        await page.waitFor(".glance-card");
+        await page.press("Escape");
+        await page.sleep(300);
 
         // The inspector button under a real click, and its shortcut.
         await click('header button[aria-pressed][aria-label="Show inspector"]');

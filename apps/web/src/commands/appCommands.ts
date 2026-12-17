@@ -65,6 +65,9 @@ export interface CommandState {
   sidebarCollapsed: boolean;
   /** A thread is open, so commands about it make sense. */
   inThread: boolean;
+  /** A real saved conversation, not its unsent Home draft. */
+  hasThread?: boolean;
+  hasDraftText?: boolean;
   /** The open thread is a brainstorm (a walk, with the Say-Back; ADR 0042). */
   brainstorm?: boolean;
   /** Luka marked this thread "I had to re-explain myself" (ADR 0042 decision 14). */
@@ -82,6 +85,9 @@ export interface CommandState {
 
 export interface CommandActions {
   openPalette: () => void;
+  openSettings?: () => void;
+  openTool?: (key: "brief" | "ci" | "tidy" | "update") => void;
+  tidyPrompt?: () => void;
   openChain: (chainId: string) => void;
   goHome: () => void;
   newThread: () => void;
@@ -128,6 +134,14 @@ export function buildCommands(s: CommandState, actions: () => CommandActions): A
   const list: AppCommand[] = [
     { id: "search", group: "Navigation", label: "Search or jump to", menuTitle: "Search or Jump To…", menu: "view", section: 0, shortcut: cmd("KeyK"), menuOnly: true, run: () => actions().openPalette() },
 
+    ...(s.calmUi ? [
+      ...(s.macInbox ? ([["brief", "Morning brief"], ["ci", "CI and reviews"], ["tidy", "Weekly tidy up"], ["update", "Hub update"]] as const).map(([key, label]): AppCommand => ({
+        id: "tool-" + key, group: "View", label, menu: "go", section: 2, run: () => actions().openTool?.(key)
+      })) : []),
+      { id: "settings", group: "Preferences", label: "Settings", hint: "Preferences for this device", menu: "view", section: 3, run: () => actions().openSettings?.() },
+      ...(s.inThread ? [{ id: "tidy-prompt", group: "Capture", label: "Tidy up", hint: s.hasDraftText ? "Refine this draft" : "Write or dictate a draft first", menu: "agent", section: 0, run: () => actions().tidyPrompt?.() } satisfies AppCommand] : [])
+    ] satisfies AppCommand[] : []),
+
     ...s.chains.map((c): AppCommand => ({ id: `chain-${c.id}`, group: "Review chains", label: c.label, hint: c.description, menuTitle: `${c.label}…`, menu: "agent", section: 2, submenu: "Review Chains", advanced: true, run: () => actions().openChain(c.id) })),
 
     { id: "home", group: "Navigation", label: s.macInbox ? "Inbox" : "Go home", menuTitle: s.macInbox ? "Inbox" : "Home", ...(s.macInbox ? { shortcut: cmd("Digit1") } : {}), menu: "go", section: 0, run: () => actions().goHome() },
@@ -167,7 +181,7 @@ export function buildCommands(s: CommandState, actions: () => CommandActions): A
     { id: "agent-claude", group: "Agents", label: "Switch to Claude", menu: "agent", section: 0, run: () => actions().selectAgent("claude") },
     { id: "agent-agy", group: "Agents", label: "Switch to Antigravity", menu: "agent", section: 0, run: () => actions().selectAgent("antigravity") },
     // With Calm UI the reply's Hand off button is a row of its ⋯ menu; ⇧⌘H goes straight to it.
-    ...(s.calmUi && s.inThread
+    ...(s.calmUi && (s.hasThread ?? s.inThread)
       ? [{ id: "hand-off", group: "Agents", label: "Hand off the latest reply", hint: "Pick who continues", menuTitle: "Hand Off Latest Reply…", menu: "agent", section: 0, shortcut: cmd("KeyH", { shift: true }), run: () => actions().handOffLatest?.() } satisfies AppCommand]
       : []),
     ...s.personas.map((p): AppCommand => ({ id: `persona-${p.id}`, group: "Agents", label: `Ask ${p.handle}`, hint: p.role, menu: "agent", section: 1, advanced: true, run: () => actions().selectAgent("persona", p.id) })),
@@ -215,8 +229,8 @@ export function buildCommands(s: CommandState, actions: () => CommandActions): A
       ? [{ id: "usage", group: "View", label: "Usage and limits", hint: "5-hour and weekly windows, all accounts", menuTitle: "Usage and Limits", menu: "view", section: 2, run: () => actions().openUsage?.() } satisfies AppCommand]
       : []),
     // ⌃O, as in Claude Code desktop. Not ⌘O: that is Open in Mac apps.
-    ...(s.inThread
-      ? [{ id: "transcript-detail", group: "View", label: "Change transcript detail", menuTitle: "Change Transcript Detail", menu: "view", section: 2, shortcut: { code: "KeyO", ctrl: true }, run: () => actions().cycleDensity() } satisfies AppCommand]
+    ...((s.hasThread ?? s.inThread)
+      ? [{ id: "transcript-detail", group: "View", label: s.calmUi ? "Transcript density" : "Change transcript detail", menuTitle: s.calmUi ? "Transcript Density" : "Change Transcript Detail", menu: "view", section: 2, shortcut: { code: "KeyO", ctrl: true }, run: () => actions().cycleDensity() } satisfies AppCommand]
       : []),
 
     { id: "toggle-theme", group: "Preferences", label: s.theme === "dark" ? "Light appearance" : "Dark appearance", menuTitle: s.theme === "dark" ? "Use Light Appearance" : "Use Dark Appearance", menu: "view", section: 3, run: () => actions().toggleTheme() },
