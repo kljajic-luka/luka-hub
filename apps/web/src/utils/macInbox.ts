@@ -1,4 +1,4 @@
-import type { HomeFactKind, HomeFilter, HomeProjection, HomeRow } from "./homeState.ts";
+import type { HomeFactKind, HomeFilter, HomeProjection, HomeRow, HomeSourceId } from "./homeState.ts";
 import { leadFact, routeOf, type AttentionRoute } from "./homeAttention.ts";
 import { getAgentVisual } from "./format.ts";
 import type { ProjectCompany, ThreadRecord, WorkspaceWithMeta } from "../types.ts";
@@ -41,6 +41,8 @@ export interface Entry {
   row?: HomeRow;
   /** Where a tap on a work row goes on the phone: the object itself (F23). */
   route?: AttentionRoute;
+  /** The failed thread this row holds: it can be dismissed from the row too (F14). */
+  failure?: { threadId: string };
   company?: ProjectCompany;
   date?: string;
   filters: HomeFilter[];
@@ -79,6 +81,7 @@ export function inboxEntries(
     // A row about an engine names the engine, not a reading ("Claude usage", not "5h 95%").
     const agent = !thread && row.target?.agent ? getAgentVisual(row.target.agent).shortName : null;
     const usage = agent && row.facts[0]?.kind.startsWith("usage");
+    const failed = row.facts.find((f) => f.kind === "failure" && f.target?.threadId)?.target?.threadId;
     entries.push({
       key: row.key,
       title: thread?.title || (usage ? agent + " usage" : row.facts[0]?.detail) || labels,
@@ -86,6 +89,7 @@ export function inboxEntries(
       group: "work",
       row,
       route: routeOf(leadFact(row)),
+      ...(failed ? { failure: { threadId: failed } } : {}),
       filters
     });
   }
@@ -115,6 +119,36 @@ export function inboxEntries(
   page("digest", "Brain digest", "Review suggestions", "tool");
   page("tidy", "Weekly tidy up", "Archive or restore threads", "tool");
   return entries;
+}
+
+/** A source in words, for "Checking threads and usage…". */
+const SOURCE_WORDS: Record<HomeSourceId, string> = {
+  threads: "threads",
+  activity: "activity",
+  worktrees: "changes",
+  drafts: "drafts",
+  autoRuns: "auto-runs",
+  health: "engines",
+  usage: "usage",
+  brief: "the brief"
+};
+
+/** "Checking threads and usage…", or null when every required source is current. */
+export function checkingLine(state: HomeProjection): string | null {
+  const words = [...new Set(state.checking.map((id) => SOURCE_WORDS[id]))];
+  if (!words.length) return null;
+  const list = words.length === 1 ? words[0] : words.slice(0, -1).join(", ") + " and " + words.at(-1);
+  return "Checking " + list + "…";
+}
+
+/**
+ * What an empty Mac Inbox or phone All work says (CU16): never "Nothing needs you." while a
+ * required source is loading, stale or offline, since the list cannot know yet. `filter` names
+ * the filter in view, or null for All.
+ */
+export function emptyLine(state: HomeProjection | null | undefined, filter: string | null): string {
+  if (!state) return "Loading…";
+  return checkingLine(state) ?? (filter ? "Nothing in " + filter + "." : "Nothing needs you.");
 }
 
 /** Work and fresh reports: the Mac Inbox queue and phone View all, and the count Home shows. */

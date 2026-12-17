@@ -234,10 +234,14 @@ export function phoneHome(
       }
     : null;
 
-  // Up to two unique recent threads, skipping the card's and the running one (F16).
+  // Up to two unique recent threads, skipping the card's and the running one (F16), and every
+  // thread that needs Luka: a failed or waiting thread lives in View all with its state, never
+  // here as a plain row that hides it.
   const shown = new Set<string>();
   if (primary?.route.to === "thread" || primary?.route.to === "changes") shown.add(primary.route.threadId);
   if (running) shown.add(running.threadId);
+  for (const row of rows)
+    for (const f of row.facts) if (f.target?.threadId && TONE[f.kind] !== "quiet") shown.add(f.target.threadId);
   const recents = [...threads]
     .filter((t) => !t.archivedAt && !t.autoRunId && !shown.has(t.id))
     .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt) || (a.id < b.id ? -1 : 1))
@@ -245,6 +249,14 @@ export function phoneHome(
     .slice(0, 2)
     .map((thread) => ({ thread, context: [names.project(thread.workspaceId), ago(thread.updatedAt, now)].filter(Boolean).join(" · ") }));
   return { primary, running, recents };
+}
+
+/**
+ * Whether a thread still holds a failure Luka has not settled (F14): it failed, or a retry of it is
+ * running. Its failure card then offers Dismiss.
+ */
+export function failureHeld(s: { status: string; failed?: string | null } | undefined): boolean {
+  return s?.status === "error" || Boolean(s?.failed);
 }
 
 /** "Just now", "12 min ago", "3 h ago", "Yesterday", "4 days ago", then the date. */

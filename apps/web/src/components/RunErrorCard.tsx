@@ -23,6 +23,11 @@ interface RunErrorCardProps {
   calm?: boolean;
   /** Calm UI: the hand-off details, opened from the card. Absent where there is no one to hand to. */
   handoff?: RecoveryHandoff | null;
+  /**
+   * Present while the thread still holds this failure (ADR 0075 F14): Dismiss settles it, so Home
+   * and the Inbox let it go. The card stays in the thread as a record.
+   */
+  onDismiss?: () => void;
 }
 
 export interface RecoveryHandoff {
@@ -44,7 +49,8 @@ export function RunErrorCard({
   wall,
   onAction,
   calm = false,
-  handoff
+  handoff,
+  onDismiss
 }: RunErrorCardProps) {
   const parsed = classifyRunError(rawError, {
     agent,
@@ -55,16 +61,32 @@ export function RunErrorCard({
   });
 
   const connection = useClaudeConnection();
+  // Quiet, on the Details line: settling a failure is never the card's lead action.
+  const dismiss = onDismiss && (
+    <button type="button" data-recovery-action="dismiss" onClick={onDismiss} className={RUN_ERROR_BUTTON + " btn-ghost"}>
+      Dismiss
+    </button>
+  );
   if (agent === "claude" && parsed.kind === "auth" && connection && connection.status.state !== "unavailable") {
-    return <ClaudeRecovery place="turn" review={review} />;
+    return (
+      <>
+        <ClaudeRecovery place="turn" review={review} />
+        {dismiss && <div className="mt-2">{dismiss}</div>}
+      </>
+    );
   }
   if (wall && isQuotaWall(parsed.kind, agent)) {
-    return <QuotaWallCard agent={agent ?? ""} rawDetail={parsed.rawDetail} busy={busy} wall={wall} />;
+    return (
+      <>
+        <QuotaWallCard agent={agent ?? ""} rawDetail={parsed.rawDetail} busy={busy} wall={wall} />
+        {dismiss && <div className="mt-2">{dismiss}</div>}
+      </>
+    );
   }
   if (calm) {
     const actions = calmRecoveryActions(parsed, { canHandOff: Boolean(handoff) });
     return (
-      <RunErrorFrame headline={parsed.headline} rawDetail={parsed.rawDetail} data-recovery-card="">
+      <RunErrorFrame headline={parsed.headline} rawDetail={parsed.rawDetail} aside={dismiss} data-recovery-card="">
         <p className="mt-0.5 text-meta leading-snug text-fg-2">{parsed.summary}</p>
         {actions.length > 0 && (
           <div className="mt-2.5 flex flex-wrap items-center gap-2">
@@ -102,7 +124,7 @@ export function RunErrorCard({
     );
   }
   return (
-    <RunErrorFrame headline={parsed.headline} rawDetail={parsed.rawDetail}>
+    <RunErrorFrame headline={parsed.headline} rawDetail={parsed.rawDetail} aside={dismiss}>
       <p className="mt-0.5 text-meta leading-snug text-fg-2">{parsed.summary}</p>
       {parsed.actions.length > 0 && (
         <div className="mt-2.5 flex flex-wrap items-center gap-2">

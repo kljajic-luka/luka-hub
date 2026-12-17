@@ -138,6 +138,8 @@ interface MessageListProps {
   onRunErrorAction?: (msg: ThreadMessage, action: RunErrorAction) => void;
   /** Calm UI: the hand-off details of one failed turn's recovery card (the latest). */
   recoveryHandoff?: (RecoveryHandoff & { messageId: string }) | null;
+  /** Present while the thread holds a failure Luka has not settled: its latest failed turn offers Dismiss (F14). */
+  onDismissFailure?: () => void;
   /** Out of usage (agents plan, slice d): the best engine to carry a stopped request on, and how it is sent. */
   quotaTargetFor?: (from: string) => WallTarget | null;
   onQuotaSend?: (msg: ThreadMessage, agent: AccountAgentId, prompt: string) => void;
@@ -229,6 +231,8 @@ interface MessageRowProps {
   distilling?: boolean;
   onRunErrorAction?: (msg: ThreadMessage, action: RunErrorAction) => void;
   recoveryHandoff?: RecoveryHandoff | null;
+  /** The thread still holds this turn's failure: the card offers Dismiss (ADR 0075 F14). */
+  onDismissFailure?: () => void;
   /** The message is the last one in the thread. */
   isLastMessage?: boolean;
   quotaTargetFor?: (from: string) => WallTarget | null;
@@ -321,6 +325,7 @@ const MessageRow = memo(function MessageRow({
   distilling,
   onRunErrorAction,
   recoveryHandoff,
+  onDismissFailure,
   isLastMessage,
   quotaTargetFor,
   onQuotaSend,
@@ -719,6 +724,7 @@ const MessageRow = memo(function MessageRow({
           busy={busy}
           calm={calm}
           handoff={recoveryHandoff}
+          onDismiss={onDismissFailure}
           wall={meta.error && quotaTargetFor && onQuotaSend ? {
             threadId: msg.threadId,
             messageId: msg.id,
@@ -1148,6 +1154,7 @@ export function MessageList({
   distilling,
   onRunErrorAction,
   recoveryHandoff,
+  onDismissFailure,
   quotaTargetFor,
   onQuotaSend,
   onQuotaHubSent,
@@ -1162,6 +1169,9 @@ export function MessageList({
   onUseCommandOutput
 }: MessageListProps) {
   const { list, start, requested } = useThreadHistory(messages, eagerHistory, mountHistory ?? null, onHistoryMount);
+  const stableDismissFailure = useStable(onDismissFailure);
+  // The thread's failure is its latest failed turn: only that card offers Dismiss (F14).
+  const failedTurnId = onDismissFailure ? messages.findLast((m) => m.metadata?.error || m.metadata?.interrupted)?.id : undefined;
   const [grokReplyDrafts, setGrokReplyDrafts] = useState<Record<string, string>>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [capturingState, setCapturingState] = useState<{
@@ -1383,6 +1393,7 @@ export function MessageList({
             distilling={distilling}
             onRunErrorAction={stableRunErrorAction}
             recoveryHandoff={recoveryHandoff && recoveryHandoff.messageId === msg.id ? recoveryHandoff : undefined}
+            onDismissFailure={msg.id === failedTurnId ? stableDismissFailure : undefined}
             // Only a failed turn reads these, so a usage poll leaves the other turns alone.
             isLastMessage={msg.metadata?.error ? idx === messages.length - 1 : undefined}
             quotaTargetFor={msg.metadata?.error ? quotaTargetFor : undefined}

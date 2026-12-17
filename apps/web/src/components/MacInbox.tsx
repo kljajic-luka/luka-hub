@@ -4,7 +4,7 @@ import { ChevronLeft, ChevronRight, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { fetchWatchReviews, type WatchReading } from "../utils/watchApi.ts";
 import { reconcileSelection, type HomeFilter } from "../utils/homeState.ts";
-import { attentionEntries, factTitle, inboxEntries, reviewLink, scopedThread, toolMatches, type Entry, type InboxNews } from "../utils/macInbox.ts";
+import { attentionEntries, checkingLine, emptyLine, factTitle, inboxEntries, reviewLink, scopedThread, toolMatches, type Entry, type InboxNews } from "../utils/macInbox.ts";
 import type { AttentionRoute } from "../utils/homeAttention.ts";
 import { getAgentVisual } from "../utils/format.ts";
 import { useCompanies, ProjectCard } from "./ProjectCards.tsx";
@@ -298,9 +298,10 @@ function Queue(p: MacProps & { detailBack: { current: (() => void) | null } }) {
   const [filter, setFilter] = useState<HomeFilter>(request ? "all" : (memory.filter ?? "all"));
   const state = p.homeState;
   const entries = state ? inboxEntries(state, p.workspaces, p.threads, companies.projects, p.openedBriefDate, p.recent, news) : [];
+  const checking = state && checkingLine(state);
   for (const entry of entries) {
     if (entry.key === "ci" && entry.group === "tool") entry.note = watch.summary;
-    if (entry.key === "health" && state?.checking.length) entry.note = "Checking " + state.checking.join(", ");
+    if (entry.key === "health" && checking) entry.note = checking;
     const job = jobs.find((j) => entry.key === "auto:" + j.key || ("runId" in j && entry.key === "auto-run:" + j.runId));
     if (job) entry.title = job.title;
   }
@@ -438,7 +439,8 @@ function Queue(p: MacProps & { detailBack: { current: (() => void) | null } }) {
         >
           {!listed.length && (
             <div className="space-y-3 p-3">
-              <p>{state ? (filter === "all" ? "Nothing needs you." : "Nothing in " + filters[filter] + ".") : "Loading…"}</p>
+              {/* Never a false all clear while a source is still loading or offline (CU16). */}
+              <p role="status">{emptyLine(state, filter === "all" ? null : filters[filter])}</p>
               {filter === "autoRuns" && !p.autoRunState?.glance && <p>Supervisor unavailable.</p>}
               {/* Two separate targets with room between them (S03). */}
               <div className="flex flex-wrap gap-3">
@@ -461,34 +463,68 @@ function Queue(p: MacProps & { detailBack: { current: (() => void) | null } }) {
               </div>
             </div>
           )}
-          {rows.map((r) => (
-            <button
-              key={r.key}
-              data-inbox-entry={r.key}
-              data-inbox-group={r.group}
-              aria-current={p.phone ? undefined : r.key === selected}
-              tabIndex={r.key === (selected ?? keys[0]) ? 0 : -1}
-              onFocus={() => choose(r.key)}
-              onClick={() => {
-                choose(r.key);
-                if (r.date) p.onReadBrief(r.date);
-                // The phone opens the object itself; only a report has a page to read (F23).
-                if (p.phone && !(r.route && openRoute(p, r.route))) setDetail(true);
-              }}
-              className={
-                "flex w-full items-center gap-2 rounded-lg px-3 py-2.5 text-left " +
-                (r.key === "tools" ? "mt-2 border-t border-hairline pt-3 text-fg-2 " : "") +
-                // A touch screen keeps no selected look between taps (F25).
-                (p.phone ? "active:bg-surface-hover" : r.key === selected ? "bg-surface-selected" : "hover:bg-surface-hover")
-              }
-            >
-              <span className="min-w-0 flex-1">
-                <span className="block truncate font-medium">{r.title}</span>
-                <span className="block truncate text-meta text-fg-2">{r.note}</span>
-              </span>
-              <ChevronRight size={15} className="text-fg-3" aria-hidden />
-            </button>
-          ))}
+          {rows.map((r) => {
+            // A failure can be settled from its row, also behind a waiting plan (F14).
+            const failure = p.phone && r.failure && p.onDismissFailure ? r.failure : null;
+            const row = (
+              <button
+                key={r.key}
+                data-inbox-entry={r.key}
+                data-inbox-group={r.group}
+                aria-current={p.phone ? undefined : r.key === selected}
+                tabIndex={r.key === (selected ?? keys[0]) ? 0 : -1}
+                onFocus={() => choose(r.key)}
+                onClick={() => {
+                  choose(r.key);
+                  if (r.date) p.onReadBrief(r.date);
+                  // The phone opens the object itself; only a report has a page to read (F23).
+                  if (p.phone && !(r.route && openRoute(p, r.route))) setDetail(true);
+                }}
+                className={
+                  (failure ? "flex min-w-0 flex-1 " : "flex w-full ") +
+                  "items-center gap-2 rounded-lg px-3 py-2.5 text-left " +
+                  (r.key === "tools" ? "mt-2 border-t border-hairline pt-3 text-fg-2 " : "") +
+                  // A touch screen keeps no selected look between taps (F25).
+                  (p.phone ? "active:bg-surface-hover" : r.key === selected ? "bg-surface-selected" : "hover:bg-surface-hover")
+                }
+              >
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate font-medium">{r.title}</span>
+                  <span className="block truncate text-meta text-fg-2">{r.note}</span>
+                </span>
+                {!failure && <ChevronRight size={15} className="text-fg-3" aria-hidden />}
+              </button>
+            );
+            if (!failure) return row;
+            // Dismiss sits before the chevron, which stays at the edge like every other row's; a
+            // touch on the chevron still opens the row.
+            return (
+              <div
+                key={r.key}
+                className="flex items-center rounded-lg active:bg-surface-hover"
+                onClick={(e) => {
+                  if (!(e.target as HTMLElement).closest("button")) e.currentTarget.querySelector<HTMLElement>("[data-inbox-entry]")?.click();
+                }}
+              >
+                {row}
+                <button
+                  type="button"
+                  data-inbox-dismiss={failure.threadId}
+                  aria-label={"Dismiss failure: " + r.title}
+                  className="btn btn-ghost btn-sm shrink-0 text-fg-2"
+                  onClick={() => {
+                    const next = keys[keys.indexOf(r.key) + 1] ?? keys[keys.indexOf(r.key) - 1] ?? null;
+                    p.onDismissFailure?.(failure.threadId);
+                    // The row may leave: the next one keeps the focus, never the page.
+                    requestAnimationFrame(() => focusRow(list.current?.querySelector(`[data-inbox-entry="${CSS.escape(r.key)}"]`) ? r.key : next));
+                  }}
+                >
+                  Dismiss
+                </button>
+                <ChevronRight size={15} className="mr-3 shrink-0 text-fg-3" aria-hidden />
+              </div>
+            );
+          })}
         </div>
         {(!p.phone || detail) && (
           <div
@@ -691,6 +727,11 @@ function Preview(p: MacProps & { entry: Entry; companies: ReturnType<typeof useC
           {has("resume-draft") ? "Resume draft" : "Open thread"}
         </button>
       )}
+      {e.failure && p.onDismissFailure && (
+        <button className="btn ml-2" data-inbox-dismiss={e.failure.threadId} onClick={() => p.onDismissFailure?.(e.failure!.threadId)}>
+          Dismiss failure
+        </button>
+      )}
       {thread && has("review-diff") && (
         <button className="btn ml-2" data-inbox-review onClick={leave(() => p.onReviewWorktree?.(thread))}>
           Review changes
@@ -719,7 +760,7 @@ function Preview(p: MacProps & { entry: Entry; companies: ReturnType<typeof useC
       )}
       {health && (
         <>
-          <p>{state?.checking.length ? "Checking " + state.checking.join(", ") : "Home sources current"}</p>
+          <p>{(state && checkingLine(state)) ?? "Home sources current"}</p>
           {alerts.map((a) => (
             <div key={a.id}>
               <strong>{a.title}</strong>
