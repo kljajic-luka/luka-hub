@@ -20,6 +20,7 @@ import {
   type NativeComposerState,
   type NativeVoicePhase
 } from "../../utils/nativeComposer.ts";
+import { observePhoneHome } from "../../utils/phoneSend.ts";
 import { reduceMotion } from "../../utils/a11yFlags.ts";
 import type { TidyStream } from "../../utils/promptTidy.ts";
 import { VoiceButton, type VoiceRemoteApi, type VoiceRemoteState } from "../VoiceButton.tsx";
@@ -97,6 +98,9 @@ export function isCovered(el: HTMLElement, doc: Document = document): boolean | 
 export function NativeComposerDock(props: NativeComposerDockProps) {
   const { draftKey, text, placeholder, running, canStop, stopping, sending, canSend, hasAttachments, menu, voice, tidyStream, tidyOpen } = props;
   const spaceRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (props.editor?.home) return observePhoneHome(spaceRef.current);
+  }, [props.editor?.home]);
   const handlers = useRef(props);
   handlers.current = props;
 

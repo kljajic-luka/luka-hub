@@ -48,8 +48,15 @@ final class ComposerModel: ObservableObject {
   @Published private(set) var homeLayout = false
   // Only touch sends travel. Keyboard sends and reduced motion use the final layout immediately.
   private var travelRequest: Int?
+  private var travelDestination: String?
+  private func showDispatchedLayout() {
+    guard let target = travelDestination, let sent = pending, sent.request == travelRequest,
+          let followed = sent.followed else { return }
+    endTravel(animate: state.key == target && followed == target)
+  }
   private func endTravel(animate: Bool) {
     travelRequest = nil
+    travelDestination = nil
     let home = state.editor?.home == true
     if animate && !UIAccessibility.isReduceMotionEnabled {
       withAnimation(.timingCurve(0.22, 0.8, 0.24, 1, duration: 0.26)) { homeLayout = home }
@@ -105,6 +112,7 @@ final class ComposerModel: ObservableObject {
       if next != state { state = next }
       if pending == nil || travelRequest == nil || !next.visible { endTravel(animate: false) }
       else if next.editor?.home == true { homeLayout = true }
+      else { showDispatchedLayout() }
       if !next.visible { blur() }
       // A page that just loaded has lost the height it was given.
       if next.visible { resendHeight() }
@@ -129,9 +137,11 @@ final class ComposerModel: ObservableObject {
       if phase == "end", body["text"] is String, !acceptsWrite(body) { endTidy(nil); return }
       tidy(phase, key: key, text: body["text"] as? String, settled: (body["settled"] as? NSNumber)?.intValue ?? 0)
     case "composerDispatched":
-      guard let sent = matchingSubmit(body), travelRequest == sent.request, sent.followed == state.key,
-            let target = body["target"] as? String, target == state.key else { return }
-      endTravel(animate: true)
+      guard let sent = matchingSubmit(body), travelRequest == sent.request,
+            let target = body["target"] as? String, !target.isEmpty else { return }
+      // React may flush the new destination either side of actual network dispatch.
+      travelDestination = target
+      showDispatchedLayout()
     case "composerAccepted":
       guard let sent = matchingSubmit(body), let target = body["target"] as? String else { return }
       pending = nil

@@ -191,7 +191,7 @@ async function main() {
         if (o.calm === "active") only.push("HomeUITests/testCalmRoutes");
         if (o.calm === "attention") only.splice(0, only.length, "HomeUITests/testHomeAttention");
         else only.push("HomeUITests/testCalmRotation");
-        if (o.calm === "idle") only.push("NavUITests/testNativeDestinations", "NavUITests/testOlderBridgeKeepsThePagesOwnNavigation");
+        if (o.calm === "idle") only.push("HomeUITests/testPhoneBEditingKeepsDestinationAndNewline", "NavUITests/testNativeDestinations", "NavUITests/testOlderBridgeKeepsThePagesOwnNavigation");
       }
       if (o.boundary) {
         // The real ten-minute rule on a suspended app: about 21 minutes, so only when asked.

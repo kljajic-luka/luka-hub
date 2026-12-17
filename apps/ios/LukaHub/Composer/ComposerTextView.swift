@@ -89,8 +89,10 @@ struct ComposerTextView: UIViewRepresentable {
       if model.isTidying {
         // Read only while the words stream, but still the first responder: the keyboard stays.
         // Return sends his own text: Send never waits for Tidy up.
-        if text == "\n", textView.markedTextRange == nil,
-           textView.textInputMode?.primaryLanguage != "dictation" { model.submit() }
+        if text == "\n", let view = textView as? ComposerUITextView, textView.markedTextRange == nil,
+           textView.textInputMode?.primaryLanguage != "dictation", !view.newlineModifierDown, !view.insertingMenuNewline {
+          model.submit(steer: view.steerModifierDown)
+        }
         return false
       }
       guard text == "\n", let view = textView as? ComposerUITextView else { return true }
@@ -103,7 +105,7 @@ struct ComposerTextView: UIViewRepresentable {
       )
       switch action {
       case .submit:
-        model.submit()
+        model.submit(steer: view.steerModifierDown)
         return false
       case .nothing:
         return false
@@ -141,6 +143,7 @@ struct ComposerTextView: UIViewRepresentable {
 final class ComposerUITextView: UITextView {
   let placeholderLabel = UILabel()
   private(set) var newlineModifierDown = false
+  private(set) var steerModifierDown = false
   private(set) var insertingMenuNewline = false
   func insertMenuNewline() {
     insertingMenuNewline = true
@@ -340,17 +343,20 @@ final class ComposerUITextView: UITextView {
   override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
     super.pressesEnded(presses, with: event)
     newlineModifierDown = false
+    steerModifierDown = false
   }
 
   override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
     super.pressesCancelled(presses, with: event)
     newlineModifierDown = false
+    steerModifierDown = false
   }
 
   private func track(_ presses: Set<UIPress>) {
     for press in presses {
       guard let key = press.key, key.keyCode == .keyboardReturnOrEnter || key.keyCode == .keypadEnter else { continue }
       newlineModifierDown = key.modifierFlags.contains(.shift) || key.modifierFlags.contains(.alternate)
+      steerModifierDown = key.modifierFlags.contains(.command) || key.modifierFlags.contains(.control)
     }
   }
 }

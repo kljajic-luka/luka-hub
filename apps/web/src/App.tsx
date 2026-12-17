@@ -82,7 +82,7 @@ import { POLL_RUNS_EVENT, lockScreenStep } from "./utils/runActivity.ts";
 import { composerKeyAction } from "./utils/composerKeys.ts";
 import { composerPlaceholder } from "./utils/composerPlaceholder.ts";
 import { ClaudeRecovery, useClaudeConnection } from "./components/ClaudeConnection.tsx";
-import { phoneSendOrigin } from "./utils/phoneSend.ts";
+import { observePhoneHome, phoneSendOrigin } from "./utils/phoneSend.ts";
 import { focusNativeComposer, hasCalmComposer, hasNativeComposer } from "./utils/nativeComposer.ts";
 import { useNativeThreadBack, usePrewarmNativeSheet } from "./hooks/useNativeSheet.ts";
 import { calmPhoneSupported, hasNativeSheet } from "./utils/nativeSheet.ts";
@@ -3727,8 +3727,7 @@ export function App() {
       }
       const result = await runStreamingTurn({
         onDispatch: createdHere && promptKey === createdHere.id ? (id) => {
-          if (editing.current.change !== change || editing.current.focus !== focus ||
-              activeThreadIdRef.current !== sentTo.id) return;
+          if (editing.current.change !== change || activeThreadIdRef.current !== sentTo.id) return;
           opts.dispatched?.(sentTo.id);
           travel?.(id);
         } : undefined,
@@ -6611,6 +6610,7 @@ export function App() {
                   />
                 ) : (
                 <form
+                  ref={phoneBar && homeB ? observePhoneHome : undefined}
                   data-craft="composer"
                   onSubmit={handleSend}
                   aria-busy={sending}

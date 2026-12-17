@@ -171,7 +171,7 @@ struct ComposerBar: View {
 
   @ViewBuilder private var primaryButton: some View {
     let primary = ComposerLogic.primary(text: model.text, state: model.state)
-    let active = primary == .send || primary == .queue || (primary == .stop && model.state.canStop)
+    let active = primary == .send || (primary == .queue && model.state.canSend) || (primary == .stop && model.state.canStop)
     Button {
       switch primary {
       case .send, .queue: model.submit(touch: true)
