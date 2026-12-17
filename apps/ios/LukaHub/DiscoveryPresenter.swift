@@ -210,11 +210,11 @@ private final class DiscoveryList: UITableViewController, UISearchBarDelegate {
   }
   override func accessibilityPerformEscape() -> Bool { cancel(); return true }
   override var keyCommands: [UIKeyCommand]? {
-    [(UIKeyCommand.inputEscape, #selector(cancel)), (UIKeyCommand.inputUpArrow, #selector(move(_:))), (UIKeyCommand.inputDownArrow, #selector(move(_:)))].map { input, action in
+    [(UIKeyCommand.inputEscape, #selector(cancel)), (UIKeyCommand.inputUpArrow, #selector(moveSelection(_:))), (UIKeyCommand.inputDownArrow, #selector(moveSelection(_:)))].map { input, action in
       UIKeyCommand(input: input, modifierFlags: [], action: action)
     }
   }
-  @objc private func move(_ command: UIKeyCommand) {
+  @objc private func moveSelection(_ command: UIKeyCommand) {
     guard search.searchTextField.markedTextRange == nil else { return }
     let ids = source.snapshot().itemIdentifiers
     guard !ids.isEmpty else { return }
