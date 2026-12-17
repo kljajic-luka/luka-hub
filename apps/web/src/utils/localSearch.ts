@@ -8,6 +8,7 @@
  * - message passages from the hub show only for threads this device lists now, so a deleted,
  *   hidden or moved thread loses its snippet and its count at once.
  */
+import { fuzzyMatch, historyScore, type HistoryEntry } from "./paletteModes.ts";
 import { commandWords } from "../commands/actionWords.ts";
 import { PALETTE_GROUPS, type AppCommand } from "../commands/appCommands.ts";
 import type { MessageSearchHit } from "../shared/api/search.ts";
@@ -70,6 +71,9 @@ export interface RankedCommand {
 export interface CommandContext {
   /** The open thread's title, when a thread is open. */
   threadTitle?: string | null;
+  history?: readonly HistoryEntry[];
+  now?: number;
+  fuzzy?: boolean;
 }
 
 function contextRank(id: string, ctx: CommandContext): number {
@@ -79,14 +83,25 @@ function contextRank(id: string, ctx: CommandContext): number {
 }
 
 /** How well a command's name fits the query; null when nothing about it does. */
-function matchRank(command: AppCommand, query: string): number | null {
+function matchRank(command: AppCommand, query: string, fuzzy: boolean): number | null {
   const terms = words(query);
   if (!terms.length) return null;
   const label = foldText(command.label);
   const phrase = terms.join(" ");
   const labelWords = words(command.label);
   const hay = foldText([command.label, command.group, command.hint ?? "", commandWords(command.id)].join(" "));
-  if (!terms.every((t) => hay.includes(t))) return null;
+  if (fuzzy && terms.length === 1 && phrase.length >= 2 && phrase.length <= 3) {
+    // A compressed name ("td" → Tidy, "dn" → density) or its initials ("ho" → Hand off)
+    // beats an incidental substring in "show", but not an exact name or a label prefix.
+    if (label === phrase) return 0;
+    if (label.startsWith(phrase)) return 1;
+    if (labelWords.map(w => w[0]).join("").startsWith(phrase)) return 1.25;
+    if (labelWords.some(w => w.startsWith(phrase[0]!) && (fuzzyMatch(w, phrase)?.cost ?? Infinity) <= 5)) return 1.75;
+  }
+  if (!terms.every((t) => hay.includes(t))) {
+    const match = fuzzy && fuzzyMatch(command.label, query);
+    return match ? 5 + match.cost : null;
+  }
   if (label === phrase) return 0;
   if (label.startsWith(phrase)) return 1;
   if (terms.every((t) => labelWords.some((w) => w.startsWith(t)))) return 2;
@@ -102,6 +117,7 @@ function matchRank(command: AppCommand, query: string): number | null {
 export function rankCommands(commands: readonly AppCommand[], query: string, ctx: CommandContext = {}): RankedCommand[] {
   const listed = commands.filter((c) => !c.menuOnly);
   const order = new Map(listed.map((c, i) => [c.id, i]));
+  const usage = (id: string) => historyScore(ctx.history ?? [], id, ctx.now ?? 0);
   const groupAt = (c: AppCommand) => PALETTE_GROUPS.indexOf(c.group);
   const here = (c: AppCommand) => Boolean(ctx.threadTitle) && THREAD_ACTIONS.includes(c.id);
   const heading = (c: AppCommand) => (here(c) ? `In ${ctx.threadTitle}` : c.group);
@@ -112,15 +128,16 @@ export function rankCommands(commands: readonly AppCommand[], query: string, ctx
         || (here(a) ? contextRank(a.id, ctx) - contextRank(b.id, ctx) : 0)
         || groupAt(a) - groupAt(b)
         || (a.group === "Navigation" ? contextRank(a.id, ctx) - contextRank(b.id, ctx) : 0)
-        || order.get(a.id)! - order.get(b.id)!)
+        || usage(b.id) - usage(a.id) || order.get(a.id)! - order.get(b.id)!)
       .map((command) => ({ command, group: heading(command) }));
   }
   return listed
     .flatMap((command) => {
-      const rank = matchRank(command, query);
+      const rank = matchRank(command, query, ctx.fuzzy ?? false);
       return rank === null ? [] : [{ command, rank }];
     })
     .sort((a, b) => a.rank - b.rank
+      || usage(b.command.id) - usage(a.command.id)
       || contextRank(a.command.id, ctx) - contextRank(b.command.id, ctx)
       || order.get(a.command.id)! - order.get(b.command.id)!)
     .map(({ command }) => ({ command, group: "Actions" }));

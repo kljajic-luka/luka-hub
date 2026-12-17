@@ -44,6 +44,7 @@ final class AppBridge: NSObject, WKScriptMessageHandler {
   weak var rootPage: WKWebView?
   var onCalmCommand: ((CalmCommand) -> Void)?
   /// A menu for a control in the page (ADR 0057), opened by `PageMenu`.
+  var onDiscovery: (([String: Any]) -> Void)?
   var onPageMenu: (([String: Any]) -> Void)?
 
   private let runActivity = RunActivityController()
@@ -205,6 +206,9 @@ final class AppBridge: NSObject, WKScriptMessageHandler {
     case "sheet", "sheetPainted", "calmBack", "nav", "navWill", "navPainted":
       guard let rootPage, message.webView === rootPage, let command = CalmCommand(cmd, body) else { return }
       onCalmCommand?(command)
+    case "discovery":
+      guard let rootPage, message.webView === rootPage else { return }
+      onDiscovery?(body)
     case "contextMenu":
       onPageMenu?(body)
     default:

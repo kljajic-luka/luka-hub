@@ -11,6 +11,8 @@ const ACTION_WORDS = {
   jobs: "automations supervisor schedules background jobs auto-runs",
   digest: "brain suggestions lessons digest weekly",
   tidy: "archive restore clean",
+  tidyPrompt: "rewrite clean refine draft prompt tidy up",
+  settings: "settings preferences configuration",
   update: "version release upgrade install",
   brain: "notes sync pull push memory brain",
   search: "find palette jump command search",
@@ -37,6 +39,8 @@ type ActionKey = keyof typeof ACTION_WORDS;
 /** The palette command that is each shared action. */
 const COMMAND_ACTION: Record<string, ActionKey> = {
   search: "search",
+  settings: "settings",
+  "tidy-prompt": "tidyPrompt",
   home: "home",
   "new-thread": "newThread",
   "auto-runs": "jobs",
@@ -67,6 +71,7 @@ export function actionWords(key: string): string {
 }
 
 export function commandWords(commandId: string): string {
+  if (commandId.startsWith("tool-")) return actionWords(commandId.slice(5));
   const key = COMMAND_ACTION[commandId];
   return key ? ACTION_WORDS[key] : "";
 }
