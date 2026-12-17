@@ -367,6 +367,7 @@ export interface ComposerMenuInput {
   running: boolean;
   canStop: boolean;
   hasText: boolean;
+  hasFiles?: boolean;
   tidyWorking: boolean;
   /** Saved or untranscribed voice notes exist. */
   hasRecordings: boolean;
@@ -380,13 +381,17 @@ export interface ComposerMenuInput {
  * The ＋ menu: model, thinking, agent and mode (Luka's choice, 2026-12-11), then what the
  * web composer's small buttons did. "New line" is added by the app itself, first.
  */
-export function buildComposerMenu(i: ComposerMenuInput): NativeMenuItem[] {
-  const items: NativeMenuItem[] = [];
+/** Stop is independent of the current words; stopping a run must never cost the draft. */
+export function runningComposerActions(running: boolean, canStop: boolean, hasDraft: boolean): NativeMenuItem[] {
+  if (!running) return [];
+  return [
+    ...(hasDraft ? [{ id: "steer", title: "Stop and send now", symbol: "arrow.up.circle" }] : []),
+    { id: "stop", title: "Stop the run", symbol: "stop.circle", destructive: true, disabled: !canStop }
+  ];
+}
 
-  if (i.running) {
-    if (i.hasText) items.push({ id: "steer", title: "Stop and send now", symbol: "arrow.up.circle" });
-    items.push({ id: "stop", title: "Stop the run", symbol: "stop.circle", destructive: true, disabled: !i.canStop });
-  }
+export function buildComposerMenu(i: ComposerMenuInput): NativeMenuItem[] {
+  const items = runningComposerActions(i.running, i.canStop, i.hasText || Boolean(i.hasFiles));
 
   if (i.attachmentsEnabled) {
     items.push(

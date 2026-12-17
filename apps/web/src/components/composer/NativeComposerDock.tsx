@@ -179,7 +179,7 @@ export function NativeComposerDock(props: NativeComposerDockProps) {
       voiceElapsed: Math.floor(voiceState.elapsed),
       editor: session && { session: session.id, home: Boolean(props.editor?.home), micReason: voiceState.reason },
       menu: (session ? phoneWritingMenu : (rows: NativeComposerState["menu"]) => rows)(
-        buildComposerMenu({ ...menu, running, canStop, hasText, hasRecordings: voiceState.hasSaved })
+        buildComposerMenu({ ...menu, running, canStop, hasText, hasFiles: Boolean(session && hasAttachments), hasRecordings: voiceState.hasSaved })
       )
     }),
     [session, props.editor?.home, voiceState.reason, covered, draftKey, placeholder, running, canStop, stopping, sending, canSend, hasAttachments, voicePhase, voiceState.elapsed, voiceState.hasSaved, menu, hasText]

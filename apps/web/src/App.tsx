@@ -83,7 +83,7 @@ import { composerKeyAction } from "./utils/composerKeys.ts";
 import { composerPlaceholder } from "./utils/composerPlaceholder.ts";
 import { ClaudeRecovery, useClaudeConnection } from "./components/ClaudeConnection.tsx";
 import { observePhoneHome, phoneSendOrigin } from "./utils/phoneSend.ts";
-import { focusNativeComposer, hasCalmComposer, hasNativeComposer } from "./utils/nativeComposer.ts";
+import { focusNativeComposer, hasCalmComposer, hasNativeComposer, runningComposerActions } from "./utils/nativeComposer.ts";
 import { useNativeThreadBack, usePrewarmNativeSheet } from "./hooks/useNativeSheet.ts";
 import { calmPhoneSupported, hasNativeSheet } from "./utils/nativeSheet.ts";
 import { hasNativeNav, nextSource, phoneDestination, type NavGo } from "./utils/nativeNav.ts";
@@ -5371,9 +5371,11 @@ export function App() {
                             field.focus();
                           } },
                           ...calmPlusRows.filter(row => ["tidy", "copy-draft", "context"].includes(row.id)),
-                          ...(composerRunning && prompt.trim() ? [{
-                            id: "steer", label: "Stop and send now", icon: null, run: () => void handleSend(undefined, { steer: true })
-                          }] : [])
+                          ...runningComposerActions(composerRunning, Boolean(activeRunId) && !stopping, Boolean(prompt.trim()) || hasFiles)
+                            .map(row => ({ id: row.id, label: row.title, icon: null, disabled: row.disabled, run: () => {
+                              if (row.id === "stop") stopGeneration(activeThreadId);
+                              else void handleSend(undefined, { steer: true });
+                            } }))
                         ] : calmThread ? calmPlusRows : undefined}
                         project={
                           homeB && (!phoneBar || destination)

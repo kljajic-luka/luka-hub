@@ -4,6 +4,7 @@ import {
   buildComposerMenu,
   hasCalmComposer,
   phoneWritingMenu,
+  runningComposerActions,
   composerSession,
   createTextOrigin,
   hasNativeComposer,
@@ -308,6 +309,15 @@ describe("Phone B (session 09)", () => {
     expect(ids(true).slice(0, 4)).toEqual(["attach:photos", "attach:camera", "attach:files", "newline"]);
     expect(ids(false)).toEqual(["newline", "tidy", "copy", "steer", "stop", "compact", "actions"]);
     expect(buildComposerMenu(base).map(m => m.id)).toEqual(expect.arrayContaining(["agent", "model", "effort"]));
+  });
+
+  it("keeps bare Stop accessible without deleting a pending follow-up on both phone bars", () => {
+    expect(runningComposerActions(false, false, true)).toEqual([]);
+    expect(runningComposerActions(true, true, false).map(row => row.id)).toEqual(["stop"]);
+    const bundle = buildComposerMenu({ ...base, running: true, canStop: false, hasText: false, hasFiles: true });
+    expect(phoneWritingMenu(bundle).filter(row => row.id === "stop" || row.id === "steer").map(row => row.id))
+      .toEqual(runningComposerActions(true, false, true).map(row => row.id));
+    expect(bundle.find(row => row.id === "stop")?.disabled).toBe(true);
   });
 
   it("ignores a previous visit, replayed sends, stale edits, and updates for an older page revision", () => {
