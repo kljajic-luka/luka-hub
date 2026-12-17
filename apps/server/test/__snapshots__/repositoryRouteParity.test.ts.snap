@@ -598,7 +598,7 @@ exports[`repository route parity with the inline handlers (ADR 0070 A6) > keeps 
   "POST /api/projects",
   "PATCH /api/workspaces/:id",
   "DELETE /api/workspaces/:id",
-  "GET /api/threads",
+  "POST /api/search/messages",
   "GET /api/usage/background",
   "ALL /api/git/*",
   "GET /api/git/uncommitted",

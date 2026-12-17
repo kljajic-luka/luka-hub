@@ -37,6 +37,7 @@ import { TIDY_RUNS_SCHEMA, TidyRunsStore } from "./tidy/runsStore.js";
 import { ATTACHMENT_CAPABILITIES_SCHEMA, AttachmentCapabilityStore } from "./attachments/capabilityStore.js";
 import { ATTACHMENT_STORAGE_SCHEMA, AttachmentStorage, type AttachmentStorageOptions } from "./attachments/storage.js";
 import { ThreadCreateRequestStore } from "./infra/db/createReservations.js";
+import { MessageSearchStore } from "./infra/db/messageSearch.js";
 import {
   ATTACHMENT_DRAFTS_SCHEMA,
   AttachmentDraftStore,
@@ -868,6 +869,7 @@ export class HubDatabase {
 
   private txDepth = 0;
   private handoffStore?: HandoffStore;
+  private messageSearchStore?: MessageSearchStore;
   private changeHistoryStore?: ChangeHistoryStore;
   private threadStateStore?: ThreadStateStore;
   private findingStore: FindingStore | null = null;
@@ -959,32 +961,27 @@ export class HubDatabase {
   /** Five-state thread status (ADR 0048 A5). */
   /** End-of-Walk Say-Back cards (ADR 0042 decision 8). */
   get walkCaptures(): WalkCaptureStore {
-    this.walkCaptureStore ??= new WalkCaptureStore(this.db);
-    return this.walkCaptureStore;
+    return (this.walkCaptureStore ??= new WalkCaptureStore(this.db));
   }
 
   /** The Sunday digest's actions and weekly tallies (ADR 0042 decision 8). */
   get brainDigest(): BrainDigestStore {
-    this.brainDigestStore ??= new BrainDigestStore(this.db);
-    return this.brainDigestStore;
+    return (this.brainDigestStore ??= new BrainDigestStore(this.db));
   }
 
   /** How often replies cited each brain id (ADR 0042 decision 14, ledger P14). */
   get brainHits(): BrainHitsStore {
-    this.brainHitsStore ??= new BrainHitsStore(this.db);
-    return this.brainHitsStore;
+    return (this.brainHitsStore ??= new BrainHitsStore(this.db));
   }
 
   /** One row per Tidy up press, local only (ADR 0061 decision 8). */
   get tidyRuns(): TidyRunsStore {
-    this.tidyRunsStore ??= new TidyRunsStore(this.db);
-    return this.tidyRunsStore;
+    return (this.tidyRunsStore ??= new TidyRunsStore(this.db));
   }
 
   /** Per-engine attachment & vision capability probe cache (ADR 0064). */
   get attachmentCapabilities(): AttachmentCapabilityStore {
-    this.attachmentCapabilityStore ??= new AttachmentCapabilityStore(this.db);
-    return this.attachmentCapabilityStore;
+    return (this.attachmentCapabilityStore ??= new AttachmentCapabilityStore(this.db));
   }
 
   /**
@@ -1024,30 +1021,31 @@ export class HubDatabase {
     return rows.map((r) => ({ threadId: r.thread_id, lastUserAt: r.last_user_at }));
   }
 
+  /** Local message search (ADR 0075 F29): opened at startup, so its triggers see every new message. */
+  get messageSearch(): MessageSearchStore {
+    return (this.messageSearchStore ??= new MessageSearchStore(this.db, (fn) => this.withWriteTx(fn)));
+  }
+
   /** New threads a client named (ADR 0067, Calm 10b): asking again gives the same thread back. */
   get threadCreateRequests(): ThreadCreateRequestStore<ThreadRecord> {
     return (this.threadCreateRequestStore ??= new ThreadCreateRequestStore(this.db, (fn) => this.withWriteTx(fn), (id) => this.getThread(id)));
   }
 
   get threadStatus(): ThreadStatusStore {
-    this.threadStatusStore ??= new ThreadStatusStore(this.db, (fn) => this.withWriteTx(fn));
-    return this.threadStatusStore;
+    return (this.threadStatusStore ??= new ThreadStatusStore(this.db, (fn) => this.withWriteTx(fn)));
   }
 
   /** Gemini Deep Research runs by the Gemini Grok Bot (ADR 0044). */
   get researchRuns(): ResearchRunStore {
-    this.researchRunStore ??= new ResearchRunStore(this.db, (fn) => this.withWriteTx(fn));
-    return this.researchRunStore;
+    return (this.researchRunStore ??= new ResearchRunStore(this.db, (fn) => this.withWriteTx(fn)));
   }
 
   get changeHistory(): ChangeHistoryStore {
-    this.changeHistoryStore ??= new ChangeHistoryStore(this.db, (fn) => this.withWriteTx(fn));
-    return this.changeHistoryStore;
+    return (this.changeHistoryStore ??= new ChangeHistoryStore(this.db, (fn) => this.withWriteTx(fn)));
   }
 
   get handoffs(): HandoffStore {
-    this.handoffStore ??= new HandoffStore(this.db, (fn) => this.withWriteTx(fn));
-    return this.handoffStore;
+    return (this.handoffStore ??= new HandoffStore(this.db, (fn) => this.withWriteTx(fn)));
   }
 
   private ensureColumn(table: string, column: string, definition: string): boolean {

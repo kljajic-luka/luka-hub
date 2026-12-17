@@ -5,6 +5,7 @@ import { threadCreateReply } from "../../infra/db/createReservations.js";
 import { HttpError, readJsonBody, readOptionalString } from "../../infra/http.js";
 import { markMissingOutputs } from "../../outputs.js";
 import { fallbackThreadTitle } from "../../threadNaming.js";
+import { registerMessageSearchRoute } from "./search.js";
 import type { TurnRouteDeps } from "../../turnRouteDeps.js";
 
 /** List, create and open threads. */
@@ -15,6 +16,7 @@ export function registerThreadRoutes(
     startCodexAhead, workspaces
   }: TurnRouteDeps
 ) {
+  registerMessageSearchRoute(app, db);
   app.get("/api/threads", (c) => {
     const workspaceId = c.req.query("workspaceId") || undefined;
     const threads = db.listThreads(workspaceId);

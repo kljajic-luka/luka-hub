@@ -354,6 +354,7 @@ exports[`app composition parity with the inline server (ADR 0070 A8) > registers
   "POST /api/projects",
   "PATCH /api/workspaces/:id",
   "DELETE /api/workspaces/:id",
+  "POST /api/search/messages",
   "GET /api/threads",
   "POST /api/threads",
   "GET /api/threads/:id",

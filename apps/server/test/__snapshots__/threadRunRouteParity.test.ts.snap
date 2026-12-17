@@ -1260,7 +1260,7 @@ exports[`thread, run, Tidy and handoff route parity with the inline handlers (AD
   "POST /api/threads/:id/retro",
   "GET /api/threads/:id/retro",
   "POST /api/review-items/:id/approve",
-  "DELETE /api/workspaces/:id",
+  "POST /api/search/messages",
   "GET /api/threads",
   "POST /api/threads",
   "GET /api/threads/:id",
