@@ -59,6 +59,7 @@ describe("CI states", () => {
     expect(ciPhrase(evidence({ checks, ended: true })).action).toBe("CI not finished");
     expect(ciPhrase(evidence({ state: "failed", checks: [{ id: "1", label: "Test", state: "failed" }] })).action).toBe("CI · Test failed");
     expect(ciPhrase(evidence({ state: "unknown" }))).toEqual({ action: "Waiting for CI", note: "No step details" });
+    expect(ciPhrase(evidence({ state: "queued", checks: [{ id: "1", label: "Test", state: "queued" }] }))).toEqual({ action: "CI queued", note: "" });
   });
 });
 

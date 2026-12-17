@@ -122,7 +122,7 @@ export function ciPhrase(ci: CiEvidence): { action: string; note: string } {
     return found.length === 1 ? `CI · ${found[0]!.label} ${word}` : found.length ? `CI · ${found.length} checks ${word}` : `CI ${word}`;
   };
   const note = ci.checks.length
-    ? [`${passed} passed`, skipped ? `${skipped} skipped` : ""].filter(Boolean).join(" · ")
+    ? [passed ? `${passed} passed` : "", skipped ? `${skipped} skipped` : ""].filter(Boolean).join(" · ")
     : ci.state === "passed" ? "" : "No step details";
   switch (ci.state) {
     case "failed": return { action: named("failed", "failed"), note };
