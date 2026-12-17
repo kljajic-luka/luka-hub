@@ -27,6 +27,8 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
   let sheets = SheetModel()
   /// Menus that drop from a control in the page (ADR 0057).
   let pageMenu = PageMenu()
+  /// Home, Thread and Projects in a bar, with slides between them (ADR 0073 NavA).
+  let nav: NavController
 
   private let pathMonitor = NWPathMonitor()
   private var isPathSatisfied = true
@@ -49,6 +51,7 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     config.userContentController.add(appBridge, contentWorld: .page, name: AppBridge.name)
     Self.installUserScripts(config.userContentController)
     webView = WKWebView(frame: .zero, configuration: config)
+    nav = NavController(webView: webView)
     super.init()
 
     webView.navigationDelegate = self
@@ -72,6 +75,7 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     sheets.page = webView
     sheets.onPresent = { [weak self] in
       self?.back.cancel()
+      self?.nav.swipeCancelled()
       self?.composer.blur()
     }
     appBridge.rootPage = webView
@@ -82,6 +86,9 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
       case .open(let id, let large, let retarget): sheets.open(id, large: large, retarget: retarget)
       case .close: sheets.close()
       case .painted(let id, let ms): sheets.painted(id, ms: ms)
+      case .nav(let report): nav.handle(report)
+      case .navWill(let id): nav.will(id: id)
+      case .navPainted(let fromApp, let id): nav.painted(fromApp: fromApp, id: id)
       }
     }
     edge.edges = .left
@@ -148,6 +155,8 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     }
     // Likewise `webSheets` keeps the page's own bottom sheets.
     if !UserDefaults.standard.bool(forKey: "webSheets") { controller.addUserScript(SheetModel.capabilityScript) }
+    // And `webNav` keeps the page's own Projects button and Back, without the bar.
+    if NavController.enabled { controller.addUserScript(NavController.capabilityScript) }
     // And `webMenus` keeps the page's own menus.
     if !UserDefaults.standard.bool(forKey: "webMenus") { controller.addUserScript(PageMenu.capabilityScript) }
     controller.addUserScript(WKUserScript(
@@ -203,7 +212,10 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
 
   private var pageHasScroller = false
 
-  @objc private func interruptBack() { back.cancel() }
+  @objc private func interruptBack() {
+    back.cancel()
+    nav.swipeCancelled()
+  }
 
   private var canGoBack: Bool {
     HubSettings.calmUi && !showSettings && !sheets.isPresented && !isLoading && !webView.isLoading && loadError == nil
@@ -211,6 +223,22 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
   }
 
   @objc private func onEdge(_ gesture: UIScreenEdgePanGestureRecognizer) {
+    if nav.isActive {
+      // The thread follows the finger, both ways, until it lets go (F09).
+      let x = gesture.translation(in: webView.superview).x
+      switch gesture.state {
+      case .began, .changed:
+        guard canGoBack else { return nav.swipeCancelled() }
+        nav.swipeMoved(x: x)
+      case .ended:
+        nav.swipeEnded(x: x, velocity: gesture.velocity(in: webView.superview).x)
+      case .failed, .cancelled:
+        nav.swipeCancelled()
+      default:
+        break
+      }
+      return
+    }
     switch gesture.state {
     case .ended:
       let move = gesture.translation(in: webView)
@@ -227,7 +255,7 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
   nonisolated func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
     if gestureRecognizer is UIScreenEdgePanGestureRecognizer {
       // Snapshot at touch-down, before UIKit decides this is a pan.
-      return MainActor.assumeIsolated { canGoBack && back.begin() }
+      return MainActor.assumeIsolated { canGoBack && (nav.isActive ? nav.canBeginSwipe() : back.begin()) }
     }
     MainActor.assumeIsolated {
       // At touch-down, so the scroller under the finger has the mode before it starts to pan.
@@ -458,6 +486,7 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     // A new document: the old page's composer state is gone with it.
     guard webView === self.webView else { return }
     back = CalmBack()
+    nav.pageDidStartLoading()
     composer.pageDidStartLoading()
     sheets.pageDidStartLoading()
   }
@@ -547,6 +576,6 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
 struct HubWebView: UIViewRepresentable {
   let model: HubModel
 
-  func makeUIView(context: Context) -> WKWebView { model.webView }
-  func updateUIView(_ uiView: WKWebView, context: Context) {}
+  func makeUIView(context: Context) -> NavStage { model.nav.stage }
+  func updateUIView(_ uiView: NavStage, context: Context) {}
 }

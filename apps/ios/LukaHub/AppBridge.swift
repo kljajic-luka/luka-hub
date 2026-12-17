@@ -17,6 +17,7 @@ import WebKit
 /// | runActivity | `activity` (thread, step, phase, since) or null       | run Live Activity (ADR 0048 F6) |
 /// | notify | `title`, `body`, `tag` (`thread:<id>` opens that thread)    | local notification (ADR 0048 C4) |
 /// | composer, composerText, composerTidy, composerFocus, composerHold | see `ComposerModel` | the native composer (ADR 0048 F4) |
+/// | nav, navWill, navPainted | see `NavController` | the bar with Home, Thread and Projects (ADR 0073 NavA) |
 /// | contextMenu | `id`, `items`, `rect` (the pressed control's box, CSS px)  | a menu that drops from that control; the choice returns through `window.__lukaContextMenu` (`PageMenu`, ADR 0057) |
 ///
 /// Native → page: `window.__lukaSetNativeA11y(flags)` whenever an accessibility setting
@@ -188,7 +189,7 @@ final class AppBridge: NSObject, WKScriptMessageHandler {
       notify(title: body["title"] as? String ?? "Luka Hub", body: body["body"] as? String ?? "", tag: body["tag"] as? String ?? "")
     case "composer", "composerText", "composerTidy", "composerFocus", "composerHold":
       onComposer?(cmd, body)
-    case "sheet", "sheetPainted", "calmBack":
+    case "sheet", "sheetPainted", "calmBack", "nav", "navWill", "navPainted":
       guard let rootPage, message.webView === rootPage, let command = CalmCommand(cmd, body) else { return }
       onCalmCommand?(command)
     case "contextMenu":
