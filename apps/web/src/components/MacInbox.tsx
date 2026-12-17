@@ -1,6 +1,6 @@
 import { useNativeSheet } from "../hooks/useNativeSheet.ts";
 import * as Dialog from "@radix-ui/react-dialog";
-import { ChevronRight, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { fetchWatchReviews, type WatchReading } from "../utils/watchApi.ts";
 import { reconcileSelection, type HomeFilter } from "../utils/homeState.ts";
@@ -12,7 +12,90 @@ import { TidyWeekLine } from "./TidyWeekLine.tsx";
 import { HubUpdateCard } from "./HubUpdateCard.tsx";
 import { MacProjects, titles, type MacProps, type Selection } from "./MacProjects.tsx";
 
-export function MacInbox(p: MacProps) {
+/** Where the Projects screen was, so coming back from a thread finds the same row (ADR 0073 NavA). */
+const projectsPlace: { current: { scroll: number; name: string | null } | null } = { current: null };
+
+export function MacInbox(p: MacProps & { asPage?: boolean }) {
+  const inbox = p.route.view === "inbox";
+  if (p.asPage && !inbox) return <ProjectsPage {...p} />;
+  return <InboxSheet {...p} />;
+}
+
+/**
+ * Projects as one of the iPhone app's three screens (ADR 0073 NavA): a page under the app's bar,
+ * not a sheet. It covers the thread or Home it was opened from, which stay as they were. A
+ * project's own page has Back; leaving for a thread keeps the scroll and the row for Back.
+ */
+function ProjectsPage(p: MacProps) {
+  const list = useRef<HTMLDivElement>(null);
+  const detail = p.route.view !== "projects";
+  const remember = () => {
+    const el = list.current;
+    if (!el || detail) return;
+    const button = el.ownerDocument.activeElement;
+    projectsPlace.current = {
+      scroll: el.scrollTop,
+      name: button && el.contains(button) ? button.getAttribute("aria-label") || button.textContent || null : null
+    };
+  };
+  const navigate: MacProps["navigate"] = (next) => {
+    remember();
+    p.navigate(next);
+  };
+  useLayoutEffect(() => {
+    const el = list.current;
+    if (!el) return;
+    if (detail) {
+      el.scrollTop = 0;
+      return;
+    }
+    const place = projectsPlace.current;
+    if (!place) return;
+    el.scrollTop = place.scroll;
+    const target = [...el.querySelectorAll("button")].find((b) => (b.getAttribute("aria-label") || b.textContent) === place.name);
+    target?.focus({ preventScroll: true });
+  }, [detail, p.route]);
+  // Leaving for a thread unmounts the page: keep where it was.
+  useLayoutEffect(() => remember);
+  return (
+    <section
+      aria-label={titles[p.route.view]}
+      data-phone-projects={p.route.view}
+      className="safe-pt fixed inset-0 z-30 flex flex-col bg-surface-canvas text-ui text-fg [&_button]:min-h-[44px] [&_button]:min-w-[44px]"
+      onKeyDown={(e) => {
+        if (e.key !== "Escape" || !detail || e.nativeEvent.isComposing) return;
+        if ((e.target as HTMLElement)?.closest?.("input,textarea,[contenteditable]")) return;
+        e.preventDefault();
+        navigate({ view: "projects" });
+      }}
+    >
+      <div className="flex h-[var(--titlebar-h)] shrink-0 items-center gap-1 px-1.5">
+        {detail && (
+          <button type="button" className="btn-icon" aria-label="Back to Projects" onClick={() => navigate({ view: "projects" })}>
+            <ChevronLeft aria-hidden size={20} />
+          </button>
+        )}
+        <h1 className="truncate px-2.5 text-title font-semibold">{titles[p.route.view]}</h1>
+      </div>
+      {p.error && (
+        <p role="alert" className="px-5 pb-3 text-danger-fg">
+          {p.error}
+        </p>
+      )}
+      <div
+        ref={list}
+        tabIndex={-1}
+        className="min-h-0 flex-1 space-y-3 overflow-y-auto px-5 pt-1 outline-none"
+        // The app's bar lies over the bottom of the page.
+        style={{ paddingBottom: "calc(var(--native-nav-h, 0px) + 24px)" }}
+      >
+        <MacProjects {...p} navigate={navigate} key={JSON.stringify(p.route)} />
+      </div>
+    </section>
+  );
+}
+
+function InboxSheet(p: MacProps) {
   const inbox = p.route.view === "inbox";
   const root = useNativeSheet(!!p.phone, () => p.navigate(null), {
     id: inbox ? "inbox" : "projects",

@@ -32,6 +32,7 @@ import {
   PanelLeft,
   PanelRight,
   Plus,
+  Settings,
   Square,
   SquarePen,
   Sparkles,
@@ -84,6 +85,9 @@ import { ClaudeRecovery, useClaudeConnection } from "./components/ClaudeConnecti
 import { focusNativeComposer, hasNativeComposer } from "./utils/nativeComposer.ts";
 import { useNativeThreadBack, usePrewarmNativeSheet } from "./hooks/useNativeSheet.ts";
 import { calmPhoneSupported, hasNativeSheet } from "./utils/nativeSheet.ts";
+import { hasNativeNav, nextSource, phoneDestination, type NavGo } from "./utils/nativeNav.ts";
+import { useBodyModal, useNativeNav } from "./hooks/useNativeNav.ts";
+import { openNativeSettings } from "./utils/nativeVoice.ts";
 import { isIphoneApp, readLeftAt, reopenLimitMs, reopensOnHome, writeLeftAt } from "./utils/reopenRule.ts";
 import { ProjectThreadsSheet } from "./components/ProjectThreadsSheet.tsx";
 import { NativeComposerDock } from "./components/composer/NativeComposerDock.tsx";
@@ -316,8 +320,10 @@ export function App() {
   const [calmContextOpen, setCalmContextOpen] = useState(false);
   // Calm UI: which failed turn's card has its hand-off details open, and who would continue.
   const [recoveryHandoffOpen, setRecoveryHandoffOpen] = useState<{ messageId: string; target: (typeof RECOVERY_HANDOFF_TARGETS)[number] } | null>(null);
-  const narrow = useMediaQuery("(max-width: 899.98px)");
-  const phoneWidth = useMediaQuery("(max-width: 767.98px)");
+  // The iPhone app with its bar keeps the phone layout when it turns (ADR 0075 F69).
+  const [phoneDevice] = useState(() => hasNativeNav());
+  const narrow = useMediaQuery("(max-width: 899.98px)") || phoneDevice;
+  const phoneWidth = useMediaQuery("(max-width: 767.98px)") || phoneDevice;
   const calmUi = useCalmUi();
   const phone = calmUi && phoneWidth && calmPhoneSupported();
   // Home and its sheets keep one editor and the same command owners on both surfaces.
@@ -343,6 +349,8 @@ export function App() {
   const linkRequest = useRef(0);
   const [workspaceRoute, setWorkspaceRoute] = useState<MacRoute | null>(() =>
     !workspaceHome ? null : openedBriefDate ? {view:"inbox", key:"brief"} : openedProject ? {view:"company", id:openedProject} : null);
+  const workspaceRouteRef = useRef(workspaceRoute);
+  workspaceRouteRef.current = workspaceRoute;
   const inboxPosition = useRef<InboxPosition>({});
   useEffect(() => { if (!workspaceHome) setWorkspaceRoute(null); }, [workspaceHome]);
   const [requestedMode, setViewMode] = useState<"hub" | "thread">(() =>
@@ -426,7 +434,7 @@ export function App() {
     if (!phone) return;
     event.preventDefault();
     if (document.querySelector('[role="dialog"][data-state="open"]')) return;
-    const target = homeB ? '[aria-label="Open projects and threads"]' :
+    const target = homeB ? '[aria-label="Open projects and threads"],[data-phone-settings]' :
       inspector ? '[aria-label^="Open inspector"]' : '[data-craft="title-menu"]';
     document.querySelector<HTMLElement>(target)?.focus({preventScroll:true});
   };
@@ -514,6 +522,17 @@ export function App() {
   const runsByThreadRef = useRef<Record<string, ActiveThreadRun>>(runsByThread);
   const threadsRef = useRef<ThreadRecord[]>(threads);
   threadsRef.current = threads;
+  // The iPhone app's bar (ADR 0073 NavA): set further down, read by the callbacks above it.
+  const navRef = useRef({
+    active: false,
+    destination: "home" as ReturnType<typeof phoneDestination>,
+    transition: (apply: () => void) => apply()
+  });
+  /** Where Back from the thread goes, and the Projects page to return to. */
+  const [navSource, setNavSource] = useState<"home" | "projects">("home");
+  const navSourceRef = useRef(navSource);
+  navSourceRef.current = navSource;
+  const projectsReturnRef = useRef<MacRoute | null>(null);
   const selectedAgentByThreadRef = useRef<Record<string, string>>(selectedAgentByThread);
   selectedAgentByThreadRef.current = selectedAgentByThread;
   const wsLoadSeqRef = useRef(0);
@@ -1542,7 +1561,15 @@ export function App() {
     async (thread: ThreadRecord, question?: { focus: boolean }, review = false) => {
       // A newer navigation bumps this ticket; the view transition below then drops this stale update.
       const ticket = ++linkRequest.current;
-      setWorkspaceRoute(null);
+      const nav = navRef.current;
+      const from = nav.destination;
+      const source = nav.active ? nextSource(from, navSourceRef.current) : navSourceRef.current;
+      if (nav.active && from === "projects") projectsReturnRef.current = workspaceRouteRef.current;
+      // The bar slides the thread in over the screen it came from; the page changes only after
+      // the app has a picture of that screen (F10: Projects stays painted until the thread is).
+      const sameThread = from === "thread" && thread.id === activeThreadIdRef.current;
+      const navigate = nav.active && !sameThread ? nav.transition : (apply: () => void) => apply();
+      if (!nav.active) setWorkspaceRoute(null);
       resumedQuestionRef.current = question ? { threadId: thread.id, focus: question.focus } : null;
       if (pendingJumpMessageRef.current && pendingJumpMessageRef.current.threadId !== thread.id) {
         pendingJumpMessageRef.current = null;
@@ -1553,8 +1580,10 @@ export function App() {
       activeThreadIdRef.current = thread.id;
       viewModeRef.current = "thread";
       // A click on another thread: the header title settles over 250 ms (report 4.6).
-      withHeaderTransition(() => {
+      (nav.active ? navigate : withHeaderTransition)(() => {
         if (ticket !== linkRequest.current) return;
+        if (nav.active) setWorkspaceRoute(null);
+        setNavSource(source);
         if (review) {
           setDiffInitialFile(null);
           setDiffDrawerOpen(true);
@@ -4800,13 +4829,77 @@ export function App() {
   useEffect(() => {
     if (phone && homeB && !booting) homeDestination.current = activeWorkspaceId;
   }, [phone, homeB, booting, activeWorkspaceId]);
-  const returnToDraft = useCallback(() => {
-    setMobileInspectorOpen(false);
-    const destination = workspaces.find(w => w.id === homeDestination.current);
-    openNewDraft(destination?.id ?? activeWorkspaceIdRef.current);
+  const returnToDraft = useCallback((opts?: { instant?: boolean }) => {
+    const apply = () => {
+      setMobileInspectorOpen(false);
+      const destination = workspaces.find(w => w.id === homeDestination.current);
+      openNewDraft(destination?.id ?? activeWorkspaceIdRef.current);
+    };
+    if (navRef.current.active && !opts?.instant) navRef.current.transition(apply);
+    else apply();
   }, [openNewDraft, workspaces]);
+
+  // The iPhone app's bar (ADR 0073 NavA, F09, F10): Home, Thread and Projects. The page keeps
+  // the state; the app slides between pictures of the screens. Projects lies over the thread
+  // or the Home draft it was opened from, so both are still there when it closes.
+  const navActive = phone && phoneDevice;
+  const projectsShown = navActive && Boolean(workspaceRoute) && workspaceRoute?.view !== "inbox";
+  const navDestination = phoneDestination({ threadId: activeThreadId, projects: projectsShown });
+  const modalOpen = useBodyModal(navActive);
+  const lastPhoneThread = useRef<string | null>(null);
+  if (activeThreadId) lastPhoneThread.current = activeThreadId;
+  // With no thread opened yet, the Thread tab opens the most recent conversation.
+  const threadTabTarget = useMemo(() => {
+    const live = visibleThreads.filter((t) => !t.archivedAt);
+    const remembered = live.find((t) => t.id === lastPhoneThread.current);
+    if (remembered) return remembered;
+    return live.reduce<ThreadRecord | null>((best, t) => (!best || t.updatedAt > best.updatedAt ? t : best), null);
+  }, [visibleThreads, activeThreadId]);
+  const openPhoneProjects = useCallback((route?: MacRoute) => {
+    navRef.current.transition(() => {
+      setMobileNavOpen(false);
+      setWorkspaceRoute(route ?? projectsReturnRef.current ?? { view: "projects" });
+    });
+  }, []);
+  const phoneBack = useCallback(() => {
+    if (navSourceRef.current === "projects") openPhoneProjects();
+    else returnToDraft();
+  }, [openPhoneProjects, returnToDraft]);
+  const onNavGo = (to: NavGo) => {
+    const from = navRef.current.destination;
+    if (to === "back") {
+      if (from === "thread") phoneBack();
+      return;
+    }
+    if (to === from) {
+      // The tab of the screen you are on: Projects goes back to its list.
+      if (to === "projects") setWorkspaceRoute({ view: "projects" });
+      return;
+    }
+    if (to === "projects") return openPhoneProjects();
+    // Leaving Projects by its tab: the same page comes back next time.
+    if (from === "projects") projectsReturnRef.current = workspaceRouteRef.current;
+    if (to === "home") {
+      if (activeThreadIdRef.current) return returnToDraft();
+      return setWorkspaceRoute(null);
+    }
+    if (from === "projects" && activeThreadIdRef.current) return setWorkspaceRoute(null);
+    if (threadTabTarget) void handleSelectThread(threadTabTarget);
+  };
+  const nav = useNativeNav(
+    navActive
+      ? {
+          destination: navDestination,
+          thread: Boolean(activeThreadId || threadTabTarget),
+          back: navSource,
+          bar: !booting && !jobPage && !mobileNavOpen && !commandOpen && !autoRunSheetOpen && !modalOpen
+        }
+      : null,
+    onNavGo
+  );
+  navRef.current = { active: navActive && nav.available, destination: navDestination, transition: nav.transition };
   useNativeThreadBack(
-    phone && !booting && !jobPage && !workspaceRoute && !phoneCovered
+    phone && !navActive && !booting && !jobPage && !workspaceRoute && !phoneCovered
       ? activeThreadId : null,
     returnToDraft
   );
@@ -5020,7 +5113,7 @@ export function App() {
       pendingReturn = window.setTimeout(() => {
         if (phone) {
           if (leftAt !== null && ticket === linkRequest.current && !document.hidden &&
-              reopensOnHome(leftAt, returned, reopenLimitMs(), deepLinkAtRef.current, true)) onPhoneReturn.current();
+              reopensOnHome(leftAt, returned, reopenLimitMs(), deepLinkAtRef.current, true)) onPhoneReturn.current({ instant: true });
         } else if (viewModeRef.current === "thread" && reopensOnHome(leftAt, Date.now(), reopenLimitMs(), deepLinkAtRef.current)) goHome();
       }, 250);
     };
@@ -5404,7 +5497,7 @@ export function App() {
       collapsed={opts.collapsed}
       calm={calmUi && !narrow}
       onToggleCollapse={opts.onToggleCollapse}
-      onGoHome={phone ? returnToDraft : goHome}
+      onGoHome={phone ? () => returnToDraft() : goHome}
       onProjectTools={workspaceHome ? (id,view) => { setMobileNavOpen(false); setWorkspaceRoute({view,id}); } : undefined}
       onSelectWorkspace={(wsId) => {
         void handleOpenWorkspace(wsId);
@@ -5483,6 +5576,8 @@ export function App() {
       {/* Center canvas */}
       <div
         className="relative flex min-w-0 flex-1 flex-col"
+        // Under the Projects screen: kept as it was, out of reach until Projects closes.
+        inert={projectsShown || undefined}
         data-craft={homeB ? "home" : undefined}
         data-home-state={homeB && homeProjection ? homeStateSummary(homeProjection) : undefined}
         data-home={homeB && !nativeComposer ? "b" : undefined}
@@ -5530,12 +5625,19 @@ export function App() {
           <div ref={titlebarRow} data-calm-titlebar={calmThread || undefined} className="titlebar-row flex h-[var(--titlebar-h)] items-center gap-1 px-1.5 sm:px-3">
             {phone && !jobPage ? (
               homeB ? (
+                navActive ? (
+                  // Projects is in the app's bar (ADR 0073 NavA).
+                  <h1 className="px-2.5 text-title font-semibold">Home</h1>
+                ) : (
                 <button type="button" className="btn min-h-[44px] rounded-full" aria-label="Open projects and threads"
                   onClick={(e) => { e.currentTarget.focus(); setWorkspaceRoute({view:"projects"}); }}>
                   <PanelLeft aria-hidden size={16} /> Projects
                 </button>
+                )
               ) : (
-                <button type="button" className="btn-icon min-h-[44px] min-w-[44px]" aria-label="Back" onClick={returnToDraft}>
+                <button type="button" className="btn-icon min-h-[44px] min-w-[44px]"
+                  aria-label={navActive ? (navSource === "projects" ? "Back to Projects" : "Back to Home") : "Back"}
+                  onClick={() => (navActive ? phoneBack() : returnToDraft())}>
                   <ChevronLeft aria-hidden size={20} />
                 </button>
               )
@@ -5668,6 +5770,13 @@ export function App() {
               {phone && homeB && (
                 <button type="button" data-phone-inbox className="btn min-h-[44px] rounded-full" onClick={(e) => { e.currentTarget.focus(); goHome(); }}>
                   Inbox
+                </button>
+              )}
+              {navActive && homeB && (
+                // The app's own Settings (F52): haptics, sounds, the hub's address, Calm UI.
+                <button type="button" data-phone-settings className="btn-icon min-h-[44px] min-w-[44px]" aria-label="Settings"
+                  onClick={() => void openNativeSettings()}>
+                  <Settings aria-hidden size={19} />
                 </button>
               )}
               {!phone && <>
@@ -6641,6 +6750,7 @@ export function App() {
         )}
 
         {workspaceHome && workspaceRoute && !booting && <MacInbox {...hubProps} route={workspaceRoute} position={inboxPosition}
+          asPage={projectsShown}
           phone={phone ? {
             drawer: () => { setWorkspaceRoute(null); setMobileNavOpen(true); },
             search: () => { setWorkspaceRoute(null); setCommandOpen(true); },

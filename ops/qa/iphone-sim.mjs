@@ -6,6 +6,7 @@
  *   node ops/qa/iphone-sim.mjs                       every UI test
  *   node ops/qa/iphone-sim.mjs --only ComposerUITests/test04_twentyKeyboardCyclesKeepTheThreadOnTheBar
  *   node ops/qa/iphone-sim.mjs --calm idle --appearance dark   legacy, idle or active (ADR 0066)
+ *   node ops/qa/iphone-sim.mjs --calm idle --only NavUITests/testNativeDestinations   one test on a fixture
  *   node ops/qa/iphone-sim.mjs --calm idle --boundary   the real 9:59 and 10:00 return, about 21 minutes
  *   node ops/qa/iphone-sim.mjs --unit                the unit tests only (no hub)
  *   node ops/qa/iphone-sim.mjs --claude-fake         pictures to a fake Claude (ADR 0064, PR 13)
@@ -182,9 +183,13 @@ async function main() {
       if (!["legacy", "idle", "active"].includes(o.calm)) throw new Error("--calm needs legacy, idle or active");
       hub = await bootHub(scratch, nativeFixture(ROOT, scratch, o.calm, true));
       env.TEST_RUNNER_QA_CALM = o.calm;
-      only.push("HomeUITests/testCalmControls");
-      if (o.calm === "active") only.push("HomeUITests/testCalmRoutes");
-      else only.push("HomeUITests/testCalmRotation");
+      // `--only` with `--calm` runs just those tests on the fixture.
+      if (only.length === 0) {
+        only.push("HomeUITests/testCalmControls");
+        if (o.calm === "active") only.push("HomeUITests/testCalmRoutes");
+        else only.push("HomeUITests/testCalmRotation");
+        if (o.calm === "idle") only.push("NavUITests/testNativeDestinations", "NavUITests/testOlderBridgeKeepsThePagesOwnNavigation");
+      }
       if (o.boundary) {
         // The real ten-minute rule on a suspended app: about 21 minutes, so only when asked.
         env.TEST_RUNNER_QA_BOUNDARY = "1";
@@ -225,7 +230,7 @@ async function main() {
     );
     const log = `${run.stdout}\n${run.stderr}`;
     fs.writeFileSync(path.join(out, "xcodebuild-test.log"), log);
-    const lines = log.split("\n").filter((l) => /Test Case .*(passed|failed)|error:|(F[45]|S4|CALM)-PROOF|XCTAssert|timed out|Executed \d+ tests/.test(l));
+    const lines = log.split("\n").filter((l) => /Test Case .*(passed|failed)|error:|(F[45]|S4|CALM|NAV)-PROOF|XCTAssert|timed out|Executed \d+ tests/.test(l));
     console.log(lines.join("\n"));
     console.log(run.status === 0 ? "iphone-sim: PASS" : `iphone-sim: FAIL (see ${path.join(out, "xcodebuild-test.log")})`);
     return run.status ?? 1;

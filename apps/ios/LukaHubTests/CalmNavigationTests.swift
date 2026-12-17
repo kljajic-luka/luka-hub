@@ -87,4 +87,56 @@ final class CalmNavigationTests: XCTestCase {
     XCTAssertEqual(sheet.id, "inbox")
     XCTAssertFalse(sheet.large)
   }
+
+  // MARK: native destinations (ADR 0073 NavA)
+
+  func testNavWireTypes() {
+    let report = NavReport(revision: 2, destination: .thread, thread: true, back: .projects, bar: true)
+    XCTAssertEqual(CalmCommand("nav", ["revision": 2, "destination": "thread", "thread": true, "back": "projects", "bar": true]),
+                   .nav(report))
+    XCTAssertEqual(CalmCommand("navWill", ["id": 3]), .navWill(id: 3))
+    XCTAssertEqual(CalmCommand("navPainted", ["from": "app", "id": 4]), .navPainted(fromApp: true, id: 4))
+    XCTAssertEqual(CalmCommand("navPainted", ["from": "page", "id": 4]), .navPainted(fromApp: false, id: 4))
+    // Back never goes to a thread, and a flag is a boolean, not a number.
+    XCTAssertNil(CalmCommand("nav", ["revision": 2, "destination": "thread", "thread": true, "back": "thread", "bar": true]))
+    XCTAssertNil(CalmCommand("nav", ["revision": 2, "destination": "inbox", "thread": true, "back": "home", "bar": true]))
+    XCTAssertNil(CalmCommand("nav", ["revision": 2, "destination": "home", "thread": 1, "back": "home", "bar": true]))
+    XCTAssertNil(CalmCommand("nav", ["revision": true, "destination": "home", "thread": false, "back": "home", "bar": true]))
+    XCTAssertNil(CalmCommand("navWill", ["id": 0]))
+    XCTAssertNil(CalmCommand("navPainted", ["from": "else", "id": 1]))
+  }
+
+  func testOlderReportsNeverWinAndAReloadStartsAgain() {
+    var state = NavState()
+    XCTAssertFalse(state.canSelect(.home), "no bar before the page reports")
+    XCTAssertTrue(state.apply(NavReport(revision: 2, destination: .thread, thread: true, back: .projects, bar: true)))
+    XCTAssertFalse(state.apply(NavReport(revision: 1, destination: .home, thread: false, back: .home, bar: true)))
+    XCTAssertEqual(state.destination, .thread)
+    XCTAssertEqual(state.backTarget, .projects)
+    state.reset()
+    XCTAssertTrue(state.apply(NavReport(revision: 1, destination: .home, thread: false, back: .home, bar: true)))
+    XCTAssertNil(state.backTarget, "Back is from a thread only")
+    XCTAssertFalse(state.canSelect(.thread), "no conversation yet")
+    XCTAssertTrue(state.canSelect(.projects))
+  }
+
+  func testSlidesFollowTheBarsOrder() {
+    XCTAssertEqual(NavState.direction(from: .home, to: .thread), 1)
+    XCTAssertEqual(NavState.direction(from: .projects, to: .thread), -1)
+    XCTAssertEqual(NavState.direction(from: .thread, to: .home), -1)
+    XCTAssertEqual(NavState.direction(from: .thread, to: .thread), 1, "another thread comes in like any opened one")
+    XCTAssertEqual(NavState.direction(from: .home, to: .home), 0)
+  }
+
+  /// F09: where the finger would bring the thread to rest decides, both ways.
+  func testEdgeSwipeCommitsOnlyPastHalfOrThrown() {
+    let w: CGFloat = 402
+    XCTAssertFalse(NavState.commits(translation: 42, velocity: 0, width: w), "a short pull is cancelled")
+    XCTAssertFalse(NavState.commits(translation: 180, velocity: 0, width: w))
+    XCTAssertTrue(NavState.commits(translation: 220, velocity: 0, width: w))
+    XCTAssertTrue(NavState.commits(translation: 90, velocity: 900, width: w), "a flick goes back")
+    XCTAssertFalse(NavState.commits(translation: 300, velocity: -400, width: w), "pulled back before release")
+    XCTAssertFalse(NavState.commits(translation: 0, velocity: 2000, width: w))
+    XCTAssertFalse(NavState.commits(translation: 300, velocity: 0, width: 0))
+  }
 }

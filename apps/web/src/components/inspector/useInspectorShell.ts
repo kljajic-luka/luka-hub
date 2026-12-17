@@ -9,6 +9,7 @@ import {
   type InspectorPrefs,
   type InspectorView
 } from "../../utils/inspectorPrefs.ts";
+import { hasNativeNav } from "../../utils/nativeNav.ts";
 
 /** How a toggle was asked for: only the toolbar button (a pointer click) animates. */
 export type InspectorToggleSource = "pointer" | "keyboard";
@@ -83,16 +84,20 @@ export function useInspectorShell(projectId: string) {
   };
 }
 
+// A phone with the app's bar keeps the sheet when it turns (ADR 0075 F69).
+const readLayout = (): InspectorLayout =>
+  typeof window === "undefined" ? "push" : hasNativeNav() ? "sheet" : inspectorLayout(window.innerWidth);
+
 /** Push, overlay or sheet for the current window width; follows resizes. */
 export function useInspectorLayout(): InspectorLayout {
-  const read = () => (typeof window === "undefined" ? "push" : inspectorLayout(window.innerWidth));
+  const read = readLayout;
   const [layout, setLayout] = useState<InspectorLayout>(read);
   useEffect(() => {
     if (typeof window.matchMedia !== "function") return;
     const queries = [INSPECTOR_PUSH_MIN, INSPECTOR_PANEL_MIN].map((px) =>
       window.matchMedia(`(min-width: ${px}px)`)
     );
-    const follow = () => setLayout(inspectorLayout(window.innerWidth));
+    const follow = () => setLayout(read());
     for (const q of queries) q.addEventListener("change", follow);
     follow();
     return () => {

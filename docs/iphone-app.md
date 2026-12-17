@@ -26,11 +26,12 @@ Needs the Mac with Xcode 27.2 and the iPhone on a cable (or the same Wi‑Fi aft
 
 ### Every 7 days
 
-A free Apple ID signs apps for 7 days. When the app stops opening ("no longer available"), plug in the phone and press **Run** in Xcode again. Your recordings and settings stay. The app's Settings screen shows when the signature expires. Free accounts can have at most 3 such apps on the phone at once.
+A free Apple ID signs apps for 7 days. When the app stops opening ("no longer available"), plug in the phone and press **Run** in Xcode again. Your recordings and settings stay. Settings → **Details** shows when the signature expires. Free accounts can have at most 3 such apps on the phone at once.
 
 ## Using it
 
-- **Settings:** two-finger long press anywhere (0.8 s), or the **Settings** button on the "Can't reach the hub" screen. Change the hub address, reload, see the microphone in use and how many voice notes are still saved on the phone.
+- **Home, Thread and Projects** (Calm UI): the bar at the bottom. Tap to slide between them; swipe from the left edge of a thread to go back where it came from. Turning the phone keeps them. `defaults write com.kljajicluka.lukahub webNav -bool YES` turns the bar off and brings back the page's own Projects button.
+- **Settings:** the gear on Home, the **Settings** button on the "Can't reach the hub" screen, or a two-finger long press anywhere (0.8 s). Change the hub address, reload, see the microphone in use and how many voice notes are still saved on the phone.
 - **Can't reach the hub:** Tailscale must be on (VPN icon) and the Mac awake with the hub running.
 - **A note didn't transcribe** (hub down, no speech): it stays in the mic's saved list (badge on the mic) with **Transcribe** and **Delete**, as in ADR 0021.
 

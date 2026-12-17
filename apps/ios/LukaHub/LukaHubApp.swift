@@ -52,9 +52,10 @@ struct ContentView: View {
         .ignoresSafeArea(.container)
         .opacity(model.loadError == nil && model.hasPainted ? 1 : 0)
 
-      // The message bar sits on the keyboard (or the home bar) and the page leaves room for it.
+      // The message bar sits on the keyboard (or on the app's bar) and the page leaves room for it.
       if model.loadError == nil && model.hasPainted {
-        ComposerLayer(composer: model.composer)
+        ComposerLayer(composer: model.composer, nav: model.nav)
+        NavLayer(nav: model.nav)
       }
 
       if let error = model.loadError {
@@ -94,19 +95,15 @@ struct ContentView: View {
 /// or riding the keyboard. It reports its top edge so the page can end the thread there.
 private struct ComposerLayer: View {
   @ObservedObject var composer: ComposerModel
+  @ObservedObject var nav: NavController
 
   var body: some View {
-    VStack(spacing: 0) {
-      Spacer(minLength: 0)
-      if composer.isVisible {
-        ComposerBar(model: composer)
-          .onGeometryChange(for: CGFloat.self) { proxy in
-            proxy.frame(in: .global).minY
-          } action: { top in
-            composer.barMoved(top: top)
-          }
-          .transition(.opacity)
-      }
+    // Above the app's bar while it shows, above the keyboard while typing. Worked out in the same
+    // layout pass as the keyboard's, so the message bar moves on the keyboard's one curve.
+    GeometryReader { proxy in
+      let bottom = proxy.frame(in: .global).maxY
+      let room = nav.wantsBar ? max(0, bottom - (nav.barTop ?? bottom)) : 0
+      bar(room: room)
     }
     #if DEBUG
     .overlay(alignment: .topLeading) {
@@ -119,6 +116,56 @@ private struct ComposerLayer: View {
     }
     #endif
     .animation(.easeOut(duration: 0.12), value: composer.isVisible)
+  }
+
+  private func bar(room: CGFloat) -> some View {
+    VStack(spacing: 0) {
+      Spacer(minLength: 0)
+      // Projects has no message bar: hide it at once rather than when the page notices.
+      if composer.isVisible && nav.shown != .projects {
+        ComposerBar(model: composer)
+          .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.frame(in: .global).minY
+          } action: { top in
+            composer.barMoved(top: top)
+          }
+          .transition(.opacity)
+      }
+      Color.clear.frame(height: room)
+    }
+  }
+}
+
+/// Home, Thread and Projects (ADR 0073 NavA). Pinned above the home bar and left there while
+/// the keyboard is up: it fades out then, and the message bar rides the keyboard alone.
+private struct NavLayer: View {
+  @ObservedObject var nav: NavController
+
+  var body: some View {
+    VStack(spacing: 0) {
+      Spacer(minLength: 0)
+      if nav.barVisible {
+        NavBar(nav: nav)
+          .onGeometryChange(for: CGRect.self) { proxy in
+            proxy.frame(in: .global)
+          } action: { frame in
+            nav.barMoved(frame: frame)
+          }
+          .transition(.opacity)
+      }
+    }
+    .ignoresSafeArea(.keyboard)
+    #if DEBUG
+    .overlay(alignment: .topTrailing) {
+      if nav.probing {
+        Text(nav.probeText)
+          .font(.system(size: 6))
+          .opacity(0.02)
+          .accessibilityIdentifier("nav-probe")
+      }
+    }
+    #endif
+    .animation(.easeOut(duration: 0.15), value: nav.barVisible)
   }
 }
 
@@ -274,14 +321,18 @@ struct SettingsView: View {
             .foregroundStyle(.secondary)
         }
 
+        // How this copy of the app was installed: for whoever keeps it running, not for every day (S21).
         Section {
-          LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?")
-          LabeledContent("Signing expires", value: SigningInfo.expiryText)
-        } footer: {
-          Text("Free Apple ID: reinstall from Xcode every 7 days (docs/iphone-app.md). Open Settings from the Inspector menu or with a two-finger long press.")
+          DisclosureGroup("Details") {
+            LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?")
+            LabeledContent("Signing expires", value: SigningInfo.expiryText)
+            Text("Installed from Xcode with a free Apple ID: install it again every 7 days (docs/iphone-app.md).")
+              .font(.footnote)
+              .foregroundStyle(.secondary)
+          }
         }
       }
-      .navigationTitle("Luka Hub")
+      .navigationTitle("Settings")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }

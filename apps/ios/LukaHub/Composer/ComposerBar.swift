@@ -13,6 +13,8 @@ enum HubPalette {
 
   /// `--color-fg`
   static let ink = dynamic(dark: (0.920, 0.920, 0.932), light: (0.102, 0.102, 0.119))
+  /// `--color-fg-2`
+  static let inkSecondary = dynamic(dark: (0.71, 0.71, 0.732), light: (0.32, 0.32, 0.349))
   /// `--color-fg-3`
   static let inkTertiary = dynamic(dark: (0.593, 0.594, 0.621), light: (0.385, 0.386, 0.416))
   /// `--color-surface-canvas`
@@ -23,6 +25,13 @@ enum HubPalette {
   static let selected = dynamic(dark: (0.163, 0.163, 0.182), light: (0.887, 0.888, 0.905))
   /// `--color-accent`
   static let accent = dynamic(dark: (0.405, 0.391, 0.781), light: (0.366, 0.334, 0.777))
+  /// `--color-accent-fg`: accent text, readable on the canvas in both themes.
+  static let accentInk = dynamic(dark: (0.703, 0.695, 0.987), light: (0.326, 0.286, 0.724))
+  /// `--color-accent-tint`: the accent at 16 %, for a selected place.
+  static let accentTint = Color(uiColor: UIColor { traits in
+    traits.userInterfaceStyle == .dark
+      ? UIColor(red: 0.405, green: 0.391, blue: 0.781, alpha: 0.22) : UIColor(red: 0.366, green: 0.334, blue: 0.777, alpha: 0.14)
+  })
   /// `--color-danger`
   static let danger = dynamic(dark: (0.913, 0.312, 0.303), light: (0.844, 0.201, 0.217))
   static let hairline = Color(uiColor: UIColor { traits in
@@ -191,7 +200,7 @@ struct ComposerBar: View {
 }
 
 /// Glass on iOS 26; a solid raised card with a hairline under Reduce Transparency (ADR 0048 E2).
-private struct BarSurface<S: Shape>: ViewModifier {
+struct BarSurface<S: Shape>: ViewModifier {
   let shape: S
   let solid: Bool
 

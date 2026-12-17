@@ -95,6 +95,7 @@ class HubUITestCase: XCTestCase {
       if condition() { return }
       RunLoop.current.run(until: Date().addingTimeInterval(0.1))
     }
+    shot("failure-wait")
     XCTFail("timed out waiting for \(what)", file: file, line: line)
   }
 
