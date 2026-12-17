@@ -194,6 +194,26 @@ function exportCarry(args) {
   }
 }
 
+/** A single-file SQLite snapshot including committed WAL pages; no packaging, credentials or home lookup. */
+export function snapshotDatabase(source, snapshot) {
+  const src = openDb(source, true);
+  try {
+    src.prepare("VACUUM INTO ?").run(snapshot);
+  } finally {
+    src.close();
+  }
+  const db = openDb(snapshot, true);
+  try {
+    const integrity = db.prepare("pragma integrity_check").get().integrity_check;
+    if (integrity !== "ok") fail(`Snapshot failed its integrity check: ${integrity}`);
+    const rows = rowCounts(db);
+    const workspaces = db.prepare("select path from workspaces").all().map((r) => r.path);
+    return { integrity, rows, workspaces };
+  } finally {
+    db.close();
+  }
+}
+
 function packAndEncrypt(args, { rehearsal, hubRoot, hubDb, stage }) {
   const files = [];
   const put = (rel, from) => {
@@ -204,15 +224,7 @@ function packAndEncrypt(args, { rehearsal, hubRoot, hubDb, stage }) {
   // 1. The database, as one consistent file (VACUUM INTO folds the WAL in).
   const snapshot = path.join(stage, "hub", "hub.sqlite");
   fs.mkdirSync(path.dirname(snapshot), { recursive: true });
-  const src = openDb(hubDb, true);
-  const workspaces = src.prepare("select path from workspaces").all().map((r) => r.path);
-  src.exec(`VACUUM INTO '${snapshot.replace(/'/g, "''")}'`);
-  src.close();
-  const snap = openDb(snapshot, true);
-  const integrity = snap.prepare("pragma integrity_check").get().integrity_check;
-  const rows = rowCounts(snap);
-  snap.close();
-  if (integrity !== "ok") fail(`Snapshot failed its integrity check: ${integrity}`);
+  const { integrity, rows, workspaces } = snapshotDatabase(hubDb, snapshot);
   files.push("hub/hub.sqlite");
 
   // 2. Small hub state files and the auto-run ledger.
@@ -338,7 +350,42 @@ function importCarry(args) {
   }
 }
 
-function restore(dir, { args, dryRun, force, newHome, projects, hubTarget }) {
+function prepareRestore(staged, pairs, expected) {
+  const db = openDb(staged, false);
+  try {
+    // The file installed below must stand alone, including our rewritten paths.
+    db.exec("pragma journal_mode=DELETE");
+    let moved = 0;
+    let cleared = 0;
+    for (const w of db.prepare("select id, path from workspaces").all()) {
+      const next = mapPath(w.path, pairs);
+      if (next !== w.path) {
+        db.prepare("update workspaces set path = ? where id = ?").run(next, w.id);
+        moved += 1;
+      }
+    }
+    for (const t of db.prepare("select id, worktree_path from threads where worktree_path is not null").all()) {
+      if (!fs.existsSync(mapPath(t.worktree_path, pairs))) {
+        db.prepare("update threads set worktree_path = null where id = ?").run(t.id);
+        cleared += 1;
+      }
+    }
+    const integrity = db.prepare("pragma integrity_check").get().integrity_check;
+    if (integrity !== "ok") fail(`Imported database failed its integrity check: ${integrity}`);
+    if (db.prepare("pragma foreign_key_check").get()) fail("Imported database failed its foreign key check.");
+    const rows = rowCounts(db);
+    if (!expected || !["workspaces", "threads", "messages"].every((key) => Object.hasOwn(expected, key)) ||
+      Object.keys(expected).length !== Object.keys(rows).length) fail("Incomplete database row count manifest.");
+    for (const [table, n] of Object.entries(expected)) {
+      if (rows[table] !== n) fail(`Row count differs in ${table}: ${rows[table]} vs ${n} in the carry file.`);
+    }
+    return { moved, cleared };
+  } finally {
+    db.close();
+  }
+}
+
+export function restore(dir, { args, dryRun, force, newHome, projects, hubTarget }) {
   const manifestFile = path.join(dir, "manifest.json");
   if (!fs.existsSync(manifestFile)) fail(`${dir} has no manifest.json. Is it a carry file?`);
   const manifest = JSON.parse(fs.readFileSync(manifestFile, "utf8"));
@@ -348,6 +395,7 @@ function restore(dir, { args, dryRun, force, newHome, projects, hubTarget }) {
   log(`${dryRun ? "[dry run] " : ""}Carry file from ${manifest.source.host}, made ${manifest.createdAt}`);
 
   // Integrity of what was packed.
+  if (!manifest.files?.["hub/hub.sqlite"]?.sha256) fail("Missing database checksum in the carry manifest.");
   for (const [rel, meta] of Object.entries(manifest.files)) {
     const f = path.join(dir, rel);
     if (!fs.existsSync(f) || sha256(f) !== meta.sha256) fail(`Checksum mismatch or missing file: ${rel}`);
@@ -378,36 +426,35 @@ function restore(dir, { args, dryRun, force, newHome, projects, hubTarget }) {
   if (fs.existsSync(destDb) && !force) fail(`${destDb} already exists. Re-run with --force to move it aside and import.`);
   act(`restore hub.sqlite -> ${destDb}`, () => {
     fs.mkdirSync(hubDir, { recursive: true });
-    for (const suffix of ["", "-wal", "-shm"]) {
-      const f = `${destDb}${suffix}`;
-      if (fs.existsSync(f)) fs.renameSync(f, `${f}.pre-import-${Date.now()}`);
-    }
-    copyFile(path.join(dir, "hub", "hub.sqlite"), destDb);
-    const db = openDb(destDb, false);
-    let moved = 0;
-    let cleared = 0;
-    for (const w of db.prepare("select id, path from workspaces").all()) {
-      const next = mapPath(w.path, pairs);
-      if (next !== w.path) {
-        db.prepare("update workspaces set path = ? where id = ?").run(next, w.id);
-        moved += 1;
+    // A bad bundle must not displace a good DB, even with --force. Prepare and verify a
+    // private copy on the same volume before touching the destination or its sidecars.
+    const stage = fs.mkdtempSync(path.join(hubDir, ".carry-db-"));
+    const staged = path.join(stage, "hub.sqlite");
+    try {
+      copyFile(path.join(dir, "hub", "hub.sqlite"), staged);
+      const { moved, cleared } = prepareRestore(staged, pairs, manifest.db?.rows);
+      const saved = [];
+      try {
+        for (const suffix of ["", "-wal", "-shm", "-journal"]) {
+          const f = destDb + suffix;
+          if (!fs.existsSync(f)) continue;
+          if (!force) fail(`${f} already exists; refusing to replace database files.`);
+          const backup = `${f}.pre-import-${path.basename(stage)}`;
+          fs.renameSync(f, backup);
+          saved.push([f, backup]);
+        }
+        // Create only if absent, even if a destination appeared while staging.
+        fs.linkSync(staged, destDb);
+      } catch (error) {
+        for (const [original, backup] of saved.reverse()) {
+          if (!fs.existsSync(original)) fs.renameSync(backup, original);
+        }
+        throw error;
       }
+      log(`  ${moved} workspace path(s) rewritten, ${cleared} stale worktree path(s) cleared, integrity, foreign keys and row counts match`);
+    } finally {
+      fs.rmSync(stage, { recursive: true, force: true });
     }
-    // Old thread worktrees were scratch space and did not travel; the branch name stays for history.
-    for (const t of db.prepare("select id, worktree_path from threads where worktree_path is not null").all()) {
-      if (!fs.existsSync(mapPath(t.worktree_path, pairs))) {
-        db.prepare("update threads set worktree_path = null where id = ?").run(t.id);
-        cleared += 1;
-      }
-    }
-    const integrity = db.prepare("pragma integrity_check").get().integrity_check;
-    const rows = rowCounts(db);
-    db.close();
-    if (integrity !== "ok") fail(`Imported database failed its integrity check: ${integrity}`);
-    for (const [table, n] of Object.entries(manifest.db.rows)) {
-      if (rows[table] !== n) fail(`Row count differs in ${table}: ${rows[table]} vs ${n} in the carry file.`);
-    }
-    log(`  ${moved} workspace path(s) rewritten, ${cleared} stale worktree path(s) cleared, integrity ok, row counts match`);
   });
 
   // 2. Plain hub files.
