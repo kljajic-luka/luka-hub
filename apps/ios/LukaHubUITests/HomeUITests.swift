@@ -44,8 +44,9 @@ final class HomeUITests: HubUITestCase {
     field.tap()
     field.typeText("one")
     XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
-    let project = app.webViews.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Project:")).firstMatch
-    let engine = app.webViews.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Agent:")).firstMatch
+    // Both chips are popover triggers (aria-haspopup): XCUITest sees Other with the pop-up trait, not Button.
+    let project = app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Project:")).firstMatch
+    let engine = app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Agent:")).firstMatch
     for target in [project, engine, plus, field, mic, send] {
       XCTAssertTrue(target.exists)
       XCTAssertGreaterThanOrEqual(target.frame.width, 44)

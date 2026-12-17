@@ -47,14 +47,17 @@ final class ComposerLogicTests: XCTestCase {
   @MainActor
   func testOnlyCurrentAcceptedSubmitDismissesTheKeyboard() throws {
     final class Field: UITextView {
+      // UIKit resigns a new text view itself while creating it (twice on iOS 27.2): count only the model's.
+      var counting = false
       var dismissals = 0
-      override func resignFirstResponder() -> Bool { dismissals += 1; return true }
+      override func resignFirstResponder() -> Bool { if counting { dismissals += 1 }; return true }
     }
     let suite = "accept-" + UUID().uuidString
     let store = try XCTUnwrap(UserDefaults(suiteName: suite))
     defer { store.removePersistentDomain(forName: suite) }
     let model = ComposerModel(drafts: ComposerDrafts(defaults: store))
     let field = Field()
+    field.counting = true
     model.textView = field
     model.handle("composer", ["state": ["key": "a", "visible": true, "canSend": true,
                  "editor": ["session": "here", "home": false]]])
