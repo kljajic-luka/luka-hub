@@ -516,6 +516,10 @@
   font-weight: 500;
   color: var(--color-fg-2);
 }
+.phone-destination .calm-engine[data-calm-engine] {
+  max-width: min(184px, 48vw);
+  font-size: var(--text-meta);
+}
 .phone-destination :is(.home-project, .calm-engine):is(:hover, [data-state="open"]) {
   color: var(--color-accent-fg);
   background: var(--color-accent-tint);

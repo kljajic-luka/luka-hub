@@ -11,6 +11,7 @@ import os from "node:os";
 import path from "node:path";
 import {
   EFFORT_LEVELS,
+  fitEffort,
   buildAntigravityChildEnv,
   claudeConfigIsolationError,
   isEffortLevel,
@@ -183,17 +184,7 @@ export function resolveClaudeModelId(label: string): string | null {
   return null;
 }
 
-/** Highest supported level at or below `wanted`, else the lowest supported. */
-export function fitEffort(wanted: EffortLevel | null | undefined, supported: EffortLevel[]): EffortLevel | null {
-  if (supported.length === 0) return null;
-  if (!wanted) return null;
-  if (supported.includes(wanted)) return wanted;
-  const order = EFFORT_LEVELS as readonly EffortLevel[];
-  for (let i = order.indexOf(wanted); i >= 0; i--) {
-    if (supported.includes(order[i])) return order[i];
-  }
-  return supported[0];
-}
+export { fitEffort };
 
 interface Cached<T> {
   at: number;

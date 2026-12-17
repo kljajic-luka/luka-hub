@@ -1,3 +1,4 @@
+import { newerSelection, selectionWrites } from "../utils/selectionWrites.ts";
 import { ClaudeRecovery } from "./ClaudeConnection.tsx";
 import * as Popover from "@radix-ui/react-popover";
 import { Brain, Check, ChevronDown, Loader2, Plus, RefreshCw } from "lucide-react";
@@ -71,6 +72,7 @@ export interface AccountsState {
   refreshing: AccountAgentId | null;
   refresh: (agent: AccountAgentId) => Promise<void>;
   select: (agent: AccountAgentId, pick: { model?: string; effort?: EffortLevel | null }) => Promise<void>;
+  savePair: (agent: AccountAgentId, pair: Pick<AccountSnapshot["selection"], "model" | "effort">) => Promise<AccountSnapshot["selection"] | null>;
   /** Puts a snapshot the hub returned (e.g. from a capacity switch) in place. */
   apply: (snap: AccountSnapshot, threadId?: string) => void;
   waitForSelection: (threadId: string | null, agent: string) => Promise<void> | undefined;
@@ -103,13 +105,18 @@ export function useAccounts({
   const [accounts, setAccounts] = useState<AccountSnapshot[] | null>(null);
   const [refreshing, setRefreshing] = useState<AccountAgentId | null>(null);
 
+  // A read started before a confirmed write cannot roll the default picker back.
+  const generation = useRef(0);
   const replace = useCallback((snap: AccountSnapshot) => {
+    generation.current++;
     setAccounts((prev) => (prev ? prev.map((a) => (a.agent === snap.agent ? snap : a)) : [snap]));
   }, []);
 
   const load = useCallback(async () => {
     try {
-      setAccounts(await fetchAccounts());
+      const request = ++generation.current;
+      const result = await fetchAccounts();
+      if (request === generation.current) setAccounts(result);
     } catch {
       // Keep the last good numbers; the strip shows their age.
     }
@@ -128,6 +135,13 @@ export function useAccounts({
     };
   }, [load]);
 
+  const refreshSnapshot = useCallback(async (agent: AccountAgentId) => {
+    const request = generation.current;
+    const result = await refreshAccount(agent);
+    if (request === generation.current) replace(result);
+    else await load();
+  }, [load, replace]);
+
   // A finished turn changes usage: Claude reports it during the run; agy's check is free.
   const wasBusy = useRef(busy);
   const agentRef = useRef(selectedAgent);
@@ -135,13 +149,13 @@ export function useAccounts({
   useEffect(() => {
     if (wasBusy.current && !busy) {
       if (agentRef.current === "antigravity") {
-        refreshAccount("antigravity").then(replace, () => void load());
+        void refreshSnapshot("antigravity").catch(load);
       } else {
         void load();
       }
     }
     wasBusy.current = busy;
-  }, [busy, load, replace]);
+  }, [busy, load, refreshSnapshot]);
 
   // Picking an agent refreshes its usage by itself (F1), so the strip is never the other
   // agent's old reading. Quiet: a failed automatic check keeps the last numbers, no toast.
@@ -161,32 +175,31 @@ export function useAccounts({
     });
     if (plan === "live") {
       setRefreshing(selectedAgent);
-      refreshAccount(selectedAgent)
-        .then(replace, () => void load())
+      void refreshSnapshot(selectedAgent)
+        .catch(load)
         .finally(() => setRefreshing((cur) => (cur === selectedAgent ? null : cur)));
     } else if (plan === "reload") {
       void load();
     }
-  }, [load, replace, selectedAgent]);
+  }, [load, refreshSnapshot, selectedAgent]);
 
   const refresh = useCallback(
     async (agent: AccountAgentId) => {
       setRefreshing(agent);
       try {
-        replace(await refreshAccount(agent));
+        await refreshSnapshot(agent);
       } catch (err) {
         onError(err instanceof Error ? `Usage check: ${err.message}` : "Usage check failed");
       } finally {
         setRefreshing(null);
       }
     },
-    [onError, replace]
+    [onError, refreshSnapshot]
   );
 
   const threadId = thread?.id;
   const [confirmed, setConfirmed] = useState<Record<string, AccountSnapshot["selection"]>>({});
-  const [optimistic, setOptimistic] = useState<Record<string, Partial<AccountSnapshot["selection"]>>>({});
-  const pending = useRef(new Map<string, Promise<void>>());
+  const [writes] = useState(selectionWrites);
   const apply = useCallback((snap: AccountSnapshot, id?: string) => {
     const revision = snap.selection.revision;
     if (id && revision !== undefined) {
@@ -206,43 +219,33 @@ export function useAccounts({
     const key = `${thread?.id ?? ""}/${snap.agent}`;
     const saved = thread?.modelSelections?.[snap.agent];
     const local = confirmed[key];
-    const latest = local && (local.revision ?? 0) > (saved?.revision ?? 0) ? local : saved;
-    if (!latest && !optimistic[key]) return snap;
-    const selection = { ...(latest ?? snap.selection), ...optimistic[key] };
+    const latest = newerSelection(local, saved);
+    if (!latest) return snap;
+    const selection = latest;
     const group = snap.models.find((m) => m.id === selection.model)?.quotaGroup;
     return { ...snap, selection, quota: { ...snap.quota, activeGroup: group ?? snap.quota.activeGroup } };
-  }) ?? null, [accounts, confirmed, optimistic, thread]);
+  }) ?? null, [accounts, confirmed, thread]);
 
   const waitForSelection = useCallback((id: string | null, agent: string) =>
-    pending.current.get(`${id ?? ""}/${agent}`), []);
+    writes.wait(`${id ?? ""}/${agent}`), [writes]);
 
-  const select = useCallback(
+  const savePair = useCallback(
     async (agent: AccountAgentId, pick: { model?: string; effort?: EffortLevel | null }) => {
-      const key = `${threadId ?? ""}/${agent}`;
-      // Apply rapid model/effort edits in click order, independently for each thread.
-      setOptimistic((prev) => ({ ...prev, [key]: { ...prev[key], ...pick } }));
-      const previous = pending.current.get(key);
-      const write = (async () => {
-        await previous?.catch(() => undefined);
-        apply(await saveAccountSelection(agent, pick, threadId), threadId);
-      })();
-      pending.current.set(key, write);
       try {
-        await write;
+        return await writes.save(`${threadId ?? ""}/${agent}`, async () => {
+          const saved = await saveAccountSelection(agent, pick, threadId);
+          apply(saved, threadId);
+          return saved.selection;
+        });
       } catch (err) {
-        onError(err instanceof Error ? err.message : "Could not save the model");
-      } finally {
-        if (pending.current.get(key) === write) {
-          pending.current.delete(key);
-          setOptimistic((prev) => {
-            const next = { ...prev };
-            delete next[key];
-            return next;
-          });
-        }
+        onError(err instanceof Error ? err.message : "Could not save the model. Check your connection and retry.");
+        return null;
       }
-    }, [apply, onError, threadId]
+    }, [apply, onError, threadId, writes]
   );
+  const select = useCallback<AccountsState["select"]>(async (agent, pick) => {
+    await savePair(agent, pick);
+  }, [savePair]);
 
   const [accountBusy, setAccountBusy] = useState<number | "add" | null>(null);
   const [signIn, setSignIn] = useState<AddAgyAccountResult | null>(null);
@@ -298,12 +301,12 @@ export function useAccounts({
         window.clearInterval(timer);
         return;
       }
-      if (document.visibilityState === "visible") refreshAccount("antigravity").then(replace, () => undefined);
+      if (document.visibilityState === "visible") void refreshSnapshot("antigravity").catch(() => undefined);
     }, 5_000);
     return () => window.clearInterval(timer);
-  }, [replace, signIn, signInDone]);
+  }, [refreshSnapshot, signIn, signInDone]);
 
-  return { accounts: scopedAccounts, refreshing, refresh, select, apply, waitForSelection, accountBusy, pickAgyAccount, addAgyAccount, signIn };
+  return { accounts: scopedAccounts, refreshing, refresh, select, savePair, apply, waitForSelection, accountBusy, pickAgyAccount, addAgyAccount, signIn };
 }
 
 // ---- formatting ----------------------------------------------------------
@@ -345,7 +348,7 @@ interface MeterState {
   resetTitle: string;
 }
 
-function meterState(w: QuotaWindow, now = Date.now()): MeterState {
+export function meterState(w: QuotaWindow, now = Date.now()): MeterState {
   const reset = w.resetsAt ? Date.parse(w.resetsAt) : Number.NaN;
   const rolledOver = Number.isFinite(reset) && reset <= now;
   const pct = rolledOver ? 0 : Math.round(Math.min(1, Math.max(0, w.usedFraction)) * 100);
@@ -361,7 +364,7 @@ function meterState(w: QuotaWindow, now = Date.now()): MeterState {
   return { pct, rolledOver, resetText, resetTitle };
 }
 
-function fillColor(pct: number): string {
+export function fillColor(pct: number): string {
   if (pct >= 90) return "var(--color-danger)";
   if (pct >= 75) return "var(--color-attention)";
   return "var(--color-fg)";
@@ -407,7 +410,7 @@ function Meter({ w, size = "md" }: { w: QuotaWindow | undefined; size?: "md" | "
   );
 }
 
-function windowsOf(snap: AccountSnapshot, groupName?: string | null) {
+export function windowsOf(snap: AccountSnapshot, groupName?: string | null) {
   const group = snap.quota.groups.find((g) => g.name === (groupName ?? snap.quota.activeGroup)) ?? snap.quota.groups[0];
   return {
     group,
@@ -416,7 +419,7 @@ function windowsOf(snap: AccountSnapshot, groupName?: string | null) {
   };
 }
 
-function sourceText(snap: AccountSnapshot): string {
+export function sourceText(snap: AccountSnapshot): string {
   if (snap.agent === "claude" && snap.quota.observedAt &&
       (snap.quota.error || snap.quota.source !== "live" || Date.now() - Date.parse(snap.quota.observedAt) >= 60_000)) {
     return `saved · ${formatAge(snap.quota.observedAt) ?? "earlier"}`;

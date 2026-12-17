@@ -56,6 +56,6 @@ export function modelChangeHint(thread: ThreadRecord | null, agent: string, now:
   if (tokens <= MODEL_CHANGE_MIN) return null;
   return {
     reread: `rereads ${formatTokensShort(tokens)}`,
-    note: `Thinking keeps the cache. Another model reads about ${formatTokensShort(tokens)} tokens again.`
+    note: `Thinking keeps the cache. Another model may reread about ${formatTokensShort(tokens)} tokens again.`
   };
 }
