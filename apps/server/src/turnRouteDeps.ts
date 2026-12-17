@@ -1,5 +1,5 @@
 import type {
-  AgentActivityItem, AgentAdapter, AgentEvent, AgentResponse, AttachmentEngineId, AttachmentSendItemInput,
+  AgentActivityItem, AgentAdapter, AgentEvent, AgentResponse, AttachmentEngineId, AttachmentSendItemInput, CiEvidence,
   ContextBundleResult, ContextWindowUsage, EffortLevel, ExecutionMode, FileChangeSummary, GrokBotAdapter,
   GrokPersonaMeta, GrokTranscriptMode, HandoffIntentMode, LayeredContextStore, MessageAttachmentReceipt,
   ModelSelection, PersonaEngine, PersonaEntry, PlanTodoItem, QueuedFollowUp, RoleCard, RouteDecision,
@@ -28,6 +28,7 @@ import type {
   ThreadMode, ThreadRecord, WorkspaceRecord
 } from "./db.js";
 import type { InteractiveQuestion } from "./distill.js";
+import type { PrCommandRunner } from "./gitPr.js";
 import type { EditingTurns } from "./editingTurns.js";
 import type { GrokDropPoller } from "./grokDrop.js";
 import type { createToolEvidenceCollector } from "./handoff/capture.js";
@@ -64,6 +65,7 @@ export interface TurnRouteDeps {
     grokBotAdapter?: GrokBotAdapter;
     personalGitEmail?: string;
     personalGitName?: string;
+    prRunner?: PrCommandRunner;
     resolveAttachmentIdentities?: () =>
       | Promise<Partial<Record<AttachmentEngineId, AttachmentEngineIdentity>>>
       | Partial<Record<AttachmentEngineId, AttachmentEngineIdentity>>;
@@ -223,6 +225,7 @@ export interface TurnRouteDeps {
     /** The turn's model requests (agents plan, slice c); absent when the engine did not show them. */
     requests?: TurnRequestUsage;
     activity?: AgentActivityItem[];
+    ci?: CiEvidence;
     todos?: PlanTodoItem[];
     runSummary?: RunSummaryData;
     model?: string;

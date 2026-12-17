@@ -251,6 +251,10 @@ export type AgentEventType =
   | "delta"
   | "message"
   | "tool"
+  /** A running command printed something (ADR 0077). Carries its tool id and never the output. */
+  | "tool_output"
+  /** The engine's own count of background work (ADR 0077). */
+  | "background"
   | "todos"
   | "pending"
   | "done"
@@ -271,6 +275,8 @@ export interface AgentEvent {
   toolCommand?: string;
   toolExitCode?: number;
   rawToolOutput?: string;
+  /** `background`: jobs still open. */
+  openTasks?: number;
   todos?: PlanTodoItem[];
   model?: string;
   contextWindow?: number;

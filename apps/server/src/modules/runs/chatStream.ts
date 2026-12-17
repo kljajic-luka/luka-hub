@@ -18,7 +18,7 @@ import { prepareSession, prepareTurnContext, resolveAgentTurn, resolveSend } fro
 
 /** `POST /api/chat/stream`: one detached turn, streamed over SSE. */
 export function registerChatStreamRoute(
-  { app, hubDir, pipeRunToSSE }: Pick<SharedRouteDeps, "app" | "hubDir" | "pipeRunToSSE">,
+  { app, expectedGithubUser, hubDir, pipeRunToSSE }: Pick<SharedRouteDeps, "app" | "expectedGithubUser" | "hubDir" | "pipeRunToSSE">,
   d: TurnRouteDeps
 ) {
   const {
@@ -207,7 +207,7 @@ export function registerChatStreamRoute(
           agent: adapter.id,
           ...(userMessage ? { userMessageId: userMessage.id } : {})
         },
-        (emitRaw, signal) => runChatTurn({ hubDir }, d, {
+        (emitRaw, signal) => runChatTurn({ hubDir, expectedGithubUser }, d, {
           route, personaMeta, handoff, savedSelection, target, adapter, workspace, store, streamRunId, promptText, agentPrompt,
           files, context, contextChars, grokThread, grokBatonContext, savedConversationId, resumeFallbackContext, toolEvidence,
           userMessage, isGrokTurn, batonEngaged, currentRunId: () => run?.id ?? streamRunId

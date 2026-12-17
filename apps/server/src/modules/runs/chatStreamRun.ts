@@ -1,11 +1,12 @@
 import {
-  type AgentActivityItem, type AgentResponse, appendProgressText, classifyUsageSignal, type ContextWindowUsage, finalTurnText,
+  type AgentActivityItem, type AgentResponse, appendProgressText, type CiEvidence, classifyUsageSignal, type ContextWindowUsage, finalTurnText,
   type GrokBatonContext, type GrokTranscriptMode, inferContextWindow, type PlanTodoItem, sanitizeContextUsage,
   TurnRequestMeter, type UsageSignal
 } from "@luka-ai-hub/core";
 import type { MessageRecord } from "../../db.js";
 import { invalidateGitCache } from "../../git.js";
 import type { SharedRouteDeps } from "../../infra/context.js";
+import { CiObserver } from "../../integration/ciObserver.js";
 import { createRunNarrator } from "../../narrator.js";
 import { trackRunOutputs } from "../../outputs.js";
 import { type RunExecutor, upsertRunActivity } from "../../runs.js";
@@ -31,7 +32,7 @@ const MUTATING_TOOL_RE = /edit|write|replace|patch|create|delete|command|bash|ru
 
 /** A chat turn's stream: every event relayed, and what the turn said and did kept for its end. */
 export async function streamChatTurn(
-  { hubDir }: Pick<SharedRouteDeps, "hubDir">,
+  { hubDir, expectedGithubUser }: Pick<SharedRouteDeps, "hubDir" | "expectedGithubUser">,
   { adapterMap, db, deps, turnAttachmentFields }: Pick<TurnRouteDeps, "adapterMap" | "db" | "deps" | "turnAttachmentFields">,
   turn: ChatTurn,
   ...[emitRaw, signal]: Parameters<RunExecutor>
@@ -92,6 +93,20 @@ export async function streamChatTurn(
   const activity: AgentActivityItem[] = [];
   let latestTodos: PlanTodoItem[] = [];
   let deferredDoneEvent: Record<string, unknown> | null = null;
+  // Background jobs the engine says are open, and how many of them it is waiting for (ADR 0077).
+  let openTasks = 0;
+  let waitingFor = 0;
+  let answered = false;
+  let latestCi: CiEvidence | undefined;
+  const ci = adapter.stub ? null : new CiObserver({
+    cwd: target.cwd ?? workspace.path,
+    expectedUser: expectedGithubUser ?? "",
+    runCmd: deps.prRunner,
+    emit: (evidence) => {
+      latestCi = evidence;
+      emitRaw("ci", evidence);
+    }
+  });
   let lastCheckpointAt = 0;
   let lastGitDirtyAt = 0;
 
@@ -297,10 +312,25 @@ export async function streamChatTurn(
         });
       }
 
-      if (ev.type === "tool") tracking?.tool(ev);
-      if (ev.type === "done") {
-        deferredDoneEvent = { ...ev };
+      if (ev.type === "tool") {
+        tracking?.tool(ev);
+        ci?.tool(ev);
+      }
+      if (ev.type === "background" || ev.type === "done") {
+        if (ev.type === "done") deferredDoneEvent = { ...ev };
+        else openTasks = ev.openTasks ?? 0;
+        answered ||= ev.type === "done";
+        // The model has answered and the engine stays open for its jobs: a confirmed wait.
+        const waiting = answered ? openTasks : 0;
+        if (waiting !== waitingFor) emitRaw("background", { waiting });
+        waitingFor = waiting;
         continue;
+      }
+
+      // It works again: the jobs may stay open, but nothing waits for them.
+      if (ev.type === "tool" || ((ev.type === "thinking" || ev.type === "delta" || ev.type === "message") && ev.text)) {
+        answered = false;
+        waitingFor = 0;
       }
 
       emit({
@@ -328,10 +358,11 @@ export async function streamChatTurn(
     }
   } finally {
     narrator?.stop();
+    ci?.stop();
   }
   return {
     fullText, pending, errorMsg, handoffErrorTrace, resultPath, requestPath, transcriptMode, grokRequestId,
     sessionConversationId, packedPrompt, streamUsage, latestContextUsage, sessionCompacted, requestMeter, handoffFellBack,
-    activity, latestTodos, deferredDoneEvent, resolvedModel, resolvedEffort, startedAt, checkpointThreadId, tracking, emit
+    activity, latestTodos, ...(latestCi ? { ci: { ...latestCi, ended: true } } : {}), deferredDoneEvent, resolvedModel, resolvedEffort, startedAt, checkpointThreadId, tracking, emit
   };
 }

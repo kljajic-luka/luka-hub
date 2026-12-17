@@ -28,6 +28,11 @@ export function checkName(item: AgentActivityItem): string | undefined {
   return name === "check" ? "Checks" : "Tests";
 }
 
+/** The tool call itself waits for a job that runs in the background. */
+export function isBackgroundWait(item: AgentActivityItem): boolean {
+  return item.kind === "tool" && /^(?:task_?output|bash_?output|agent_?output(?:_?tool)?|command_status)$/i.test(item.title.trim());
+}
+
 /** Rehydrate just the check identities for warnings and the saved run summary. */
 export function withEarlierChecks(items: readonly AgentActivityItem[]): readonly AgentActivityItem[] {
   const scopes = items[0]?.earlierFailedChecks;
@@ -89,11 +94,26 @@ export interface ReplyProgress {
   toolBoundary?: number;
   lastToolId?: string;
   lastToolStatus?: "done" | "error" | "running";
+  /** Output bursts of `outputToolId`, as its engine reported them (ADR 0077). */
+  outputCount?: number;
+  outputToolId?: string;
+  /** The model has stopped and the engine waits for this many background jobs. 0: not waiting. */
+  backgroundJobs?: number;
+  /** Changes of that count, so an update has an identity of its own. */
+  backgroundUpdates?: number;
 }
 
 export function replyProgress(previous: ReplyProgress | undefined, event: string, data: Record<string, unknown>, now: number, textLength: number): ReplyProgress | undefined {
   const text = typeof data.text === "string" && data.text.length > 0;
-  const timing = { firstModelEventAt: previous?.firstModelEventAt ?? now, lastModelEventAt: now };
+  const clock = { firstModelEventAt: previous?.firstModelEventAt ?? now, lastModelEventAt: now };
+  if (event === "tool_output" && typeof data.toolId === "string") {
+    return { ...clock, outputToolId: data.toolId, outputCount: (previous?.outputCount ?? 0) + 1 };
+  }
+  if (event === "background" && typeof data.waiting === "number") {
+    return { ...clock, backgroundJobs: data.waiting, backgroundUpdates: (previous?.backgroundUpdates ?? 0) + 1 };
+  }
+  // Words, thinking or a tool: the model is at work again.
+  const timing = { ...clock, ...(previous?.backgroundJobs ? { backgroundJobs: 0 } : {}) };
   if (event === "tool" && text && data.text !== "Fresh conversation") {
     return {
       ...timing, lastModelEvent: "tool", toolBoundary: textLength,

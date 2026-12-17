@@ -10,7 +10,7 @@ import { type ChatTurn, streamChatTurn } from "./chatStreamRun.js";
 
 /** One chat turn from its first event to its saved reply and the baton's next hop. */
 export function runChatTurn(
-  infra: Pick<SharedRouteDeps, "hubDir">,
+  infra: Pick<SharedRouteDeps, "hubDir" | "expectedGithubUser">,
   d: TurnRouteDeps,
   turn: ChatTurn,
   ...[emitRaw, signal]: Parameters<RunExecutor>
@@ -26,7 +26,7 @@ export function runChatTurn(
   }, async (editingTurn) => {
     const {
       fullText, pending, errorMsg, handoffErrorTrace, resultPath, requestPath, transcriptMode, grokRequestId,
-      sessionConversationId, packedPrompt, streamUsage, sessionCompacted, requestMeter, handoffFellBack, activity, latestTodos,
+      sessionConversationId, packedPrompt, streamUsage, sessionCompacted, requestMeter, handoffFellBack, activity, latestTodos, ci,
       deferredDoneEvent, resolvedModel, resolvedEffort, startedAt, checkpointThreadId, tracking, emit, ...streamed
     } = await streamChatTurn(infra, d, turn, emitRaw, signal);
     let { latestContextUsage } = streamed;
@@ -145,6 +145,7 @@ export function runChatTurn(
     requests: requestMeter.summary(),
     handoffErrorTrace,
     activity,
+    ci,
     todos: latestTodos,
     ...(runSummary && !signal.aborted ? { runSummary } : {}),
     model: resolvedModel,
@@ -183,6 +184,7 @@ export function runChatTurn(
       outputs: finalized.outputs,
       ...(finalized.questions.length > 0 ? { questions: finalized.questions } : {}),
       ...(latestTodos.length > 0 ? { todos: latestTodos } : {}),
+      ...(ci ? { ci } : {}),
       ...(runSummary ? { runSummary } : {}),
       ...(finalized.kickoffPlan ? { kickoffPlan: finalized.kickoffPlan } : {}),
       usage: finalUsage

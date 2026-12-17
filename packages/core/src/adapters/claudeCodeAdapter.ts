@@ -868,6 +868,10 @@ export function parseClaudeNdjsonLine(line: string, agentId = "claude"): AgentEv
   }
 
   if (data.type === "system") {
+    // Claude's own list of background work. It keeps the process open for these after `result`.
+    if (data.subtype === "background_tasks_changed") {
+      return Array.isArray(data.tasks) ? [{ type: "background", agent: agentId, conversationId: sessionId, openTasks: data.tasks.length }] : [];
+    }
     const model = typeof data.model === "string" ? data.model : undefined;
     return [{
       type: "start", agent: agentId, conversationId: sessionId, ...(model ? { model } : {}),
