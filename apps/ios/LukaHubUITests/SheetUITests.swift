@@ -268,6 +268,15 @@ final class SheetUITests: HubUITestCase {
     wait("Settings to close") { !settings.exists }
     wait("the inspector to come back") { self.sheetValues()?.id == "inspector" }
     XCTAssertTrue(app.buttons["Close inspector"].exists)
+    // And a second time: the inspector stepping aside again is still not a close.
+    RunLoop.current.run(until: Date().addingTimeInterval(1))
+    for _ in 0..<6 where !appSettings.isHittable { app.swipeUp() }
+    appSettings.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    XCTAssertTrue(settings.waitForExistence(timeout: 5), "Settings did not open from the sheet a second time")
+    app.buttons["Close"].tap()
+    wait("Settings to close") { !settings.exists }
+    wait("the inspector to come back a second time") { self.sheetValues()?.id == "inspector" }
+    XCTAssertTrue(app.buttons["Close inspector"].exists)
     app.buttons["Close inspector"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
     wait("the sheet to go") { !self.sheetProbe.exists }
     XCTAssertTrue(back.exists, "still the same thread")
@@ -308,6 +317,51 @@ final class SheetUITests: HubUITestCase {
     XCTAssertTrue(commit.exists, "Changes came back as it was")
     app.buttons["Close inspector"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
     wait("the sheet to go") { !self.app.buttons["Close inspector"].exists }
+  }
+
+  /// The one sheet on its side (ADR 0075 F40, build order 05). Turning the phone keeps the same
+  /// sheet with the same content, Files still takes the whole height, and turning back keeps it.
+  func test08_theSheetTurnsWithThePhone() throws {
+    try XCTSkipIf(ProcessInfo.processInfo.environment["QA_CALM"] != "idle", "Use --calm idle")
+    addTeardownBlock { XCUIDevice.shared.orientation = .portrait }
+    launch(["-calmUi", "YES"])
+    let projects = app.buttons["nav-projects"]
+    XCTAssertTrue(projects.waitForExistence(timeout: 20), "the bar never appeared")
+    projects.tap()
+    let row = app.webViews.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Practice streaks on the home screen")).firstMatch
+    XCTAssertTrue(row.waitForExistence(timeout: 10))
+    row.tap()
+    XCTAssertTrue(app.webViews.buttons["Back to Projects"].waitForExistence(timeout: 10))
+    RunLoop.current.run(until: Date().addingTimeInterval(1))
+    app.webViews.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Open inspector")).firstMatch.tap()
+    XCTAssertTrue(app.buttons["Close inspector"].waitForExistence(timeout: 10), "the inspector never appeared")
+    let session = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Session")).firstMatch
+    if !app.staticTexts["Session"].exists, session.exists { session.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }
+    XCTAssertTrue(app.staticTexts["Session"].waitForExistence(timeout: 10))
+    wait("the inspector") { self.sheetValues()?.id == "inspector" }
+    let paintedAt = sheetValues()?.paint
+
+    XCUIDevice.shared.orientation = .landscapeLeft
+    RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+    shot("own-inspector-landscape")
+    XCTAssertEqual(sheetValues()?.id, "inspector", "turning the phone closed the sheet")
+    XCTAssertEqual(sheetValues()?.paint, paintedAt, "turning the phone replaced the sheet's content")
+    // XCUITest calls web content in landscape unhittable; the frame says where it is.
+    let closeAt = app.buttons["Close inspector"].firstMatch.frame
+    print("F40-PROOF landscape window=\(screen) close=\(closeAt)")
+    XCTAssertGreaterThan(screen.width, screen.height, "the phone did not turn")
+    XCTAssertTrue(screen.contains(closeAt), "Close is off the screen on its side")
+    app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Files")).firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    wait("Files at full height") { self.sheetValues()?.detent == "large" }
+    RunLoop.current.run(until: Date().addingTimeInterval(0.8))
+    shot("own-files-landscape")
+
+    XCUIDevice.shared.orientation = .portrait
+    RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+    XCTAssertEqual(sheetValues()?.id, "inspector", "turning back closed the sheet")
+    XCTAssertEqual(sheetValues()?.detent, "large", "turning back shrank Files")
+    app.buttons["Close inspector"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    wait("the sheet to go") { !self.sheetProbe.exists }
   }
 
   /// The way back, and what an older app does: the page draws its own bottom sheet.
