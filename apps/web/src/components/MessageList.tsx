@@ -373,6 +373,7 @@ const MessageRow = memo(function MessageRow({
   const msgDel = changedFiles.reduce((sum, f) => sum + (f.deletions ?? 0), 0);
 
   const summary = useMemo(() => summarizeActivity(activity), [activity]);
+  const warnings = summary.failed.length ? visibleFailures(summary.failed, isStreamingThis) : null;
   const plan = meta.todos?.length ? summarizePlanTodos(meta.todos) : null;
   const [manualOpen, setManualOpen] = useState<boolean>();
   const historyOpen = manualOpen ?? density === "verbose";
@@ -715,7 +716,7 @@ const MessageRow = memo(function MessageRow({
         />
       )}
 
-      <WarningRows failures={visibleFailures(summary.failed, isStreamingThis)} />
+      {warnings?.length ? <WarningRows failures={warnings} /> : null}
       {isStreamingThis && !live && toggleHistory && (
         <button type="button" className="btn hit-44" aria-expanded={historyOpen} onClick={toggleHistory}>Activity</button>
       )}
@@ -940,7 +941,7 @@ const MessageRow = memo(function MessageRow({
           workedMs={meta.durationMs ?? meta.activityDurationMs}
           finishedAtMs={finishedAt}
           files={changedFiles}
-          checks={visibleFailures(summary.failed, false).length ? meta.runSummary?.checks.filter(c => c.status !== "passed") : meta.runSummary?.checks}
+          checks={warnings?.length ? meta.runSummary?.checks.filter(c => c.status !== "passed") : meta.runSummary?.checks}
           onReviewChanges={() => onOpenFileDiff(null)}
           onSaveWhatWeLearned={saveWhatWeLearned}
           distilling={distilling}
