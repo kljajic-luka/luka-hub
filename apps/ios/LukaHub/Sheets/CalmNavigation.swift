@@ -88,13 +88,46 @@ struct CalmBack {
   }
 }
 
-/// Only the currently visible portal lives here. React owns the stack and restores
-/// the last user-selected detent when a covered entry returns.
+/// What the app's one sheet presenter shows (ADR 0075 F36): the page's sheet or Settings.
+enum SheetKind: String, Identifiable {
+  case web, settings
+  var id: String { rawValue }
+}
+
+/// The app's one sheet presenter (ADR 0075 F36, ADR 0073 F11). Only the currently visible
+/// portal lives here. React owns the stack and restores the last user-selected detent when a
+/// covered entry returns.
+///
+/// One sheet is on screen at a time, and a sheet still sliding away counts: the next one waits
+/// for `didDismiss`. Settings asked for over the page's sheet makes that sheet step aside (the
+/// page keeps it open) and brings it back when Settings closes.
 struct SheetSession {
   private(set) var id: String?
   private(set) var large = false
   private(set) var generation = 0
   private var dismissedID: String?
+  /// Settings was asked for and not closed yet.
+  private(set) var settingsWanted = false
+  /// What SwiftUI has on screen, a sheet still sliding away included. Cleared by `didDismiss`.
+  private(set) var onScreen: SheetKind?
+  /// The page closed its sheet while it showed: its last picture stays until the sheet is gone.
+  private(set) var coverID: String?
+
+  /// What the presenter should show now. Nil while the sheet on screen has to leave first.
+  var presented: SheetKind? {
+    switch onScreen {
+    case .web: settingsWanted || id == nil ? nil : .web
+    case .settings: settingsWanted ? .settings : nil
+    case nil: nil
+    }
+  }
+
+  /// The page's web view belongs in the sheet from presentation until its dismissal completes,
+  /// so a closing sheet slides away with its content (F11).
+  var hostsWebView: Bool { onScreen == .web }
+
+  /// Anything presented, asked for or still leaving.
+  var isActive: Bool { onScreen != nil || id != nil || settingsWanted }
 
   mutating func open(_ id: String, large: Bool, retarget: Bool) {
     if self.id != id || retarget {
@@ -103,11 +136,20 @@ struct SheetSession {
     }
     self.id = id
     dismissedID = nil
+    coverID = nil
+    settle()
   }
 
-  mutating func close() {
+  /// The page closed its sheet. True when the sheet is on screen and leaves now, so the app
+  /// should hold a picture of its content: the page has already removed it.
+  @discardableResult
+  mutating func close() -> Bool {
+    let leaving = id != nil && presented == .web
+    if leaving { coverID = id }
     id = nil
     dismissedID = nil
+    settle()
+    return leaving
   }
 
   mutating func resize(large: Bool, generation: Int) -> Bool {
@@ -116,17 +158,39 @@ struct SheetSession {
     return true
   }
 
-  // SwiftUI writes the binding on user dismissal. Wait for onDismiss before
-  // reporting it, since the page may close, suspend or replace the presentation.
-  mutating func userClosed(generation: Int) {
-    guard self.generation == generation, let id else { return }
-    dismissedID = id
-    self.id = nil
+  mutating func showSettings() {
+    settingsWanted = true
+    settle()
   }
 
+  // SwiftUI writes the binding on user dismissal (swipe, tap outside, Done). Wait for
+  // onDismiss before reporting it, since the page may close, suspend or replace the presentation.
+  mutating func userClosed(_ kind: SheetKind, generation: Int) {
+    switch kind {
+    case .settings:
+      settingsWanted = false
+    case .web:
+      guard self.generation == generation, let id else { return }
+      dismissedID = id
+      self.id = nil
+    }
+  }
+
+  /// The sheet on screen finished leaving. Returns the id to report as dismissed by the reader,
+  /// once; nothing when the page closed it or it only stepped aside for Settings.
   mutating func didDismiss() -> String? {
-    defer { dismissedID = nil }
-    return dismissedID
+    let dismissed = onScreen == .web ? dismissedID : nil
+    if onScreen == .web { coverID = nil }
+    onScreen = nil
+    dismissedID = nil
+    settle()
+    return dismissed
+  }
+
+  /// Nothing on screen: show what is wanted, Settings first.
+  private mutating func settle() {
+    guard onScreen == nil else { return }
+    onScreen = settingsWanted ? .settings : id != nil ? .web : nil
   }
 }
 
