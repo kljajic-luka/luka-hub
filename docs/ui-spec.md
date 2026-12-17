@@ -251,7 +251,7 @@ Motion tokens v2 (ADR 0048 E1, report 4.6; replaces the ADR 0023 tokens). The to
 - **The mark:** "That effect was annoying" (⌘K, File menu, ⌥⌘X) counts the last effect once, on this device. It changes nothing else.
 - **Proof:** `apps/web/test/flourish.test.ts` (eight synthetic eight-hour days) and the craft check `keyboard-motion`.
 
-### Soot at work (ADR 0077, Calm UI with the companion On)
+### Soot at work (ADR 0078, Calm UI with the companion On)
 - **Slot:** one scene 74 px high under the live prose: a canvas of 152 to 184 px, then the action in words and one quiet note. The whole row opens Activity. It is a plain 24 px line before the first action, in Quiet and Off.
 - **Motion:** up to 60 fps, at most 5 s, once per event (`apps/web/src/mascot/scenes/player.ts`). Nothing is drawn at rest. The Soot on the message bar stands still meanwhile.
 - **Honesty:** words and picture come from the same evidence (`apps/web/src/utils/sootScene.ts`). CI names only checks GitHub reported, with no total, percentage or estimate.

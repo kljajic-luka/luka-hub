@@ -63,7 +63,7 @@ export interface RunAccumulatedState {
   questions?: InteractiveQuestion[];
   narrations?: RunNarrationEntry[];
   todos?: PlanTodoItem[];
-  /** What was really seen of this run's latest CI wait (ADR 0077). */
+  /** What was really seen of this run's latest CI wait (ADR 0078). */
   ci?: CiEvidence;
 }
 

@@ -31,7 +31,7 @@
   padding-inline: 4px;
 }
 
-/* Soot at work (ADR 0077). One height for every scene, so an action never moves the thread. */
+/* Soot at work (ADR 0078). One height for every scene, so an action never moves the thread. */
 .action-scene {
   display: flex;
   width: 100%;

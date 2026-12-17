@@ -4,7 +4,7 @@ import {
 import { defaultRunPrCmd, isPersonalGithubRemote, type PrCommandRunner, verifyPersonalGithubUser } from "../gitPr.js";
 
 /**
- * Follows the CI an agent is waiting for (ADR 0077), so the thread can show the real checks.
+ * Follows the CI an agent is waiting for (ADR 0078), so the thread can show the real checks.
  *
  * - Runs only while a tool call of this turn waits for CI (`gh pr checks --watch`, `gh run watch`,
  *   `gh event listen` on a pull request). One reader per wait, never one per viewer.

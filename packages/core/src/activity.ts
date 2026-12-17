@@ -94,7 +94,7 @@ export interface ReplyProgress {
   toolBoundary?: number;
   lastToolId?: string;
   lastToolStatus?: "done" | "error" | "running";
-  /** Output bursts of `outputToolId`, as its engine reported them (ADR 0077). */
+  /** Output bursts of `outputToolId`, as its engine reported them (ADR 0078). */
   outputCount?: number;
   outputToolId?: string;
   /** The model has stopped and the engine waits for this many background jobs. 0: not waiting. */

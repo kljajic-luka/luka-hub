@@ -1,4 +1,4 @@
-# 0077. Soot at work under a live reply
+# 0078. Soot at work under a live reply
 
 Accepted 2026-12-17. Amends [0048](0048-premium-craft-redesign.md), [0049](0049-companion-v2-soot-and-app-icon.md) and the "Live replies" section of [0066](0066-calm-and-fun.md). [0073](0073-iphone-motion.md) and [0075](0075-iphone-and-mac-interactions.md) keep their iPhone gates.
 

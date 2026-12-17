@@ -8,7 +8,7 @@ import { until } from "../wait.mjs";
 import { accessibilityIssues } from "./calm.mjs";
 import { RUNNING, shots, withCalmPage, withHub } from "./calmPage.mjs";
 
-// ADR 0077: Soot at work under a live reply. The shipped page on a throwaway hub; only the reply's
+// ADR 0078: Soot at work under a live reply. The shipped page on a throwaway hub; only the reply's
 // event stream is scripted, in the hub's own event shapes, because three of the events (CI,
 // background jobs, a lost connection) can't be asked of a sample agent.
 

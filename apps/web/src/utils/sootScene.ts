@@ -3,7 +3,7 @@ import { type CiCheck, type CiEvidence, ciPhrase, type CiState } from "@luka-ai-
 import type { AgentActivityItem, MessageMetadata } from "../types.ts";
 
 /**
- * Which scene Soot plays under a live reply (ADR 0077). Pure: it reads the same confirmed evidence
+ * Which scene Soot plays under a live reply (ADR 0078). Pure: it reads the same confirmed evidence
  * as the action line and nothing else. No prose, no thinking text, no elapsed time.
  *
  * A scene has two names. `subject` is what it is about (one tool call, one wait): the same subject

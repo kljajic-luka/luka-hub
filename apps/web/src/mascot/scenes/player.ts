@@ -35,7 +35,7 @@ const CALM_MS = 10_000;
 const SEEN_MAX = 300;
 
 /**
- * Plays one movement for each new event of a scene and then stands still (ADR 0077).
+ * Plays one movement for each new event of a scene and then stands still (ADR 0078).
  *
  * - An event moves Soot once: the first scene it is given, a repeat, a late one and a redraw are
  *   shown still. News that comes during a movement waits; however much comes, it is one movement.

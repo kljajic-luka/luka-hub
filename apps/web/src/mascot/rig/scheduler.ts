@@ -4,7 +4,7 @@
 // It is an alarm, not a loop. Each buddy names the tick where its pose changes next; the clock
 // keeps one timer for the earliest of them. With nothing asked there is no timer at all.
 //
-// A work scene may ask for one short smooth burst (ADR 0077). All bursts share one animation
+// A work scene may ask for one short smooth burst (ADR 0078). All bursts share one animation
 // frame, none draws faster than 60 a second, and the clock itself ends one after five seconds.
 import { TICK_MS } from "./motion.ts";
 

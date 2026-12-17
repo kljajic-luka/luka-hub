@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 
 /**
- * Soot is one character (ADR 0077): while his work scene is on screen under the reply, the Soot on
+ * Soot is one character (ADR 0078): while his work scene is on screen under the reply, the Soot on
  * the message bar stands still.
  */
 const stage = new Set<object>();

@@ -124,7 +124,7 @@ export interface RepoGuardCardData {
 }
 
 export interface MessageMetadata extends ReplyProgress {
-  /** The CI this turn waited for, as GitHub reported it (ADR 0077). */
+  /** The CI this turn waited for, as GitHub reported it (ADR 0078). */
   ci?: CiEvidence;
   /** Live only: the stream to the hub dropped at this time and is not back. */
   lostAt?: number;

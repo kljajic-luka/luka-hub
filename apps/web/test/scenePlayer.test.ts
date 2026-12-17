@@ -3,7 +3,7 @@ import { BURST_MAX_MS, createRigClock } from "../src/mascot/rig/scheduler.ts";
 import { ScenePlayer, sceneMs, type SceneFrame } from "../src/mascot/scenes/player.ts";
 import type { SceneKind, SootScene } from "../src/utils/sootScene.ts";
 
-/** ADR 0077: one event, one movement, never longer than five seconds, and nothing drawn at rest. */
+/** ADR 0078: one event, one movement, never longer than five seconds, and nothing drawn at rest. */
 
 const FRAME = 1000 / 60;
 const scene = (kind: SceneKind, subject = "a", event = `${subject}:start`): SootScene => ({ kind, subject, event });

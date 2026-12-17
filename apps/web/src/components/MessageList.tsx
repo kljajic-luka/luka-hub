@@ -404,7 +404,7 @@ const MessageRow = memo(function MessageRow({
     [msg.content, msg.role, streaming, meta.toolBoundary, isStreamingThis, meta.cancelled, meta.error, meta.interrupted]
   );
   const live = streaming && !meta.questions?.length && !preparingQuestions;
-  // Soot at work (ADR 0077): the scene of the running step, then what the turn ended on.
+  // Soot at work (ADR 0078): the scene of the running step, then what the turn ended on.
   const scene = useMemo(() => (live ? liveScene(meta, summary.current) : null), [live, msg.metadata, summary.current]);
   const witnessed = useRef(false);
   if (live) witnessed.current = true;

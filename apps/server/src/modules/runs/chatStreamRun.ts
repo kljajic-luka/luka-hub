@@ -93,7 +93,7 @@ export async function streamChatTurn(
   const activity: AgentActivityItem[] = [];
   let latestTodos: PlanTodoItem[] = [];
   let deferredDoneEvent: Record<string, unknown> | null = null;
-  // Background jobs the engine says are open, and how many of them it is waiting for (ADR 0077).
+  // Background jobs the engine says are open, and how many of them it is waiting for (ADR 0078).
   let openTasks = 0;
   let waitingFor = 0;
   let answered = false;

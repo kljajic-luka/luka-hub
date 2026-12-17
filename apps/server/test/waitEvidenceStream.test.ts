@@ -5,7 +5,7 @@ import { type AgentAdapter, type AgentEvent, GrokBotAdapter } from "@luka-ai-hub
 import { afterEach, expect, it } from "vitest";
 import { createAppServer } from "../src/server.js";
 
-/** ADR 0077: what the thread may call a wait, from the engine's events to the saved reply. */
+/** ADR 0078: what the thread may call a wait, from the engine's events to the saved reply. */
 
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => {

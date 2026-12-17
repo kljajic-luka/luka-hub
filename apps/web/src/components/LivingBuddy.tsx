@@ -337,7 +337,7 @@ export function LivingBuddy({
     else laneRef.current?.removeAttribute("data-gaze");
   }, [awaitingWords, glancing, about, rigState]);
 
-  // One Soot moves at a time: the one at work under the reply (ADR 0077). Told after every render,
+  // One Soot moves at a time: the one at work under the reply (ADR 0078). Told after every render,
   // because a new canvas brings new controls; the same answer costs nothing.
   const yielding = useSceneOnStage();
   useEffect(() => rigControlsRef.current?.setYielding(yielding));

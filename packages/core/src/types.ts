@@ -251,9 +251,9 @@ export type AgentEventType =
   | "delta"
   | "message"
   | "tool"
-  /** A running command printed something (ADR 0077). Carries its tool id and never the output. */
+  /** A running command printed something (ADR 0078). Carries its tool id and never the output. */
   | "tool_output"
-  /** The engine's own count of background work (ADR 0077). */
+  /** The engine's own count of background work (ADR 0078). */
   | "background"
   | "todos"
   | "pending"

@@ -1,5 +1,5 @@
 /**
- * What the hub really saw of a CI wait (ADR 0077). The server reads it, the thread shows it. It is
+ * What the hub really saw of a CI wait (ADR 0078). The server reads it, the thread shows it. It is
  * display evidence only: merging keeps its own check of the head commit.
  */
 export type CiState = "queued" | "running" | "passed" | "skipped" | "cancelled" | "superseded" | "failed" | "unknown";

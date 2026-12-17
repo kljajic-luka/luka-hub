@@ -1,4 +1,4 @@
-// craft-allow-file hex: pixel-art palette of Soot's work props (identity art, ADR 0048 decision 7, ADR 0077).
+// craft-allow-file hex: pixel-art palette of Soot's work props (identity art, ADR 0048 decision 7, ADR 0078).
 // Soot's work scenes, on a canvas of CSS pixels 74 high. Soot himself is the shipped v2 atlas; only
 // the props are drawn here. Every function is a pure picture of one moment: the player owns time.
 import { type CiState } from "@luka-ai-hub/core/ciEvidence";

@@ -28,7 +28,7 @@ function sceneWords(scene: SootScene, meta: MessageMetadata, props: Pick<Waiting
 export function WaitingLine({ expanded, onToggle, scene: confirmed, meta, ...props }: Omit<WaitingInput, "now" | "calm"> & {
   expanded: boolean;
   onToggle?: () => void;
-  /** The confirmed action as Soot's scene (ADR 0077), or null before the first one. */
+  /** The confirmed action as Soot's scene (ADR 0078), or null before the first one. */
   scene: SootScene | null;
   meta: MessageMetadata;
 }) {

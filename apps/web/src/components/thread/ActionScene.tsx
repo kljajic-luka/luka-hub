@@ -122,7 +122,7 @@ function SceneCanvas({ scene, still, final }: { scene: SootScene; still: boolean
 }
 
 /**
- * One action under the reply (ADR 0077): Soot doing it, what it is in words, and one tap to the
+ * One action under the reply (ADR 0078): Soot doing it, what it is in words, and one tap to the
  * turn's Activity. The words are the whole message; the picture is hidden from a screen reader.
  */
 export function ActionScene({ scene, label, note, tone, still = false, final = false, expanded, onToggle }: {

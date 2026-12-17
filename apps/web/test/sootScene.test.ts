@@ -5,7 +5,7 @@ import { ageScene, ciPosition, earlierEvents, liveScene, sceneMoves, turnVerdict
 import { applyStreamEventToMessage } from "../src/utils/streamReducer.ts";
 import { replyStep } from "../src/utils/turnAnatomy.ts";
 
-/** ADR 0077: a scene shows confirmed evidence only, and each event has one name. */
+/** ADR 0078: a scene shows confirmed evidence only, and each event has one name. */
 
 const tool = (id: string, title: string, detail: string, status: AgentActivityItem["status"] = "running"): AgentActivityItem => ({ kind: "tool", id, title, detail, status });
 const checks = (...states: CiState[]): CiCheck[] => states.map((state, i) => ({ id: String(i + 1), label: `Check ${i + 1}`, state }));
