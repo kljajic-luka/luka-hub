@@ -31,7 +31,6 @@ final class SheetModel: ObservableObject {
   @Published private var session = SheetSession()
   /// The page's sheet, Settings, or one of them still leaving (ADR 0075 F36).
   var isPresented: Bool { session.isActive }
-  var settingsShown: Bool { session.settingsWanted }
   var hostsWebView: Bool { session.hostsWebView }
   /// The one presentation. SwiftUI writes nil when the reader closes it (swipe, a touch
   /// outside, Done); the getter going nil makes SwiftUI close it.
