@@ -91,6 +91,29 @@ export function stepPhrase(item: AgentActivityItem): string {
   }
 }
 
+/**
+ * The tool of an Activity row in plain words (S08): "Edit", not `write_to_file`; "Tests", not
+ * `run_command`. Engines name the same act differently, so the row names the act. The engine's
+ * own name stays in the row's tooltip.
+ */
+export function toolName(item: AgentActivityItem): string {
+  if (isBackgroundWait(item)) return "Wait";
+  switch (classifyStep(item)) {
+    case "read": return "Read";
+    case "search": return /^(?:bash|shell|run_command|exec|terminal)/i.test(item.title.trim()) ? "Inspect" : "Search";
+    case "edit": return "Edit";
+    case "command": return checkName(item) ?? "Run";
+    case "web": return "Web";
+    case "plan": return "Plan";
+    default: {
+      // Engine names the classifier does not know yet (`grep_search`, `codebase_search`).
+      if (/(?:^|_)(?:search|grep)(?:_|$)/i.test(item.title.trim())) return "Search";
+      const words = item.title.trim().replace(/^mcp__[^_]+(?:_[^_]+)*?__/, "").replace(/([a-z\d])([A-Z])/g, "$1 $2").replace(/[_\s-]+/g, " ").trim().toLowerCase();
+      return words ? words[0]!.toUpperCase() + words.slice(1) : "Tool";
+    }
+  }
+}
+
 /** Keep recognized checks in the outcome. Command attempts stay inspectable in Activity. */
 export function visibleFailures(items: AgentActivityItem[], live: boolean) {
   return items.filter(item => {
