@@ -1,5 +1,4 @@
 import { useSyncExternalStore } from "react";
-import { hasNativeNav } from "./nativeNav.ts";
 
 // ADR 0066, ADR 0071. A wide window has one layout, Calm: the Mac legacy layout is gone (Calm
 // slice 20b). The switch is left for the iPhone app and a narrow window, which stay legacy by
@@ -20,7 +19,8 @@ let fallback: boolean | undefined;
 
 /** App's `narrow` the other way round: 900 px and wider, and not the iPhone app with its bar. */
 function wideWindow(w: CalmWindow): boolean {
-  if (hasNativeNav(w as Parameters<typeof hasNativeNav>[0])) return false;
+  // `hasNativeNav` in nativeNav.ts, inlined: importing it would close an import cycle through the motion governor.
+  if (w.__lukaNativeNav === 1 && typeof w.webkit?.messageHandlers?.lukaApp?.postMessage === "function") return false;
   if (typeof w.matchMedia === "function") return !w.matchMedia(CALM_NARROW_QUERY).matches;
   return typeof w.innerWidth === "number" && w.innerWidth >= NARROW_MAX;
 }
