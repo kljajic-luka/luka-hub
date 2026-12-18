@@ -544,6 +544,24 @@
 }
 .phone-composer-edge .buddy-side > * { min-width: 0; max-width: 100%; }
 .phone-composer-edge .buddy-lane:has(.buddy-side:not(:empty)) { flex: 1; }
+/* The status is read whole (ADR 0073 F07). It had only what the two destinations left, about
+   22 px: "Start…", "D..". Now it takes what it needs up to half the row, and a second line
+   before it loses a word. Its place and side never change while it shows. The project keeps
+   its name beside it; the engine's name gives way first, behind its mark. */
+.phone-composer-edge .buddy-lane:has(.buddy-side :is(.calm-status-line, .calm-step-fallback)) { flex: 1 0 auto; max-width: 50%; }
+.phone-destination .home-project { flex-shrink: 0; }
+.phone-composer-edge .buddy-side :is(.calm-status-line, .calm-step-fallback) {
+  border-radius: 14px;
+  text-align: start;
+  white-space: normal;
+}
+.phone-composer-edge .buddy-side .calm-status-line > .truncate {
+  display: -webkit-box;
+  overflow: hidden;
+  white-space: normal;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
 .phone-composer-edge .phone-home-running { min-height: 44px; gap: 3px; }
 .phone-composer-edge .is-plain { display: flex; align-items: center; }
 .phone-composer-edge .is-plain .buddy-side { max-width: 100%; }

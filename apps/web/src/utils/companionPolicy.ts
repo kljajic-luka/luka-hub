@@ -203,6 +203,8 @@ export const FLOURISHES = {
   stroll: { channel: "visual", tier: "small", cooldownMs: 0 },
   /** Soot looking at Luka once, ten seconds into a wait for the first words (ADR 0066 slice 08). */
   "wait-glance": { channel: "visual", tier: "small", cooldownMs: 0 },
+  /** Soot's small squash when Luka taps him at rest, and nothing else (ADR 0075 F22). */
+  "rest-boop": { channel: "visual", tier: "small", cooldownMs: 1_500 },
   /** One of Soot's eight fidgets at rest, every 2 to 4 minutes (ADR 0066 slice 07). */
   fidget: { channel: "visual", tier: "small", cooldownMs: 120_000, variants: FIDGETS },
   "finish-tap": { channel: "haptic", tier: "small", cooldownMs: 30_000 },
@@ -222,6 +224,7 @@ export const FLOURISH_NAMES: Record<FlourishId, string> = {
   "needs-you-wave": "Soot's wave",
   stroll: "Soot's walk",
   "wait-glance": "Soot's glance",
+  "rest-boop": "Soot's tap reaction",
   fidget: "Soot's fidget",
   "finish-tap": "the done tap",
   "failed-tap": "the failed tap",

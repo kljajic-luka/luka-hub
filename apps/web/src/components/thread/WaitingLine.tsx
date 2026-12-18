@@ -87,7 +87,7 @@ export function WaitingLine({ expanded, onToggle, scene: confirmed, meta, ...pro
     return (
       <>
         {showInline && (
-          <div ref={inline} data-live-action data-live-scene={scene?.kind} className={`mt-2 flex min-w-0 items-center gap-2 text-meta text-fg-3 ${scene ? "" : "h-6"}`}>
+          <div ref={inline} data-live-action data-live-scene={scene?.kind} className={`mt-[14px] flex min-w-0 items-center gap-2 text-meta text-fg-3 ${scene ? "" : "min-h-[34px]"}`}>
             {scene ? <ActionScene scene={scene} still={earlier.has(scene.event)} {...sceneWords(scene, meta, props, line.action)} expanded={expanded} onToggle={onToggle} /> : action ? <>
               {props.active && !stalled && <span key={props.step} aria-hidden className="reply-rib" data-rib={pulse && !held ? "moving" : "still"}>
                 <span style={{ animationDuration: `${WAIT_RIB_CYCLE_MS}ms`, animationIterationCount: WAIT_RIB_CYCLES }} />

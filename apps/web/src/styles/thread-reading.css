@@ -65,3 +65,22 @@ button.action-scene:hover .action-scene-label {
   font-size: var(--text-meta);
   color: var(--color-fg-3);
 }
+
+/* The end of a run (ADR 0073 F05). The footer starts on the live action's own line (both sit
+   14 px under the prose) and fades in there. After one of Soot's scenes the block keeps the
+   scene's room, 74 px, which the edit chips (26) and the footer (14 + 34) fill exactly. */
+.turn-end {
+  /* The first child's margin stays inside, so the held room is measured from the prose. */
+  display: flow-root;
+}
+.turn-end-held {
+  min-height: 88px;
+}
+.turn-end-in > * {
+  animation: fade-in var(--dur-status) ease both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .turn-end-in > * {
+    animation: none;
+  }
+}

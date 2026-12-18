@@ -83,3 +83,19 @@ export function briefSummary(
     : brief.syncMode === "resume_delta" ? "resumed, only what changed" : "full brief";
   return `${from}${getAgentVisual(brief.toAgent).shortName} · ${kind} · about ${brief.estimatedTokens.toLocaleString("en-US")} tokens`;
 }
+
+/**
+ * The engine picked in the bar is the one answering now: whatever brief the switch needed has
+ * been sent. The panel that offered to edit it has nothing left to offer; the turn's own line
+ * ("Claude to Antigravity · View brief") is the one entry (ADR 0075 F37). Another engine picked
+ * during the run is a new switch, and its panel shows.
+ */
+export function handoffSent(
+  messages: ReadonlyArray<{ id: string; role: string; agent?: string | null }>,
+  streamingMessageId: string | null,
+  selectedAgent: string
+): boolean {
+  if (!streamingMessageId) return false;
+  const running = messages.find((message) => message.id === streamingMessageId);
+  return running?.role === "assistant" && running.agent === selectedAgent;
+}

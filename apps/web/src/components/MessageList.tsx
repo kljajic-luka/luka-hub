@@ -410,6 +410,10 @@ const MessageRow = memo(function MessageRow({
   const scene = useMemo(() => (live ? liveScene(meta, summary.current) : null), [live, msg.metadata, summary.current]);
   const witnessed = useRef(false);
   if (live) witnessed.current = true;
+  // The live action under the prose was one of Soot's scenes: its room is the footer's (F05).
+  const sootScenes = useSootScenes();
+  const heldEnd = useRef(false);
+  if (live && sootScenes && scene && displayText) heldEnd.current = true;
   const asks = questions.length > 0 && !meta.questionSupersededBy && !meta.questionAnswers;
   const verdict = useSootScenes() && isLastAssistant && !isStreamingThis && msg.role === "assistant"
     ? turnVerdict(msg.clientKey ?? msg.id, meta, asks ? "question" : kickoffWaiting ? "plan" : null) : null;
@@ -460,6 +464,11 @@ const MessageRow = memo(function MessageRow({
     msg.role === "assistant" && !isPendingGrok && !isStreamingThis
       ? finishedAtMs(msg.createdAt, meta.lastEventAt)
       : null;
+  const footerShown = finishedAt !== null && !(calm && finishKind(meta) === "failed" && !showCalmFailedFooter({
+    hasProse: Boolean(displayText && !/^Error:\s/i.test(displayText.trim())),
+    files: changedFiles.length,
+    steps: activity.length
+  }));
   const riseClass = animateRise ? " anim-rise" : "";
   const rowClass = `thread-message${isSettled ? " thread-message-settled" : ""}${riseClass}`;
 
@@ -708,7 +717,9 @@ const MessageRow = memo(function MessageRow({
         )}
       </div>}
 
-      {turnFiles.length > 0 && <div className="mb-3"><EditChips files={turnFiles} onOpenFileDiff={onOpenFileDiff} /></div>}
+      {/* Calm: an edit is named in the live line while the turn runs and its chip comes with the
+          footer, so no chip takes a line from the reply mid-run (ADR 0073 F03, F05). */}
+      {!calm && turnFiles.length > 0 && <div className="mb-3"><EditChips files={turnFiles} onOpenFileDiff={onOpenFileDiff} /></div>}
 
       {/* Body (suppress raw "Error: ..." when shown inside RunErrorCard) */}
       {displayText && !((meta.error || meta.interrupted) && /^Error:\s/i.test(displayText.trim())) ? (
@@ -959,11 +970,44 @@ const MessageRow = memo(function MessageRow({
         </div>
       )}
 
-      {finishedAt !== null && !(calm && finishKind(meta) === "failed" && !showCalmFailedFooter({
-        hasProse: Boolean(displayText && !/^Error:\s/i.test(displayText.trim())),
-        files: changedFiles.length,
-        steps: activity.length
-      })) && (
+      {/* The end of a run (ADR 0073 F05): the edit chips and the footer come into the room the
+          live action held, so no line of the reply moves when it ends. */}
+      {calm && !isStreamingThis && (footerShown || changedFiles.length > 0) ? (
+        <div data-turn-end className={`turn-end${heldEnd.current && isLastAssistant ? " turn-end-held" : ""}${witnessed.current ? " turn-end-in" : ""}`}>
+          {changedFiles.length > 0 && <div className="mt-[14px]"><EditChips files={changedFiles} onOpenFileDiff={onOpenFileDiff} /></div>}
+        {footerShown && (
+          <RunFooter
+            onToggle={toggleHistory}
+            expanded={historyOpen}
+            // Calm UI has no "Stopped" above the prose: the footer's lead says it.
+            kind={calm && meta.cancelled && finishKind(meta) === "finished" ? "stopped" : finishKind(meta)}
+            workedMs={meta.durationMs ?? meta.activityDurationMs}
+            finishedAtMs={finishedAt}
+            files={changedFiles}
+            checks={warnings?.length ? meta.runSummary?.checks.filter(c => c.status !== "passed") : meta.runSummary?.checks}
+            onReviewChanges={() => onOpenFileDiff(null)}
+            onSaveWhatWeLearned={saveWhatWeLearned}
+            distilling={distilling}
+            calm={calm}
+            who={calmWho}
+            whoTitle={calmWhoTitle}
+            actions={calm && showActions ? (
+              <ReplyActions
+                copied={isCopied}
+                onCopy={() => void onCopyText(msg.id, msg.content)}
+                latest={isLastAssistant}
+                sheet={calmSheet}
+                targets={calmTargets}
+                handoffDisabled={busy}
+                options={calmOptions}
+                note={capturingKind === "adr" ? "Drafting ADR…" : capturingKind === "state" ? "Updating STATE…" : capturingKind ? "Saving idea…" : null}
+              />
+            ) : undefined}
+          />
+        )}
+        </div>
+      ) : (<>
+      {footerShown && (
         <RunFooter
           onToggle={toggleHistory}
           expanded={historyOpen}
@@ -993,6 +1037,7 @@ const MessageRow = memo(function MessageRow({
           ) : undefined}
         />
       )}
+      </>)}
 
       {toggleHistory && (
         <TurnActivity activity={activity} ci={meta.ci} density={density} streaming={isStreamingThis}

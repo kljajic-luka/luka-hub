@@ -53,7 +53,7 @@ import {
 import { CapacitySwitcherBanner } from "./components/CapacitySwitcherBanner.tsx";
 import { SendHintBar, useSendHints } from "./components/SendHints.tsx";
 import { HandoffSeamBar } from "./components/HandoffSeamBar.tsx";
-import { sendTargets } from "./utils/sendTargets.ts";
+import { handoffSent, sendTargets } from "./utils/sendTargets.ts";
 import { isUsageLimitStop } from "./utils/quotaWall.ts";
 import { BatonStrip } from "./components/BatonStrip.tsx";
 import { ThreadStatePanel } from "./components/ThreadStatePanel.tsx";
@@ -419,6 +419,8 @@ export function App() {
 
   const [globalError, setGlobalError] = useState<string | null>(null);
   const [toast, setToast] = useState<{ message: string; tone: "success" | "info" | "error" } | null>(null);
+  const [spoken, setSpoken] = useState("");
+  const spokenTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
   // Adaptive Layout Drawers & Modals
@@ -850,7 +852,18 @@ export function App() {
     scheduleAttachmentDraftSyncRef.current(key);
   }, []);
 
-  const showToast = useCallback((message: string, tone: "success" | "info" | "error" = "info") => {
+  // `quiet`: the screen already shows the change (a queued chip, a stopped footer, the handoff
+  // line), so nothing covers it; a screen reader still hears it once (ADR 0075 F38).
+  const showToast = useCallback((message: string, tone: "success" | "info" | "error" | "quiet" = "info") => {
+    if (tone === "quiet") {
+      if (spokenTimerRef.current !== null) window.clearTimeout(spokenTimerRef.current);
+      setSpoken(message);
+      spokenTimerRef.current = window.setTimeout(() => {
+        setSpoken("");
+        spokenTimerRef.current = null;
+      }, 3200);
+      return;
+    }
     if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
     setToast({ message, tone });
     toastTimerRef.current = window.setTimeout(() => {
@@ -865,6 +878,7 @@ export function App() {
 
   useEffect(() => () => {
     if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+    if (spokenTimerRef.current !== null) window.clearTimeout(spokenTimerRef.current);
   }, []);
 
   // Apply Monochrome Studio Dark Graphite / Light Mode tokens
@@ -2834,7 +2848,7 @@ export function App() {
         setThreadError(opts.threadId, null);
       } else if (cancelled) {
         setThreadError(opts.threadId, null);
-        if (viewingThisThread) showToast("Run stopped");
+        if (viewingThisThread) showToast("Run stopped", "quiet");
       } else if (streamErr) {
         noteRunEndRef.current(opts.threadId, "failed");
         if (accepted || !opts.questionReply) setThreadError(opts.threadId, streamErr);
@@ -2990,7 +3004,7 @@ export function App() {
         });
         if (result.cancelled && threadId === activeThreadIdRef.current) {
           setThreadError(threadId, null);
-          showToast("Run stopped");
+          showToast("Run stopped", "quiet");
         }
         if (!result.cancelled && !ac.signal.aborted) {
           noteRunEndRef.current(threadId, result.error ? "failed" : result.hasPendingQuestions ? "needs-you" : "done");
@@ -3238,7 +3252,7 @@ export function App() {
         if (files) throw new Error("Files can go again once this reply finishes. Nothing was sent.");
         // A plain follow-up: its chip keeps the queue's own Edit, which takes it back to the box.
         updateQueuedPrompts((prev) => prev.some((q) => q.id === sendId) ? prev : [...prev, { id: sendId, text, agent, persona, threadId: thread.id }]);
-        showToast("Queued as a new message");
+        showToast("Queued as a new message", "quiet");
       };
       if (busyHere) return queue();
       const secretApprovals = receipts ? pictureSecretApprovalsFromReceipts(receipts, agent) : [];
@@ -3311,7 +3325,8 @@ export function App() {
 
   // Calm UI: a stopped or failed turn alone no longer opens the strip above the bar. What is sent
   // is unchanged; the failed turn's card opens the same details (ADR 0066 decision 2).
-  const handoffStripShown = showHandoff && !(calmUi && handoffDraft === undefined &&
+  // Once the brief is out, the thread's own line names both engines and opens it (ADR 0075 F37).
+  const handoffStripShown = showHandoff && !handoffSent(messages, streamingMessageId, selectedAgent) && !(calmUi && handoffDraft === undefined &&
     !(lastHandoffAssistant?.agent && lastHandoffAssistant.agent !== selectedAgent));
   const lastMessage = messages.at(-1);
   const failedTurn = calmUi && !busy && activeThread && !activeThread.autoRunId && lastMessage?.role === "assistant" &&
@@ -3588,7 +3603,7 @@ export function App() {
       clearHandoffDraft();
       // ⌘⏎ steers (ADR 0048 C6, Luka's choice): stop the run, then send this one first.
       if (opts.steer) stopGeneration(currentThread.id, queuedItem.id);
-      else showToast("Follow-up queued");
+      else showToast("Follow-up queued", "quiet");
       return;
     }
 
@@ -3976,7 +3991,7 @@ export function App() {
           targetAgent,
           targetPersona,
           runTurn: runStreamingTurn,
-          onHandedOff: (label) => showToast(`Handed off → ${label}`, "success")
+          onHandedOff: (label) => showToast(`Handed off to ${label}`, "quiet")
         });
       } catch (err) {
         setThreadError(targetThread.id, err instanceof Error ? err.message : "Handoff failed");
@@ -5546,7 +5561,9 @@ export function App() {
   const streamingMsg = viewMode === "thread" && streamingMessageId
     ? messages.find(m => m.id === streamingMessageId) : null;
   // Keep the legacy start until prose arrives. The same portal then serves both shells.
-  const replySlot = !jobPage && !blockedClaude && (calmThread ||
+  // The phone's thread keeps the slot after the run too: Done, Needs you and Failed are the same
+  // one status as on the Mac, said once (session 12). Home keeps its own running line.
+  const replySlot = !jobPage && !blockedClaude && (calmThread || (phoneBar && viewMode === "thread" && Boolean(activeThreadId)) ||
     Boolean(streamingMsg && (phoneBar || streamingMsg.content)));
   const renderLivingBuddy = () => {
     const lastAssistant =
@@ -5645,6 +5662,7 @@ export function App() {
     return (
       <LivingBuddy
         calm={calmThread}
+        phoneEdge={phoneBar}
         calmSlot={calmSlot}
         homeLine={!calmThread && replySlot ? calmSlot : phoneHomeParts?.running ? (
           <RunningLine line={phoneHomeParts.running} onOpen={() => {
@@ -6255,6 +6273,7 @@ export function App() {
             </div>
           )}
         </div>
+        <span role="status" className="sr-only" data-spoken-notice>{spoken}</span>
 
         {booting ? (
           <div className="flex-1 overflow-y-auto px-5 pt-10 sm:px-8" aria-busy="true" aria-label="Loading workspace">

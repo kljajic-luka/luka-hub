@@ -24,7 +24,7 @@ interface UseAttachmentQueueInputs {
   setAttachmentStripsByKey: (value: SetStateAction<Record<string, AttachmentStripState>>) => void;
   settleTakenDraft: (input: { key: string; promptKey: string; text: string; files: AttachmentSendFiles; threadIds: readonly string[]; draft: AttachmentDraftRecord | null; }) => Promise<string | null>;
   joinServerDraft: (key: string, promptKey: string, draft: AttachmentDraftRecord) => void;
-  showToast: (message: string, tone?: "success" | "info" | "error") => void;
+  showToast: (message: string, tone?: "success" | "info" | "error" | "quiet") => void;
   dropFollowUp: (id: string) => void;
   finishSentDraft: (key: string, files: AttachmentSendFiles) => void;
   runsByThreadRef: RefObject<Record<string, ActiveThreadRun>>;
@@ -130,7 +130,7 @@ export function useAttachmentQueue({ attachmentStripKey, flushDraftForSend, upda
       finishSentDraft(key, files);
       accepted?.(threadId);
       if (steer && runsByThreadRef.current[threadId]) stopGeneration(threadId, id);
-      else showToast("Follow-up queued");
+      else showToast("Follow-up queued", "quiet");
     } catch (err) {
       if (isTakenElsewhere(errorCode(err))) return taken(null);
       putBack();
