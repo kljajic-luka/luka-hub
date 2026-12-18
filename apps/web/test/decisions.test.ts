@@ -214,7 +214,7 @@ describe("a card's answer in the message bar (ADR 0073 F72 A)", () => {
     expect(phone).not.toContain("<textarea");
     // The Mac keeps the field inside the card, beside the picks (ADR 0079 decision 4).
     const mac = card(undefined);
-    expect(mac).toMatch(/<textarea data-own-answer="q1"[^>]*placeholder="Or type your own answer…"/);
+    expect(mac).toMatch(/<textarea data-own-answer="q1"[^>]*placeholder="Or say or type your own answer…"/);
     // While the bar holds it, the row says so.
     expect(card({ ...host, holder: { messageId: "a1", questionId: "q1" } })).toContain("In the message bar");
   });
@@ -227,11 +227,11 @@ describe("a card's answer in the message bar (ADR 0073 F72 A)", () => {
     const none = card([]);
     expect(none).not.toContain("data-option=");
     expect(none).toContain("Type or say your answer.");
-    expect(none).toMatch(/<textarea data-own-answer="q1"[^>]*placeholder="Type your answer…"/);
+    expect(none).toMatch(/<textarea data-own-answer="q1"[^>]*placeholder="Say or type your answer…"/);
     expect(none).not.toContain('type="search"');
     const one = card([{ label: "Keep it" }]);
     expect(one.match(/data-option="/g)).toHaveLength(1);
-    expect(one).toContain('placeholder="Or type your own answer…"');
+    expect(one).toContain('placeholder="Or say or type your own answer…"');
   });
 
   it("gives the bar nothing to attach or tidy, and can take the keyboard away", () => {

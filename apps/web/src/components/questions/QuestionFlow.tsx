@@ -1,6 +1,6 @@
 import * as Popover from "@radix-ui/react-popover";
 import { ArrowRight, Check, ChevronDown, ChevronLeft, ChevronUp, HelpCircle, Send, X } from "lucide-react";
-import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { InteractiveQuestion } from "../../types.ts";
 import { useQuestionDraft } from "../../utils/questionDrafts.ts";
 import { answerOf, cardPayload, fillBlanks, formatAnswerReply, ownAnswerName, withOwnAnswer } from "../../utils/questionCard.ts";
@@ -9,22 +9,13 @@ import { hapticFor } from "../../utils/haptics.ts";
 import { sendTargetLabel, type SendTarget } from "../../utils/sendTargets.ts";
 import { showNativeMenuFrom } from "../../commands/nativeMenus.ts";
 import { AgentIcon } from "../AgentIcon.tsx";
+import { QuestionMic, type QuestionMicControl } from "./QuestionMic.tsx";
 
 /** More options than this get a filter above them (ADR 0079 decision 4). */
 export const FILTER_FROM = 7;
 
 interface QuestionSubmit {
   (answers: Record<string, string | string[]>, formattedReply: string, targetAgent: string | undefined, notes: Record<string, string>): Promise<void>;
-}
-
-/** What the microphone beside the field needs: the question it writes to and a way to add words. */
-export interface MicSlot {
-  questionId: string;
-  messageId: string;
-  /** Adds dictated words at the caret, keeping what was typed meanwhile. */
-  insert: (text: string) => void;
-  field: () => HTMLTextAreaElement | null;
-  disabled: boolean;
 }
 
 export interface QuestionFlowProps {
@@ -44,8 +35,8 @@ export interface QuestionFlowProps {
   answerInBar?: BarAnswerHost;
   /** Reply only: closes the panel and keeps the draft. */
   onClose?: () => void;
-  /** The microphone beside the field (ADR 0079 decision 4). */
-  mic?: (slot: MicSlot) => ReactNode;
+  /** Named by the message bar's microphone while this one records: "a question", "Reply". */
+  micPlace?: string;
   /** Takes the keyboard when it first appears and nothing else has it. */
   autoFocus?: boolean;
 }
@@ -74,7 +65,7 @@ export function QuestionFlow({
   threadId,
   answerInBar,
   onClose,
-  mic,
+  micPlace = "a question",
   autoFocus = false
 }: QuestionFlowProps) {
   const [draft, updateDraft] = useQuestionDraft(messageId);
@@ -84,6 +75,12 @@ export function QuestionFlow({
   const [sendingTo, setSendingTo] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
+  const [micPhase, setMicPhase] = useState<QuestionMicControl["phase"]>("idle");
+  const micBusy = micPhase !== "idle";
+  const [micError, setMicError] = useState<string | null>(null);
+  /** Dictated words just arrived in this question: the hint says they can be edited. */
+  const [dictated, setDictated] = useState<string | null>(null);
+  const micControl = useRef<QuestionMicControl | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   const baseId = useId();
@@ -110,6 +107,8 @@ export function QuestionFlow({
   useEffect(() => setFilter(""), [current.id, review]);
 
   function navigate(to: number | "review", edit = false) {
+    // A recording belongs to the question on screen: stay there until its words are in.
+    if (micBusy) return;
     const keyboard = document.documentElement.dataset.input === "keyboard";
     if (keyboard || rootRef.current?.contains(document.activeElement)) focusNext.current = to === "review" ? "review" : "option";
     updateDraft((prev) => ({
@@ -158,22 +157,36 @@ export function QuestionFlow({
   }
 
   function setText(q: InteractiveQuestion, text: string) {
+    setDictated(null);
     updateDraft((prev) => withOwnAnswer(prev, q, text));
   }
 
-  function insertText(q: InteractiveQuestion, words: string) {
+  /**
+   * Dictated words for the question that was recording, wherever the card is now: what was typed
+   * meanwhile stays, the words go in at the caret if the field shows that question, else after.
+   */
+  function insertText(questionId: string, words: string) {
+    const q = questions.find((x) => x.id === questionId);
     const field = fieldRef.current;
     const clean = words.trim();
-    if (!clean) return;
+    if (!q || !clean) return;
+    const shown = Boolean(field?.isConnected && field.dataset.questionId === q.id);
     updateDraft((prev) => {
       const now = prev.customText[q.id] ?? "";
-      // At the caret when the field shows this question and has it, else after what is there.
-      const shown = field && field.dataset.questionId === q.id;
-      const at = shown && document.activeElement === field ? field.selectionStart : now.length;
+      const at = shown && field && field.selectionStart <= now.length ? field.selectionEnd : now.length;
       const before = now.slice(0, at);
       const after = now.slice(at);
       const glue = (a: string, b: string) => (!a || /\s$/.test(a) || !b || /^[\s.,;:!?]/.test(b) ? "" : " ");
       return withOwnAnswer(prev, q, `${before}${glue(before, clean)}${clean}${glue(clean, after)}${after}`);
+    });
+    if (!shown || !field) return;
+    setDictated(q.id);
+    // Edit before sending: the field takes the keyboard with the caret after the new words.
+    requestAnimationFrame(() => {
+      if (!field.isConnected || field.dataset.questionId !== q.id) return;
+      field.focus({ preventScroll: true });
+      const end = field.value.length;
+      field.setSelectionRange(end, end);
     });
   }
 
@@ -219,6 +232,8 @@ export function QuestionFlow({
     return { label, run: () => void handleSubmit(), enabled: complete, sends: true };
   }
   const action = primary();
+  // No Next or Send while a recording is open or its words are on their way.
+  if (micBusy) action.enabled = false;
 
   // Answer in the bar (ADR 0073 F72 A). The bar holds one question of this card at a time.
   const inBar = !dock && threadId && answerInBar ? answerInBar : null;
@@ -260,6 +275,11 @@ export function QuestionFlow({
     if (e.key === "Escape") {
       e.stopPropagation();
       e.preventDefault();
+      // The first Esc stops the microphone and keeps what was said; the next one leaves.
+      if (micControl.current?.phase === "recording") {
+        micControl.current.stop();
+        return;
+      }
       if (onClose) onClose();
       else if (!focusComposer()) rootRef.current?.focus();
       return;
@@ -476,12 +496,14 @@ export function QuestionFlow({
                   value={text}
                   onChange={(e) => setText(current, e.target.value)}
                   aria-label={asNote ? `Note for your pick: ${current.question}` : `Your answer to ${current.question}`}
-                  placeholder={asNote ? "Add a note to your pick…" : current.options.length ? "Or type your own answer…" : "Type your answer…"}
+                  placeholder={asNote ? "Add a note to your pick…" : current.options.length ? "Or say or type your own answer…" : "Say or type your answer…"}
                   className="block max-h-[120px] min-h-[44px] w-full flex-1 resize-none bg-transparent py-[2px] text-compose text-fg [field-sizing:content] placeholder:text-fg-3 focus:outline-none"
                 />
-                {mic?.({ questionId: current.id, messageId, insert: (w) => insertText(current, w), field: () => fieldRef.current, disabled })}
+                <QuestionMic questionId={current.id} onWords={insertText} onPhaseChange={setMicPhase} onError={setMicError}
+                  control={micControl} disabled={disabled} threadId={threadId} place={micPlace} />
               </div>
             ))}
+            {micError && !review && <p role="alert" data-mic-error className="-mt-[4px] mb-[8px] text-meta text-danger-fg [overflow-wrap:anywhere]">{micError}</p>}
             <div className="flex min-h-[44px] flex-wrap items-center gap-2 sm:pointer-fine:min-h-[36px]">
               {batch && (review || index > 0 || editing) ? (
                 <button type="button" className="btn btn-ghost min-h-[44px] sm:pointer-fine:min-h-[32px]" disabled={disabled}
@@ -495,7 +517,11 @@ export function QuestionFlow({
                 </button>
               ) : null}
               <span className="hidden min-w-0 flex-1 truncate text-meta text-fg-3 sm:pointer-fine:inline">
-                {review ? (complete ? "⏎ sends" : "Some answers are missing") : asNote && text.trim() ? "The note goes with your pick" : current.options.length ? "Number to pick · ⏎ to move on" : ""}
+                {micPhase === "recording" ? "Listening · Esc or ■ keeps the words"
+                  : micPhase === "transcribing" || micPhase === "starting" ? (micPhase === "starting" ? "Opening the microphone…" : "Transcribing on this hub…")
+                  : review ? (complete ? "⏎ sends" : "Some answers are missing")
+                  : dictated === current.id ? "Edit before sending"
+                  : asNote && text.trim() ? "The note goes with your pick" : current.options.length ? "Number to pick · ⏎ to move on" : ""}
               </span>
               <div className="ml-auto flex items-stretch">
                 <button type="button" data-submit disabled={!action.enabled || disabled} onClick={action.run}
