@@ -51,11 +51,11 @@ function seedStorage({ theme, calm, companion }) {
 
 /**
  * Opens the app at 1440 or 390 px. `calm` is true, false (an explicit legacy choice) or "default"
- * (nothing stored; `expected` is the layout the default must give at this width). `thread` also
+ * (nothing stored; the default is Calm at every width since plan slice 21). `thread` also
  * opens the sample thread and waits until nothing runs in it; `ready` are selectors that must be
  * there before the page counts as settled. `init` runs before the app's own code.
  */
-export async function openCalmPage(browser, base, { theme = "dark", width = 1440, scale = 1, reducedMotion = false, calm = true, expected = calm === "default" ? width >= 900 : calm, companion, thread = true, ready = [], init } = {}) {
+export async function openCalmPage(browser, base, { theme = "dark", width = 1440, scale = 1, reducedMotion = false, calm = true, expected = calm === "default" ? true : calm, companion, thread = true, ready = [], init } = {}) {
   const mobile = width < 900;
   const page = await browser.page();
   try {
