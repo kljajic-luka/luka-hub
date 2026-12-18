@@ -325,7 +325,7 @@ function ThreadRow({
         e.preventDefault();
         if (!showNativeMenu({ x: e.clientX, y: e.clientY }, threadMenuEntries({ onTogglePin, onToggleArchive, moveTargets, onMove, onStartRename, onAskDelete }, t)) && !menuOpen) onToggleMenu();
       }}
-      className={`group relative flex h-[var(--tap-min)] items-center ${calm ? "rounded-[8px]" : "rounded-sm"} transition-colors lg:h-[var(--row-h)] ${
+      className={`group relative flex h-[var(--tap-min)] items-center ${calm ? "rounded-md" : "rounded-sm"} transition-colors lg:h-[var(--row-h)] ${
         active ? "bg-surface-selected" : "hover:bg-surface-hover"
       }`}
     >
@@ -372,7 +372,7 @@ function ThreadRow({
           title={calm ? undefined : rowTooltip(row)}
           data-full-title={t.title}
           data-nav-row=""
-          className={`flex h-full min-w-0 flex-1 items-center ${calm ? "rounded-[8px]" : "rounded-sm"} text-left ${calm ? `${CALM_SLOT} pr-[9px]` : "gap-2 pl-2 pr-2"}`}
+          className={`flex h-full min-w-0 flex-1 items-center ${calm ? "rounded-md" : "rounded-sm"} text-left ${calm ? `${CALM_SLOT} pr-[9px]` : "gap-2 pl-2 pr-2"}`}
         >
           <StateGlyph state={row.state} calm={calm} />
           {spokenState && <span className="sr-only">{spokenState}: </span>}
@@ -531,7 +531,7 @@ export function SidebarThreadList({
       onPeek(null, null);
       return;
     }
-    const delay = parseFloat(getComputedStyle(anchor).getPropertyValue("--dur-intent")) || 360;
+    const delay = parseFloat(getComputedStyle(anchor).getPropertyValue("--delay-intent")) || 360;
     peekTimer.current = window.setTimeout(() => {
       peekTimer.current = null;
       if (anchor.isConnected) onPeek(row, anchor);

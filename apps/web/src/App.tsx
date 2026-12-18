@@ -5760,7 +5760,7 @@ export function App() {
       }}
       revealProject={revealProject}
       draftDestination={homeB ? activeWorkspaceId : null}
-      newDraftIn={viewMode === "thread" && !activeThreadId ? activeWorkspaceId : null}
+      newDraftIn={draftReturn.returnTarget && viewMode === "thread" && !activeThreadId ? activeWorkspaceId : null}
       onFocusDraft={() => composerRef.current?.focus()}
       onSelectThread={(t) => {
         void handleSelectThread(t);

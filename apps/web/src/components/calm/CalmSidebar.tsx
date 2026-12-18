@@ -354,7 +354,7 @@ export function CalmSidebar({
                         e.preventDefault();
                         if (!showNativeMenu({ x: e.clientX, y: e.clientY }, entries)) setMenuFor(ws.id);
                       }}
-                      className="group relative mb-px flex h-[var(--tap-min)] items-center rounded-[8px] transition-colors hover:bg-surface-hover lg:h-[var(--row-h)]"
+                      className="group relative mb-px flex h-[var(--tap-min)] items-center rounded-md transition-colors hover:bg-surface-hover lg:h-[var(--row-h)]"
                     >
                       <button
                         type="button"
@@ -366,7 +366,7 @@ export function CalmSidebar({
                         aria-label={[isOpen ? `Close ${ws.name}` : `Open ${ws.name}`, ...(draftDestination === ws.id ? ["the draft goes here"] : []), ...states.map((s) => CALM_STATE_WORD[s])].join(", ")}
                         aria-describedby={describedBy}
                         title={[ws.name, ...notes].join("\n")}
-                        className="flex h-full min-w-0 flex-1 items-center gap-[6px] rounded-[8px] pl-[9px] pr-[4px] text-left text-ui dock-type"
+                        className="flex h-full min-w-0 flex-1 items-center gap-[6px] rounded-md pl-[9px] pr-[4px] text-left text-ui dock-type"
                       >
                         <ChevronRight
                           aria-hidden
@@ -433,7 +433,7 @@ export function CalmSidebar({
                         onClick={(e) => onNewThread(ws.id, e.currentTarget)}
                         aria-label={`New thread in ${ws.name}`}
                         title={`New thread in ${ws.name}`}
-                        className="btn-icon btn-icon-sm mr-[2px] !h-[30px] !w-[30px] shrink-0 rounded-[8px] !text-fg-2 hover:!text-fg [@media(hover:none)]:!h-11 [@media(hover:none)]:!w-11"
+                        className="btn-icon btn-icon-sm mr-[2px] !h-[30px] !w-[30px] shrink-0 rounded-md !text-fg-2 hover:!text-fg [@media(hover:none)]:!h-11 [@media(hover:none)]:!w-11"
                       >
                         <Plus aria-hidden size={16} strokeWidth={1.8} />
                       </button>
@@ -446,7 +446,7 @@ export function CalmSidebar({
                         data-selected=""
                         aria-current="page"
                         onClick={() => onFocusDraft?.()}
-                        className={`relative my-px flex h-[var(--tap-min)] w-full items-center gap-[8px] rounded-[8px] bg-surface-selected pl-[9px] pr-[9px] text-left text-ui dock-type font-medium text-fg lg:h-[var(--row-h)]`}
+                        className={`relative my-px flex h-[var(--tap-min)] w-full items-center gap-[8px] rounded-md bg-surface-selected pl-[9px] pr-[9px] text-left text-ui dock-type font-medium text-fg lg:h-[var(--row-h)]`}
                       >
                         <span aria-hidden className="status-slot status-slot-mini -mr-[5px] flex items-center justify-center text-fg-2">
                           <SquarePen size={14} strokeWidth={1.8} />
@@ -510,7 +510,7 @@ function ThreadPeek({ row, atTop, projectName }: { row: SidebarRow; atTop: boole
     <div
       aria-hidden
       data-thread-peek={row.thread.id}
-      className={`dock-settle pointer-events-none absolute inset-x-[12px] z-20 rounded-[11px] border border-hairline bg-surface-raised px-[13px] py-[11px] text-ui leading-snug shadow-soft ${atTop ? "top-[12px]" : "bottom-[12px]"}`}
+      className={`dock-settle pointer-events-none absolute inset-x-[12px] z-20 rounded-lg border border-hairline bg-surface-raised px-[13px] py-[11px] text-ui leading-snug shadow-soft ${atTop ? "top-[12px]" : "bottom-[12px]"}`}
     >
       <div className="flex items-center gap-[6px] text-caption text-fg-3">
         {status && <span className={row.state === "needs-you" ? "font-medium text-attention" : "font-medium text-fg-2"}>{status}</span>}
