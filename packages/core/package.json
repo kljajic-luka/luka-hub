@@ -11,6 +11,7 @@
     "./ciEvidence": { "types": "./dist/ciEvidence.d.ts", "default": "./dist/ciEvidence.js" },
     "./attachments": { "types": "./dist/attachments.d.ts", "default": "./dist/attachments.js" },
     "./tidyFrame": { "types": "./dist/tidyFrame.d.ts", "default": "./dist/tidyFrame.js" },
+    "./questionAnswers": { "types": "./dist/questionAnswers.d.ts", "default": "./dist/questionAnswers.js" },
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"

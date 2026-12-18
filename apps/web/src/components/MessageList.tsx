@@ -158,7 +158,8 @@ interface MessageListProps {
     messageId: string,
     answers: Record<string, string | string[]>,
     formattedReply: string,
-    targetAgent?: string
+    targetAgent?: string,
+    notes?: Record<string, string>
   ) => Promise<void>;
   /** The other engines an answer can be sent to (ADR 0057). */
   sendTargets?: SendTarget[];
@@ -261,7 +262,8 @@ interface MessageRowProps {
     messageId: string,
     answers: Record<string, string | string[]>,
     formattedReply: string,
-    targetAgent?: string
+    targetAgent?: string,
+    notes?: Record<string, string>
   ) => Promise<void>;
   /** The other engines an answer can be sent to (ADR 0057). */
   sendTargets?: SendTarget[];
@@ -805,17 +807,16 @@ const MessageRow = memo(function MessageRow({
       {/* Interactive decision / brainstorm questions */}
       {questions.length > 0 && !isStreamingThis && (
         meta.questionSupersededBy || meta.questionAnswers || meta.interrupted || meta.cancelled || meta.error ?
-        <QuestionReceipt messageId={msg.id} questions={questions} answers={meta.questionAnswers} answeredAt={meta.questionAnsweredAt} /> :
+        <QuestionReceipt messageId={msg.id} questions={questions} answers={meta.questionAnswers} notes={meta.questionAnswerNotes} answeredAt={meta.questionAnsweredAt} /> :
         <InteractiveQuestionCard
           messageId={msg.id}
           questions={questions}
           busy={busy}
-          threadCard
           threadId={msg.threadId}
           answerInBar={answerInBar}
           sendTargets={sendTargets}
-          onSubmitAnswers={(messageId, answers, formattedReply, targetAgent) =>
-            onAnswerQuestions(msg.threadId, messageId, answers, formattedReply, targetAgent)
+          onSubmitAnswers={(messageId, answers, formattedReply, targetAgent, notes) =>
+            onAnswerQuestions(msg.threadId, messageId, answers, formattedReply, targetAgent, notes)
           }
         />
       )}

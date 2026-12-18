@@ -243,13 +243,13 @@ export function createPersonaTurns(t: TurnEngine): Pick<TurnEngine, "startPerson
     const priorMessages = thread ? db.listMessages(thread.id) : [];
     if (reply) {
       const answered = priorMessages.find((message) => message.id === reply.messageId);
-      if (answered) answered.metadata = { ...answered.metadata, questionAnswers: reply.answers };
+      if (answered) answered.metadata = { ...answered.metadata, questionAnswers: reply.answers, ...(reply.notes && Object.keys(reply.notes).length ? { questionAnswerNotes: reply.notes } : {}) };
     }
     const tidyContext = await tidyFrameContext(workspace, opts.engine, opts.tidyFrame ?? null);
     const saved = !thread
       ? null
       : reply
-        ? { message: db.addQuestionReply(reply.messageId, thread.id, reply.answers, opts.prompt, opts.clientSendId), duplicate: null }
+        ? { message: db.addQuestionReply(reply.messageId, thread.id, reply.answers, opts.prompt, opts.clientSendId, reply.notes), duplicate: null }
         : await t.saveUserTurn({
             message: { threadId: thread.id, content: opts.prompt, ...tidyFrameMetadata(opts.tidyFrame, tidyContext) },
             workspace, workspaceId: workspace.id, runId, files,

@@ -180,10 +180,10 @@ describe("a card's answer in the message bar (ADR 0073 F72 A)", () => {
     expect(state.error).toBeNull();
   });
 
-  it("writes the typed answer as his own pick, alone or beside other picks", () => {
+  it("writes the bar's words beside the pick, which stays picked (ADR 0079 decision 4)", () => {
     const draft = { selected: { q1: ["Woodblock"] }, customText: {} };
-    expect(withOwnAnswer(draft, { id: "q1" }, "Softer")).toEqual({ selected: { q1: [OTHER_KEY] }, customText: { q1: "Softer" } });
-    expect(withOwnAnswer(draft, { id: "q1", multiSelect: true }, "Softer").selected.q1).toEqual(["Woodblock", OTHER_KEY]);
+    expect(withOwnAnswer(draft, { id: "q1" }, "Softer")).toEqual({ selected: { q1: ["Woodblock"] }, customText: { q1: "Softer" } });
+    expect(withOwnAnswer({ selected: { q1: ["Woodblock", OTHER_KEY] }, customText: {} }, { id: "q1", multiSelect: true }, "Softer").selected.q1).toEqual(["Woodblock"]);
   });
 
   it("names the own-answer row by the words on screen first (WCAG 2.5.3, the craft gate's axe run)", () => {
@@ -205,19 +205,33 @@ describe("a card's answer in the message bar (ADR 0073 F72 A)", () => {
   it("turns the card's own-answer field into a button that lends the bar", () => {
     const host: BarAnswerHost = { holder: null, borrow: () => 1, release: () => undefined };
     const card = (answerInBar?: BarAnswerHost) => renderToStaticMarkup(createElement(InteractiveQuestionCard, {
-      messageId: "a1", questions: [question], busy: false, threadCard: true, threadId: "t1", answerInBar,
+      messageId: "a1", questions: [question], busy: false, threadId: "t1", answerInBar,
       onSubmitAnswers: async () => undefined
     }));
     const phone = card(host);
     expect(phone).toContain('data-own-answer="q1"');
     expect(phone).toContain(`aria-label="Write my own answer in the message bar, to ${question.question}"`);
-    expect(phone).not.toContain('placeholder="Write my own answer"');
-    // The Mac keeps the field inside the card.
+    expect(phone).not.toContain("<textarea");
+    // The Mac keeps the field inside the card, beside the picks (ADR 0079 decision 4).
     const mac = card(undefined);
-    expect(mac).toContain('placeholder="Write my own answer"');
-    expect(mac).not.toContain("data-own-answer");
+    expect(mac).toMatch(/<textarea data-own-answer="q1"[^>]*placeholder="Or type your own answer…"/);
     // While the bar holds it, the row says so.
     expect(card({ ...host, holder: { messageId: "a1", questionId: "q1" } })).toContain("In the message bar");
+  });
+
+  it("draws a question with no options as a field alone, and one option as one choice", () => {
+    const card = (options: { label: string }[]) => renderToStaticMarkup(createElement(InteractiveQuestionCard, {
+      messageId: `n${options.length}`, questions: [{ id: "q1", question: "What should it say?", options }], busy: false,
+      onSubmitAnswers: async () => undefined
+    }));
+    const none = card([]);
+    expect(none).not.toContain("data-option=");
+    expect(none).toContain("Type or say your answer.");
+    expect(none).toMatch(/<textarea data-own-answer="q1"[^>]*placeholder="Type your answer…"/);
+    expect(none).not.toContain('type="search"');
+    const one = card([{ label: "Keep it" }]);
+    expect(one.match(/data-option="/g)).toHaveLength(1);
+    expect(one).toContain('placeholder="Or type your own answer…"');
   });
 
   it("gives the bar nothing to attach or tidy, and can take the keyboard away", () => {

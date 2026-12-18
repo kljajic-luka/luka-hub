@@ -13,6 +13,7 @@ import {
 import { AttachmentStorageError } from "../../attachments/storage.js";
 import type { ChatSendRecord, ThreadRecord, WorkspaceRecord } from "../../db.js";
 import type { InteractiveQuestion } from "../../distill.js";
+import { checkAnswers, formatAnswerReply } from "@luka-ai-hub/core/questionAnswers";
 import type { SharedRouteDeps } from "../../infra/context.js";
 import { HttpError } from "../../infra/http.js";
 import type { TurnOrigin, TurnRouteDeps } from "../../turnRouteDeps.js";
@@ -348,7 +349,7 @@ export function createTurnInputs(
 
   function validateQuestionReply(
     threadId: string,
-    reply: { messageId?: string; answers?: Record<string, string | string[]> }
+    reply: { messageId?: string; answers?: Record<string, string | string[]>; notes?: unknown }
   ) {
     const message = typeof reply.messageId === "string" ? db.getMessage(reply.messageId) : null;
     const questions = message?.metadata?.questions as InteractiveQuestion[] | undefined;
@@ -359,20 +360,11 @@ export function createTurnInputs(
     if (message.metadata?.questionAnswers || message.metadata?.questionSupersededBy) {
       throw new HttpError(409, "These questions have already been answered");
     }
-    const { answers } = reply;
-    if (!answers || typeof answers !== "object" || Array.isArray(answers) ||
-        Object.keys(answers).length !== questions.length ||
-        !questions.every((q) => {
-          if (!Object.hasOwn(answers, q.id)) return false;
-          const answer = answers[q.id];
-          return q.multiSelect
-            ? Array.isArray(answer) && answer.length > 0 &&
-                answer.every((value) => typeof value === "string" && value.trim())
-            : typeof answer === "string" && Boolean(answer.trim());
-        })) {
-      throw new HttpError(400, "Provide an answer for each question");
-    }
-    return { messageId: message.id, questions, answers };
+    const checked = checkAnswers(questions, reply.answers, reply.notes);
+    if (!checked.ok) throw new HttpError(400, checked.error);
+    const { answers, notes } = checked;
+    // The engine reads what the record shows: the words come from the saved answers, not the page.
+    return { messageId: message.id, questions, answers, notes, prompt: formatAnswerReply(questions, answers, notes) };
   }
   return {
     turnAttachmentFields, releaseTurnFiles, validateQuestionReply, saveUserTurn, readSendAttachments,

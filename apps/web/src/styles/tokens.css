@@ -36,11 +36,13 @@
   --text-dock: 12.5px; /* left dock rows: Mac only, the iPhone keeps --text-ui */
   --text-compose: 14px; /* the Calm thread box: Mac only, the iPhone keeps --text-title */
   --text-heading: 22px; /* Home and empty-state headlines */
+  --text-question: 19px; /* a question waiting on Luka, in the thread and in Reply (ADR 0079) */
   --text-display: 28px; /* the Home greeting */
   --leading-caption: 14px;
   --leading-meta: 15px;
   --leading-ui: 16px;
   --leading-title: 20px;
+  --leading-question: 25px;
   --leading-reading: 24px;
   --leading-code: 20px;
   --leading-heading: 28px;

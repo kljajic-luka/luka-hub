@@ -1995,11 +1995,13 @@ export class HubDatabase {
     this.db.prepare(`DELETE FROM attachment_refs WHERE ref_kind = 'scheduled_retry' ${held}`).run();
   }
 
-  saveQuestionAnswers(messageId: string, threadId: string, answers: Record<string, string | string[]>) {
+  saveQuestionAnswers(messageId: string, threadId: string, answers: Record<string, string | string[]>, notes?: Record<string, string>) {
     return this.withWriteTx(() => {
       this.assertPending(threadId, messageId);
       const saved = this.updateMessageMetadata(messageId, {
         questionAnswers: answers,
+        // A note qualifies a picked option (ADR 0079 decision 4); the record shows it under the answer.
+        ...(notes && Object.keys(notes).length ? { questionAnswerNotes: notes } : {}),
         questionAnsweredAt: new Date().toISOString()
       });
       this.threadStatus.apply(threadId, { type: "answered" });
@@ -2007,15 +2009,9 @@ export class HubDatabase {
     });
   }
 
-  addQuestionReply(
-    messageId: string,
-    threadId: string,
-    answers: Record<string, string | string[]>,
-    content: string,
-    clientSendId?: string
-  ): MessageRecord {
+  addQuestionReply(messageId: string, threadId: string, answers: Record<string, string | string[]>, content: string, clientSendId?: string, notes?: Record<string, string>): MessageRecord {
     return this.withWriteTx(() => {
-      this.saveQuestionAnswers(messageId, threadId, answers);
+      this.saveQuestionAnswers(messageId, threadId, answers, notes);
       // The link lets the thread show the answers in the card's record instead of a bubble.
       const metadata = { questionReplyTo: messageId, ...(typeof clientSendId === "string" && clientSendId.length <= 100 ? { clientSendId } : {}) };
       return this.addMessage({ threadId, role: "user", content, metadata });

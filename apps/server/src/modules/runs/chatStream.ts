@@ -36,7 +36,7 @@ export function registerChatStreamRoute(
     const attachmentInputs = readSendAttachments(body.attachments);
     const heavySendApproval = readOptionalString(body.heavySendApproval, "heavySendApproval") ?? null;
     const secretApprovals = readPictureSecretApprovals(body.pictureSecretApprovals);
-    const promptText = readSendPrompt(body.prompt, attachmentInputs.length);
+    let promptText = readSendPrompt(body.prompt, attachmentInputs.length);
     if (body.switchAgent && !isAccountAgent(body.agent ?? "")) {
       throw new HttpError(400, "switchAgent needs agent to be claude, antigravity or codex");
     }
@@ -79,6 +79,7 @@ export function registerChatStreamRoute(
     let run: RunSnapshot | undefined;
     try {
       const reply = thread && body.questionReply ? validateQuestionReply(thread.id, body.questionReply) : undefined;
+      if (reply) promptText = reply.prompt;
       const resolvedWorkspaceId = body.workspaceId ?? thread?.workspaceId;
       const { workspace, store } = resolveWorkspaceContext(resolvedWorkspaceId);
 
@@ -125,7 +126,7 @@ export function registerChatStreamRoute(
       });
       if (reply) {
         const card = priorMessages.find((message) => message.id === reply.messageId);
-        if (card) card.metadata = { ...card.metadata, questionAnswers: reply.answers };
+        if (card) card.metadata = { ...card.metadata, questionAnswers: reply.answers, ...(Object.keys(reply.notes).length ? { questionAnswerNotes: reply.notes } : {}) };
       }
 
       const isGrokTurn = adapter.id === "grok";
@@ -152,7 +153,7 @@ export function registerChatStreamRoute(
       const saved = !target.activeThread
         ? null
         : reply
-          ? { message: db.addQuestionReply(reply.messageId, target.activeThread.id, reply.answers, promptText, body.clientSendId), duplicate: null }
+          ? { message: db.addQuestionReply(reply.messageId, target.activeThread.id, reply.answers, promptText, body.clientSendId, reply.notes), duplicate: null }
           : await saveUserTurn({
               message: {
                 threadId: target.activeThread.id,

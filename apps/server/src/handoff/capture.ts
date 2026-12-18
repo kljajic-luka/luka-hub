@@ -334,12 +334,15 @@ export function answeredCardGroups(messages: MessageRecord[]): string[][] {
     if (message.role !== "assistant" || message.metadata?.pending) continue;
     const questions = message.metadata?.questions;
     const answers = message.metadata?.questionAnswers as Record<string, string | string[]> | undefined;
+    const notes = (message.metadata?.questionAnswerNotes ?? {}) as Record<string, string>;
     if (!Array.isArray(questions) || !answers) continue;
     const cards: string[] = [];
     for (const question of questions) {
       const answer = answers[question.id];
       if (typeof question.question !== "string" || answer === undefined) continue;
-      cards.push(`${question.question}\n  ${Array.isArray(answer) ? answer.join("\n  ") : answer}`);
+      // A note qualifies the pick (ADR 0079): it travels with it, word for word.
+      const note = typeof notes[question.id] === "string" ? `\n  Note: ${notes[question.id]!.replace(/\n/g, "\n  ")}` : "";
+      cards.push(`${question.question}\n  ${Array.isArray(answer) ? answer.join("\n  ") : answer}${note}`);
     }
     if (cards.length) groups.push(cards);
   }

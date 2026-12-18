@@ -178,6 +178,8 @@ export interface MessageMetadata extends ReplyProgress {
   runSummary?: RunSummaryData;
   kickoffPlan?: KickoffPlanData;
   questionAnswers?: Record<string, string | string[]>;
+  /** Words written beside a picked option, by question (ADR 0079 decision 4). */
+  questionAnswerNotes?: Record<string, string>;
   questionAnsweredAt?: string;
   questionSupersededBy?: string;
   /** On Luka's message: it only carries the answers of this question card. */

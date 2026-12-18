@@ -11,7 +11,8 @@ import fs from "node:fs";
  * the pending card. In dark the card is answered with the keyboard alone, and these controls
  * run:
  *   - the card takes focus when it appears (1440 only: a touch screen keeps its focus)
- *   - 1 picks the first option, 3 moves to the typed answer, ⏎ reviews, a separate ⏎ sends
+ *   - 1 picks the first option and stays (ADR 0079: no auto-advance), ⏎ moves on, 3 moves to
+ *     the typed answer, ⏎ reviews, a separate ⏎ sends
  *   - the second question replaces the first, leaving the first line anchored
  *   - it settles into "Answered · 11:40" with each question above its answer, and the turn
  *     that carried the answers draws no bubble
@@ -137,6 +138,11 @@ export default async function ({ page, width, theme, assert, control, record, ag
     assert.equal(first.groups, 1);
     await page.press("1");
     await page.sleep(100);
+    const picked = await state();
+    assert.equal(picked.index, "0", "a pick does not move on by itself");
+    assert.equal(await page.evaluate(`window.__qaCard.card.querySelector('button[data-option="1"]')?.getAttribute("aria-pressed")`), "true");
+    await page.press("Enter");
+    await page.sleep(100);
     const second = await state();
     assert.equal(second.index, "1");
     assert.ok(Math.abs(second.top - first.top) < 1, `question heading moved from ${first.top} to ${second.top}`);
@@ -165,7 +171,7 @@ export default async function ({ page, width, theme, assert, control, record, ag
       pairs: [...(record?.querySelectorAll("[data-answer]") ?? [])].map((p) => [...p.querySelectorAll("p")].map((l) => l.textContent)),
       bubbles: [...document.querySelectorAll("[data-user-prompt]")].map((b) => b.textContent).filter((t) => t.includes("->")) };
   })()`);
-  await control("keyboard only: 1, 3, typing, review and send", async () => {
+  await control("keyboard only: 1, ⏎, 3, typing, review and send", async () => {
     assert.equal(result.pending, false, "the card was answered");
     assert.match(result.record ?? "", /^Answered\s*· \d{1,2}:\d{2}/);
     assert.deepEqual(result.pairs, [
