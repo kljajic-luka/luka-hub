@@ -34,9 +34,17 @@ enum HubSettings {
   }
   static let soundsKey = "soundsEnabled"
   static let calmUiKey = "calmUi"
+  /// The Calm UI switch in Settings (ADR 0066, ADR 0071). On when nothing is stored (plan slice
+  /// 21); a stored choice, on or off, always wins and is never rewritten.
   static var calmUi: Bool {
-    get { UserDefaults.standard.bool(forKey: calmUiKey) }
+    get { storedSwitch(calmUiKey, orElse: true) }
     set { UserDefaults.standard.set(newValue, forKey: calmUiKey) }
+  }
+
+  /// A Settings switch: `fallback` while nothing is stored, else the stored value. `bool(forKey:)`
+  /// reads it, because a launch argument such as `-calmUi NO` arrives as a string, not a Bool.
+  static func storedSwitch(_ key: String, orElse fallback: Bool, in defaults: UserDefaults = .standard) -> Bool {
+    defaults.object(forKey: key) == nil ? fallback : defaults.bool(forKey: key)
   }
 
   /// The page's last theme ("light" or "dark"), so the next launch starts in the same colours.

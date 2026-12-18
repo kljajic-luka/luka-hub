@@ -2,6 +2,30 @@ import XCTest
 @testable import Luka_Hub
 
 final class CalmNavigationTests: XCTestCase {
+  /// Plan slice 21 (ADR 0071): nothing stored reads as Calm UI; a stored choice, off or on, wins
+  /// and is never rewritten, and the native drafts sit under their own keys through the change.
+  func testCalmUiIsOnUnlessAChoiceIsStored() throws {
+    let suite = "calm-default-" + UUID().uuidString
+    let store = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { store.removePersistentDomain(forName: suite) }
+    // What `HubSettings` reads for the Calm UI switch, against this test's own defaults.
+    let calm = { HubSettings.storedSwitch(HubSettings.calmUiKey, orElse: true, in: store) }
+    let drafts = ComposerDrafts(defaults: store)
+    drafts.set("a reply in progress", for: "t1")
+    XCTAssertTrue(calm())
+    XCTAssertNil(store.object(forKey: HubSettings.calmUiKey), "reading the default stores nothing")
+    store.set(false, forKey: HubSettings.calmUiKey)
+    XCTAssertFalse(calm())
+    store.set(true, forKey: HubSettings.calmUiKey)
+    XCTAssertTrue(calm())
+    // A `-calmUi NO` launch argument (the UI tests' legacy page) arrives as a string.
+    store.set("NO", forKey: HubSettings.calmUiKey)
+    XCTAssertFalse(calm())
+    store.set("YES", forKey: HubSettings.calmUiKey)
+    XCTAssertTrue(calm())
+    XCTAssertEqual(drafts.text(for: "t1"), "a reply in progress")
+  }
+
   func testBridgeWireTypes() {
     XCTAssertEqual(CalmCommand("sheet", ["open": false]), .close)
     for id in ["projects", "inbox", "file", "review-file", "output", "project", "inspector", "brief", "reply"] {
