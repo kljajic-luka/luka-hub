@@ -89,12 +89,20 @@ describe("HubDatabase (node:sqlite)", () => {
     db.addMessage({ threadId: empty.id, role: "assistant", content: "No decision needed", metadata: { questions: [] } });
     expect(db.listThreadsAwaitingReply()).toEqual([second.id]);
     expect(db.listMessages(first.id)[0]?.metadata?.questionSupersededBy).toBe(db.listMessages(first.id)[1]?.id);
-    expect(() => db.addQuestionReply(firstQuestion.id, first.id, { q: "Pilot" }, "Pilot")).toThrow(/questions changed/);
+    expect(() => db.addQuestionReply({ messageId: firstQuestion.id, threadId: first.id, answers: { q: "Pilot" } }, { content: "Pilot", runId: "run-0" }))
+      .toThrow(/questions changed/);
     // The turn that carries an answer names its card, so the thread can show a record instead of a bubble.
     const third = db.createThread({ workspaceId: "mobile", title: "Third" });
     const thirdQuestion = ask(third.id);
-    expect(db.addQuestionReply(thirdQuestion.id, third.id, { q: "Pilot" }, "Pilot", "send-1").metadata)
-      .toEqual({ questionReplyTo: thirdQuestion.id, clientSendId: "send-1" });
+    const answer = { messageId: thirdQuestion.id, threadId: third.id, answers: { q: "Pilot" } };
+    const replied = db.addQuestionReply(answer, { content: "Pilot", runId: "run-1", clientSendId: "send-1" });
+    expect(replied.message.metadata).toEqual({ questionReplyTo: thirdQuestion.id, clientSendId: "send-1" });
+    // Recorded like any named send (ADR 0079 decision 3): the same id again gets that turn, nothing more.
+    expect(db.getChatSendIdempotency(third.id, "send-1")).toMatchObject({ userMessageId: replied.message.id, runId: "run-1" });
+    expect(db.addQuestionReply({ ...answer, answers: { q: "Other" } }, { content: "Other", runId: "run-2", clientSendId: "send-1" }))
+      .toEqual({ message: replied.message, duplicate: expect.objectContaining({ runId: "run-1" }) });
+    expect(db.getMessage(thirdQuestion.id)?.metadata?.questionAnswers).toEqual({ q: "Pilot" });
+    expect(db.listMessages(third.id).filter((m) => m.role === "user")).toHaveLength(1);
     db.addMessage({ threadId: third.id, role: "assistant", content: "Pilot it is." });
 
     db.updateMessageMetadata(firstQuestion.id, { questionAnswers: { q: "Pilot" } });

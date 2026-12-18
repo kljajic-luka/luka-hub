@@ -57,7 +57,7 @@ export function registerChatStreamRoute(
     if (body.questionReply !== undefined && attachmentInputs.length > 0) {
       throw new HttpError(400, "An answer to a question card cannot carry files. Send them as a message");
     }
-    const earlierSend = findEarlierSend(thread, body.clientSendId, promptText, attachmentInputs);
+    const earlierSend = findEarlierSend(thread, body.clientSendId, promptText, attachmentInputs, body.questionReply);
     if (earlierSend) return pipeEarlierSendToSSE(c, earlierSend);
     if (attachmentInputs.length > 0) refuseTakenDraft(thread, origin);
     if (thread && !runs.tryReserveThread(thread.id)) {
@@ -153,7 +153,10 @@ export function registerChatStreamRoute(
       const saved = !target.activeThread
         ? null
         : reply
-          ? { message: db.addQuestionReply(reply.messageId, target.activeThread.id, reply.answers, promptText, body.clientSendId, reply.notes), duplicate: null }
+          ? db.addQuestionReply(
+              { ...reply, threadId: target.activeThread.id },
+              { content: promptText, runId: streamRunId, clientSendId: body.clientSendId }
+            )
           : await saveUserTurn({
               message: {
                 threadId: target.activeThread.id,

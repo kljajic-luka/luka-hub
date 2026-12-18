@@ -2237,6 +2237,51 @@ describe("HTTP/SSE Hono server", () => {
       .toEqual(["1. Rollout? -> Pilot\n2. Signals? -> Setup, Support requests"]);
   });
 
+  it("gives a resent answer its first turn back, once, and refuses another send id (ADR 0079 decision 3)", async () => {
+    const { baseUrl, db } = await startTestServer();
+    const ask = (threadId: string) => db.addMessage({
+      threadId, role: "assistant", agent: "claude", content: "Which click?",
+      metadata: { questions: [{ id: "click", question: "Woodblock or rimshot?", options: [{ label: "Woodblock" }, { label: "Rimshot" }] }] }
+    });
+    const submit = (threadId: string, messageId: string, clientSendId: string) => fetch(`${baseUrl}/api/chat/stream`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ threadId, agent: "claude", prompt: "anything", clientSendId, questionReply: { messageId, answers: { click: "Woodblock" } } })
+    });
+    const started = async (res: Response) =>
+      JSON.parse(/event: run\ndata: (.*)/.exec(await res.text())?.[1] ?? "null") as { runId?: string; userMessageId?: string } | null;
+    const record = (threadId: string) => {
+      const messages = db.listMessages(threadId);
+      return { replies: messages.filter((m) => m.role === "user").map((m) => m.id), after: messages.filter((m) => m.role === "assistant" && !m.metadata?.questions).length };
+    };
+
+    // The hub stored the answer and the page never heard: the same request again gets that turn.
+    const thread = db.createThread({ workspaceId: "global", title: "Lost answer" });
+    const card = ask(thread.id);
+    const first = await submit(thread.id, card.id, "send-1");
+    expect(first.status).toBe(200);
+    const firstRun = await started(first);
+    expect(firstRun?.userMessageId).toBeTruthy();
+    const again = await submit(thread.id, card.id, "send-1");
+    expect(again.status).toBe(200);
+    expect(await started(again)).toMatchObject({ runId: firstRun?.runId, userMessageId: firstRun?.userMessageId });
+    // Another send for the answered card is refused, and the same id cannot answer another card.
+    expect((await submit(thread.id, card.id, "send-2")).status).toBe(409);
+    const next = ask(thread.id);
+    expect((await submit(thread.id, next.id, "send-1")).status).toBe(409);
+    expect(db.getMessage(next.id)?.metadata?.questionAnswers).toBeUndefined();
+    expect(db.getMessage(card.id)?.metadata?.questionAnswers).toEqual({ click: "Woodblock" });
+    expect(record(thread.id)).toEqual({ replies: [firstRun?.userMessageId], after: 1 });
+
+    // Two devices send the same answer at once: one answer, one continuation, both see it.
+    const tapped = db.createThread({ workspaceId: "global", title: "Double tap" });
+    const tappedCard = ask(tapped.id);
+    const [a, b] = await Promise.all([submit(tapped.id, tappedCard.id, "tap"), submit(tapped.id, tappedCard.id, "tap")]);
+    expect([a.status, b.status]).toEqual([200, 200]);
+    const [runA, runB] = await Promise.all([started(a), started(b)]);
+    expect(runB).toMatchObject({ runId: runA?.runId, userMessageId: runA?.userMessageId });
+    expect(record(tapped.id)).toEqual({ replies: [runA?.userMessageId], after: 1 });
+  });
+
   it("keeps a note beside a pick in the answers, the turn and the record, and refuses draft keys (ADR 0079)", async () => {
     const { baseUrl, db } = await startTestServer();
     const thread = db.createThread({ workspaceId: "global", title: "Click sound" });

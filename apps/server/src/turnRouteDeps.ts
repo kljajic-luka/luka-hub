@@ -251,7 +251,8 @@ export interface TurnRouteDeps {
     thread: ThreadRecord | null,
     clientSendId: string | undefined,
     promptText: string,
-    items: readonly AttachmentSendItemInput[]
+    items: readonly AttachmentSendItemInput[],
+    questionReply?: { messageId?: string }
   ) => ChatSendRecord | null;
   followUpGone: () => AttachmentStorageError;
   followUpHold: (item: QueuedFollowUp) => string | null;

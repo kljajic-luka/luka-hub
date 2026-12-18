@@ -249,7 +249,7 @@ export function createPersonaTurns(t: TurnEngine): Pick<TurnEngine, "startPerson
     const saved = !thread
       ? null
       : reply
-        ? { message: db.addQuestionReply(reply.messageId, thread.id, reply.answers, opts.prompt, opts.clientSendId, reply.notes), duplicate: null }
+        ? db.addQuestionReply({ ...reply, threadId: thread.id }, { content: opts.prompt, runId, clientSendId: opts.clientSendId })
         : await t.saveUserTurn({
             message: { threadId: thread.id, content: opts.prompt, ...tidyFrameMetadata(opts.tidyFrame, tidyContext) },
             workspace, workspaceId: workspace.id, runId, files,

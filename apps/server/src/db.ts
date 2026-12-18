@@ -38,6 +38,8 @@ import { ATTACHMENT_CAPABILITIES_SCHEMA, AttachmentCapabilityStore } from "./att
 import { ATTACHMENT_STORAGE_SCHEMA, AttachmentStorage, type AttachmentStorageOptions } from "./attachments/storage.js";
 import { ThreadCreateRequestStore } from "./infra/db/createReservations.js";
 import { MessageSearchStore } from "./infra/db/messageSearch.js";
+import { CHAT_SEND_IDEMPOTENCY_SCHEMA, isClientSendId, readChatSend, recordChatSend, type ChatSendRecord } from "./infra/db/chatSends.js";
+export { isClientSendId, type ChatSendRecord };
 import {
   ATTACHMENT_DRAFTS_SCHEMA,
   AttachmentDraftStore,
@@ -253,35 +255,6 @@ export class QuestionConflict extends Error {
   constructor() {
     super("The pending questions changed. Check the latest reply before sending.");
   }
-}
-
-/**
- * One row per accepted send that named itself (ADR 0064). A client that lost the answer
- * sends the same id again and gets the first turn back instead of a second one.
- */
-const CHAT_SEND_IDEMPOTENCY_SCHEMA = `
-  CREATE TABLE IF NOT EXISTS chat_send_idempotency (
-    thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
-    client_send_id TEXT NOT NULL,
-    user_message_id TEXT NOT NULL,
-    run_id TEXT NOT NULL,
-    created_at TEXT NOT NULL,
-    PRIMARY KEY (thread_id, client_send_id)
-  ) STRICT;
-`;
-
-export interface ChatSendRecord {
-  threadId: string;
-  clientSendId: string;
-  userMessageId: string;
-  runId: string;
-  createdAt: string;
-}
-
-const CLIENT_SEND_ID_MAX = 100;
-
-export function isClientSendId(value: unknown): value is string {
-  return typeof value === "string" && value.length > 0 && value.length <= CLIENT_SEND_ID_MAX;
 }
 
 // Only the last conversational message can own an actionable batch. System notices are transparent.
@@ -1895,19 +1868,14 @@ export class HubDatabase {
   }
 
   getChatSendIdempotency(threadId: string, clientSendId: unknown): ChatSendRecord | null {
-    if (!isClientSendId(clientSendId)) return null;
-    const row = this.db
-      .prepare(`SELECT * FROM chat_send_idempotency WHERE thread_id = ? AND client_send_id = ?`)
-      .get(threadId, clientSendId) as Record<string, string> | undefined;
-    return row
-      ? {
-          threadId: row.thread_id!,
-          clientSendId: row.client_send_id!,
-          userMessageId: row.user_message_id!,
-          runId: row.run_id!,
-          createdAt: row.created_at!
-        }
-      : null;
+    return readChatSend(this.db, threadId, clientSendId);
+  }
+
+  /** The turn a send id already started, while its message is still there. */
+  private earlierTurn(threadId: string, clientSendId: unknown): { message: MessageRecord; duplicate: ChatSendRecord } | null {
+    const duplicate = readChatSend(this.db, threadId, clientSendId);
+    const message = duplicate ? this.getMessage(duplicate.userMessageId) : null;
+    return duplicate && message ? { message, duplicate } : null;
   }
 
   /** True when a message outside this thread already carries the file. */
@@ -1933,9 +1901,8 @@ export class HubDatabase {
   }): { message: MessageRecord; duplicate: ChatSendRecord | null } {
     const { threadId } = opts.message;
     return this.withWriteTx(() => {
-      const earlier = this.getChatSendIdempotency(threadId, opts.clientSendId);
-      const earlierMessage = earlier ? this.getMessage(earlier.userMessageId) : null;
-      if (earlier && earlierMessage) return { message: earlierMessage, duplicate: earlier };
+      const earlier = this.earlierTurn(threadId, opts.clientSendId);
+      if (earlier) return earlier;
 
       opts.claim?.();
       const now = new Date().toISOString();
@@ -1950,14 +1917,7 @@ export class HubDatabase {
         opts.observedQuestionId,
         opts.clientSendId
       );
-      if (isClientSendId(opts.clientSendId)) {
-        this.db
-          .prepare(
-            `INSERT OR REPLACE INTO chat_send_idempotency (thread_id, client_send_id, user_message_id, run_id, created_at)
-             VALUES (?, ?, ?, ?, ?)`
-          )
-          .run(threadId, opts.clientSendId, message.id, opts.runId, now);
-      }
+      recordChatSend(this.db, { threadId, clientSendId: opts.clientSendId, userMessageId: message.id, runId: opts.runId, now });
       addFileRefs(this.db, { kind: "message", refId: message.id, workspaceId, threadId, attachmentIds, now });
       addFileRefs(this.db, { kind: "active_turn", refId: opts.runId, workspaceId, threadId, attachmentIds, now });
       return { message, duplicate: null };
@@ -2009,12 +1969,21 @@ export class HubDatabase {
     });
   }
 
-  addQuestionReply(messageId: string, threadId: string, answers: Record<string, string | string[]>, content: string, clientSendId?: string, notes?: Record<string, string>): MessageRecord {
+  /** Saves an answer and its turn at once. The same send id again gets that turn back (ADR 0079 decision 3). */
+  addQuestionReply(
+    reply: { messageId: string; threadId: string; answers: Record<string, string | string[]>; notes?: Record<string, string> },
+    turn: { content: string; runId: string; clientSendId?: string }
+  ): { message: MessageRecord; duplicate: ChatSendRecord | null } {
+    const { messageId, threadId } = reply;
     return this.withWriteTx(() => {
-      this.saveQuestionAnswers(messageId, threadId, answers, notes);
+      const earlier = this.earlierTurn(threadId, turn.clientSendId);
+      if (earlier) return earlier;
+      this.saveQuestionAnswers(messageId, threadId, reply.answers, reply.notes);
       // The link lets the thread show the answers in the card's record instead of a bubble.
-      const metadata = { questionReplyTo: messageId, ...(typeof clientSendId === "string" && clientSendId.length <= 100 ? { clientSendId } : {}) };
-      return this.addMessage({ threadId, role: "user", content, metadata });
+      const metadata = { questionReplyTo: messageId, ...(isClientSendId(turn.clientSendId) ? { clientSendId: turn.clientSendId } : {}) };
+      const message = this.addMessage({ threadId, role: "user", content: turn.content, metadata });
+      recordChatSend(this.db, { threadId, clientSendId: turn.clientSendId, userMessageId: message.id, runId: turn.runId });
+      return { message, duplicate: null };
     });
   }
 
