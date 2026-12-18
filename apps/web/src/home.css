@@ -551,7 +551,7 @@
 .phone-composer-edge .buddy-lane:has(.buddy-side :is(.calm-status-line, .calm-step-fallback)) { flex: 1 0 auto; max-width: 50%; }
 .phone-destination .home-project { flex-shrink: 0; }
 .phone-composer-edge .buddy-side :is(.calm-status-line, .calm-step-fallback) {
-  border-radius: 14px;
+  border-radius: var(--radius-xl);
   text-align: start;
   white-space: normal;
 }
