@@ -2,18 +2,20 @@ import { useLayoutEffect, useRef, useState } from "react";
 import type { AccountsState } from "./AccountControls.tsx";
 import type { AccountSnapshot } from "../types.ts";
 import { forModel, samePair, settlePair, validPair, type Pair } from "../utils/wheelSelection.ts";
+import { DesktopModelList } from "./DesktopModelList.tsx";
 import { ChoiceWheel } from "./ChoiceWheel.tsx";
 
 type Selection = AccountSnapshot["selection"];
 interface Props {
   snap: AccountSnapshot;
+  desktop: boolean;
   save: AccountsState["savePair"];
   hint?: string;
   onPreview: (active: boolean) => void;
   locked: boolean;
 }
 
-export function ModelWheels({ snap, save, hint, onPreview, locked }: Props) {
+export function ModelWheels({ snap, save, hint, onPreview, locked, desktop }: Props) {
   const { selection, models } = snap;
   const [preview, setPreview] = useState<Pair | null>(null);
   const [saving, setSaving] = useState<Pair | null>(null);
@@ -99,7 +101,7 @@ export function ModelWheels({ snap, save, hint, onPreview, locked }: Props) {
   const [overflow, setOverflow] = useState(false);
   useLayoutEffect(() => {
     const root = area.current;
-    if (!root) return;
+    if (!root || desktop) return;
     const observer = new ResizeObserver(entries => {
       if (entries.some(({ target }) => target.clientHeight > 0 &&
         (target.scrollHeight > target.clientHeight || target.scrollWidth > target.clientWidth))) {
@@ -108,12 +110,12 @@ export function ModelWheels({ snap, save, hint, onPreview, locked }: Props) {
     });
     root.querySelectorAll('[role="option"]').forEach(el => observer.observe(el));
     return () => observer.disconnect();
-  }, [models, model]);
+  }, [models, model, desktop]);
   const simple = overflow || models.some(m => m.label.length > 24);
   const shared = { gate, cancel, reset, locked, simple };
   return (
     <div ref={area} data-engine-picks>
-      {models.length ? (
+      {models.length && desktop ? <DesktopModelList models={models} current={current} locked={locked} choose={p => void persist(p)} /> : models.length ? (
         <div className={simple ? "pair-list" : "pair-wheels"}>
           <ChoiceWheel {...shared} label="Model" options={models.map(m => m.label)}
             index={models.findIndex(m => m.id === shown.model)}

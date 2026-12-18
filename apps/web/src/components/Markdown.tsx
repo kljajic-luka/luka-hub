@@ -1,11 +1,10 @@
-import { Check, Copy, FileText } from "lucide-react";
+import { FileText } from "lucide-react";
 import {
   createContext,
   createElement,
   memo,
   useContext,
   useMemo,
-  useState,
   type ComponentPropsWithoutRef,
   type ReactNode
 } from "react";
@@ -14,7 +13,8 @@ import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markd
 import remend from "remend";
 import remarkGfm from "remark-gfm";
 import { Streamdown } from "streamdown";
-import { copyToClipboard } from "../utils/format.ts";
+import { CopyPayload } from "./CopyPayload.tsx";
+import { markFenceEnding } from "../utils/copyPayload.ts";
 import { runnableCommand } from "../utils/runCommand.ts";
 import {
   isRelativeMarkdownHref,
@@ -36,7 +36,6 @@ function textOf(node: ReactNode): string {
 }
 
 function CodeBlock({ children, ...rest }: ComponentPropsWithoutRef<"pre">) {
-  const [copied, setCopied] = useState(false);
   const child = Array.isArray(children) ? children[0] : children;
   const className =
     child && typeof child === "object" && "props" in child
@@ -44,36 +43,31 @@ function CodeBlock({ children, ...rest }: ComponentPropsWithoutRef<"pre">) {
       : "";
   const language = /language-([\w+-]+)/.exec(className)?.[1] ?? "";
   const code = textOf(children).replace(/\n$/, "");
+  const ending = child && typeof child === "object" && "props" in child
+    ? (child.props as { "data-fence-ending"?: string })["data-fence-ending"] ?? "" : "";
+  const payload = code + ending;
+  const prose = /^(?:prompt|text|plaintext|kickoff)$/i.test(language) || (!language && /^[A-Z][a-z]+ [^{};]{10,}/u.test(code));
   const scope = useContext(RunCommandContext);
   const command = scope ? runnableCommand(language, code) : null;
   const commandRun = useCommandRun(command ? scope : null, code);
 
   return (
-    <div className="md-pre">
+    <div className="md-pre" data-jade-prompt={prose || undefined}>
       <div className="md-pre-head">
-        <span className="mr-auto font-mono">{language || "code"}</span>
+        <span className="mr-auto font-mono">{language || (prose ? "Text" : "Code")}</span>
         {command ? <RunButton command={command} state={commandRun} /> : null}
-        <button
-          type="button"
-          className="btn-icon btn-icon-sm"
-          aria-label={copied ? "Copied" : "Copy code"}
-          onClick={async () => {
-            if (await copyToClipboard(code)) {
-              setCopied(true);
-              setTimeout(() => setCopied(false), 1500);
-            }
-          }}
-        >
-          {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-        </button>
       </div>
       <pre className="thin-scroll" {...rest}>
         <InPreContext.Provider value={true}>{children}</InPreContext.Provider>
       </pre>
+      <CopyPayload key={payload} text={payload} />
       {command && scope ? <CommandPanel scope={scope} source={code} state={commandRun} /> : null}
     </div>
   );
 }
+
+// Keep the block identity when unrelated document controls or file handlers change.
+const RenderPre: NonNullable<Components["pre"]> = ({ node: _node, ...props }) => <CodeBlock {...props} />;
 
 function normalizePathPrefix(p: string | null | undefined): string | null {
   if (!p) return null;
@@ -203,7 +197,7 @@ const MemoMarkdownBlock = memo(function MemoMarkdownBlock({
 }) {
   return (
     <ReactMarkdown
-      remarkPlugins={[remarkGfm]}
+      remarkPlugins={REMARK}
       components={components}
       urlTransform={(url, key) =>
         key === "href" && url.startsWith("file://") ? url : defaultUrlTransform(url)
@@ -226,7 +220,7 @@ const PLAIN_COMPONENTS = Object.fromEntries(
   PLAIN_TAGS.map((tag) => [tag, ({ node: _node, ...props }: Record<string, unknown>) => createElement(tag, props)])
 ) as Components;
 const NO_PLUGINS: never[] = [];
-const REMARK = [remarkGfm];
+const REMARK = [remarkGfm, markFenceEnding];
 const fileUrlTransform = (url: string, key: string) =>
   key === "href" && url.startsWith("file://") ? url : defaultUrlTransform(url);
 
@@ -278,7 +272,7 @@ export const Markdown = memo(function Markdown({
 }: MarkdownProps) {
   const components = useMemo<Components>(
     () => ({
-      pre: ({ node: _node, ...props }) => <CodeBlock {...props} />,
+      pre: RenderPre,
       a: ({ node: _node, href, children: linkChildren, ...props }) => {
         const resolved = href
           ? resolveWorkspaceFileLink(href, worktreePath, workspacePath)

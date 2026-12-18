@@ -5501,6 +5501,11 @@ export function App() {
                     />
   );
 
+  const recapControl = activeThread?.threadKind === "brainstorm" && !awaitingHistory && messages.length > 0 && (
+    <SayBackCard key={activeThread.id} header={calmThread} threadId={activeThread.id}
+      lastMessageId={messages.at(-1)?.id ?? null} busy={busy} onNotBrainstorm={() => void toggleBrainstorm()} />
+  );
+
   const streamingMsg = viewMode === "thread" && streamingMessageId
     ? messages.find(m => m.id === streamingMessageId) : null;
   // Keep the legacy start until prose arrives. The same portal then serves both shells.
@@ -5963,6 +5968,7 @@ export function App() {
             )}
 
             <div data-titlebar-actions className="ml-auto flex shrink-0 items-center gap-0.5">
+              {calmThread && !jobPage && recapControl}
               {!booting && (
                 <AutoRunGlanceControl
                   state={autoRunState}
@@ -6411,14 +6417,7 @@ export function App() {
                     !workspaceRoute && !modalOpen && !threadLoad && !mobileInspectorOpen && !mobileNavOpen && (
                       <NotifyWhenDone key={activeRunId} threadId={activeThreadId} runId={activeRunId} />
                     )}
-                  {activeThread?.threadKind === "brainstorm" && !awaitingHistory && messages.length > 0 && (
-                    <SayBackCard
-                      threadId={activeThread.id}
-                      lastMessageId={messages.at(-1)?.id ?? null}
-                      busy={busy}
-                      onNotBrainstorm={() => void toggleBrainstorm()}
-                    />
-                  )}
+                  {!calmThread && recapControl}
                 </div>
               </main>
               {!jobPage && <PromptRail prompts={prompts} active={activePrompt} onJump={jumpToPrompt} />}
@@ -6714,7 +6713,6 @@ export function App() {
                       onDismiss={() => setMissingBytesKey(null)}
                     />
                   )}
-                  {calmThread && !jobPage && <div data-calm-plus className="flex min-w-0 items-center gap-[8px]">{renderComposerPlus()}{homeB && renderAgentBar()}</div>}
                   {phoneBar && <div data-phone-plus>{renderComposerPlus()}</div>}
                   <div className="relative" data-calm-field={calmThread || phoneBar ? "" : undefined}>
                   <textarea
@@ -6798,6 +6796,7 @@ export function App() {
                     />
                   )}
                   </div>
+                  {calmThread && !jobPage && <div data-calm-plus className="flex min-w-0 items-center gap-[8px]">{renderComposerPlus()}</div>}
                   {tidyHere && !homeB && <TidyRow {...tidyRowProps} state={tidyHere} />}
 
                   <div data-composer-controls className={calmThread ? "flex items-center" : "flex items-center gap-1 px-2 pb-2"}>
@@ -6836,7 +6835,7 @@ export function App() {
                       >
                         <Sparkles className="h-[17px] w-[17px]" />
                       </button>}
-                      {calmThread && !jobPage && !homeB && renderAgentBar()}
+                      {calmThread && !jobPage && renderAgentBar()}
                       <VoiceButton
                         phone={phoneBar}
                         onTranscript={handleVoiceTranscript}
