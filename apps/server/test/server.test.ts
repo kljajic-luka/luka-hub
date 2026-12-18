@@ -2232,8 +2232,35 @@ describe("HTTP/SSE Hono server", () => {
     expect((await submit()).status).toBe(409);
     expect(db.getMessage(question.id)?.metadata?.questionAnswers).toEqual(answers);
     expect(db.listMessages(thread.id)[1]?.metadata?.clientSendId).toBe(first.ok ? "first" : "second");
+    // The hub writes the turn from the saved answers (ADR 0079): the page's own words are not trusted.
     expect(db.listMessages(thread.id).filter((message) => message.role === "user").map((message) => message.content))
-      .toEqual([prompt]);
+      .toEqual(["1. Rollout? -> Pilot\n2. Signals? -> Setup, Support requests"]);
+  });
+
+  it("keeps a note beside a pick in the answers, the turn and the record, and refuses draft keys (ADR 0079)", async () => {
+    const { baseUrl, db } = await startTestServer();
+    const thread = db.createThread({ workspaceId: "global", title: "Click sound" });
+    const question = db.addMessage({
+      threadId: thread.id, role: "assistant", agent: "claude", content: "Which click?",
+      metadata: { questions: [{ id: "click", question: "Woodblock or rimshot?", options: [{ label: "Woodblock", recommended: true }, { label: "Rimshot" }] }] }
+    });
+    const submit = (questionReply: Record<string, unknown>) => fetch(`${baseUrl}/api/chat/stream`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ threadId: thread.id, agent: "claude", prompt: "anything", questionReply: { messageId: question.id, ...questionReply } })
+    });
+    expect((await submit({ answers: { click: "__other__" } })).status).toBe(400);
+    expect((await submit({ answers: { click: "A softer click" }, notes: { click: "and quieter" } })).status).toBe(400);
+    expect((await submit({ answers: { click: "Woodblock" }, notes: { other: "x" } })).status).toBe(400);
+    expect(db.getMessage(question.id)?.metadata?.questionAnswers).toBeUndefined();
+    const ok = await submit({ answers: { click: "Woodblock" }, notes: { click: "Softer at night,\nlouder by day" } });
+    expect(ok.status).toBe(200);
+    await ok.text();
+    const meta = db.getMessage(question.id)?.metadata;
+    expect(meta?.questionAnswers).toEqual({ click: "Woodblock" });
+    expect(meta?.questionAnswerNotes).toEqual({ click: "Softer at night,\nlouder by day" });
+    const turn = db.listMessages(thread.id).find((m) => m.role === "user")!;
+    expect(turn.content).toBe('My choice for "Woodblock or rimshot?": Woodblock\nNote: Softer at night,\n      louder by day');
+    expect(turn.metadata?.questionReplyTo).toBe(question.id);
   });
 
   it("pins, archives and moves threads, and keeps Scratch read-only (ADR 0048 B4)", async () => {

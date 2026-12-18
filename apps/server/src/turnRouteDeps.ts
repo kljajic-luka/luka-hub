@@ -552,10 +552,15 @@ export interface TurnRouteDeps {
   validateQuestionReply: (threadId: string, reply: {
     messageId?: string;
     answers?: Record<string, string | string[]>;
+    notes?: unknown;
   }) => {
     messageId: string;
     questions: InteractiveQuestion[];
     answers: Record<string, string | string[]>;
+    /** A note beside a picked option, by question (ADR 0079 decision 4). */
+    notes: Record<string, string>;
+    /** The turn's words, written from the answers and notes. */
+    prompt: string;
   };
   waitNarration: (emitRaw: (event: string, data: string) => void) => (holder: Writer) => void;
   workspaces: WorkspaceRegistry;

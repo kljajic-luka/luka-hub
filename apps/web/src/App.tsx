@@ -2618,7 +2618,7 @@ export function App() {
       onAccepted?: () => void;
       placeAtTop?: boolean;
       observedQuestionId?: string;
-      questionReply?: { messageId: string; answers: Record<string, string | string[]> };
+      questionReply?: { messageId: string; answers: Record<string, string | string[]>; notes?: Record<string, string> };
       explicitTarget?: boolean;
       switchAgent?: boolean;
       /** Tidy up's frame: the choice goes to the server, which adds the lines (ADR 0061). */
@@ -3876,7 +3876,9 @@ export function App() {
       answers: Record<string, string | string[]>,
       formattedReply: string,
       /** Send and continue on this engine (ADR 0057): the thread moves with the same request. */
-      targetAgent?: string
+      targetAgent?: string,
+      /** Words beside a pick (ADR 0079): the hub writes them into the turn and the record. */
+      notes: Record<string, string> = {}
     ) => {
       const targetThread = threadsRef.current.find((t) => t.id === targetThreadId);
       if (!targetThread || messageId.startsWith("local-")) {
@@ -3899,7 +3901,7 @@ export function App() {
         threadId: targetThread.id,
         workspaceId: targetThread.workspaceId,
         mode: targetThread.mode,
-        questionReply: { messageId, answers },
+        questionReply: { messageId, answers, ...(Object.keys(notes).length ? { notes } : {}) },
         ...(targetAgent ? { switchAgent: true } : {}),
         onAccepted: () => {
           accepted = true;
@@ -3911,7 +3913,7 @@ export function App() {
           updateThreadMessages(targetThread.id, (prev) =>
             prev.map((m) =>
               m.id === messageId
-                ? { ...m, metadata: { ...m.metadata, questionAnswers: answers, questionAnsweredAt: new Date().toISOString() } }
+                ? { ...m, metadata: { ...m.metadata, questionAnswers: answers, ...(Object.keys(notes).length ? { questionAnswerNotes: notes } : {}), questionAnsweredAt: new Date().toISOString() } }
                 : m
             )
           );

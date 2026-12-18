@@ -229,7 +229,7 @@ export async function* streamChat(
     provenance?: "owner_voice" | "owner_text" | "third_party";
     observedQuestionId?: string | null;
     clientSendId?: string;
-    questionReply?: { messageId: string; answers: Record<string, string | string[]> };
+    questionReply?: { messageId: string; answers: Record<string, string | string[]>; notes?: Record<string, string> };
     /** `agent` is final: mentions quoted inside the prompt do not reroute it. */
     explicitTarget?: boolean;
     /** Send and continue on another engine (ADR 0057): the thread moves to `agent` with this turn. */

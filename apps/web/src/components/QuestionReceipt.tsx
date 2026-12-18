@@ -9,7 +9,7 @@ import { copyToClipboard } from "../utils/format.ts";
 export const ANSWERS_SHOWN = 3;
 
 const draftText = (draft: QuestionDraft, id: string) =>
-  [...(draft.selected[id] ?? []).filter(v => v !== OTHER_KEY), draft.customText[id]].filter(Boolean).join("\n");
+  [...(draft.selected[id] ?? []).filter(v => v !== OTHER_KEY), draft.customText[id]?.trim()].filter(Boolean).join("\n");
 
 function CopyButton({ text, label }: { text: string; label: string }) {
   const [copied, setCopied] = useState(false);
@@ -36,17 +36,19 @@ function UnsentDraft({ text }: { text: string }) {
  * in the card's own place, so the turn that carried them needs no bubble. Set aside: one
  * muted line that opens the questions.
  */
-export function QuestionReceipt({ messageId, questions, answers, answeredAt }: {
+export function QuestionReceipt({ messageId, questions, answers, notes, answeredAt }: {
   messageId: string;
   questions: InteractiveQuestion[];
   answers?: Record<string, string | string[]>;
+  /** Words written beside a pick (ADR 0079), shown exactly, line breaks kept. */
+  notes?: Record<string, string>;
   answeredAt?: string;
 }) {
   const [draft] = useQuestionDraft(messageId);
   const [open, setOpen] = useState(false);
   // Only a card answered just now settles in; history is simply there.
   const [fresh] = useState(() => !!answeredAt && Date.now() - Date.parse(answeredAt) < 2000);
-  const pairs = answers ? answerPairs(questions, answers) : [];
+  const pairs = answers ? answerPairs(questions, answers, notes) : [];
   const time = answeredAt && new Date(answeredAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 
   if (answers && pairs.length > 0) {
@@ -55,10 +57,11 @@ export function QuestionReceipt({ messageId, questions, answers, answeredAt }: {
       return (
         <div key={p.id} data-answer className="space-y-0.5">
           <p className="text-meta text-fg-3">{p.question}</p>
-          <p className="text-ui text-fg">
+          <p className="whitespace-pre-wrap text-ui text-fg">
             {p.answer}
             {p.recommended && <span className="ml-2 text-meta text-fg-3">Recommended</span>}
           </p>
+          {p.note && <p data-answer-note className="whitespace-pre-wrap text-ui text-fg-2"><span className="text-meta text-fg-3">Note · </span>{p.note}</p>}
           {local && <UnsentDraft text={local} />}
         </div>
       );
@@ -71,7 +74,7 @@ export function QuestionReceipt({ messageId, questions, answers, answeredAt }: {
           <Check className="size-4 shrink-0 text-success-fg" aria-hidden />
           <span>Answered</span>
           {time && <span className="shrink-0 tabular-nums">· {time}</span>}
-          <CopyButton text={answerRecord(questions, answers).detail} label="Copy answers" />
+          <CopyButton text={answerRecord(questions, answers, notes).detail} label="Copy answers" />
         </div>
         <div className="border-l border-hairline pl-3">
           <div className="space-y-3">{pairs.slice(0, ANSWERS_SHOWN).map(pair)}</div>

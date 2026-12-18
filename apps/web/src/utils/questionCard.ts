@@ -1,64 +1,103 @@
+import { formatAnswerReply, OWN_ANSWER_KEY } from "@luka-ai-hub/core/questionAnswers";
 import type { QuestionDraft } from "./questionDrafts.ts";
 import type { InteractiveQuestion, ThreadMessage } from "../types.ts";
 
-/** The draft key of a typed answer ("Or type your own answer"). */
-export const OTHER_KEY = "__other__";
+/**
+ * The turn a question card sends. The hub writes the same words from the saved answers (ADR
+ * 0079), so this copy is only what the thread shows until the hub's own arrives.
+ */
+export { formatAnswerReply };
+
+/** The draft key of a typed answer in drafts written before ADR 0079. Read, never written. */
+export const OTHER_KEY = OWN_ANSWER_KEY;
+
+/** One question's answer in a draft: the picked options, or the words alone, and a note beside a pick. */
+export interface DraftAnswer {
+  choices: string[];
+  note: string;
+}
 
 /**
- * The turn a question card sends. The menu bar's one-click answer (`menuAnswerTurn` in
- * apps/server/src/needsYou.ts) and `QUESTION_REPLY_RE` in dayOne.ts read this exact text:
- * change them together.
+ * A question is answered by its picked options, or by its own words when nothing is picked.
+ * Words written beside a pick are a note that qualifies it, never a second choice (ADR 0079
+ * decision 4). Line breaks in the words are kept.
  */
-export function formatAnswerReply(questions: InteractiveQuestion[], answers: Record<string, string | string[]>): string {
-  return questions
-    .map((q, idx) => {
-      const value = answers[q.id];
-      const joined = Array.isArray(value) ? value.join(", ") : value ?? "";
-      return questions.length === 1 ? `My choice for "${q.question}": ${joined}` : `${idx + 1}. ${q.question} -> ${joined}`;
-    })
-    .join("\n");
+export function answerOf(q: InteractiveQuestion, draft: QuestionDraft): DraftAnswer {
+  const picks = (draft.selected[q.id] ?? []).filter((label) => label !== OTHER_KEY && q.options.some((o) => o.label === label));
+  const text = (draft.customText[q.id] ?? "").replace(/\r\n?/g, "\n").trim();
+  if (picks.length) return { choices: q.multiSelect ? picks : picks.slice(0, 1), note: text };
+  return { choices: text ? [text] : [], note: "" };
+}
+
+/** What a card sends: one answer per question in the hub's shape, notes only beside picks. */
+export function cardPayload(questions: InteractiveQuestion[], draft: QuestionDraft): {
+  answers: Record<string, string | string[]>;
+  notes: Record<string, string>;
+  missing: number;
+} {
+  const answers: Record<string, string | string[]> = {};
+  const notes: Record<string, string> = {};
+  let missing = -1;
+  questions.forEach((q, i) => {
+    const { choices, note } = answerOf(q, draft);
+    if (!choices.length) {
+      if (missing < 0) missing = i;
+      return;
+    }
+    answers[q.id] = q.multiSelect ? choices : choices[0]!;
+    if (note) notes[q.id] = note;
+  });
+  return { answers, notes, missing };
 }
 
 export interface AnswerPair {
   id: string;
   question: string;
   answer: string;
+  /** Words Luka wrote beside the pick, line breaks kept (ADR 0079). */
+  note?: string;
   /** Every pick is one the agent recommended. */
   recommended: boolean;
 }
 
-/** The answered questions in order, each with what Luka chose. */
-export function answerPairs(questions: InteractiveQuestion[], answers: Record<string, string | string[]>): AnswerPair[] {
+/** The answered questions in order, each with what Luka chose and any note beside it. */
+export function answerPairs(
+  questions: InteractiveQuestion[],
+  answers: Record<string, string | string[]>,
+  notes: Record<string, string> = {}
+): AnswerPair[] {
   return questions.flatMap((q) => {
     const value = answers[q.id];
     const picks = Array.isArray(value) ? value : value ? [value] : [];
     const answer = picks.join(", ");
     if (!answer) return [];
     const recommended = picks.every((p) => q.options.some((o) => o.recommended && o.label === p));
-    return [{ id: q.id, question: q.question, answer, recommended }];
+    const note = notes[q.id]?.trim();
+    return [{ id: q.id, question: q.question, answer, ...(note ? { note } : {}), recommended }];
   });
 }
 
 /** What an answered card is called in one line, and what its copy button copies. */
 export function answerRecord(
   questions: InteractiveQuestion[],
-  answers: Record<string, string | string[]>
+  answers: Record<string, string | string[]>,
+  notes: Record<string, string> = {}
 ): { short: string; detail: string } {
-  const pairs = answerPairs(questions, answers);
+  const pairs = answerPairs(questions, answers, notes);
   return {
     short: pairs.map((p) => p.answer).join(" · "),
-    detail: pairs.map((p) => `${p.question}\n${p.answer}`).join("\n\n")
+    detail: pairs.map((p) => `${p.question}\n${p.answer}${p.note ? `\nNote: ${p.note}` : ""}`).join("\n\n")
   };
 }
 
 /**
- * Typing an answer of his own picks it: alone on a single choice, beside the others on a
- * multiple one. The card's field and the borrowed message bar (ADR 0073 F72 A) both write here.
+ * The words the card's field and the borrowed message bar (ADR 0073 F72 A) write: the answer
+ * when nothing is picked, a note beside a pick otherwise. Picking never clears them.
  */
 export function withOwnAnswer(prev: QuestionDraft, q: Pick<InteractiveQuestion, "id" | "multiSelect">, text: string): QuestionDraft {
-  const current = prev.selected[q.id] ?? [];
-  const withOther = current.includes(OTHER_KEY) ? current : q.multiSelect ? [...current, OTHER_KEY] : [OTHER_KEY];
-  return { ...prev, selected: { ...prev.selected, [q.id]: withOther }, customText: { ...prev.customText, [q.id]: text } };
+  const selected = prev.selected[q.id];
+  const kept = selected?.includes(OTHER_KEY) ? { ...prev.selected, [q.id]: selected.filter((v) => v !== OTHER_KEY) } : prev.selected;
+  return { ...prev, selected: kept, customText: { ...prev.customText, [q.id]: text } };
 }
 
 /**
@@ -86,7 +125,7 @@ export function answerReplyIds(messages: ReadonlyArray<Pick<ThreadMessage, "id" 
   for (const m of messages) {
     if (m.role === "assistant") {
       const meta = m.metadata;
-      card = meta?.questions?.length && meta.questionAnswers ? formatAnswerReply(meta.questions, meta.questionAnswers) : undefined;
+      card = meta?.questions?.length && meta.questionAnswers ? formatAnswerReply(meta.questions, meta.questionAnswers, meta.questionAnswerNotes) : undefined;
     } else if (m.role === "user") {
       if (m.metadata?.questionReplyTo || (card !== undefined && m.content === card)) hidden.add(m.id);
       card = undefined;
@@ -95,18 +134,16 @@ export function answerReplyIds(messages: ReadonlyArray<Pick<ThreadMessage, "id" 
   return hidden;
 }
 
-/** A typed answer is included only when chosen. A restored draft may have an older schema. */
+/** The choices a question sends, from a draft of any age. */
 export function resolvedChoices(q: InteractiveQuestion, draft: QuestionDraft): string[] {
-  return (draft.selected[q.id] ?? []).flatMap(label => {
-    if (label === OTHER_KEY) return draft.customText[q.id]?.trim() || [];
-    return q.options.some(o => o.label === label) ? label : [];
-  });
+  return answerOf(q, draft).choices;
 }
 
+/** Picks the recommended option where a question has no answer yet. Only on Luka's click. */
 export function fillBlanks(questions: InteractiveQuestion[], draft: QuestionDraft): QuestionDraft {
   const selected = { ...draft.selected };
   for (const q of questions) {
-    if (resolvedChoices(q, draft).length || draft.customText[q.id]?.trim()) continue;
+    if (answerOf(q, draft).choices.length) continue;
     const option = q.options.find(o => o.recommended);
     if (option) selected[q.id] = [option.label];
   }

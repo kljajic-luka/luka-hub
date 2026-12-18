@@ -20,7 +20,8 @@ export interface ChatStreamBody {
   explicitTarget?: boolean;
   /** "Send and continue on" (ADR 0057 decision 3): the thread moves to `agent` with this turn. */
   switchAgent?: boolean;
-  questionReply?: { messageId?: string; answers?: Record<string, string | string[]> };
+  /** A card's answers, and a note beside a picked option (ADR 0079 decision 4). The hub writes the turn's words from them. */
+  questionReply?: { messageId?: string; answers?: Record<string, string | string[]>; notes?: Record<string, string> };
   /** This turn runs read-only whatever the thread's mode (a Home answer, Calm 10c). Only ever narrows. */
   readOnly?: boolean;
   /** Who wrote this turn (ADR 0042): dictated, typed or pasted. Missing: not captured. */

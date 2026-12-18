@@ -181,8 +181,10 @@ function summarizeAnsweredQuestions(m: MessageRecord): string | null {
     if (!id || !(id in answers)) continue;
     const val = answers[id];
     const formatted = Array.isArray(val) ? val.join(", ") : String(val ?? "");
+    const notes = m.metadata?.questionAnswerNotes as Record<string, unknown> | undefined;
+    const note = typeof notes?.[id] === "string" ? ` (note: ${(notes[id] as string).replace(/\s+/g, " ").trim()})` : "";
     if (formatted.trim()) {
-      pairs.push(`${label} -> ${formatted.trim()}`);
+      pairs.push(`${label} -> ${formatted.trim()}${note}`);
     }
   }
   return pairs.length > 0 ? `[Answered questions: ${pairs.join("; ")}]` : null;

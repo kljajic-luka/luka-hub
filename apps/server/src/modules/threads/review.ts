@@ -20,7 +20,7 @@ export function registerAnswerRoute(
     if (!existing) {
       throw new HttpError(404, `Unknown message: ${id}`);
     }
-    const body = await readJsonBody<{ answers?: Record<string, string | string[]> }>(c);
+    const body = await readJsonBody<{ answers?: Record<string, string | string[]>; notes?: unknown }>(c);
     if (!body.answers || typeof body.answers !== "object" || Array.isArray(body.answers)) {
       throw new HttpError(400, "answers object is required");
     }
@@ -31,8 +31,8 @@ export function registerAnswerRoute(
       const value = normalized[q.id];
       if (!q.multiSelect && Array.isArray(value) && value.length === 1) normalized[q.id] = value[0]!;
     }
-    validateQuestionReply(existing.threadId, { messageId: id, answers: normalized });
-    const message = db.saveQuestionAnswers(id, existing.threadId, body.answers);
+    const { notes } = validateQuestionReply(existing.threadId, { messageId: id, answers: normalized, notes: body.notes });
+    const message = db.saveQuestionAnswers(id, existing.threadId, body.answers, notes);
     const msgQuestions = existing.metadata?.questions as InteractiveQuestion[] | undefined;
     if (Array.isArray(msgQuestions) && msgQuestions.length > 0) {
       const thread = db.getThread(existing.threadId);
