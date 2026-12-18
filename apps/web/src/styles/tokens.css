@@ -167,6 +167,11 @@
   --bounce-header: 0;
   --spring-header: linear(0, 0.017, 0.06, 0.118, 0.186, 0.258, 0.329, 0.399, 0.466, 0.527, 0.584, 0.636, 0.682, 0.723, 0.76, 0.793, 0.821, 0.846, 0.868, 0.887, 0.903, 0.917, 0.929, 0.94, 0.949, 0.956, 0.963, 0.969, 0.973, 0.977, 0.981, 0.984, 1);
   --dur-hover: 120ms;
+  /* The dock (ADR 0079): a preview after a deliberate pause; panels settle a few pixels; the dock folds. */
+  --delay-intent: 360ms;
+  --dur-settle: 160ms;
+  --settle-shift: 4px;
+  --dur-fold: 190ms;
   --dur-menu-in: 160ms;
   --dur-menu-out: 120ms;
   --menu-scale: 0.96;

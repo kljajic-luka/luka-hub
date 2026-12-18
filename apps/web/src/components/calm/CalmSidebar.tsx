@@ -1,11 +1,11 @@
-import { ChevronRight, Inbox, ListFilter, MoreHorizontal, PanelLeft, SquarePen, X } from "lucide-react";
+import { ChevronRight, Inbox, ListFilter, MoreHorizontal, PanelLeft, Plus, SquarePen, X } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { PROJECT_COLORS, type PendingReviewSummary, type ProjectColor, type RunSnapshot } from "../../types.ts";
 import { showNativeMenu, showNativeMenuFrom, type MenuEntry } from "../../commands/nativeMenus.ts";
 import { calmProjectStates, calmProjects, CALM_STATE_WORD, listedCalmProjects } from "../../utils/calmSidebar.ts";
 import { THREAD_CUE } from "../../utils/firstRun.ts";
 import { readOpenProjects, writeOpenProjects } from "../../utils/sidebarFold.ts";
-import { classifySidebarRow, type SidebarGroup, type SidebarSignals } from "../../utils/sidebarGroups.ts";
+import { classifySidebarRow, formatShortAge, type SidebarGroup, type SidebarRow, type SidebarSignals } from "../../utils/sidebarGroups.ts";
 import { filterThreads } from "../../utils/sidebarSections.ts";
 import { SidebarThreadList, StateGlyph } from "../SidebarThreadList.tsx";
 import type { WorkspaceSidebarProps } from "../WorkspaceSidebar.tsx";
@@ -72,7 +72,9 @@ export function CalmSidebar({
   onMoveThread,
   onTrySample,
   revealProject,
-  draftDestination
+  draftDestination,
+  newDraftIn,
+  onFocusDraft
 }: WorkspaceSidebarProps) {
   const root = useRef<HTMLDivElement>(null);
   const baseId = useId();
@@ -80,6 +82,17 @@ export function CalmSidebar({
   const [filter, setFilter] = useState("");
   const filterRef = useRef<HTMLInputElement>(null);
   const [menuFor, setMenuFor] = useState<string | null>(null);
+  // ADR 0079 decision 1: the paused-on row's full title, state and detail, at the dock's edge.
+  const [peek, setPeek] = useState<{ row: SidebarRow; atTop: boolean; projectName?: string } | null>(null);
+  const showPeek = (projectName?: string) => (row: SidebarRow | null, anchor: HTMLElement | null) => {
+    if (!row || !anchor || !root.current) {
+      setPeek(null);
+      return;
+    }
+    const box = root.current.getBoundingClientRect();
+    const at = anchor.getBoundingClientRect();
+    setPeek({ row, atTop: at.top + at.height / 2 > box.top + box.height / 2, ...(projectName ? { projectName } : {}) });
+  };
 
   const signals = useMemo<SidebarSignals>(() => {
     const running = new Map<string, RunSnapshot>();
@@ -116,15 +129,15 @@ export function CalmSidebar({
     return { id: "filter", label: "Matching threads", rows: filterThreads(threads, filter).map((t) => classifySidebarRow(t, signals)) };
   }, [threads, filter, signals]);
 
-  // Open projects: Luka's choice once he opens or closes one. Until then the tree opens the
-  // project in view and every project with something going on.
+  // Open projects: Luka's choice once he opens or closes one; until then only the project in view.
+  // Each project keeps its own state (ADR 0079 decision 6): a question or a run elsewhere never
+  // opens a project, its folded row says so instead.
   const [chosenOpen, setChosenOpen] = useState<Set<string> | null>(() => readOpenProjects());
   const autoOpen = useMemo(() => {
     const out = new Set<string>();
     if (viewMode === "thread" && activeWorkspaceId) out.add(activeWorkspaceId);
-    for (const p of projects) if (p.state !== "idle") out.add(p.workspace.id);
     return out;
-  }, [projects, viewMode, activeWorkspaceId]);
+  }, [viewMode, activeWorkspaceId]);
   const openProjects = chosenOpen ?? autoOpen;
   const toggleProject = (id: string, open?: boolean) => {
     const next = new Set(openProjects);
@@ -135,11 +148,23 @@ export function CalmSidebar({
   };
   useRevealProject(revealProject, autoOpen, setChosenOpen, (id) => root.current?.querySelector(`[data-calm-project="${CSS.escape(id)}"]`));
 
-  // Moving to another project's thread opens that project, so the selected row is visible.
+  // Moving to another project's thread opens that project, so the selected row is visible, and
+  // every project open before stays open: a new draft, Home or another thread never folds one.
+  const lastAutoOpen = useRef(autoOpen);
   useEffect(() => {
-    if (viewMode !== "thread" || !activeWorkspaceId) return;
-    setChosenOpen((prev) => (prev === null || prev.has(activeWorkspaceId) ? prev : new Set([...prev, activeWorkspaceId])));
-  }, [activeWorkspaceId, viewMode]);
+    const before = lastAutoOpen.current;
+    lastAutoOpen.current = autoOpen;
+    setChosenOpen((prev) => {
+      if (prev === null) return [...before].some((id) => !autoOpen.has(id)) ? new Set([...before, ...autoOpen]) : null;
+      if (viewMode !== "thread" || !activeThreadId || !activeWorkspaceId || prev.has(activeWorkspaceId)) return prev;
+      return new Set([...prev, activeWorkspaceId]);
+    });
+  }, [autoOpen, activeThreadId]);
+
+  // A preview belongs to a row in place: once the rows move or its row goes, it goes too.
+  useEffect(() => {
+    setPeek(null);
+  }, [openProjects, activeThreadId, newDraftIn, viewMode]);
 
   const newThreadIn =
     viewMode === "hub" ? (workspaces.find((w) => w.kind === "repo")?.id ?? activeWorkspaceId) : activeWorkspaceId;
@@ -176,12 +201,14 @@ export function CalmSidebar({
   };
 
   const rowActions = { onPinThread, onArchiveThread, onMoveThread, moveTargets };
-  const threadList = (group: SidebarGroup, limit?: number) => (
+  const threadList = (group: SidebarGroup, limit?: number, projectName?: string) => (
     <SidebarThreadList
       calm
       groups={[group]}
       headerless
       limit={limit}
+      projectName={projectName}
+      onPeek={showPeek(projectName)}
       activeThreadId={activeThreadId}
       isThreadView={viewMode === "thread"}
       onSelectThread={onSelectThread}
@@ -192,7 +219,7 @@ export function CalmSidebar({
   );
 
   return (
-    <div ref={root} data-craft="sidebar" data-calm-sidebar="" onKeyDown={onKeyDown} className="flex h-full flex-col bg-surface-sidebar">
+    <div ref={root} data-craft="sidebar" data-calm-sidebar="" onKeyDown={onKeyDown} className="relative flex h-full flex-col bg-surface-sidebar">
       <div className="sidebar-top px-[10px]">
         {/* In the Mac app the window's own button does this, beside the traffic lights. */}
         {onToggleCollapse && (
@@ -230,7 +257,7 @@ export function CalmSidebar({
         </nav>
       </div>
 
-      <div className="thin-scroll flex-1 overflow-y-auto px-[10px] pb-4 pt-[30px]">
+      <div className="thin-scroll flex-1 overflow-y-auto px-[10px] pb-4 pt-[30px]" onScroll={() => peek && setPeek(null)}>
         <section aria-label="Projects">
           <div className="group relative mb-[4px] flex h-[16.5px] items-center pl-[10px]">
             <h2 className="text-caption font-[550] text-fg-3">Projects</h2>
@@ -327,7 +354,7 @@ export function CalmSidebar({
                         e.preventDefault();
                         if (!showNativeMenu({ x: e.clientX, y: e.clientY }, entries)) setMenuFor(ws.id);
                       }}
-                      className="group relative mb-px flex h-[var(--tap-min)] items-center rounded-sm transition-colors hover:bg-surface-hover lg:h-[var(--row-h)]"
+                      className="group relative mb-px flex h-[var(--tap-min)] items-center rounded-md transition-colors hover:bg-surface-hover lg:h-[var(--row-h)]"
                     >
                       <button
                         type="button"
@@ -339,7 +366,7 @@ export function CalmSidebar({
                         aria-label={[isOpen ? `Close ${ws.name}` : `Open ${ws.name}`, ...(draftDestination === ws.id ? ["the draft goes here"] : []), ...states.map((s) => CALM_STATE_WORD[s])].join(", ")}
                         aria-describedby={describedBy}
                         title={[ws.name, ...notes].join("\n")}
-                        className="flex h-full min-w-0 flex-1 items-center gap-[6px] rounded-sm px-[9px] text-left text-ui dock-type"
+                        className="flex h-full min-w-0 flex-1 items-center gap-[6px] rounded-md pl-[9px] pr-[4px] text-left text-ui dock-type"
                       >
                         <ChevronRight
                           aria-hidden
@@ -374,7 +401,7 @@ export function CalmSidebar({
                               // In the Mac app ⋯ opens the native menu; preventDefault keeps the popover closed.
                               if (showNativeMenuFrom(e.currentTarget, entries)) e.preventDefault();
                             }}
-                            className={`btn-icon btn-icon-sm absolute right-1 top-1/2 !h-6 !w-6 -translate-y-1/2 transition-opacity focus-visible:pointer-events-auto focus-visible:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:static [@media(hover:none)]:!h-11 [@media(hover:none)]:!w-9 [@media(hover:none)]:translate-y-0 [@media(hover:none)]:opacity-70 ${
+                            className={`btn-icon btn-icon-sm absolute right-[34px] top-1/2 !h-6 !w-6 -translate-y-1/2 transition-opacity focus-visible:pointer-events-auto focus-visible:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:static [@media(hover:none)]:!h-11 [@media(hover:none)]:!w-9 [@media(hover:none)]:translate-y-0 [@media(hover:none)]:opacity-70 ${
                               menuFor === ws.id ? "pointer-events-auto opacity-100" : "pointer-events-none opacity-0"
                             }`}
                           >
@@ -399,7 +426,34 @@ export function CalmSidebar({
                           </>
                         )}
                       </Menu>
+                      {/* ADR 0079 decision 2: + stays at the far right, folded or not, hovered or not. */}
+                      <button
+                        type="button"
+                        data-project-new={ws.id}
+                        onClick={(e) => onNewThread(ws.id, e.currentTarget)}
+                        aria-label={`New thread in ${ws.name}`}
+                        title={`New thread in ${ws.name}`}
+                        className="btn-icon btn-icon-sm mr-[2px] !h-[30px] !w-[30px] shrink-0 rounded-md !text-fg-2 hover:!text-fg [@media(hover:none)]:!h-11 [@media(hover:none)]:!w-11"
+                      >
+                        <Plus aria-hidden size={16} strokeWidth={1.8} />
+                      </button>
                     </div>
+                    {newDraftIn === ws.id && (
+                      <button
+                        type="button"
+                        data-craft="sidebar-row"
+                        data-draft-row={ws.id}
+                        data-selected=""
+                        aria-current="page"
+                        onClick={() => onFocusDraft?.()}
+                        className={`relative my-px flex h-[var(--tap-min)] w-full items-center gap-[8px] rounded-md bg-surface-selected pl-[9px] pr-[9px] text-left text-ui dock-type font-medium text-fg lg:h-[var(--row-h)]`}
+                      >
+                        <span aria-hidden className="status-slot status-slot-mini -mr-[5px] flex items-center justify-center text-fg-2">
+                          <SquarePen size={14} strokeWidth={1.8} />
+                        </span>
+                        <span className="min-w-0 flex-1 truncate">New thread in {ws.name}</span>
+                      </button>
+                    )}
                     {isOpen &&
                       (rows.length === 0 ? (
                         // First run (report 5.2, NN/g): a learning cue, one primary action, a sample task.
@@ -421,7 +475,7 @@ export function CalmSidebar({
                           </div>
                         </div>
                       ) : (
-                        threadList({ id: `project:${ws.id}`, label: `${ws.name} threads`, rows }, PROJECT_ROW_LIMIT)
+                        threadList({ id: `project:${ws.id}`, label: `${ws.name} threads`, rows }, PROJECT_ROW_LIMIT, ws.name)
                       ))}
                   </div>
                 );
@@ -431,6 +485,8 @@ export function CalmSidebar({
         </section>
       </div>
 
+      {peek && <ThreadPeek {...peek} />}
+
       {/* Silence means signed in. A lost sign-in stays in view (ADR 0066: degraded states persist). */}
       {identity && !identity.authenticated && (
         <div role="status" className="safe-pb flex items-center gap-2 px-4 pb-3 pt-2 text-meta text-fg-2">
@@ -438,6 +494,33 @@ export function CalmSidebar({
           <span className="truncate">Not signed in</span>
         </div>
       )}
+    </div>
+  );
+}
+
+/**
+ * The preview (ADR 0079 decision 1): the full title, what the thread is doing and its detail,
+ * at the dock's far edge from the row so it never covers the pointer. It takes no clicks and is
+ * not read twice: the row's accessible name already holds the same words.
+ */
+function ThreadPeek({ row, atTop, projectName }: { row: SidebarRow; atTop: boolean; projectName?: string }) {
+  const status = row.state === "idle" ? null : CALM_STATE_WORD[row.state];
+  const when = row.state === "working" ? null : formatShortAge(row.since, Date.now());
+  return (
+    <div
+      aria-hidden
+      data-thread-peek={row.thread.id}
+      className={`dock-settle pointer-events-none absolute inset-x-[12px] z-20 rounded-lg border border-hairline bg-surface-raised px-[13px] py-[11px] text-ui leading-snug shadow-soft ${atTop ? "top-[12px]" : "bottom-[12px]"}`}
+    >
+      <div className="flex items-center gap-[6px] text-caption text-fg-3">
+        {status && <span className={row.state === "needs-you" ? "font-medium text-attention" : "font-medium text-fg-2"}>{status}</span>}
+        {status && (projectName || when) && <span aria-hidden>·</span>}
+        {projectName && <span className="truncate">{projectName}</span>}
+        {projectName && when && <span aria-hidden>·</span>}
+        {when && <span className="shrink-0 tabular-nums">{when}</span>}
+      </div>
+      <div className="mt-[4px] font-medium text-fg [overflow-wrap:anywhere]">{row.thread.title}</div>
+      {row.line && <p className="mt-[4px] line-clamp-3 text-meta text-fg-2 [overflow-wrap:anywhere]">{row.line}</p>}
     </div>
   );
 }

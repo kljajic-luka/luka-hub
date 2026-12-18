@@ -113,7 +113,7 @@ export function sidebarRowHeightsInPage() {
 export function calmSidebarRowsInPage() {
   const problems = [];
   const rows = [...document.querySelectorAll('aside [data-craft="sidebar-row"][data-state]')];
-  const titles = rows.map((row) => row.querySelector("button[title]")?.title.split("\n")[0] ?? "");
+  const titles = rows.map((row) => row.querySelector("button[data-full-title]")?.dataset.fullTitle ?? "");
   for (const title of new Set(titles.filter((t, i) => titles.indexOf(t) !== i))) problems.push(`"${title}" has two rows`);
   const WORD = { working: "Working", "needs-you": "Needs you", "done-unreviewed": "Done", error: "Failed" };
   const starts = new Set([...document.querySelectorAll('aside [data-calm-project] .truncate')].map((el) => Math.round(el.getBoundingClientRect().left)));
@@ -138,7 +138,7 @@ export function calmSidebarRowsInPage() {
     if (pose.getAttribute("shape-rendering") !== "crispEdges") problems.push(`"${name}": pose is not drawn with crisp edges`);
     const words = row.querySelector("[data-row-meta]")?.textContent.trim() ?? "";
     if (!/^(now|\d.*|[A-Z][a-z]{2} \d+)$/.test(words)) problems.push(`"${name}" shows "${words}", not an age or a clock`);
-    const spoken = row.querySelector("button[title]")?.textContent ?? "";
+    const spoken = row.querySelector("button[data-full-title]")?.textContent ?? "";
     if (!spoken.startsWith(`${WORD[state]}: `)) problems.push(`"${name}" is ${state} and its accessible name does not say so`);
   }
   if (document.querySelector("aside .status-spinner, aside .status-dot-needs, aside .status-dot-done, aside .status-error")) {

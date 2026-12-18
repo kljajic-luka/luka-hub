@@ -266,6 +266,8 @@ export async function connect(wsUrl) {
       await call("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", buttons: 1, clickCount: 1 });
     };
     const mouseUp = (x, y) => call("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", buttons: 0, clickCount: 1 });
+    /** The pointer rests at a point with no button down: hover, pointerenter and pointerleave fire. */
+    const hover = (x, y) => call("Input.dispatchMouseEvent", { type: "mouseMoved", x, y, button: "none", buttons: 0 });
 
     /** A real mouse drag in steps (pointer capture and pointermove fire as for a person). */
     const drag = async (from, to, steps = 8) => {
@@ -293,6 +295,7 @@ export async function connect(wsUrl) {
       keyUp,
       mouseDown,
       mouseUp,
+      hover,
       drag,
       sleep,
       async setViewport({ width, height, mobile, scale }) {

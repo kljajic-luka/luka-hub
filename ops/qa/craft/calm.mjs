@@ -25,7 +25,7 @@ export function visibleControls(doc = document, legacy = false) {
       : el.closest("article[data-message-id]") ? "message" : el.closest("header") ? "header"
       : el.closest("footer") ? "footer" : "main";
     const label = el.getAttribute("aria-label") || el.title || el.textContent.trim().slice(0, 60) || el.tagName;
-    controls.push({ region, label, row: Boolean(el.closest('[data-project-row],[data-craft="sidebar-row"][data-state]')) });
+    controls.push({ region, label, row: Boolean(el.closest('[data-project-row],[data-craft="sidebar-row"][data-state]')) && !el.matches("[data-project-new]") });
   }
   return controls;
 }

@@ -185,7 +185,7 @@ describe("the sidebar with Calm UI on", () => {
     const calm = html(true);
     const legacy = html(false);
     for (const id of ["pinned", "asks", "failed", "finished", "new-idle", "old-idle"]) {
-      expect(count(calm, `title="${id}\n`), id).toBe(1);
+      expect(count(calm, `data-full-title="${id}"`), id).toBe(1);
     }
     expect(count(legacy, 'title="asks\n')).toBe(2);
   });
@@ -205,12 +205,41 @@ describe("the sidebar with Calm UI on", () => {
     expect(count(calm, "data-mini-soot=")).toBe(3);
   });
 
-  it("opens a project by itself while a thread in it needs attention", () => {
-    const elsewhere = html(true, { activeWorkspaceId: "studio", activeThreadId: "studio-note", threadStatuses: new Map([status("failed", "error", 14, "The run failed")]) });
-    expect(elsewhere).toContain('aria-label="Close Rhythm"');
-    expect(elsewhere).toMatch(/data-row-meta="error"/);
-    const quiet = html(true, { activeWorkspaceId: "studio", activeThreadId: "studio-note", threadStatuses: new Map() });
-    expect(quiet).toContain('aria-label="Open Rhythm"');
+  it("never opens another project because a thread in it needs attention (ADR 0079 decision 6)", () => {
+    const elsewhere = html(true, { activeWorkspaceId: "studio", activeThreadId: "studio-note", threadStatuses: new Map([status("failed", "error", 14, "The run failed"), status("asks", "needs-you", 3)]) });
+    expect(elsewhere).toContain('aria-label="Open Rhythm, Needs you, Failed"');
+    expect(elsewhere).not.toMatch(/data-row-meta="error"/);
+    expect(elsewhere).toContain('aria-label="Close Studio"');
+  });
+
+  it("keeps + at the right of every project, open or folded, with a separate menu (ADR 0079 decision 2)", () => {
+    const calm = html(true, { activeWorkspaceId: "studio", activeThreadId: "studio-note" });
+    for (const name of ["Rhythm", "Studio"]) {
+      expect(count(calm, `aria-label="New thread in ${name}"`), name).toBe(1);
+      expect(count(calm, `aria-label="Actions for project ${name}"`), name).toBe(1);
+    }
+    // The + comes after the menu in each project row, so it is the row's last control.
+    const row = calm.slice(calm.indexOf('data-project-row="rhythm"'), calm.indexOf('data-project-row="studio"'));
+    expect(row.indexOf("Actions for project Rhythm")).toBeLessThan(row.indexOf("New thread in Rhythm"));
+  });
+
+  it("marks a new draft's project with a New thread in row, even when the project is folded", () => {
+    const storage = { getItem: (key: string) => (key === "luka_hub_sidebar_open_projects" ? "[]" : null), setItem: () => undefined };
+    vi.stubGlobal("window", { localStorage: storage });
+    vi.stubGlobal("localStorage", storage);
+    const drafting = html(true, { activeThreadId: null, newDraftIn: "studio", activeWorkspaceId: "studio" });
+    vi.unstubAllGlobals();
+    expect(count(drafting, 'data-draft-row="studio"')).toBe(1);
+    expect(drafting).toContain("New thread in Studio</span>");
+    expect(drafting).toContain('aria-label="Open Studio"');
+    expect(html(true)).not.toContain("data-draft-row");
+  });
+
+  it("shows a compact name and keeps the full title as the row's accessible name", () => {
+    const calm = html(true, { threads: [...THREADS, thread("long", { title: "Can you plan the Rhythm practice log export?", titleSource: "prompt", updatedAt: ago(5) })] });
+    expect(calm).toContain('<span class="sr-only">Can you plan the Rhythm practice log export?</span>');
+    expect(calm).toMatch(/aria-hidden="true" data-row-label=""[^>]*>Plan the practice log export</);
+    expect(calm).not.toMatch(/ title="Can you plan/);
   });
 
   it("names a folded project's states and shows no words for them", () => {

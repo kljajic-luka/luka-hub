@@ -19,6 +19,7 @@ import {
 import { showNativeMenu, showNativeMenuFrom, type MenuEntry } from "../commands/nativeMenus.ts";
 import { readFoldedGroups, toggleFolded, writeFoldedGroups } from "../utils/sidebarFold.ts";
 import { CALM_STATE_WORD, calmRowMeta, visibleCalmRows } from "../utils/calmSidebar.ts";
+import { compactThreadLabels } from "../utils/threadLabel.ts";
 import { MiniSoot } from "./calm/MiniSoot.tsx";
 
 /** One clock for every row: a second while something is live, half a minute otherwise. */
@@ -80,7 +81,7 @@ export function StateGlyph({ state, calm = false }: { state: SidebarRowState; ca
  * Calm UI: a title starts 28 px in, under its project's name, and the 16 px pose stands in the
  * space before it, centred under the project's arrow.
  */
-const CALM_SLOT = "gap-[10px] pl-[7px] [&>.status-slot]:-mr-[5px]";
+const CALM_SLOT = "gap-[8px] pl-[9px] [&>.status-slot]:-mr-[5px]";
 
 /** Needs you and Done–unreviewed titles are 600; selection never changes the weight. */
 export function rowTitleClass(state: SidebarRowState): string {
@@ -130,6 +131,10 @@ interface RowProps {
   onMove?: (workspaceId: string) => void;
   /** Calm UI: mini Soot in the slot and only an age or a clock at the end of the row. */
   calm?: boolean;
+  /** ADR 0079: the dock's compact name; the full title stays the accessible name. */
+  label?: string;
+  /** ADR 0079: a pause or keyboard focus on the row asks for its preview. */
+  onPeek?: (anchor: HTMLElement | null) => void;
 }
 
 function otherProjects(moveTargets: RowProps["moveTargets"], thread: ThreadRecord) {
@@ -265,9 +270,12 @@ function ThreadRow({
   onToggleArchive,
   moveTargets,
   onMove,
-  calm = false
+  calm = false,
+  label,
+  onPeek
 }: RowProps) {
   const t = row.thread;
+  const shortName = calm && label && label !== t.title ? label : null;
   const inputRef = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState(t.title);
   const finished = useRef(false);
@@ -304,12 +312,20 @@ function ThreadRow({
     <div
       data-craft="sidebar-row"
       data-state={row.state}
+      data-selected={calm && active ? "" : undefined}
+      onPointerEnter={(e) => {
+        if (e.pointerType === "mouse" && !renaming) onPeek?.(e.currentTarget);
+      }}
+      onPointerLeave={(e) => {
+        if (e.pointerType === "mouse") onPeek?.(null);
+      }}
       onContextMenu={(e) => {
+        onPeek?.(null);
         if (renaming) return;
         e.preventDefault();
         if (!showNativeMenu({ x: e.clientX, y: e.clientY }, threadMenuEntries({ onTogglePin, onToggleArchive, moveTargets, onMove, onStartRename, onAskDelete }, t)) && !menuOpen) onToggleMenu();
       }}
-      className={`group relative flex h-[var(--tap-min)] items-center rounded-sm transition-colors lg:h-[var(--row-h)] ${
+      className={`group relative flex h-[var(--tap-min)] items-center ${calm ? "rounded-md" : "rounded-sm"} transition-colors lg:h-[var(--row-h)] ${
         active ? "bg-surface-selected" : "hover:bg-surface-hover"
       }`}
     >
@@ -341,24 +357,36 @@ function ThreadRow({
       ) : (
         <button
           type="button"
-          onClick={onSelect}
+          onClick={() => {
+            onPeek?.(null);
+            onSelect();
+          }}
           onKeyDown={onRowKey}
+          onFocus={(e) => {
+            if (e.currentTarget.matches(":focus-visible")) onPeek?.(e.currentTarget.parentElement);
+          }}
+          onBlur={() => onPeek?.(null)}
           aria-current={active ? "page" : undefined}
           aria-keyshortcuts="F2"
-          title={rowTooltip(row)}
+          // Calm UI shows the full title in the dock's own preview, not a native tooltip over it.
+          title={calm ? undefined : rowTooltip(row)}
+          data-full-title={t.title}
           data-nav-row=""
-          className={`flex h-full min-w-0 flex-1 items-center rounded-sm text-left ${calm ? `${CALM_SLOT} pr-[9px]` : "gap-2 pl-2 pr-2"}`}
+          className={`flex h-full min-w-0 flex-1 items-center ${calm ? "rounded-md" : "rounded-sm"} text-left ${calm ? `${CALM_SLOT} pr-[9px]` : "gap-2 pl-2 pr-2"}`}
         >
           <StateGlyph state={row.state} calm={calm} />
           {spokenState && <span className="sr-only">{spokenState}: </span>}
+          {shortName && <span className="sr-only">{t.title}</span>}
           <span
-            key={t.title}
-            className={`min-w-0 flex-1 animate-[fade-in_240ms_ease-out] truncate text-ui dock-type ${calm ? calmTitleClass(active) : rowTitleClass(row.state)} ${clampWords ? "line-clamp-1 whitespace-normal! text-clip!" : ""}`}
+            key={shortName ?? t.title}
+            aria-hidden={shortName ? true : undefined}
+            data-row-label=""
+            className={`min-w-0 flex-1 animate-[fade-in_240ms_ease-out] truncate text-ui dock-type ${calm ? calmTitleClass(active) : rowTitleClass(row.state)} ${clampWords && !shortName ? "line-clamp-1 whitespace-normal! text-clip!" : ""}`}
           >
             {/* The line clamp can hide a whole inline box when a word will not fit. */}
-            {clampWords ? t.title.split(/(\s+)/).map((part, index) =>
+            {shortName ?? (clampWords ? t.title.split(/(\s+)/).map((part, index) =>
               index % 2 === 0 ? <span key={index} className="inline-block whitespace-nowrap">{part}</span> : part
-            ) : t.title}
+            ) : t.title)}
           </span>
           {row.line && <span className="sr-only">. {row.line}</span>}
           {calm && t.pinnedAt && (
@@ -440,6 +468,10 @@ interface SidebarThreadListProps {
   limit?: number;
   /** Calm UI (ADR 0066 slice 11): mini Soot poses, and no urgent row behind "Show N older". */
   calm?: boolean;
+  /** ADR 0079: the project whose name a compact thread name may leave out. */
+  projectName?: string;
+  /** ADR 0079: a row was paused on (after the intent delay) or left; null hides the preview. */
+  onPeek?: (row: SidebarRow | null, anchor: HTMLElement | null) => void;
 }
 
 /** The Needs you and Running sections lead with a row-sized summary: glyph, label, count (report 5.2). */
@@ -458,7 +490,9 @@ export function SidebarThreadList({
   moveTargets,
   headerless = false,
   limit,
-  calm = false
+  calm = false,
+  projectName,
+  onPeek
 }: SidebarThreadListProps) {
   const [showAll, setShowAll] = useState(false);
   const baseId = useId();
@@ -483,6 +517,29 @@ export function SidebarThreadList({
   }, [confirmDeleteId]);
 
   const shown = useMemo(() => (held ? holdSidebarPlacement(held, groups) : groups), [held, groups]);
+  const labels = useMemo(
+    () => (calm ? compactThreadLabels(groups.flatMap((g) => g.rows.map((r) => r.thread)), projectName) : null),
+    [calm, groups, projectName]
+  );
+  // One preview at a time, after a deliberate pause; leaving, clicking or scrolling cancels it.
+  const peekTimer = useRef<number | null>(null);
+  const peekRow = (row: SidebarRow, anchor: HTMLElement | null) => {
+    if (peekTimer.current !== null) window.clearTimeout(peekTimer.current);
+    peekTimer.current = null;
+    if (!onPeek) return;
+    if (!anchor) {
+      onPeek(null, null);
+      return;
+    }
+    const delay = parseFloat(getComputedStyle(anchor).getPropertyValue("--delay-intent")) || 360;
+    peekTimer.current = window.setTimeout(() => {
+      peekTimer.current = null;
+      if (anchor.isConnected) onPeek(row, anchor);
+    }, delay);
+  };
+  useEffect(() => () => {
+    if (peekTimer.current !== null) window.clearTimeout(peekTimer.current);
+  }, []);
   const anyLive = groups.some((g) => g.rows.some((r) => r.live));
   const now = useNow(anyLive);
 
@@ -581,15 +638,21 @@ export function SidebarThreadList({
                 <ThreadRow
                   row={row}
                   calm={calm}
+                  label={labels?.get(row.thread.id)}
+                  onPeek={onPeek ? (anchor) => peekRow(row, anchor) : undefined}
                   now={now}
                   active={isThreadView && row.thread.id === activeThreadId}
                   renaming={renamingId === row.thread.id}
                   confirmingDelete={confirmDeleteId === row.thread.id}
                   menuOpen={menuId === row.thread.id}
-                  onToggleMenu={() => setMenuId((id) => (id === row.thread.id ? null : row.thread.id))}
+                  onToggleMenu={() => {
+                    peekRow(row, null);
+                    setMenuId((id) => (id === row.thread.id ? null : row.thread.id));
+                  }}
                   onSelect={() => onSelectThread(row.thread)}
                   onStartRename={() => {
                     if (!onRenameThread) return;
+                    peekRow(row, null);
                     hold();
                     setConfirmDeleteId(null);
                     setMenuId(null);
