@@ -13,7 +13,10 @@ import { installNativePower } from "./utils/powerState.ts";
 import { installWindowDrag } from "./utils/windowDrag.ts";
 import { installFocusUnobscured } from "./utils/focusUnobscured.ts";
 import { installMotionGovernor } from "./motion/governor.ts";
+import { migrateCalmUi } from "./utils/calmUi.ts";
 
+// A Mac rollback to the legacy layout, which is gone, is cleared once (Calm slice 20b).
+migrateCalmUi();
 // Before any other key listener: a stray key press outside a field must not beep (ADR 0048 A3).
 installBeepGuard();
 // Nothing animates when a key press caused it (ADR 0048 E1, principle P7).

@@ -138,7 +138,7 @@ import {
   buildKickoffBuildPrompt,
   pickCodingTeammate
 } from "./utils/dayOne.ts";
-import { toggleCalmUi, useCalmUi } from "./utils/calmUi.ts";
+import { toggleCalmUi, useCalmUi, useCalmUiSwitchable } from "./utils/calmUi.ts";
 import { REPLY_HANDOFF_EVENT } from "./components/calm/ReplyActions.tsx";
 import { playSound } from "./utils/sounds.ts";
 import { loadDismissedCapacityKeys } from "./utils/capacity.ts";
@@ -336,10 +336,12 @@ export function App() {
   const [phoneDevice] = useState(() => hasNativeNav());
   const narrow = useMediaQuery("(max-width: 899.98px)") || phoneDevice;
   const phoneWidth = useMediaQuery("(max-width: 767.98px)") || phoneDevice;
+  // A wide window is always Calm (slice 20b); the switch only changes the iPhone and a narrow window.
   const calmUi = useCalmUi();
+  const calmSwitchable = useCalmUiSwitchable();
   const phone = calmUi && phoneWidth && calmPhoneSupported();
   // Home and its sheets keep one editor and the same command owners on both surfaces.
-  const workspaceHome = calmUi && (!narrow || phone);
+  const workspaceHome = !narrow || phone;
   const [reopenHome] = useState(
     () => isIphoneApp() && !threadIdFromSearch(window.location.search) && reopensOnHome(readLeftAt(), Date.now(), reopenLimitMs(), null, phone)
   );
@@ -474,7 +476,7 @@ export function App() {
   const activityGenRef = useRef(0);
   const activityAppliedRef = useRef(0);
   // Mac Calm has five controls. Phone B negotiates its own four-control editor below.
-  const calmThread = calmUi && !narrow && viewMode === "thread";
+  const calmThread = !narrow && viewMode === "thread";
   // Home B (ADR 0067): the draft without a thread is Home. Inbox overlays the same editor.
   const homeB = workspaceHome && !activeThreadId;
   const [activeRuns, setActiveRuns] = useState<RunSnapshot[]>([]);
@@ -4666,7 +4668,7 @@ export function App() {
     return { statuses: fresh, running: new Set(runs.flatMap((run) => (run.threadId ? [run.threadId] : []))) };
   }, []);
   const { result: returnResult, noteRunEnd } = useReturnResult({
-    enabled: calmUi && !narrow,
+    enabled: !narrow,
     openThreadId: viewMode === "thread" ? activeThreadId : null,
     ownRunning: Boolean(viewMode === "thread" && activeThreadId && runningSince.has(activeThreadId)),
     statuses: threadStatuses,
@@ -5114,6 +5116,7 @@ export function App() {
       chains: CHAIN_PRESETS,
       theme,
       calmUi,
+      calmSwitchable,
       soundEnabled,
       pendingReviewCount: viewMode === "hub" ? pendingReviewItems.length : reviewItems.length,
       inspectorOpen: inspectorLayoutMode === "sheet" ? mobileInspectorOpen : inspector.open,
@@ -5730,7 +5733,7 @@ export function App() {
       identity={identity}
       theme={theme}
       collapsed={opts.collapsed}
-      calm={calmUi && !narrow}
+      calm={!narrow}
       onToggleCollapse={opts.onToggleCollapse}
       onGoHome={phone ? () => returnToDraft() : goHome}
       onProjectTools={workspaceHome ? (id,view) => { setMobileNavOpen(false); setWorkspaceRoute({view,id}); } : undefined}

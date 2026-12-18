@@ -35,7 +35,7 @@ import {
 } from "../utils/notifications.ts";
 import { runAlertBridge } from "../utils/runPermission.ts";
 import { hasNativeSettingsBridge, openNativeSettings } from "../utils/nativeVoice.ts";
-import { toggleCalmUi, useCalmUi } from "../utils/calmUi.ts";
+import { toggleCalmUi, useCalmUi, useCalmUiSwitchable } from "../utils/calmUi.ts";
 import { CompanionSetting } from "./CompanionSetting.tsx";
 import { groupOutputsByRun } from "../utils/contextBreakdown.ts";
 import { isUnread } from "../utils/reviewRows.ts";
@@ -186,6 +186,7 @@ export function InspectorPanel({
   onClose
 }: InspectorPanelProps) {
   const calmUi = useCalmUi();
+  const calmSwitchable = useCalmUiSwitchable();
   const [tokenDraft, setTokenDraft] = useState(savedToken);
   const [showAllIdeas, setShowAllIdeas] = useState(false);
   const [showAllDecisions, setShowAllDecisions] = useState(false);
@@ -863,7 +864,8 @@ export function InspectorPanel({
                     <ChevronRight className="h-3.5 w-3.5" />
                   </span>
                 </Row>
-                <button
+                {/* A wide window has only the Calm layout (slice 20b): the switch is for the iPhone and a narrow window. */}
+                {calmSwitchable && <button
                   type="button"
                   role="switch"
                   aria-checked={calmUi}
@@ -873,7 +875,7 @@ export function InspectorPanel({
                 >
                   <span>Calm UI</span>
                   <span aria-hidden className="text-meta text-fg-2">{calmUi ? "On" : "Off"}</span>
-                </button>
+                </button>}
                 <CompanionSetting />
                 <Row onClick={locked ? undefined : () => void handleToggleNotifications()}>
                   <span className="text-fg">{runAlerts ? "Run notifications" : "Desktop notifications"}</span>
