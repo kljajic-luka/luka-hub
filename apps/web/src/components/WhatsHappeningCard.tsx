@@ -54,6 +54,7 @@ import { MascotSprite } from "./MascotSprite.tsx";
 import { PhaseTrack } from "./PhaseTrack.tsx";
 import { PlanChecklist } from "./PlanChecklist.tsx";
 import { SheetGrabber } from "./SheetGrabber.tsx";
+import { useNativeSheet } from "../hooks/useNativeSheet.ts";
 
 export interface SoFarLine {
   status: "done" | "now" | "next";
@@ -896,16 +897,21 @@ function WhatsHappeningBody({
 export function WhatsHappeningCard(props: WhatsHappeningCardProps) {
   const isMobile = useIsMobileSheet();
   const { open, onOpenChange, trigger, returnFocusTo } = props;
+  // The iPhone app shows it in its one sheet, at half height (ADR 0075 F36, session 12): the
+  // system's own detents, dimming and swipe, and no page dialog for that sheet to step aside for.
+  const sheetRoot = useNativeSheet(open, () => onOpenChange(false), { id: "happening", detent: "medium" });
 
-  if (isMobile) {
+  if (isMobile || sheetRoot) {
     return (
       <>
         {trigger}
-        <Dialog.Root open={open} onOpenChange={onOpenChange}>
-          <Dialog.Portal>
-            <Dialog.Overlay className="anim-overlay fixed inset-0 z-50 bg-[var(--scrim)]" />
+        <Dialog.Root open={open} onOpenChange={onOpenChange} modal={!sheetRoot}>
+          <Dialog.Portal container={sheetRoot ?? undefined}>
+            {!sheetRoot && <Dialog.Overlay className="anim-overlay fixed inset-0 z-50 bg-[var(--scrim)]" />}
             <Dialog.Content
               aria-describedby={undefined}
+              data-happening-sheet={sheetRoot ? "native" : "web"}
+              onInteractOutside={sheetRoot ? (e) => e.preventDefault() : undefined}
               onCloseAutoFocus={(e) => {
                 const target = returnFocusTo?.();
                 if (target) {
@@ -913,9 +919,11 @@ export function WhatsHappeningCard(props: WhatsHappeningCardProps) {
                   target.focus();
                 }
               }}
-              className="anim-sheet safe-pb fixed inset-x-0 bottom-0 z-50 flex max-h-[82dvh] flex-col rounded-t-2xl bg-surface-overlay px-4 pb-4 pt-1 shadow-[var(--shadow-elevated)] outline-none"
+              className={sheetRoot
+                ? "native-sheet-content native-sheet-overlay px-4 outline-none"
+                : "anim-sheet safe-pb fixed inset-x-0 bottom-0 z-50 flex max-h-[82dvh] flex-col rounded-t-2xl bg-surface-overlay px-4 pb-4 pt-1 shadow-[var(--shadow-elevated)] outline-none"}
             >
-              <SheetGrabber className="mb-1 shrink-0" />
+              {!sheetRoot && <SheetGrabber className="mb-1 shrink-0" />}
               <Dialog.Title className="sr-only">What&apos;s happening</Dialog.Title>
               <WhatsHappeningBody {...props} onClose={() => onOpenChange(false)} />
             </Dialog.Content>

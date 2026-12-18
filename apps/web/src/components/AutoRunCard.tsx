@@ -11,6 +11,7 @@ import { AgentIcon } from "./AgentIcon.tsx";
 import { ActionError, useActions } from "./AutoRunControls.tsx";
 import { SegmentBar } from "./SegmentBar.tsx";
 import { SheetGrabber } from "./SheetGrabber.tsx";
+import { useNativeSheet } from "../hooks/useNativeSheet.ts";
 import { VoiceButton, appendTranscriptText } from "./VoiceButton.tsx";
 
 /**
@@ -111,6 +112,9 @@ export function AutoRunGlanceControl({
     if (open) opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   }, [open]);
   const glance = state?.glance;
+  // The iPhone app's one sheet (ADR 0075 F36, session 12). A door that asks for the input needs
+  // the room above the keyboard; a look at the jobs is a half-height summary.
+  const sheetRoot = useNativeSheet(phone && open && Boolean(glance), () => onOpenChange(false), { id: "auto-runs", detent: seed ? "large" : "medium" });
   if (!glance) return null;
   const hidePill = quiet && (glance.pill.state === "idle" || glance.pill.state === "fixed");
 
@@ -141,13 +145,19 @@ export function AutoRunGlanceControl({
           <PillFace glance={glance} />
         </button>}
         {flag}
-        <Dialog.Root open={open} onOpenChange={onOpenChange}>
-          <Dialog.Portal>
-            <Dialog.Overlay className="anim-overlay fixed inset-0 z-50 bg-[var(--scrim)]" />
-            <Dialog.Content ref={content} className="glance-sheet anim-sheet" aria-describedby={undefined} onOpenAutoFocus={focusCard}>
+        <Dialog.Root open={open} onOpenChange={onOpenChange} modal={!sheetRoot}>
+          <Dialog.Portal container={sheetRoot ?? undefined}>
+            {!sheetRoot && <Dialog.Overlay className="anim-overlay fixed inset-0 z-50 bg-[var(--scrim)]" />}
+            <Dialog.Content
+              ref={content}
+              data-glance-sheet={sheetRoot ? "native" : "web"}
+              className={sheetRoot ? "native-sheet-content native-sheet-overlay outline-none" : "glance-sheet anim-sheet"}
+              aria-describedby={undefined}
+              onOpenAutoFocus={focusCard}
+              onInteractOutside={sheetRoot ? (e) => e.preventDefault() : undefined}
+            >
               <Dialog.Title className="sr-only">Auto-runs</Dialog.Title>
-              <SheetGrabber />
-              {card}
+              {sheetRoot ? <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-4 leading-[1.4]">{card}</div> : <><SheetGrabber />{card}</>}
             </Dialog.Content>
           </Dialog.Portal>
         </Dialog.Root>
