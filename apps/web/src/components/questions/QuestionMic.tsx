@@ -127,7 +127,7 @@ export function QuestionMic({ questionId, onWords, onPhaseChange, onError, contr
           api.current?.toggle();
         }}
         className={`hit-44 relative inline-flex size-[42px] shrink-0 items-center justify-center rounded-full transition-colors duration-[var(--dur-hover)] disabled:opacity-60 ${
-          recording ? "bg-danger-tint text-danger-fg" : "bg-accent-tint text-accent-fg hover:bg-accent-tint/80"
+          recording ? "bg-danger-tint text-danger-fg" : "bg-accent-fg text-surface-canvas hover:opacity-90"
         }`}
       >
         {state.phase === "starting" || state.phase === "transcribing" ? <Loader2 className="size-[19px] animate-spin" aria-hidden />

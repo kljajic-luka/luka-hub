@@ -1,4 +1,4 @@
-import { ChevronRight, Inbox, ListFilter, MoreHorizontal, PanelLeft, Plus, SquarePen, X } from "lucide-react";
+import { ArrowUpRight, ChevronRight, Inbox, ListFilter, MoreHorizontal, PanelLeft, Plus, SquarePen, X } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { PROJECT_COLORS, type PendingReviewSummary, type ProjectColor, type RunSnapshot } from "../../types.ts";
 import { showNativeMenu, showNativeMenuFrom, type MenuEntry } from "../../commands/nativeMenus.ts";
@@ -11,6 +11,10 @@ import { SidebarThreadList, StateGlyph } from "../SidebarThreadList.tsx";
 import type { WorkspaceSidebarProps } from "../WorkspaceSidebar.tsx";
 import { Menu, MenuItem, MenuSeparator } from "./Menu.tsx";
 import { useRevealProject } from "../../hooks/useRevealProject.ts";
+
+/** Reply on a folded project's row, just before its + (ADR 0079 decision 3). */
+const REPLY_CHIP =
+  "mr-[4px] flex h-[24px] shrink-0 items-center gap-[3px] rounded-md bg-[color-mix(in_oklab,var(--color-attention)_14%,var(--color-surface-canvas))] pl-[8px] pr-[6px] text-caption font-semibold text-attention hover:shadow-[inset_0_0_0_1px_var(--color-attention)] [@media(hover:none)]:h-11 [@media(hover:none)]:px-3";
 
 /** Newest threads under an open project before "Show N older…". Urgent rows never fold. */
 const PROJECT_ROW_LIMIT = 8;
@@ -74,7 +78,8 @@ export function CalmSidebar({
   revealProject,
   draftDestination,
   newDraftIn,
-  onFocusDraft
+  onFocusDraft,
+  onReply
 }: WorkspaceSidebarProps) {
   const root = useRef<HTMLDivElement>(null);
   const baseId = useId();
@@ -82,6 +87,7 @@ export function CalmSidebar({
   const [filter, setFilter] = useState("");
   const filterRef = useRef<HTMLInputElement>(null);
   const [menuFor, setMenuFor] = useState<string | null>(null);
+  const [replyMenuFor, setReplyMenuFor] = useState<string | null>(null);
   // ADR 0079 decision 1: the paused-on row's full title, state and detail, at the dock's edge.
   const [peek, setPeek] = useState<{ row: SidebarRow; atTop: boolean; projectName?: string } | null>(null);
   const showPeek = (projectName?: string) => (row: SidebarRow | null, anchor: HTMLElement | null) => {
@@ -214,6 +220,7 @@ export function CalmSidebar({
       onSelectThread={onSelectThread}
       onDeleteThread={onDeleteThread}
       onRenameThread={onRenameThread}
+      onReply={onReply}
       {...rowActions}
     />
   );
@@ -320,6 +327,11 @@ export function CalmSidebar({
                 const states = isOpen ? [] : calmProjectStates(state, failed);
                 const notes = projectNotes(ws, reviewCount.get(ws.id) ?? 0);
                 const describedBy = `${baseId}-${ws.id}`;
+                // ADR 0079 decision 3: a folded project carries Reply beside +, in Inbox order.
+                const waiting = !isOpen && onReply
+                  ? rows.filter((r) => r.reply).sort((a, b) => a.since.localeCompare(b.since) || a.thread.id.localeCompare(b.thread.id))
+                  : [];
+                const replyLabel = (r: SidebarRow) => `${r.thread.title}${r.line ? `, ${r.line}` : ""}`;
                 const tools = onProjectTools ? [
                   {label: "Browse threads", run: () => onProjectTools(ws.id,"project")},
                   ...(ws.kind === "repo" ? [
@@ -401,7 +413,7 @@ export function CalmSidebar({
                               // In the Mac app ⋯ opens the native menu; preventDefault keeps the popover closed.
                               if (showNativeMenuFrom(e.currentTarget, entries)) e.preventDefault();
                             }}
-                            className={`btn-icon btn-icon-sm absolute right-[34px] top-1/2 !h-6 !w-6 -translate-y-1/2 transition-opacity focus-visible:pointer-events-auto focus-visible:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:static [@media(hover:none)]:!h-11 [@media(hover:none)]:!w-9 [@media(hover:none)]:translate-y-0 [@media(hover:none)]:opacity-70 ${
+                            className={`btn-icon btn-icon-sm absolute ${waiting.length > 1 ? "right-[104px]" : waiting.length ? "right-[92px]" : "right-[34px]"} top-1/2 !h-6 !w-6 -translate-y-1/2 transition-opacity focus-visible:pointer-events-auto focus-visible:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:static [@media(hover:none)]:!h-11 [@media(hover:none)]:!w-9 [@media(hover:none)]:translate-y-0 [@media(hover:none)]:opacity-70 ${
                               menuFor === ws.id ? "pointer-events-auto opacity-100" : "pointer-events-none opacity-0"
                             }`}
                           >
@@ -426,6 +438,56 @@ export function CalmSidebar({
                           </>
                         )}
                       </Menu>
+                      {waiting.length === 1 && (
+                        <button
+                          type="button"
+                          data-project-reply={ws.id}
+                          aria-label={`Reply to ${waiting[0]!.thread.title} in ${ws.name}`}
+                          aria-haspopup="dialog"
+                          title={replyLabel(waiting[0]!)}
+                          onClick={(e) => onReply?.(waiting[0]!.thread, e.currentTarget)}
+                          className={REPLY_CHIP}
+                        >
+                          Reply
+                          <ArrowUpRight aria-hidden size={12} strokeWidth={2.2} />
+                        </button>
+                      )}
+                      {waiting.length > 1 && (
+                        <Menu
+                          open={replyMenuFor === ws.id}
+                          onOpenChange={(open) => setReplyMenuFor(open ? ws.id : null)}
+                          label={`${waiting.length} questions waiting in ${ws.name}`}
+                          align="end"
+                          width="w-[280px]"
+                          trigger={
+                            <button
+                              type="button"
+                              data-project-reply={ws.id}
+                              data-reply-count={waiting.length}
+                              aria-label={`Reply: ${waiting.length} questions waiting in ${ws.name}`}
+                              title={`${waiting.length} questions waiting`}
+                              onClick={(e) => {
+                                const trigger = e.currentTarget;
+                                const native = waiting.map((r) => ({ label: r.thread.title, run: () => onReply?.(r.thread, trigger) }));
+                                if (showNativeMenuFrom(trigger, [{ label: "Reply to", disabled: true }, ...native])) e.preventDefault();
+                              }}
+                              className={REPLY_CHIP}
+                            >
+                              Reply <span className="tabular-nums">{waiting.length}</span>
+                            </button>
+                          }
+                        >
+                          {waiting.map((r) => (
+                            <MenuItem key={r.thread.id} data-reply-thread={r.thread.id} aria-label={`Reply to ${replyLabel(r)}`}
+                              onSelect={() => {
+                                const trigger = root.current?.querySelector<HTMLElement>(`[data-project-reply="${CSS.escape(ws.id)}"]`);
+                                if (trigger) onReply?.(r.thread, trigger);
+                              }}>
+                              <span className="block min-w-0 truncate">{r.thread.title}</span>
+                            </MenuItem>
+                          ))}
+                        </Menu>
+                      )}
                       {/* ADR 0079 decision 2: + stays at the far right, folded or not, hovered or not. */}
                       <button
                         type="button"

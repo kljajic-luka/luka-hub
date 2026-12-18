@@ -223,6 +223,30 @@ describe("the sidebar with Calm UI on", () => {
     expect(row.indexOf("Actions for project Rhythm")).toBeLessThan(row.indexOf("New thread in Rhythm"));
   });
 
+  it("puts Reply where the age was on a waiting question, and on a folded project before + (ADR 0079 decision 3)", () => {
+    const onReply = () => undefined;
+    const waits = (statuses: Array<[string, ThreadStatusView]>, extra?: Partial<WorkspaceSidebarProps>) =>
+      html(true, { activeWorkspaceId: "studio", activeThreadId: "studio-note", threadStatuses: new Map(statuses), onReply, ...extra });
+    // Folded with one question: Reply goes straight to it, just before +.
+    const one = waits([status("asks", "needs-you", 3, "question")]);
+    expect(count(one, 'data-project-reply="rhythm"')).toBe(1);
+    expect(one).toContain('aria-label="Reply to asks in Rhythm"');
+    const row = one.slice(one.indexOf('data-project-row="rhythm"'), one.indexOf('data-project-row="studio"'));
+    expect(row.indexOf("data-project-reply")).toBeLessThan(row.indexOf("New thread in Rhythm"));
+    // Two: a count and a chooser, never a silent pick.
+    const two = waits([status("asks", "needs-you", 3, "question"), status("old-idle", "needs-you", 9, "question")]);
+    expect(two).toContain('data-reply-count="2"');
+    expect(two).toContain('aria-label="Reply: 2 questions waiting in Rhythm"');
+    // A plan to approve is not a question: no Reply. Nor without a handler.
+    expect(waits([status("asks", "needs-you", 3, "plan")])).not.toContain("data-project-reply");
+    expect(waits([status("asks", "needs-you", 3, "question")], { onReply: undefined })).not.toContain("data-project-reply");
+    // Open project: Reply sits on the row itself, in place of its age.
+    const open = waits([status("asks", "needs-you", 3, "question")], { activeWorkspaceId: "rhythm", activeThreadId: "new-idle" });
+    expect(open).not.toContain("data-project-reply");
+    expect(open).toContain('data-row-reply="asks"');
+    expect(open).toContain('aria-label="Reply to asks"');
+  });
+
   it("marks a new draft's project with a New thread in row, even when the project is folded", () => {
     const storage = { getItem: (key: string) => (key === "luka_hub_sidebar_open_projects" ? "[]" : null), setItem: () => undefined };
     vi.stubGlobal("window", { localStorage: storage });

@@ -19,6 +19,7 @@
   --radius-lg: 12px; /* cards, file chips, popovers */
   --radius-xl: 16px; /* composer, user message, palette window */
   --radius-2xl: 20px; /* phone cards and web sheets */
+  --radius-reply: 18px; /* the Reply panel beside the dock (ADR 0079) */
 
   /* Type (report 4.2): the system font on Apple's scale. Mac values here, iPhone below.
      Sizes only: line heights come from the leading tokens or the context, and weights are

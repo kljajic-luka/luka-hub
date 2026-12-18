@@ -1,5 +1,5 @@
 import * as Popover from "@radix-ui/react-popover";
-import { Archive, ArchiveRestore, ChevronDown, FolderInput, MoreHorizontal, Pencil, Pin, PinOff, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, ArrowUpRight, ChevronDown, FolderInput, MoreHorizontal, Pencil, Pin, PinOff, Trash2 } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { ThreadRecord } from "../types.ts";
 import { FieldWithCopy } from "./CopyFieldButton.tsx";
@@ -135,6 +135,8 @@ interface RowProps {
   label?: string;
   /** ADR 0079: a pause or keyboard focus on the row asks for its preview. */
   onPeek?: (anchor: HTMLElement | null) => void;
+  /** ADR 0079 decision 3: answer the waiting question beside the dock, without opening the thread. */
+  onReply?: (trigger: HTMLElement) => void;
 }
 
 function otherProjects(moveTargets: RowProps["moveTargets"], thread: ThreadRecord) {
@@ -164,9 +166,12 @@ function ThreadMenu({
   onTogglePin,
   onToggleArchive,
   moveTargets,
-  onMove
+  onMove,
+  beside = false
 }: {
   thread: ThreadRecord;
+  /** Reply holds the row's end: ⋯ stands just before it. */
+  beside?: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onStartRename: () => void;
@@ -197,7 +202,7 @@ function ThreadMenu({
             // In the Mac app ⋯ opens the native menu; preventDefault keeps the popover closed.
             if (showNativeMenuFrom(e.currentTarget, threadMenuEntries({ onTogglePin, onToggleArchive, moveTargets, onMove, onStartRename, onAskDelete }, thread))) e.preventDefault();
           }}
-          className={`btn-icon btn-icon-sm absolute right-1 top-1/2 !h-6 !w-6 -translate-y-1/2 transition-opacity focus-visible:pointer-events-auto focus-visible:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:static [@media(hover:none)]:!h-11 [@media(hover:none)]:!w-9 [@media(hover:none)]:translate-y-0 [@media(hover:none)]:opacity-70 ${
+          className={`btn-icon btn-icon-sm absolute ${beside ? "right-[58px]" : "right-1"} top-1/2 !h-6 !w-6 -translate-y-1/2 transition-opacity focus-visible:pointer-events-auto focus-visible:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:static [@media(hover:none)]:!h-11 [@media(hover:none)]:!w-9 [@media(hover:none)]:translate-y-0 [@media(hover:none)]:opacity-70 ${
             open ? "pointer-events-auto opacity-100" : "pointer-events-none opacity-0"
           }`}
         >
@@ -272,7 +277,8 @@ function ThreadRow({
   onMove,
   calm = false,
   label,
-  onPeek
+  onPeek,
+  onReply
 }: RowProps) {
   const t = row.thread;
   const shortName = calm && label && label !== t.title ? label : null;
@@ -290,7 +296,8 @@ function ThreadRow({
     // Only when rename starts; a new model title must not reset what Luka is typing.
   }, [renaming]);
 
-  const meta = calm ? calmRowMeta(row, now) : rowMeta(row, now);
+  const reply = calm && row.reply && onReply ? onReply : null;
+  const meta = reply ? "" : calm ? calmRowMeta(row, now) : rowMeta(row, now);
   // Calm shows the state as a pose alone, so the row's accessible name says it. Rest needs no word.
   const spokenState = calm ? CALM_STATE_WORD[row.state] : row.stateLabel;
   const clampWords = t.titleSource === "prompt" && /\s/.test(t.title);
@@ -372,7 +379,7 @@ function ThreadRow({
           title={calm ? undefined : rowTooltip(row)}
           data-full-title={t.title}
           data-nav-row=""
-          className={`flex h-full min-w-0 flex-1 items-center ${calm ? "rounded-md" : "rounded-sm"} text-left ${calm ? `${CALM_SLOT} pr-[9px]` : "gap-2 pl-2 pr-2"}`}
+          className={`flex h-full min-w-0 flex-1 items-center ${calm ? "rounded-md" : "rounded-sm"} text-left ${calm ? `${CALM_SLOT} ${reply ? "pr-[60px]" : "pr-[9px]"}` : "gap-2 pl-2 pr-2"}`}
         >
           <StateGlyph state={row.state} calm={calm} />
           {spokenState && <span className="sr-only">{spokenState}: </span>}
@@ -430,9 +437,28 @@ function ThreadRow({
         </div>
       )}
 
+      {reply && !renaming && !confirmingDelete && (
+        // ADR 0079 decision 3: amber Reply where the age was, only while the question waits.
+        <button
+          type="button"
+          data-row-reply={t.id}
+          aria-label={`Reply to ${t.title}`}
+          aria-haspopup="dialog"
+          title={row.line ?? "Reply"}
+          onClick={(e) => {
+            onPeek?.(null);
+            reply(e.currentTarget);
+          }}
+          className="absolute right-[4px] top-1/2 flex h-[24px] -translate-y-1/2 items-center gap-[3px] rounded-md bg-[color-mix(in_oklab,var(--color-attention)_14%,var(--color-surface-canvas))] pl-[8px] pr-[6px] text-caption font-semibold text-attention hover:shadow-[inset_0_0_0_1px_var(--color-attention)] [@media(hover:none)]:h-11 [@media(hover:none)]:px-3"
+        >
+          Reply
+          <ArrowUpRight aria-hidden size={12} strokeWidth={2.2} />
+        </button>
+      )}
       {!renaming && !confirmingDelete && (
         // Hover (or focus) swaps the meta for one ⋯ button; on touch it is always there.
         <ThreadMenu
+          beside={Boolean(reply)}
           thread={t}
           open={menuOpen}
           onOpenChange={(open) => {
@@ -472,6 +498,8 @@ interface SidebarThreadListProps {
   projectName?: string;
   /** ADR 0079: a row was paused on (after the intent delay) or left; null hides the preview. */
   onPeek?: (row: SidebarRow | null, anchor: HTMLElement | null) => void;
+  /** ADR 0079 decision 3: Reply on a row whose question waits. */
+  onReply?: (thread: ThreadRecord, trigger: HTMLElement) => void;
 }
 
 /** The Needs you and Running sections lead with a row-sized summary: glyph, label, count (report 5.2). */
@@ -492,7 +520,8 @@ export function SidebarThreadList({
   limit,
   calm = false,
   projectName,
-  onPeek
+  onPeek,
+  onReply
 }: SidebarThreadListProps) {
   const [showAll, setShowAll] = useState(false);
   const baseId = useId();
@@ -640,6 +669,7 @@ export function SidebarThreadList({
                   calm={calm}
                   label={labels?.get(row.thread.id)}
                   onPeek={onPeek ? (anchor) => peekRow(row, anchor) : undefined}
+                  onReply={onReply ? (trigger) => onReply(row.thread, trigger) : undefined}
                   now={now}
                   active={isThreadView && row.thread.id === activeThreadId}
                   renaming={renamingId === row.thread.id}

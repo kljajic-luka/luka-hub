@@ -79,6 +79,8 @@ export interface WorkspaceSidebarProps {
   newDraftIn?: string | null;
   /** Focuses the message box of the draft on screen. */
   onFocusDraft?: () => void;
+  /** ADR 0079 decision 3: answer a waiting question beside the dock. `trigger` gets the focus back. */
+  onReply?: (thread: ThreadRecord, trigger: HTMLElement) => void;
   onSelectThread: (thread: ThreadRecord) => void;
   /** `trigger` is the control that asked, so Esc can give it the focus back (ADR 0079). */
   onNewThread: (workspaceId: string, trigger?: HTMLElement | null) => void;
