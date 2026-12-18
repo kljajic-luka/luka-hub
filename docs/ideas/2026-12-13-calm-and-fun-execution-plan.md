@@ -512,6 +512,8 @@ Stop here if a cap encourages hiding a critical signal or the measurement fixtur
 
 **20b built 2026-12-18 (ADR 0071, amended).** Luka waived the counter and VoiceOver gates on 2026-12-18. A wide window is always Calm: the switch, the collapsed legacy rail and the Mac `--legacy` QA path are gone, and an old Mac rollback is cleared once on upgrade with drafts kept. The iPhone and narrow windows keep the switch; their Calm default is the next step. `ops/qa/preflight.mjs#checkCalmBranches` keeps the number of `calmUi` branches in apps/ falling.
 
+**Second step built 2026-12-18 (20c).** With nothing stored, the iPhone app (`HubSettings.calmUi`) and a window under 900 px read as Calm. A stored `0` stays legacy and a stored `1` stays Calm; drafts, the queue and the last thread are untouched. No legacy code is deleted yet, and Home's gear keeps the Calm UI switch in sight on the iPhone. Last step: delete the iPhone and narrow legacy layout and the flag, after Luka's few days of iPhone Calm use.
+
 ```text
 Run slice 21 of docs/ideas/2026-12-13-calm-and-fun-execution-plan.md only. Opus 5.5, high effort.
 Read ADR 0066, the plan's references and shared checks. Match the chosen boards. Update CU11, CU21.
