@@ -263,12 +263,12 @@
     border-color: var(--composer-border);
   }
 
-  /* Calm message bar (ADR 0066 decision 1, slice 05): one row. +, the draft, the engine
-     pill, dictate, send. Context and Tidy up appear left of the pill, so the five never move. */
+  /* Iris: give the words a whole row, independent of the toolbar and model label. */
   .composer-card[data-calm="true"] {
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    align-items: end;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    row-gap: 8px;
     column-gap: 12px;
     min-height: 58px;
     padding: 10px 12px 10px;
@@ -283,18 +283,21 @@
     grid-column: 1 / -1;
   }
   .composer-card[data-calm="true"] > [data-calm-plus] {
+    order: 1;
     grid-column: 1;
   }
   .composer-card[data-calm="true"] > [data-calm-field] {
-    grid-column: 2;
+    min-width: 0;
+    grid-column: 1 / -1;
   }
   .composer-card[data-calm="true"] > [data-composer-controls] {
-    grid-column: 3;
+    order: 1;
+    grid-column: 2;
     gap: 12px;
     padding: 0;
   }
   .composer-card[data-calm="true"] > [data-craft="tidy-row"] {
-    order: 1;
+    order: 2;
   }
   /* The hint stays on one line, so an empty bar is always one row tall. */
   .composer-card[data-calm="true"] textarea::placeholder {
@@ -2104,3 +2107,7 @@ button.calm-status-line:hover {
     font-feature-settings: "kern", "calt";
   }
 }
+
+.recap-trigger { color: var(--color-accent-fg); border-radius: var(--radius-md); padding-inline: 8px; font-size: var(--text-meta); }
+.recap-trigger:hover { background: var(--color-accent-tint); }
+.menu.recap-panel { width: min(330px, calc(100vw - 16px)); max-height: var(--radix-popover-content-available-height); overflow: auto; overscroll-behavior: contain; }

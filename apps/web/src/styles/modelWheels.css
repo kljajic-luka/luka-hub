@@ -149,3 +149,19 @@
 @container (width < 310px) {
   .pair-providers .pair-usage { gap: 4px; font-size: var(--text-caption); }
 }
+
+.menu[data-iris-menu] { width: min(294px, calc(100vw - 24px)); overscroll-behavior-y: contain; }
+.iris-model-list {
+  position: relative; max-height: min(11.25rem, 35dvh); overflow-y: auto;
+  overscroll-behavior-y: contain; scrollbar-width: thin; margin-block: 4px;
+}
+.iris-model-list button {
+  display: block; width: 100%; min-height: 2.5rem; padding: 5px 9px; text-align: start;
+  border-radius: var(--radius-md); color: var(--color-fg-2);
+}
+.iris-model-list button::after { float: right; }
+.iris-model-list button[aria-selected=true] { color: var(--color-accent-fg); background: var(--color-surface-selected); }
+.iris-model-list button[aria-selected=true]::after { content: "✓"; }
+.iris-model-list button:focus-visible { outline: 2px solid var(--color-accent-fg); outline-offset: -2px; }
+.iris-effort { display: flex; gap: 8px; align-items: center; padding: 4px; }
+.iris-effort select { flex: 1; color: var(--color-fg); background: var(--color-surface-raised); text-transform: capitalize; }

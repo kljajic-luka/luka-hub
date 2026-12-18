@@ -25,7 +25,7 @@ describe("Say-Back card, Slice 3 lines", () => {
   it("tells when the walk wraps up by itself", () => {
     const now = Date.parse("2026-12-27T10:00:00");
     expect(autoStartLine(undefined, now)).toBeNull();
-    expect(autoStartLine("2026-12-27T09:59:00", now)).toBe("Wrapping up by itself now");
-    expect(autoStartLine("2026-12-27T10:10:00", now)).toMatch(/^Wraps up by itself at \d{1,2}[:.]10/);
+    expect(autoStartLine("2026-12-27T09:59:00", now)).toBe("Waiting for recap");
+    expect(autoStartLine("2026-12-27T10:10:00", now)).toMatch(/^Recap scheduled · \d{1,2}[:.]10/);
   });
 });

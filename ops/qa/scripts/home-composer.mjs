@@ -74,6 +74,8 @@ export default async function ({ page, width, theme, assert, control, shot, clau
 
   let reference;
   await control("New opens Home B: the centred bar, five controls, the exact hint, Inter from this hub only", async () => {
+    // The shell renders its nav before it has a project: a keyboard test needs a real editor.
+    await page.waitFor(COMPOSER, 8000);
     await page.press("Meta+n");
     await page.waitFor(BAR, 8_000);
     await page.evaluate("document.fonts.ready.then(() => true)");
@@ -86,7 +88,7 @@ export default async function ({ page, width, theme, assert, control, shot, clau
     const names = await controls();
     assert.equal(names.length, 5, `five controls: ${names.join(" | ")}`);
     assert.equal(await page.evaluate(`document.querySelector(${JSON.stringify(COMPOSER)}).placeholder`), "Describe a task or ask a question");
-    assert.ok((await composer()).focused, "the words go straight in");
+    await until("document.activeElement === document.querySelector("+JSON.stringify(COMPOSER)+")", "New gives the editor focus after layout", 3000);
     const fonts = await page.evaluate(`({ family: getComputedStyle(document.querySelector(${JSON.stringify(COMPOSER)})).fontFamily, remote: performance.getEntriesByType("resource").map((e) => e.name).filter((n) => /\\.(woff2?|ttf|otf)/.test(n) && !n.startsWith(location.origin)) })`);
     assert.match(fonts.family, /Inter Home/);
     assert.deepEqual(fonts.remote, [], "no font from anywhere but this hub");
@@ -210,12 +212,12 @@ export default async function ({ page, width, theme, assert, control, shot, clau
     await page.evaluate("(window.__tidyMock.hang = false, true)");
   });
 
-  await control("Keyboard: the project and the engine are Tab stops before the words", async () => {
+  await control("Keyboard: the project and the engine are Tab stops after the editor", async () => {
     await setDraft(page, "Keep me");
     await page.evaluate(`document.querySelector(${JSON.stringify(COMPOSER)}).focus()`);
     const stops = [];
     for (let i = 0; i < 3; i += 1) {
-      await page.press("Shift+Tab");
+      await page.press("Tab");
       stops.push(await page.evaluate(`document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.textContent?.trim() ?? ""`));
     }
     assert.ok(stops.some((s) => /where this draft goes/.test(s)), `the project is a Tab stop: ${stops.join(" | ")}`);

@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { fetchGitFile } from "../api.ts";
+import { copyStats } from "../utils/copyPayload.ts";
 import { copyToClipboard } from "../utils/format.ts";
 import { haptic, hapticFor } from "../utils/haptics.ts";
 import {
@@ -74,6 +75,7 @@ export function MarkdownFileSheet({
   const [load, setLoad] = useState<LoadState>({ status: "loading" });
   const [mode, setMode] = useState<"read" | "raw">("read");
   const [copied, setCopied] = useState<string | null>(null);
+  const [manualCopy, setManualCopy] = useState<string | null>(null);
   const [activeSlug, setActiveSlug] = useState<string | null>(null);
   const [outlineOpen, setOutlineOpen] = useState(false);
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -125,6 +127,12 @@ export function MarkdownFileSheet({
   );
 
   const content = load.status === "ready" ? load.content : "";
+  const docStats = useMemo(() => copyStats(content), [content]);
+  useEffect(() => {
+    if (copiedTimer.current) clearTimeout(copiedTimer.current);
+    setCopied(null);
+    setManualCopy(null);
+  }, [content, relPath]);
   const outline = useMemo(() => extractOutline(content), [content]);
   const headingIds = useMemo(() => new Map(outline.map((h) => [h.line, h.slug])), [outline]);
   const stats = useMemo(() => readingStats(content), [content]);
@@ -139,7 +147,8 @@ export function MarkdownFileSheet({
 
   const copy = useCallback(
     async (key: string, text: string) => {
-      if (await copyToClipboard(text)) flashCopied(key);
+      if (await copyToClipboard(text)) { setManualCopy(null); flashCopied(key); }
+      else { setCopied(null); setManualCopy(text); }
     },
     [flashCopied]
   );
@@ -296,7 +305,7 @@ export function MarkdownFileSheet({
       title="Copy the whole file (C)"
     >
       {copied === "all" ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-      <span>{copied === "all" ? "Copied" : "Copy"}</span>
+      <span>{copied === "all" ? "Copied" : "Copy all"} {docStats.lines} {docStats.lines === 1 ? "line" : "lines"}</span>
     </button>
   );
 
@@ -518,6 +527,10 @@ export function MarkdownFileSheet({
             </div>
           </div>
 
+          {copied === "all" && <small className="px-3 text-fg-2" role="status">{docStats.characters} characters · {docStats.excerpt}</small>}
+          {manualCopy !== null && <label className="px-3 text-meta">Clipboard unavailable. Select and copy:
+            <textarea readOnly value={manualCopy} ref={el => { if (el) { el.focus(); el.select(); } }} />
+          </label>}
           {/* Thumb-reach actions on phones. */}
           <div className="flex gap-2 border-t border-hairline bg-surface-raised px-3.5 pb-[max(10px,env(safe-area-inset-bottom))] pt-2.5 sm:hidden">
             {threadButton(true)}

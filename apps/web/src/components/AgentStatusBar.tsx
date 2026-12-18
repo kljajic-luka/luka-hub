@@ -267,11 +267,13 @@ export function AgentStatusBar({
             onOpenAutoFocus={event => {
               if (combined && event.target instanceof HTMLElement) {
                 event.preventDefault();
-                event.target.focus({ preventScroll: true });
+                const focus = !phone && event.target.querySelector<HTMLElement>('.iris-model-list [tabindex="0"]');
+                (focus || event.target).focus({ preventScroll: true });
               }
             }}
             onFocusOutside={(event) => event.preventDefault()}
             data-phone-engine-menu={phone || undefined}
+            data-iris-menu={combined && !phone || undefined}
             aria-label="Agent and model"
             className={combined ? "menu anim-pop pair-menu" : "menu anim-pop max-h-[min(78vh,40rem)] w-[min(22rem,calc(100vw-16px))] overflow-y-auto p-1.5"}
           >
@@ -283,7 +285,7 @@ export function AgentStatusBar({
                 </div>
                 {active ? (
                   <ModelWheels key={JSON.stringify([open, scope, selectedAgent, active.activeAccount, locked, active.models])}
-                    snap={active} save={onPickPair} hint={modelHint?.note ?? coldHint}
+                    desktop={!phone} snap={active} save={onPickPair} hint={modelHint?.note ?? coldHint}
                     onPreview={onPreview} locked={locked} />
                 ) : <p className="p-2">{isAccountAgent(selectedAgent) ? "Waiting for account details. Check your connection if choices don’t appear." : "This engine doesn’t offer Model or Thinking choices here."}</p>}
                 <div className="pair-providers">

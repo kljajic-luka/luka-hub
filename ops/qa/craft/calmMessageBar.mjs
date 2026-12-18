@@ -125,6 +125,28 @@ export async function messageBar(browser, scratch, out) {
             await page.waitFor("[data-engine-picks]");
             assert.deepEqual(await accessibilityIssues(page), [], "axe with the engine menu open");
             await shot(page, "engine-menu");
+            // The editor must not give its width to the toolbar on follow-up.
+            const editor = await page.evaluate(`(() => {
+              const f = document.querySelector("form[data-calm=true]");
+              return f.querySelector("textarea").getBoundingClientRect().width / f.clientWidth;
+            })()`);
+            assert.ok(editor > .9, "the follow-up editor must have its own full-width row");
+            await page.waitFor(".iris-model-list");
+            // Wheel over the labels. Sensing a wheel must never select a row or scroll the thread.
+            const pos = () => page.evaluate(`(() => {
+              const l = document.querySelector(".iris-model-list"), r = l.getBoundingClientRect();
+              return {top:l.scrollTop,end:l.scrollHeight-l.clientHeight,x:r.x+15,y:r.y+r.height/2,
+                which:l.querySelector("[aria-selected=true]")?.textContent, thread:document.querySelector("main").scrollTop};
+            })()`);
+            const initial = await pos();
+            if (initial.end > 0) {
+              for (const delta of [900, 900, -900, -900]) {
+                await page.wheel(initial.x, initial.y, delta);
+                await until(page, delta > 0 ? "document.querySelector('.iris-model-list').scrollTop >= " + (initial.end - 1) : "document.querySelector('.iris-model-list').scrollTop <= 1", 3000, "native model list reaches the end");
+                const now = await pos();
+                assert.deepEqual([now.which, now.thread], [initial.which, initial.thread], "wheel only browses");
+              }
+            }
             const picked = await page.evaluate(`(() => {
               const models = [...document.querySelectorAll('[data-engine-picks] [aria-label="Model"] [role="option"]')];
               const next = models.find((b) => b.getAttribute("aria-selected") === "false");
