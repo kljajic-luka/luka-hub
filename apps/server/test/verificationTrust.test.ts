@@ -75,14 +75,16 @@ describe("Calm audit independent evaluation (ops/qa/craft/calmAudit.mjs)", () =>
     });
   }
 
-  it("keeps historical baseline constants intact and isolates a 48 !== 40 drift from integrity and a11y", async () => {
+  it("keeps historical baseline constants intact and isolates a 25 !== 17 drift from integrity and a11y", async () => {
     const mod = await importMjs<CalmAuditMod>("ops/qa/craft/calmAudit.mjs");
     expect(mod.HISTORICAL_BASELINES).toEqual({ "home-1440": 40, "thread-1440": 47, "home-390": 17, "thread-390": 24 });
-    expect(mod.EXPECTED_CALM_SAMPLES).toHaveLength(24);
+    // Slice 20b: no legacy samples at 1440, where the legacy layout is gone.
+    expect(mod.EXPECTED_CALM_SAMPLES).toHaveLength(20);
+    expect(mod.EXPECTED_CALM_SAMPLES.filter((s) => s.fixture === "legacy").map((s) => s.width)).toEqual([390, 390, 390, 390]);
 
     const samples = buildFullMatrix(mod.EXPECTED_CALM_SAMPLES, mod.HISTORICAL_BASELINES, (spec) =>
-      spec.name === "legacy-home-1440-dark"
-        ? { historical: Array.from({ length: 48 }, (_, i) => ({ label: `h-${i}` })) }
+      spec.name === "legacy-home-390-dark"
+        ? { historical: Array.from({ length: 25 }, (_, i) => ({ label: `h-${i}` })) }
         : {}
     );
     const res = mod.evaluateCalmAudit({ samples });
@@ -91,7 +93,7 @@ describe("Calm audit independent evaluation (ops/qa/craft/calmAudit.mjs)", () =>
     expect(res.counts.pass).toBe(true);
     expect(res.budgets.pass).toBe(true);
     expect(res.historical.pass).toBe(false);
-    expect(res.historical.mismatches).toEqual(["legacy-home-1440-dark: 48 !== 40 (+8)"]);
+    expect(res.historical.mismatches).toEqual(["legacy-home-390-dark: 25 !== 17 (+8)"]);
   });
 
   it("fails measurement integrity explicitly when any expected sample is missing or a probe fails", async () => {
@@ -106,7 +108,7 @@ describe("Calm audit independent evaluation (ops/qa/craft/calmAudit.mjs)", () =>
     expect(res.integrity.pass).toBe(false);
     expect(res.integrity.missing).toEqual(["idle-thread-1440-dark"]);
     expect(res.integrity.details[0]).toContain("missing expected sample idle-thread-1440-dark: waitFor timed out");
-    expect(res.accessibility.details[0]).toContain("incomplete matrix: 23/24");
+    expect(res.accessibility.details[0]).toContain("incomplete matrix: 19/20");
 
     const badProbe = buildFullMatrix(mod.EXPECTED_CALM_SAMPLES, mod.HISTORICAL_BASELINES, (spec) =>
       spec.name === "idle-thread-1440-light" ? { probe: { before: 9, after: 9 } } : {}

@@ -59,6 +59,8 @@ export interface CommandState {
   chains: ReadonlyArray<TwoStepChainPreset>;
   theme: "dark" | "light";
   calmUi: boolean;
+  /** The Calm UI switch changes something here: the iPhone and a narrow window, never a wide one (slice 20b). */
+  calmSwitchable?: boolean;
   soundEnabled: boolean;
   pendingReviewCount: number;
   inspectorOpen: boolean;
@@ -234,7 +236,9 @@ export function buildCommands(s: CommandState, actions: () => CommandActions): A
       : []),
 
     { id: "toggle-theme", group: "Preferences", label: s.theme === "dark" ? "Light appearance" : "Dark appearance", menuTitle: s.theme === "dark" ? "Use Light Appearance" : "Use Dark Appearance", menu: "view", section: 3, run: () => actions().toggleTheme() },
-    { id: "toggle-calm-ui", group: "Preferences", label: "Toggle Calm UI", hint: s.calmUi ? "On · Return to the original layout" : "Off · Use the calm layout", menuTitle: s.calmUi ? "Turn Calm UI Off" : "Turn Calm UI On", menu: "view", section: 3, advanced: true, run: () => actions().toggleCalmUi() },
+    ...(s.calmSwitchable
+      ? [{ id: "toggle-calm-ui", group: "Preferences", label: "Toggle Calm UI", hint: s.calmUi ? "On · Return to the original layout" : "Off · Use the calm layout", menuTitle: s.calmUi ? "Turn Calm UI Off" : "Turn Calm UI On", menu: "view", section: 3, advanced: true, run: () => actions().toggleCalmUi() } satisfies AppCommand]
+      : []),
     { id: "toggle-sound", group: "Preferences", label: s.soundEnabled ? "Turn sounds off" : "Turn sounds on", hint: "Sent, needs you, done", menuTitle: s.soundEnabled ? "Turn Sounds Off" : "Turn Sounds On", menu: "view", section: 3, run: () => actions().toggleSound() },
     ...(s.mascotLab
       ? [{ id: "mascot-lab", group: "Preferences", label: "Open Mascot Lab", hint: "Pixel rig & motion", menu: "view", section: 3, advanced: true, run: () => actions().openMascotLab() } satisfies AppCommand]

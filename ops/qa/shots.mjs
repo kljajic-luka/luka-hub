@@ -41,7 +41,8 @@ const HELP = `Usage: node ops/qa/shots.mjs [options]
   --record DIR         let the script's record(name, { seconds, fps, selector }) write an
                        animated PNG per width and theme to DIR (a no-op without --record)
   --auto-runs          seed the auto-run ledger with sample runs
-  --legacy             show the legacy layout instead of Calm (the default; ADR 0071). Same as QA_UI=legacy
+  --legacy             show the narrow legacy layout (below 900 px) instead of Calm. A wide shot is always
+                       Calm: the Mac legacy layout is gone (slice 20b). Same as QA_UI=legacy
   --calm-fixture NAME  seed the Calm UI sample (idle, active or legacy): a second project, Studio
   --morning-brief      turn the watch loop on with the brief due at once (no GitHub, no push)
   --guards             seed a turn that ran out of usage, a cold thread and a warm one (slice d)

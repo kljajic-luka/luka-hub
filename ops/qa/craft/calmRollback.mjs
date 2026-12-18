@@ -6,6 +6,7 @@ import { writeApng } from "../apng.mjs";
 import { writeLongStream } from "../fixtures/longStream.mjs";
 import { setDraft } from "../openThread.mjs";
 import { withCalmPage, withHub } from "./calmPage.mjs";
+import { until } from "../wait.mjs";
 
 const draft = "Keep this selection and the rest of my draft";
 const queued = "Follow up on this answer";
@@ -16,7 +17,9 @@ export async function rollback(browser, scratch, out) {
   const agyReplay = writeLongStream(path.join(scratch, "stream.jsonl"), { seconds: 90, wordsPerSecond: 9 });
   const shot = async (page, name) => { if (out) await page.screenshot(path.join(out, `${name}.png`)); };
   await withHub(scratch, { agyReplay }, async (hub) => {
-    for (const width of [1440, 390]) await withCalmPage(browser, hub.base, { name: width, shot, width, calm: false, reducedMotion: width === 390 }, async (page) => {
+    // The switch exists only below 900 px since slice 20b (a wide window is always Calm), so the
+    // rollback is exercised where it still works; the wide window's upgrade is in `defaults`.
+    for (const width of [390]) await withCalmPage(browser, hub.base, { name: width, shot, width, calm: false, reducedMotion: width === 390 }, async (page) => {
       let recording = false;
       const capture = async () => {
         const frames = [];
@@ -118,9 +121,10 @@ export async function rollback(browser, scratch, out) {
 }
 
 /**
- * ADR 0071: with nothing stored, a wide window starts in Calm UI and a narrow one in the old
- * layout. An explicit choice is never overwritten, and Settings and the palette roll back from
- * the default.
+ * ADR 0071 and slice 20b: with nothing stored a wide window starts in Calm UI and a narrow one in
+ * the old layout. A wide window offers no switch, because it has no other layout. An old Mac
+ * rollback (a stored "0" on a wide window) is cleared once on upgrade, and the draft typed on the
+ * old Home is still there. A narrow window's explicit choice is never overwritten.
  */
 async function defaults(browser, base, shot) {
   const stored = (page) => page.evaluate('localStorage.getItem("calmUi")');
@@ -136,30 +140,35 @@ async function defaults(browser, base, shot) {
     await page.goto(base);
     await page.waitFor('[data-calm-ui="true"]');
     assert.equal(await stored(page), null);
-    // Settings rolls back from the default and the choice is kept across a reload.
+    // Preferences has no Calm UI switch on a wide window, and neither has ⌘K.
     await page.sleep(600);
+    const appearance = `[...document.querySelectorAll("button, [role=button]")].some((b) => b.textContent.startsWith("Appearance"))`;
     await page.press("Alt+Meta+4");
     // The shortcut can land before the page binds it. Try once more instead of guessing a longer wait.
-    await page.waitFor(setting, 4000).catch(async () => { await page.press("Alt+Meta+4"); await page.waitFor(setting, 10_000); });
-    await page.waitFor(setting + "[aria-checked=true]");
-    await page.click(setting);
-    await page.waitFor(setting + "[aria-checked=false]");
-    assert.equal(await stored(page), "0");
-    await page.goto(base);
-    await page.waitFor('[data-calm-ui="false"]');
-    assert.equal(await stored(page), "0", "an explicit off is not overwritten by the default");
-    // The palette rolls forward again.
+    await until(page, appearance, 4000, "Preferences").catch(async () => { await page.press("Alt+Meta+4"); await until(page, appearance, 10_000, "Preferences"); });
+    assert.equal(await page.evaluate(`document.querySelectorAll(${JSON.stringify(setting)}).length`), 0, "no Calm UI switch on a wide window");
     await page.press("Meta+k");
     await page.type('[role="combobox"]', "Toggle Calm UI");
-    await page.press("Enter");
-    await page.waitFor('[data-calm-ui="true"]');
-    assert.equal(await stored(page), "1");
+    await page.sleep(400);
+    assert.equal(await page.evaluate(`document.querySelectorAll('[data-command="toggle-calm-ui"]').length`), 0, "no Toggle Calm UI in ⌘K on a wide window");
+    assert.equal(await stored(page), null);
   });
-  // An explicit off at 1440 and an explicit on at 390 both survive a load.
-  await withCalmPage(browser, base, { name: "explicit-1440", shot, width: 1440, calm: false, thread: false }, async (page) => {
+  // Upgrade: an old Mac rollback with a draft typed on the old Home. The page opens in Calm, the
+  // stored "0" is gone, it is marked done, and the words are on the bar as a draft with no project.
+  const words = "Words typed on the old Home before the upgrade";
+  const oldDraft = `try { if (!sessionStorage.getItem("qa-draft")) { localStorage.setItem("luka-hub-composer-drafts-v1", ${JSON.stringify(JSON.stringify({ __hub__: words }))}); sessionStorage.setItem("qa-draft", "1"); } } catch {}`;
+  await withCalmPage(browser, base, { name: "upgrade-1440", shot, width: 1440, calm: false, expected: true, thread: false, init: oldDraft }, async (page) => {
+    assert.equal(await stored(page), null, "the old Mac rollback is cleared");
+    assert.equal(await page.evaluate('localStorage.getItem("calmUiWide")'), "1");
+    await page.waitFor('textarea[aria-label="Message"]');
+    assert.equal(await page.evaluate('document.querySelector(\'textarea[aria-label="Message"]\').value'), words, "the old Home draft is kept");
+    assert.equal(JSON.parse(await page.evaluate('localStorage.getItem("luka-hub-composer-drafts-v1")')).__hub__, words);
+    await shot(page, "upgrade-1440");
+    // Once: a narrow window's own "0" stored after the upgrade survives the next wide load.
+    await page.evaluate('localStorage.setItem("calmUi", "0")');
     await page.goto(base);
-    await page.waitFor('[data-calm-ui="false"]');
-    assert.equal(await stored(page), "0");
+    await page.waitFor('[data-calm-ui="true"]');
+    assert.equal(await stored(page), "0", "the migration runs once");
   });
   await withCalmPage(browser, base, { name: "explicit-390", shot, width: 390, calm: true, thread: false }, async (page) => {
     await page.goto(base);

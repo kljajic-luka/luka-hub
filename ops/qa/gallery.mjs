@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url";
  *   --script FILE      a QA kit script run before each shot (see ops/qa/shots.mjs --help)
  *   --agy-replay FILE  agy stream-json fixture the QA hub's Antigravity agent replays
  *   --record           the after build's script may record(...) animated PNGs (recording/)
- *   --legacy           shoot the legacy layout instead of Calm, the default (ADR 0071; same as QA_UI=legacy)
+ *   --legacy           shoot the narrow legacy layout (390) instead of Calm; 1440 is always Calm (slice 20b; same as QA_UI=legacy)
  *   --widths LIST      default 1440,390     --themes LIST   default dark,light
  *   --publish          push the PNGs to the never-merged `chore/craft-gallery` branch (requires verified manifest)
  *   --allow-unverified permit --publish even when the manifest is not verified (evidence only)

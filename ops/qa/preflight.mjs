@@ -10,7 +10,8 @@ import { STATE_GENERATED_MARKER, STATE_ITEM_MAX_CHARS, STATE_ITEMS_DIR, STATE_SE
 /**
  * Fast repository preflight (engineering audit slice 1):
  * checks the session state (STATE.md and docs/state/), docs/LESSONS.md entry limit,
- * docs/research ledger references and the iPhone app's transport settings (ADR 0072) in
+ * docs/research ledger references, the iPhone app's transport settings (ADR 0072) and the
+ * one-way count of Calm UI branches (slice 20b) in
  * milliseconds without booting Vitest or TypeScript.
  *
  *   npm run preflight
@@ -124,6 +125,57 @@ export function checkIosTransport(root = ROOT) {
     : { id: "ios-ats", pass: true, summary: "the iPhone app keeps App Transport Security on" };
 }
 
+/** The stored ceiling for `checkCalmBranches`, in the repo so a pull request that changes it shows it. */
+const CALM_BRANCHES_FILE = path.join("ops", "qa", "calm-branches.json");
+const CALM_BRANCH = /\b(?:calmUi|useCalmUi|readCalmUi)\b/g;
+const CALM_SOURCE = /\.(?:ts|tsx|mts|js|mjs|jsx|swift|css)$/;
+const CALM_NOT_CODE = /^\s*(?:\/\/|\/\*|\*|import\s)/;
+const CALM_TEST = /(?:^|\/)(?:test|tests|[A-Za-z]+UITests|node_modules|dist)\/|\.test\.[a-z]+$/;
+
+/** Every place under apps/ outside tests that reads the Calm UI switch, by file. */
+export function countCalmBranches(root = ROOT) {
+  const dir = path.join(root, "apps");
+  const files = {};
+  let total = 0;
+  for (const entry of fs.existsSync(dir) ? fs.readdirSync(dir, { recursive: true, withFileTypes: true }) : []) {
+    if (!entry.isFile() || !CALM_SOURCE.test(entry.name)) continue;
+    const rel = path.relative(root, path.join(entry.parentPath, entry.name)).split(path.sep).join("/");
+    if (CALM_TEST.test(rel)) continue;
+    // Imports and comments only name the switch; a branch is code that reads it.
+    const code = fs.readFileSync(path.join(root, rel), "utf8").split(/\r?\n/).filter((l) => !CALM_NOT_CODE.test(l));
+    const n = code.reduce((sum, l) => sum + (l.match(CALM_BRANCH)?.length ?? 0), 0);
+    if (n === 0) continue;
+    files[rel] = n;
+    total += n;
+  }
+  return { total, files };
+}
+
+/**
+ * One way only (Calm slice 20b, ADR 0071): the number of `calmUi` branches in apps/ may fall and
+ * never rise. New UI is built on the Calm path, so a pull request that adds a branch fails here.
+ * When it falls the check passes and asks for the stored number to follow it down.
+ */
+export function checkCalmBranches(root = ROOT) {
+  const file = path.join(root, CALM_BRANCHES_FILE);
+  if (!fs.existsSync(file)) return { id: "calm-ui", pass: false, summary: `${CALM_BRANCHES_FILE} missing`, details: [`Restore ${CALM_BRANCHES_FILE} from origin/main`] };
+  const max = JSON.parse(fs.readFileSync(file, "utf8")).max;
+  const { total, files } = countCalmBranches(root);
+  if (total > max) {
+    return {
+      id: "calm-ui",
+      pass: false,
+      summary: `${total} calmUi branches in apps/, ${total - max} over the stored ${max}`,
+      details: [
+        `Build on the Calm path only: remove the new calmUi / useCalmUi / readCalmUi read and let the Calm layout serve every width it covers (ADR 0071, slice 20b). Don't raise "max" in ${CALM_BRANCHES_FILE}.`,
+        ...Object.entries(files).map(([rel, n]) => `${rel}: ${n}`)
+      ]
+    };
+  }
+  if (total < max) return { id: "calm-ui", pass: true, summary: `${total} calmUi branches, below the stored ${max}: lower "max" in ${CALM_BRANCHES_FILE} to ${total}` };
+  return { id: "calm-ui", pass: true, summary: `${total} calmUi branches in apps/ (stored ${max}, may only fall)` };
+}
+
 export function checkLedgerReferences(root = ROOT) {
   const problems = checkLibrary(root);
   if (problems.length > 0) {
@@ -142,7 +194,8 @@ export function runPreflight(root = ROOT, opts = {}) {
     checkState(root, opts.stateMaxChars ?? STATE_MAX_CHARS),
     checkLessonsCap(root, opts.lessonsMax ?? LESSONS_MAX),
     checkLedgerReferences(root),
-    checkIosTransport(root)
+    checkIosTransport(root),
+    checkCalmBranches(root)
   ];
   const passed = results.filter((r) => r.pass).length;
   const failed = results.length - passed;

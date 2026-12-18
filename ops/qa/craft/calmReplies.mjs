@@ -62,16 +62,13 @@ export async function replies(browser, scratch, out) {
   writeReplay(agyReplay, TURN);
 
   // ---- Mac, 1440 x 900 ----
-  await withHub(path.join(scratch, "mac"), { agyReplay }, (hub) => withCalmPage(browser, hub.base, { name: "mac", shot, calm: false }, async (page) => {
-    // Nothing is lost: the calm rows are the original menus' rows.
-    const legacy = await legacyActions(page);
-    const legacyProse = await page.evaluate(`${REPLIES}.at(-1).querySelector(".md").innerText`);
-    await setCalm(page, true);
+  // A wide window has no legacy layout since slice 20b (ADR 0071), so the Mac pass checks Calm
+  // alone. That nothing is lost against the original menus is proved on the phone below.
+  await withHub(path.join(scratch, "mac"), { agyReplay }, (hub) => withCalmPage(browser, hub.base, { name: "mac", shot, calm: "default" }, async (page) => {
     await page.waitFor("[data-reply-actions]", 10_000);
     await settleSurface(page);
     const calm = await calmActions(page, '[role="menu"][aria-label="Reply options"]');
-    assert.deepEqual(labels(calm.targets.map((r) => r.label)), labels(legacy.targets), "Hand off offers the same agents and personas");
-    assert.deepEqual(labels(calm.root.filter((r) => r.id !== "handoff").map((r) => r.label)), labels(legacy.more), "Reply options holds every action of the old More menu and footer");
+    assert.ok(calm.targets.length > 0, "Hand off lists agents and personas");
     assert.equal(calm.root[0].id, "handoff", "Hand off is the first row");
     await shot(page, "handoff-menu");
     // Back is a row too, and Esc closes and returns the focus to the button.
@@ -113,7 +110,6 @@ export async function replies(browser, scratch, out) {
     assert.equal(rest.review, true, "Review changes is still on the reply");
     assert.equal(rest.handoff, false, "Hand off is no longer a button on the reply");
     assert.equal(rest.modelChip, false, "the model is no longer a chip");
-    assert.equal(rest.prose, legacyProse, "the prose is the same, none of it folded");
     assert.ok(rest.foot.height >= 34 && rest.foot.height <= 36, `the footer row is ${rest.foot.height} px (mock 34)`);
     assert.equal(rest.copy.width, 29, "Copy is 29 px");
     assert.equal(rest.more.width, 29, "Reply options is 29 px");
@@ -235,10 +231,6 @@ export async function replies(browser, scratch, out) {
     await page.sleep(500);
     assert.deepEqual(await accessibilityIssues(page), [], "no accessibility findings in light");
     await shot(page, "light");
-
-    // Off again: the original reply is back at once.
-    await setCalm(page, false);
-    await until(page, `!document.querySelector("[data-reply-actions]") && Boolean(${REPLIES}.at(-1).querySelector('button[aria-label="Hand off to another agent"]'))`, 5000, "Calm UI off restores the original reply actions");
   }));
 
   // ---- iPhone, 390 x 844 ----

@@ -40,7 +40,7 @@ describe("sidebar rail persistence", () => {
     expect(readSidebarCollapsed(store)).toBe(true);
   });
 
-  it("renders collapsed slim rail with tooltips, running buddy, done indicator, search and theme", () => {
+  it("renders the collapsed Calm rail with New thread, Inbox, project initials and thread states", () => {
     const ws: WorkspaceWithMeta = {
       id: "ws-1",
       name: "Rhythm",
@@ -115,8 +115,12 @@ describe("sidebar rail persistence", () => {
     expect(html).toContain('aria-label="Rhythm"');
     expect(html).toContain("Running feature:");
     expect(html).toContain('aria-label="Finished review: Done, not reviewed. Finished, not opened yet"');
-    expect(html).toContain('aria-label="Search or jump to (⌘K)"');
-    expect(html).toContain('aria-label="Switch to light theme"');
+    // Slice 20b: the rail is only drawn on a wide window, which is always Calm. New thread and
+    // Inbox are on it; Search and Theme live in ⌘K and the menus.
+    expect(html).toContain('aria-label="New thread"');
+    expect(html).toContain('aria-label="Inbox"');
+    expect(html).not.toContain('aria-label="Search or jump to (⌘K)"');
+    expect(html).not.toContain('aria-label="Switch to light theme"');
   });
 });
 

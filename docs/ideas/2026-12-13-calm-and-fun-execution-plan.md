@@ -510,6 +510,8 @@ Stop here if a cap encourages hiding a critical signal or the measurement fixtur
 
 ### 21. Retire the old layout
 
+**20b built 2026-12-18 (ADR 0071, amended).** Luka waived the counter and VoiceOver gates on 2026-12-18. A wide window is always Calm: the switch, the collapsed legacy rail and the Mac `--legacy` QA path are gone, and an old Mac rollback is cleared once on upgrade with drafts kept. The iPhone and narrow windows keep the switch; their Calm default is the next step. `ops/qa/preflight.mjs#checkCalmBranches` keeps the number of `calmUi` branches in apps/ falling.
+
 ```text
 Run slice 21 of docs/ideas/2026-12-13-calm-and-fun-execution-plan.md only. Opus 5.5, high effort.
 Read ADR 0066, the plan's references and shared checks. Match the chosen boards. Update CU11, CU21.

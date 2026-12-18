@@ -17,7 +17,6 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 import type {
   AuthIdentity,
-  MascotState,
   PendingReviewSummary,
   ProjectColor,
   RunSnapshot,
@@ -26,7 +25,6 @@ import type {
   WorkspaceWithMeta
 } from "../types.ts";
 import type { ThreadStatusView } from "../api.ts";
-import { deriveMascotMood } from "../utils/mascot.ts";
 import { usePullToRefresh } from "../utils/pullToRefresh.ts";
 import { PROJECT_COLORS } from "../types.ts";
 import { readOpenProjects, writeOpenProjects } from "../utils/sidebarFold.ts";
@@ -45,7 +43,6 @@ import {
   type SidebarRow,
   type SidebarRowState
 } from "../utils/sidebarGroups.ts";
-import { MascotSprite } from "./MascotSprite.tsx";
 import { showNativeMenu } from "../commands/nativeMenus.ts";
 import { SidebarThreadList, StateGlyph } from "./SidebarThreadList.tsx";
 import { CalmSidebar } from "./calm/CalmSidebar.tsx";
@@ -146,22 +143,6 @@ function RailTooltip({ label: _label }: { label: string }) {
   return null;
 }
 
-function describeSidebarRun(run: RunSnapshot): { mood: MascotState; line: string } {
-  const activity = run.latestStep
-    ? [{ kind: run.latestStep.kind, title: run.latestStep.title, detail: run.latestStep.detail }]
-    : [];
-  const derived = deriveMascotMood({
-    streaming: run.status === "running",
-    activity,
-    elapsedSec: Math.max(0, Math.floor((Date.now() - Date.parse(run.startedAt)) / 1000)),
-    todos: run.todos
-  });
-  return {
-    mood: derived.state,
-    line: run.latestNarration?.text || derived.narration
-  };
-}
-
 export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
   if (props.calm && !props.collapsed) return <CalmSidebar {...props} />;
   return <LegacySidebar {...props} />;
@@ -181,7 +162,6 @@ function LegacySidebar({
   identity,
   theme,
   collapsed = false,
-  calm = false,
   onToggleCollapse,
   onGoHome,
   onSelectWorkspace,
@@ -318,11 +298,10 @@ function LegacySidebar({
     setChosenOpen((prev) => (prev === null || prev.has(activeWorkspaceId) ? prev : new Set([...prev, activeWorkspaceId])));
   }, [activeWorkspaceId, viewMode]);
 
-  // Calm: the rail lists what the open sidebar lists (Global Brain and Scratch once they hold a thread).
-  const railProjects = calm
-    ? workspaces.filter((w) => w.kind === "repo" || (viewMode === "thread" && w.id === activeWorkspaceId) || threads.some((t) => t.workspaceId === w.id))
-    : workspaces;
+  // The collapsed rail is only drawn on a wide window, which is always Calm (slice 20b): it lists
+  // what the open sidebar lists (Global Brain and Scratch once they hold a thread).
   if (collapsed) {
+    const railProjects = workspaces.filter((w) => w.kind === "repo" || (viewMode === "thread" && w.id === activeWorkspaceId) || threads.some((t) => t.workspaceId === w.id));
     // The rail shows what needs attention across every project, in the same groups.
     const railGroups = buildSidebarGroups(threads, allGroups.signals).filter((g) => g.id !== "earlier");
     const railLabel = (row: SidebarRow) => `${row.thread.title}: ${row.stateLabel}${row.line ? `. ${row.line}` : ""}`;
@@ -349,40 +328,37 @@ function LegacySidebar({
 
         {/* Scrollable icons */}
         <div className="mt-2 flex flex-1 flex-col items-center gap-1.5 overflow-y-auto overflow-x-hidden no-scrollbar px-1.5 pb-3">
-          {calm && (
-            <button
-              type="button"
-              onClick={() => onNewThread(defaultNewThreadWsId)}
-              aria-label="New thread"
-              title="New thread"
-              className="flex h-9 w-9 items-center justify-center rounded-md text-fg-3 transition-colors hover:bg-surface-hover hover:text-fg"
-            >
-              <SquarePen className="h-4 w-4" />
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => onNewThread(defaultNewThreadWsId)}
+            aria-label="New thread"
+            title="New thread"
+            className="flex h-9 w-9 items-center justify-center rounded-md text-fg-3 transition-colors hover:bg-surface-hover hover:text-fg"
+          >
+            <SquarePen className="h-4 w-4" />
+          </button>
           <div className="group/rail relative">
             <button
               type="button"
               onClick={onGoHome}
-              aria-label={calm ? "Inbox" : "Home"}
-              title={calm ? "Inbox" : "Home"}
+              aria-label="Inbox"
+              title="Inbox"
               className={`flex h-9 w-9 items-center justify-center rounded-md transition-colors ${
                 viewMode === "hub"
                   ? "bg-surface-hover text-fg"
                   : "text-fg-3 hover:bg-surface-hover hover:text-fg"
               }`}
             >
-              {calm ? <Inbox className="h-4 w-4" /> : <Home className="h-4 w-4" />}
+              <Inbox className="h-4 w-4" />
             </button>
-            <RailTooltip label={calm ? "Inbox" : "Home"} />
+            <RailTooltip label="Inbox" />
           </div>
 
           <div className="my-1 h-px w-6 bg-hairline" />
 
           {railProjects.map((ws) => {
             const active = ws.id === activeWorkspaceId && viewMode === "thread";
-            // Calm: the poses below already show each active thread, so the letter stays clean.
-            const wsState = calm ? "idle" : (projectState.get(ws.id) ?? "idle");
+            // The poses below already show each active thread, so the letter stays clean.
             const wsReviewCount = reviewCountByWorkspace.get(ws.id) ?? 0;
             const wsLabel = wsReviewCount > 0 ? `${ws.name} (${wsReviewCount} to review)` : ws.name;
             return (
@@ -403,11 +379,6 @@ function LegacySidebar({
                       <ProjectDot color={ws.color} />
                     </span>
                   )}
-                  {wsState !== "idle" && (
-                    <span aria-hidden className="absolute right-0 top-0">
-                      <StateGlyph state={wsState} calm={calm} />
-                    </span>
-                  )}
                 </button>
                 <RailTooltip label={wsReviewCount > 0 ? `${ws.name} (${wsReviewCount} to review)` : ws.name} />
               </div>
@@ -421,7 +392,6 @@ function LegacySidebar({
                 const t = row.thread;
                 const active = t.id === activeThreadId && viewMode === "thread";
                 const label = railLabel(row);
-                const run = allGroups.running.get(t.id);
                 return (
                   <div key={t.id} className="group/rail relative">
                     <button
@@ -434,18 +404,7 @@ function LegacySidebar({
                         active ? "bg-surface-hover" : "hover:bg-surface-hover"
                       }`}
                     >
-                      {calm ? (
-                        <StateGlyph state={row.state} calm />
-                      ) : run ? (
-                        <MascotSprite
-                          state={describeSidebarRun(run).mood}
-                          size={24}
-                          mode={active ? "still" : "mini"}
-                          disableBoop
-                        />
-                      ) : (
-                        <StateGlyph state={row.state} />
-                      )}
+                      <StateGlyph state={row.state} calm />
                       {row.progress && (
                         <span className="absolute -bottom-0.5 right-0 rounded-xs bg-surface-sidebar px-0.5 font-mono text-caption leading-[11px] tabular-nums text-fg-3">
                           {row.progress.done}/{row.progress.total}
@@ -460,33 +419,6 @@ function LegacySidebar({
           ))}
         </div>
 
-        {/* Bottom controls: Search (⌘K) + Theme. Calm UI keeps both in ⌘K and the menus. */}
-        {!calm && <div className="safe-pb flex flex-col items-center gap-1 pt-2">
-          <div className="group/rail relative">
-            <button
-              type="button"
-              onClick={onOpenCommandPalette}
-              aria-label="Search or jump to (⌘K)"
-              title="Search or jump to (⌘K)"
-              className="btn-icon h-9 w-9"
-            >
-              <Search className="h-4 w-4" />
-            </button>
-            <RailTooltip label="Search or jump to (⌘K)" />
-          </div>
-          <div className="group/rail relative">
-            <button
-              type="button"
-              onClick={onToggleTheme}
-              aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
-              title={theme === "dark" ? "Light theme" : "Dark theme"}
-              className="btn-icon h-9 w-9"
-            >
-              {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-            </button>
-            <RailTooltip label={theme === "dark" ? "Light theme" : "Dark theme"} />
-          </div>
-        </div>}
       </div>
     );
   }

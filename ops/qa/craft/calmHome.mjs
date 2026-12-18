@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { accessibilityIssues } from "./calm.mjs";
-import { clickDrawn, setCalm, shots, withCalmPage, withHub } from "./calmPage.mjs";
+import { clickDrawn, shots, withCalmPage, withHub } from "./calmPage.mjs";
 import { setDraft } from "../openThread.mjs";
 
 // ADR 0067, Calm slice 10e: Home B on the Mac. The bar is 646 × 130, centred on the canvas with
@@ -117,11 +117,8 @@ export async function home(browser, scratch, out) {
         assert.match(fonts.family, /Inter Home/, `${theme}: the words are in Inter`);
         assert.deepEqual(fonts.remote, [], `${theme}: no font from anywhere but this hub`);
 
-        // Off again: the old layout, and the words are still there.
-        await setCalm(page, false);
-        await page.sleep(400);
-        assert.equal(await page.evaluate(`Boolean(document.querySelector('[data-home="b"]'))`), false, `${theme}: no Home B with Calm UI off`);
-        assert.equal(await page.evaluate(`document.querySelector(${JSON.stringify(COMPOSER)})?.value ?? null`), "Two lines for Rhythm,\nand a second one.", `${theme}: the draft survived Calm UI off`);
+        // A wide window has no layout to switch back to since slice 20b (ADR 0071); the draft's
+        // trip through the switch is checked at 390 px by calm-rollback.
         notes.push(`${theme}: bar ${bar.join(",")}, 5 controls, story ends ${bar[1] - (story[1] + story[3])} px above`);
       });
     }

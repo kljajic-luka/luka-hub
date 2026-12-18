@@ -10,7 +10,10 @@ export const CALM_THEMES = ["dark", "light"];
 export const CALM_WIDTHS = [1440, 390];
 export const CALM_SURFACES = ["home", "thread"];
 
-/** Historical baseline control counts from ADR 0066 slice 01 (never relax these). */
+/**
+ * Historical baseline control counts from ADR 0066 slice 01 (never relax these). The 1440 pair is
+ * history only: the Mac legacy layout they measured was removed in slice 20b.
+ */
 export const HISTORICAL_BASELINES = {
   "home-1440": 40,
   "thread-1440": 47,
@@ -26,9 +29,12 @@ export const CALM_BUDGETS = {
   "home-390": { fixed: 6, idle: 6, active: 10, exposed: 120 }
 };
 
+/** The widths a fixture is sampled at. The legacy layout is gone at 1440 since slice 20b (ADR 0071). */
+const widthsFor = (fixture) => (fixture === "legacy" ? CALM_WIDTHS.filter((w) => w < 900) : CALM_WIDTHS);
+
 export const EXPECTED_CALM_SAMPLES = CALM_FIXTURES.flatMap((fixture) =>
   CALM_THEMES.flatMap((theme) =>
-    CALM_WIDTHS.flatMap((width) =>
+    widthsFor(fixture).flatMap((width) =>
       CALM_SURFACES.map((surface) => ({
         name: [fixture, surface, width, theme].join("-"),
         fixture,
@@ -231,7 +237,7 @@ export async function auditCalm(browser, scratch, out) {
     } catch (err) {
       const msg = `bootHub failed for ${fixture}: ${errorText(err)}`;
       for (const theme of CALM_THEMES) {
-        for (const width of CALM_WIDTHS) {
+        for (const width of widthsFor(fixture)) {
           for (const surface of CALM_SURFACES) {
             errors.push({ name: [fixture, surface, width, theme].join("-"), fixture, surface, width, theme, error: msg });
           }
@@ -242,7 +248,7 @@ export async function auditCalm(browser, scratch, out) {
 
     try {
       for (const theme of CALM_THEMES) {
-        for (const width of CALM_WIDTHS) {
+        for (const width of widthsFor(fixture)) {
           const mobile = width === 390;
           let page;
           try {

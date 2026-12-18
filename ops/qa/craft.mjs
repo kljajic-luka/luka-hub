@@ -19,7 +19,7 @@ import { messageBar } from "./craft/calmMessageBar.mjs";
 import { replies } from "./craft/calmReplies.mjs";
 import { sootScenes } from "./craft/sootScenes.mjs";
 import { home } from "./craft/calmHome.mjs";
-import { closeCalmPage, openCalmPage, setCalm } from "./craft/calmPage.mjs";
+import { closeCalmPage, openCalmPage } from "./craft/calmPage.mjs";
 import { flourishes } from "./craft/flourishes.mjs";
 import { CHECK_GROUPS, CHECKS } from "./craft/config.mjs";
 import { classifyCraftError, infraError, judgeThreadOpen, parseCraftArgs, summarizeCraftResults } from "./craft/runner.mjs";
@@ -180,12 +180,12 @@ async function runBrowser(chromeBin) {
     } catch (err) {
       throw infraError(`CDP connect failed: ${err instanceof Error ? err.message : String(err)}`, err);
     }
-    // `legacy` stores an explicit off first, only when nothing is stored, so a check that flips the layout keeps its choice; otherwise the page starts as the app does (Calm on a wide window, ADR 0071).
-    const open = async (theme, { legacy = false } = {}) => {
+    // The page starts as the app does: a wide window is always Calm (ADR 0071, slice 20b), so the
+    // Mac legacy passes these checks used to make are gone with the layout.
+    const open = async (theme) => {
       const page = await browser.page();
       await page.setViewport({ width: 1440, height: 900, mobile: false, scale: 1 });
       await page.setMedia({ theme, reducedMotion: false });
-      if (legacy) await page.addInitScript(`try { if (localStorage.getItem("calmUi") === null) localStorage.setItem("calmUi", "0"); } catch {}`);
       await page.goto(`${hub.base}/`);
       await page.waitFor("#root > *", 15_000);
       await page.sleep(900);
@@ -201,12 +201,10 @@ async function runBrowser(chromeBin) {
 
     if (CHECKS["idle-chroma"].mode !== "skip") {
       const found = [];
-      for (const legacy of [false, true]) {
-        for (const theme of ["dark", "light"]) {
-          const page = await open(theme, { legacy });
-          for (const h of await page.evaluate(fn(idleChromaInPage))) found.push(`${legacy ? "legacy " : ""}${theme} ${h.what} C=${h.chroma} ${h.el} "${h.text}"`);
-          await page.close();
-        }
+      for (const theme of ["dark", "light"]) {
+        const page = await open(theme);
+        for (const h of await page.evaluate(fn(idleChromaInPage))) found.push(`${theme} ${h.what} C=${h.chroma} ${h.el} "${h.text}"`);
+        await page.close();
       }
       record("idle-chroma", found.length === 0, `${found.length} saturated region(s) at rest`, found.length ? found.slice(0, 12) : undefined);
     }
@@ -214,13 +212,11 @@ async function runBrowser(chromeBin) {
     if (CHECKS.webfonts.mode !== "skip") {
       const requests = [];
       const faces = [];
-      for (const legacy of [false, true]) {
-        const page = await open("dark", { legacy });
-        const seen = await page.evaluate(fn(webfontsInPage));
-        requests.push(...seen.requests.map((r) => (legacy ? `legacy ${r}` : r)));
-        faces.push(...seen.faces);
-        await page.close();
-      }
+      const page = await open("dark");
+      const seen = await page.evaluate(fn(webfontsInPage));
+      requests.push(...seen.requests);
+      faces.push(...seen.faces);
+      await page.close();
       record("webfonts", requests.length === 0, `${requests.length} webfont request(s)`, requests.length || faces.length ? [...requests, ...faces.map((f) => `face ${f}`)] : undefined);
     }
 
@@ -344,7 +340,7 @@ async function runBrowser(chromeBin) {
     if (CHECKS.inspector.mode !== "skip") {
       // ADR 0048 D1 (report slice 16): the shell's keyboard toggle is instant, the toolbar's animates,
       // and {open, width} are remembered per project across a reload.
-      const page = await open("dark", { legacy: true });
+      const page = await open("dark");
       const problems = [];
       // Earlier checks share this profile's storage (keyboard-motion presses ⌥⌘I): start clean.
       await page.evaluate(`(() => { for (const k of Object.keys(localStorage)) if (k.startsWith("luka_hub_inspector:")) localStorage.removeItem(k); setTimeout(() => location.reload(), 0); return true; })()`);
@@ -392,7 +388,6 @@ async function runBrowser(chromeBin) {
       const left = await page.evaluate("window.__lukaMotion ? window.__lukaMotion.running() : 0");
       if (s?.width !== 380 || left !== 0) problems.push(`760 ms after the click: ${s?.width} px, ${left} spring(s) still running`);
       // ADR 0066 slice 04: the calm title bar keeps the same button, shortcut, width and springs.
-      await setCalm(page, true);
       await page.waitFor('[data-craft="title-menu"]', 10_000).catch(() => problems.push("Calm UI: no title menu"));
       s = await shell();
       if (s?.open !== "true" || s?.width !== 380) problems.push(`Calm UI moved the open inspector: open ${s?.open}, ${s?.width} px`);
@@ -410,7 +405,6 @@ async function runBrowser(chromeBin) {
         s = await shell();
         if (s?.open !== "true" || s?.width !== 380) problems.push(`Calm UI, a click on the button: open ${s?.open}, ${s?.width} px`);
       }
-      await setCalm(page, false);
       await page.evaluate(`(() => { for (const k of Object.keys(localStorage)) if (k.startsWith("luka_hub_inspector:")) localStorage.removeItem(k); return true; })()`);
       record("inspector", problems.length === 0, problems.length ? `${problems.length} problem(s)` : "⌥⌘I instant, toolbar springs, width and open state kept per project, the same with Calm UI on", problems.length ? problems : undefined);
       await page.close();
@@ -458,7 +452,7 @@ async function runBrowser(chromeBin) {
     if (CHECKS["changes-review"].mode !== "skip") {
       // ADR 0048 D3 and ADR 0058. "Practice streaks" changed src/streaks.ts before the hub kept
       // turn history, so its start and its turn are unknown; the repo has two uncommitted files.
-      const page = await open("dark", { legacy: true });
+      const page = await open("dark");
       const problems = [];
       const clean = `(() => { for (const k of Object.keys(localStorage)) if (k.startsWith("luka_hub_inspector:") || k.startsWith("luka_hub_viewed:")) localStorage.removeItem(k); return true; })()`;
       await page.evaluate(clean);
@@ -506,7 +500,6 @@ async function runBrowser(chromeBin) {
       // ADR 0066 slice 04: with Calm UI on the badge is still in the title bar, says the same and
       // opens the same review under a real click.
       const badgeBefore = await page.evaluate(`document.querySelector("[data-review-badge]")?.title ?? ""`);
-      await setCalm(page, true);
       await page.waitFor('[data-craft="title-menu"]', 10_000).catch(() => problems.push("Calm UI: no title menu"));
       await page.sleep(300);
       if (!(await page.evaluate(`!!document.querySelector('[data-craft="changes-review"]')`))) problems.push("Calm UI closed the open review");
@@ -544,7 +537,6 @@ async function runBrowser(chromeBin) {
           await page.waitFor('[data-craft="inspector-shell"][data-open="true"] [data-craft="changes-review"]', 10_000).catch(() => problems.push("Calm UI: Review changes on the reply did not open the review"));
         }
       }
-      await setCalm(page, false);
       await page.evaluate(clean);
       record("changes-review", problems.length === 0, problems.length ? `${problems.length} problem(s)` : "opens on This thread, an unsaved turn says so, Uncommitted matches the badge, Viewed 1 of 2, the inspector keeps its standard 340 px at 1440 and 2200, the badge and the reply's Review changes open it the same with Calm UI on", problems.length ? problems : undefined);
       await page.close();
@@ -720,7 +712,7 @@ async function runBrowser(chromeBin) {
       const problems = [];
       const notes = [];
       for (const theme of ["dark", "light"]) {
-        const page = await open(theme, { legacy: true });
+        const page = await open(theme);
         const clean = `(() => { for (const k of Object.keys(localStorage)) if (/^luka_hub_(inspector|viewed|review_comments):/.test(k)) localStorage.removeItem(k); return true; })()`;
         await page.evaluate(clean);
         notes.push(`${theme}: ring on canvas ${await page.evaluate(fn(ringOnCanvasInPage))}:1`);
@@ -764,7 +756,6 @@ async function runBrowser(chromeBin) {
         await walk("thread", 30);
         // ADR 0066 slice 06: with Calm UI on the reply's own stops (the edited file, Review
         // changes, Copy, Reply options) wear the same ring.
-        await setCalm(page, true);
         await page.waitFor("[data-reply-actions]", 10_000).catch(() => problems.push(`${theme}: Calm UI showed no reply actions`));
         await page.sleep(400);
         await page.evaluate(`(() => { document.querySelector("article[data-message-id] [data-run-footer]")?.closest("article").querySelector("button")?.focus(); return true; })()`);
@@ -779,7 +770,6 @@ async function runBrowser(chromeBin) {
         for (const want of ["Copy reply", "Reply options"]) {
           if (![...seen].some((key) => key.startsWith("calm reply") && key.includes(want))) problems.push(`${theme}: Tab did not reach ${want} with Calm UI on`);
         }
-        await setCalm(page, false);
         await page.sleep(300);
         notes.push(`${theme}: ${stops} stops, lowest ring contrast ${worst === 99 ? "n/a" : `${worst}:1`}`);
         await page.evaluate(clean);
@@ -789,19 +779,15 @@ async function runBrowser(chromeBin) {
     }
 
     if (CHECKS["sidebar-row-height"].mode !== "skip") {
-      const page = await open("dark", { legacy: true });
-      const heights = await page.evaluate(fn(sidebarRowHeightsInPage));
-      const off = heights.filter((h) => Math.abs(h - 28) > 0.5);
-      // The same gate with Calm UI on (ADR 0066 slice 11): the mock's 34 px rows, 16 px poses, one row per thread.
-      await setCalm(page, true);
+      // ADR 0066 slice 11: the mock's 34 px rows, 16 px poses, one row per thread. The legacy
+      // 28 px rows went with the Mac legacy layout (slice 20b).
+      const page = await open("dark");
       await page.waitFor("aside [data-calm-sidebar]", 10_000);
       await page.sleep(400);
       const calmHeights = await page.evaluate(fn(sidebarRowHeightsInPage));
       const calmOff = calmHeights.filter((h) => Math.abs(h - 34) > 0.5);
       const calm = await page.evaluate(fn(calmSidebarRowsInPage));
-      await setCalm(page, false);
       const problems = [
-        ...(off.length ? [`heights: ${[...new Set(off)].join(", ")}`] : []),
         ...(calmOff.length ? [`Calm UI heights: ${[...new Set(calmOff)].join(", ")}`] : []),
         ...(calm.rows === 0 ? ["Calm UI: no thread rows found"] : []),
         ...(calm.poses === 0 ? ["Calm UI: no mini Soot pose found on the seeded waiting threads"] : []),
@@ -809,8 +795,8 @@ async function runBrowser(chromeBin) {
       ];
       record(
         "sidebar-row-height",
-        heights.length > 0 && calmHeights.length > 0 && problems.length === 0,
-        heights.length ? `${heights.length} row(s), ${off.length} not 28 px; Calm UI ${calmHeights.length} row(s), ${calmOff.length} not 34 px, ${calm.poses} crisp 16 px pose(s)` : "no [data-craft=sidebar-row] rows found",
+        calmHeights.length > 0 && problems.length === 0,
+        calmHeights.length ? `Calm UI ${calmHeights.length} row(s), ${calmOff.length} not 34 px, ${calm.poses} crisp 16 px pose(s)` : "no [data-craft=sidebar-row] rows found",
         problems.length ? problems : undefined
       );
       await page.close();
@@ -873,7 +859,7 @@ async function runBrowser(chromeBin) {
     }
 
     if (CHECKS["stream-perf"].mode !== "skip") {
-      const page = await open("dark", { legacy: true });
+      const page = await open("dark");
       const res = await sendFixtureStream(page);
       const out = await page.evaluate(`(${streamPerfInPage.toString()})(${streamSeconds}, ${JSON.stringify(res.finishedIds)})`);
       await stopRun(page);
@@ -883,14 +869,12 @@ async function runBrowser(chromeBin) {
         // Calm UI's wait (ADR 0066 slice 08): the same two rules from the send on, through the
         // step at 400 ms, the ribbed line's burst from 3 s and the first words in its place.
         writeLongStream(agyReplay, { seconds: streamSeconds + 25, wordsPerSecond: 30, leadMs: 4600 });
-        const calmPage = await open("dark", { legacy: true });
+        const calmPage = await open("dark");
         await calmPage.cdp("Emulation.setFocusEmulationEnabled", { enabled: true });
-        await setCalm(calmPage, true);
         await calmPage.sleep(300);
         const sent = await sendFixtureStream(calmPage, { timed: true });
         const wait = await calmPage.evaluate(`(${calmWaitInPage.toString()})(${JSON.stringify(sent.finishedIds)}, 1000)`);
         await stopRun(calmPage);
-        await setCalm(calmPage, false);
         await calmPage.close();
         writeLongStream(agyReplay, { seconds: streamSeconds + 25, wordsPerSecond: 30 });
 
@@ -918,12 +902,12 @@ async function runBrowser(chromeBin) {
       const summaries = [];
       // The second pass is the calm reply (ADR 0066 slice 06): no line above the prose while it
       // streams, and its footer with Copy and Reply options arrives at the finish.
-      for (const calm of [false, true]) {
-      const page = await open("dark", { legacy: true });
+      // One pass since slice 20b: a wide window is always Calm, so the original bar has no pass of its own.
+      for (const calm of [true]) {
+      const page = await open("dark");
       if (calm) {
         // Silent for 3.6 s first, so the ribbed line shows and the first words take its place.
         writeLongStream(agyReplay, { seconds: streamSeconds + 45, wordsPerSecond: 60, toolEvery: 20, edits: true, leadMs: 3600 });
-        await setCalm(page, true);
         await page.sleep(300);
       }
       const res = await sendFixtureStream(page, { timed: calm });
@@ -992,7 +976,6 @@ async function runBrowser(chromeBin) {
       allProblems.push(...problems.map((p) => (calm ? `Calm UI: ${p}` : p)));
       if (summary) summaries.push(calm ? `Calm UI: ${summary}` : summary);
       await stopRun(page);
-      if (calm) await setCalm(page, false);
       await page.close();
       }
       record("stream-shift", allProblems.length === 0, allProblems.length ? `${allProblems.length} problem(s)` : summaries.join(" · "), allProblems.length ? allProblems.slice(0, 10) : undefined);
@@ -1016,11 +999,6 @@ async function runBrowser(chromeBin) {
       writeLongStream(agyReplay, { seconds: 60, wordsPerSecond: 20 });
       // The QA hub has no transcriber: say it has one, so the mic records (Chrome's fake
       // microphone). Nothing is transcribed; the check only measures where the controls sit.
-      const page = await browser.page();
-      await page.setViewport({ width: 1440, height: 900, mobile: false, scale: 1 });
-      await page.setMedia({ theme: "dark", reducedMotion: false });
-      // This first pass is the original layout (an explicit off); the Calm pass is below.
-      await page.addInitScript(`try { localStorage.setItem("calmUi", "0"); } catch {}`);
       const TRANSCRIBE_STUB = `(() => {
         const real = window.fetch.bind(window);
         window.fetch = (input, init) => {
@@ -1031,30 +1009,14 @@ async function runBrowser(chromeBin) {
           return real(input, init);
         };
       })()`;
-      await page.addInitScript(TRANSCRIBE_STUB);
-      await page.goto(`${hub.base}/`);
-      await page.waitFor("#root > *", 15_000);
-      await page.sleep(900);
       const problems = [];
       const notes = [];
       const draft = "Also update the README";
       const running = `Boolean(document.querySelector('button[aria-label="Stop generation"]'))`;
-      // Exercise the real picker, then switch between two threads on the same engine.
-      const modelChip = 'button[aria-label^="Model:"]';
-      for (const [title, model] of [["Metronome click sound", "Haiku"], ["Release checklist", "Sonnet"]]) {
-        await page.clickText(title);
-        await page.click(modelChip);
-        await page.clickText(model);
-        await page.waitFor(`button[aria-label^="Model: ${model}"]`);
-      }
-      await page.clickText("Metronome click sound");
-      await page.waitFor('button[aria-label^="Model: Haiku"]');
-      await page.goto(hub.base);
-      await page.waitFor('button[aria-label^="Model: Haiku"]');
-      await page.clickText("Release checklist");
-      await page.waitFor('button[aria-label^="Model: Sonnet"]');
+      // The original bar's pass (and its Model chip) went with the Mac legacy layout in slice 20b;
+      // a thread keeping its model is covered by apps/server/test/server.test.ts.
 
-      // The same measurements in both layouts: the original bar, then the calm one-row bar.
+      // The calm one-row bar's measurements.
       const measure = async (page, label) => {
         const controls = () => page.evaluate(fn(composerControlsInPage));
         await openFixtureThread(page);
@@ -1130,17 +1092,12 @@ async function runBrowser(chromeBin) {
         await stopRun(page);
         return { idle, voice, esc, steered };
       };
-      const { idle, voice, esc, steered } = await measure(page, "");
-      await page.close();
-
       // Calm UI (ADR 0066 slice 05): five controls at rest, and none of them moves.
-      // Its own hub: the first pass leaves a stopped run and a saved recording behind.
       const calmHub = await bootHub(path.join(scratch, "composer-calm"), { agyReplay });
       const calmPage = await browser.page();
       await calmPage.setViewport({ width: 1440, height: 900, mobile: false, scale: 1 });
       await calmPage.setMedia({ theme: "dark", reducedMotion: false });
       await calmPage.addInitScript(TRANSCRIBE_STUB);
-      await calmPage.addInitScript(`try { localStorage.setItem("calmUi", "1"); } catch {}`);
       await calmPage.goto(`${calmHub.base}/`);
       await calmPage.waitFor("#root > *", 15_000);
       await calmPage.sleep(900);
@@ -1149,7 +1106,7 @@ async function runBrowser(chromeBin) {
       if (calmLabels.length !== 4) problems.push(`Calm UI: ${calmLabels.length} buttons beside the draft, expected 4 (+, engine, dictate, send): ${calmLabels.join(", ")}`);
       const page2 = calmPage;
 
-      const summary = `${idle?.length ?? 0} controls hold their x idle → running${voice ? " → dictating" : ""}; ⏎ queued an editable chip; Esc stopped the agent in ${esc?.stopped ?? "?"} ms${steered ? "; ⌘⏎ steered" : ""}; the same with Calm UI on (${calm.idle?.length ?? 0} buttons, Esc ${calm.esc?.stopped ?? "?"} ms)`;
+      const summary = `${calm.idle?.length ?? 0} controls hold their x idle → running${calm.voice ? " → dictating" : ""}; ⏎ queued an editable chip; Esc stopped the agent in ${calm.esc?.stopped ?? "?"} ms${calm.steered ? "; ⌘⏎ steered" : ""}`;
       record("composer", problems.length === 0, problems.length ? `${problems.length} problem(s)` : summary, problems.length || notes.length ? [...problems, ...notes].slice(0, 12) : undefined);
       await page2.close();
       calmHub.child.kill("SIGKILL");
@@ -1159,7 +1116,8 @@ async function runBrowser(chromeBin) {
       // composer alone: no model, and the same words at the same pace every time (ADR 0061).
       const problems = [];
       const notes = [];
-      for (const [width, calm] of [[1440, false], [390, false], [1440, true]]) {
+      // 1440 is always Calm since slice 20b; the original bar is measured where it still lives, at 390.
+      for (const [width, calm] of [[390, false], [1440, true]]) {
         const mobile = width < 1024;
         const page = await browser.page();
         await page.setViewport({ width, height: mobile ? 844 : 900, mobile, scale: mobile ? 2 : 1 });
@@ -1230,7 +1188,7 @@ async function runBrowser(chromeBin) {
     for (const [id, runCalmCheck] of [
       ["calm-rollback", async () => {
         await rollback(browser, path.join(scratch, "rollback"), proof);
-        record("calm-rollback", true, "⌘K twice during a stream, queued chip, draft, selection and Settings reload at both widths; the default is on at 1440 and off at 390, an explicit off or on is kept, Settings and ⌘K roll back from the default");
+        record("calm-rollback", true, "⌘K twice during a stream, queued chip, draft, selection and Settings reload at 390; 1440 is always Calm with no switch, an old Mac off is cleared once with its Home draft kept, the default is off at 390 and an explicit on is kept");
       }],
       ["calm-title-bar", async () => {
         const notes = await titleBar(browser, path.join(scratch, "title-bar"), proof);

@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { readCalmUi, toggleCalmUi } from "../src/utils/calmUi.ts";
+import { isUnboundDraft, LEGACY_HOME_DRAFT, resolveDraftKey } from "../src/utils/draftRouting.ts";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -43,12 +44,17 @@ it("still rolls back in memory when storage is unavailable", () => {
 
 // ADR 0071: an absent setting is on for a wide window outside the iPhone app.
 type Page = EventTarget & Record<string, unknown>;
-function pageAt(width: number, init: { stored?: string; native?: boolean; app?: boolean } = {}) {
-  const store = new Map<string, string>(init.stored === undefined ? [] : [["calmUi", init.stored]]);
+function pageAt(width: number, init: { stored?: string; native?: boolean; app?: boolean; nav?: boolean; extra?: Record<string, string> } = {}) {
+  const store = new Map<string, string>([...(init.stored === undefined ? [] : [["calmUi", init.stored] as const]), ...Object.entries(init.extra ?? {})]);
   const lists = new Set<() => void>();
   const page: Page = Object.assign(new EventTarget(), {
     innerWidth: width,
-    localStorage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) },
+    localStorage: {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+      removeItem: (k: string) => void store.delete(k)
+    },
+    sessionStorage: { getItem: () => null, setItem: () => undefined, removeItem: () => undefined },
     matchMedia: (query: string) => ({
       get matches() {
         return query === "(max-width: 899.98px)" ? page.innerWidth < 900 : false;
@@ -57,7 +63,8 @@ function pageAt(width: number, init: { stored?: string; native?: boolean; app?: 
       removeEventListener: (_: string, fn: () => void) => void lists.delete(fn)
     }),
     ...(init.native === undefined ? {} : { __lukaNativeCalmUi: init.native }),
-    ...(init.app ? { webkit: { messageHandlers: { lukaApp: { postMessage: vi.fn() } } } } : {})
+    ...(init.app ? { webkit: { messageHandlers: { lukaApp: { postMessage: vi.fn() } } } } : {}),
+    ...(init.nav ? { __lukaNativeNav: 1 } : {})
   });
   vi.stubGlobal("window", page);
   return { page, store, resize: (w: number) => { page.innerWidth = w; lists.forEach((fn) => fn()); } };
@@ -79,14 +86,18 @@ it("defaults to on at 1440 and off at 390 when nothing is stored", async () => {
   expect(readCalmUi()).toBe(false);
 });
 
-it("never overrides an explicit choice, on or off, at any width", async () => {
+// Slice 20b: the Mac legacy layout is gone. A wide window is Calm whatever is stored, and the
+// switch works only where a legacy layout still exists: a narrow window and the iPhone app.
+it("shows Calm on a wide window whatever is stored, and keeps a narrow window's choice", async () => {
   const { readCalmUi } = await fresh();
   const wideOff = pageAt(1440, { stored: "0" });
-  expect(readCalmUi()).toBe(false);
+  expect(readCalmUi()).toBe(true);
   expect(wideOff.store.get("calmUi")).toBe("0");
   const narrowOn = pageAt(390, { stored: "1" });
   expect(readCalmUi()).toBe(true);
   expect(narrowOn.store.get("calmUi")).toBe("1");
+  pageAt(390, { stored: "0" });
+  expect(readCalmUi()).toBe(false);
 });
 
 it("treats an old or unreadable stored value as no choice and leaves it alone", async () => {
@@ -98,17 +109,22 @@ it("treats an old or unreadable stored value as no choice and leaves it alone", 
   expect(readCalmUi()).toBe(false);
 });
 
-it("keeps the iPhone app off by default and lets its Settings choice win", async () => {
+it("lets the iPhone app's Settings choice win on the phone, and an iPad's wide window is Calm", async () => {
   const { readCalmUi } = await fresh();
-  pageAt(1440, { app: true });
+  pageAt(1440, { app: true, nav: true });
   expect(readCalmUi()).toBe(false);
-  pageAt(1440, { app: true, native: false });
+  pageAt(1440, { app: true, nav: true, native: false });
   expect(readCalmUi()).toBe(false);
   pageAt(390, { app: true, native: true });
   expect(readCalmUi()).toBe(true);
+  pageAt(390, { app: true, native: false });
+  expect(readCalmUi()).toBe(false);
+  // The iPad app has no native bar, so at 900 px and wider it is a wide window like the Mac.
+  pageAt(1180, { app: true, native: false });
+  expect(readCalmUi()).toBe(true);
 });
 
-it("follows a window resize across the line until the reader chooses, then stays put", async () => {
+it("follows a window resize: Calm when wide, the stored choice when narrow", async () => {
   const { readCalmUi, toggleCalmUi } = await fresh();
   const { page, store, resize } = pageAt(1440);
   const seen: boolean[] = [];
@@ -116,24 +132,72 @@ it("follows a window resize across the line until the reader chooses, then stays
   expect(readCalmUi()).toBe(true);
   resize(390);
   expect(readCalmUi()).toBe(false);
-  resize(1440);
-  expect(readCalmUi()).toBe(true);
-  toggleCalmUi();
-  expect(store.get("calmUi")).toBe("0");
-  resize(390);
-  resize(1440);
-  expect(readCalmUi()).toBe(false);
   toggleCalmUi();
   expect(store.get("calmUi")).toBe("1");
-  expect(seen).toEqual([false, true]);
+  expect(readCalmUi()).toBe(true);
+  toggleCalmUi();
+  expect(store.get("calmUi")).toBe("0");
+  resize(1440);
+  expect(readCalmUi()).toBe(true);
+  resize(390);
+  expect(readCalmUi()).toBe(false);
+  expect(seen).toEqual([true, false]);
 });
 
-it("rolls back from the default and rolls forward again", async () => {
-  const { readCalmUi, toggleCalmUi } = await fresh();
-  const { store } = pageAt(1440);
-  toggleCalmUi();
-  expect(readCalmUi()).toBe(false);
-  expect(store.get("calmUi")).toBe("0");
+it("offers no switch on a wide window: a toggle there stores nothing and changes nothing", async () => {
+  const { readCalmUi, toggleCalmUi, calmUiSwitchable } = await fresh();
+  const { page, store, resize } = pageAt(1440);
+  const seen: boolean[] = [];
+  page.addEventListener("luka:calmUi", () => seen.push(readCalmUi()));
+  expect(calmUiSwitchable()).toBe(false);
   toggleCalmUi();
   expect(readCalmUi()).toBe(true);
+  expect(store.has("calmUi")).toBe(false);
+  expect(seen).toEqual([]);
+  resize(899);
+  expect(calmUiSwitchable()).toBe(true);
+  pageAt(1440, { app: true, nav: true, native: false });
+  expect(calmUiSwitchable()).toBe(true);
+});
+
+it("upgrades an old Mac rollback once, keeping the draft, the queue and the thread", async () => {
+  const { readCalmUi, migrateCalmUi } = await fresh();
+  const { loadComposerDrafts } = await import("../src/utils/composerDrafts.ts");
+  const drafts = JSON.stringify({ [LEGACY_HOME_DRAFT]: "words typed on the old Home", t1: "a reply in progress" });
+  const queue = JSON.stringify({ t1: [{ id: "q1", text: "queued after the run" }] });
+  const extra = { "luka-hub-composer-drafts-v1": drafts, "luka-hub-queued-texts-v1": queue, luka_last_thread_id: "t1" };
+  const { store, resize } = pageAt(1440, { stored: "0", extra });
+  const before = new Map(store);
+  migrateCalmUi();
+  expect(store.has("calmUi")).toBe(false);
+  expect(store.get("calmUiWide")).toBe("1");
+  for (const key of Object.keys(extra)) expect(store.get(key)).toBe(before.get(key));
+  expect(readCalmUi()).toBe(true);
+  // The old Home draft is shown in Calm as a draft without a project, never dropped or copied.
+  const loaded = loadComposerDrafts();
+  const home = resolveDraftKey({ calm: readCalmUi(), threadId: null, workspaceId: "ws1", drafts: loaded });
+  expect(home).toBe(LEGACY_HOME_DRAFT);
+  expect(loaded[home]).toBe("words typed on the old Home");
+  expect(isUnboundDraft(home, true)).toBe(true);
+  expect(loaded[resolveDraftKey({ calm: true, threadId: "t1", workspaceId: "ws1", drafts: loaded })]).toBe("a reply in progress");
+  // Once: a narrow window's later "0" survives the next wide launch.
+  resize(390);
+  store.set("calmUi", "0");
+  resize(1440);
+  migrateCalmUi();
+  expect(store.get("calmUi")).toBe("0");
+  resize(390);
+  expect(readCalmUi()).toBe(false);
+});
+
+it("leaves a narrow window's stored off alone and does not mark it migrated", async () => {
+  const { migrateCalmUi } = await fresh();
+  const { store } = pageAt(390, { stored: "0" });
+  migrateCalmUi();
+  expect(store.get("calmUi")).toBe("0");
+  expect(store.has("calmUiWide")).toBe(false);
+  const wideOn = pageAt(1440, { stored: "1" });
+  migrateCalmUi();
+  expect(wideOn.store.get("calmUi")).toBe("1");
+  expect(wideOn.store.get("calmUiWide")).toBe("1");
 });
