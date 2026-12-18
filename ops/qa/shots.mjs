@@ -43,7 +43,7 @@ const HELP = `Usage: node ops/qa/shots.mjs [options]
   --auto-runs          seed the auto-run ledger with sample runs
   --legacy             show the narrow legacy layout (below 900 px) instead of Calm. A wide shot is always
                        Calm: the Mac legacy layout is gone (slice 20b). Same as QA_UI=legacy
-  --calm-fixture NAME  seed the Calm UI sample (idle, active or legacy): a second project, Studio
+  --calm-fixture NAME  seed the Calm UI sample (idle, active, attention, replay or legacy): a second project, Studio
   --morning-brief      turn the watch loop on with the brief due at once (no GitHub, no push)
   --guards             seed a turn that ran out of usage, a cold thread and a warm one (slice d)
   --agy-replay FILE    replay an agy stream-json JSONL fixture instead of /usr/bin/false
