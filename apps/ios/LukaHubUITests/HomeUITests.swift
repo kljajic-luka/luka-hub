@@ -259,10 +259,15 @@ final class HomeUITests: HubUITestCase {
     idle(1)
     XCTAssertEqual(other.count, 1)
     shot("calm-link-after-away")
-    XCUIDevice.shared.press(.home)
-    idle(11)
-    app.activate()
-    wait("Home after the cutoff") { home.exists && !back.exists }
+    // Quarantined (slice 21): "Home after the cutoff" times out now and then, on main as well
+    // (paired runs in #360). It runs only with TEST_RUNNER_QA_CUTOFF=1 until it is fixed;
+    // `--boundary` (testCalmReturnBoundary) proves the real ten-minute return.
+    if ProcessInfo.processInfo.environment["QA_CUTOFF"] == "1" {
+      XCUIDevice.shared.press(.home)
+      idle(11)
+      app.activate()
+      wait("Home after the cutoff") { home.exists && !back.exists }
+    }
     app.terminate()
     app.open(firstURL)
     wait("cold link after termination", timeout: 20) { menu.count == 1 }
