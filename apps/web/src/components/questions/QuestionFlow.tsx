@@ -84,6 +84,16 @@ export function QuestionFlow({
   const rootRef = useRef<HTMLDivElement>(null);
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   const baseId = useId();
+  // The microphone is disabled while it starts and transcribes, so a failure leaves the keyboard
+  // nowhere: Esc and typing would stop working. The field, with the typed words, takes it back.
+  useEffect(() => {
+    if (!micError) return;
+    const frame = requestAnimationFrame(() => {
+      const active = document.activeElement;
+      if (!active || active === document.body) fieldRef.current?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [micError]);
 
   const count = questions.length;
   const batch = count > 1;
