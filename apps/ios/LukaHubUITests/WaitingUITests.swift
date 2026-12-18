@@ -62,6 +62,7 @@ final class WaitingUITests: HubUITestCase {
     var seen: [String] = []
     var edges: [String: CGRect] = [:]
     var n = 0
+    var ended: Date?
     let end = Date().addingTimeInterval(60)
     while Date() < end {
       let found = labels()
@@ -72,7 +73,12 @@ final class WaitingUITests: HubUITestCase {
       }
       shot(String(format: "waiting-run-%02d", n))
       n += 1
-      if !running, seen.contains("Done") || n > 40 { break }
+      // Done comes a moment after Stop gives way: look for it for five more seconds.
+      if seen.contains("Done") { break }
+      if !running {
+        ended = ended ?? Date()
+        if Date().timeIntervalSince(ended!) > 5 { break }
+      }
     }
     idle(0.8)
     shot("waiting-finished")
