@@ -1,8 +1,8 @@
 import { useSyncExternalStore } from "react";
 
 // ADR 0066, ADR 0071. A wide window has one layout, Calm: the Mac legacy layout is gone (Calm
-// slice 20b). The switch is left for the iPhone app and a narrow window, which stay legacy by
-// default until the next slice. There an explicit stored choice, on or off, always wins and is
+// slice 20b). The switch is left for the iPhone app and a narrow window, which read as Calm when
+// nothing is stored (plan slice 21). There an explicit stored choice, on or off, always wins and is
 // never overwritten, and the iPhone shell owns the preference when its Settings bridge is present.
 type CalmWindow = Window & {
   __lukaNativeCalmUi?: boolean;
@@ -38,9 +38,9 @@ export function readCalmUi(): boolean {
   if (typeof native === "boolean") return native;
   if (fallback !== undefined) return fallback;
   try {
-    return stored(w) ?? false;
+    return stored(w) ?? true;
   } catch {
-    return false;
+    return true;
   }
 }
 
@@ -105,7 +105,7 @@ function subscribe(update: () => void) {
 }
 
 export function useCalmUi() {
-  return useSyncExternalStore(subscribe, readCalmUi, () => false);
+  return useSyncExternalStore(subscribe, readCalmUi, () => true);
 }
 
 /** Whether to offer the switch at all (Settings, ⌘K, the Mac View menu): not on a wide window. */

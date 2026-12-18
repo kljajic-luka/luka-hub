@@ -121,19 +121,38 @@ export async function rollback(browser, scratch, out) {
 }
 
 /**
- * ADR 0071 and slice 20b: with nothing stored a wide window starts in Calm UI and a narrow one in
- * the old layout. A wide window offers no switch, because it has no other layout. An old Mac
- * rollback (a stored "0" on a wide window) is cleared once on upgrade, and the draft typed on the
- * old Home is still there. A narrow window's explicit choice is never overwritten.
+ * ADR 0071, slices 20b and 21: with nothing stored every window starts in Calm UI. A wide window
+ * offers no switch, because it has no other layout. An old Mac rollback (a stored "0" on a wide
+ * window) is cleared once on upgrade, and the draft typed on the old Home is still there. A narrow
+ * window's explicit choice, "0" or "1", is never overwritten, and its old Home draft is kept.
  */
 async function defaults(browser, base, shot) {
   const stored = (page) => page.evaluate('localStorage.getItem("calmUi")');
   const setting = '[role="switch"][aria-label="Calm UI"]';
-  await withCalmPage(browser, base, { name: "default-390", shot, width: 390, calm: "default", thread: false }, async (page) => {
+  const words = "Words typed on the old Home before the upgrade";
+  const oldDraft = `try { if (!sessionStorage.getItem("qa-draft")) { localStorage.setItem("luka-hub-composer-drafts-v1", ${JSON.stringify(JSON.stringify({ __hub__: words }))}); sessionStorage.setItem("qa-draft", "1"); } } catch {}`;
+  const field = 'document.querySelector(\'textarea[aria-label="Message"]\')?.value';
+  // Slice 21: a narrow window with nothing stored is Calm, writes nothing, and shows the old Home
+  // draft on the bar as a draft without a project.
+  await withCalmPage(browser, base, { name: "default-390", shot, width: 390, calm: "default", thread: false, init: oldDraft }, async (page) => {
     assert.equal(await stored(page), null, "a narrow window stores nothing by itself");
+    await page.waitFor('textarea[aria-label="Message"]');
+    assert.equal(await page.evaluate(field), words, "the old Home draft is kept");
+    await page.goto(base);
+    await page.waitFor('[data-calm-ui="true"]');
+    assert.equal(await stored(page), null);
+    // The switch is still offered here, so the default never hides its own way back.
+    await page.press("Meta+k");
+    await page.type('[role="combobox"]', "Toggle Calm UI");
+    await page.waitFor('[data-command="toggle-calm-ui"]');
+    await page.press("Escape");
+  });
+  // A stored "0" from before slice 21 stays legacy, with its Home draft where it was.
+  await withCalmPage(browser, base, { name: "explicit-off-390", shot, width: 390, calm: false, thread: false, init: oldDraft }, async (page) => {
     await page.goto(base);
     await page.waitFor('[data-calm-ui="false"]');
-    assert.equal(await stored(page), null);
+    assert.equal(await stored(page), "0");
+    assert.equal(JSON.parse(await page.evaluate('localStorage.getItem("luka-hub-composer-drafts-v1")')).__hub__, words);
   });
   await withCalmPage(browser, base, { name: "default-1440", shot, width: 1440, calm: "default" }, async (page) => {
     assert.equal(await stored(page), null, "the default writes nothing");
@@ -155,8 +174,6 @@ async function defaults(browser, base, shot) {
   });
   // Upgrade: an old Mac rollback with a draft typed on the old Home. The page opens in Calm, the
   // stored "0" is gone, it is marked done, and the words are on the bar as a draft with no project.
-  const words = "Words typed on the old Home before the upgrade";
-  const oldDraft = `try { if (!sessionStorage.getItem("qa-draft")) { localStorage.setItem("luka-hub-composer-drafts-v1", ${JSON.stringify(JSON.stringify({ __hub__: words }))}); sessionStorage.setItem("qa-draft", "1"); } } catch {}`;
   await withCalmPage(browser, base, { name: "upgrade-1440", shot, width: 1440, calm: false, expected: true, thread: false, init: oldDraft }, async (page) => {
     assert.equal(await stored(page), null, "the old Mac rollback is cleared");
     assert.equal(await page.evaluate('localStorage.getItem("calmUiWide")'), "1");

@@ -279,7 +279,7 @@ struct SettingsView: View {
   @State private var address = HubSettings.hubURL.absoluteString
   @State private var invalid = false
   @AppStorage(HubSettings.hapticsKey) private var haptics = true
-  @AppStorage(HubSettings.calmUiKey) private var calmUi = false
+  @AppStorage(HubSettings.calmUiKey) private var calmUi = true
   @AppStorage(HubSettings.soundsKey) private var sounds = false
 
   var body: some View {

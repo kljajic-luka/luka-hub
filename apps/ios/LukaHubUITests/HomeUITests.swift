@@ -49,6 +49,32 @@ final class HomeUITests: HubUITestCase {
       .withOffset(CGVector(dx: frame.midX + reachX, dy: frame.midY + reachY)).tap()
   }
 
+  /// Calm slice 21 (ADR 0071): with no Calm UI choice stored, as on a fresh install, the app opens
+  /// in Calm UI, and the way back stays in sight: Home's gear opens Settings with the switch on.
+  func testCalmIsTheDefault() throws {
+    try XCTSkipUnless(ProcessInfo.processInfo.environment["QA_CALM"] == "idle", "Use --calm idle")
+    launch(calmChoice: false)
+    let probe = app.webViews.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'CalmWeb '")).firstMatch
+    XCTAssertTrue(probe.waitForExistence(timeout: 20))
+    idle(2)
+    shot("default-portrait")
+    XCUIDevice.shared.orientation = .landscapeLeft
+    idle(2)
+    shot("default-landscape")
+    XCUIDevice.shared.orientation = .portrait
+    idle(2)
+    print("CALM-PROOF default \(probe.label)")
+    XCTAssertTrue(probe.label.contains("flag=true"), "no stored choice must read as Calm: \(probe.label)")
+    let gear = app.webViews.buttons["Settings"]
+    XCTAssertTrue(gear.waitForExistence(timeout: 5), "Home shows the Settings gear")
+    XCTAssertTrue(gear.isHittable)
+    tapAtCentre(gear)
+    let toggle = app.switches["Calm UI"].firstMatch
+    XCTAssertTrue(toggle.waitForExistence(timeout: 5), "Settings offers the Calm UI switch")
+    XCTAssertEqual(toggle.value as? String, "1")
+    shot("default-settings")
+  }
+
   /// The real native field, not another web textarea, owns its selection and newline.
   /// A keyboard, draft and destination can be checked here; this is not physical VoiceOver proof.
   func testPhoneBEditingKeepsDestinationAndNewline() throws {
@@ -233,10 +259,15 @@ final class HomeUITests: HubUITestCase {
     idle(1)
     XCTAssertEqual(other.count, 1)
     shot("calm-link-after-away")
-    XCUIDevice.shared.press(.home)
-    idle(11)
-    app.activate()
-    wait("Home after the cutoff") { home.exists && !back.exists }
+    // Quarantined (slice 21): "Home after the cutoff" times out now and then, on main as well
+    // (paired runs in #360). It runs only with TEST_RUNNER_QA_CUTOFF=1 until it is fixed;
+    // `--boundary` (testCalmReturnBoundary) proves the real ten-minute return.
+    if ProcessInfo.processInfo.environment["QA_CUTOFF"] == "1" {
+      XCUIDevice.shared.press(.home)
+      idle(11)
+      app.activate()
+      wait("Home after the cutoff") { home.exists && !back.exists }
+    }
     app.terminate()
     app.open(firstURL)
     wait("cold link after termination", timeout: 20) { menu.count == 1 }

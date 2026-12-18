@@ -1188,7 +1188,7 @@ async function runBrowser(chromeBin) {
     for (const [id, runCalmCheck] of [
       ["calm-rollback", async () => {
         await rollback(browser, path.join(scratch, "rollback"), proof);
-        record("calm-rollback", true, "⌘K twice during a stream, queued chip, draft, selection and Settings reload at 390; 1440 is always Calm with no switch, an old Mac off is cleared once with its Home draft kept, the default is off at 390 and an explicit on is kept");
+        record("calm-rollback", true, "⌘K twice during a stream, queued chip, draft, selection and Settings reload at 390; 1440 is always Calm with no switch, an old Mac off is cleared once with its Home draft kept; at 390 the default is Calm with the old Home draft and the switch, an explicit off stays legacy and an explicit on is kept");
       }],
       ["calm-title-bar", async () => {
         const notes = await titleBar(browser, path.join(scratch, "title-bar"), proof);
