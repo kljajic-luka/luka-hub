@@ -1,4 +1,4 @@
-/* global console, fetch */
+/* global console, fetch, TextDecoder */
 /**
  * The dock's main outcome, replayed end to end (ADR 0079): with Studio's long thread on screen,
  * scrolled up, an unsent draft in its message bar and another Studio thread running, Luka answers
@@ -32,7 +32,8 @@
  *     into a sheet
  *   - a lost acknowledgement: the hub stored the answer and the page never heard; the page finds
  *     it by its send id, or, when that check is lost too, reads the thread again and offers no
- *     second Send; a retried request is refused; one answer and one continuation each time
+ *     second Send; the same request again gets the first turn back, a new send id is refused; one
+ *     answer and one continuation each time
  *
  * Control (phone): no dock Reply; Home opens the oldest question's thread, whose card takes a pick
  * and a note in the phone's own message bar, once.
@@ -99,7 +100,7 @@ export default async function ({ page, width, assert, control, shot, base }) {
     const card = data.messages.find((m) => m.role === "assistant" && m.metadata?.questions?.length);
     const replies = data.messages.filter((m) => m.role === "user" && m.metadata?.questionReplyTo === card.id);
     const at = data.messages.indexOf(replies[0]);
-    return { answers: card.metadata.questionAnswers ?? null, notes: card.metadata.questionAnswerNotes ?? null, replies: replies.map((m) => m.content),
+    return { answers: card.metadata.questionAnswers ?? null, notes: card.metadata.questionAnswerNotes ?? null, replies: replies.map((m) => m.content), replyIds: replies.map((m) => m.id),
       after: at < 0 ? 0 : data.messages.slice(at + 1).filter((m) => m.role === "assistant").length, running: data.activeRun?.status === "running" };
   })()`);
   const mic = (scope = PANEL) => page.evaluate(`(() => { const b = document.querySelector('${scope} [data-question-mic]'); return b ? { phase: b.dataset.questionMic, disabled: b.disabled, title: b.title, error: document.querySelector('${scope} [data-mic-error]')?.textContent ?? null } : null; })()`);
@@ -491,8 +492,16 @@ export default async function ({ page, width, assert, control, shot, base }) {
     const body = await page.evaluate("window.__qaLostBody");
     const post = async (b) => {
       const r = await fetch(`${base}/api/chat/stream`, { method: "POST", headers: { "content-type": "application/json" }, body: b });
-      await r.body?.cancel();
-      return r.status;
+      if (!r.ok) return { status: r.status };
+      // The first event names the turn; the stream may follow a live run, so stop there.
+      const reader = r.body.getReader();
+      let text = "";
+      for (let part = await reader.read(); !part.done && !/event: run\ndata: .*\n/.test(text); part = await reader.read()) {
+        text += new TextDecoder().decode(part.value);
+      }
+      await reader.cancel();
+      const run = JSON.parse(/event: run\ndata: (.*)/.exec(text)?.[1] ?? "{}");
+      return { status: r.status, userMessageId: run.userMessageId ?? null };
     };
     const retries = { same: await post(body), fresh: await post(JSON.stringify({ ...JSON.parse(body), clientSendId: `qa-retry-${Date.now()}` })) };
     console.log(`    retried requests: ${JSON.stringify(retries)}`);
@@ -501,9 +510,10 @@ export default async function ({ page, width, assert, control, shot, base }) {
     assert.deepEqual(s.notes, { q4: "Typed from the keyboard" });
     assert.equal(s.replies.length, 1, "one stored answer");
     assert.equal(s.after, 1, "one continuation started");
-    // The card is no longer pending, so the hub refuses both; the page itself never retries an
-    // answer with the same send id (it finds a stored one by that id instead, as above).
-    assert.deepEqual([retries.same, retries.fresh], [409, 409], "a retried answer is refused, not stored again");
+    // The same send id gets the first turn back (ADR 0079 decision 3); a new one is refused, since
+    // the card is no longer pending. The page itself finds a stored answer by its id, as above.
+    assert.deepEqual(retries.same, { status: 200, userMessageId: s.replyIds[0] }, "a resent answer gets its first turn back");
+    assert.deepEqual(retries.fresh, { status: 409 }, "another send for the answered card is refused, not stored again");
     const since = Date.now();
     const stale = await until("no Reply left in the dock", `!document.querySelector("[data-row-reply], [data-project-reply]")`, 10_000)
       .catch(() => page.evaluate(`[...document.querySelectorAll("[data-row-reply], [data-project-reply]")].map((b) => b.getAttribute("aria-label"))`));
