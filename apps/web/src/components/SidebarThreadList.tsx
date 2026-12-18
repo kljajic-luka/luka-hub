@@ -167,11 +167,14 @@ function ThreadMenu({
   onToggleArchive,
   moveTargets,
   onMove,
-  beside = false
+  beside = false,
+  inGroup = false
 }: {
   thread: ThreadRecord;
   /** Reply holds the row's end: ⋯ stands just before it. */
   beside?: boolean;
+  /** Calm: ⋯ is the last of the row's hover actions, placed by their group. */
+  inGroup?: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onStartRename: () => void;
@@ -202,7 +205,7 @@ function ThreadMenu({
             // In the Mac app ⋯ opens the native menu; preventDefault keeps the popover closed.
             if (showNativeMenuFrom(e.currentTarget, threadMenuEntries({ onTogglePin, onToggleArchive, moveTargets, onMove, onStartRename, onAskDelete }, thread))) e.preventDefault();
           }}
-          className={`btn-icon btn-icon-sm absolute ${beside ? "right-[58px]" : "right-1"} top-1/2 !h-6 !w-6 -translate-y-1/2 transition-opacity focus-visible:pointer-events-auto focus-visible:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:static [@media(hover:none)]:!h-11 [@media(hover:none)]:!w-9 [@media(hover:none)]:translate-y-0 [@media(hover:none)]:opacity-70 ${
+          className={inGroup ? `btn-icon btn-icon-sm !h-6 !w-6 [@media(hover:none)]:!h-11 [@media(hover:none)]:!w-9` : `btn-icon btn-icon-sm absolute ${beside ? "right-[58px]" : "right-1"} top-1/2 !h-6 !w-6 -translate-y-1/2 transition-opacity focus-visible:pointer-events-auto focus-visible:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:static [@media(hover:none)]:!h-11 [@media(hover:none)]:!w-9 [@media(hover:none)]:translate-y-0 [@media(hover:none)]:opacity-70 ${
             open ? "pointer-events-auto opacity-100" : "pointer-events-none opacity-0"
           }`}
         >
@@ -257,6 +260,16 @@ function ThreadMenu({
 }
 
 /** One 28 px row on the Mac, 34 px with Calm UI (44 px on touch): [status slot] [title] [meta or ⋯]. */
+/** The row after this one in its list (or the one before), for the focus when this row leaves. */
+function focusNeighbourRow(from: HTMLElement) {
+  const row = from.closest<HTMLElement>('[data-craft="sidebar-row"]');
+  const list = row?.closest<HTMLElement>("[data-calm-project]") ?? row?.parentElement?.parentElement;
+  if (!row || !list) return;
+  const rows = [...list.querySelectorAll<HTMLElement>("[data-nav-row]")].filter((el) => !row.contains(el) && el.getClientRects().length > 0);
+  const after = rows.find((el) => row.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING);
+  (after ?? rows.at(-1))?.focus();
+}
+
 function ThreadRow({
   row,
   now,
@@ -379,7 +392,7 @@ function ThreadRow({
           title={calm ? undefined : rowTooltip(row)}
           data-full-title={t.title}
           data-nav-row=""
-          className={`flex h-full min-w-0 flex-1 items-center ${calm ? "rounded-md" : "rounded-sm"} text-left ${calm ? `${CALM_SLOT} ${reply ? "pr-[60px]" : "pr-[9px]"}` : "gap-2 pl-2 pr-2"}`}
+          className={`flex h-full min-w-0 flex-1 items-center ${calm ? "rounded-md" : "rounded-sm"} text-left ${calm ? `${CALM_SLOT} ${reply ? "pr-[60px] [@media(hover:hover)]:group-focus-within:pr-[144px] [@media(hover:hover)]:group-hover:pr-[144px] [@media(hover:none)]:pr-[120px]" : "pr-[9px] [@media(hover:hover)]:group-focus-within:pr-[84px] [@media(hover:hover)]:group-hover:pr-[84px] [@media(hover:none)]:pr-[48px]"}` : "gap-2 pl-2 pr-2"}`}
         >
           <StateGlyph state={row.state} calm={calm} />
           {spokenState && <span className="sr-only">{spokenState}: </span>}
@@ -455,7 +468,49 @@ function ThreadRow({
           <ArrowUpRight aria-hidden size={12} strokeWidth={2.2} />
         </button>
       )}
-      {!renaming && !confirmingDelete && (
+      {calm && !renaming && !confirmingDelete && (
+        // ADR 0079 decision 5: Pin, Archive and More where the age was, on hover or focus, before
+        // Reply and clear of it (Reply is about 60 px wide, 70 px on touch). The title gives up the
+        // room (it truncates) instead of sliding under them.
+        <div
+          data-row-actions=""
+          className={`absolute ${reply ? "right-[66px] [@media(hover:none)]:right-[78px]" : "right-[4px]"} top-1/2 flex -translate-y-1/2 items-center gap-px transition-opacity duration-[var(--dur-hover)] group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-70 ${
+            menuOpen ? "pointer-events-auto opacity-100" : "pointer-events-none opacity-0"
+          }`}
+        >
+          {onTogglePin && !t.archivedAt && (
+            <button type="button" data-row-pin aria-label={`${t.pinnedAt ? "Unpin" : "Pin"} ${t.title}`} title={t.pinnedAt ? "Unpin" : "Pin to the top of the project"}
+              onClick={onTogglePin} className="btn-icon btn-icon-sm !h-6 !w-6 [@media(hover:none)]:hidden">
+              {t.pinnedAt ? <PinOff aria-hidden className="h-3.5 w-3.5" /> : <Pin aria-hidden className="h-3.5 w-3.5" />}
+            </button>
+          )}
+          {onToggleArchive && !t.archivedAt && (
+            <button type="button" data-row-archive aria-label={`Archive ${t.title}`} title="Archive"
+              onClick={(e) => {
+                // From the keyboard the focus moves to the next row instead of falling to the page.
+                if (e.detail === 0) focusNeighbourRow(e.currentTarget);
+                onToggleArchive();
+              }} className="btn-icon btn-icon-sm !h-6 !w-6 [@media(hover:none)]:hidden">
+              <Archive aria-hidden className="h-3.5 w-3.5" />
+            </button>
+          )}
+          <ThreadMenu
+            inGroup
+            thread={t}
+            open={menuOpen}
+            onOpenChange={(open) => {
+              if (open !== menuOpen) onToggleMenu();
+            }}
+            onStartRename={onStartRename}
+            onAskDelete={onAskDelete}
+            onTogglePin={onTogglePin}
+            onToggleArchive={onToggleArchive}
+            moveTargets={moveTargets}
+            onMove={onMove}
+          />
+        </div>
+      )}
+      {!calm && !renaming && !confirmingDelete && (
         // Hover (or focus) swaps the meta for one ⋯ button; on touch it is always there.
         <ThreadMenu
           beside={Boolean(reply)}
@@ -500,6 +555,8 @@ interface SidebarThreadListProps {
   onPeek?: (row: SidebarRow | null, anchor: HTMLElement | null) => void;
   /** ADR 0079 decision 3: Reply on a row whose question waits. */
   onReply?: (thread: ThreadRecord, trigger: HTMLElement) => void;
+  /** ADR 0079 decision 7: "Find older · N" opens the project's history instead of a longer list. */
+  findOlder?: { count: number; open: (trigger: HTMLElement) => void };
 }
 
 /** The Needs you and Running sections lead with a row-sized summary: glyph, label, count (report 5.2). */
@@ -521,7 +578,8 @@ export function SidebarThreadList({
   calm = false,
   projectName,
   onPeek,
-  onReply
+  onReply,
+  findOlder
 }: SidebarThreadListProps) {
   const [showAll, setShowAll] = useState(false);
   const baseId = useId();
@@ -710,7 +768,21 @@ export function SidebarThreadList({
                 />
                 )}
               </MotionList>
-              {hiddenCount > 0 && (
+              {findOlder && findOlder.count > 0 && (
+                <button
+                  type="button"
+                  data-craft="sidebar-row"
+                  data-nav-row=""
+                  data-find-older=""
+                  aria-label={`Find older · ${findOlder.count} in ${group.label.replace(/ threads$/, "")}`}
+                  onClick={(e) => findOlder.open(e.currentTarget)}
+                  className={`my-px flex h-[var(--tap-min)] w-full items-center rounded-md text-left text-ui dock-type font-[450] text-fg-3 transition-colors hover:bg-surface-hover hover:text-fg lg:h-[var(--row-h)] ${CALM_SLOT} pr-[9px]`}
+                >
+                  <span aria-hidden className="status-slot status-slot-mini" />
+                  Find older · <span className="tabular-nums">{findOlder.count}</span>
+                </button>
+              )}
+              {!findOlder && hiddenCount > 0 && (
                 <button
                   type="button"
                   data-craft="sidebar-row"

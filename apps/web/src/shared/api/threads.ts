@@ -94,6 +94,8 @@ export async function updateThread(
     personaEngine?: PersonaEngine | "auto";
     /** ADR 0048 B4. */
     pinned?: boolean;
+    /** With `pinned: true`: put back an earlier pin time (Undo after Archive, ADR 0079). */
+    pinnedAt?: string;
     archived?: boolean;
     workspaceId?: string;
     /** `had_preference_correction` (ADR 0042 decision 14). */

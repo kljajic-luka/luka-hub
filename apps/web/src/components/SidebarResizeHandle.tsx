@@ -2,7 +2,7 @@ import { useRef } from "react";
 import { clampSidebarWidth, SIDEBAR_WIDTH_DEFAULT, SIDEBAR_WIDTH_MAX, SIDEBAR_WIDTH_MIN } from "../utils/sidebarRail.ts";
 
 /**
- * The sidebar's right edge (ADR 0048 B4): drag to resize between 220 and 360 px, arrow keys
+ * The dock's right edge (ADR 0079 decision 8): drag to resize between 270 and 460 px, arrow keys
  * nudge 8 px, a double-click restores the default. Width is saved when the drag ends.
  */
 export function SidebarResizeHandle({

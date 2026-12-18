@@ -418,7 +418,7 @@ export function App() {
   const { lookAtChanges, setScopeByThread, setMainFolderByThread, reloadChanges, changesRef, reloadThreadChanges, threadChanges, selectedChanges, gitStatus, changesScope, shownChanges, mainFolder, gitError } = useChangesState({ activeThreadId, workspaces, activeWorkspaceId, viewMode, threads });
 
   const [globalError, setGlobalError] = useState<string | null>(null);
-  const [toast, setToast] = useState<{ message: string; tone: "success" | "info" | "error" } | null>(null);
+  const [toast, setToast] = useState<{ message: string; tone: "success" | "info" | "error"; action?: { label: string; run: () => void } } | null>(null);
   const [spoken, setSpoken] = useState("");
   const spokenTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -441,7 +441,7 @@ export function App() {
       writeSidebarWidth(width);
     }
   });
-  useSpringSize(sidebarRef, sidebarCollapsed ? (nativeSidebar.native ? 0 : 56) : sidebarWidth, sidebarCollapsed);
+  useSpringSize(sidebarRef, sidebarCollapsed ? (nativeSidebar.native ? 0 : 48) : sidebarWidth, sidebarCollapsed);
   // The inspector (ADR 0048 D1): open state, width and view remembered per project.
   const { setDiffInitialFile, setDiffDrawerOpen, inspector, inspectorLayoutMode, setMobileInspectorOpen, diffDrawerOpen, mobileInspectorOpen, desktopInspectorOpen, closeMobileInspector, inspectorSheetRoot, diffInitialFile } = useInspectorShellState({ activeWorkspaceId });
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -854,7 +854,7 @@ export function App() {
 
   // `quiet`: the screen already shows the change (a queued chip, a stopped footer, the handoff
   // line), so nothing covers it; a screen reader still hears it once (ADR 0075 F38).
-  const showToast = useCallback((message: string, tone: "success" | "info" | "error" | "quiet" = "info") => {
+  const showToast = useCallback((message: string, tone: "success" | "info" | "error" | "quiet" = "info", action?: { label: string; run: () => void }) => {
     if (tone === "quiet") {
       if (spokenTimerRef.current !== null) window.clearTimeout(spokenTimerRef.current);
       setSpoken(message);
@@ -865,11 +865,12 @@ export function App() {
       return;
     }
     if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
-    setToast({ message, tone });
+    setToast({ message, tone, ...(action ? { action } : {}) });
+    // An action (Undo) stays long enough to reach for it.
     toastTimerRef.current = window.setTimeout(() => {
       setToast(null);
       toastTimerRef.current = null;
-    }, tone === "error" ? 5500 : 3200);
+    }, action ? 6000 : tone === "error" ? 5500 : 3200);
   }, []);
 
   const showBriefVerdictSaved = useCallback((message: string) => {
@@ -1819,7 +1820,7 @@ export function App() {
 
   // ADR 0048 B4: pin, archive and move. Optimistic, rolled back with a plain message if the hub says no.
   const patchThreadFlags = useCallback(
-    async (threadId: string, patch: { pinned?: boolean; archived?: boolean; workspaceId?: string }, failed: string) => {
+    async (threadId: string, patch: { pinned?: boolean; pinnedAt?: string; archived?: boolean; workspaceId?: string }, failed: string) => {
       const before = threadsRef.current.find((t) => t.id === threadId);
       if (!before) return;
       const at = new Date().toISOString();
@@ -1829,8 +1830,8 @@ export function App() {
             ? t
             : {
                 ...t,
-                ...(patch.pinned !== undefined ? { pinnedAt: patch.pinned ? at : null } : {}),
                 ...(patch.archived !== undefined ? { archivedAt: patch.archived ? at : null, ...(patch.archived ? { pinnedAt: null } : {}) } : {}),
+                ...(patch.pinned !== undefined ? { pinnedAt: patch.pinned ? patch.pinnedAt ?? at : null } : {}),
                 ...(patch.workspaceId ? { workspaceId: patch.workspaceId } : {})
               }
         )
@@ -1853,8 +1854,17 @@ export function App() {
   );
   const handleArchiveThread = useCallback(
     (threadId: string, archived: boolean) => {
+      // Archiving unpins: Undo puts the pin back with its old time, so the row returns to its place
+      // among the pins (ADR 0079 decision 5).
+      const pinnedAt = threadsRef.current.find((t) => t.id === threadId)?.pinnedAt ?? null;
       void patchThreadFlags(threadId, { archived }, archived ? "Couldn't archive the thread" : "Couldn't restore the thread").then((saved) => {
-        if (saved && archived) showToast(`Archived “${saved.title}”. Filter the sidebar to find it again.`, "success");
+        if (!saved || !archived) return;
+        showToast(`Archived “${saved.title}”.`, "success", {
+          label: "Undo",
+          run: () => {
+            void patchThreadFlags(threadId, { archived: false, ...(pinnedAt ? { pinned: true, pinnedAt } : {}) }, "Couldn't restore the thread");
+          }
+        });
       });
     },
     [patchThreadFlags, showToast]
@@ -5871,7 +5881,7 @@ export function App() {
   return (
     <OutputDelete.Provider value={removeOutput}>
     <div data-calm-ui={calmUi} className="studio-shell flex w-full overflow-hidden bg-surface-canvas text-fg">
-      {/* Desktop sidebar: shown from 900 px, hidden (drawer) below (ADR 0048 B4); 220–360 px, remembered. */}
+      {/* Desktop sidebar: shown from 900 px, hidden (drawer) below (ADR 0048 B4); 270 to 460 px, remembered (ADR 0079). */}
       <aside
         ref={sidebarRef}
         className={`safe-pt relative z-20 hidden shrink-0 flex-col min-[900px]:flex ${nativeSidebar.native ? "" : "bg-surface-sidebar hairline-r"}`}
@@ -6265,11 +6275,21 @@ export function App() {
         {reply.panel}
         <div role="status" aria-atomic="true" className="content-lane pointer-events-none fixed inset-x-0 top-[calc(env(safe-area-inset-top)+60px)] z-[70] flex justify-center px-4">
           {toast && (
-            <div className="flex min-w-0 max-w-md items-center gap-2.5 rounded-xl bg-surface-overlay px-4 py-2.5 text-ui font-medium text-fg shadow-[var(--shadow-elevated)] anim-toast" data-motion="ambient">
+            <div className={`flex min-w-0 max-w-md items-center gap-2.5 rounded-xl bg-surface-overlay px-4 py-2.5 text-ui font-medium text-fg shadow-[var(--shadow-elevated)] anim-toast ${toast.action ? "pointer-events-auto" : ""}`} data-motion="ambient">
               {toast.tone === "success" ? <Check className="h-4 w-4 shrink-0 text-success-fg" aria-hidden />
                 : toast.tone === "error" ? <AlertTriangle className="h-4 w-4 shrink-0 text-danger-fg" aria-hidden />
                 : <Info className="h-4 w-4 shrink-0 text-fg-3" aria-hidden />}
               <span className="min-w-0 [overflow-wrap:anywhere]">{toast.message}</span>
+              {toast.action && (
+                <button type="button" data-toast-action className="-my-1 ml-1 shrink-0 rounded-md px-2 py-1 text-ui font-semibold text-accent-fg hover:bg-surface-hover"
+                  onClick={() => {
+                    const run = toast.action!.run;
+                    setToast(null);
+                    run();
+                  }}>
+                  {toast.action.label}
+                </button>
+              )}
             </div>
           )}
         </div>

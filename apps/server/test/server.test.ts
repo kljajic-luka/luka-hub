@@ -2276,6 +2276,12 @@ describe("HTTP/SSE Hono server", () => {
     const archived = (await (await patch({ archived: true })).json()) as { thread: { archivedAt: string | null; pinnedAt: string | null } };
     expect(archived.thread).toMatchObject({ pinnedAt: null });
     expect(archived.thread.archivedAt).toBeTruthy();
+    // Undo (ADR 0079 decision 5): one request restores it with its earlier pin time.
+    const undone = (await (await patch({ archived: false, pinned: true, pinnedAt: pinned.thread.pinnedAt })).json()) as { thread: { archivedAt: string | null; pinnedAt: string | null } };
+    expect(undone.thread).toEqual(expect.objectContaining({ archivedAt: null, pinnedAt: pinned.thread.pinnedAt }));
+    expect((await patch({ pinned: true, pinnedAt: "soon" })).status).toBe(400);
+    expect((await patch({ pinned: true, pinnedAt: new Date(Date.now() + 86_400_000).toISOString() })).status).toBe(400);
+    await patch({ archived: true });
     expect((await patch({ workspaceId: "nowhere" })).status).toBe(404);
     const moved = (await (await patch({ workspaceId: "scratch", archived: false })).json()) as { thread: { workspaceId: string; mode: string; archivedAt: string | null } };
     expect(moved.thread).toMatchObject({ workspaceId: "scratch", mode: "ask", archivedAt: null });

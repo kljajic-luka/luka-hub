@@ -2,7 +2,7 @@ import { ArrowUpRight, ChevronRight, Inbox, ListFilter, MoreHorizontal, PanelLef
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { PROJECT_COLORS, type PendingReviewSummary, type ProjectColor, type RunSnapshot } from "../../types.ts";
 import { showNativeMenu, showNativeMenuFrom, type MenuEntry } from "../../commands/nativeMenus.ts";
-import { calmProjectStates, calmProjects, CALM_STATE_WORD, listedCalmProjects } from "../../utils/calmSidebar.ts";
+import { calmProjectStates, calmProjects, CALM_STATE_WORD, listedCalmProjects, visibleCalmRows } from "../../utils/calmSidebar.ts";
 import { THREAD_CUE } from "../../utils/firstRun.ts";
 import { readOpenProjects, writeOpenProjects } from "../../utils/sidebarFold.ts";
 import { classifySidebarRow, formatShortAge, type SidebarGroup, type SidebarRow, type SidebarSignals } from "../../utils/sidebarGroups.ts";
@@ -11,6 +11,7 @@ import { SidebarThreadList, StateGlyph } from "../SidebarThreadList.tsx";
 import type { WorkspaceSidebarProps } from "../WorkspaceSidebar.tsx";
 import { Menu, MenuItem, MenuSeparator } from "./Menu.tsx";
 import { useRevealProject } from "../../hooks/useRevealProject.ts";
+import { ProjectHistory } from "./ProjectHistory.tsx";
 
 /** Reply on a folded project's row, just before its + (ADR 0079 decision 3). */
 const REPLY_CHIP =
@@ -88,6 +89,11 @@ export function CalmSidebar({
   const filterRef = useRef<HTMLInputElement>(null);
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const [replyMenuFor, setReplyMenuFor] = useState<string | null>(null);
+  // ADR 0079 decision 7: one project's history in the dock; the list under it keeps its folds and scroll.
+  const [historyFor, setHistoryFor] = useState<string | null>(null);
+  // The list hides while the history is open; its scroll is put back on the way out.
+  const scroller = useRef<HTMLDivElement>(null);
+  const listScroll = useRef(0);
   // ADR 0079 decision 1: the paused-on row's full title, state and detail, at the dock's edge.
   const [peek, setPeek] = useState<{ row: SidebarRow; atTop: boolean; projectName?: string } | null>(null);
   const showPeek = (projectName?: string) => (row: SidebarRow | null, anchor: HTMLElement | null) => {
@@ -145,10 +151,15 @@ export function CalmSidebar({
     return out;
   }, [viewMode, activeWorkspaceId]);
   const openProjects = chosenOpen ?? autoOpen;
+  // The project just opened by hand: only its rows fold in, never every list on load or on the
+  // way back from a project's history (a hidden list replays its animation when shown again).
+  const [foldingIn, setFoldingIn] = useState<string | null>(null);
   const toggleProject = (id: string, open?: boolean) => {
     const next = new Set(openProjects);
-    if (open ?? !next.has(id)) next.add(id);
-    else next.delete(id);
+    if (open ?? !next.has(id)) {
+      if (!next.has(id)) setFoldingIn(id);
+      next.add(id);
+    } else next.delete(id);
     writeOpenProjects(next);
     setChosenOpen(next);
   };
@@ -207,8 +218,28 @@ export function CalmSidebar({
   };
 
   const rowActions = { onPinThread, onArchiveThread, onMoveThread, moveTargets };
-  const threadList = (group: SidebarGroup, limit?: number, projectName?: string) => (
+  /** The threads a project's dock list leaves out: older idle ones, and its archived ones. */
+  const olderOf = (wsId: string, rows: SidebarRow[]) => {
+    const { visible } = visibleCalmRows(rows, PROJECT_ROW_LIMIT, viewMode === "thread" ? activeThreadId : null);
+    const shown = new Set(visible.map((r) => r.thread.id));
+    const archived = threads.filter((t) => t.workspaceId === wsId && t.archivedAt && !t.autoRunId)
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    return [...rows.filter((r) => !shown.has(r.thread.id)).map((r) => r.thread), ...archived];
+  };
+  /** Back to the list at its old scroll; Esc also puts the focus back on Find older. */
+  const leaveHistory = (focusBack: boolean) => {
+    const id = historyFor;
+    setHistoryFor(null);
+    requestAnimationFrame(() => {
+      if (scroller.current) scroller.current.scrollTop = listScroll.current;
+      if (focusBack) root.current?.querySelector<HTMLElement>(`[data-calm-project="${CSS.escape(id ?? "")}"] [data-find-older]`)?.focus({ preventScroll: true });
+    });
+  };
+  // A project that leaves while its history is open (deleted, moved away) gives the list back.
+  const historyProject = historyFor ? projects.find((p) => p.workspace.id === historyFor) : undefined;
+  const threadList = (group: SidebarGroup, limit?: number, projectName?: string, findOlder?: { count: number; open: (trigger: HTMLElement) => void }) => (
     <SidebarThreadList
+      findOlder={findOlder}
       calm
       groups={[group]}
       headerless
@@ -264,7 +295,23 @@ export function CalmSidebar({
         </nav>
       </div>
 
-      <div className="thin-scroll flex-1 overflow-y-auto px-[10px] pb-4 pt-[30px]" onScroll={() => peek && setPeek(null)}>
+      {historyProject && (
+        <div className="flex min-h-0 flex-1 flex-col px-[10px] pb-2 pt-[14px]">
+          <ProjectHistory
+            projectId={historyProject.workspace.id}
+            projectName={historyProject.workspace.name}
+            threads={threads.filter((t) => t.workspaceId === historyProject.workspace.id)}
+            older={olderOf(historyProject.workspace.id, historyProject.rows)}
+            activeThreadId={viewMode === "thread" ? activeThreadId : null}
+            onSelect={(t) => {
+              leaveHistory(false);
+              onSelectThread(t);
+            }}
+            onClose={() => leaveHistory(true)}
+          />
+        </div>
+      )}
+      <div ref={scroller} hidden={Boolean(historyProject)} className="thin-scroll flex-1 overflow-y-auto px-[10px] pb-4 pt-[30px]" onScroll={() => peek && setPeek(null)}>
         <section aria-label="Projects">
           <div className="group relative mb-[4px] flex h-[16.5px] items-center pl-[10px]">
             <h2 className="text-caption font-[550] text-fg-3">Projects</h2>
@@ -384,7 +431,7 @@ export function CalmSidebar({
                           aria-hidden
                           size={13}
                           strokeWidth={1.8}
-                          className={`shrink-0 text-fg transition-transform duration-[var(--dur-hover)] ${isOpen ? "rotate-90" : ""}`}
+                          className={`shrink-0 text-fg transition-transform duration-[var(--dur-fold)] ${isOpen ? "rotate-90" : ""}`}
                         />
                         <span className="min-w-0 flex-1 truncate font-[550] text-fg">{ws.name}</span>
                         {ws.color && (
@@ -537,7 +584,14 @@ export function CalmSidebar({
                           </div>
                         </div>
                       ) : (
-                        threadList({ id: `project:${ws.id}`, label: `${ws.name} threads`, rows }, PROJECT_ROW_LIMIT, ws.name)
+                        <div className={foldingIn === ws.id ? "dock-fold-in" : undefined} onAnimationEnd={(e) => e.target === e.currentTarget && setFoldingIn(null)}>{threadList({ id: `project:${ws.id}`, label: `${ws.name} threads`, rows }, PROJECT_ROW_LIMIT, ws.name, {
+                          count: olderOf(ws.id, rows).length,
+                          open: () => {
+                            setPeek(null);
+                            listScroll.current = scroller.current?.scrollTop ?? 0;
+                            setHistoryFor(ws.id);
+                          }
+                        })}</div>
                       ))}
                   </div>
                 );

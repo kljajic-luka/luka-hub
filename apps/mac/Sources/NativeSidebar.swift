@@ -23,7 +23,8 @@ final class NativeSidebar: NSObject {
     set { UserDefaults.standard.set(newValue, forKey: "nativeSidebar") }
   }
   static let windowName = "luka-sidebar"
-  static let widths: ClosedRange<CGFloat> = 220...360
+  /// The dock's range and starting width (ADR 0079 decision 8), the same as the page's.
+  static let widths: ClosedRange<CGFloat> = 270...460
 
   private unowned let page: WKWebView
   private let split = NSSplitViewController()
@@ -33,7 +34,7 @@ final class NativeSidebar: NSObject {
   private let host = NSVisualEffectView()
   private(set) var child: WKWebView?
   /// In the page's CSS px, so it keeps its share of the page when the page is zoomed.
-  private var width: CGFloat = 264
+  private var width: CGFloat = 350
   private var collapseObservation: NSKeyValueObservation?
   /// What the page asked for; a collapse it did not ask for came from the divider.
   private var wantsCollapsed = true

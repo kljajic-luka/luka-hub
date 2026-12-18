@@ -1,5 +1,5 @@
 /**
- * Sidebar behaviours (ADR 0048 B4, report slice 8): pinned, archive and filter, width 220–360
+ * Sidebar behaviours (ADR 0048 B4, report slice 8): pinned, archive and filter, width 270–460 (ADR 0079)
  * remembered, ⌃⌘S, and auto-hide below 900 px.
  *
  *   node ops/qa/shots.mjs --script ops/qa/scripts/sidebar-behaviours.mjs --route /
@@ -39,16 +39,16 @@ export default async function ({ page, width, assert, control }) {
   if (!desktop) return;
 
   const asideWidth = () => page.evaluate(`Math.round(document.querySelector("aside").getBoundingClientRect().width)`);
-  await control("the sidebar resizes between 220 and 360 px and remembers its width", async () => {
+  await control("the sidebar resizes between 270 and 460 px and remembers its width", async () => {
     const start = await asideWidth();
     const edge = await page.evaluate(`(() => { const r = document.querySelector('[data-craft="sidebar-resize"]').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + 300 }; })()`);
     await page.drag(edge, { x: edge.x + 60, y: edge.y });
-    assert.equal(await asideWidth(), Math.min(360, start + 60));
+    assert.equal(await asideWidth(), Math.min(460, start + 60));
     await page.drag({ x: edge.x + 60, y: edge.y }, { x: edge.x + 400, y: edge.y });
-    assert.equal(await asideWidth(), 360);
-    await page.drag({ x: edge.x + 360 - start, y: edge.y }, { x: 10, y: edge.y });
-    assert.equal(await asideWidth(), 220);
-    assert.equal(await page.evaluate(`localStorage.getItem("luka_hub_sidebar_width")`), "220");
+    assert.equal(await asideWidth(), 460);
+    await page.drag({ x: edge.x + 460 - start, y: edge.y }, { x: 10, y: edge.y });
+    assert.equal(await asideWidth(), 270);
+    assert.equal(await page.evaluate(`localStorage.getItem("luka_hub_sidebar_width")`), "270");
     await page.evaluate(`localStorage.setItem("luka_hub_sidebar_width", "300"); location.reload(); true`);
     await page.waitFor('aside [data-craft="sidebar-resize"]', 15_000);
     assert.equal(await asideWidth(), 300);
@@ -59,10 +59,10 @@ export default async function ({ page, width, assert, control }) {
   await control("⌃⌘S folds the sidebar to its rail and back", async () => {
     await page.press("Control+Meta+s");
     await page.sleep(400);
-    assert.equal(await asideWidth(), 56);
+    assert.equal(await asideWidth(), 48);
     await page.press("Control+Meta+s");
     await page.sleep(400);
-    assert.equal(await asideWidth(), 264);
+    assert.equal(await asideWidth(), 350);
   });
 
   await control("the sidebar hides below 900 px and returns at 900", async () => {

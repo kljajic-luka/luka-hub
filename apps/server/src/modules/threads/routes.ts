@@ -208,6 +208,8 @@ export function registerThreadEditRoutes(
       personaEngine?: string | null;
       /** ADR 0048 B4: pin to the sidebar, archive, or move to another project. */
       pinned?: boolean;
+      /** With `pinned: true`: the pin's earlier time, so Undo after Archive keeps the pins' order (ADR 0079 decision 5). */
+      pinnedAt?: string;
       archived?: boolean;
       workspaceId?: string;
       /** The Brainstorm chip (ADR 0042): a walk gets the End-of-Walk Say-Back. */
@@ -222,6 +224,7 @@ export function registerThreadEditRoutes(
       throw new HttpError(400, "mode must be 'ask' or 'edit'");
     }
     const titlePrompt = readOptionalString(body.titlePrompt, "titlePrompt");
+    const pinTime = body.pinned === true ? readPinTime(body.pinnedAt) : undefined;
     const current = db.getThread(id);
     if (!current) throw new HttpError(404, `Unknown thread: ${id}`);
     if (body.workspaceId !== undefined && body.workspaceId !== current.workspaceId) {
@@ -238,7 +241,7 @@ export function registerThreadEditRoutes(
     if (body.kind === "brainstorm" || body.kind === "execution") db.setThreadKind(id, body.kind);
     if (typeof body.archived === "boolean") db.setThreadArchived(id, body.archived);
     if (typeof body.preferenceCorrection === "boolean") db.setThreadPreferenceCorrection(id, body.preferenceCorrection);
-    if (typeof body.pinned === "boolean") db.setThreadPinned(id, body.pinned);
+    if (typeof body.pinned === "boolean") db.setThreadPinned(id, body.pinned, pinTime);
     const explicitTitle = body.title?.trim().replace(/\s+/g, " ").slice(0, 120);
     const promptTitle = !explicitTitle && titlePrompt && current.title === "New thread" && current.titleSource !== "manual"
       ? fallbackThreadTitle(titlePrompt)
@@ -278,4 +281,12 @@ export function registerThreadEditRoutes(
     void history.forget(id, saved);
     return c.json({ ok: true });
   });
+}
+
+/** An earlier pin time to put back: a real moment, not in the future. */
+function readPinTime(value: unknown): string | undefined {
+  if (value === undefined) return undefined;
+  const at = typeof value === "string" ? Date.parse(value) : Number.NaN;
+  if (Number.isNaN(at) || at > Date.now()) throw new HttpError(400, "pinnedAt must be an earlier ISO time");
+  return new Date(at).toISOString();
 }
