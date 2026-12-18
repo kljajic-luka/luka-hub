@@ -1,3 +1,3 @@
-Dock and Reply (ADR 0079): slice 4 is next, Reply on waiting rows and folded projects, answered in a panel beside the dock; then row actions with Find older, then width with motion. Opus 5.5 high. The design reference is kept privately by Luka.
+Dock and Reply (ADR 0079): slice 5 is next, Pin, Archive and More on rows with a real Undo, and Find older in a project's history; then width with motion. Opus 5.5 high. The design reference is kept privately by Luka.
 
-Slice 3 built real dictation into a question with the message bar's recorder: one recorder at a time across the hub, Cancel discards the recording without upload, and stop keeps the words editable in the field.
+Slice 4 built Reply on waiting rows and folded projects (a chooser in Inbox order when several wait), answered in a 460px panel beside the dock or a sheet on narrow screens. It sends through the in-thread answer path and never changes the thread on screen.

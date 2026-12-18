@@ -137,7 +137,9 @@ export function calmSidebarRowsInPage() {
     // Rows sit on rem spacing, so a pose may start between pixels; crisp edges keep each cell one pixel.
     if (pose.getAttribute("shape-rendering") !== "crispEdges") problems.push(`"${name}": pose is not drawn with crisp edges`);
     const words = row.querySelector("[data-row-meta]")?.textContent.trim() ?? "";
-    if (!/^(now|\d.*|[A-Z][a-z]{2} \d+)$/.test(words)) problems.push(`"${name}" shows "${words}", not an age or a clock`);
+    // ADR 0079 decision 3: a waiting question shows an amber Reply where the age was.
+    const reply = state === "needs-you" && row.querySelector("[data-row-reply]")?.textContent.trim() === "Reply";
+    if (!reply && !/^(now|\d.*|[A-Z][a-z]{2} \d+)$/.test(words)) problems.push(`"${name}" shows "${words}", not an age, a clock or Reply`);
     const spoken = row.querySelector("button[data-full-title]")?.textContent ?? "";
     if (!spoken.startsWith(`${WORD[state]}: `)) problems.push(`"${name}" is ${state} and its accessible name does not say so`);
   }

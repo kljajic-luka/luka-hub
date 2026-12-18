@@ -59,6 +59,8 @@ export interface SidebarRow {
   diff?: { additions: number; deletions: number; partial?: boolean };
   /** The agent may read but not change files (Ask mode). */
   readOnly: boolean;
+  /** A question waits for an answer (ADR 0079 decision 3): Reply stands where the age was. Not a plan. */
+  reply?: true;
 }
 
 export interface SidebarGroup {
@@ -161,7 +163,8 @@ export function classifySidebarRow(thread: ThreadRecord, s: SidebarSignals): Sid
           : q?.question
             ? `Asks: ${clean(q.question)}`
             : "Asks you a question";
-      return { ...base, line, since: status?.since ?? q?.askedAt ?? thread.updatedAt };
+      const reply = status?.reason !== "plan" && (status?.reason === "question" || Boolean(q));
+      return { ...base, line, since: status?.since ?? q?.askedAt ?? thread.updatedAt, ...(reply ? { reply: true as const } : {}) };
     }
     case "error":
       return { ...base, line: withExtras(clean(status?.reason) || "The run failed"), since: status?.since ?? thread.updatedAt };

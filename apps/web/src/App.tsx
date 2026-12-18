@@ -76,6 +76,7 @@ import { OutputDelete } from "./components/RunOutputs.tsx";
 import { MessageList } from "./components/MessageList.tsx";
 import { useAutoRunPage } from "./hooks/useAutoRunPage.ts";
 import { useDraftReturn } from "./hooks/useDraftReturn.ts";
+import { useReplyPanel } from "./hooks/useReplyPanel.tsx";
 import { LatestDock } from "./components/thread/ThreadReading.tsx";
 import { useThreadScrollLock } from "./hooks/useThreadScrollLock.ts";
 import { nextNeedsYou, postNeedsYouBadge, statusQueues } from "./utils/needsYou.ts";
@@ -3943,6 +3944,24 @@ export function App() {
     [accountsState.accounts, selectedAgent, telemetry?.agents]
   );
 
+  // ADR 0079 decision 3: Reply beside the dock answers a thread that is not on screen.
+  const reply = useReplyPanel({
+    threads,
+    workspaces,
+    messagesByThread,
+    loadThreadMessages,
+    answer: handleAnswerQuestions,
+    sendTargetsFor: (thread) => sendTargets({
+      current: getAgentForThread(thread),
+      accounts: accountsState.accounts,
+      isAvailable: (id) => telemetry?.agents.find((a) => a.id === id)?.available ?? false
+    }),
+    dockRef: sidebarRef,
+    sheet: narrow,
+    openThread: (thread) => void handleSelectThread(thread),
+    announce: (message) => showToast(message, "success")
+  });
+
   const handleHandoff = useCallback(
     async (msg: ThreadMessage, targetAgent: string, targetPersona?: string) => {
       const targetThread =
@@ -5764,6 +5783,18 @@ export function App() {
       draftDestination={homeB ? activeWorkspaceId : null}
       newDraftIn={draftReturn.returnTarget && viewMode === "thread" && !activeThreadId ? activeWorkspaceId : null}
       onFocusDraft={() => composerRef.current?.focus()}
+      onReply={(thread, trigger) => {
+        // The thread on screen already shows its card: Reply goes there instead of a second copy.
+        if (thread.id === activeThreadIdRef.current && viewModeRef.current === "thread") {
+          const card = [...document.querySelectorAll<HTMLElement>('[data-question-card="true"]')].at(-1);
+          if (card) {
+            card.scrollIntoView({ block: "nearest" });
+            (card.querySelector<HTMLElement>("button[data-option][aria-pressed=true], button[data-option], textarea") ?? card).focus({ preventScroll: true });
+            return;
+          }
+        }
+        reply.open(thread, trigger);
+      }}
       onSelectThread={(t) => {
         void handleSelectThread(t);
       }}
@@ -6213,6 +6244,7 @@ export function App() {
           </div>
         )}
 
+        {reply.panel}
         <div role="status" aria-atomic="true" className="content-lane pointer-events-none fixed inset-x-0 top-[calc(env(safe-area-inset-top)+60px)] z-[70] flex justify-center px-4">
           {toast && (
             <div className="flex min-w-0 max-w-md items-center gap-2.5 rounded-xl bg-surface-overlay px-4 py-2.5 text-ui font-medium text-fg shadow-[var(--shadow-elevated)] anim-toast" data-motion="ambient">
