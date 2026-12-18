@@ -1,0 +1,4 @@
+{
+  "about": "Code under apps/ (tests excluded) that reads the Calm UI switch: calmUi, useCalmUi or readCalmUi. It may only fall (Calm slice 20b, ADR 0071). preflight fails when it rises; when it falls, lower max to the new count.",
+  "max": 66
+}
