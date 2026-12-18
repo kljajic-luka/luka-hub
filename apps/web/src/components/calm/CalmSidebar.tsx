@@ -151,10 +151,15 @@ export function CalmSidebar({
     return out;
   }, [viewMode, activeWorkspaceId]);
   const openProjects = chosenOpen ?? autoOpen;
+  // The project just opened by hand: only its rows fold in, never every list on load or on the
+  // way back from a project's history (a hidden list replays its animation when shown again).
+  const [foldingIn, setFoldingIn] = useState<string | null>(null);
   const toggleProject = (id: string, open?: boolean) => {
     const next = new Set(openProjects);
-    if (open ?? !next.has(id)) next.add(id);
-    else next.delete(id);
+    if (open ?? !next.has(id)) {
+      if (!next.has(id)) setFoldingIn(id);
+      next.add(id);
+    } else next.delete(id);
     writeOpenProjects(next);
     setChosenOpen(next);
   };
@@ -426,7 +431,7 @@ export function CalmSidebar({
                           aria-hidden
                           size={13}
                           strokeWidth={1.8}
-                          className={`shrink-0 text-fg transition-transform duration-[var(--dur-hover)] ${isOpen ? "rotate-90" : ""}`}
+                          className={`shrink-0 text-fg transition-transform duration-[var(--dur-fold)] ${isOpen ? "rotate-90" : ""}`}
                         />
                         <span className="min-w-0 flex-1 truncate font-[550] text-fg">{ws.name}</span>
                         {ws.color && (
@@ -579,14 +584,14 @@ export function CalmSidebar({
                           </div>
                         </div>
                       ) : (
-                        threadList({ id: `project:${ws.id}`, label: `${ws.name} threads`, rows }, PROJECT_ROW_LIMIT, ws.name, {
+                        <div className={foldingIn === ws.id ? "dock-fold-in" : undefined} onAnimationEnd={(e) => e.target === e.currentTarget && setFoldingIn(null)}>{threadList({ id: `project:${ws.id}`, label: `${ws.name} threads`, rows }, PROJECT_ROW_LIMIT, ws.name, {
                           count: olderOf(ws.id, rows).length,
                           open: () => {
                             setPeek(null);
                             listScroll.current = scroller.current?.scrollTop ?? 0;
                             setHistoryFor(ws.id);
                           }
-                        })
+                        })}</div>
                       ))}
                   </div>
                 );

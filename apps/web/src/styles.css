@@ -87,10 +87,25 @@
 .dock-settle {
   animation: dock-settle var(--dur-settle) var(--ease-out);
 }
+/* A project opening (ADR 0079 decision 8): its rows arrive with the chevron's turn. */
+@keyframes dock-fold-in {
+  from {
+    opacity: 0;
+    transform: translateY(calc(var(--settle-shift) * -0.5));
+  }
+}
+.dock-fold-in {
+  animation: dock-fold-in var(--dur-fold) var(--ease-out);
+}
 @media (prefers-reduced-motion: reduce) {
-  .dock-settle {
+  .dock-settle,
+  .dock-fold-in {
     animation: none;
   }
+}
+:root[data-reduce-motion] .dock-settle,
+:root[data-reduce-motion] .dock-fold-in {
+  animation: none;
 }
 /* The open thread's row: a short leading mark in the accent ink, beside the selected tint. */
 [data-calm-sidebar] [data-craft="sidebar-row"][data-selected]::before {
