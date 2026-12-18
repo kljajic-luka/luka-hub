@@ -14,7 +14,8 @@ try {
   ensureBuild(scratch);
   const bin = path.join(scratch, "CalmProbe");
   compileMacApp(ROOT, bin);
-  for (const fixture of ["idle", "active", "legacy"]) {
+  // The Mac app has no legacy layout since slice 20b (ADR 0071): only the Calm fixtures.
+  for (const fixture of ["idle", "active"]) {
     const dir = path.join(scratch, fixture);
     const hub = await bootHub(dir, nativeFixture(ROOT, dir, fixture));
     try {
@@ -33,11 +34,11 @@ try {
         const sidebar = JSON.parse(data.sidebar);
         const native = data.native;
         console.log(JSON.stringify({ fixture, surface, total: page.length + sidebar.length + native.length, native, sidebar, page }));
-        assert.equal(data.calm, String(fixture !== "legacy"));
-        assert.deepEqual(native, surface === "home" && fixture !== "legacy" ? ["Hide Sidebar"] : ["Hide Sidebar", "Show Inspector"]);
+        assert.equal(data.calm, "true");
+        assert.deepEqual(native, surface === "home" ? ["Hide Sidebar"] : ["Hide Sidebar", "Show Inspector"]);
         assert(sidebar.length && page.length);
         const composer = page.filter(c => c.region === "composer");
-        if (surface === "home" && fixture !== "legacy") {
+        if (surface === "home") {
           assert.equal(composer.length, 5, "New includes the five Home controls");
           assert(sidebar.some(c => c.label === "Inbox"));
           assert.deepEqual(JSON.parse(report.inboxFilters), ["All", "Follow up", "Reviews", "Auto-runs"]);
@@ -50,16 +51,13 @@ try {
       const header = JSON.parse(report.thread.web).filter(c => c.region === "header").map(c => c.label);
       const bar = report.titleBar;
       console.log(JSON.stringify({ fixture, header, titleBar: bar }));
-      if (fixture === "legacy") assert.equal(bar.titleMenu, "none");
-      else {
-        assert.match(header[0], /Thread menu$/);
-        // ADR 0075 F18 retires #325's header update button: a ready update is Inbox news.
-        assert(!header.some((label) => /^(Up to date|Update available)$/.test(label)), header.join(" | "));
-        assert.equal(header.length, fixture === "idle" ? 1 : 3, header.join(" | "));
-        assert.deepEqual(JSON.parse(bar.titleMenu), ["rename", "pin", "changes", "density"]);
-        assert.equal(bar.dragFree, true);
-        assert.equal(bar.closed, "true");
-      }
+      assert.match(header[0], /Thread menu$/);
+      // ADR 0075 F18 retires #325's header update button: a ready update is Inbox news.
+      assert(!header.some((label) => /^(Up to date|Update available)$/.test(label)), header.join(" | "));
+      assert.equal(header.length, fixture === "idle" ? 1 : 3, header.join(" | "));
+      assert.deepEqual(JSON.parse(bar.titleMenu), ["rename", "pin", "changes", "density"]);
+      assert.equal(bar.dragFree, true);
+      assert.equal(bar.closed, "true");
     } finally {
       hub.child.kill("SIGKILL");
     }

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { accessibilityIssues, settleSurface } from "./calm.mjs";
-import { clickDrawn, labelsIn, setCalm, shots, textOf, withCalmPage, withHub } from "./calmPage.mjs";
+import { clickDrawn, labelsIn, shots, textOf, withCalmPage, withHub } from "./calmPage.mjs";
 import { titleBarSpot } from "./calmNative.mjs";
 import { setDraft } from "../openThread.mjs";
 import { waitInPage } from "../wait.mjs";
@@ -175,10 +175,7 @@ export async function titleBar(browser, scratch, out) {
         await page.sleep(400);
         assert.match(await text('[data-craft="title-menu"]'), /Practice streaks on the home screen/);
 
-        // Calm off: the old bar is back, with the same thread.
-        await setCalm(page, false);
-        await page.waitFor('header button[aria-label^="Turn sounds"]');
-        assert((await header()).length > 5, "the legacy title bar");
+        // A wide window has no legacy title bar to go back to since slice 20b (ADR 0071).
         notes.push(`rest ${JSON.stringify(await header())}`);
       });
     }

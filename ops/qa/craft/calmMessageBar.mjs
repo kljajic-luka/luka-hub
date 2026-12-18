@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { accessibilityIssues, visibleControls } from "./calm.mjs";
-import { conversation, RUNNING, setCalm, shots, withCalmPage, withHub, writeReplay } from "./calmPage.mjs";
+import { conversation, RUNNING, shots, withCalmPage, withHub, writeReplay } from "./calmPage.mjs";
 import { openSampleThread, setDraft } from "../openThread.mjs";
 import { until } from "../wait.mjs";
 
@@ -233,9 +233,6 @@ export async function messageBar(browser, scratch, out) {
     await shot(page, "background");
     await openSampleThread(page, 1440);
     await until(page, `${KIND} === "working" || ${KIND} === "done"`, 5000, "back in the running thread, its status shows");
-    // Calm UI off: the original lane, pill and waiting line come back at once.
-    await setCalm(page, false);
-    await until(page, `!document.querySelector("[data-calm-status]") && !document.querySelector("[data-calm-engine]")`, 3000, "Calm UI off restores the original bar");
   }));
   return notes;
 }
