@@ -23,3 +23,9 @@ Luka's call on 2026-12-15: Calm UI is the only UI he wants. ADR 0066 decision 18
 - Slices that were built behind `calmUi` now reach the Mac without anyone turning them on. Work in flight (Attachments, Auto-runs) rebases and re-shoots its gallery from the default build.
 - Not verified here: the iPhone app and VoiceOver. Neither changes in this slice, and 20b must not start without a VoiceOver pass on the Mac Calm layout.
 - Proposed, not applied, for `AGENTS.md` Core Conventions (Luka accepts it in the pull request): "UI changes are built and shown on the Calm path first. The legacy layout gets bug fixes only until it is removed. A PR that changes UI attaches its gallery from the default (Calm) build."
+
+## Amendment, 2026-12-18 (slice 20b)
+
+The 20b session found that the counter gates could not be checked: no local counter for rollbacks, palette zero-result searches or unwarned quota hits exists yet (ledger row CU20, slice 14), and the VoiceOver pass on the Mac Calm layout was still open. Luka's answer to that card: "Waive everything and run 20b now". So 20b shipped on his confirmation of three days of use alone, with no measured evidence and no VoiceOver pass. The proxies seen: the Mac app stored an explicit Calm on, and the engine log had no sign-in failures and one Antigravity rate limit between 2026-12-15 and 2026-12-18.
+
+What 20b changes: a window 900 px and wider (outside the iPhone app's bar) is always Calm, including the iPad app at that width, and offers no switch. Decision 2 still holds for the iPhone and narrow windows. A stored `0` from a wide window is cleared once, and the only way back on the Mac is a git revert. Preflight now counts `calmUi` branches in apps/ and fails when the count rises.
