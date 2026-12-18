@@ -20,7 +20,6 @@ import {
   liveScope,
   readViewed,
   selectScope,
-  splitViewFor,
   viewedCount,
   writeViewed,
   type ChangesScope,
@@ -106,7 +105,7 @@ interface Editing extends Pick<ReviewComment, "path" | "side" | "line" | "quote"
 /**
  * The Changes drill-in (ADR 0048 D3 and D4, ADR 0058): This thread and Uncommitted side by side,
  * Last turn and Branch under More, each from the same publication. Every file's unified diff with
- * per-file collapse, "N of M viewed", split view when the pane is at least 900 px wide, and line
+ * per-file collapse, "N of M viewed", and line
  * comments sent together with ⌘↩. While someone reads, the shown publication stays until they take
  * the update. Stage, Unstage and Revert exist only on the thread's live Uncommitted files; a past
  * comparison is read-only.
@@ -202,7 +201,6 @@ export function ChangesReview({
   const sideRows = useMemo(() => (summary && summary.staged.length && live ? [...summary.staged, ...summary.work] : NO_ROWS), [summary, live]);
   const sides = useReviewFiles(sideRows, place);
   const counts = viewedCount(marks, shown);
-  const split = splitViewFor(width);
   const compact = width > 0 && width < COMPACT_WIDTH;
 
   const isReading = useReadingHold(rootRef, controls,
@@ -423,7 +421,7 @@ export function ChangesReview({
   };
   /** The same file can be open in the list and over the screen. Only the one in front is edited. */
   const bodyOf = (f: ReviewFile, front: boolean): FileBodyProps => ({
-    file: f, source, split: split && !screen, touch, canComment: Boolean(onSendComments && threadId), hunkMode: hunkMode(f),
+    file: f, source, touch, canComment: Boolean(onSendComments && threadId), hunkMode: hunkMode(f),
     frozen: running || pending || Boolean(behind), comments: commentsOn.get(f.fingerprint) ?? NO_COMMENTS,
     editing: front && editing?.fingerprint === f.fingerprint && editing.path === f.path ? `${editing.side}:${editing.line}` : null,
     draft: draft.current, picked: front && picked?.key === f.key ? picked.id : null, act
@@ -496,7 +494,7 @@ export function ChangesReview({
   return (
     <div ref={rootRef} onKeyDown={onKeyDown} data-craft="changes-review" data-review-id={view?.id} data-checkout={summary?.checkout}
       data-revision={changes?.revision} data-scope={gone ? "expired" : preview ? "preview" : scope} data-folder={main || changes?.folder === "main" ? "main" : "thread"}
-      data-state={selected.status} data-pending={pending || undefined} data-rows={shown.length} data-split={split ? "true" : "false"}
+      data-state={selected.status} data-pending={pending || undefined} data-rows={shown.length}
       className="flex min-h-full flex-col [overflow-anchor:none]">
       <KeepPlace root={rootRef} scope={list} revision={changes?.revision} reading={isReading} />
       <p role="status" className="sr-only" data-craft="review-status">{said}</p>

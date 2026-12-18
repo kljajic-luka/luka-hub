@@ -139,34 +139,3 @@ export function parseUnifiedDiff(text: string): DiffFile[] {
   }
   return files;
 }
-
-export interface SplitRow {
-  left: DiffLine | null;
-  right: DiffLine | null;
-}
-
-/**
- * Side-by-side rows for one hunk: context on both sides, and each run of deletions paired
- * line by line with the additions that follow it.
- */
-export function splitRows(hunk: DiffHunk): SplitRow[] {
-  const rows: SplitRow[] = [];
-  const lines = hunk.lines;
-  let i = 0;
-  while (i < lines.length) {
-    const line = lines[i]!;
-    if (line.kind === "ctx" || line.kind === "note") {
-      rows.push({ left: line, right: line });
-      i += 1;
-      continue;
-    }
-    const dels: DiffLine[] = [];
-    const adds: DiffLine[] = [];
-    while (i < lines.length && lines[i]!.kind === "del") dels.push(lines[i++]!);
-    while (i < lines.length && lines[i]!.kind === "add") adds.push(lines[i++]!);
-    for (let k = 0; k < Math.max(dels.length, adds.length); k += 1) {
-      rows.push({ left: dels[k] ?? null, right: adds[k] ?? null });
-    }
-  }
-  return rows;
-}

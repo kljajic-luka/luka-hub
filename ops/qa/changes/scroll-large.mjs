@@ -146,7 +146,7 @@ try {
     await page.sleep(400);
     if (slow > 1) await page.cdp("Emulation.setCPUThrottlingRate", { rate: slow });
 
-    const out = { at, split: await page.evaluate(`${list}.dataset.split`), blocks: await page.evaluate("big.slots().children.length") };
+    const out = { at, blocks: await page.evaluate("big.slots().children.length") };
     // 130 px a frame is a hard flick on an iPhone (about 8,000 px a second).
     out.flick = await page.evaluate("big.scroll(130, 250)");
     out.back = await page.evaluate("big.scroll(-130, 260)");

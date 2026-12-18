@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseUnifiedDiff, splitRows } from "../src/utils/diffParse.ts";
+import { parseUnifiedDiff } from "../src/utils/diffParse.ts";
 
 const DIFF = [
   "diff --git a/src/cache.ts b/src/cache.ts",
@@ -64,16 +64,5 @@ describe("unified diff parser (ADR 0048 D3)", () => {
     const again = parseUnifiedDiff(DIFF.replace("return 2", "return 3"));
     expect(again[0]!.fingerprint).not.toBe(files[0]!.fingerprint);
     expect(again[2]!.fingerprint).toBe(files[2]!.fingerprint);
-  });
-
-  it("pairs deletions with the additions after them for split view", () => {
-    const rows = splitRows(files[0]!.hunks[0]!);
-    expect(rows.map((r) => [r.left?.text ?? null, r.right?.text ?? null])).toEqual([
-      ["import { hash } from './hash';", "import { hash } from './hash';"],
-      ["const key = hash(repo);", "const lock = await read(lockfile);"],
-      [null, "const key = hash(lock);"],
-      ["export { key };", "export { key };"],
-      ["// end", "// end"]
-    ]);
   });
 });

@@ -1,5 +1,5 @@
 /**
- * Changes review state (ADR 0048 D3, ADR 0058): scopes, the "Viewed" marks and the split-view rule.
+ * Changes review state (ADR 0048 D3, ADR 0058): scopes and the "Viewed" marks.
  */
 import type { ChangesPublication, ComparisonView, ThreadScope } from "../types.ts";
 import { totalsLabel } from "./reviewRows.ts";
@@ -103,13 +103,6 @@ export function scopeWithFile(path: string, changes: ChangesPublication | null):
 /** While a turn runs, its files are part of This thread, or of Uncommitted when the start is unknown. */
 export function liveScope(changes: ChangesPublication | null): ChangesScope {
   return changes?.thread?.state === "ready" ? "thread" : "uncommitted";
-}
-
-/** Split view only when the pane itself is at least this wide (report 5.4). */
-export const SPLIT_MIN_WIDTH = 900;
-
-export function splitViewFor(paneWidth: number): boolean {
-  return paneWidth >= SPLIT_MIN_WIDTH;
 }
 
 /** A file's "Viewed" mark is kept with its diff's fingerprint, and lapses when the diff changes. */

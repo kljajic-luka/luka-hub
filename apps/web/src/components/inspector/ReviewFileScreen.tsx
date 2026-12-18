@@ -48,7 +48,7 @@ export function ReviewFileScreen({ file, at, total, body, viewed, updates, onTog
           <div className="relative min-h-0 flex-1">
             {updates && <div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex justify-center pt-1.5">{updates}</div>}
             <div ref={scroller} className="h-full overflow-y-auto overscroll-contain [overflow-anchor:none]">
-              <FileBody key={file.key} {...body} split={false} />
+              <FileBody key={file.key} {...body} />
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-1 border-t border-hairline px-2 pb-[max(0.25rem,env(safe-area-inset-bottom))] pt-1">
