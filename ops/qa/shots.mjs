@@ -48,6 +48,8 @@ const HELP = `Usage: node ops/qa/shots.mjs [options]
   --guards             seed a turn that ran out of usage, a cold thread and a warm one (slice d)
   --agy-replay FILE    replay an agy stream-json JSONL fixture instead of /usr/bin/false
   --claude-fake        boot the fake-Claude QA hub with native picture delivery enabled
+  --whisper            give the hub this machine's local whisper.cpp, so dictation transcribes for real
+  --fake-audio FILE    a WAV the fake microphone plays instead of its beep (pair with --whisper)
   --codex-fake         boot the same QA hub with Codex native picture proof seeded too
   --agy-fake           boot the same QA hub with Antigravity native picture proof seeded too
   --receipt-shots DIR  use these PNGs as a merged run's visual receipt (with --auto-runs)
@@ -89,6 +91,8 @@ function parseArgs(argv) {
     else if (a === "--guards") o.guards = true;
     else if (a === "--agy-replay") o.agyReplay = path.resolve(next());
     else if (a === "--claude-fake") o.claudeFake = true;
+    else if (a === "--whisper") o.whisper = true;
+    else if (a === "--fake-audio") o.fakeAudio = path.resolve(next());
     else if (a === "--morning-brief") o.morningBrief = true;
     else if (a === "--codex-fake") o.codexFake = true;
     else if (a === "--agy-fake") o.agyFake = true;
@@ -320,7 +324,11 @@ async function main() {
       await new Promise(() => undefined);
     }
     const profile = path.join(scratch, "chrome");
-    const { wsUrl } = await launchChrome(chromeBin, profile, { onSpawn: (child) => (chrome = child) });
+    const { wsUrl } = await launchChrome(chromeBin, profile, {
+      onSpawn: (child) => (chrome = child),
+      // The audio service reads the file itself: out of its sandbox, or it hears silence.
+      args: o.fakeAudio ? [`--use-file-for-fake-audio-capture=${o.fakeAudio}`, "--disable-features=AudioServiceSandbox"] : []
+    });
     browser = await connect(wsUrl);
     let script = null;
     let scriptLoadError = null;

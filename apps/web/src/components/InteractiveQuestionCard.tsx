@@ -1,8 +1,7 @@
-import type { ReactNode } from "react";
 import type { InteractiveQuestion } from "../types.ts";
 import type { BarAnswerHost } from "../hooks/useBarAnswer.ts";
 import type { SendTarget } from "../utils/sendTargets.ts";
-import { QuestionFlow, type MicSlot } from "./questions/QuestionFlow.tsx";
+import { QuestionFlow } from "./questions/QuestionFlow.tsx";
 
 interface InteractiveQuestionCardProps {
   messageId: string;
@@ -23,8 +22,6 @@ interface InteractiveQuestionCardProps {
   threadId?: string;
   /** On a phone, the card's words borrow the message bar (ADR 0073 F72 A). Absent on the Mac. */
   answerInBar?: BarAnswerHost;
-  /** The microphone beside the card's field (ADR 0079). */
-  mic?: (slot: MicSlot) => ReactNode;
 }
 
 /**
@@ -32,7 +29,7 @@ interface InteractiveQuestionCardProps {
  * `data-question-card`, which Needs you jumps to, and is the same flow as Reply in the dock: one
  * draft per card, so an answer started in either place carries on in the other.
  */
-export function InteractiveQuestionCard({ messageId, questions, busy, onSubmitAnswers, sendTargets, threadId, answerInBar, mic }: InteractiveQuestionCardProps) {
+export function InteractiveQuestionCard({ messageId, questions, busy, onSubmitAnswers, sendTargets, threadId, answerInBar }: InteractiveQuestionCardProps) {
   return (
     <QuestionFlow
       variant="inline"
@@ -43,7 +40,7 @@ export function InteractiveQuestionCard({ messageId, questions, busy, onSubmitAn
       sendTargets={sendTargets}
       threadId={threadId}
       answerInBar={answerInBar}
-      mic={mic}
+      micPlace="the question card"
       autoFocus
       onSubmit={(answers, formatted, target, notes) => onSubmitAnswers(messageId, answers, formatted, target, notes)}
     />

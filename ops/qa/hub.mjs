@@ -196,6 +196,16 @@ export async function bootHub(scratch, o) {
     ...(o.agyReplay ? { AGY_REPLAY_FILE: o.agyReplay, AGY_REPLAY_STATE: path.join(scratch, "agy-replay-state.json") } : {}),
     CLAUDE_CONFIG_DIR: path.join(scratch, ".claude"),
     WHISPER_SERVER_BIN: inert,
+    // The real local transcriber (ADR 0079 dictation proof): the runner's own whisper.cpp and
+    // models, found where the hub finds them, or where WHISPER_* point. Audio stays on this host.
+    ...(o.whisper
+      ? {
+          HUB_VOICE: "true",
+          WHISPER_SERVER_BIN: process.env.WHISPER_SERVER_BIN || path.join(os.homedir(), ".local", "bin", "whisper-server"),
+          WHISPER_MODEL: process.env.WHISPER_MODEL || path.join(os.homedir(), ".local", "share", "whisper", "ggml-medium.en.bin"),
+          WHISPER_VAD_MODEL: process.env.WHISPER_VAD_MODEL || path.join(os.homedir(), ".local", "share", "whisper", "ggml-silero-v6.2.0.bin")
+        }
+      : {}),
     HUB_RETRO: "off",
     // The watch loop builds the day's brief at once, with no GitHub token, repos or push (slice 10d).
     ...(o.morningBrief

@@ -1,6 +1,6 @@
 import * as Popover from "@radix-ui/react-popover";
 import { Check, Copy, History, Loader2, Mic, Moon, Play, RotateCcw, Square, Trash2 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   deleteVoiceRecording,
   fetchVoiceRecordingBlob,
@@ -33,6 +33,7 @@ import {
   type StoredRecording
 } from "../utils/voiceStore.ts";
 import { MIC_CONSTRAINTS, warmMic } from "../utils/warmMic.ts";
+import { claimVoice, releaseVoice, voiceBusyMessage, voiceHolder } from "../utils/voiceOwner.ts";
 import { PocketMode } from "./PocketMode.tsx";
 
 /**
@@ -67,6 +68,10 @@ export interface VoiceRemoteApi {
   /** Finger down on the mic: open the audio session ahead of the tap. */
   prepare: () => void;
   openRecent: () => void;
+  /** Ends the recording and throws it away: nothing is saved or transcribed. */
+  cancel: () => void;
+  /** Ends a recording, if one is running, and keeps it: the same as the Stop button. */
+  stop: () => void;
 }
 
 const MAX_SECONDS = 30 * 60;
@@ -135,7 +140,8 @@ export function VoiceButton({
   threadId,
   plain = false,
   phone = false,
-  remote
+  remote,
+  place = "the message bar"
 }: {
   onTranscript: (text: string) => void;
   onError: (message: string) => void;
@@ -150,9 +156,11 @@ export function VoiceButton({
    * with the calls its button needs. The web button stays mounted, out of sight.
    */
   remote?: (state: VoiceRemoteState, api: VoiceRemoteApi) => void;
+  /** Where this button records, named to the other button while it holds the recorder (ADR 0079). */
+  place?: string;
 }) {
   const [status, setStatus] = useState<VoiceStatus | null>(null);
-  const [phase, setPhase] = useState<Phase>("idle");
+  const [phase, setPhaseState] = useState<Phase>("idle");
   const [elapsed, setElapsed] = useState(0);
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
   const [pocket, setPocket] = useState(false);
@@ -180,6 +188,17 @@ export function VoiceButton({
   const nativeHandledRef = useRef<Set<string>>(new Set());
   const playUrlRef = useRef<string | null>(null);
   phaseRef.current = phase;
+  const ownerId = useId();
+  const cancelRef = useRef(false);
+  // Every way back to idle gives the recorder back, even after this button left the screen.
+  const setPhase = useCallback((next: Phase) => {
+    phaseRef.current = next;
+    if (next === "idle") releaseVoice(ownerId);
+    setPhaseState(next);
+  }, [ownerId]);
+  useEffect(() => () => {
+    if (phaseRef.current === "idle") releaseVoice(ownerId);
+  }, [ownerId]);
 
   const native = useMemo(() => nativeVoice(), []);
   const browserReason = native ? undefined : unsupportedReason();
@@ -467,6 +486,8 @@ export function VoiceButton({
       return;
     }
     if (s.state === "recording" || s.state === "paused" || s.state === "starting") {
+      // The app's recorder is one for the page: only its holder (or a first claim) follows it.
+      if (phaseRef.current === "idle" && !claimVoice(ownerId, place)) return;
       setElapsed(s.elapsed);
       if (phaseRef.current === "idle") {
         setPhase("recording");
@@ -475,6 +496,7 @@ export function VoiceButton({
       return;
     }
     if (phaseRef.current === "recording") {
+      if (cancelRef.current) return;
       // Stopped from the lock screen, by the 30-minute limit or an error: transcribe the newest.
       const newest = [...s.pending].sort((a, b) => b.createdAt - a.createdAt)[0];
       if (newest) {
@@ -486,8 +508,10 @@ export function VoiceButton({
       }
       return;
     }
-    if (phaseRef.current === "idle" && s.pending.length > 0) await importNativePending(s.pending);
-  }, [finishNative, importNativePending, native, startNativePolling, stopNativePolling]);
+    // Saved-in-the-app recordings are collected by the message bar, and never while a recording is
+    // being finished by the button that made it.
+    if (phaseRef.current === "idle" && !plain && !voiceHolder() && s.pending.length > 0) await importNativePending(s.pending);
+  }, [finishNative, importNativePending, native, ownerId, place, plain, startNativePolling, stopNativePolling]);
   syncNativeRef.current = syncNative;
 
   useEffect(() => {
@@ -535,6 +559,11 @@ export function VoiceButton({
 
   const startNative = useCallback(async () => {
     if (!native) return;
+    if (!claimVoice(ownerId, place)) {
+      onError(voiceBusyMessage());
+      return;
+    }
+    cancelRef.current = false;
     setPhase("starting");
     void warmVoice();
     try {
@@ -546,10 +575,15 @@ export function VoiceButton({
       setPhase("idle");
       onError(`Microphone: ${err instanceof Error ? err.message : "could not start the recorder"}`);
     }
-  }, [native, onError, startNativePolling]);
+  }, [native, onError, ownerId, place, setPhase, startNativePolling]);
 
   const start = useCallback(async () => {
     if (native) return startNative();
+    if (!claimVoice(ownerId, place)) {
+      onError(voiceBusyMessage());
+      return;
+    }
+    cancelRef.current = false;
     setPhase("starting");
     void warmVoice();
     try {
@@ -586,6 +620,18 @@ export function VoiceButton({
         const blob = new Blob(chunksRef.current, { type: rec.mimeType || mimeType || "audio/webm" });
         const createdAt = startedAtRef.current || Date.now();
         releaseMic();
+        if (cancelRef.current) {
+          // Cancelled: the chunks saved on this device go too, and nothing reaches the hub.
+          cancelRef.current = false;
+          chunksRef.current = [];
+          void saveChainRef.current.then(async () => {
+            const stored = await storedReady;
+            storedRef.current = null;
+            if (stored) await deleteRecording(stored.id).catch(() => undefined);
+          });
+          setPhase("idle");
+          return;
+        }
         void saveChainRef.current.then(async () => {
           const stored = await storedReady;
           storedRef.current = null;
@@ -597,6 +643,11 @@ export function VoiceButton({
         track.onended = () => stop();
       });
       rec.start(1000);
+      // Cancelled while the microphone was opening.
+      if (cancelRef.current) {
+        rec.stop();
+        return;
+      }
       startedAtRef.current = Date.now();
       hiddenAtRef.current = null;
       setElapsed(0);
@@ -619,7 +670,7 @@ export function VoiceButton({
             : "Could not start the microphone"
       );
     }
-  }, [acquireWakeLock, mic, native, onError, releaseMic, startNative, stop, transcribeStored]);
+  }, [acquireWakeLock, mic, native, onError, ownerId, place, releaseMic, setPhase, startNative, stop, transcribeStored]);
 
   // Phone locked or app switched mid-recording: re-take the wake lock on return and
   // tell Luka what iOS did to the microphone.
@@ -663,6 +714,25 @@ export function VoiceButton({
     if (phaseRef.current === "recording") stop();
     else if (phaseRef.current === "idle") void start();
   }, [start, stop]);
+
+  const cancel = useCallback(() => {
+    if (phaseRef.current !== "recording" && phaseRef.current !== "starting") return;
+    cancelRef.current = true;
+    if (native) {
+      stopNativePolling();
+      native
+        .stop()
+        .then((rec) => native.remove(rec.id))
+        .catch(() => undefined)
+        .finally(() => {
+          cancelRef.current = false;
+          setPhase("idle");
+        });
+      return;
+    }
+    const rec = recorderRef.current;
+    if (rec && rec.state !== "inactive") rec.stop();
+  }, [native, setPhase, stopNativePolling]);
 
   const retryPending = useCallback(
     async (rec: StoredRecording) => {
@@ -783,10 +853,12 @@ export function VoiceButton({
           void refreshPending();
           void refreshRecent();
           setRecentOpen(true);
-        }
+        },
+        cancel,
+        stop
       }
     );
-  }, [remote, phase, elapsed, usable, reason, savedCount, toggle, native, mic, refreshPending, refreshRecent]);
+  }, [remote, phase, elapsed, usable, reason, savedCount, toggle, cancel, stop, native, mic, refreshPending, refreshRecent]);
 
   if (!plain && !phone && status === null && !browserReason) return null;
 
