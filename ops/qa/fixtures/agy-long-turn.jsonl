@@ -1,0 +1,5 @@
+{"event":"init","conversation_id":"conv-long-1","init":{"model":"gemini-4-hydrogen","permission_mode":"plan"}}
+{"event":"step_update","step_update":{"conversation_id":"conv-long-1","step_index":0,"state":"DONE","step_type":"user_input"}}
+{"event":"step_update","step_update":{"conversation_id":"conv-long-1","step_index":1,"state":"ACTIVE","step_type":"agent_response","text_delta":"Checking the room calendar. ","usage":{"input_tokens":900,"output_tokens":12,"thinking_tokens":4,"cache_read_tokens":0,"total_tokens":912}}}
+{"replay":{"sleep":300000}}
+{"event":"result","result":{"conversation_id":"conv-long-1","status":"SUCCESS","response":"Checking the room calendar. Friday works.","duration_seconds":300,"num_turns":1,"usage":{"input_tokens":900,"output_tokens":20,"thinking_tokens":4,"cache_read_tokens":0,"total_tokens":920}}}

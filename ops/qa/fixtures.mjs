@@ -126,11 +126,12 @@ export async function seedDatabase(root, dbPath, repoDir, calmFixture) {
   const db = new HubDatabase(dbPath);
   try {
     // New uses the project default. Match the agent whose two quota windows seedCalm supplies.
-    const measured = calmFixture === "idle" || calmFixture === "active" || calmFixture === "attention";
+    const measured = calmFixture === "idle" || calmFixture === "active" || calmFixture === "attention" || calmFixture === "replay";
     const ws = db.upsertWorkspace({ id: "qa-rhythm", name: "Rhythm", path: repoDir, kind: "repo", ...(measured ? { defaultAgent: "claude" } : {}) });
     if (measured) {
       await seedCalm(db, path.dirname(dbPath), repoDir, ws, calmFixture !== "idle");
       if (calmFixture === "attention") seedAttention(db);
+      if (calmFixture === "replay") seedReplay(db);
       return;
     }
     const t1 = db.createThread({ workspaceId: ws.id, title: "Practice streaks on the home screen", activeAgent: "antigravity", mode: "edit" });
@@ -442,6 +443,47 @@ function seedAttention(db) {
   }
   const rehearsal = byTitle("Arrange a rehearsal");
   if (rehearsal) db.updateThread(rehearsal.id, { activeAgent: "antigravity" });
+}
+
+/**
+ * The dock's main-outcome replay (ADR 0079, `dock-replay.mjs`) on top of the active sample: a
+ * long Studio conversation to read and scroll, a Studio thread on Antigravity for the replay to
+ * keep running, four Studio questions besides Rhythm's, waiting oldest first, and an archived
+ * thread for Find older. Sample words.
+ */
+function seedReplay(db) {
+  const at = (minutes) => new Date(Date.now() + minutes * 60_000).toISOString();
+  const threads = db.listThreads();
+  const byTitle = (title) => threads.find((t) => t.title === title);
+  const notes = byTitle("Session notes");
+  for (let i = 1; i <= 12; i += 1) {
+    db.addMessage({ threadId: notes.id, role: "user", content: `Notes from take ${i}: what should change before the next one?` });
+    db.addMessage({
+      threadId: notes.id, role: "assistant", agent: "claude",
+      content: `Take ${i}: the groove sat well behind the click, and the fills rushed a little into the chorus.\n\n` +
+        "- Keep the hi-hat lighter in the verse\n- Count the last bar of each fill out loud\n- Leave the crash for the downbeat\n\n" +
+        "Try one more pass at the same tempo before moving the click up."
+    });
+  }
+  db.markThreadReviewed(notes.id);
+  db.updateThread(byTitle("Arrange a rehearsal").id, { activeAgent: "antigravity" });
+  // An archived thread whose words only its messages hold, for Find older.
+  const old = db.createThread({ workspaceId: "qa-studio", title: "Old setlist ideas", activeAgent: "claude", mode: "ask", titleSource: "manual" });
+  db.addMessage({ threadId: old.id, role: "user", content: "Should the encore use the tambourine?" });
+  db.setThreadArchived(old.id, true);
+  const waiting = [
+    ["Mic setup for the live room", "Which microphone goes on the snare?", [{ label: "SM57", reason: "Takes the hits and is cheap to replace", recommended: true }, { label: "Beta 57A", reason: "Brighter, with more presence" }]],
+    ["Room booking for Friday", "Book the big room or the small one?", [{ label: "Big room", reason: "Space for the full kit", recommended: true }, { label: "Small room" }]],
+    ["Setlist order", "Open with the fast song or the slow one?", [{ label: "Fast", recommended: true }, { label: "Slow" }]],
+    ["Load-in time", "Load in at five or at six?", [{ label: "Five", recommended: true }, { label: "Six" }]]
+  ];
+  for (const [i, [title, question, options]] of waiting.entries()) {
+    const t = db.createThread({ workspaceId: "qa-studio", title, activeAgent: "claude", mode: "edit" });
+    db.addMessage({ threadId: t.id, role: "user", content: `${title}: what do you need from me?` });
+    db.addMessage({ threadId: t.id, role: "assistant", agent: "claude", content: "One thing to settle first.", metadata: { questions: [{ id: `q${i + 1}`, question, options }] } });
+    db.markThreadReviewed(t.id);
+    db.threadStatus.apply(t.id, { type: "run-finished", outcome: "done", wait: "question" }, at(-20 + i));
+  }
 }
 
 async function seedCalm(db, stateDir, repo, rhythm, active) {
