@@ -1779,8 +1779,8 @@ export class HubDatabase {
     return this.getThread(id);
   }
 
-  setThreadPinned(id: string, pinned: boolean): ThreadRecord | null {
-    this.db.prepare(`UPDATE threads SET pinned_at = ? WHERE id = ?`).run(pinned ? new Date().toISOString() : null, id);
+  setThreadPinned(id: string, pinned: boolean, at?: string): ThreadRecord | null {
+    this.db.prepare(`UPDATE threads SET pinned_at = ? WHERE id = ?`).run(pinned ? at ?? new Date().toISOString() : null, id);
     return this.getThread(id);
   }
 
