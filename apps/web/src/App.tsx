@@ -75,6 +75,7 @@ import { LivingBuddy } from "./components/LivingBuddy.tsx";
 import { OutputDelete } from "./components/RunOutputs.tsx";
 import { MessageList } from "./components/MessageList.tsx";
 import { useAutoRunPage } from "./hooks/useAutoRunPage.ts";
+import { useDraftReturn } from "./hooks/useDraftReturn.ts";
 import { LatestDock } from "./components/thread/ThreadReading.tsx";
 import { useThreadScrollLock } from "./hooks/useThreadScrollLock.ts";
 import { nextNeedsYou, postNeedsYouBadge, statusQueues } from "./utils/needsYou.ts";
@@ -1662,6 +1663,17 @@ export function App() {
 
   selectThreadRef.current = handleSelectThread;
 
+  // ADR 0079 decision 2: Esc from a new draft goes back to the thread it was opened from.
+  const draftReturn = useDraftReturn({
+    viewMode,
+    activeThreadId,
+    current: useCallback(() => ({ viewMode: viewModeRef.current, threadId: activeThreadIdRef.current, workspaceId: activeWorkspaceIdRef.current }), []),
+    threads: useCallback(() => threadsRef.current, []),
+    selectThread: useCallback((thread: ThreadRecord) => selectThreadRef.current(thread), []),
+    composer: useCallback(() => composerRef.current, [])
+  });
+  const rememberDraftReturn = draftReturn.remember;
+
   /**
    * New, with Calm UI (Calm 10b): open this project's own unsent draft. Nothing is made on the hub
    * until the first send, so visiting leaves no empty thread behind.
@@ -1669,6 +1681,7 @@ export function App() {
   const openNewDraft = useCallback(
     (workspaceId: string, focus = true) => {
       const ws = workspaces.find((w) => w.id === workspaceId);
+      rememberDraftReturn();
       saveCurrentScrollState();
       activeWorkspaceIdRef.current = workspaceId;
       activeThreadIdRef.current = null;
@@ -1684,7 +1697,7 @@ export function App() {
       void loadWorkspaceDetails(workspaceId, null, ws?.kind, { onlyIfStale: true }).catch(() => undefined);
       if (focus) requestAnimationFrame(() => composerRef.current?.focus());
     },
-    [workspaceHome, phone, workspaces, loadWorkspaceDetails, saveCurrentScrollState]
+    [workspaceHome, phone, workspaces, loadWorkspaceDetails, saveCurrentScrollState, rememberDraftReturn]
   );
 
   const handleNewThread = useCallback(
@@ -5747,10 +5760,13 @@ export function App() {
       }}
       revealProject={revealProject}
       draftDestination={homeB ? activeWorkspaceId : null}
+      newDraftIn={viewMode === "thread" && !activeThreadId ? activeWorkspaceId : null}
+      onFocusDraft={() => composerRef.current?.focus()}
       onSelectThread={(t) => {
         void handleSelectThread(t);
       }}
-      onNewThread={(wsId) => {
+      onNewThread={(wsId, trigger) => {
+        draftReturn.noteTrigger(trigger ?? null);
         void handleNewThread(wsId);
       }}
       onDeleteThread={(id) => {

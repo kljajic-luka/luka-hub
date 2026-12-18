@@ -75,8 +75,13 @@ export interface WorkspaceSidebarProps {
   revealProject?: { id: string; at: number } | null;
   /** Home B (Calm 10e): the project the draft on screen goes to. Only it gets the iris tint. */
   draftDestination?: string | null;
+  /** ADR 0079: a new draft opened by New or a project's +. Its project shows a "New thread in" row. */
+  newDraftIn?: string | null;
+  /** Focuses the message box of the draft on screen. */
+  onFocusDraft?: () => void;
   onSelectThread: (thread: ThreadRecord) => void;
-  onNewThread: (workspaceId: string) => void;
+  /** `trigger` is the control that asked, so Esc can give it the focus back (ADR 0079). */
+  onNewThread: (workspaceId: string, trigger?: HTMLElement | null) => void;
   onDeleteThread: (threadId: string) => void;
   /** Manual rename (ADR 0038): a typed name is never replaced by a model name. */
   onRenameThread?: (threadId: string, title: string) => void;

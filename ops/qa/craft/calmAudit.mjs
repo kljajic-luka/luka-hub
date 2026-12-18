@@ -104,8 +104,9 @@ export function evaluateCalmAudit({ samples = [], errors = [], expected = EXPECT
     }
   }
 
-  // ADR 0066 slice 11: the calm Mac sidebar. One row per thread on every sample; at idle nine
-  // controls: Collapse, New thread, Inbox, two projects and four threads.
+  // ADR 0066 slice 11: the calm Mac sidebar. One row per thread on every sample; at idle eleven
+  // controls: Collapse, New thread, Inbox, two projects with their + (ADR 0079 decision 2) and
+  // four threads.
   for (const s of samples) {
     if (s.fixture === "legacy" || s.width === 390) continue;
     const controls = Array.isArray(s.controls) ? s.controls : [];
@@ -115,7 +116,7 @@ export function evaluateCalmAudit({ samples = [], errors = [], expected = EXPECT
     if (s.fixture !== "idle") continue;
     if (rows.length !== 6) integrityFailures.push(`${s.name}: expected 6 sidebar rows on idle desktop, got ${rows.length}`);
     const sidebar = controls.filter((c) => c.region === "sidebar").length;
-    if (sidebar !== 9) integrityFailures.push(`${s.name}: expected 9 sidebar controls on idle desktop, got ${sidebar}`);
+    if (sidebar !== 11) integrityFailures.push(`${s.name}: expected 11 sidebar controls on idle desktop, got ${sidebar}`);
   }
 
   const integrity = {

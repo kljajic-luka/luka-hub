@@ -73,6 +73,37 @@
 :root[data-surface="sidebar"] [data-calm-sidebar] {
   --tap-min: var(--calm-row-h);
 }
+/* The dock's panels (ADR 0079): a preview, the Reply panel and a menu settle a few pixels into place. */
+@keyframes dock-settle {
+  from {
+    opacity: 0;
+    transform: translateY(var(--settle-shift));
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.dock-settle {
+  animation: dock-settle var(--dur-settle) var(--ease-out);
+}
+@media (prefers-reduced-motion: reduce) {
+  .dock-settle {
+    animation: none;
+  }
+}
+/* The open thread's row: a short leading mark in the accent ink, beside the selected tint. */
+[data-calm-sidebar] [data-craft="sidebar-row"][data-selected]::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: 2px;
+  height: 15px;
+  border-radius: 2px;
+  background: var(--color-accent-fg);
+  transform: translateY(-50%);
+}
 /* Rows tint the material instead of covering it. */
 :root[data-surface="sidebar"] {
   --color-surface-hover: color-mix(in srgb, var(--color-fg) 6%, transparent);
