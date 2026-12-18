@@ -46,7 +46,7 @@ The hooks are wired in the repo's `.claude/settings.json`, so they run in every 
 
 The design changes, each with a kickoff in `docs/state/next/`:
 
-- `lesson-design-test-env.md`: tests run with a temporary home folder and without the hub session's variables.
+- `lesson-design-test-env.md` (built, Lesson checks 03): tests run with a temporary home folder and without the hub session's variables. `vitest.config.ts` pins the `forks` pool and runs `ops/qa/testSetup.mjs`; `packages/core/test/testEnv.test.ts` is the planted proof.
 - `lesson-design-land.md`: one command opens the PR, turns on auto-merge, checks that it can merge, and returns only at MERGED.
 - `lesson-design-ios-clean-state.md`: every iPhone UI test starts from a clean app state.
 - `lesson-design-branch-name.md`: the hub never renames a branch under a running agent.

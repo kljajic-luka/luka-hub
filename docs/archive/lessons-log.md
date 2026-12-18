@@ -2,6 +2,10 @@
 
 Older lessons moved out of `docs/LESSONS.md` when it went over 40 (ADR 0042 decision 14, ledger B13). Newest moves on top; each block keeps the lessons word for word.
 
+## 2026-12-18 (Lesson checks 03: the clean test env; one pointer, the text is in git history)
+
+- 2026-12-11 git and Grok tests failed only inside hub threads → design: `ops/qa/testSetup.mjs` (Vitest `setupFiles`) gives every test file a temporary home and drops the hub session's variables; `packages/core/test/testEnv.test.ts` proves it.
+
 ## 2026-12-16 (ADR 0072: lessons into checks; one pointer each, the text is in git history)
 
 - 2026-12-11 typed questions → check: `ops/hooks/askAsCard.mjs` (Stop hook).
