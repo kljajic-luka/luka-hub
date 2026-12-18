@@ -70,9 +70,13 @@ F29, search foundation. S06. Reuse threadSearch and the command registry. Implem
 
 F27, F28. S05, S20. Reuse the existing draft and first dispatch flow for a one-sentence project start. Keep Start above the keyboard, manual engine choice, clear-field affordances and full title access. Preserve authored text separately from Hub additions. Test cancellation without creating a thread, engine unavailability, keyboard submission, full prompt disclosure and no overlay on the first reply.
 
+**Status:** built 2026-12-17, in #355, a single batch with 11a and 14 and not a completion of 08 to 14. F27 and F28: project start and the public request disclosure (the collapsed kickoff marks, copies and edits only the authored sentence; the expanded view shows the public template). The draft check ran in Chromium against fixtures with a simulated native bridge: Edit, Cancel, restored focus, the exact draft after resume, no request nobody asked for. Not verified: Xcode or any native build, the iPhone simulator, a physical iPhone with VoiceOver and large type, the old and current bridges on a device, first-frame and real permission timing. The local thread-open timing stayed red (median longest task 147 ms against 50 ms) and the local Linux gate was not green; GitHub's `verify` passed, and it does not compile the native apps.
+
 ### 09. Native composer and Home send
 
 M04, Calm 12b, F06, F08, F12, F15, F19, F20, F21, F32. S01, S26, S28. Run the complete 12b kickoff once with the updated phone placement. Keep project and engine visible, align picker checks and explain unavailable Model, Thinking and voice actions. Apply short hints, one status edge and attachment-first + when enabled. Test keyboard reversal, IME, handoff, hardware send, 260 ms touch travel, F55 and F67 again. Verify the bar with NavA and the fallback. Preserve the Mac five-control bar.
+
+**Status:** built 2026-12-17, in #360. The native field now stays across Home's two rows and Thread's compact row, project and engine stay visible, enabled attachment choices lead the writing menu, both phone bars offer plain Stop when a follow-up exists, and unavailable dictation gives a reason. Text, Tidy and submit events are bound to the draft and the editor visit, so a duplicate request, stale write or late acceptance cannot replace newer edits or dismiss their keyboard; a refusal keeps the draft. **The optional 260 ms Home-send animation was held back at the p95 gate.** In a 390 px browser with fake CLIs, 50 sends per arm: dispatch p95 41.6 against 70.9 ms, but first frame with the bubble's bounds 273.4 against 138.2 ms, and an earlier run went the other way. That is not proof of stable non-regression, so touch, hardware-keyboard and Reduce Motion sends are immediate and the prototype stays inspectable at commit 8f1a3a9 only. Not verified: an Xcode build (Swift was only parsed), the iPhone simulator suites (`ops/qa/iphone-sim.mjs`, ComposerUITests), NavA and the older shell on a device, keyboard reversal, IME, voice interruption and a physical iPhone with VoiceOver. The Mac mini handoff in the PR lists them.
 
 ### 10. Native discovery and menus
 
@@ -101,6 +105,8 @@ M12, F34, F72. S02. Run the answer kickoff. Repair the plan header, Markdown, sa
 ### 14. Launch, return and permission timing
 
 M07, F13, F46, F66. Run the launch kickoff. Move the notification system request behind Notify me when done on a running task. Verify no request on error, denial, interrupted launch or completed work. Test the exact ten-minute boundary, first visible route and draft continuity.
+
+**Status:** built 2026-12-17, in #355, a single batch with 08 and 11a and not a completion of 08 to 14. F13, F46 and F66: the system notification request moved behind Notify me when done on a validated running task. Replayed in Chromium with a simulated native bridge: one request on a tap of an active task, then denial respected; no unsolicited request; both themes restored Thread at 599,999 ms and Home at 600,000 ms, and a link took priority; the draft survived a one-tap resume and a dark-mode reopen. Not verified: Xcode or any native build, the iPhone simulator, a physical iPhone, the real permission prompt and its timing, and the older and current bridges on a device. The PR lists native, simulator and device evidence as missing.
 
 ### 15. Connection, health and usage
 
