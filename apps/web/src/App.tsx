@@ -439,7 +439,7 @@ export function App() {
       writeSidebarWidth(width);
     }
   });
-  useSpringSize(sidebarRef, sidebarCollapsed ? (nativeSidebar.native ? 0 : 56) : sidebarWidth, sidebarCollapsed);
+  useSpringSize(sidebarRef, sidebarCollapsed ? (nativeSidebar.native ? 0 : 48) : sidebarWidth, sidebarCollapsed);
   // The inspector (ADR 0048 D1): open state, width and view remembered per project.
   const { setDiffInitialFile, setDiffDrawerOpen, inspector, inspectorLayoutMode, setMobileInspectorOpen, diffDrawerOpen, mobileInspectorOpen, desktopInspectorOpen, closeMobileInspector, inspectorSheetRoot, diffInitialFile } = useInspectorShellState({ activeWorkspaceId });
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -5863,7 +5863,7 @@ export function App() {
   return (
     <OutputDelete.Provider value={removeOutput}>
     <div data-calm-ui={calmUi} className="studio-shell flex w-full overflow-hidden bg-surface-canvas text-fg">
-      {/* Desktop sidebar: shown from 900 px, hidden (drawer) below (ADR 0048 B4); 220–360 px, remembered. */}
+      {/* Desktop sidebar: shown from 900 px, hidden (drawer) below (ADR 0048 B4); 270 to 460 px, remembered (ADR 0079). */}
       <aside
         ref={sidebarRef}
         className={`safe-pt relative z-20 hidden shrink-0 flex-col min-[900px]:flex ${nativeSidebar.native ? "" : "bg-surface-sidebar hairline-r"}`}

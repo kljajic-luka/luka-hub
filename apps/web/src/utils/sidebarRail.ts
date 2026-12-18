@@ -40,11 +40,11 @@ export function toggleSidebarCollapsed(
   return next;
 }
 
-/** Sidebar width (ADR 0048 B4, report slice 8): drag between 220 and 360 px, remembered. */
+/** Dock width (ADR 0079 decision 8; was ADR 0048 B4): drag between 270 and 460 px, 350 to start, remembered. */
 export const SIDEBAR_WIDTH_KEY = "luka_hub_sidebar_width";
-export const SIDEBAR_WIDTH_MIN = 220;
-export const SIDEBAR_WIDTH_MAX = 360;
-export const SIDEBAR_WIDTH_DEFAULT = 264;
+export const SIDEBAR_WIDTH_MIN = 270;
+export const SIDEBAR_WIDTH_MAX = 460;
+export const SIDEBAR_WIDTH_DEFAULT = 350;
 
 export function clampSidebarWidth(px: number): number {
   if (!Number.isFinite(px)) return SIDEBAR_WIDTH_DEFAULT;

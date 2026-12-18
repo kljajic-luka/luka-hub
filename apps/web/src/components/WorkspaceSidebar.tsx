@@ -1,4 +1,5 @@
 import {
+  ArrowUpRight,
   ChevronRight,
   ChevronsLeft,
   ChevronsRight,
@@ -43,9 +44,10 @@ import {
   type SidebarRow,
   type SidebarRowState
 } from "../utils/sidebarGroups.ts";
-import { showNativeMenu } from "../commands/nativeMenus.ts";
+import { showNativeMenu, showNativeMenuFrom } from "../commands/nativeMenus.ts";
 import { SidebarThreadList, StateGlyph } from "./SidebarThreadList.tsx";
 import { CalmSidebar } from "./calm/CalmSidebar.tsx";
+import { Menu, MenuItem } from "./calm/Menu.tsx";
 import { useRevealProject } from "../hooks/useRevealProject.ts";
 
 export interface WorkspaceSidebarProps {
@@ -150,6 +152,9 @@ function RailTooltip({ label: _label }: { label: string }) {
   return null;
 }
 
+/** Reply on the collapsed strip (ADR 0079 decision 8): amber, the arrow alone or the count. */
+const RAIL_REPLY = "flex h-9 w-9 items-center justify-center rounded-md bg-attention-tint text-attention transition-colors hover:bg-attention/20";
+
 export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
   if (props.calm && !props.collapsed) return <CalmSidebar {...props} />;
   return <LegacySidebar {...props} />;
@@ -184,7 +189,8 @@ function LegacySidebar({
   onTrySample,
   onToggleTheme,
   onOpenCommandPalette,
-  onRefresh
+  onRefresh,
+  onReply
 }: WorkspaceSidebarProps) {
   const listRef = useRef<HTMLDivElement>(null);
   // Archived threads leave the sidebar; the filter still finds them (ADR 0048 B4).
@@ -194,6 +200,7 @@ function LegacySidebar({
   const moveTargets = useMemo(() => projects.map((w) => ({ id: w.id, name: w.name })), [projects]);
   const rowActions = { onPinThread, onArchiveThread, onMoveThread, moveTargets };
   const [filterOpen, setFilterOpen] = useState(false);
+  const [railReplyOpen, setRailReplyOpen] = useState(false);
   const [filter, setFilter] = useState("");
   const filterRef = useRef<HTMLInputElement>(null);
   const closeFilter = () => {
@@ -312,9 +319,15 @@ function LegacySidebar({
     // The rail shows what needs attention across every project, in the same groups.
     const railGroups = buildSidebarGroups(threads, allGroups.signals).filter((g) => g.id !== "earlier");
     const railLabel = (row: SidebarRow) => `${row.thread.title}: ${row.stateLabel}${row.line ? `. ${row.line}` : ""}`;
+    // ADR 0079 decision 8: the strip keeps Reply, with how many questions wait, in Inbox order.
+    const waiting = onReply
+      ? railGroups.flatMap((g) => g.rows).filter((r) => r.reply)
+          .sort((a, b) => a.since.localeCompare(b.since) || a.thread.id.localeCompare(b.thread.id))
+      : [];
+    const projectName = (id: string) => workspaces.find((w) => w.id === id)?.name ?? "";
 
     return (
-      <div className="sidebar-rail flex h-full w-[56px] flex-col items-center bg-surface-sidebar py-3">
+      <div className="sidebar-rail flex h-full w-[48px] flex-col items-center bg-surface-sidebar py-3">
         {/* Expand + brand; the Mac app has its own sidebar button beside the traffic lights. */}
         <div className="mac-native-toggle group/rail relative flex flex-col items-center gap-1.5">
           {onToggleCollapse ? (
@@ -344,6 +357,39 @@ function LegacySidebar({
           >
             <SquarePen className="h-4 w-4" />
           </button>
+          {waiting.length === 1 && (
+            <button type="button" data-rail-reply aria-haspopup="dialog"
+              aria-label={`Reply to ${waiting[0]!.thread.title} in ${projectName(waiting[0]!.thread.workspaceId)}`}
+              title={`Reply: ${waiting[0]!.thread.title}`}
+              onClick={(e) => onReply?.(waiting[0]!.thread, e.currentTarget)}
+              className={RAIL_REPLY}>
+              <ArrowUpRight aria-hidden className="h-4 w-4" />
+            </button>
+          )}
+          {waiting.length > 1 && (
+            <Menu open={railReplyOpen} onOpenChange={setRailReplyOpen} label={`${waiting.length} questions waiting`} width="w-[280px]"
+              trigger={
+                <button type="button" data-rail-reply data-reply-count={waiting.length}
+                  aria-label={`Reply: ${waiting.length} questions waiting`} title={`${waiting.length} questions waiting`}
+                  onClick={(e) => {
+                    const trigger = e.currentTarget;
+                    const items = waiting.map((r) => ({ label: `${projectName(r.thread.workspaceId)} / ${r.thread.title}`, run: () => onReply?.(r.thread, trigger) }));
+                    if (showNativeMenuFrom(trigger, [{ label: "Reply to", disabled: true }, ...items])) e.preventDefault();
+                  }}
+                  className={RAIL_REPLY}>
+                  <span className="text-caption font-semibold tabular-nums">{waiting.length}</span>
+                </button>
+              }>
+              {waiting.map((r) => (
+                <MenuItem key={r.thread.id} data-reply-thread={r.thread.id} onSelect={() => {
+                  const trigger = document.querySelector<HTMLElement>("[data-rail-reply]");
+                  if (trigger) onReply?.(r.thread, trigger);
+                }}>
+                  <span className="block min-w-0 truncate">{projectName(r.thread.workspaceId)} / {r.thread.title}</span>
+                </MenuItem>
+              ))}
+            </Menu>
+          )}
           <div className="group/rail relative">
             <button
               type="button"

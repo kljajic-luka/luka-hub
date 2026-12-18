@@ -13,7 +13,7 @@ Answering a question should not mean leaving what you read. With one project fol
 5. **Actions.** Pin, Archive and More on hover or keyboard focus. Rename and Move live under More. Archive has Undo. Reply stays reachable. Archive answers with Undo, which also puts back a pin, so the row returns to its place.
 6. **Projects.** Each project keeps its own open or folded state. Opening one, a new draft, a question or a run elsewhere never folds or opens another.
 7. **History.** Find older searches one project from the dock, titles and message text, with excerpts. Search across projects stays with ⌘K. Amends 0066 decision 8: the dock names search ("Search ⌘K") instead of leaving it to the shortcut and the menus. Find older opens the project's history in the dock: titles here, words in messages through the hub's own index with the matching passage, archived threads included. Esc returns to the same list, folds and focus.
-8. **Width.** A resizable divider and a manual collapse to a narrow strip that keeps New and Reply. Reduced motion is respected.
+8. **Width.** A resizable divider and a manual collapse to a narrow strip that keeps New and Reply. Reduced motion is respected. The Mac app's own sidebar takes the same range and starting width. Collapsed, the strip keeps Reply: the arrow for one question, the count with a chooser for more, in Inbox order.
 
 ## Control counts
 

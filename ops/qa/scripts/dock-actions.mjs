@@ -12,7 +12,8 @@
  *   - Archive from the keyboard moves the focus to the next row
  *   - Find older opens Rhythm's history focused; a word only in a message finds its thread with
  *     the passage; archived threads are there; fast typing settles on the last words; Esc goes back
- *     to the same list, folds and focus; a result opens its thread; ⌘K still searches everything
+ *     to the same list, folds and focus, with no fold replayed; a result opens its thread; ⌘K
+ *     still searches everything
  */
 const row = (title) => `[...document.querySelectorAll('aside [data-craft="sidebar-row"][data-state]')].find((r) => r.querySelector("[data-full-title]")?.dataset.fullTitle === ${JSON.stringify(title)})`;
 
@@ -174,6 +175,19 @@ export default async function ({ page, width, theme, assert, control, shot }) {
     await page.sleep(100);
     const r = await page.evaluate(`({ focus: document.activeElement?.hasAttribute("data-find-older"), open: document.querySelector('[data-project-toggle="qa-rhythm"]').getAttribute("aria-expanded"), scroll: document.querySelector("aside .thin-scroll")?.scrollTop ?? 0 })`);
     assert.deepEqual(r, { focus: true, open: "true", scroll: scrollTop });
+  });
+
+  await control("back from the history, no fold replays", async () => {
+    await click(`document.querySelector('[data-calm-project="qa-rhythm"] [data-find-older]')`);
+    await until("history", `Boolean(document.querySelector("[data-project-history] input"))`);
+    await page.sleep(300);
+    // Esc, then two frames later: a hidden list shown again would restart its fold right there.
+    const r = await page.evaluate(`new Promise((done) => {
+      document.querySelector("[data-project-history] input").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      requestAnimationFrame(() => requestAnimationFrame(() => done({ back: !document.querySelector("[data-project-history]"),
+        folds: document.querySelector("aside").getAnimations({ subtree: true }).filter((a) => a.animationName === "dock-fold-in").length })));
+    })`);
+    assert.deepEqual(r, { back: true, folds: 0 });
   });
 
   await control("a result opens its thread; ⌘K still searches everything", async () => {
