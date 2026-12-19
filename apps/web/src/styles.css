@@ -772,6 +772,16 @@
 
 @import "./styles/thread-reading.css";
 
+/* Turns are --turn-gap apart, as Tailwind's space-y gave them: utilities layer, zero
+   specificity, a margin after every turn but the last. space-y also set a custom property on
+   every turn, so each chunk of older turns that mounted restyled every turn already there. */
+@layer utilities {
+  :where([data-craft="message-list"] > :not(:last-child)) {
+    margin-block-start: 0;
+    margin-block-end: var(--turn-gap);
+  }
+}
+
 /* The settled row clips paint. Keep targets inside it and use the inter-turn gap. */
 [data-craft="message-list"] > [data-user-prompt]:not(:last-child) {
   margin-block-end: 6px;

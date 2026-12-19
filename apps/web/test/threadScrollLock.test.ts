@@ -61,6 +61,15 @@ describe("thread scroll anchoring (ADR 0048 C3)", () => {
     const files = [new URL("../src/components/QuestionReceipt.tsx", import.meta.url), new URL("../src/components/MessageList.tsx", import.meta.url), ...readdirSync(dir).map((f) => new URL(f, dir))];
     for (const f of files) expect(readFileSync(f, "utf8")).not.toMatch(/(?<!`)<details[\s>](?!`)/);
   });
+
+  // Tailwind's space-y sets a custom property on every turn, so each chunk of older turns that
+  // mounted restyled all the turns already there (thread-open, about 35 ms a chunk at 4x CPU).
+  it("spaces turns with a plain margin rule, not a utility that sets a property on every turn", () => {
+    const list = readFileSync(new URL("../src/components/MessageList.tsx", import.meta.url), "utf8").match(/data-craft="message-list" className="([^"]*)"/)?.[1];
+    expect(list).toBeDefined();
+    expect(list).not.toMatch(/(^|\s)(space|divide)-[xy]-/);
+    expect(css).toMatch(/@layer utilities \{\s*:where\(\[data-craft="message-list"\] > :not\(:last-child\)\) \{\s*margin-block-start: 0;\s*margin-block-end: var\(--turn-gap\);/);
+  });
 });
 
 it("restores a detached message after earlier rows have mounted", () => {
