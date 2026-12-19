@@ -6,6 +6,7 @@ import { groupToolActivity } from "../../utils/streamReducer.ts";
 import {
   classifyStep,
   failedStepLine,
+  toolName,
   type Density,
   type FooterFile
 } from "../../utils/turnAnatomy.ts";
@@ -71,8 +72,9 @@ function ActivityRow({ item, streaming }: { item: AgentActivityItem; streaming: 
       <Icon className={`h-3.5 w-3.5 shrink-0 ${running ? "motion-safe:animate-spin" : ""}`}
         role={item.status ? "img" : undefined} aria-label={running ? "Running" : item.status === "running" ? "Stopped" : item.status}
         aria-hidden={item.status ? undefined : true} />
-      <span className="min-w-0 truncate font-mono text-caption font-medium text-fg" title={item.title}>
-        {item.title}
+      {/* The act in plain words (S08); the engine's own name for the tool is the tooltip. */}
+      <span data-tool-name className="shrink-0 text-caption font-medium text-fg" title={item.title}>
+        {toolName(item)}
       </span>
       {item.detail && (
         <span className="min-w-0 flex-1 truncate font-mono text-caption text-fg-3" title={item.detail}>

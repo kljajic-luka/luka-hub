@@ -1,4 +1,4 @@
-import { Paperclip, Pencil, Send, X } from "lucide-react";
+import { Paperclip, Pencil, Send, Square, X } from "lucide-react";
 import { MotionList } from "../../motion/MotionList.tsx";
 
 export interface QueueChip {
@@ -50,7 +50,7 @@ interface QueueChipsProps {
 
 /**
  * Follow-ups queued with ⏎ while the agent runs (ADR 0048 C6). Each chip can be edited
- * (back into the composer), sent now (stop, then send) or removed. They go out in order once
+ * (back into the composer), removed, or sent now (stop, then send). They go out in order once
  * the run ends.
  */
 export function QueueChips({
@@ -83,16 +83,17 @@ export function QueueChips({
         const sending = sendingId === item.id;
         const files = item.files?.receipts ?? [];
         const moving = item.keep === "saving" || Boolean(item.takingBack);
+        // This one ends the reply in progress, so it carries the bar's Stop square, not Send's arrow.
+        const stopsRun = busy && !sending;
         return (
           <div
             data-queued-chip
-            className={`flex items-center gap-2 rounded-lg bg-accent-tint px-3 py-1.5 text-meta${files.length ? " max-sm:flex-wrap max-sm:gap-y-0 max-sm:pb-0 max-sm:pt-2" : ""}`}
+            className="flex items-center gap-x-2 rounded-lg bg-accent-tint px-3 py-1.5 text-meta max-sm:flex-wrap max-sm:pb-0 max-sm:pt-2"
           >
-            {/* With files, a phone gives the words and the names a line of their own. */}
-            <span className={`shrink-0 text-caption font-medium text-accent-fg${files.length ? " max-sm:order-1 max-sm:mr-auto" : ""}`}>
+            <span className="shrink-0 text-caption font-medium text-accent-fg">
               {sending ? "Sending…" : item.unconfirmed ? "Unconfirmed" : item.paused ? "Paused" : items.length > 1 ? `Queued #${idx + 1}` : "Queued"}
             </span>
-            <span className={`min-w-0 flex-1 text-fg-2${files.length ? " max-sm:basis-full" : ""}`}>
+            <span className="min-w-0 flex-1 text-fg-2">
               {(item.text || files.length === 0) && <span className="block truncate" title={item.text}>{item.text}</span>}
               {files.length > 0 && <QueuedFiles files={files} alone={!item.text} />}
               {item.unconfirmed && !sending && (
@@ -101,35 +102,42 @@ export function QueueChips({
                 </span>
               )}
             </span>
-            <button
-              type="button"
-              disabled={moving || waitingForDecision || waitingForRemoteRun || stopping || (busy ? !canStop : Boolean(sendingId))}
-              onClick={() => onSendNow(item)}
-              title={busy && !sending ? "Stop the agent and send this now (⌘⏎)" : undefined}
-              className="btn btn-ghost btn-sm min-h-[44px] shrink-0 !px-2 !text-caption text-accent-fg max-sm:order-1 sm:min-h-8"
-            >
-              <Send aria-hidden className="h-3 w-3" />
-              {busy && !sending ? "Stop & send" : item.unconfirmed ? "Retry" : "Send now"}
-            </button>
-            <button
-              type="button"
-              disabled={sending || moving}
-              aria-label="Edit queued message"
-              title="Edit: back into the composer"
-              onClick={() => onEdit(item)}
-              className="btn-icon !h-11 !w-11 shrink-0 max-sm:order-1 sm:!h-8 sm:!w-8"
-            >
-              <Pencil aria-hidden className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
-              disabled={sending || moving}
-              aria-label="Remove queued message"
-              onClick={() => onRemove(item)}
-              className="btn-icon !h-11 !w-11 shrink-0 max-sm:order-1 sm:!h-8 sm:!w-8"
-            >
-              <X aria-hidden className="h-3.5 w-3.5" />
-            </button>
+            {/* A phone gives the words the whole first line (S09). Its second line names each
+                action: Edit and Remove at the start, the one that stops the run alone at the end. */}
+            <span data-queued-actions className="flex shrink-0 items-center gap-1 max-sm:basis-full max-sm:gap-0">
+              <button
+                type="button"
+                disabled={sending || moving}
+                aria-label="Edit queued message"
+                title="Edit: back into the composer"
+                onClick={() => onEdit(item)}
+                className="btn btn-ghost btn-sm hit-44 shrink-0 max-sm:min-w-11 !px-2 !text-caption text-fg-2 sm:!h-8 sm:!w-8 sm:!px-0 sm:text-fg-3 max-sm:-ml-2"
+              >
+                <Pencil aria-hidden className="h-3.5 w-3.5 max-sm:hidden" />
+                <span aria-hidden className="sm:hidden">Edit</span>
+              </button>
+              <button
+                type="button"
+                disabled={sending || moving}
+                aria-label="Remove queued message"
+                onClick={() => onRemove(item)}
+                className="btn btn-ghost btn-sm hit-44 shrink-0 max-sm:min-w-11 !px-2 !text-caption text-fg-2 sm:!h-8 sm:!w-8 sm:!px-0 sm:text-fg-3"
+              >
+                <X aria-hidden className="h-3.5 w-3.5 max-sm:hidden" />
+                <span aria-hidden className="sm:hidden">Remove</span>
+              </button>
+              <button
+                type="button"
+                disabled={moving || waitingForDecision || waitingForRemoteRun || stopping || (busy ? !canStop : Boolean(sendingId))}
+                onClick={() => onSendNow(item)}
+                title={stopsRun ? "Stop the agent and send this now (⌘⏎)" : undefined}
+                data-queued-send={stopsRun ? "stop" : "send"}
+                className="btn btn-ghost btn-sm hit-44 shrink-0 max-sm:min-w-11 !px-2 !text-caption text-accent-fg max-sm:-mr-2 max-sm:ml-auto"
+              >
+                {stopsRun ? <Square aria-hidden className="h-2.5 w-2.5 fill-current" /> : <Send aria-hidden className="h-3 w-3" />}
+                {stopsRun ? "Stop & send" : item.unconfirmed ? "Retry" : "Send now"}
+              </button>
+            </span>
           </div>
         );
         }}

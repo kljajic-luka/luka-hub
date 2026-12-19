@@ -56,7 +56,10 @@ describe("warm or cold", () => {
 
   it("names the model that answered the way the picker does", () => {
     expect(["claude-haiku-5-5", "claude-haiku-5-5-20260901", "claude-fable-6", "claude-opus-5-5-medium", "haiku", "gpt-6.2-sol", "gemini-4-neon"].map((m) => formatModelBadge(m)))
-      .toEqual(["Haiku 5.5", "Haiku 5.5", "Fable 6", "Opus 5.5", "Haiku 5.5", "Gpt 6.2 Sol", "Gemini 4 Neon"]);
+      .toEqual(["Haiku 5.5", "Haiku 5.5", "Fable 6", "Opus 5.5", "Haiku 5.5", "GPT 6.2 Sol", "Gemini 4 Neon"]);
+    // S25: an id is not a word. Names keep the casing their makers give them.
+    expect(["gpt-6.2-sol-high", "GPT-6.2", "o3", "o4-mini", "gpt-6-codex", "sgpt-1"].map((m) => formatModelBadge(m)))
+      .toEqual(["GPT 6.2 Sol", "GPT 6.2", "o3", "o4 Mini", "GPT 6 Codex", "Sgpt 1"]);
   });
 
   it("shortens token counts", () => {

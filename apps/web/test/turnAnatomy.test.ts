@@ -12,6 +12,7 @@ import {
   nextDensity,
   readDensity,
   runFooterParts,
+  toolName,
   summarizeActivity,
   thoughtLabel,
   writeDensity,
@@ -244,5 +245,29 @@ describe("live reply", () => {
     has(renderTurn("normal", msg.metadata, msg.content, true), "Edited app.ts");
     tool("Bash", "c", "done", "npm test");
     has(renderTurn("normal", msg.metadata, msg.content, true), "Ran npm test");
+  });
+});
+
+describe("plain tool names in Activity (S08)", () => {
+  const tool = (title: string, detail?: string): AgentActivityItem => ({ kind: "tool", title, detail });
+
+  it("says what a tool does, whatever the engine calls it", () => {
+    expect([
+      tool("write_to_file", "src/a.ts"), tool("Edit", "src/a.ts"), tool("apply_patch"),
+      tool("view_file", "src/a.ts"), tool("Read", "src/a.ts"),
+      tool("grep_search", "streak"), tool("Glob", "**/*.ts"),
+      tool("WebFetch", "https://example.com"), tool("TodoWrite"),
+      tool("command_status")
+    ].map(toolName)).toEqual(["Edit", "Edit", "Edit", "Read", "Read", "Search", "Search", "Web", "Plan", "Wait"]);
+  });
+
+  it("names a check, an inspection and a plain command apart", () => {
+    expect([tool("run_command", "npm test"), tool("Bash", "npm run typecheck"), tool("Bash", "git status"), tool("run_command", "node build.js")].map(toolName))
+      .toEqual(["Tests", "Typecheck", "Inspect", "Run"]);
+  });
+
+  it("puts an unknown tool into words and never shows an underscore", () => {
+    expect([tool("notify_user"), tool("mcp__github__create_issue"), tool("ExitPlanMode"), tool("Task"), tool("browser_subagent"), tool("  ")].map(toolName))
+      .toEqual(["Notify user", "Create issue", "Exit plan mode", "Task", "Browser subagent", "Tool"]);
   });
 });

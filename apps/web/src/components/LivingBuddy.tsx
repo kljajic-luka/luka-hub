@@ -119,6 +119,12 @@ interface LivingBuddyProps {
   homeLine?: ReactNode;
   /** A status is showing: Soot opens What's happening. */
   calmActive?: boolean;
+  /**
+   * The phone's edge above the message bar. The line beside Soot is the thread's one status, so
+   * no pill and no second announcement; and with no status a tap is answered by Soot alone
+   * (ADR 0075 F22): What's happening has nothing to say at rest.
+   */
+  phoneEdge?: boolean;
   /** Luka is back and the line says what ended meanwhile (slice 09): its worst outcome, one id per return. */
   returned?: { id: string; kind: ReturnOutcome; animates: boolean } | null;
   /** Home B (Calm slice 10e): the pose of Home's story, not of the empty draft. */
@@ -215,6 +221,7 @@ export function LivingBuddy({
   calmSlot = null,
   homeLine = null,
   calmActive = false,
+  phoneEdge = false,
   pose,
   returned = null
 }: LivingBuddyProps) {
@@ -368,6 +375,8 @@ export function LivingBuddy({
 
   const holdRef = useRef(createNarratorHoldState("", Date.now()));
   const [cardLine, setCardLine] = useState("Ready when you are.");
+  /** For the checks: Soot is drawn on a canvas, so the lane counts the taps he answered. */
+  const [restBoops, setRestBoops] = useState(0);
   const latestServerNarration = narrations?.[narrations.length - 1]?.text;
   const urgent = Boolean(hasError || needsAnswer || finishActive || isPendingGrok);
   const candidateLine = !urgent && streaming && latestServerNarration ? latestServerNarration : mood.narration;
@@ -426,7 +435,14 @@ export function LivingBuddy({
   const offerRef = useRef(wrapUpOfferText);
   offerRef.current = wrapUpOfferText;
   const calmRef = useRef(calm);
-  calmRef.current = calm;
+  calmRef.current = calm || phoneEdge;
+  const atRest = phoneEdge && !calmActive;
+  const resting = atRest && !cardOpen;
+  const restTap = () => {
+    if (!askFlourish("rest-boop").granted) return;
+    rigControlsRef.current?.boop();
+    setRestBoops((n) => n + 1);
+  };
   const present = useCallback((next: CompanionPill | null) => {
     if (!next) return;
     setLastStatus(next.text);
@@ -439,8 +455,8 @@ export function LivingBuddy({
     if (next.announce) setAnnouncement(next.text);
   }, []);
   useEffect(() => {
-    if (calm) setPill(null);
-  }, [calm]);
+    if (calm || phoneEdge) setPill(null);
+  }, [calm, phoneEdge]);
 
   /** Filled in below, next to the hop it plays. */
   const celebrateRef = useRef<(runMs: number) => void>(() => undefined);
@@ -875,19 +891,24 @@ export function LivingBuddy({
     <button
       ref={buddyBtnRef}
       type="button"
-      aria-label="What's happening"
-      aria-expanded={cardOpen}
+      // At rest there is nothing to open: Soot is a picture that answers a tap.
+      role={resting ? "img" : undefined}
+      aria-label={resting ? "Soot" : "What's happening"}
+      aria-expanded={resting ? undefined : cardOpen}
+      tabIndex={resting ? -1 : undefined}
+      data-rest-boops={phoneEdge ? restBoops : undefined}
       title={`${lastStatus ? `${lastStatus} · ` : ""}Companion · ${COMPANION_MODE_LABELS[prefs.mode]} · Change in Settings`}
       onClick={() => {
         if (longPressedRef.current) {
           longPressedRef.current = false;
           return;
         }
+        if (resting) return restTap();
         setCardOpen((v) => !v);
       }}
       onPointerDown={(e) => {
         touchRef.current = e.pointerType === "touch";
-        if (e.pointerType !== "touch") return;
+        if (e.pointerType !== "touch" || atRest) return;
         longPressedRef.current = false;
         clearPress();
         pressTimerRef.current = window.setTimeout(() => {
@@ -925,6 +946,12 @@ export function LivingBuddy({
     <span
       className="buddy-button calm-passive pointer-events-auto"
       style={{ width: BUDDY_BOX_W }}
+      data-rest-boops={restBoops}
+      // At rest a tap is answered by Soot alone, with one small squash (ADR 0075 F22): no sheet,
+      // no words. The limits hold it like any flourish; with Reduce Motion he stays as he is.
+      onClick={() => {
+        if (!calmActive) restTap();
+      }}
       onContextMenu={(e) => {
         e.preventDefault();
         const native = showNativeMenu({ x: e.clientX, y: e.clientY }, [
@@ -958,7 +985,7 @@ export function LivingBuddy({
   return (
     <div ref={laneRef} className={`buddy-lane pointer-events-none${calm ? " calm-lane" : ""}`} data-motion="ambient" data-step={step} data-companion={prefs.mode} data-rig={rigState}>
       {/* One polite live region: needs you, done and failed only. Calm UI: the slot has it. */}
-      {!calm && (
+      {!calm && !phoneEdge && (
         <span className="sr-only" aria-live="polite" aria-atomic="true">
           {announcement}
         </span>

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AccountSnapshot, StreamEvent, ThreadMessage } from "../src/types.ts";
 import { showNativeMenuFrom, type NativeWindow } from "../src/commands/nativeMenus.ts";
-import { briefSummary, seamLine, sendTargetLabel, sendTargets, usageLeft } from "../src/utils/sendTargets.ts";
+import { briefSummary, handoffSent, seamLine, sendTargetLabel, sendTargets, usageLeft } from "../src/utils/sendTargets.ts";
 import { applyStreamEventToMessage } from "../src/utils/streamReducer.ts";
 
 const NOW = Date.parse("2026-12-12T12:00:00Z");
@@ -150,5 +150,25 @@ describe("page menus on the iPhone (ADR 0057)", () => {
     } finally {
       (globalThis as { window?: unknown }).window = original;
     }
+  });
+});
+
+describe("one entry for a sent handoff (ADR 0075 F37)", () => {
+  const thread = [
+    { id: "u1", role: "user" },
+    { id: "a1", role: "assistant", agent: "claude" },
+    { id: "u2", role: "user" },
+    { id: "a2", role: "assistant", agent: "antigravity" }
+  ];
+
+  it("is sent once the picked engine is the one answering", () => {
+    expect(handoffSent(thread, "a2", "antigravity")).toBe(true);
+  });
+
+  it("is not sent before a run, after it, or for another engine picked meanwhile", () => {
+    expect(handoffSent(thread, null, "antigravity")).toBe(false);
+    expect(handoffSent(thread, "gone", "antigravity")).toBe(false);
+    expect(handoffSent(thread, "a2", "codex")).toBe(false);
+    expect(handoffSent(thread, "u2", "antigravity")).toBe(false);
   });
 });

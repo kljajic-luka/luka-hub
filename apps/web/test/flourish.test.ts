@@ -119,6 +119,23 @@ describe("one effect at a time", () => {
     expect(decideFlourish(book, "needs-you-wave", FLOURISHES["needs-you-wave"], calm(200_000), { event: "q2" }).granted).toBe(true);
   });
 
+  it("a tap on Soot at rest is one small squash: not a big moment, not in Quiet, Off or Reduce Motion (F22)", () => {
+    const BOOP = FLOURISHES["rest-boop"];
+    expect(BOOP).toMatchObject({ channel: "visual", tier: "small" });
+    let book = createFlourishBook();
+    const taps = [0, 400, 1_600, 1_700, 3_200].map((at) => {
+      const v = decideFlourish(book, "rest-boop", BOOP, calm(100_000 + at));
+      book = v.book;
+      return v.granted;
+    });
+    // A burst of taps is not a burst of squashes.
+    expect(taps).toEqual([true, false, true, false, true]);
+    expect(book.big).toEqual([]);
+    for (const [over, held] of [[{ companion: "quiet" }, "companion"], [{ companion: "off" }, "companion"], [{ reducedMotion: true }, "reduce-motion"], [{ lastTypedAt: 99_000 }, "typing"]] as Array<[Partial<FlourishContext>, FlourishHold]>) {
+      expect(decideFlourish(createFlourishBook(), "rest-boop", BOOP, calm(100_000, over)).held, held).toBe(held);
+    }
+  });
+
   it("a held effect costs nothing: it may still play later", () => {
     const held = decideFlourish(createFlourishBook(), "finish-hop", HOP, calm(0, { selecting: true }), { event: "a" });
     expect([held.book.big, held.book.events, held.book.latest]).toEqual([[], [], null]);

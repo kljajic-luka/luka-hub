@@ -187,7 +187,10 @@ export function formatModelBadge(model?: string | null, effort?: string | null):
       // The id the CLI answers with: "claude-haiku-5-5" or "claude-haiku-5-5-20260901" is "Haiku 5.5".
       .replace(/^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$/i, (_, name, major, minor) => `${name} ${major}${minor ? `.${minor}` : ""}`)
       .replace(/-/g, " ")
-      .replace(/\b\w/g, (c) => c.toUpperCase());
+      .replace(/\b\w/g, (c) => c.toUpperCase())
+      // An id is not a word (S25): "GPT 6.2 Sol", "o3", in the casing their maker uses.
+      .replace(/\bGpt\b/gi, "GPT")
+      .replace(/^O(?=\d)/, "o");
   }
   const eff = effort?.trim().toLowerCase();
   const effLabel = eff ? EFFORT_SHORT_LABELS[eff] : undefined;
