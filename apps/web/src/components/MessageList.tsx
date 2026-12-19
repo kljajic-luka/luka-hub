@@ -415,7 +415,7 @@ const MessageRow = memo(function MessageRow({
   const heldEnd = useRef(false);
   if (live && sootScenes && scene && displayText) heldEnd.current = true;
   const asks = questions.length > 0 && !meta.questionSupersededBy && !meta.questionAnswers;
-  const verdict = useSootScenes() && isLastAssistant && !isStreamingThis && msg.role === "assistant"
+  const verdict = sootScenes && isLastAssistant && !isStreamingThis && msg.role === "assistant"
     ? turnVerdict(msg.clientKey ?? msg.id, meta, asks ? "question" : kickoffWaiting ? "plan" : null) : null;
   const article = useProseReveal(displayText, live && msg.role === "assistant");
   const showActions = Boolean(msg.content) && !isPendingGrok && !isStreamingThis;
