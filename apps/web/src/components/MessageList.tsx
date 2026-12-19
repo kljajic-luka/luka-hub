@@ -129,7 +129,7 @@ interface MessageListProps {
   /** Puts earlier files an engine asked to read into his message (ADR 0064 decision 15). */
   onAddEarlierFiles?: (files: MessageAttachmentReceipt[]) => void;
   onOpenWorkspaceFile?: (relPath: string, absPath: string) => void;
-  onContinueInterrupted?: (promptText?: string) => Promise<void>;
+  onContinueInterrupted?: (cardId: string, promptText?: string) => Promise<void>;
   onHandoff: (msg: ThreadMessage, targetAgent: string, targetPersona?: string) => Promise<void>;
   onCaptureFromMessage: (msg: ThreadMessage, kind: "idea" | "adr" | "state") => Promise<void>;
   onCopyForGrok?: (msg: ThreadMessage) => Promise<void>;
@@ -237,7 +237,7 @@ interface MessageRowProps {
   /** Puts earlier files an engine asked to read into his message (ADR 0064 decision 15). */
   onAddEarlierFiles?: (files: MessageAttachmentReceipt[]) => void;
   onOpenWorkspaceFile?: (relPath: string, absPath: string) => void;
-  onContinueInterrupted?: (promptText?: string) => Promise<void>;
+  onContinueInterrupted?: (cardId: string, promptText?: string) => Promise<void>;
   onHandoff: (msg: ThreadMessage, targetAgent: string, targetPersona?: string) => Promise<void>;
   onCapture: (msg: ThreadMessage, kind: "idea" | "adr" | "state") => Promise<void>;
   /** "Queue as Auto Run": opens the Auto-runs card on its input, filled from this message. */
@@ -834,7 +834,8 @@ const MessageRow = memo(function MessageRow({
           } : undefined}
           onAction={(action) => {
             if (action.id === "continue_session" && onContinueInterrupted) {
-              void onContinueInterrupted(meta.interruptedPrompt);
+              // Bound to this card: the tap acts only while its turn is still the latest.
+              void onContinueInterrupted(msg.id, meta.interruptedPrompt);
               return;
             }
             onRunErrorAction?.(msg, action);
@@ -1617,7 +1618,7 @@ function HeldFailureCard({ request, held, repeatsEarlier, calm, busy, recovery, 
   onDismiss?: () => void;
   onOpenHealth?: () => void;
   onAction?: (msg: ThreadMessage, action: RunErrorAction) => void;
-  onContinue?: (promptText?: string) => Promise<void>;
+  onContinue?: (cardId: string, promptText?: string) => Promise<void>;
 }) {
   const copy = heldFailureCopy(held.reason, { repeatsEarlier });
   // Not a reply: it stands for the one the hub did not save, so the handlers find the request before it.
@@ -1645,7 +1646,7 @@ function HeldFailureCard({ request, held, repeatsEarlier, calm, busy, recovery, 
         onOpenHealth={onOpenHealth}
         onAction={(action) => {
           if (action.id === "continue_session" && onContinue) {
-            void onContinue(request.content);
+            void onContinue(stand.id, request.content);
             return;
           }
           onAction?.(stand, action);

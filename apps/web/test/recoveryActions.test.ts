@@ -12,7 +12,8 @@ import { MessageList } from "../src/components/MessageList.tsx";
 import type { AgentTelemetry, ThreadMessage } from "../src/types.ts";
 import { failureIsCurrent, heldFailureCopy, heldFailureId, showsHeldFailure, supersededFailures } from "../src/utils/calmRecovery.ts";
 import { calmStatus } from "../src/utils/calmStatus.ts";
-import { engineCapability, holdsDispatch, readyAlternatives } from "../src/utils/engineCapability.ts";
+import { defaultHandoffTarget, engineCapability, holdsDispatch, readyAlternatives } from "../src/utils/engineCapability.ts";
+import { queuedAfterNotAccepted, type QueuedPrompt } from "../src/utils/followUps.ts";
 import { plainEngineReason, sanitizeDetail } from "../src/utils/plainReason.ts";
 import { classifyRunError } from "../src/utils/runErrors.ts";
 
@@ -240,5 +241,34 @@ describe("plan status while Start building is held", () => {
     expect(held.text).toBe("Needs you · Plan waits: Claude cannot run");
     expect(held.announce).toBe("Needs you. The plan waits: Claude cannot run on the Mac.");
     expect(calmStatus(input).text).toBe("Needs you · Plan waiting for your approval");
+  });
+});
+
+// Re-review of 16, item 2 (AGENTS.md): Codex is picked by hand, never offered first.
+describe("Codex is never the preselected recovery target", () => {
+  it("leaves Codex unpressed in the bar's hold when it is the only ready engine", () => {
+    const html = renderToStaticMarkup(createElement(EngineHold, { reason: "Claude is not set up for your personal account on the Mac.", alternatives: ["codex"], onChoose: () => undefined, onFix: () => undefined }));
+    expect(html).toContain("Use Codex");
+    expect(html).not.toContain("btn-primary");
+  });
+  it("preselects the first engine that is not Codex, and nothing when only Codex is left", () => {
+    expect(defaultHandoffTarget(["antigravity", "codex"], undefined)).toBe("antigravity");
+    expect(defaultHandoffTarget(["codex"], undefined)).toBeUndefined();
+    expect(defaultHandoffTarget(["codex"], "codex")).toBe("codex");
+    expect(defaultHandoffTarget(["antigravity", "codex"], "codex")).toBe("codex");
+    expect(defaultHandoffTarget(["antigravity"], "codex")).toBe("antigravity");
+  });
+});
+
+// Re-review of 16, item 4: a queued follow-up the hub gate kept back was not sent.
+describe("a queued follow-up the hub gate kept back", () => {
+  const item = { id: "q1", text: "And the restore keys", agent: "claude", threadId: "t1" } as QueuedPrompt;
+  it("stays queued, not unconfirmed, when nothing left the page", () => {
+    const next = queuedAfterNotAccepted(item, { status: 503, code: "hub_unreachable" });
+    expect(next.unconfirmed).toBeFalsy();
+    expect(next.paused).toBeFalsy();
+  });
+  it("is unconfirmed when the send may have reached the hub", () => {
+    expect(queuedAfterNotAccepted(item, { status: undefined, code: undefined })).toMatchObject({ paused: true, unconfirmed: true });
   });
 });

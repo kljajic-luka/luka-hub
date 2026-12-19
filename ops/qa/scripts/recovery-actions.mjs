@@ -17,6 +17,7 @@
  *             nothing is sent by itself.
  *   card      A real failed turn: one plain reason, one lead action, alternatives under More, named
  *             engines, sanitized Details, no Accounts panel.
+ *   codex     Codex is the only ready engine: it is named, never pressed or preselected (AGENTS.md).
  *   refused   Hand off with an edited brief while the Mac is paused: nothing is sent, the panel and
  *             the brief stay, and the page says why.
  *   handoff   Hand off, tapped twice: one send, the picker follows only once the hub took it, and the
@@ -27,6 +28,8 @@
  *             then lost on the way back, Retry starts one turn on a working engine.
  *   fixture   The sample thread that is Failed with no saved reply shows the same card.
  *   review    The diff review offers a ready engine and says why Claude is not on offer (S19).
+ *   continue  An interrupted turn's Continue, tapped after another device's newer turn failed and
+ *             before this page saw it: nothing is sent.
  */
 import fs from "node:fs";
 import os from "node:os";
@@ -39,7 +42,7 @@ import { lossProxy, pauseHub, resumeHub } from "../lossProxy.mjs";
 
 process.removeAllListeners("warning");
 
-const ALL = ["send", "build", "edit", "recovered", "card", "refused", "handoff", "race", "relaunch", "fixture", "review"];
+const ALL = ["send", "build", "edit", "recovered", "card", "codex", "refused", "handoff", "race", "relaunch", "fixture", "review", "continue"];
 
 function parseArgs(argv) {
   const o = { out: null, web: null, measure: false, width: 390, theme: "light", reducedMotion: false, phases: ALL };
@@ -177,9 +180,16 @@ async function main() {
     await page.addInitScript(`(() => {
       const real = window.fetch.bind(window);
       window.__qaTelemetryReads = 0;
+      // localStorage "qaFreeze": the page's reads answer from their last copy, as a page that has
+      // not polled yet would. Cleared, reads go to the hub again.
+      const copies = new Map();
       window.fetch = async (input, init) => {
+        const url = String(input?.url ?? input);
+        const get = !init?.method || init.method === "GET";
+        if (get && url.includes("/api/") && localStorage.getItem("qaFreeze") && copies.has(url)) return copies.get(url).clone();
         const res = await real(input, init);
-        if (!String(input?.url ?? input).includes("/api/telemetry") || !res.ok) return res;
+        if (get && url.includes("/api/") && res.ok && !(res.headers.get("content-type") ?? "").includes("event-stream")) copies.set(url, res.clone());
+        if (!url.includes("/api/telemetry") || !res.ok) return res;
         window.__qaTelemetryReads += 1;
         const down = localStorage.getItem("qaDown");
         if (!down) return res;
@@ -335,6 +345,37 @@ async function main() {
       check("card", !opened.homePath && /CLAUDE_CONFIG_DIR/.test(opened.cardText ?? ""), "Details lost the setting's name or show a home folder");
       // 44 pt on a phone; with a pointer the quiet Details disclosure is a text link.
       check("card", first.buttons.every((b) => b.h >= (mobile ? 44 : b.text === "Details" ? 16 : 28)), `a card button is small: ${JSON.stringify(first.buttons)}`);
+    }
+
+    // --- codex: Codex is the only ready engine (re-review item 2) ---
+    if (o.phases.includes("codex")) {
+      await open(claudeThread.id);
+      await page.evaluate("(localStorage.setItem('qaDown', 'antigravity'), true)");
+      await open(claudeThread.id);
+      await until("document.querySelector('[data-recovery-card]')");
+      await click('[data-recovery-action="handoff"]');
+      await until("document.querySelector('[data-recovery-handoff]')", 5000);
+      const panel = await page.evaluate(`(() => {
+        const p = document.querySelector("[data-recovery-handoff]");
+        return {
+          chips: [...(p?.querySelectorAll('[aria-label="Hand off to"] button') ?? [])].map((b) => ({ text: b.innerText.trim(), pressed: b.getAttribute("aria-pressed") })),
+          send: p?.querySelector('[data-recovery-action="send-handoff"]')?.innerText.trim() ?? null
+        };
+      })()`);
+      await shot("codex-only-panel");
+      await clickText("[aria-label='Hand off to']", "Codex");
+      await page.sleep(400);
+      const picked = await page.evaluate(`document.querySelector('[data-recovery-action="send-handoff"]')?.innerText.trim() ?? null`);
+      await open(editThread.id);
+      await until("document.querySelector('[data-engine-hold]')", 10_000);
+      const bar = (await read()).holdButtons;
+      await shot("codex-only-hold");
+      await page.evaluate("(localStorage.removeItem('qaDown'), true)");
+      report.phases.codex = { panel, picked, bar };
+      check("codex", panel.chips.length === 1 && panel.chips[0].text === "Codex" && panel.chips[0].pressed !== "true", `the panel preselected ${JSON.stringify(panel.chips)}`);
+      check("codex", panel.send === null, `the panel offered "${panel.send}" before Codex was picked`);
+      check("codex", picked === "Hand off to Codex", `after picking Codex: "${picked}"`);
+      check("codex", bar.some((b) => b.text === "Use Codex") && !bar.some((b) => b.text === "Use Codex" && b.primary), `the bar's choices ${JSON.stringify(bar)}`);
     }
 
     // --- refused: Hand off while the Mac is paused keeps the panel and the brief (review item 1) ---
@@ -500,6 +541,44 @@ async function main() {
       await shot("review");
       report.phases.review = { opened, review: after.review };
       if (opened) check("review", /Review diff with Antigravity/.test(after.review ?? "") && /Claude is not set up/.test(after.review ?? ""), `review row "${after.review}"`);
+    }
+    // --- continue: Continue is bound to its own card (re-review item 1) ---
+    if (o.phases.includes("continue")) {
+      let state = null;
+      for (const delay of [1500, 2500, 1000, 3000]) {
+        replayTurn(1);
+        void direct(agyThread, "antigravity", `Tidy the streak copy (${delay})`).catch(() => undefined);
+        await new Promise((r) => setTimeout(r, delay));
+        const next = await hub.restart();
+        hub = { ...hub, ...next };
+        proxy.retarget(hub.base);
+        await new Promise((r) => setTimeout(r, 1200));
+        const last = (await threadNow(agyThread.id)).messages.at(-1);
+        state = { delay, role: last?.role, interrupted: Boolean(last?.metadata?.interrupted) };
+        if (state.role === "assistant" && state.interrupted) break;
+      }
+      check("continue", state?.interrupted, `no interrupted turn to continue: ${JSON.stringify(state)}`);
+      await open(agyThread.id);
+      const drawn = await until(`document.querySelector('[data-recovery-action="continue_session"]')`, 10_000);
+      await shot("continue-card");
+      // Another device sends a newer turn, which fails, while this page has not looked again.
+      await page.evaluate("(localStorage.setItem('qaFreeze', '1'), true)");
+      replayTurn(1);
+      await direct(agyThread, "antigravity", "From the Mac: shorten the streak copy");
+      await settle(agyThread.id);
+      const newer = (await threadNow(agyThread.id)).messages.at(-1);
+      const posts = proxy.counts.chatPosts;
+      const tapped = await page.evaluate(`(() => { localStorage.removeItem("qaFreeze"); const b = document.querySelector('[data-recovery-action="continue_session"]'); if (!b) return false; b.click(); return true; })()`);
+      await page.sleep(2500);
+      await settle(agyThread.id);
+      const after = await read();
+      await shot("continue-race");
+      const sent = (await threadNow(agyThread.id)).messages.filter((m) => m.role === "user" && /^Continue /.test(m.content ?? ""));
+      report.phases.continue = { state, drawn, newer: { role: newer?.role, error: Boolean(newer?.metadata?.error) }, tapped, posts: proxy.counts.chatPosts - posts, continues: sent.map((m) => m.content.slice(0, 90)), toasts: after.toasts.filter((t) => /Nothing was sent/.test(t)) };
+      check("continue", drawn && tapped, "no Continue on the interrupted card");
+      check("continue", newer?.role === "assistant" && newer?.metadata?.error, "the newer turn did not fail as staged");
+      check("continue", proxy.counts.chatPosts - posts === 0 && sent.length === 0, `Continue sent over a newer turn: ${JSON.stringify(sent.map((m) => m.content.slice(0, 90)))}`);
+      check("continue", after.toasts.some((t) => /A newer turn is in this thread\. Nothing was sent\./.test(t)), `the page did not say why: ${JSON.stringify(after.toasts)}`);
     }
   } finally {
     resumeHub(hub.child);

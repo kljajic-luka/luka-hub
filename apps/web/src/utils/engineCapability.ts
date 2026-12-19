@@ -74,3 +74,12 @@ export function readyAlternatives(current: string | null | undefined, capability
 export function holdsDispatch(capability: EngineCapability): capability is Extract<EngineCapability, { state: "unavailable" }> {
   return capability.state === "unavailable";
 }
+
+/**
+ * The engine a hand-off opens on: the one he picked, else the first ready engine that is not
+ * Codex. Codex is picked by hand (AGENTS.md): listed by name, never preselected, so with only
+ * Codex ready nothing is chosen until he taps it.
+ */
+export function defaultHandoffTarget<T extends string>(targets: readonly T[], picked: string | undefined): T | undefined {
+  return targets.find((id) => id === picked) ?? targets.find((id) => id !== "codex");
+}

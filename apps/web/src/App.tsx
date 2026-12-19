@@ -126,7 +126,7 @@ import { attachmentSendLabel, filterPictureSecretApprovals, pictureSecretApprova
 import { isPreviewBlockStale } from "./utils/attachmentPages.ts";
 import { classifyClipboardPaste, insertTextAtSelection } from "./utils/attachmentIntake.ts";
 import { sentEditSendId, sentEditSignature } from "./utils/sentEdits.ts";
-import { filesToSend, HELD_RETRY_MS, isTakenElsewhere, mergeStoredFollowUps, OTHER_DEVICE_GRACE_MS, putTilesFirst, requestBefore, retrySendId, tilesFromReceipts, type QueuedPrompt } from "./utils/followUps.ts";
+import { filesToSend, HELD_RETRY_MS, isTakenElsewhere, mergeStoredFollowUps, OTHER_DEVICE_GRACE_MS, putTilesFirst, queuedAfterNotAccepted, requestBefore, retrySendId, tilesFromReceipts, type QueuedPrompt } from "./utils/followUps.ts";
 import { WorkspaceSidebar } from "./components/WorkspaceSidebar.tsx";
 import { AutoRunGlanceControl } from "./components/AutoRunCard.tsx";
 import { AutoRunPage } from "./components/AutoRunPage.tsx";
@@ -263,7 +263,7 @@ import { composeReturn, returnAnimates, type ReturnOutcome } from "./utils/retur
 import { useReturnResult } from "./utils/useReturnResult.ts";
 import { showCalmContext, showCalmTidy } from "./utils/calmBar.ts";
 import { bannerRepeatsCard, failureIsCurrent, heldFailureId, showsHeldFailure, type RecoveryCapability } from "./utils/calmRecovery.ts";
-import { engineCapability, holdsDispatch, readyAlternatives, type AlternativeEngine, type EngineCapability } from "./utils/engineCapability.ts";
+import { defaultHandoffTarget, engineCapability, holdsDispatch, readyAlternatives, type AlternativeEngine, type EngineCapability } from "./utils/engineCapability.ts";
 import { engineName } from "./utils/plainReason.ts";
 import { EngineHold } from "./components/EngineHold.tsx";
 import { applyTabPresence, deriveTabPresence } from "./utils/tabPresence.ts";
@@ -340,7 +340,7 @@ export function App() {
   const [calmHosts, setCalmHosts] = useState<CalmStatusHosts>({ step: null, stall: null });
   const [calmContextOpen, setCalmContextOpen] = useState(false);
   // Calm UI: which failed turn's card has its hand-off details open, and who would continue.
-  const [recoveryHandoffOpen, setRecoveryHandoffOpen] = useState<{ messageId: string; target: AlternativeEngine } | null>(null);
+  const [recoveryHandoffOpen, setRecoveryHandoffOpen] = useState<{ messageId: string; target?: AlternativeEngine } | null>(null);
   // The iPhone app with its bar keeps the phone layout when it turns (ADR 0075 F69).
   const [phoneDevice] = useState(() => hasNativeNav());
   const narrow = useMediaQuery("(max-width: 899.98px)") || phoneDevice;
@@ -2100,6 +2100,16 @@ export function App() {
     showToast(`${held.reason} Nothing was sent.`, "error");
     void refreshEngines();
   }, [showToast, refreshEngines]);
+  /** A recovery's "anyway" after the heavy-send question: the engine is asked again at that tap (F42). */
+  const confirmRecovery = useCallback((agent: string | null | undefined, act: () => void) => () => {
+    setHeavySendPrompt(null);
+    const heldNow = recoveryGate(agent);
+    if (heldNow) {
+      sayHeld(heldNow);
+      return;
+    }
+    act();
+  }, [recoveryGate, sayHeld]);
   // F42: the thread's engine is known not to run. Send waits, the draft stays, and the bar offers
   // the fix and the engines that can take it (Claude's own sign-in keeps its card).
   const selectedCapability = capabilityOf(selectedAgent);
@@ -3339,7 +3349,9 @@ export function App() {
     } finally {
       if (!accepted && item.files) {
         // The hub still has it, or gave it to another device. Either way it cannot go out twice.
-        if (isTakenElsewhere(result?.code)) {
+        if (result?.code === "hub_unreachable") {
+          // Kept back by the page before anything left: it waits for the Mac, as queued.
+        } else if (isTakenElsewhere(result?.code)) {
           dropFollowUp(item.id);
           showToast("This follow-up was already sent or taken back on another device");
         } else if (result?.status === 409) {
@@ -3351,9 +3363,7 @@ export function App() {
           ));
         }
       } else if (!accepted) {
-        updateQueuedPrompts((prev) => prev.map((q) =>
-          q.id === item.id ? { ...q, paused: true, unconfirmed: true } : q
-        ));
+        updateQueuedPrompts((prev) => prev.map((q) => (q.id === item.id ? queuedAfterNotAccepted(q, result) : q)));
       }
       sendingItems.delete(threadId);
       setSendingQueue(new Map(sendingItems));
@@ -3517,7 +3527,8 @@ export function App() {
     };
   }, [engineHoldShown, refreshEngines]);
   const recoveryOpen = Boolean(failedTurn && recoveryHandoffOpen?.messageId === failedTurn.id);
-  const recoveryTarget = (recoveryOpen && recoveryTargets.find((id) => id === recoveryHandoffOpen?.target)) || recoveryTargets[0];
+  // Codex is picked by hand (AGENTS.md): named in the list, never the one preselected.
+  const recoveryTarget = defaultHandoffTarget(recoveryTargets, recoveryOpen ? recoveryHandoffOpen?.target : undefined);
   const recoveryKey = failedTurn && recoveryTarget ? `${failedTurn.threadId}:${recoveryTarget}` : "";
   const recoveryDraft = handoffDrafts[recoveryKey];
   const recoveryIntent = recoveryDraft?.intent ?? (failedTurn && isUsageLimitStop(failedTurn) ? "continue" : "unstick");
@@ -4758,26 +4769,31 @@ export function App() {
   const { handlePickCapacity, capacityOptions, quotaTargetFor, showCapacityBanner, capacityAlert, capacityStrip, dismissCapacityBanner } = useCapacity({ accountsState, selectedAgent, activeThread, telemetry, messages, busy, dismissedCapacityKeys, setDismissedCapacityKeys, capacityBusyId, runsByThreadRef, showToast, setCapacityBusyId, setError, setThreads, setSelectedAgentForThread, loadThreadMessages, setThreadError });
 
   const handleContinueInterrupted = useCallback(
-    async (interruptedPrompt?: string) => {
+    async (cardId: string, interruptedPrompt?: string) => {
       const targetId = activeThread?.id;
       if (!targetId) return;
       return withRecovery(targetId, async () => {
         const targetThread = activeThread;
-        if (!targetThread || runsByThreadRef.current[targetThread.id]) return;
+        if (!targetThread) return;
+        if (runsByThreadRef.current[targetThread.id]) {
+          showToast("A reply is running in this thread. Nothing was sent.");
+          return;
+        }
         if (!reachAllowsSend(hubReach())) {
           void checkHub();
           sayHeld("hub");
           return;
         }
         const list = await readTurnsNow(targetThread.id);
-        // The latest turn as it is now (S11, F47): the stopped reply, or the message the hub saved no
-        // reply for. Anything newer means the card was drawn before it: nothing is sent.
-        const latest = list.findLast((m) => m.role === "user" || m.role === "assistant");
-        const stopped = latest?.role === "assistant" && (latest.metadata?.interrupted || latest.metadata?.error) ? latest : undefined;
-        if (!stopped && latest?.role !== "user") {
+        // Bound to the card he tapped (S11, F47), read fresh as Retry is: its stopped reply, or the
+        // message the hub saved no reply for, must still be the latest turn. Anything newer means
+        // the card was drawn before it: nothing is sent.
+        if (!failureIsCurrent(list, cardId) || runsByThreadRef.current[targetThread.id]) {
           showToast("A newer turn is in this thread. Nothing was sent.");
           return;
         }
+        const latest = list.findLast((m) => m.role === "user" || m.role === "assistant");
+        const stopped = latest?.role === "assistant" && latest.id === cardId ? latest : undefined;
         const held = recoveryGate(selectedAgent);
         if (held) {
           sayHeld(held);
@@ -4808,10 +4824,9 @@ export function App() {
               engine: heavyErr.engine,
               engineLabel: getAgentVisual(heavyErr.engine).shortName,
               actionLabel: "Continue anyway",
-              onConfirm: () => {
-                setHeavySendPrompt(null);
+              onConfirm: confirmRecovery(selectedAgent, () => {
                 void executePromptInThread({ ...turnOpts, heavySendApproval: heavyErr.heavy.approvalKey });
-              },
+              }),
               onCancel: () => setHeavySendPrompt(null)
             });
           }
@@ -4924,10 +4939,9 @@ export function App() {
               engine: heavyErr.engine,
               engineLabel: getAgentVisual(heavyErr.engine).shortName,
               actionLabel: action.id === "ask_other_agent" ? "Continue anyway" : "Retry anyway",
-              onConfirm: () => {
-                setHeavySendPrompt(null);
+              onConfirm: confirmRecovery(nextAgent, () => {
                 void executePromptInThread({ ...turnOpts, heavySendApproval: heavyErr.heavy.approvalKey });
-              },
+              }),
               onCancel: () => setHeavySendPrompt(null)
             });
           }
@@ -5000,10 +5014,9 @@ export function App() {
                 engine: heavyErr.engine,
                 engineLabel: getAgentVisual(heavyErr.engine).shortName,
                 actionLabel: "Continue anyway",
-                onConfirm: () => {
-                  setHeavySendPrompt(null);
+                onConfirm: confirmRecovery(agent, () => {
                   void runQuota(heavyErr.heavy.approvalKey);
-                },
+                }),
                 onCancel: () => setHeavySendPrompt(null)
               });
             }
@@ -6815,13 +6828,13 @@ export function App() {
                       heldFailure={heldFailure}
                       kickoffBuildHeld={kickoffHold?.reason}
                       onDismissFailure={activeThread && failureHeld(threadStatuses.get(activeThread.id)) ? () => dismissFailure(activeThread.id) : undefined}
-                      recoveryHandoff={failedTurn && recoveryTarget ? {
+                      recoveryHandoff={failedTurn && recoveryTargets.length > 0 ? {
                         messageId: failedTurn.id,
                         open: recoveryOpen,
                         onToggle: () => setRecoveryHandoffOpen(recoveryOpen ? null : { messageId: failedTurn.id, target: recoveryTarget }),
                         panel: (
                           <div data-recovery-handoff="" className="mt-3 border-t border-hairline pt-2.5">
-                            {recoveryTargets.length > 1 && (
+                            {(recoveryTargets.length > 1 || !recoveryTarget) && (
                               <div role="group" aria-label="Hand off to" className="mb-1 flex flex-wrap items-center gap-1">
                                 <span className="mr-1 text-meta text-fg-3">To</span>
                                 {recoveryTargets.map((id) => (
@@ -6837,6 +6850,7 @@ export function App() {
                                 ))}
                               </div>
                             )}
+                            {recoveryTarget && <>
                             <HandoffSeamBar
                               key={recoveryKey}
                               embedded
@@ -6877,6 +6891,7 @@ export function App() {
                             >
                               Hand off to {getAgentVisual(recoveryTarget).shortName}
                             </button>
+                            </>}
                           </div>
                         )
                       } : null}

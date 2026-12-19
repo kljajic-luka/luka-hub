@@ -49,7 +49,7 @@ export function EngineHold({
           key={id}
           type="button"
           data-engine-hold-action={id}
-          className={`${btn} ${i === 0 && !signIn ? "btn-primary" : "btn-ghost"}`}
+          className={`${btn} ${i === 0 && !signIn && id !== "codex" ? "btn-primary" : "btn-ghost"}`}
           onClick={() => onChoose(id)}
         >
           Use {getAgentVisual(id).shortName}
