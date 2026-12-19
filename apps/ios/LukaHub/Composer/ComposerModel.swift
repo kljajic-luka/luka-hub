@@ -14,9 +14,10 @@ import WebKit
 /// | composerFocus | —                            | puts the caret in the field                    |
 /// | composerHold  | —                            | the tap landing now leaves the keyboard up     |
 /// | composerBlur  | —                            | the keyboard goes (a card's answer was cancelled) |
+/// | composerAttach | `key`, `source` (photos, camera, files), `limit` | opens that picker at once (version 3, iPhone audit F56 A) |
 ///
 /// App → page: `window.__lukaComposer({type, …})` with `text`, `submit`, `stop`, `mic`,
-/// `micPrepare`, `menu` and `focus` (see `apps/web/src/utils/nativeComposer.ts`), and
+/// `micPrepare`, `menu`, `focus`, `attachFiles` and `attachUnavailable` (see `apps/web/src/utils/nativeComposer.ts`), and
 /// `--composer-h` on `<html>`: the room the page leaves for the bar.
 @MainActor
 final class ComposerModel: ObservableObject {
@@ -47,11 +48,18 @@ final class ComposerModel: ObservableObject {
   }
   private var pending: Submit?
   private var sentHeight: CGFloat = -1
+  /// Picked and pasted files wait here until the page reads them through `luka-pick://`.
+  let pickStore = AttachmentPickStore()
+  private(set) lazy var picker = AttachmentPicker(store: pickStore)
+  /// Where the pickers are shown from: the web view's own window.
+  var presenter: (() -> UIViewController?)?
 
   /// Set before the page's own code runs, so the page knows this app has the native bar.
   /// 2: the bar shows Tidy up's words as they stream (`composerTidy`).
+  /// 3: ＋ opens Photos, Camera and Files itself (`composerAttach`), and the field pastes pictures;
+  /// the files reach the page through `luka-pick://`. A page that sees 2 keeps its own file inputs.
   static let capabilityScript = WKUserScript(
-    source: "window.__lukaNativeComposer = 2; window.__lukaCalmComposer = 1;",
+    source: "window.__lukaNativeComposer = 3; window.__lukaCalmComposer = 1;",
     injectionTime: .atDocumentStart,
     forMainFrameOnly: true
   )
@@ -131,6 +139,15 @@ final class ComposerModel: ObservableObject {
       heldUntil = Date().addingTimeInterval(Self.holdTime)
     case "composerBlur":
       blur()
+    case "composerAttach":
+      guard let key = body["key"] as? String, key == state.key, state.visible, !isTidying,
+            let source = body["source"] as? String else { return }
+      let limit = AttachmentPickLogic.selectionLimit(held: 0, pageLimit: (body["limit"] as? NSNumber)?.intValue)
+      let wasFocused = isFocused
+      picker.onFinish = { [weak self] in if wasFocused { self?.focus() } }
+      picker.open(source, key: key, limit: limit, from: presenter?()) { [weak self] message in
+        self?.postPick(message)
+      }
     default:
       break
     }
@@ -269,6 +286,25 @@ final class ComposerModel: ObservableObject {
   func pick(_ id: String) {
     if id == "newline" { insertNewline(); return }
     if id == "steer" { submit(steer: true) } else { post(["type": "menu", "id": id]) }
+  }
+
+  /// The field's Paste with pictures on the pasteboard (F61 A): they become tiles in the page.
+  func pasteImages(_ images: [UIImage]) {
+    guard state.visible, !isTidying, !images.isEmpty else { return }
+    picker.paste(images: images, key: state.key) { [weak self] message in self?.postPick(message) }
+  }
+
+  /// Files go only to the draft they were picked for: `post` stamps the current draft's key and
+  /// session, so an answer for a draft he has left since is dropped here, never re-addressed.
+  private func postPick(_ message: [String: Any]) {
+    guard message["key"] as? String == state.key, state.visible else { return }
+    post(message)
+  }
+
+  /// The bar can take pictures from Paste only where the page takes files at all.
+  var acceptsPastedFiles: Bool { state.visible && !isTidying && Self.offersFiles(state.menu) }
+  private static func offersFiles(_ rows: [ComposerLogic.MenuItem]) -> Bool {
+    rows.contains { $0.id.hasPrefix("attach:") || offersFiles($0.children) }
   }
 
   // MARK: layout

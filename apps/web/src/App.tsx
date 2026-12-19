@@ -119,6 +119,12 @@ import {
   MissingBytesNotice
 } from "./components/composer/AttachmentPlusMenu.tsx";
 import { AttachmentTileStrip } from "./components/composer/AttachmentTileStrip.tsx";
+import { TrayStatusLine } from "./components/composer/TrayStatusLine.tsx";
+import { blockingTileLine, pickComposerStatus } from "./utils/composerStatus.ts";
+import { createEmptyStripState } from "./utils/attachmentTileStrip.ts";
+
+/** A tray with only its status line: a long paste or a picker opening, before any file. */
+const EMPTY_TRAY = createEmptyStripState();
 import { extractHeavySendError, heavySendConsentHolds, heavySendFilesSignature, isHeavySendApprovalValid, type HeavySendConsent } from "./utils/attachmentReview.ts";
 import { countDraggedFilesHint, hasFileDragPayload } from "./utils/attachmentDrop.ts";
 import { getOrCreateAttachmentDeviceId } from "./utils/attachmentDraftSync.ts";
@@ -5318,6 +5324,7 @@ export function App() {
   // Inside the iPhone app the composer is a native bar (ADR 0048 F4); the page keeps the rules.
   const nativeComposer = hasNativeComposer();
   const phoneBar = phone && !jobPage && (!nativeComposer || hasCalmComposer());
+  const [trayHandoffOpen, setTrayHandoffOpen] = useState(false);
   // A phone's bar lends itself to a card's typed answer (ADR 0073 F72 A); the Mac keeps the field in the card.
   const { host: answerHost, answer: barAnswer } = useBarAnswer({
     enabled: (nativeComposer && !jobPage) || phoneBar,
@@ -5363,7 +5370,7 @@ export function App() {
   const touchOnly = useMediaQuery("(hover: none)");
   isMobileUploadRef.current = Boolean(nativeComposer || touchOnly || narrow);
 
-  const { openAttachmentPicker, dispatchDropZone, dropZoneRef, handleThreadCanvasDrop, dropOverlayState, attachmentCostHint, attachmentScope, chipsHere, handleScreenshotChip, handleNativeComposerMenu, handleNativeAttachFiles, handleNativeAttachUnavailable, enqueuePickedFiles, handleReselectFile } = useAttachmentComposer({ attachmentsEnabled, stripHere, alwaysEdit, activeThread, selectedAgent, activeAccountModel, pictureSecretApprovals, approvedHeavyKeyRef, attachmentStripKey, selectedPersona, activeWorkspaceId, setAttachmentPreview, setAttachmentPreviewLoading, activeThreadId, openThreadWorkspaceId, draftsByThreadRef, draftKey, attachmentPreview, tidyRunning, prompt, pendingCaretRef, setPrompt, markComposerTyping, nativeComposer, touchOnly, composerRef, agentDisplayName, attachmentUploadManagerRef, attachmentStripsRef, setAttachmentStripsByKey, scheduleAttachmentDraftSyncRef, showToast, isMobileUploadRef, setMobileUploadPrompt, requestReselectRef, reselectItemIdRef, reselectInputRef, photosInputRef, cameraInputRef, filesInputRef, attachmentDraftTargetRef, attachmentPromptKeyRef, draftOriginRef, setPromptForKey, setMissingBytesKey, scheduleAttachmentDraftSync, handleStartTidy, handleCompactSession, setCommandOpen, handleSelectAgent, handleToggleMode, accountsState, viewMode });
+  const { pickingHere, longPasteHere, pasteUndoHere, noteComposerInput, keepLongPasteAsText, attachLongPaste, undoLongPaste, openAttachmentPicker, dispatchDropZone, dropZoneRef, handleThreadCanvasDrop, dropOverlayState, attachmentCostHint, attachmentScope, chipsHere, handleScreenshotChip, handleNativeComposerMenu, handleNativeAttachFiles, handleNativeAttachUnavailable, enqueuePickedFiles, handleReselectFile } = useAttachmentComposer({ attachmentsEnabled, stripHere, alwaysEdit, activeThread, selectedAgent, activeAccountModel, pictureSecretApprovals, approvedHeavyKeyRef, attachmentStripKey, selectedPersona, activeWorkspaceId, setAttachmentPreview, setAttachmentPreviewLoading, activeThreadId, openThreadWorkspaceId, draftsByThreadRef, draftKey, attachmentPreview, tidyRunning, prompt, pendingCaretRef, setPrompt, markComposerTyping, nativeComposer, touchOnly, composerRef, agentDisplayName, attachmentUploadManagerRef, attachmentStripsRef, setAttachmentStripsByKey, scheduleAttachmentDraftSyncRef, showToast, isMobileUploadRef, setMobileUploadPrompt, requestReselectRef, reselectItemIdRef, reselectInputRef, photosInputRef, cameraInputRef, filesInputRef, attachmentDraftTargetRef, attachmentPromptKeyRef, draftOriginRef, setPromptForKey, setMissingBytesKey, scheduleAttachmentDraftSync, handleStartTidy, handleCompactSession, setCommandOpen, handleSelectAgent, handleToggleMode, accountsState, viewMode });
   const composerPlaceholderText = phoneBar ? (homeB ? "Ask anything" : "Reply") : homeB ? HOME_PLACEHOLDER : composerPlaceholder({
     job: activeThread?.autoRunId ? (activeAutoRun?.page?.input.placeholder ?? "Ask or change something…") : null,
     busy,
@@ -5957,6 +5964,37 @@ export function App() {
   // one status as on the Mac, said once (session 12). Home keeps its own running line.
   const replySlot = !jobPage && !blockedClaude && (calmThread || (phoneBar && viewMode === "thread" && Boolean(activeThreadId)) ||
     Boolean(streamingMsg && (phoneBar || streamingMsg.content)));
+  // The phone tray (iPhone audit F57 B): with files on the native bar, the hand-off brief and the
+  // files' cost fold into the tray's one status line; their detail opens from it.
+  const trayTiles = nativeComposer && !barAnswer && stripHere ? stripHere.tiles : [];
+  const trayFolds = trayTiles.length > 0;
+  const trayHandoff = trayFolds && handoffStripShown && Boolean(activeThreadId) && isAccountAgent(selectedAgent);
+  const trayCost = trayFolds && attachmentCostHint && attachmentCostHint.kind !== "unsupported" ? attachmentCostHint : null;
+  const trayBlockingTile = trayTiles.find((t) => ["blocked", "quarantined", "needs_reselect", "error"].includes(t.item.state));
+  const trayStatus = nativeComposer && !barAnswer ? pickComposerStatus({
+    blocking: blockingTileLine(trayTiles.map((t) => t.item.state)),
+    longPaste: longPasteHere,
+    picking: pickingHere,
+    upload: trayFolds ? {
+      done: trayTiles.filter((t) => t.item.state === "ready" || t.item.state === "redacted").length,
+      total: trayTiles.filter((t) => t.isPlaceholder || ["uploading", "paused", "ready", "redacted"].includes(t.item.state)).length
+    } : null,
+    handoff: trayHandoff ? { engine: agentDisplayName } : null,
+    cost: trayCost
+  }) : null;
+  const trayStatusLine = nativeComposer && !barAnswer && (trayStatus || pasteUndoHere) ? (
+    <TrayStatusLine
+      status={trayStatus}
+      undoPaste={Boolean(pasteUndoHere)}
+      handoffOpen={trayHandoffOpen}
+      onAttachPaste={attachLongPaste}
+      onKeepPaste={keepLongPasteAsText}
+      onUndoPaste={() => undoLongPaste(attachmentStripHandlers.onRemove, attachmentStripHandlers.onDismissUndo)}
+      onToggleHandoff={() => setTrayHandoffOpen((open) => !open)}
+      onReview={(trayBlockingTile ?? trayTiles[0]) ? () => attachmentStripHandlers.onOpenViewer((trayBlockingTile ?? trayTiles[0])!.item.clientItemId) : undefined}
+    />
+  ) : null;
+
   const renderLivingBuddy = () => {
     const lastAssistant =
       viewMode === "thread"
@@ -7057,13 +7095,13 @@ export function App() {
                   </div>
                 )}
 
-                {((showColdHint && sendHints.cold) || attachmentCostHint) && (
+                {((showColdHint && sendHints.cold) || (attachmentCostHint && attachmentCostHint !== trayCost)) && (
                   <SendHintBar
                     cold={showColdHint ? sendHints.cold : null}
                     working={compacting}
                     onFresh={() => void handleCompactSession()}
                     onDismissCold={() => setDismissedColdKey(sendHints.cold?.key ?? null)}
-                    attachmentHint={attachmentCostHint}
+                    attachmentHint={attachmentCostHint === trayCost ? null : attachmentCostHint}
                     onReviewAttachments={
                       stripHere?.tiles[0]
                         ? () => attachmentStripHandlers.onOpenViewer(stripHere.tiles[0]!.item.clientItemId)
@@ -7073,7 +7111,7 @@ export function App() {
                   />
                 )}
 
-                {handoffStripShown && activeThreadId && isAccountAgent(selectedAgent) && (
+                {handoffStripShown && activeThreadId && isAccountAgent(selectedAgent) && (!trayHandoff || trayHandoffOpen) && (
                   <HandoffSeamBar
                     key={handoffKey}
                     threadId={activeThreadId}
@@ -7099,7 +7137,7 @@ export function App() {
                     onFix={() => openInspector("health")}
                   />
                 )}
-                {!phoneBar && !blockedClaude && !jobPage && <HomeSoot.Provider value={homeB}>{renderLivingBuddy()}</HomeSoot.Provider>}
+                {!phoneBar && !blockedClaude && !jobPage && !trayFolds && <HomeSoot.Provider value={homeB}>{renderLivingBuddy()}</HomeSoot.Provider>}
 
                 {nativeComposer && tidyHere && !barAnswer && <TidyRow {...tidyRowProps} state={tidyHere} placement="dock" />}
                 {nativeComposer && !barAnswer && missingBytesKey === attachmentStripKey && (
@@ -7109,10 +7147,11 @@ export function App() {
                     onDismiss={() => setMissingBytesKey(null)}
                   />
                 )}
-                {nativeComposer && !barAnswer && stripHere && (stripHere.tiles.length > 0 || stripHere.undo) && (
+                {nativeComposer && !barAnswer && attachmentsEnabled && ((stripHere && (stripHere.tiles.length > 0 || stripHere.undo)) || trayStatusLine) && (
                   <AttachmentTileStrip
-                    state={stripHere}
+                    state={stripHere ?? EMPTY_TRAY}
                     placement="dock"
+                    statusLine={trayStatusLine}
                     preview={attachmentPreview}
                     previewLoading={attachmentPreviewLoading}
                     scope={attachmentScope}
@@ -7126,7 +7165,7 @@ export function App() {
 
                 {phoneBar && (
                   <div className="phone-composer-edge" data-phone-edge>
-                    {!blockedClaude && <HomeSoot.Provider value={homeB}>{renderLivingBuddy()}</HomeSoot.Provider>}
+                    {!blockedClaude && !trayFolds && <HomeSoot.Provider value={homeB}>{renderLivingBuddy()}</HomeSoot.Provider>}
                     {barAnswer ? <AnswerEdge answer={{ ...barAnswer, cancel: cancelBarAnswer }} placement="edge" /> : <div className="phone-destination">
                       {homeB ? renderComposerPlus(true) : (
                         <button type="button" className="home-project" aria-label={"Project: " + activeWorkspace.name + ". Browse projects"}
@@ -7172,7 +7211,10 @@ export function App() {
                     }}
                     tidyStream={barAnswer ? null : tidyStreamHere}
                     tidyOpen={!barAnswer && Boolean(tidyHere)}
-                    onText={barAnswer ? barAnswer.setText : handlePromptChange}
+                    onText={barAnswer ? barAnswer.setText : (next) => {
+                      noteComposerInput(prompt, next);
+                      handlePromptChange(next);
+                    }}
                     onSubmit={(options) => barAnswer ? barAnswer.submit(options.accepted) : handleSend(undefined, options)}
                     onStop={() => stopGeneration(activeThreadId)}
                     onMenu={handleNativeComposerMenu}

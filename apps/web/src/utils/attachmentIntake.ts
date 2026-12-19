@@ -531,7 +531,7 @@ export function unavailableSourceMessage(
     return "Your browser did not expose file bytes from the clipboard. Choose the file from Files or Photos.";
   }
   if (source === "camera") {
-    return "Camera is not available here. Choose from Photos or Files.";
+    return "Camera isn't available on this device. Choose from Photos or Files.";
   }
   return "That file could not be read. Try choosing it again from Files or Photos.";
 }

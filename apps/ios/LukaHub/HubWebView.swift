@@ -29,7 +29,7 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
   let bridge = VoiceBridge()
   let appBridge = AppBridge()
   /// The native message bar above the keyboard (ADR 0048 F4).
-  let composer = ComposerModel()
+  let composer: ComposerModel
   /// Native sheets that show the page's inspector and file previews (ADR 0048 F5).
   let sheets = SheetModel()
   /// Menus that drop from a control in the page (ADR 0057).
@@ -48,6 +48,10 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
 
   override init() {
     let config = WKWebViewConfiguration()
+    // Picked files reach the page through `luka-pick://` (iPhone audit F56, decision D1).
+    let composer = ComposerModel()
+    self.composer = composer
+    config.setURLSchemeHandler(composer.pickStore, forURLScheme: AttachmentPickStore.scheme)
     config.websiteDataStore = .default() // keeps IndexedDB (saved recordings) and the hub's settings
     config.allowsInlineMediaPlayback = true
     config.mediaTypesRequiringUserActionForPlayback = []
@@ -88,6 +92,11 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
       self.reveal()
     }
     composer.webView = webView
+    composer.presenter = { [weak webView] in
+      guard var top = webView?.window?.rootViewController else { return nil }
+      while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
+      return top
+    }
     appBridge.onComposer = { [weak self] cmd, body in self?.composer.handle(cmd, body) }
     sheets.page = webView
     sheets.onPresent = { [weak self] in

@@ -42,6 +42,8 @@
 		9002A1CE166C9292857FB5FD /* HubSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66873CEA950702B57D573122 /* HubSettings.swift */; };
 		17A0A0000000000000000003 /* Appearance.swift in Sources */ = {isa = PBXBuildFile; fileRef = 17A0A0000000000000000004 /* Appearance.swift */; };
 		17A0A0000000000000000005 /* AppearanceLogicTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 17A0A0000000000000000006 /* AppearanceLogicTests.swift */; };
+		18A0A0000000000000000001 /* AttachmentPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 18A0A0000000000000000002 /* AttachmentPicker.swift */; };
+		18A0A0000000000000000003 /* AttachmentPickLogicTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 18A0A0000000000000000004 /* AttachmentPickLogicTests.swift */; };
 		91A2396339B8F39F398E084F /* AppBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5A8CE5C0855E1E1FBDAFA09 /* AppBridge.swift */; };
 		92C679E4DB1C4D9EA1A84093 /* HomeUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C39E55AC8EE7049FC317ECB2 /* HomeUITests.swift */; };
 		A7A670919EB7E1C5C78ED2BB /* RunActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A63016A11EE8AEA01386307 /* RunActivity.swift */; };
@@ -124,6 +126,8 @@
 		66873CEA950702B57D573122 /* HubSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HubSettings.swift; sourceTree = "<group>"; };
 		17A0A0000000000000000004 /* Appearance.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Appearance.swift; sourceTree = "<group>"; };
 		17A0A0000000000000000006 /* AppearanceLogicTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppearanceLogicTests.swift; sourceTree = "<group>"; };
+		18A0A0000000000000000002 /* AttachmentPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttachmentPicker.swift; sourceTree = "<group>"; };
+		18A0A0000000000000000004 /* AttachmentPickLogicTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttachmentPickLogicTests.swift; sourceTree = "<group>"; };
 		7E1B963EADD2B6CB3AF67CF4 /* Chime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Chime.swift; sourceTree = "<group>"; };
 		894219B85CDEA0306B7359FD /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = AppIcon.icon; sourceTree = "<group>"; };
 		95C30664777D1730C91EE8FC /* LukaHubWidget.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = LukaHubWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -160,6 +164,7 @@
 			children = (
 				EFC6CDDE6287385077A26ABE /* CalmNavigationTests.swift */,
 				17A0A0000000000000000006 /* AppearanceLogicTests.swift */,
+				18A0A0000000000000000004 /* AttachmentPickLogicTests.swift */,
 				15A0A0000000000000000004 /* HubLoadFailureTests.swift */,
 				C888A43F5FDC3742C4F05225 /* ComposerLogicTests.swift */,
 				60F3B1EC575690C185EBCC67 /* PageMenuLogicTests.swift */,
@@ -276,6 +281,7 @@
 				4E336D6D8C8D5277698199D9 /* ComposerBar.swift */,
 				2D7E33F3578EEE7A014BCDA6 /* ComposerLogic.swift */,
 				B9DD3A54F291B8358B37B90E /* ComposerModel.swift */,
+				18A0A0000000000000000002 /* AttachmentPicker.swift */,
 				30D99A36D0687C548E7C21E8 /* ComposerTextView.swift */,
 			);
 			path = Composer;
@@ -439,6 +445,7 @@
 				1AA9E74E8E1A2D643801C331 /* ComposerBar.swift in Sources */,
 				315E88325BBD30CD609A9011 /* ComposerLogic.swift in Sources */,
 				B1CF790DC77E3EFFC2708C36 /* ComposerModel.swift in Sources */,
+				18A0A0000000000000000001 /* AttachmentPicker.swift in Sources */,
 				2B6AB96C3BD5A0BFCC50AD99 /* ComposerTextView.swift in Sources */,
 				9002A1CE166C9292857FB5FD /* HubSettings.swift in Sources */,
 				17A0A0000000000000000003 /* Appearance.swift in Sources */,
@@ -494,6 +501,7 @@
 			files = (
 				EC1B091B6B72622DFD703EFE /* CalmNavigationTests.swift in Sources */,
 				17A0A0000000000000000005 /* AppearanceLogicTests.swift in Sources */,
+				18A0A0000000000000000003 /* AttachmentPickLogicTests.swift in Sources */,
 				15A0A0000000000000000003 /* HubLoadFailureTests.swift in Sources */,
 				31DC63B3F2986A3F65EC8639 /* ComposerLogicTests.swift in Sources */,
 				02257A272C1F8721BEC4C0D0 /* PageMenuLogicTests.swift in Sources */,

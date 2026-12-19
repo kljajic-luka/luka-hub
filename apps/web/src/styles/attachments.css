@@ -180,9 +180,153 @@
     border: 0;
   }
 
+  /* Clipped for VoiceOver only: no 44 px hit area may sit over the remove button (F60). */
+  .att-reorder-actions .hit-44::after {
+    content: none;
+  }
+
   .att-tile-controls {
     gap: 10px;
   }
+}
+
+/* ---------- The phone tray in one row (iPhone audit F57, F60, decisions D2, D6) ---------- */
+
+.att-summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 2px 6px 2px 2px;
+  border-radius: var(--radius-lg);
+  text-align: left;
+}
+
+.att-summary:focus-visible {
+  outline: 2px solid var(--color-accent-fg);
+  outline-offset: 1px;
+}
+
+.att-summary-thumbs {
+  display: flex;
+  flex: none;
+  align-items: center;
+}
+
+.att-summary-thumb {
+  display: flex;
+  width: 36px;
+  height: 36px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border: 1px solid var(--color-hairline-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-hover);
+  box-shadow: 0 0 0 2px var(--color-surface-raised);
+}
+
+.att-summary-thumb + .att-summary-thumb {
+  margin-left: -12px;
+}
+
+.att-summary-more {
+  margin-left: 4px;
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-fg-2);
+}
+
+.att-list-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-left: 4px;
+}
+
+.att-list-done {
+  min-height: 44px;
+  min-width: 44px;
+}
+
+/* The ordered list: one file per row, its own targets at full size, kept apart. */
+.att-strip[data-list] {
+  flex-direction: column;
+  max-height: min(40dvh, 320px);
+  overflow-x: hidden;
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.att-strip[data-list] .att-tile {
+  max-width: none;
+  min-width: 0;
+  width: 100%;
+}
+
+.att-strip[data-list] .att-reorder-actions {
+  position: static;
+  display: flex;
+  width: auto;
+  height: auto;
+  margin: 0;
+  overflow: visible;
+  clip: auto;
+  white-space: normal;
+  gap: 8px;
+}
+
+.att-strip[data-list] .att-tile-controls {
+  gap: 8px;
+}
+
+.att-list-target {
+  width: 44px;
+  height: 44px;
+  flex: none;
+}
+
+.att-status-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 2px 0 6px;
+  border-top: 1px solid var(--color-hairline);
+  padding-top: 4px;
+}
+
+.att-status-line[data-tone="danger"] .att-status-text {
+  color: var(--color-danger-fg);
+}
+
+.att-status-line[data-tone="attention"] .att-status-text {
+  color: var(--color-attention);
+}
+
+.att-status-text {
+  min-width: 0;
+  flex: 1;
+  font-size: var(--text-caption);
+  color: var(--color-fg-2);
+  overflow-wrap: anywhere;
+}
+
+.att-status-action {
+  min-height: 44px;
+  flex: none;
+  padding: 0 8px;
+  font-size: var(--text-caption);
+  color: var(--color-accent-fg);
+}
+
+/* Only the status line: no tiles yet (a long paste, a picker opening). */
+[data-attachment-strip][data-placement="dock"]:not(:has(.att-strip, .att-summary)) .att-status-line {
+  border-top: 0;
+  padding-top: 0;
 }
 
 .att-plus-menu {
@@ -311,6 +455,10 @@
   border-radius: var(--radius-lg);
   background: var(--color-surface-raised);
   transition: border-color var(--dur-hover) ease;
+}
+
+.sent-att-group {
+  max-width: min(320px, 85vw);
 }
 
 @media (hover: hover) {

@@ -1218,3 +1218,156 @@ final class DecisionUITests: HubUITestCase {
     return result
   }
 }
+
+/// iPhone audit 18, attachment intake (F56, F57, F60, F61). The system pickers run out of process,
+/// so `-attachFixture <n|cancel|denied>` makes the app's own picker answer with synthetic files.
+/// `HUB_ATTACHMENTS_TEST_ONLY=on node ops/qa/iphone-sim.mjs --only ComposerUITests/test20_plusPhotosOpensThePickerAtOnce`.
+extension ComposerUITests {
+
+  private func pick(_ row: String) {
+    plus.tap()
+    let item = app.buttons[row]
+    XCTAssertTrue(item.waitForExistence(timeout: 5), "no \(row) in the ＋ menu")
+    item.tap()
+  }
+
+  private func assertNoSecondMenu(_ what: String) {
+    for name in ["Photo Library", "Choose Files", "Choose File", "Take Photo"] {
+      XCTAssertFalse(app.buttons[name].exists, "\(what): a second menu offered \(name)")
+    }
+  }
+
+  func test20_plusPhotosOpensThePickerAtOnce() throws {
+    let policy = hub("GET", "/api/me")["policy"] as? [String: Any]
+    try XCTSkipIf(policy?["attachments"] as? Bool != true, "Set HUB_ATTACHMENTS_TEST_ONLY=on to run the file checks.")
+    launch(["-attachFixture", "4"])
+    openThread("Sync the practice log to iCloud")
+    field.tap()
+    field.typeText("Which one drifts?")
+    pick("Photos")
+    assertNoSecondMenu("Photos")
+    let summary = pageElement("4 files attached, in order: fixture-1.png, fixture-2.png, fixture-3.png, fixture-4.png")
+    XCTAssertTrue(summary.waitForExistence(timeout: 20), "the four picked files never reached the tray")
+    assertNoSecondMenu("Photos")
+    wait("the files to be ready") { !self.pageElement("Adding").exists }
+    XCTAssertEqual(fieldText, "Which one drifts?", "picking changed the words")
+
+    // One tray row and one line, with the keyboard up: the thread keeps its room (F57).
+    wait("the keyboard to stay up") { self.app.keyboards.firstMatch.exists }
+    // From the summary row's top to the bar's top: the row, its padding and the gap above the bar.
+    let trayHeight = field.frame.minY - summary.frame.minY
+    let threadRoom = summary.frame.minY - app.webViews.firstMatch.frame.minY
+    print("tray-geometry height=\(trayHeight) threadRoom=\(threadRoom) screen=\(app.frame.height)")
+    XCTAssertLessThanOrEqual(trayHeight, 124, "the tray is more than one row and one line")
+    shot("f57-tray-four-files-keyboard")
+
+    // The ordered list: remove and reorder are apart, and removing keeps the order (F60).
+    summary.tap()
+    let remove2 = app.webViews.buttons["Remove fixture-2.png"]
+    let earlier2 = app.webViews.buttons["Move fixture-2.png earlier"]
+    let later2 = app.webViews.buttons["Move fixture-2.png later"]
+    XCTAssertTrue(remove2.waitForExistence(timeout: 5), "the list has no remove for each file")
+    XCTAssertTrue(earlier2.exists && later2.exists, "the list has no visible reorder")
+    for other in [earlier2, later2] {
+      XCTAssertFalse(remove2.frame.intersects(other.frame), "remove overlaps a reorder target")
+      XCTAssertGreaterThanOrEqual(other.frame.width, 43.5)
+    }
+    XCTAssertGreaterThanOrEqual(remove2.frame.width, 43.5)
+    shot("f60-tray-ordered-list")
+    remove2.tap()
+    wait("the second file to go") { !self.app.webViews.buttons["Remove fixture-2.png"].exists }
+    let ys = ["fixture-1.png", "fixture-3.png", "fixture-4.png"].map { app.webViews.buttons["Remove \($0)"].frame.minY }
+    XCTAssertEqual(ys, ys.sorted(), "removing a file reordered the others")
+    XCTAssertTrue(pageElement("Removed fixture-2.png").exists, "no Undo after removing")
+    app.webViews.buttons["Done"].firstMatch.tap()
+    XCTAssertTrue(pageElement("3 files attached, in order: fixture-1.png, fixture-3.png, fixture-4.png").waitForExistence(timeout: 5))
+
+    // A second picker answer of the same pick, or Cancel, adds nothing.
+    app.terminate()
+    launch(["-attachFixture", "cancel"])
+    openThread("Sync the practice log to iCloud", clear: false)
+    wait("the draft words to come back") { self.fieldText == "Which one drifts?" }
+    pick("Files")
+    assertNoSecondMenu("Files")
+    RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+    XCTAssertEqual(fieldText, "Which one drifts?", "Cancel changed the words")
+    XCTAssertTrue(pageElement("3 files attached").exists, "Cancel changed the files")
+    shot("f56-files-cancelled")
+
+    // Camera on the simulator: no camera, said once, no second menu (decision D5).
+    app.terminate()
+    launch()
+    openThread("Sync the practice log to iCloud", clear: false)
+    pick("Camera")
+    assertNoSecondMenu("Camera")
+    XCTAssertTrue(pageElement("Camera isn't available on this device").waitForExistence(timeout: 10), "no word that there is no camera")
+    shot("f56-camera-unavailable")
+
+    // A refused permission says so, with no tile.
+    app.terminate()
+    launch(["-attachFixture", "denied"])
+    openThread("Sync the practice log to iCloud", clear: false)
+    pick("Photos")
+    XCTAssertTrue(pageElement("Photos permission is off").waitForExistence(timeout: 10))
+    XCTAssertTrue(pageElement("3 files attached").exists)
+    clearField()
+  }
+
+  func test21_pasteAPictureAndALongText() throws {
+    let policy = hub("GET", "/api/me")["policy"] as? [String: Any]
+    try XCTSkipIf(policy?["attachments"] as? Bool != true, "Set HUB_ATTACHMENTS_TEST_ONLY=on to run the file checks.")
+    launch()
+    openThread("Release checklist")
+    field.tap()
+
+    // A copied picture: the field offers Paste and the picture becomes a tile (F61 A).
+    UIPasteboard.general.image = UIGraphicsImageRenderer(size: CGSize(width: 40, height: 30)).image { ctx in
+      UIColor.systemTeal.setFill()
+      ctx.fill(CGRect(x: 0, y: 0, width: 40, height: 30))
+    }
+    field.press(forDuration: 1.0)
+    let paste = app.menuItems["Paste"].exists ? app.menuItems["Paste"] : app.buttons["Paste"]
+    XCTAssertTrue(paste.waitForExistence(timeout: 5), "no Paste for a copied picture")
+    paste.tap()
+    XCTAssertTrue(pageElement("Pasted picture.png").waitForExistence(timeout: 15), "the pasted picture is not a tile")
+    XCTAssertTrue(fieldText.isEmpty || fieldText == "Message", "pasting a picture typed something")
+    shot("f61-pasted-picture")
+
+    // A long text: it lands in the field, and the tray offers it as a file (decisions D3, D4).
+    let long = (1...40).map { "2026-12-19T10:00:\(String(format: "%02d", $0))Z synthetic line \($0)" }.joined(separator: "\n")
+    UIPasteboard.general.string = long
+    field.press(forDuration: 1.0)
+    let pasteText = app.menuItems["Paste"].exists ? app.menuItems["Paste"] : app.buttons["Paste"]
+    XCTAssertTrue(pasteText.waitForExistence(timeout: 5))
+    pasteText.tap()
+    let attach = app.webViews.buttons["Attach as file"]
+    XCTAssertTrue(attach.waitForExistence(timeout: 10), "no offer for a long paste")
+    XCTAssertEqual(fieldText, long, "the pasted words are not in the field")
+    shot("f61-long-paste-offer")
+    attach.tap()
+    wait("the words to leave once the file is ready", timeout: 20) { self.fieldText.isEmpty || self.fieldText == "Message" }
+    XCTAssertTrue(pageElement("2 files attached").waitForExistence(timeout: 5), "the pasted words are not a file")
+    let undo = app.webViews.buttons["Undo"]
+    XCTAssertTrue(undo.waitForExistence(timeout: 5), "no Undo after the words became a file")
+    shot("f61-long-paste-as-file")
+    undo.tap()
+    wait("Undo to put the words back") { self.fieldText == long }
+    XCTAssertTrue(pageElement("Pasted picture.png").waitForExistence(timeout: 5), "Undo took the wrong file")
+    // The strip's spoken announcement still says what left; the Undo bar itself must not be there.
+    XCTAssertFalse(app.webViews.buttons["Dismiss undo"].exists, "a second Undo could bring the file back next to its words")
+    shot("f61-long-paste-undone")
+    selectAllAndDelete()
+    // Leave the thread as it was for the tests that use it after this one.
+    let removePicture = app.webViews.buttons["Remove Pasted picture.png"]
+    if removePicture.exists { removePicture.tap() }
+    wait("the picture to leave the draft") { !self.pageElement("Pasted picture.png").exists || self.pageElement("Removed Pasted picture.png").exists }
+  }
+
+  /// A long draft scrolls inside the field, so its end is not under a tap. After Undo the page
+  /// wrote the words back and the caret is at their end: delete them from there.
+  private func selectAllAndDelete() {
+    field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: fieldText.count + 2))
+    wait("the field to clear", timeout: 30) { self.fieldText.isEmpty || self.fieldText == "Message" }
+  }
+
+}

@@ -35,6 +35,8 @@
 	<true/>
 	<key>LukaHubDefaultURL</key>
 	<string>https://lukas-macbook-air.tail4850c4.ts.net</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Luka Hub takes a photo only when you choose Camera, to attach it to your message.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Luka Hub records your voice notes so the hub can transcribe them, also while the phone is locked.</string>
 	<key>NSSupportsLiveActivities</key>

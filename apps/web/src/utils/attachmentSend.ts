@@ -8,6 +8,32 @@ import {
   type MessageAttachmentReceipt
 } from "@luka-ai-hub/core/attachments";
 export { receiptDeliveryLabel };
+
+const FUTURE_WORDS: Record<string, string> = {
+  "Picture and first part of text": "Will send the picture and the first part of its text",
+  "Picture and text": "Will send the picture and its text",
+  "Picture only": "Will send the picture only",
+  "First part of its text": "Will send the first part of its text",
+  "Text only": "Will send its text only",
+  "Name only": "Will send the name only",
+  "First part sent": "Will send the first part",
+  "Text sent": "Will send its text"
+};
+
+/**
+ * What a file in the draft will do, in the future tense (ADR 0064 §9 addendum, iPhone audit F60):
+ * before Send nothing has gone, so a tile never says "sent". The receipt keeps the past words.
+ */
+export function previewDeliveryLabel(block: Parameters<typeof receiptDeliveryLabel>[0]): string {
+  const past = receiptDeliveryLabel(block);
+  const fixed = FUTURE_WORDS[past];
+  if (fixed) return fixed;
+  const ofPages = /^(\d+) of (\d+) pages sent$/.exec(past);
+  if (ofPages) return `Will send ${ofPages[1]} of ${ofPages[2]} pages`;
+  const pages = /^Pages? (.+) sent$/.exec(past);
+  if (pages) return `Will send page${past.startsWith("Pages") ? "s" : ""} ${pages[1]}`;
+  return past;
+}
 import { isPictureFile } from "./attachmentPictures.ts";
 import type { AttachmentStripState, AttachmentTileView, StripTransitionResult } from "./attachmentTileStrip.ts";
 
@@ -193,4 +219,49 @@ export function receiptPreviewKind(receipt: Pick<MessageAttachmentReceipt, "kind
   if (receipt.sizeBytes > RECEIPT_PREVIEW_MAX_BYTES) return "none";
   if (receipt.kind === "text" || receipt.kind === "code") return "text";
   return receipt.kind === "image" ? "image" : "none";
+}
+
+/** Collapse the files on a sent message from three, or from two on a narrow phone (decision D7). */
+export function collapsesSentFiles(count: number, narrow: boolean): boolean {
+  return count >= 3 || (narrow && count >= 2);
+}
+
+const RECEIPT_KIND_WORDS: Record<string, [string, string]> = {
+  image: ["picture", "pictures"],
+  pdf: ["PDF", "PDFs"],
+  text: ["text", "texts"],
+  code: ["code file", "code files"],
+  ooxml: ["document", "documents"]
+};
+
+/**
+ * One line for a group of sent files (iPhone audit S24): how many, of what kind, and the worst
+ * thing that happened to any of them. A downgrade (name only, first part) is always named.
+ */
+export function sentFilesSummary(
+  receipts: readonly (Parameters<typeof receiptDeliveryLabel>[0] & { kind?: string })[],
+  sending: boolean
+): string {
+  const kinds = new Map<string, number>();
+  for (const r of receipts) {
+    const key = r.kind && RECEIPT_KIND_WORDS[r.kind] ? r.kind : "file";
+    kinds.set(key, (kinds.get(key) ?? 0) + 1);
+  }
+  const kindText = [...kinds.entries()]
+    .map(([kind, n]) => {
+      const [one, many] = RECEIPT_KIND_WORDS[kind] ?? ["file", "files"];
+      return `${n} ${n === 1 ? one : many}`;
+    })
+    .join(", ");
+  const parts = [`${receipts.length} files`, kindText];
+  if (!sending) {
+    const labels = receipts.map((r) => receiptDeliveryLabel(r));
+    const nameOnly = labels.filter((l) => l === "Name only").length;
+    const firstPart = labels.filter((l) => /first part/i.test(l)).length;
+    const pictureOnly = labels.filter((l) => l === "Picture only").length;
+    if (nameOnly) parts.push(`${nameOnly} name only`);
+    if (firstPart) parts.push(`${firstPart} cut short`);
+    if (pictureOnly) parts.push(`${pictureOnly} picture only`);
+  }
+  return parts.join(" · ");
 }

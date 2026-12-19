@@ -106,7 +106,7 @@ describe("words for a screenshot of an error (PR 12)", () => {
       const html = renderToStaticMarkup(createElement(AttachmentTileStrip, { ...props, placement }));
       expect(html.match(/data-screenshot-chip="/g)).toHaveLength(2);
       expect(html).toMatch(/data-screenshot-chip="fix" data-keeps-typing="true"/);
-      expect(html).toContain('aria-label="crash.png, attachment 1 of 1, 88 KB, Text only, Agent only"');
+      expect(html).toContain('aria-label="crash.png, attachment 1 of 1, 88 KB, Will send its text only, Agent only"');
     }
     expect(renderToStaticMarkup(createElement(AttachmentTileStrip, { ...props, chips: [] }))).not.toContain("data-screenshot-chips");
   });
@@ -487,7 +487,7 @@ describe("native picture delivery, token estimates, and secret hold (PR 13)", ()
     };
 
     const stripHtml = renderToStaticMarkup(createElement(AttachmentTileStrip, baseProps));
-    expect(stripHtml).toContain('aria-label="crash.png, attachment 1 of 1, 88 KB, Picture and text, Agent only"');
+    expect(stripHtml).toContain('aria-label="crash.png, attachment 1 of 1, 88 KB, Will send the picture and its text, Agent only"');
 
     const pictureOnlyHtml = renderToStaticMarkup(
       createElement(AttachmentTileStrip, {
@@ -495,7 +495,7 @@ describe("native picture delivery, token estimates, and secret hold (PR 13)", ()
         preview: preview([block({ deliveryMode: "metadata_only", imageDelivery: "native" })])
       })
     );
-    expect(pictureOnlyHtml).toContain('aria-label="crash.png, attachment 1 of 1, 88 KB, Picture only, Agent only"');
+    expect(pictureOnlyHtml).toContain('aria-label="crash.png, attachment 1 of 1, 88 KB, Will send the picture only, Agent only"');
 
     const preparedNativeHtml = renderToStaticMarkup(
       createElement(PreparedPicture, {

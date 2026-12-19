@@ -1,10 +1,10 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import type { MessageAttachmentReceipt } from "@luka-ai-hub/core/attachments";
-import { Download, File, FileCode2, FileText, Image as ImageIcon, Loader2, X } from "lucide-react";
+import { ChevronDown, Download, File, FileCode2, FileText, Image as ImageIcon, Loader2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { fetchAttachmentContentBlob } from "../../api.ts";
 import { fileTypeLabel, formatTileBytes } from "../../utils/attachmentTileStrip.ts";
-import { RECEIPT_TEXT_PREVIEW_BYTES, receiptDeliveryLabel, receiptOmission, receiptPreviewKind } from "../../utils/attachmentSend.ts";
+import { collapsesSentFiles, RECEIPT_TEXT_PREVIEW_BYTES, receiptDeliveryLabel, receiptOmission, receiptPreviewKind, sentFilesSummary } from "../../utils/attachmentSend.ts";
 import { SheetGrabber } from "../SheetGrabber.tsx";
 import { OriginalPicture, PictureThumb } from "./AttachmentPicture.tsx";
 
@@ -38,9 +38,42 @@ export function SentAttachmentReceipts({ receipts, scope, sending, align = "end"
   const [openId, setOpenId] = useState<string | null>(null);
   const openedFrom = useRef<HTMLButtonElement | null>(null);
   const open = receipts.find((r) => r.attachmentId === openId) ?? null;
+  const narrow = useNarrow();
+  const grouped = collapsesSentFiles(receipts.length, narrow);
+  const [expanded, setExpanded] = useState(false);
+  const pictures = receipts.filter((r) => r.kind === "image").slice(0, 3);
+  const summary = grouped ? sentFilesSummary(receipts, sending) : "";
   return (
     <>
-      <ul data-sent-attachments aria-label="Files in this message" className={`sent-att-list${align === "start" ? " sent-att-list-start" : ""}`}>
+      {grouped && (
+        <div className={`sent-att-list${align === "start" ? " sent-att-list-start" : ""}`}>
+          <button
+            type="button"
+            data-sent-group
+            aria-expanded={expanded}
+            aria-label={`${summary}. ${expanded ? "Hide" : "Show"} each file`}
+            onClick={() => setExpanded((v) => !v)}
+            className="sent-att-chip sent-att-group press"
+          >
+            {pictures.length > 0 ? (
+              <span className="att-summary-thumbs" aria-hidden>
+                {pictures.map((r) => (
+                  <span key={r.attachmentId} className="att-summary-thumb">
+                    <PictureThumb attachmentId={r.attachmentId} scope={scope}>
+                      <ReceiptIcon kind={r.kind} />
+                    </PictureThumb>
+                  </span>
+                ))}
+              </span>
+            ) : (
+              <ReceiptIcon kind={receipts[0]!.kind} />
+            )}
+            <span className="min-w-0 text-left text-meta text-fg">{summary}</span>
+            <ChevronDown aria-hidden className={`h-4 w-4 shrink-0 text-fg-3${expanded ? " rotate-180" : ""}`} />
+          </button>
+        </div>
+      )}
+      {(!grouped || expanded) && <ul data-sent-attachments aria-label="Files in this message" className={`sent-att-list${align === "start" ? " sent-att-list-start" : ""}`}>
         {receipts.map((receipt) => (
           <li key={receipt.attachmentId} className="min-w-0">
             <button
@@ -74,7 +107,7 @@ export function SentAttachmentReceipts({ receipts, scope, sending, align = "end"
             </button>
           </li>
         ))}
-      </ul>
+      </ul>}
       <Dialog.Root open={Boolean(open)} onOpenChange={(next) => !next && setOpenId(null)}>
         <Dialog.Portal>
           <Dialog.Overlay className="anim-overlay fixed inset-0 z-50 bg-[var(--scrim)]" />
@@ -94,6 +127,20 @@ export function SentAttachmentReceipts({ receipts, scope, sending, align = "end"
       </Dialog.Root>
     </>
   );
+}
+
+/** A phone narrower than 400 px groups two files already (decision D7). */
+function useNarrow(): boolean {
+  const query = "(max-width: 399px)";
+  const [narrow, setNarrow] = useState(() => typeof window !== "undefined" && Boolean(window.matchMedia?.(query).matches));
+  useEffect(() => {
+    const list = window.matchMedia?.(query);
+    if (!list) return;
+    const update = () => setNarrow(list.matches);
+    list.addEventListener?.("change", update);
+    return () => list.removeEventListener?.("change", update);
+  }, []);
+  return narrow;
 }
 
 type Content =

@@ -17,7 +17,7 @@ import WebKit
 /// | runActivity | `activity` (thread, step, phase, since) or null       | run Live Activity (ADR 0048 F6) |
 /// | askRunAlerts | `ticket` | single-use tap on a live run, root page only (ADR 0075 F46) |
 /// | notify | `title`, `body`, `tag` (`thread:<id>` opens that thread)    | local notification (ADR 0048 C4) |
-/// | composer, composerText, composerTidy, composerFocus, composerHold | see `ComposerModel` | the native composer (ADR 0048 F4) |
+/// | composer, composerText, composerTidy, composerFocus, composerHold, composerAttach | see `ComposerModel` | the native composer (ADR 0048 F4) |
 /// | nav, navWill, navPainted | see `NavController` | the bar with Home, Thread and Projects (ADR 0073 NavA) |
 /// | contextMenu | `id`, `items`, `rect` (the pressed control's box, CSS px)  | a menu that drops from that control; the choice returns through `window.__lukaContextMenu` (`PageMenu`, ADR 0057) |
 ///
@@ -248,7 +248,7 @@ final class AppBridge: NSObject, WKScriptMessageHandler {
       askRunAlerts(ticket, in: rootPage)
     case "notify":
       notify(title: body["title"] as? String ?? "Luka Hub", body: body["body"] as? String ?? "", tag: body["tag"] as? String ?? "")
-    case "composer", "composerText", "composerTidy", "composerFocus", "composerHold", "composerAccepted", "composerSettled":
+    case "composer", "composerText", "composerTidy", "composerFocus", "composerHold", "composerAccepted", "composerSettled", "composerAttach":
       guard let rootPage, message.webView === rootPage else { return }
       onComposer?(cmd, body)
     case "sheet", "sheetPainted", "calmBack", "nav", "navWill", "navPainted":
