@@ -219,6 +219,7 @@ import {
 } from "./utils/promptTidy.ts";
 import { applyThreadNameUpdates } from "./utils/threadNames.ts";
 import { clearQuestionDraft, migrateQuestionDraft } from "./utils/questionDrafts.ts";
+import { AnswerUnconfirmed } from "./utils/replyArrival.ts";
 import { markDistillOfferDismissed, shouldOfferDistill } from "./utils/distillOffer.ts";
 import {
   getNotificationPermission,
@@ -2862,7 +2863,8 @@ export function App() {
       } else if (streamErr) {
         noteRunEndRef.current(opts.threadId, "failed");
         if (accepted || !opts.questionReply) setThreadError(opts.threadId, streamErr);
-        if (opts.threadId !== activeThreadIdRef.current) showToast(`${runThreadTitle}: ${streamErr}`, "error");
+        // An answer the hub never confirmed is the caller's to explain (the card, or Reply's check).
+        if (opts.threadId !== activeThreadIdRef.current && (accepted || !opts.questionReply)) showToast(`${runThreadTitle}: ${streamErr}`, "error");
         setErrorThreadIds((prev) => {
           const next = new Set(prev);
           next.add(opts.threadId);
@@ -3904,7 +3906,9 @@ export function App() {
       /** Send and continue on this engine (ADR 0057): the thread moves with the same request. */
       targetAgent?: string,
       /** Words beside a pick (ADR 0079): the hub writes them into the turn and the record. */
-      notes: Record<string, string> = {}
+      notes: Record<string, string> = {},
+      /** The caller's id for this send (Reply), so a later read of the thread can find it. */
+      clientSendId?: string
     ) => {
       const targetThread = threadsRef.current.find((t) => t.id === targetThreadId);
       if (!targetThread || messageId.startsWith("local-")) {
@@ -3928,6 +3932,7 @@ export function App() {
         workspaceId: targetThread.workspaceId,
         mode: targetThread.mode,
         questionReply: { messageId, answers, ...(Object.keys(notes).length ? { notes } : {}) },
+        ...(clientSendId ? { clientSendId } : {}),
         ...(targetAgent ? { switchAgent: true } : {}),
         onAccepted: () => {
           accepted = true;
@@ -3952,7 +3957,9 @@ export function App() {
         }
       });
       if (!accepted) {
-        throw new Error(result.error ?? "The hub did not confirm the answer. Try again.");
+        const message = result.error ?? "The hub did not confirm the answer. Try again.";
+        // No refusal came back either: the hub may hold it, and only the thread can say.
+        throw result.status === undefined ? new AnswerUnconfirmed(message) : new Error(message);
       }
     },
     [getAgentForThread, loadWorkspaceDetails, runStreamingTurn, selectedPersona, setSelectedAgentForThread, updateThreadMessages]
@@ -3974,6 +3981,7 @@ export function App() {
     threads,
     workspaces,
     messagesByThread,
+    messagesOf: (threadId) => messagesByThreadRef.current[threadId],
     loadThreadMessages,
     answer: handleAnswerQuestions,
     sendTargetsFor: (thread) => sendTargets({

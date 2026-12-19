@@ -1,0 +1,84 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import { ReplyPanel } from "../src/components/questions/ReplyPanel.tsx";
+import type { InteractiveQuestion, ThreadMessage, ThreadRecord } from "../src/types.ts";
+import { AnswerUnconfirmed, replyArrival, replyPanelNote, type ReplyCheck } from "../src/utils/replyArrival.ts";
+
+const questions: InteractiveQuestion[] = [
+  { id: "q4", question: "Load-in time?", options: [{ label: "Five", recommended: true }, { label: "Six" }] }
+];
+const ask = { id: "a1", threadId: "t1", role: "assistant", content: "", metadata: { questions } } as ThreadMessage;
+/** The thread as the hub holds it once an answer with `sendId` (or none) was stored. */
+const answered = (sendId?: string): ThreadMessage[] => [
+  { ...ask, metadata: { questions, questionAnswers: { q4: "Six" } } } as ThreadMessage,
+  { id: "u1", threadId: "t1", role: "user", content: "Six", metadata: { questionReplyTo: "a1", ...(sendId ? { clientSendId: sendId } : {}) } } as ThreadMessage,
+  { id: "a2", threadId: "t1", role: "assistant", content: "Six it is." } as ThreadMessage
+];
+
+describe("Reply after a lost acknowledgement (ADR 0079 decision 3)", () => {
+  it("calls the stored answer ours only by this panel's send id", () => {
+    expect(replyArrival(answered("reply-1"), "a1", "reply-1")).toBe("ours");
+    // Another device, another tab, or an answer without an id: answered elsewhere.
+    expect(replyArrival(answered("home-9"), "a1", "reply-1")).toBe("elsewhere");
+    expect(replyArrival(answered(), "a1", "reply-1")).toBe("elsewhere");
+    // The question still waits: nothing arrived, so it can be sent again.
+    expect(replyArrival([ask], "a1", "reply-1")).toBe("missing");
+  });
+
+  it("says what it is doing while the check fails, never a raw network error", () => {
+    const at = (check: ReplyCheck | null, more: Partial<Parameters<typeof replyPanelNote>[0]> = {}) =>
+      replyPanelNote({ check, loading: false, loadError: null, arrived: false, ...more });
+    expect(at("checking")).toEqual({ text: "Checking whether your answer arrived…", busy: true, retry: false });
+    expect(at("failed")).toMatchObject({ retry: true, busy: false });
+    expect(at("failed").text).toMatch(/check whether your answer arrived\. It is not sent again\./);
+    expect(at("failed").text).not.toMatch(/Failed to fetch|somewhere else/);
+    // Checking wins over a page that already reads the thread as answered.
+    expect(at("checking", { loading: true }).text).toBe("Checking whether your answer arrived…");
+    expect(at(null, { arrived: true }).text).toMatch(/^Your answer arrived/);
+    expect(at(null).text).toMatch(/answered somewhere else/);
+  });
+
+  it("is an unconfirmed answer only when no refusal came back", () => {
+    const lost = new AnswerUnconfirmed("Failed to fetch");
+    expect(lost).toBeInstanceOf(Error);
+    expect(lost.name).toBe("AnswerUnconfirmed");
+  });
+
+  const panel = (check: ReplyCheck | null, messages: ThreadMessage[] = [ask]) =>
+    renderToStaticMarkup(createElement(ReplyPanel, {
+      thread: { id: "t1", title: "Load-in time", workspaceId: "w1" } as ThreadRecord,
+      projectName: "Rhythm",
+      messages,
+      loading: false,
+      loadError: null,
+      check,
+      onRetryCheck: () => undefined,
+      trigger: null,
+      dockRight: 0,
+      sheet: true,
+      onSubmit: async () => undefined,
+      onClose: () => undefined,
+      onOpenThread: () => undefined
+    }));
+
+  it("holds the card back while it checks: no second Send, Retry once the check fails", () => {
+    // The page still has the question as waiting (the read failed), yet nothing can send it again.
+    const checking = panel("checking");
+    expect(checking).not.toContain("data-option");
+    expect(checking).not.toContain("data-submit");
+    expect(checking).toContain("Checking whether your answer arrived…");
+    expect(checking).not.toContain("data-retry-check");
+    const failed = panel("failed");
+    expect(failed).not.toContain("data-submit");
+    expect(failed).toContain("data-retry-check");
+    expect(failed).not.toContain("somewhere else");
+  });
+
+  it("shows the card again, with a word, once the thread says nothing arrived", () => {
+    const missing = panel("missing");
+    expect(missing).toContain("data-submit");
+    expect(missing).toContain("did not reach the hub");
+    expect(panel(null)).not.toContain("did not reach the hub");
+  });
+});

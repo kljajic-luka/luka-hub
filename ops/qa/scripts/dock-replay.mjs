@@ -1,4 +1,4 @@
-/* global console, fetch */
+/* global console, fetch, TextDecoder */
 /**
  * The dock's main outcome, replayed end to end (ADR 0079): with Studio's long thread on screen,
  * scrolled up, an unsent draft in its message bar and another Studio thread running, Luka answers
@@ -31,8 +31,10 @@
  *   - motion: the panel settles, or with Reduce Motion appears at once; a narrow window turns it
  *     into a sheet
  *   - a lost acknowledgement: the hub stored the answer and the page never heard; the page finds
- *     it by its send id, or, when that check is lost too, reads the thread again and offers no
- *     second Send; a retried request is refused; one answer and one continuation each time
+ *     it by its send id. When every read of the thread is lost too, the panel says it is checking,
+ *     holds Send back and offers Retry, with no error toast; Retry finds the panel's own send id and
+ *     closes as sent. The same request again gets the first turn back, a new send id is refused;
+ *     one answer and one continuation each time
  *
  * Control (phone): no dock Reply; Home opens the oldest question's thread, whose card takes a pick
  * and a note in the phone's own message bar, once.
@@ -99,7 +101,7 @@ export default async function ({ page, width, assert, control, shot, base }) {
     const card = data.messages.find((m) => m.role === "assistant" && m.metadata?.questions?.length);
     const replies = data.messages.filter((m) => m.role === "user" && m.metadata?.questionReplyTo === card.id);
     const at = data.messages.indexOf(replies[0]);
-    return { answers: card.metadata.questionAnswers ?? null, notes: card.metadata.questionAnswerNotes ?? null, replies: replies.map((m) => m.content),
+    return { answers: card.metadata.questionAnswers ?? null, notes: card.metadata.questionAnswerNotes ?? null, replies: replies.map((m) => m.content), replyIds: replies.map((m) => m.id),
       after: at < 0 ? 0 : data.messages.slice(at + 1).filter((m) => m.role === "assistant").length, running: data.activeRun?.status === "running" };
   })()`);
   const mic = (scope = PANEL) => page.evaluate(`(() => { const b = document.querySelector('${scope} [data-question-mic]'); return b ? { phase: b.dataset.questionMic, disabled: b.disabled, title: b.title, error: document.querySelector('${scope} [data-mic-error]')?.textContent ?? null } : null; })()`);
@@ -431,8 +433,11 @@ export default async function ({ page, width, assert, control, shot, base }) {
     await page.sleep(400);
   });
 
-  /** The answer's request reaches the hub, which stores it; the page never hears back. */
-  const loseAck = (alsoLoseCheck) => page.evaluate(`(() => { let lost = false; let check = ${alsoLoseCheck};
+  /**
+   * The answer's request reaches the hub, which stores it; the page never hears back. With
+   * `alsoLoseChecks`, every read of a thread fails too, until the hook goes.
+   */
+  const loseAck = (alsoLoseChecks) => page.evaluate(`(() => { let lost = false; const check = ${alsoLoseChecks};
     window.__qaHook = async (url, input, init) => {
       if (!lost && url.includes("/api/chat/stream") && init?.body?.includes("questionReply")) {
         lost = true;
@@ -444,7 +449,6 @@ export default async function ({ page, width, assert, control, shot, base }) {
         throw new TypeError("Failed to fetch");
       }
       if (lost && check && init?.method === undefined && /\\/api\\/threads\\/[^/?]+$/.test(new URL(url, location.href).pathname)) {
-        check = false;
         throw new TypeError("Failed to fetch");
       }
       return window.__qaFetch(input, init);
@@ -466,33 +470,64 @@ export default async function ({ page, width, assert, control, shot, base }) {
     assert.equal(s.after, 1, "one continuation started");
   });
 
-  await control("a lost acknowledgement and a lost check: no second send, and a retried request stores nothing", async () => {
+  await control("a lost acknowledgement and lost checks: Checking, then Retry finds its own answer and says sent; no second send", async () => {
     const here = await reading();
+    // Every toast and every line the panel shows while this runs, in order.
+    await page.evaluate(`(() => {
+      window.__qaSeen = { toasts: [], notes: [] };
+      const note = () => {
+        const t = document.querySelector(".anim-toast")?.textContent.trim();
+        if (t && window.__qaSeen.toasts.at(-1) !== t) window.__qaSeen.toasts.push(t);
+        const n = document.querySelector("[data-reply-panel] [data-reply-note]")?.dataset.replyNote;
+        if (n && window.__qaSeen.notes.at(-1) !== n) window.__qaSeen.notes.push(n);
+      };
+      window.__qaSeenObserver?.disconnect();
+      window.__qaSeenObserver = new MutationObserver(note);
+      window.__qaSeenObserver.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
+      return true;
+    })()`);
     await loseAck(true);
     await tap(`[data-row-reply="${ids[LOAD_IN]}"]`);
     await panelOpen(LOAD_IN);
     assert.deepEqual(await pressed(PANEL), ["2"], "the keyboard's pick is still there");
     assert.equal(await field(PANEL), "Typed from the keyboard");
     await tap(`${PANEL} [data-submit]`);
-    // The page cannot tell: it reads the thread again and finds nothing left to answer.
+    // The page cannot read the thread: it says so calmly, holds Send back and offers Retry.
     const first = await until("the panel's outcome", `(() => { const p = document.querySelector(${JSON.stringify(PANEL)}); if (!p) return "closed";
-      return p.querySelector("[data-option]") ? null : p.innerText.replace(/\\s+/g, " ").trim(); })()`, 20_000);
+      return p.querySelector("[data-retry-check]") ? p.innerText.replace(/\\s+/g, " ").trim() : null; })()`, 20_000);
     console.log(`    after the lost send: ${first}`);
+    assert.notEqual(first, "closed", "the panel waits for the check");
+    assert.match(first, /check whether your answer arrived/);
+    assert.doesNotMatch(first, /Failed to fetch|somewhere else/);
+    assert.equal(await page.evaluate(`Boolean(document.querySelector('${PANEL} [data-submit], ${PANEL} [data-option]'))`), false, "no Send left to press twice");
+    assert.equal(await page.evaluate(`document.activeElement?.matches("${PANEL} [data-retry-check]") ?? false`), true, "Retry has the keyboard");
+    await shot?.("replay-lost-ack");
+    // The hub answers again: Retry reads the thread and finds the answer by this panel's send id.
     await page.evaluate(`(() => { window.__qaHook = null; return true; })()`);
-    assert.equal(await page.evaluate(`Boolean(document.querySelector('${PANEL} [data-submit]'))`), false, "no Send left to press twice");
-    if (first !== "closed") {
-      assert.match(first, /Nothing waits for an answer here now/);
-      await shot?.("replay-lost-ack");
-      await page.press("Escape");
-      await panelGone();
-    }
+    await tap(`${PANEL} [data-retry-check]`);
+    await panelGone();
+    await until("the focus back in the dock", `Boolean(document.activeElement?.closest("aside"))`, 3000);
+    const seen = await page.evaluate(`(() => { window.__qaSeenObserver?.disconnect(); return window.__qaSeen; })()`);
+    console.log(`    seen: ${JSON.stringify(seen)}`);
+    // A check that fails at once may never paint its "checking" line; Retry's own read shows it.
+    assert.ok(seen.notes.includes("failed") && seen.notes.includes("checking"), `checked, then Retry: ${JSON.stringify(seen.notes)}`);
+    assert.ok(seen.toasts.includes(`Answer sent to ${LOAD_IN}`), `announced as sent: ${JSON.stringify(seen.toasts)}`);
+    assert.ok(!seen.toasts.some((t) => /Failed to fetch|went wrong/i.test(t)), `no error toast: ${JSON.stringify(seen.toasts)}`);
     assert.deepEqual(await reading(), here);
     // The same request again, with its send id and with a new one.
     const body = await page.evaluate("window.__qaLostBody");
     const post = async (b) => {
       const r = await fetch(`${base}/api/chat/stream`, { method: "POST", headers: { "content-type": "application/json" }, body: b });
-      await r.body?.cancel();
-      return r.status;
+      if (!r.ok) return { status: r.status };
+      // The first event names the turn; the stream may follow a live run, so stop there.
+      const reader = r.body.getReader();
+      let text = "";
+      for (let part = await reader.read(); !part.done && !/event: run\ndata: .*\n/.test(text); part = await reader.read()) {
+        text += new TextDecoder().decode(part.value);
+      }
+      await reader.cancel();
+      const run = JSON.parse(/event: run\ndata: (.*)/.exec(text)?.[1] ?? "{}");
+      return { status: r.status, userMessageId: run.userMessageId ?? null };
     };
     const retries = { same: await post(body), fresh: await post(JSON.stringify({ ...JSON.parse(body), clientSendId: `qa-retry-${Date.now()}` })) };
     console.log(`    retried requests: ${JSON.stringify(retries)}`);
@@ -501,9 +536,10 @@ export default async function ({ page, width, assert, control, shot, base }) {
     assert.deepEqual(s.notes, { q4: "Typed from the keyboard" });
     assert.equal(s.replies.length, 1, "one stored answer");
     assert.equal(s.after, 1, "one continuation started");
-    // The card is no longer pending, so the hub refuses both; the page itself never retries an
-    // answer with the same send id (it finds a stored one by that id instead, as above).
-    assert.deepEqual([retries.same, retries.fresh], [409, 409], "a retried answer is refused, not stored again");
+    // The same send id gets the first turn back (ADR 0079 decision 3); a new one is refused, since
+    // the card is no longer pending. The page itself finds a stored answer by its id, as above.
+    assert.deepEqual(retries.same, { status: 200, userMessageId: s.replyIds[0] }, "a resent answer gets its first turn back");
+    assert.deepEqual(retries.fresh, { status: 409 }, "another send for the answered card is refused, not stored again");
     const since = Date.now();
     const stale = await until("no Reply left in the dock", `!document.querySelector("[data-row-reply], [data-project-reply]")`, 10_000)
       .catch(() => page.evaluate(`[...document.querySelectorAll("[data-row-reply], [data-project-reply]")].map((b) => b.getAttribute("aria-label"))`));

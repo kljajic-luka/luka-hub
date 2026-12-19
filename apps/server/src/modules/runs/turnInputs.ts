@@ -269,18 +269,25 @@ export function createTurnInputs(
     return last?.metadata?.error ? "error" : null;
   }
 
-  /** The turn this send id already started. The same id with other words or files is a client bug. */
+  /**
+   * The turn this send id already started. The same id with other words or files is a client bug.
+   * An answer's words are the hub's own, so the same id must answer the same card.
+   */
   function findEarlierSend(
     thread: ThreadRecord | null,
     clientSendId: string | undefined,
     promptText: string,
-    items: readonly AttachmentSendItemInput[]
+    items: readonly AttachmentSendItemInput[],
+    questionReply?: { messageId?: string }
   ): ChatSendRecord | null {
     const earlier = thread ? db.getChatSendIdempotency(thread.id, clientSendId) : null;
     const message = earlier ? db.getMessage(earlier.userMessageId) : null;
     if (!earlier || !message) return null;
     const sentIds = ((message.metadata?.attachments ?? []) as MessageAttachmentReceipt[]).map((a) => a.attachmentId);
-    if (message.content !== promptText || sentIds.join() !== items.map((i) => i.attachmentId).join()) {
+    const same = questionReply
+      ? message.metadata?.questionReplyTo === questionReply.messageId
+      : message.content === promptText && !message.metadata?.questionReplyTo;
+    if (!same || sentIds.join() !== items.map((i) => i.attachmentId).join()) {
       throw new HttpError(409, "This send id was already used for another message");
     }
     return earlier;

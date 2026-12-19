@@ -2,6 +2,7 @@ import { Loader2 } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { ThreadMessage, ThreadRecord } from "../../types.ts";
 import { isLiveQuestionCard } from "../../utils/decisions.ts";
+import { replyPanelNote, type ReplyCheck } from "../../utils/replyArrival.ts";
 import type { SendTarget } from "../../utils/sendTargets.ts";
 import { QuestionFlow, type QuestionFlowProps } from "./QuestionFlow.tsx";
 
@@ -26,6 +27,15 @@ interface Props {
   messages: ThreadMessage[] | undefined;
   loading: boolean;
   loadError: string | null;
+  /**
+   * An answer sent from here that the hub never acknowledged: `checking` and `failed` hold the
+   * card back (no second Send) until the thread says where it went; `missing`: it never arrived.
+   */
+  check?: ReplyCheck | null;
+  /** The thread holds the answer this page sent earlier and never heard back about. */
+  arrived?: boolean;
+  /** Reads the thread again after a failed check; never sends. */
+  onRetryCheck?: () => void;
   /** The Reply that opened the panel: the panel sits beside it and gives it the focus back. */
   trigger: HTMLElement | null;
   /** The dock's right edge in this page, in px. */
@@ -44,9 +54,11 @@ interface Props {
  * beside the dock. The thread on screen, its scroll, its run, the inspector and the message bar
  * stay as they are; the answer is the same draft and the same send as the card in the thread.
  */
-export function ReplyPanel({ thread, projectName, messages, loading, loadError, trigger, dockRight, sheet, sendTargets, onSubmit, onClose, onOpenThread }: Props) {
+export function ReplyPanel({ thread, projectName, messages, loading, loadError, check = null, arrived = false, onRetryCheck, trigger, dockRight, sheet, sendTargets, onSubmit, onClose, onOpenThread }: Props) {
   const ref = useRef<HTMLDivElement>(null);
-  const card = useMemo(() => waitingCard(messages), [messages]);
+  const waiting = useMemo(() => waitingCard(messages), [messages]);
+  // While an unconfirmed answer is checked, its card stays away: one press, one answer.
+  const card = check === "checking" || check === "failed" ? null : waiting;
   const [top, setTop] = useState<number | null>(null);
   const triggerTop = useRef(trigger?.getBoundingClientRect().top ?? EDGE);
 
@@ -80,11 +92,11 @@ export function ReplyPanel({ thread, projectName, messages, loading, loadError, 
     return () => document.removeEventListener("pointerdown", onDown, true);
   }, [onClose]);
 
-  // Nothing to answer here yet (loading, gone, failed): Esc still closes and the first control has the keyboard.
+  // Nothing to answer here yet (loading, gone, failed): Esc still closes and Retry or the first control has the keyboard.
   useEffect(() => {
     if (card) return;
-    ref.current?.querySelector<HTMLElement>("button")?.focus({ preventScroll: true });
-  }, [card, loading]);
+    (ref.current?.querySelector<HTMLElement>("[data-retry-check]") ?? ref.current?.querySelector<HTMLElement>("button"))?.focus({ preventScroll: true });
+  }, [card, loading, check]);
 
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
     if (e.key === "Escape" && !e.defaultPrevented) {
@@ -109,6 +121,7 @@ export function ReplyPanel({ thread, projectName, messages, loading, loadError, 
   }
 
   const heading = `${projectName} / ${thread.title}`;
+  const note = replyPanelNote({ check, loading, loadError, arrived });
   const style = sheet ? undefined : {
     left: dockRight + GAP,
     top: top ?? triggerTop.current,
@@ -131,6 +144,12 @@ export function ReplyPanel({ thread, projectName, messages, loading, loadError, 
         : "dock-settle fixed z-[60] flex flex-col overflow-hidden rounded-reply border border-hairline bg-surface-raised shadow-[var(--shadow-elevated)]"}
     >
       {card ? (
+        <>
+        {check === "missing" && (
+          <p role="status" data-reply-note="missing" className="px-[18px] pt-[14px] text-meta text-fg-2">
+            Your answer did not reach the hub. Nothing was stored, so you can send it again.
+          </p>
+        )}
         <QuestionFlow
           key={card.id}
           variant="dock"
@@ -148,21 +167,20 @@ export function ReplyPanel({ thread, projectName, messages, loading, loadError, 
             onClose("sent");
           }}
         />
+        </>
       ) : (
         <div className="flex flex-col gap-[10px] px-[18px] py-[16px]">
           <p className="text-ui font-semibold text-fg [overflow-wrap:anywhere]">{heading}</p>
-          {loading && !loadError ? (
-            <p role="status" className="flex items-center gap-[8px] text-meta text-fg-2">
-              <Loader2 className="size-4 animate-spin" aria-hidden /> Loading the question…
-            </p>
-          ) : (
-            <p role="status" className="text-meta text-fg-2">
-              {loadError ?? "Nothing waits for an answer here now. It may have been answered somewhere else."}
-            </p>
-          )}
+          <p role="status" data-reply-note={check ?? undefined} className={note.busy ? "flex items-center gap-[8px] text-meta text-fg-2" : "text-meta text-fg-2"}>
+            {note.busy && <Loader2 className="size-4 animate-spin" aria-hidden />}
+            {note.text}
+          </p>
           <div className="flex justify-end gap-[8px]">
             <button type="button" className="btn btn-ghost min-h-[44px] sm:pointer-fine:min-h-[32px]" onClick={() => onClose("dismiss")}>Close</button>
-            <button type="button" className="btn btn-primary min-h-[44px] sm:pointer-fine:min-h-[32px]" onClick={onOpenThread}>Open thread</button>
+            <button type="button" className={`btn ${note.retry ? "btn-ghost" : "btn-primary"} min-h-[44px] sm:pointer-fine:min-h-[32px]`} onClick={onOpenThread}>Open thread</button>
+            {note.retry && onRetryCheck && (
+              <button type="button" data-retry-check className="btn btn-primary min-h-[44px] sm:pointer-fine:min-h-[32px]" onClick={onRetryCheck}>Retry</button>
+            )}
           </div>
         </div>
       )}
