@@ -2,8 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObjec
 import type { ThreadMessage, ThreadRecord, WorkspaceWithMeta } from "../types.ts";
 import type { SendTarget } from "../utils/sendTargets.ts";
 import { ReplyPanel } from "../components/questions/ReplyPanel.tsx";
-import { clearQuestionDraft } from "../utils/questionDrafts.ts";
-import { AnswerUnconfirmed, replyArrival, type ReplyArrival, type ReplyCheck } from "../utils/replyArrival.ts";
+import { AnswerUnconfirmed, answerArrival, newSendId, replyArrival, type ReplyArrival, type ReplyCheck } from "../utils/replyArrival.ts";
 
 interface Options {
   threads: readonly ThreadRecord[];
@@ -101,16 +100,15 @@ export function useReplyPanel({ threads, workspaces, messagesByThread, messagesO
   const settle = useCallback(async (at: number, threadId: string, messageId: string, sendId: string): Promise<ReplyArrival | null> => {
     const mine = (c: { at: number } | null) => c?.at === at;
     setCheck({ at, phase: "checking" });
-    try {
+    const arrival = await answerArrival(async () => {
       await loadThreadMessages(threadId);
-    } catch {
+      return messagesOf(threadId);
+    }, messageId, sendId);
+    if (arrival === null) {
       setCheck((c) => (mine(c) ? { at, phase: "failed" } : c));
       return null;
     }
-    const arrival = replyArrival(messagesOf(threadId) ?? [], messageId, sendId);
     setUnsure(({ [threadId]: _settled, ...rest }) => rest);
-    // Ours: the hub took it, so its draft goes as it would have with the acknowledgement.
-    if (arrival === "ours") clearQuestionDraft(messageId);
     if (arrival !== "ours") setCheck((c) => (mine(c) ? (arrival === "missing" ? { at, phase: "missing" } : null) : c));
     return arrival;
   }, [loadThreadMessages, messagesOf]);
@@ -146,7 +144,7 @@ export function useReplyPanel({ threads, workspaces, messagesByThread, messagesO
         // Still waiting, and still this question? Read it again first (another tab, another device).
         setCheck(null);
         await loadThreadMessages(thread.id);
-        const sendId = `reply-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+        const sendId = newSendId("reply");
         try {
           await answer(thread.id, messageId, answers, formatted, targetAgent, notes, sendId);
         } catch (err) {

@@ -44,6 +44,7 @@ import { answerReplyIds } from "../utils/questionCard.ts";
 import { copyToClipboard, formatModelBadge, getAgentVisual } from "../utils/format.ts";
 import type { MessageAttachmentReceipt } from "@luka-ai-hub/core/attachments";
 import type { RunErrorAction } from "../utils/runErrors.ts";
+import type { ReplyArrival } from "../utils/replyArrival.ts";
 import type { WallTarget } from "../utils/quotaWall.ts";
 import { committedStreamText } from "../utils/streamCommit.ts";
 import { maskStreamingHubQuestions } from "../utils/streamReducer.ts";
@@ -159,8 +160,11 @@ interface MessageListProps {
     answers: Record<string, string | string[]>,
     formattedReply: string,
     targetAgent?: string,
-    notes?: Record<string, string>
+    notes?: Record<string, string>,
+    clientSendId?: string
   ) => Promise<void>;
+  /** After a send the hub never acknowledged: reads the thread again and says where the answer went. */
+  onCheckAnswer?: (threadId: string, messageId: string, sendId: string) => Promise<ReplyArrival | null>;
   /** The other engines an answer can be sent to (ADR 0057). */
   sendTargets?: SendTarget[];
   /** On a phone, an open card's typed answer borrows the message bar (ADR 0073 F72 A). */
@@ -263,8 +267,11 @@ interface MessageRowProps {
     answers: Record<string, string | string[]>,
     formattedReply: string,
     targetAgent?: string,
-    notes?: Record<string, string>
+    notes?: Record<string, string>,
+    clientSendId?: string
   ) => Promise<void>;
+  /** After a send the hub never acknowledged: reads the thread again and says where the answer went. */
+  onCheckAnswer?: (threadId: string, messageId: string, sendId: string) => Promise<ReplyArrival | null>;
   /** The other engines an answer can be sent to (ADR 0057). */
   sendTargets?: SendTarget[];
   /** On a phone, an open card's typed answer borrows the message bar (ADR 0073 F72 A). */
@@ -354,6 +361,7 @@ const MessageRow = memo(function MessageRow({
   kickoffBuildAgentLabel,
   onStartKickoffStep,
   onAnswerQuestions,
+  onCheckAnswer,
   sendTargets,
   answerInBar,
   onViewBrief
@@ -826,9 +834,10 @@ const MessageRow = memo(function MessageRow({
           threadId={msg.threadId}
           answerInBar={answerInBar}
           sendTargets={sendTargets}
-          onSubmitAnswers={(messageId, answers, formattedReply, targetAgent, notes) =>
-            onAnswerQuestions(msg.threadId, messageId, answers, formattedReply, targetAgent, notes)
+          onSubmitAnswers={(messageId, answers, formattedReply, targetAgent, notes, clientSendId) =>
+            onAnswerQuestions(msg.threadId, messageId, answers, formattedReply, targetAgent, notes, clientSendId)
           }
+          onCheckAnswer={onCheckAnswer ? (messageId, sendId) => onCheckAnswer(msg.threadId, messageId, sendId) : undefined}
         />
       )}
 
@@ -1254,6 +1263,7 @@ export function MessageList({
   onQuotaHubSent,
   onSaveWhatWeLearned,
   onAnswerQuestions,
+  onCheckAnswer,
   sendTargets,
   answerInBar,
   researchRuns,
@@ -1299,6 +1309,7 @@ export function MessageList({
   const stableSaveWhatWeLearned = useStable(onSaveWhatWeLearned);
   const stableStartKickoffStep = useStable(onStartKickoffStep);
   const stableAnswerQuestions = useStable(onAnswerQuestions)!;
+  const stableCheckAnswer = useStable(onCheckAnswer);
   // What the thread waits on, by the hub's own rule: only that plan says it waits for approval.
   const wait = useMemo(() => decisionWait(messages), [messages]);
   const [briefTarget, setBriefTarget] = useState<HandoffBriefTarget | null>(null);
@@ -1506,6 +1517,7 @@ export function MessageList({
             kickoffBuildAgentLabel={kickoffBuildAgentLabel}
             onStartKickoffStep={stableStartKickoffStep}
             onAnswerQuestions={stableAnswerQuestions}
+            onCheckAnswer={stableCheckAnswer}
             // Only an open card reads the targets, so a usage poll leaves answered turns alone.
             sendTargets={hasOpenQuestions(msg) ? sendTargets : undefined}
             answerInBar={hasOpenQuestions(msg) ? answerInBar : undefined}
