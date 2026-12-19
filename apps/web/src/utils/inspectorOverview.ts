@@ -3,6 +3,7 @@
  * Health. Pure functions over data the app already has, so each line is testable.
  */
 import type { AgentTelemetry, ChangesPublication, PersonalToolsSnapshot } from "../types.ts";
+import { engineName, plainEngineReason } from "./plainReason.ts";
 import type { ScopeSelection } from "./changesReview.ts";
 import { isPartial, totalsText } from "./reviewRows.ts";
 
@@ -147,10 +148,11 @@ export function healthSummary(input: {
       unlisted ||= input.agents !== null;
       continue;
     }
+    // Plain words here (F43); the hub's own text stays in the Agents rows' Details.
     if (!a.available) {
-      problems.push({ tone: "warn", text: `${a.displayName} is unavailable${a.unavailableReason ? `: ${a.unavailableReason}` : ""}` });
+      problems.push({ tone: "warn", text: plainEngineReason(a.id, a.unavailableReason, a.displayName).replace(/\.$/, "") });
     } else if (a.readinessError) {
-      problems.push({ tone: "warn", text: `${a.displayName} is not ready: ${a.readinessError}` });
+      problems.push({ tone: "warn", text: `${engineName(a.id, a.displayName)} is not ready on the Mac` });
     }
     if (id === "claude" && (input.claudeSignIn === "missing" || input.claudeSignIn === "blocked")) {
       problems.push({ tone: "warn", text: input.claudeSignIn === "blocked" ? "Claude: use your personal account" : "Claude is signed out" });

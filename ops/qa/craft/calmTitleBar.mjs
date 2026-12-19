@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { accessibilityIssues, settleSurface } from "./calm.mjs";
-import { clickDrawn, labelsIn, shots, textOf, withCalmPage, withHub } from "./calmPage.mjs";
+import { ENGINES_READY, clickDrawn, labelsIn, shots, textOf, withCalmPage, withHub } from "./calmPage.mjs";
 import { titleBarSpot } from "./calmNative.mjs";
 import { setDraft } from "../openThread.mjs";
 import { waitInPage } from "../wait.mjs";
@@ -183,7 +183,7 @@ export async function titleBar(browser, scratch, out) {
 
   // ---- usage: 79 and 80% of each window, out of usage, an old reading ----
   for (const [name, reading, want] of USAGE) {
-    await withHub(path.join(scratch, name), { calmFixture: "idle", claudeUsage: reading }, (hub) => withCalmPage(browser, hub.base, { name: `usage-${name}`, shot, ready: READY }, async (page) => {
+    await withHub(path.join(scratch, name), { calmFixture: "idle", claudeUsage: reading }, (hub) => withCalmPage(browser, hub.base, { name: `usage-${name}`, shot, ready: READY, init: ENGINES_READY }, async (page) => {
       const { click, header } = on(page);
       const got = await page.evaluate(`(() => { const p = document.querySelector("header [data-usage-pill]"); return p ? p.dataset.usageSignal ?? "shown" : null; })()`);
       assert.equal(got, want, `usage ${name}`);

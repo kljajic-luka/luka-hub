@@ -18,6 +18,11 @@ interface KickoffPlanCardProps {
   mode: ThreadMode;
   canStartBuild: boolean;
   buildAgentLabel?: string;
+  /**
+   * The engine Start building would use is known not to run (ADR 0075 F42): the button waits and
+   * this sentence says why; the bar offers the fix and another engine. Nothing changes the thread.
+   */
+  buildHeld?: string;
   onStartBuilding: () => Promise<void> | void;
   /** Folding is a layout change: the thread keeps the reader's line still (useThreadScrollLock). */
   onToggle?: (panel: HTMLElement | null, toggle: () => void) => void;
@@ -40,6 +45,7 @@ export function KickoffPlanCard({
   mode,
   canStartBuild,
   buildAgentLabel,
+  buildHeld,
   onStartBuilding,
   onToggle,
   defaultOpen = false
@@ -49,7 +55,7 @@ export function KickoffPlanCard({
   const panelId = useId();
   const showAction = !buildStarted && canStartBuild;
   // Waiting on Luka's approval: amber like every Needs-you card, the target of a Needs-you jump.
-  const awaiting = waiting && showAction && !hasUnansweredQuestions && !busy;
+  const awaiting = waiting && showAction && !hasUnansweredQuestions && !busy && !buildHeld;
   const steps = plan.nextSteps.length;
   const hasMore = steps > 0 || showAction || Boolean(plan.savedTo);
 
@@ -63,7 +69,7 @@ export function KickoffPlanCard({
     });
     if (action === "approve") {
       e.preventDefault();
-      void onStartBuilding();
+      if (!buildHeld) void onStartBuilding();
     } else if (action === "composer") {
       const composer = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]');
       if (composer) {
@@ -155,14 +161,16 @@ export function KickoffPlanCard({
             {showAction && (
               <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2.5 border-t border-hairline pb-1.5 pt-2.5">
                 <span className="min-w-0 text-meta leading-snug text-fg-3">
-                  {hasUnansweredQuestions
-                    ? "Answer the decisions above first, or jump straight in."
-                    : `${where}${buildAgentLabel ? ` · ${buildAgentLabel}` : ""}`}
+                  {buildHeld
+                    ? buildHeld
+                    : hasUnansweredQuestions
+                      ? "Answer the decisions above first, or jump straight in."
+                      : `${where}${buildAgentLabel ? ` · ${buildAgentLabel}` : ""}`}
                 </span>
                 <button
                   type="button"
                   data-plan-approve
-                  disabled={busy}
+                  disabled={busy || Boolean(buildHeld)}
                   onClick={() => void onStartBuilding()}
                   className={`${hasUnansweredQuestions ? "btn" : "btn btn-primary"} btn-sm min-h-[44px] shrink-0 sm:pointer-fine:min-h-0`}
                 >

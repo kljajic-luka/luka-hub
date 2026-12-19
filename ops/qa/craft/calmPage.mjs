@@ -97,6 +97,24 @@ export async function withCalmPage(browser, base, { name, shot, ...options }, wo
   }
 }
 
+/**
+ * The sample hub's engines are inert commands, so the hub rightly calls them unavailable and Send
+ * waits for a fix (ADR 0075 F42). A check that is about something else and sends (its reply
+ * scripted or not) runs with this before the app: the hub's engine list says the account engines
+ * are ready, as on a working Mac.
+ */
+export const ENGINES_READY = `(() => {
+  const real = window.fetch.bind(window);
+  window.fetch = async (input, init) => {
+    const res = await real(input, init);
+    if (!String(input?.url ?? input).includes("/api/telemetry") || !res.ok) return res;
+    const body = await res.clone().json().catch(() => null);
+    if (!body || !Array.isArray(body.agents)) return res;
+    body.agents = body.agents.map((a) => (["claude", "antigravity", "codex"].includes(a.id) ? { ...a, available: true, unavailableReason: undefined } : a));
+    return new Response(JSON.stringify(body), { status: res.status, headers: res.headers });
+  };
+})()`;
+
 /** Saves `<prefix>-<name>.png` into `out`, or does nothing without one. */
 export function shots(out, prefix) {
   if (out) fs.mkdirSync(out, { recursive: true });

@@ -8,40 +8,56 @@ import { classifyRunError } from "../src/utils/runErrors.ts";
 
 type Metadata = NonNullable<ThreadMessage["metadata"]>;
 
-const labels = (raw: string, ctx: Parameters<typeof classifyRunError>[1] = {}, canHandOff = true) =>
-  calmRecoveryActions(classifyRunError(raw, ctx), { canHandOff }).map((a) =>
-    `${a.kind === "handoff" ? a.label : a.action.label}${(a.kind === "handoff" ? a.primary : a.action.primary) ? "*" : ""}`
-  );
+const name = (a: ReturnType<typeof calmRecoveryActions>["more"][number]) => (a.kind === "run" ? a.action.label : a.label);
+/** "Lead* · More: a, b": the card's one lead action, then what waits under More (ADR 0075 F41). */
+const labels = (raw: string, ctx: Parameters<typeof classifyRunError>[1] = {}, canHandOff = true, opts: { canRun?: boolean; canFix?: boolean } = {}) => {
+  const { primary, more } = calmRecoveryActions(classifyRunError(raw, ctx), { canHandOff, ...opts });
+  return `${primary ? `${name(primary)}*` : "-"}${more.length ? ` · More: ${more.map(name).join(", ")}` : ""}`;
+};
 
 describe("the recovery card's actions with Calm UI on", () => {
-  it("offers Continue, Retry and Hand off, with one primary", () => {
-    expect(labels("agy exited with code 1", { agent: "antigravity" })).toEqual(["Continue", "Retry*", "Hand off"]);
-    expect(labels("Run interrupted by server restart", { agent: "claude", interrupted: true })).toEqual(["Continue*", "Retry", "Hand off"]);
-    expect(labels("fetch failed", { agent: "claude" })).toEqual(["Continue", "Retry*", "Hand off"]);
-    expect(labels("429 too many requests", { agent: "claude" })).toEqual(["Continue", "Retry*", "Hand off"]);
+  it("leads with one action and keeps the rest under More, in a stable order", () => {
+    expect(labels("agy exited with code 1", { agent: "antigravity" })).toBe("Retry* · More: Continue, Hand off");
+    expect(labels("Run interrupted by server restart", { agent: "claude", interrupted: true })).toBe("Continue* · More: Retry, Hand off");
+    expect(labels("fetch failed", { agent: "claude" })).toBe("Retry* · More: Continue, Hand off");
+    expect(labels("429 too many requests", { agent: "claude" })).toBe("Retry* · More: Continue, Hand off");
   });
 
   it("never names another engine on a button: Hand off opens that choice", () => {
     for (const raw of ["agy exited with code 1", "overloaded", "401 unauthorized", "context window is full", "ENOENT"]) {
-      expect(labels(raw, { agent: "antigravity" }).join(" ")).not.toMatch(/Ask /);
+      expect(labels(raw, { agent: "antigravity" })).not.toMatch(/Ask /);
     }
   });
 
   it("leads with the fix only this failure has", () => {
-    expect(labels("prompt is too long: maximum context", { agent: "claude" })).toEqual(["Compact session*", "Hand off"]);
-    expect(labels("spawn agy ENOENT", { agent: "antigravity" })).toEqual(["Hand off*"]);
-    expect(labels("401 unauthorized", { agent: "antigravity" })).toEqual(["Continue", "Retry", "Hand off*"]);
+    expect(labels("prompt is too long: maximum context", { agent: "claude" })).toBe("Compact session* · More: Hand off");
+    expect(labels("spawn agy ENOENT", { agent: "antigravity" })).toBe("Hand off*");
+    expect(labels("401 unauthorized", { agent: "antigravity" })).toBe("Hand off* · More: Continue, Retry");
     const accounts = [
       { slot: 1, label: "A1", signedIn: true, quota: { groups: [] } },
       { slot: 3, label: "A3", signedIn: true, quota: { groups: [] } }
     ] as unknown as NonNullable<Parameters<typeof classifyRunError>[1]>["agyAccounts"];
-    expect(labels("429 rate limit", { agent: "antigravity", agyAccounts: accounts, activeAgySlot: 1 })).toEqual(["Switch to A3*", "Continue", "Retry", "Hand off"]);
+    expect(labels("429 rate limit", { agent: "antigravity", agyAccounts: accounts, activeAgySlot: 1 })).toBe("Switch to A3* · More: Continue, Retry, Hand off");
   });
 
   it("drops Hand off where there is no one to hand to", () => {
-    expect(labels("agy exited with code 1", { agent: "antigravity" }, false)).toEqual(["Continue", "Retry*"]);
-    expect(labels("401 unauthorized", { agent: "antigravity" }, false)).toEqual(["Continue", "Retry*"]);
-    expect(labels("spawn agy ENOENT", { agent: "antigravity" }, false)).toEqual([]);
+    expect(labels("agy exited with code 1", { agent: "antigravity" }, false)).toBe("Retry* · More: Continue");
+    expect(labels("401 unauthorized", { agent: "antigravity" }, false)).toBe("Retry* · More: Continue");
+    expect(labels("spawn agy ENOENT", { agent: "antigravity" }, false)).toBe("-");
+  });
+
+  it("offers no Continue or Retry when the hub says the engine cannot run (F42)", () => {
+    expect(labels("agy exited with code 1", { agent: "antigravity" }, true, { canRun: false, canFix: true })).toBe("Hand off* · More: Open Health");
+    expect(labels("Run interrupted", { agent: "codex", interrupted: true }, true, { canRun: false })).toBe("Hand off*");
+    expect(labels("agy exited with code 1", { agent: "antigravity" }, false, { canRun: false, canFix: true })).toBe("Open Health*");
+    // Unknown is no evidence: the default runs.
+    expect(labels("agy exited with code 1", { agent: "antigravity" }, false, {})).toBe("Retry* · More: Continue");
+  });
+
+  it("a setup Claude cannot run with leads with the hand-off, then Health (F41)", () => {
+    const raw = "CLAUDE_CONFIG_DIR points at the host default ~/.claude. Set CLAUDE_CONFIG_DIR to a dedicated personal dir, then sign in with your personal account.";
+    expect(labels(raw, { agent: "claude" }, true, { canFix: true })).toBe("Hand off* · More: Open Health");
+    expect(labels(raw, { agent: "claude" }, false, { canFix: true })).toBe("Open Health*");
   });
 });
 
@@ -104,19 +120,22 @@ const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " "
 const bare = { content: "Error: agy exited with code 1", metadata: { error: "agy exited with code 1", durationMs: 4_000 } as Metadata };
 
 describe("a failed turn in the thread with Calm UI on", () => {
-  it("is the card alone: three buttons, no Failed after line, no footer", () => {
+  it("is the card alone: one lead, More, no Failed after line, no footer", () => {
     const html = render(true, bare);
     expect(text(html)).toContain("Antigravity hit a snag");
-    expect(text(html)).toMatch(/Continue Retry Hand off Details/);
+    expect(text(html)).toMatch(/Retry More Details/);
+    expect(html).toContain('data-recovery-more="" aria-expanded="false"');
     expect(text(html)).not.toMatch(/Failed/);
     expect(html).not.toContain('data-run-footer=""');
-    expect(html).toContain('data-recovery-action="handoff" aria-expanded="false"');
+    // Hand off waits under More until it is opened.
+    expect(html).not.toContain('data-recovery-action="handoff"');
     expect(html).not.toContain("data-test-panel");
   });
 
   it("opens the hand-off details inside the card, with one primary button", () => {
     const html = render(true, bare, true);
-    expect(html).toContain('aria-expanded="true"');
+    // Open hand-off details keep More open, so their own button is in view.
+    expect(html).toContain('data-recovery-action="handoff" aria-expanded="true"');
     expect(html).toContain("data-test-panel");
     const card = html.slice(html.indexOf("data-recovery-card"));
     expect(card.slice(0, card.indexOf("data-test-panel"))).not.toContain("btn-primary");
@@ -130,12 +149,13 @@ describe("a failed turn in the thread with Calm UI on", () => {
   });
 
   it("has no Hand off button where nobody can take the turn", () => {
-    expect(text(render(true, bare, null))).toMatch(/Continue Retry Details/);
+    expect(text(render(true, bare, null))).toMatch(/Retry More Details/);
+    expect(render(true, bare, null)).not.toContain('data-recovery-action="handoff"');
   });
 
   it("offers Dismiss, quiet and last, while the thread holds the failure (F14)", () => {
     const html = render(true, bare, false, { onDismissFailure: () => undefined });
-    expect(text(html)).toMatch(/Continue Retry Hand off Details Dismiss/);
+    expect(text(html)).toMatch(/Retry More Details Dismiss/);
     expect(html).toContain('data-recovery-action="dismiss"');
     // Without a held failure (dismissed, or a later run succeeded) there is nothing to dismiss.
     expect(html.split('data-recovery-action="dismiss"')).toHaveLength(2);
@@ -152,6 +172,7 @@ describe("a failed turn in the thread with Calm UI on", () => {
   it("is unchanged with Calm UI off", () => {
     const html = render(false, bare);
     expect(text(html)).toMatch(/Retry Ask Claude Details/);
+    expect(text(html)).not.toMatch(/the other agent/);
     expect(text(html)).toContain("Failed after 4s");
     expect(html).not.toContain("data-recovery-card");
   });

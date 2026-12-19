@@ -237,22 +237,40 @@ export async function bootHub(scratch, o) {
   const entry = fakePictures
     ? path.join(ROOT, "ops", "qa", "claude-qa-hub.mjs")
     : path.join(ROOT, "apps", "server", "dist", "index.js");
-  const child = spawn(process.execPath, [entry], { cwd: scratch, env, stdio: ["ignore", log, log] });
-  let base;
-  try {
-    await waitHealthy(`http://127.0.0.1:${port}`, child);
-    base = await serveFixture(port, token, child, { freshConnections: Boolean(o.freshConnections) });
-  } catch (err) {
-    child.kill("SIGKILL");
-    const tail = fs.existsSync(logFile) ? fs.readFileSync(logFile, "utf8").slice(-1200) : "";
-    throw new Error(`${err.message}\n${tail}`);
-  }
+  const start = async () => {
+    const child = spawn(process.execPath, [entry], { cwd: scratch, env, stdio: ["ignore", log, log] });
+    try {
+      await waitHealthy(`http://127.0.0.1:${port}`, child);
+      return { child, base: await serveFixture(port, token, child, { freshConnections: Boolean(o.freshConnections) }) };
+    } catch (err) {
+      child.kill("SIGKILL");
+      const tail = fs.existsSync(logFile) ? fs.readFileSync(logFile, "utf8").slice(-1200) : "";
+      throw new Error(`${err.message}\n${tail}`);
+    }
+  };
+  const { child, base } = await start();
+  let running = child;
+  /**
+   * Kills this hub at once (as a crash or a power cut would) and starts it again on the same state
+   * folder, port and token: what a relaunch keeps is what the hub saved. A new child and QA URL come back.
+   */
+  const restart = async () => {
+    if (running.exitCode === null && running.signalCode === null) {
+      const exited = new Promise((resolve) => running.once("exit", resolve));
+      running.kill("SIGKILL");
+      await exited;
+    }
+    const next = await start();
+    running = next.child;
+    return next;
+  };
   // After the hub is up: its crash recovery marks any "running" run whose owner is not a real
   // auto-run process as stopped, which would hide the working cards the sample is for.
   if (o.autoRuns) seedAutoRunLedger(stateDir, { receiptShotsDir: o.receiptShots });
   return {
     child,
     base,
+    restart,
     logFile,
     ...(claudeFakeLog ? { claudeFakeLog } : {}),
     ...(codexFakeLog ? { codexFakeLog } : {}),

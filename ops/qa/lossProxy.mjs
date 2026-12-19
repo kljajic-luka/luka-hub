@@ -28,8 +28,10 @@ export function resumeHub(child) {
  * life, so the page keeps the same address across a refusal.
  */
 export async function lossProxy(upstream) {
-  const target = new URL(upstream);
-  const counts = { chatPosts: 0, health: 0, requests: 0, refused: 0 };
+  let target = new URL(upstream);
+  const counts = { chatPosts: 0, health: 0, requests: 0, refused: 0, dropped: 0 };
+  // Chat sends whose answer is lost on the way back: the hub takes them, the page hears nothing.
+  let dropChat = 0;
   const log = [];
   const sockets = new Set();
   let refusing = false;
@@ -44,7 +46,14 @@ export async function lossProxy(upstream) {
       req.resume();
       return res.writeHead(gateway, { "content-type": "text/plain" }).end("Bad Gateway");
     }
+    const chat = req.method === "POST" && req.url?.startsWith("/api/chat/stream");
     const forward = http.request({ host: target.hostname, port: target.port, method: req.method, path: req.url, headers: req.headers }, (response) => {
+      if (chat && dropChat > 0) {
+        dropChat -= 1;
+        counts.dropped += 1;
+        response.resume();
+        return res.destroy();
+      }
       res.writeHead(response.statusCode ?? 502, response.headers);
       response.pipe(res);
       response.on("error", () => res.destroy());
@@ -84,6 +93,10 @@ export async function lossProxy(upstream) {
       refusing = false;
     },
     get refusing() { return refusing; },
+    /** The next `n` chat sends reach the hub, and their answers never come back. */
+    dropChatAnswers(n = 1) { dropChat = n; },
+    /** A relaunched hub answers on a new address: the page keeps this one. */
+    retarget(url) { target = new URL(url); },
     /** Every request gets this status from the proxy itself (502 by default); 0 forwards again. */
     gateway(status = 502) { gateway = status; },
     close() {

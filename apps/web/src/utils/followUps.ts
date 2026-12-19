@@ -208,3 +208,13 @@ export function sameMessage(
 /** Refusals that mean "another device was first". Nothing is wrong, so they are not shown as errors. */
 const TAKEN = new Set(["draft_already_sent", "follow_up_gone", "forbidden_thread"]);
 export const isTakenElsewhere = (code: string | undefined) => Boolean(code && TAKEN.has(code));
+
+/**
+ * A follow-up the hub did not take. Kept back by the page's own hub gate, nothing left: it stays
+ * queued and goes once the Mac answers. Otherwise the send may have reached the hub, so it waits
+ * as unconfirmed for him to check the thread.
+ */
+export function queuedAfterNotAccepted(item: QueuedPrompt, result: { status?: number; code?: string } | undefined): QueuedPrompt {
+  if (result?.code === "hub_unreachable") return { ...item, paused: false, unconfirmed: false };
+  return { ...item, paused: true, unconfirmed: true };
+}

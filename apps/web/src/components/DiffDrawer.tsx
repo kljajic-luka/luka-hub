@@ -56,7 +56,12 @@ interface DiffDrawerProps {
   threadId?: string | null;
   threadTitle?: string | null;
   initialFilePath?: string | null;
-  onReviewWithClaude?: () => void;
+  /** Review this diff with another engine (S22), named on the button; absent when none can run. */
+  onReview?: () => void;
+  /** The engine Review uses, by name ("Claude"). */
+  reviewWith?: string;
+  /** Why the usual reviewer is not on offer ("Claude is not available on the Mac."), S19. */
+  reviewNote?: string;
   status: Uncommitted | null;
   statusError?: string;
   reload: () => Promise<void>;
@@ -72,7 +77,9 @@ export function DiffDrawer({
   threadId,
   threadTitle,
   initialFilePath,
-  onReviewWithClaude,
+  onReview,
+  reviewWith,
+  reviewNote,
   status,
   statusError,
   reload,
@@ -665,12 +672,15 @@ export function DiffDrawer({
             </div>
           )}
 
-          {onReviewWithClaude && (files.length > 0 || branchDiff) && (
-            <div className="mx-3.5 mb-2 shrink-0 sm:mx-5">
-              <button type="button" onClick={onReviewWithClaude} className="btn btn-ghost btn-sm min-h-11 bg-accent-tint text-accent-fg sm:min-h-8">
-                <ScanSearch aria-hidden className="h-3.5 w-3.5" />
-                Review diff with Claude
-              </button>
+          {(onReview || reviewNote) && (files.length > 0 || branchDiff) && (
+            <div data-review-diff="" className="mx-3.5 mb-2 flex shrink-0 flex-wrap items-center gap-x-2.5 gap-y-1 sm:mx-5">
+              {onReview && reviewWith && (
+                <button type="button" onClick={onReview} className="btn btn-ghost btn-sm min-h-11 bg-accent-tint text-accent-fg sm:min-h-8">
+                  <ScanSearch aria-hidden className="h-3.5 w-3.5" />
+                  Review diff with {reviewWith}
+                </button>
+              )}
+              {reviewNote && <span className="text-meta text-fg-3">{reviewNote}</span>}
             </div>
           )}
 

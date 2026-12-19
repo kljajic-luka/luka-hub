@@ -1,4 +1,5 @@
 import type { AccountSnapshot, AgentTelemetry, ThreadMessage } from "../types.ts";
+import { plainEngineReason } from "./plainReason.ts";
 import { activeAgyAccount, LOW_REMAINING, pct, windowRemaining } from "./capacity.ts";
 import { getAgentVisual } from "./format.ts";
 
@@ -45,7 +46,7 @@ export function resolveTeammateChoices(
     if (!available) {
       return {
         id, label, subtitle: "Unavailable", available: false, tone: "err",
-        reason: telemetry?.unavailableReason || "Not signed in on this host."
+        reason: plainEngineReason(id, telemetry?.unavailableReason)
       };
     }
     if (id === "grok") {

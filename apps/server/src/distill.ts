@@ -444,12 +444,13 @@ export async function distillThread(opts: {
   });
 
   if (response.error) {
-    throw new CaptureHttpError(502, `Thread distill failed (${adapter.id}): ${response.error}`);
+    // Plain words reach the phone (ADR 0075 F43); the engine's own line stays in the usage record.
+    throw new CaptureHttpError(502, `${adapter.displayName} could not save what we learned. Try again in a moment.`);
   }
 
   const parsed = extractJsonObject(response.text);
   if (!parsed) {
-    throw new CaptureHttpError(502, `Agent (${adapter.id}) returned non-JSON distill output`);
+    throw new CaptureHttpError(502, `${adapter.displayName}'s answer could not be read as lessons. Try again.`);
   }
 
   const created: ReviewItemRecord[] = [];

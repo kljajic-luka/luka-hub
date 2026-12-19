@@ -78,7 +78,8 @@ describe("Day one teammate selection", () => {
       [makeAgent("antigravity", false, { unavailableReason: "Sign in to Google AI Pro first." }), makeAgent("claude", true), makeAgent("grok", true)],
       [makeAccount("claude", 0.2)]
     );
-    expect(unavail[0]).toMatchObject({ id: "antigravity", available: false, tone: "err", reason: "Sign in to Google AI Pro first." });
+    // Plain words (ADR 0075 F43): the hub's own sentence stays in Health's Details.
+    expect(unavail[0]).toMatchObject({ id: "antigravity", available: false, tone: "err", reason: "Antigravity needs you to sign in on the Mac." });
     expect(pickDefaultTeammate(unavail)).toBe("claude");
 
     const low = resolveTeammateChoices(

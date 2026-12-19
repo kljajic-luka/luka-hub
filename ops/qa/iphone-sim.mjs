@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/* global console, fetch */
+/* global console, fetch, setTimeout */
 /**
  * Runs the iPhone app's simulator checks against a throwaway QA hub (ADR 0048 F4/F5).
  *
@@ -18,6 +18,9 @@
  *   node ops/qa/iphone-sim.mjs --reading follow --web /path/to/dist   the same page from another web build (before and after)
  *   node ops/qa/iphone-sim.mjs --hub-loss             losing the Mac (session 15, HubLossUITests): the tests pause and refuse the
  *                                                    throwaway hub through a control URL and count every send that reaches it
+ *   node ops/qa/iphone-sim.mjs --recovery             recovery actions (session 16, RecoveryUITests): fake engine commands first in
+ *                                                    PATH (Claude cannot run), a failing first Antigravity turn, a hub the tests
+ *                                                    restart under a run, and a counting proxy; add --appearance, --content-size
  *   node ops/qa/iphone-sim.mjs --device "iPhone 17" --out /tmp/shots --appearance dark
  *
  * What it does: builds the web app if stale, boots this checkout's hub on a free port with
@@ -56,6 +59,7 @@ function parseArgs(argv) {
     else if (a === "--web") o.web = next();
     else if (a === "--finish") o.finish = true;
     else if (a === "--hub-loss") o.hubLoss = true;
+    else if (a === "--recovery") o.recovery = true;
     else if (a === "--old-page") o.oldPage = true;
     else if (a === "--boundary") o.boundary = true;
     else if (a === "--content-size") o.contentSize = next();
@@ -146,11 +150,12 @@ function patchForLocalHttp(app, base) {
  * Session 15: the UI tests lose the Mac on purpose through this URL. Only the throwaway hub's
  * own process is paused; "refuse" closes the counting proxy's port as a stopped hub would.
  */
-async function lossControl(hub, proxy) {
+async function lossControl(hub, proxy, extra = {}) {
   const server = http.createServer(async (req, res) => {
     const action = (req.url ?? "").replace(/^\//, "").split("?")[0];
     try {
-      if (action === "pause") pauseHub(hub.child);
+      if (extra[action]) await extra[action]();
+      else if (action === "pause") pauseHub(hub.child);
       else if (action === "resume") resumeHub(hub.child);
       else if (action === "refuse") await proxy.refuse();
       else if (action === "open") await proxy.open();
@@ -233,12 +238,13 @@ async function main() {
     }
     if (o.finish && only.length === 0) only.push("WaitingUITests");
     if (o.hubLoss && only.length === 0) only.push("HubLossUITests");
+    if (o.recovery && only.length === 0) only.push("RecoveryUITests");
     cleanGitEnv();
     if (o.calm) {
       if (!["legacy", "idle", "active", "attention"].includes(o.calm)) throw new Error("--calm needs legacy, idle, active or attention");
       // Attention (ADR 0075 F65): a replayed Antigravity run that a test starts and watches from Home.
       const replay = o.calm === "attention" ? { agyReplay: writeLongStream(path.join(scratch, "attention-stream.jsonl"), { seconds: 600, wordsPerSecond: 4, toolEvery: 6, edits: true }) } : {};
-      hub = await bootHub(scratch, { ...nativeFixture(ROOT, scratch, o.calm, true), ...replay });
+      hub = await bootHub(scratch, { ...nativeFixture(ROOT, scratch, o.calm, true), ...replay, ...(o.web ? { webDist: o.web } : {}) });
       env.TEST_RUNNER_QA_CALM = o.calm;
       // `--only` with `--calm` runs just those tests on the fixture.
       if (only.length === 0) {
@@ -269,6 +275,56 @@ async function main() {
       env.TEST_RUNNER_QA_CONTROL_URL = control.url;
       // With --web pointing at a build from before session 15: the older page's own fallback.
       if (o.oldPage) env.TEST_RUNNER_QA_OLD_PAGE = "1";
+    } else if (o.recovery) {
+      // Session 16: nothing real can run. Claude refuses (no personal config folder), the first
+      // Antigravity turn of a round fails, later ones succeed; the tests drive it through the control URL.
+      const bin = path.join(scratch, "fakebin");
+      fs.mkdirSync(bin, { recursive: true });
+      for (const tool of ["claude", "codex", "agy", "grok"]) {
+        fs.writeFileSync(path.join(bin, tool), `#!/bin/sh\necho "${tool}: not logged in" >&2\nexit 1\n`, { mode: 0o755 });
+      }
+      process.env.PATH = `${bin}:${process.env.PATH}`;
+      const replay = path.join(scratch, "recovery-stream.jsonl");
+      const conv = "conv-recovery-1";
+      fs.writeFileSync(replay, [
+        { event: "init", conversation_id: conv, init: { model: "gemini-4-hydrogen", permission_mode: "plan" } },
+        { event: "step_update", step_update: { conversation_id: conv, step_index: 1, state: "ACTIVE", step_type: "agent_response", text_delta: "Looking at the sync. " } },
+        { replay: { sleep: 4000 } }
+      ].map((l) => JSON.stringify(l)).join("\n") + "\n");
+      const state = path.join(scratch, "agy-replay-state.json");
+      hub = await liveHub(scratch, { agyReplay: replay, freshConnections: true, ...(o.web ? { webDist: o.web } : {}) });
+      loss = await lossProxy(hub.base);
+      const { threads: list } = await (await fetch(`${hub.base}/api/threads`)).json();
+      const find = (title) => list.find((t) => t.title === title);
+      const direct = (t, agent, prompt) => fetch(`${hub.base}/api/chat/stream`, {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ agent, explicitTarget: true, prompt, threadId: t.id, workspaceId: t.workspaceId, mode: t.mode })
+      });
+      const turn = (n) => fs.writeFileSync(state, JSON.stringify({ count: n - 1 }));
+      control = await lossControl(hub, loss, {
+        // A real failed Claude turn in the Onboarding thread.
+        "fail-claude": async () => { await (await direct(find("Onboarding copy for the first lesson"), "claude", "Write the lesson two intro")).text(); },
+        // The next Antigravity turn succeeds.
+        "turn-ok": async () => turn(2),
+        // The hub dies right after a send, before it saved a reply, and starts again (F47).
+        held: async () => {
+          const t = find("Practice streaks on the home screen");
+          for (const delay of [150, 220, 300, 120, 400]) {
+            turn(1);
+            void direct(t, "antigravity", "Rebuild the streak cache").then((r) => r.text()).catch(() => undefined);
+            await new Promise((r) => setTimeout(r, delay));
+            const next = await hub.restart();
+            hub.child = next.child;
+            hub.base = next.base;
+            loss.retarget(next.base);
+            await new Promise((r) => setTimeout(r, 1200));
+            const data = await (await fetch(`${hub.base}/api/threads/${t.id}`)).json();
+            if (data.messages.at(-1)?.role === "user") return;
+          }
+          throw new Error("no failure without a saved reply");
+        }
+      });
+      env.TEST_RUNNER_QA_CONTROL_URL = control.url;
     } else if (o.finish) {
       // One turn with a read, an edit and the tests, slow enough to queue a follow-up by hand.
       const replay = path.join(scratch, "finish-stream.jsonl");

@@ -1,4 +1,5 @@
 import * as Popover from "@radix-ui/react-popover";
+import { plainEngineReason } from "../utils/plainReason.ts";
 import { ArrowRightLeft, Check, ChevronDown, GitBranch, Lock, Zap } from "lucide-react";
 import { ModelWheels } from "./ModelWheels.tsx";
 import { PickerUsage } from "./PickerUsage.tsx";
@@ -402,7 +403,8 @@ export function AgentStatusBar({
             {rows.map(({ id, visual: v, telemetry: t }) => {
               const tone = t ? getHonestTone(t.statusLabel, t.available) : "ok";
               const unavailable = t && !t.available;
-              const hint = (unavailable && t?.unavailableReason) || t?.lastHint || v.roleHint;
+              // Plain words in the menu (F43); Health keeps the hub's own text behind Details.
+              const hint = (unavailable && t ? plainEngineReason(id, t.unavailableReason, t.displayName) : null) || t?.lastHint || v.roleHint;
               const isSelected = selectedAgent === id;
               const canQuickHandoff =
                 hasLastAssistantMessage && id !== selectedAgent && (t?.available ?? true);

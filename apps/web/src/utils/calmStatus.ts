@@ -23,6 +23,8 @@ export interface CalmStatusInput {
   question?: string | null;
   /** A plan waits for approval and no question is open (S02: the hub's Needs you · plan). */
   planWaiting?: boolean;
+  /** The engine that would build the waiting plan cannot run now (ADR 0075 F42): its name. */
+  planHeld?: string | null;
   /** A Grok request is out and no reply is logged. */
   isPendingGrok: boolean;
   /** The run in view ended a moment ago. */
@@ -77,6 +79,10 @@ export function calmStatus(input: CalmStatusInput): CalmStatus {
     return { kind: "needs-you", text: `Needs you · ${what}`, announce: `Needs you. ${what}` };
   }
   // Home, the sidebar and the push say the same words (apps/server/src/needsYou.ts).
+  if (input.planWaiting && input.planHeld) {
+    // Said once, as the bar says it: the plan cannot be built until the engine runs again.
+    return { kind: "needs-you", text: `Needs you · Plan waits: ${input.planHeld} cannot run`, announce: `Needs you. The plan waits: ${input.planHeld} cannot run on the Mac.` };
+  }
   if (input.planWaiting) return { kind: "needs-you", text: `Needs you · ${PLAN_WAITING}`, announce: `Needs you. ${PLAN_WAITING}` };
   if (input.isPendingGrok) return { kind: "working", text: "Waiting on Grok", announce: "Waiting on Grok" };
   if (input.recentlyFinished) {

@@ -6,7 +6,7 @@ import { writeApng } from "../apng.mjs";
 import { setDraft } from "../openThread.mjs";
 import { until } from "../wait.mjs";
 import { accessibilityIssues } from "./calm.mjs";
-import { RUNNING, shots, withCalmPage, withHub } from "./calmPage.mjs";
+import { ENGINES_READY, RUNNING, shots, withCalmPage, withHub } from "./calmPage.mjs";
 
 // ADR 0078: Soot at work under a live reply. The shipped page on a throwaway hub; only the reply's
 // event stream is scripted, in the hub's own event shapes, because three of the events (CI,
@@ -96,7 +96,7 @@ const STORY = [
 export async function sootScenes(browser, scratch, out) {
   const shot = shots(out, "soot");
   const notes = [];
-  const init = `(${scriptedStream.toString()})()`;
+  const init = `(${scriptedStream.toString()})();${ENGINES_READY}`;
   const open = (hub, name, options, work) => withCalmPage(browser, hub.base, { name, shot, init, companion: "on", ...options }, work);
 
   await withHub(path.join(scratch, "soot"), {}, async (hub) => {
@@ -228,7 +228,7 @@ export async function recordScenes(browser, scratch, out) {
   fs.mkdirSync(out, { recursive: true });
   await withHub(path.join(scratch, "soot-record"), {}, async (hub) => {
     for (const [name, options] of [["mac", {}], ["phone", { width: 390 }]]) {
-      await withCalmPage(browser, hub.base, { name, init: `(${scriptedStream.toString()})()`, companion: "on", calm: true, ...options }, async (page) => {
+      await withCalmPage(browser, hub.base, { name, init: `(${scriptedStream.toString()})();${ENGINES_READY}`, companion: "on", calm: true, ...options }, async (page) => {
         await begin(page);
         const clip = await page.evaluate(`(() => { const r = ${SLOT}.closest("article").getBoundingClientRect(); return { x: Math.max(0, r.x - 8), y: r.y, width: Math.min(innerWidth, r.width + 16), height: Math.min(innerHeight - r.y, r.height + 110) }; })()`);
         const frames = [];

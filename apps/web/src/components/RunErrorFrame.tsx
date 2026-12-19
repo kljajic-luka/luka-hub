@@ -32,7 +32,7 @@ export function RunErrorFrame({
                 type="button"
                 onClick={() => setDetailsOpen((v) => !v)}
                 aria-expanded={detailsOpen}
-                className="inline-flex items-center gap-1 text-caption text-fg-3 transition-colors hover:text-fg"
+                className="inline-flex items-center gap-1 text-caption text-fg-3 transition-colors hover:text-fg [@media(hover:none)]:min-h-[44px]"
               >
                 {detailsOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
                 Details
@@ -40,7 +40,7 @@ export function RunErrorFrame({
               {aside}
             </div>
             {detailsOpen && (
-              <pre className="mt-1.5 max-h-40 overflow-auto rounded-md bg-surface-raised p-2.5 font-mono text-caption leading-snug text-fg-3 hairline">
+              <pre className="mt-1.5 max-h-40 overflow-auto whitespace-pre-wrap rounded-md bg-surface-raised p-2.5 font-mono text-caption leading-snug text-fg-3 hairline [overflow-wrap:anywhere]">
                 {rawDetail}
               </pre>
             )}
