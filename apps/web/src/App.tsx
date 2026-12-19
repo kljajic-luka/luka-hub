@@ -219,7 +219,7 @@ import {
 } from "./utils/promptTidy.ts";
 import { applyThreadNameUpdates } from "./utils/threadNames.ts";
 import { clearQuestionDraft, migrateQuestionDraft } from "./utils/questionDrafts.ts";
-import { AnswerUnconfirmed } from "./utils/replyArrival.ts";
+import { AnswerUnconfirmed, answerArrival } from "./utils/replyArrival.ts";
 import { markDistillOfferDismissed, shouldOfferDistill } from "./utils/distillOffer.ts";
 import {
   getNotificationPermission,
@@ -3892,7 +3892,7 @@ export function App() {
       targetAgent?: string,
       /** Words beside a pick (ADR 0079): the hub writes them into the turn and the record. */
       notes: Record<string, string> = {},
-      /** The caller's id for this send (Reply), so a later read of the thread can find it. */
+      /** The caller's id for this send (Reply, the card), so a later read of the thread can find it. */
       clientSendId?: string
     ) => {
       const targetThread = threadsRef.current.find((t) => t.id === targetThreadId);
@@ -3949,6 +3949,26 @@ export function App() {
     },
     [getAgentForThread, loadWorkspaceDetails, runStreamingTurn, selectedPersona, setSelectedAgentForThread, updateThreadMessages]
   );
+
+  /**
+   * The card in the thread after an unacknowledged send: the thread, read again, says where it
+   * went (ADR 0079). While that read fails the card says so with its own Retry, so the thread's
+   * refresh line stays away: one calm line, not two.
+   */
+  const [cardCheckFailed, setCardCheckFailed] = useState<string | null>(null);
+  const checkAnswerArrival = useCallback(
+    async (threadId: string, messageId: string, sendId: string) => {
+      const arrival = await answerArrival(async () => {
+        await loadThreadMessages(threadId);
+        return messagesByThreadRef.current[threadId];
+      }, messageId, sendId);
+      setCardCheckFailed((cur) => (arrival === null ? threadId : cur === threadId ? null : cur));
+      return arrival;
+    },
+    [loadThreadMessages]
+  );
+  // The card's check belongs to the thread on screen; another thread, or this one opened again, starts clean.
+  useEffect(() => setCardCheckFailed(null), [activeThreadId]);
 
   /** Where an answer can go besides the thread's own engine: built from what is already loaded. */
   const questionSendTargets = useMemo(
@@ -6300,7 +6320,7 @@ export function App() {
         ) : (
           <>
             <div className="relative flex min-h-0 flex-1 flex-col" data-home-content={homeB || undefined}>
-              {threadLoad?.status === "error" && activeThreadId && (
+              {threadLoad?.status === "error" && activeThreadId && (awaitingHistory || cardCheckFailed !== activeThreadId) && (
                 <div className="mx-auto mt-2 w-full max-w-3xl px-4 sm:px-6">
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg bg-surface-raised px-3.5 py-2.5 hairline">
                     <div role="alert" className="flex min-w-0 flex-1 items-start gap-2.5">
@@ -6484,6 +6504,7 @@ export function App() {
                       onQuotaHubSent={handleQuotaHubSent}
                       onSaveWhatWeLearned={handleSaveWhatWeLearned}
                       onAnswerQuestions={handleAnswerQuestions}
+                      onCheckAnswer={checkAnswerArrival}
                       sendTargets={questionSendTargets}
                       answerInBar={answerHost}
                       researchRuns={activeResearchRuns}
