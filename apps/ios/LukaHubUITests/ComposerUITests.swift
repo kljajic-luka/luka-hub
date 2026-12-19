@@ -6,7 +6,9 @@ import XCTest
 final class ComposerUITests: HubUITestCase {
   func test01_oneRowWithPlusFieldMicAndSend() {
     launch()
-    openThread("Release checklist")
+    // A thread whose engine can run on the QA hub (the replayed Antigravity): the QA hub's Claude is
+    // not set up, and Send waits for a fix on an engine that cannot run (ADR 0075 F42).
+    openThread("Practice streaks on the home screen")
     for element in [plus, field, mic, send] {
       XCTAssertTrue(element.exists, "\(element) is missing from the row")
       XCTAssertGreaterThanOrEqual(element.frame.height, 44, "\(element) is shorter than a 44 pt touch target")
@@ -23,6 +25,7 @@ final class ComposerUITests: HubUITestCase {
     XCTAssertTrue(send.isEnabled)
     XCTAssertEqual(send.label, "Send message")
     shot("composer-typing")
+    clearField()
   }
 
   func test02_returnSendsAndPlusMenuInsertsANewLine() {
@@ -136,7 +139,8 @@ final class ComposerUITests: HubUITestCase {
     let drawer = app.webViews.buttons["Open projects and threads"]
     XCTAssertTrue(drawer.waitForExistence(timeout: 20))
     drawer.tap()
-    app.webViews.buttons.matching(NSPredicate(format: "label CONTAINS %@", ": Release checklist")).firstMatch.tap()
+    // The replayed Antigravity can take the turn; the QA hub's Claude cannot (ADR 0075 F42).
+    app.webViews.buttons.matching(NSPredicate(format: "label CONTAINS %@", ": Practice streaks on the home screen")).firstMatch.tap()
     let webField = app.webViews.textViews["Message"]
     XCTAssertTrue(webField.waitForExistence(timeout: 15), "the page's own composer is missing")
     XCTAssertFalse(field.exists, "the native bar must stay away")
@@ -147,6 +151,9 @@ final class ComposerUITests: HubUITestCase {
     shot("web-composer-typing")
     app.webViews.buttons["Send message"].tap()
     wait("the page's composer to send and empty") { !((webField.value as? String) ?? "").contains("Still the web") }
+    // The replay is long: stop it so the next test starts on a quiet hub.
+    let stop = app.webViews.buttons["Stop generation"]
+    if stop.waitForExistence(timeout: 10) { stop.tap() }
   }
 
   /// Tidy up streams in the native field (ADR 0061): the keyboard stays, the bar keeps its

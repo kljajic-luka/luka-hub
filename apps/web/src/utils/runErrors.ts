@@ -1,4 +1,5 @@
 import type { AgyAccountInfo, UsageSignal } from "../types.ts";
+import { listNames, plainEngineReason, sanitizeDetail } from "./plainReason.ts";
 
 export type RunErrorKind =
   | "quota"
@@ -6,6 +7,8 @@ export type RunErrorKind =
   | "context_full"
   | "auth"
   | "binary_missing"
+  /** The engine's own setup refuses to run (Claude's personal config folder): running again fails the same way. */
+  | "setup"
   | "overloaded"
   | "interrupted"
   | "network"
@@ -23,7 +26,7 @@ export interface RunErrorAction {
   label: string;
   primary?: boolean;
   targetSlot?: number;
-  targetAgent?: "claude" | "antigravity";
+  targetAgent?: "claude" | "antigravity" | "codex";
 }
 
 export interface FriendlyRunError {
@@ -31,6 +34,7 @@ export interface FriendlyRunError {
   headline: string;
   summary: string;
   actions: RunErrorAction[];
+  /** The engine's own words, sanitized (no home folder, token or stack): what Details shows (F43). */
   rawDetail: string;
 }
 
@@ -41,6 +45,11 @@ export interface RunErrorContext {
   agyAccounts?: AgyAccountInfo[];
   activeAgySlot?: number | null;
   canSwitchAgent?: boolean;
+  /**
+   * The engines that can take this turn now, by name ("Claude", "Codex"): the reply names them
+   * instead of "the other agent" (S10). Absent: nothing is named.
+   */
+  alternatives?: readonly string[];
 }
 
 function isAgyAccountAvailable(acct: AgyAccountInfo): boolean {
@@ -80,13 +89,16 @@ function otherAgentTarget(agent?: string | null): "claude" | "antigravity" | und
 
 /** Maps raw CLI/SSE run failures into calm plain-English error cards and contextual fixes. */
 export function classifyRunError(rawError: string, ctx: RunErrorContext = {}): FriendlyRunError {
-  const rawDetail = rawError.trim() || "Run interrupted before completion.";
-  const low = rawDetail.toLowerCase();
+  const rawDetail = sanitizeDetail(rawError) || "Run interrupted before completion.";
+  const low = rawError.toLowerCase();
   const code = ctx.usage?.code ?? "";
   const who = agentLabel(ctx.agent);
   const altAgent = ctx.canSwitchAgent !== false ? otherAgentTarget(ctx.agent) : undefined;
   const altLabel = altAgent === "antigravity" ? "Ask Antigravity" : altAgent === "claude" ? "Ask Claude" : null;
   const altAgy = ctx.agent === "antigravity" ? findAlternateAgyAccount(ctx.agyAccounts, ctx.activeAgySlot) : undefined;
+  // Who can take the turn, by name. "The other agent" was wrong with three engines (S10).
+  const others = listNames(ctx.alternatives ?? []);
+  const handTo = others ? ` ${others} can take this turn.` : "";
 
   if (ctx.interrupted || code === "aborted" || /interrupted|aborted|cancelled by user/i.test(low)) {
     return {
@@ -140,8 +152,8 @@ export function classifyRunError(rawError: string, ctx: RunErrorContext = {}): F
       kind: "quota",
       headline: `${who} hit its usage limit`,
       summary: altAgy
-        ? `Another signed-in account (${altAgy.label}) has capacity, or you can hand this turn to the other agent.`
-        : "You can switch to the other agent or try again after the window resets.",
+        ? `Another signed-in account (${altAgy.label}) has capacity.${handTo}`
+        : `Try again after the window resets.${handTo}`,
       actions,
       rawDetail
     };
@@ -149,8 +161,8 @@ export function classifyRunError(rawError: string, ctx: RunErrorContext = {}): F
 
   if (code === "rate_limited" || /\b429\b|rate[- ]limit|too many requests/i.test(low)) {
     const retryHint = ctx.usage?.retryAfterSeconds
-      ? ` Wait about ${ctx.usage.retryAfterSeconds}s and retry, or hand off to the other agent.`
-      : " Wait a few seconds and retry, or hand off to the other agent.";
+      ? ` Wait about ${ctx.usage.retryAfterSeconds}s and retry.${handTo}`
+      : ` Wait a few seconds and retry.${handTo}`;
     return {
       kind: "rate_limit",
       headline: `${who} is temporarily rate-limited`,
@@ -170,11 +182,23 @@ export function classifyRunError(rawError: string, ctx: RunErrorContext = {}): F
     return {
       kind: "overloaded",
       headline: `${who} is temporarily busy`,
-      summary: "The provider is overloaded right now. Retrying in a moment or switching agents usually works.",
+      summary: `The provider is overloaded right now. Retrying in a moment usually works.${handTo}`,
       actions: [
         { id: "retry", label: "Retry", primary: true },
         ...(altAgent && altLabel ? [{ id: "ask_other_agent" as const, label: altLabel, targetAgent: altAgent }] : [])
       ],
+      rawDetail
+    };
+  }
+
+  // Claude refuses to run without its own personal config folder (claudeCodeAdapter diagnose):
+  // a setup on the Mac, not a sign-in, and never "Accounts panel" (F41).
+  if (code === "config_error" || /claude_config_dir/i.test(low)) {
+    return {
+      kind: "setup",
+      headline: `${who} is not set up on the Mac`,
+      summary: `${plainEngineReason(ctx.agent ?? "", rawError)}${handTo || " Set it up on the Mac, then try again."}`,
+      actions: altAgent && altLabel ? [{ id: "ask_other_agent", label: altLabel, primary: true, targetAgent: altAgent }] : [],
       rawDetail
     };
   }
@@ -184,7 +208,8 @@ export function classifyRunError(rawError: string, ctx: RunErrorContext = {}): F
     return {
       kind: "auth",
       headline: `${who} needs a fresh sign-in`,
-      summary: "Open the Inspector's Accounts panel to check your login, or try the other agent.",
+      // F41: the inspector has no Accounts panel. Say what is wrong and who can go on.
+      summary: `${who} is not signed in on the Mac.${handTo || " Sign in on the Mac, then try again."}`,
       actions: [
         ...(altAgent && altLabel ? [{ id: "ask_other_agent" as const, label: altLabel, primary: true, targetAgent: altAgent }] : []),
         { id: "retry", label: "Retry" }
@@ -196,8 +221,8 @@ export function classifyRunError(rawError: string, ctx: RunErrorContext = {}): F
   if (code === "binary_missing" || /enoent|not found on path|cli.*not installed/i.test(low)) {
     return {
       kind: "binary_missing",
-      headline: `${who} CLI was not found`,
-      summary: `The hub could not find the ${who} command on this machine.`,
+      headline: `${who} is not installed on the Mac`,
+      summary: `${who} is not installed on the Mac.${handTo}`,
       actions: [
         ...(altAgent && altLabel ? [{ id: "ask_other_agent" as const, label: altLabel, primary: true, targetAgent: altAgent }] : [])
       ],
@@ -210,7 +235,7 @@ export function classifyRunError(rawError: string, ctx: RunErrorContext = {}): F
     return {
       kind: "network",
       headline: "The connection dropped mid-run",
-      summary: "Check your connection or retry; you can also ask the other agent.",
+      summary: "Check the connection, then try again.",
       actions: [
         { id: "retry", label: "Retry", primary: true },
         ...(altAgent && altLabel ? [{ id: "ask_other_agent" as const, label: altLabel, targetAgent: altAgent }] : [])
@@ -222,7 +247,7 @@ export function classifyRunError(rawError: string, ctx: RunErrorContext = {}): F
   return {
     kind: "unknown",
     headline: `${who} hit a snag`,
-    summary: "The run stopped unexpectedly. You can retry this turn or inspect the technical detail below.",
+    summary: "The run stopped unexpectedly. You can try this turn again; Details has what the engine said.",
     actions: [
       { id: "retry", label: "Retry", primary: true },
       ...(altAgent && altLabel ? [{ id: "ask_other_agent" as const, label: altLabel, targetAgent: altAgent }] : [])

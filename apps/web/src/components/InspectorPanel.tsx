@@ -1,4 +1,5 @@
 import { Bell, ChevronLeft, ChevronRight, Moon, Plus, RefreshCw, Sparkles, Sun, UploadCloud, X, Zap } from "lucide-react";
+import { engineName, plainEngineReason, sanitizeDetail } from "../utils/plainReason.ts";
 import { useEffect, useState, type ReactNode } from "react";
 import {
   fetchNotificationSettings,
@@ -796,15 +797,24 @@ export function InspectorPanel({
                         <span className={`dot ${getHonestDotClass(a.statusLabel, a.available)}`} />
                         <span className="font-medium text-fg">{a.displayName}</span>
                       </span>
-                      {!a.available && a.unavailableReason && (
+                      {/* Plain words first; the hub's own text, sanitized, behind Details (F43). */}
+                      {!a.available && (
                         <span className="mt-0.5 block pl-[15px] text-meta text-attention">
-                          {a.unavailableReason}
+                          {plainEngineReason(a.id, a.unavailableReason, a.displayName)}
                         </span>
                       )}
                       {a.available && a.readinessError && (
-                        <span className="mt-0.5 block pl-[15px] text-meta text-attention [overflow-wrap:anywhere]">
-                          {a.readinessError}
+                        <span className="mt-0.5 block pl-[15px] text-meta text-attention">
+                          {engineName(a.id, a.displayName)} is not ready on the Mac.
                         </span>
+                      )}
+                      {((!a.available && a.unavailableReason) || (a.available && a.readinessError)) && (
+                        <details data-engine-details="" className="mt-0.5 pl-[15px] text-caption text-fg-3">
+                          <summary className="inline-flex min-h-11 items-center sm:min-h-0">Details</summary>
+                          <span className="block whitespace-pre-wrap font-mono [overflow-wrap:anywhere]">
+                            {sanitizeDetail(a.available ? a.readinessError : a.unavailableReason)}
+                          </span>
+                        </details>
                       )}
                     </span>
                     <span className="shrink-0 text-right text-meta text-fg-3">

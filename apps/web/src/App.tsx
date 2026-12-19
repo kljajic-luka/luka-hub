@@ -86,7 +86,7 @@ import { composerKeyAction } from "./utils/composerKeys.ts";
 import { composerPlaceholder } from "./utils/composerPlaceholder.ts";
 import { ClaudeRecovery, claudeNeedsSignIn, useClaudeConnection } from "./components/ClaudeConnection.tsx";
 import { useHubReach } from "./hooks/useHubReach.ts";
-import { checkHub, installHubReach, markReconciled, reconcileReads, setReachWatch } from "./shared/api/reach.ts";
+import { checkHub, hubReach, installHubReach, markReconciled, reconcileReads, setReachWatch } from "./shared/api/reach.ts";
 import { isTransportFailure, reachAllowsSend, reachLine } from "./shared/api/hubReach.ts";
 import { blurNativeComposer, focusNativeComposer, hasCalmComposer, hasNativeComposer, runningComposerActions } from "./utils/nativeComposer.ts";
 import { decisionWait, isLiveQuestionCard } from "./utils/decisions.ts";
@@ -141,6 +141,7 @@ import type { AccountAgentId, ActiveChainState, AuthIdentity, DiscoveredRepo, Ha
 import type { ThreadStatusView, UnseenThreadUpdate } from "./api.ts";
 import {
   buildKickoffBuildPrompt,
+  hasKickoffBuildStarted,
   pickCodingTeammate
 } from "./utils/dayOne.ts";
 import { toggleCalmUi, useCalmUi, useCalmUiSwitchable } from "./utils/calmUi.ts";
@@ -261,7 +262,10 @@ import { calmStatus } from "./utils/calmStatus.ts";
 import { composeReturn, returnAnimates, type ReturnOutcome } from "./utils/returnResult.ts";
 import { useReturnResult } from "./utils/useReturnResult.ts";
 import { showCalmContext, showCalmTidy } from "./utils/calmBar.ts";
-import { bannerRepeatsCard } from "./utils/calmRecovery.ts";
+import { bannerRepeatsCard, failureIsCurrent, heldFailureId, showsHeldFailure, type RecoveryCapability } from "./utils/calmRecovery.ts";
+import { engineCapability, holdsDispatch, readyAlternatives, type AlternativeEngine, type EngineCapability } from "./utils/engineCapability.ts";
+import { engineName } from "./utils/plainReason.ts";
+import { EngineHold } from "./components/EngineHold.tsx";
 import { applyTabPresence, deriveTabPresence } from "./utils/tabPresence.ts";
 import {
   mergeActiveRunLists,
@@ -281,7 +285,6 @@ const VOICE_TIDY_MIN_WORDS = 25;
 /** The message field's type and padding; Tidy up's stream lies over it with the same ones. */
 const COMPOSER_TEXT = "px-4 pb-1 pt-3.5 text-input leading-[1.5] sm:text-title";
 /** Who a failed turn can be handed to from its card. Codex stays a choice made in the picker. */
-const RECOVERY_HANDOFF_TARGETS = ["claude", "antigravity"] as const;
 
 /** Home B's one hint, word for word (ADR 0067). */
 const HOME_PLACEHOLDER = "Describe a task or ask a question";
@@ -337,7 +340,7 @@ export function App() {
   const [calmHosts, setCalmHosts] = useState<CalmStatusHosts>({ step: null, stall: null });
   const [calmContextOpen, setCalmContextOpen] = useState(false);
   // Calm UI: which failed turn's card has its hand-off details open, and who would continue.
-  const [recoveryHandoffOpen, setRecoveryHandoffOpen] = useState<{ messageId: string; target: (typeof RECOVERY_HANDOFF_TARGETS)[number] } | null>(null);
+  const [recoveryHandoffOpen, setRecoveryHandoffOpen] = useState<{ messageId: string; target: AlternativeEngine } | null>(null);
   // The iPhone app with its bar keeps the phone layout when it turns (ADR 0075 F69).
   const [phoneDevice] = useState(() => hasNativeNav());
   const narrow = useMediaQuery("(max-width: 899.98px)") || phoneDevice;
@@ -2036,6 +2039,99 @@ export function App() {
   const reachRef = useRef(reach);
   reachRef.current = reach;
   useEffect(() => installHubReach(), []);
+  // ADR 0075 F42: what each engine can do now, from the facts Health reads. The page draws from
+  // state; every recovery action asks again at the tap (`capabilityNow`), so a change between the
+  // draw and the tap counts.
+  const claudeSignIn = connection?.status.state ?? null;
+  const capabilityOf = useMemo(() => {
+    const facts = { agents: telemetry?.agents ?? null, claudeSignIn, hubAnswers: reach.kind !== "lost" };
+    return (id: string | null | undefined) => engineCapability(id, facts);
+  }, [telemetry?.agents, claudeSignIn, reach.kind]);
+  // The failure card and its hand-off read the last facts the hub gave, even while it does not
+  // answer: a blip of the Mac keeps their words, choices and an open brief in place. Every tap
+  // still goes through the hub gate first.
+  const knownCapabilityOf = useMemo(() => {
+    const facts = { agents: telemetry?.agents ?? null, claudeSignIn, hubAnswers: true };
+    return (id: string | null | undefined) => engineCapability(id, facts);
+  }, [telemetry?.agents, claudeSignIn]);
+  const capabilityFactsRef = useRef({ agents: telemetry?.agents ?? null, claudeSignIn });
+  capabilityFactsRef.current = { agents: telemetry?.agents ?? null, claudeSignIn };
+  const capabilityNow = useCallback(
+    (id: string | null | undefined) => engineCapability(id, { ...capabilityFactsRef.current, hubAnswers: hubReach().kind !== "lost" }),
+    []
+  );
+  /**
+   * The one gate of every recovery action (Retry, Continue, Hand off, Start building, the quota
+   * card, a reply, Review): the hub answers and was read again (F64), and the engine is not known
+   * to be unavailable (F42). Unknown never holds. Says why it held, or null to go on.
+   */
+  /**
+   * Reads the hub's engine list again (review of 16, item 4), at most every few seconds: a held
+   * action or a hold on screen asks, so an engine that came back lets go without a reload. It
+   * only redraws; nothing is sent by itself.
+   */
+  const engineReadAtRef = useRef(0);
+  const refreshEngines = useCallback(async () => {
+    const wsId = activeWorkspaceIdRef.current;
+    if (!wsId || Date.now() - engineReadAtRef.current < 4_000 || !reachAllowsSend(hubReach())) return;
+    engineReadAtRef.current = Date.now();
+    try {
+      const tel = await fetchTelemetry(wsId);
+      if (activeWorkspaceIdRef.current === wsId) setTelemetry(tel);
+    } catch {
+      // The next look asks again.
+    }
+  }, []);
+  const recoveryGate = useCallback((agent: string | null | undefined): "hub" | Extract<EngineCapability, { state: "unavailable" }> | null => {
+    if (!reachAllowsSend(hubReach())) {
+      void checkHub();
+      return "hub";
+    }
+    const capability = capabilityNow(agent);
+    return holdsDispatch(capability) ? capability : null;
+  }, [capabilityNow]);
+  /** Told once, at the tap, when an engine stopped being able to run between the draw and the tap. */
+  const sayHeld = useCallback((held: "hub" | Extract<EngineCapability, { state: "unavailable" }>) => {
+    // The bar's line says the Mac is not answering; the tap still hears once that it sent nothing.
+    if (held === "hub") {
+      showToast("The Mac is not answering. Nothing was sent.", "error");
+      return;
+    }
+    showToast(`${held.reason} Nothing was sent.`, "error");
+    void refreshEngines();
+  }, [showToast, refreshEngines]);
+  // F42: the thread's engine is known not to run. Send waits, the draft stays, and the bar offers
+  // the fix and the engines that can take it (Claude's own sign-in keeps its card).
+  const selectedCapability = capabilityOf(selectedAgent);
+  const blockedEngine = holdsDispatch(selectedCapability) && !blockedClaude;
+  /** Threads with a recovery tap on its way: a second tap before the first dispatched does nothing. */
+  const recoveringRef = useRef(new Set<string>());
+  /** The thread's turns as the hub has them now; on a failed read, what this page holds. */
+  const readTurnsNow = useCallback(async (threadId: string) => {
+    await loadThreadMessages(threadId).catch(() => undefined);
+    return messagesByThreadRef.current[threadId] ?? [];
+  }, [loadThreadMessages]);
+  const withRecovery = useCallback(async (threadId: string, act: () => Promise<void>) => {
+    if (recoveringRef.current.has(threadId)) return;
+    recoveringRef.current.add(threadId);
+    try {
+      await act();
+    } finally {
+      recoveringRef.current.delete(threadId);
+    }
+  }, []);
+  const recoveryCapability = useMemo(() => {
+    const seen = new Map<string, RecoveryCapability>();
+    return (agent: string | null | undefined): RecoveryCapability => {
+      const key = agent ?? "";
+      let found = seen.get(key);
+      if (!found) {
+        found = { canRun: !holdsDispatch(knownCapabilityOf(agent)), alternatives: readyAlternatives(agent, knownCapabilityOf).map((id) => engineName(id)) };
+        seen.set(key, found);
+      }
+      return found;
+    };
+  }, [knownCapabilityOf]);
   useEffect(() => {
     if (selectedAgent === "claude") checkLogin?.("status");
   }, [selectedAgent, checkLogin]);
@@ -2671,6 +2767,12 @@ export function App() {
       /** The caller tells him itself when the hub does not take it (a sent message's editor). */
       quietRefusal?: boolean;
     } & HandoffOptions): Promise<{ text: string; error?: string; status?: number; code?: string; body?: unknown }> => {
+      // The last line of the hub gate (F64): whatever path called, nothing leaves while the Mac
+      // does not answer or was not read again. The caller keeps what it would have sent.
+      if (!reachAllowsSend(hubReach())) {
+        void checkHub();
+        return { text: "", error: "The Mac is not answering. Nothing was sent.", status: 503, code: "hub_unreachable" };
+      }
       if (runsByThreadRef.current[opts.threadId]) {
         const msg = "This thread already has an active run in progress.";
         showToast(msg);
@@ -3162,6 +3264,11 @@ export function App() {
       files?: AttachmentSendFiles & { clientSendId?: string };
       heavySendApproval?: string;
       pictureSecretApprovals?: string[];
+      /** One id per retry of one failed turn on one engine: a lost answer and a second tap start one turn. */
+      clientSendId?: string;
+      onAccepted?: () => void;
+      /** The hub moves the thread to this engine with the turn, only if it takes the turn. */
+      switchAgent?: boolean;
     } & HandoffOptions) => {
       return await runStreamingTurn(opts);
     },
@@ -3267,6 +3374,16 @@ export function App() {
       const agent = getAgentForThread(thread);
       const files = receipts?.length ? filesToSend(receipts) : undefined;
       if (!text && !files) throw new Error("Write something to send.");
+      // As Send: nothing goes while the Mac does not answer, or to an engine it calls unavailable (F42).
+      if (!reachAllowsSend(hubReach())) {
+        void checkHub();
+        throw new Error("The Mac is not answering. Nothing was sent.");
+      }
+      const engineHeld = capabilityNow(agent);
+      if (holdsDispatch(engineHeld)) {
+        void refreshEngines();
+        throw new Error(`${engineHeld.reason} Nothing was sent.`);
+      }
       const sendId = sentEditSendId(
         msg.id,
         sentEditSignature({ text, engine: agent, fileIds: files?.items.map((i) => i.attachmentId) ?? [] }),
@@ -3303,7 +3420,7 @@ export function App() {
       if (!accepted && result.status === 409 && !result.code && !files) return queue();
       if (!accepted) throw new Error(result.error ? `Not sent: ${result.error}` : "Not sent. Your edit is still here; try again.");
     },
-    [activeRuns, getAgentForThread, runStreamingTurn, selectedPersona, showToast, updateQueuedPrompts]
+    [activeRuns, capabilityNow, getAgentForThread, refreshEngines, runStreamingTurn, selectedPersona, showToast, updateQueuedPrompts]
   );
 
   useEffect(() => {
@@ -3315,7 +3432,7 @@ export function App() {
       if (visitedThreads.has(next.threadId)) continue;
       visitedThreads.add(next.threadId);
       const latest = messagesByThreadRef.current[next.threadId]?.findLast((message) => message.role === "assistant");
-      if ((needsLogin && next.agent === "claude") || next.paused || sendingQueue.has(next.threadId) || latest?.metadata?.error) continue;
+      if ((needsLogin && next.agent === "claude") || holdsDispatch(capabilityOf(next.agent)) || next.paused || sendingQueue.has(next.threadId) || latest?.metadata?.error) continue;
       // A follow-up kept from before a reload waits until the hub has said which turns still run.
       if (!next.files && !runsKnown) continue;
       if (next.files) {
@@ -3337,7 +3454,7 @@ export function App() {
     if (wakeAt === Infinity) return;
     const timer = window.setTimeout(() => setQueueTick((n) => n + 1), Math.max(50, wakeAt - Date.now()));
     return () => window.clearTimeout(timer);
-  }, [needsLogin, queuedPrompts, runsByThread, remoteRunBlocks, threads, messagesByThread, sendingQueue, sendQueuedPrompt, queueTick, runsKnown, sendOpen]);
+  }, [needsLogin, capabilityOf, queuedPrompts, runsByThread, remoteRunBlocks, threads, messagesByThread, sendingQueue, sendQueuedPrompt, queueTick, runsKnown, sendOpen]);
 
   const lastHandoffAssistant = messages.findLast((message) =>
     message.role === "assistant" && !message.metadata?.pending && (message.content || message.metadata?.error || message.metadata?.cancelled)
@@ -3358,9 +3475,47 @@ export function App() {
   const handoffStripShown = showHandoff && !handoffSent(messages, streamingMessageId, selectedAgent) && !(calmUi && handoffDraft === undefined &&
     !(lastHandoffAssistant?.agent && lastHandoffAssistant.agent !== selectedAgent));
   const lastMessage = messages.at(-1);
-  const failedTurn = calmUi && !busy && activeThread && !activeThread.autoRunId && lastMessage?.role === "assistant" &&
-    (lastMessage.metadata?.error || lastMessage.metadata?.interrupted) ? lastMessage : null;
-  const recoveryTargets = failedTurn ? RECOVERY_HANDOFF_TARGETS.filter((id) => id !== failedTurn.agent) : [];
+  // F47: the hub holds a failure for this thread but saved no reply for its last message (the run
+  // threw first, or the hub stopped under it before its first checkpoint). The same card stands in
+  // for the missing reply, on the engine the thread is on now.
+  const activeStatus = activeThread ? threadStatuses.get(activeThread.id) : undefined;
+  const recoverable = calmUi && !busy && activeThread && !activeThread.autoRunId;
+  const runHere = Boolean(activeThread && (runsByThread[activeThread.id] || activeRuns.some((run) => run.threadId === activeThread.id)));
+  const heldFailure = recoverable && lastMessage?.role === "user" && showsHeldFailure(activeStatus, runHere)
+    ? { reason: activeStatus?.reason ?? activeStatus?.failed ?? null, agent: selectedAgent }
+    : null;
+  const heldTurn: ThreadMessage | null = heldFailure && lastMessage
+    ? { id: heldFailureId(lastMessage.id), threadId: lastMessage.threadId, role: "assistant", agent: heldFailure.agent, content: "",
+        metadata: { error: heldFailure.reason ?? "The run failed" }, createdAt: lastMessage.createdAt }
+    : null;
+  const failedTurn = recoverable && lastMessage?.role === "assistant" &&
+    (lastMessage.metadata?.error || lastMessage.metadata?.interrupted) ? lastMessage : heldTurn;
+  // Who can take the turn (S10): ready engines only, Codex included and never preselected first.
+  const recoveryTargets = failedTurn ? readyAlternatives(failedTurn.agent, knownCapabilityOf) : [];
+  // Start building's engine cannot run now (F42): the plan card, the status and the bar say so.
+  const kickoffHold = (() => {
+    const buildAgent = isPersonaSelection(selectedAgent) ? pickCodingTeammate(telemetry?.agents ?? []) : selectedAgent;
+    const cap = capabilityOf(buildAgent);
+    return holdsDispatch(cap) ? { agent: buildAgent, reason: cap.reason } : null;
+  })();
+  // While a hold is on screen the engine list is read again now and then, and when the page
+  // comes back to the front: an engine that recovered lets go of Send without a reload.
+  const engineHoldShown = holdsDispatch(selectedCapability) || Boolean(kickoffHold && decisionWait(messages)?.kind === "plan");
+  useEffect(() => {
+    if (!engineHoldShown) return;
+    const look = () => {
+      if (document.visibilityState === "visible") void refreshEngines();
+    };
+    look();
+    const timer = window.setInterval(look, 15_000);
+    window.addEventListener("focus", look);
+    document.addEventListener("visibilitychange", look);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", look);
+      document.removeEventListener("visibilitychange", look);
+    };
+  }, [engineHoldShown, refreshEngines]);
   const recoveryOpen = Boolean(failedTurn && recoveryHandoffOpen?.messageId === failedTurn.id);
   const recoveryTarget = (recoveryOpen && recoveryTargets.find((id) => id === recoveryHandoffOpen?.target)) || recoveryTargets[0];
   const recoveryKey = failedTurn && recoveryTarget ? `${failedTurn.threadId}:${recoveryTarget}` : "";
@@ -3377,10 +3532,24 @@ export function App() {
     });
   }
 
-  function reviewDiffWithClaude() {
+  // S19: the review goes to an engine that can run it, named on the button and picked by him.
+  // Claude first (a different model family reviews, S22), else the first other ready engine.
+  const reviewOrder = ["claude", "antigravity", "codex"] as const;
+  const reviewEngine = reviewOrder.find((id) => capabilityOf(id).state !== "unavailable") ?? null;
+  const reviewNote = reviewEngine === "claude" ? null : (() => {
+    const claude = capabilityOf("claude");
+    return holdsDispatch(claude) ? claude.reason : null;
+  })();
+  function reviewDiffWith(engine: (typeof reviewOrder)[number]) {
     if (!activeThread || activeThread.autoRunId) return;
-    void handleSelectAgent("claude");
-    setHandoffDrafts((drafts) => ({ ...drafts, [`${activeThread.id}:claude`]: { intent: "critique" } }));
+    // Checked again at the tap: an engine that stopped since the sheet opened is not switched to.
+    const now = capabilityNow(engine);
+    if (holdsDispatch(now)) {
+      showToast(`${now.reason} Nothing was changed.`, "error");
+      return;
+    }
+    void handleSelectAgent(engine);
+    setHandoffDrafts((drafts) => ({ ...drafts, [`${activeThread.id}:${engine}`]: { intent: "critique" } }));
     setPromptForKey(activeThread.id, (current) => current.trim() ? current :
       "Review the cumulative diff against the thread goal. Report findings with file and line references.");
     setDiffDrawerOpen(false);
@@ -3439,7 +3608,7 @@ export function App() {
     const filePlan: AttachmentSendPlan = attachmentsEnabled
       ? planAttachmentSend(stripTiles)
       : { status: "none" };
-    if ((!trimmed && filePlan.status === "none") || blockedClaude || awaitingHistory || sendingKeysRef.current.has(draftKey) || stoppingRunsRef.current.has(draftKey)) return;
+    if ((!trimmed && filePlan.status === "none") || blockedClaude || holdsDispatch(capabilityNow(selectedAgent)) || awaitingHistory || sendingKeysRef.current.has(draftKey) || stoppingRunsRef.current.has(draftKey)) return;
     if (filePlan.status === "waiting" || filePlan.status === "blocked") {
       showToast(filePlan.message, "error");
       return;
@@ -3950,6 +4119,9 @@ export function App() {
       }
       let accepted = false;
       const turnAgent = targetAgent ?? getAgentForThread(targetThread);
+      // An answer is a send like any other (F42): never to an engine the hub calls unavailable.
+      const engineHeld = capabilityNow(turnAgent);
+      if (holdsDispatch(engineHeld)) throw new Error(`${engineHeld.reason} Nothing was sent.`);
       const result = await runStreamingTurn({
         placeAtTop: true,
         promptText: formattedReply,
@@ -3989,7 +4161,7 @@ export function App() {
         throw result.status === undefined ? new AnswerUnconfirmed(message) : new Error(message);
       }
     },
-    [getAgentForThread, loadWorkspaceDetails, runStreamingTurn, selectedPersona, setSelectedAgentForThread, updateThreadMessages]
+    [capabilityNow, getAgentForThread, loadWorkspaceDetails, runStreamingTurn, selectedPersona, setSelectedAgentForThread, updateThreadMessages]
   );
 
   /**
@@ -4461,10 +4633,25 @@ export function App() {
     });
   }
 
+  /** Plans whose Start building is on its way: a second tap while the worktree is made does nothing. */
+  const startingBuildRef = useRef(new Set<string>());
   const handleStartKickoffStep = useCallback(
     async (kickoffMsg: ThreadMessage, plan: KickoffPlanData) => {
       const targetThread = threadsRef.current.find((t) => t.id === kickoffMsg.threadId);
-      if (!targetThread || runsByThreadRef.current[targetThread.id]) return;
+      if (!targetThread || runsByThreadRef.current[targetThread.id] || startingBuildRef.current.has(kickoffMsg.id)) return;
+      if (!reachAllowsSend(hubReach())) {
+        void checkHub();
+        sayHeld("hub");
+        return;
+      }
+      startingBuildRef.current.add(kickoffMsg.id);
+      // Read fresh: a build another device already started is not started twice.
+      const fresh = await readTurnsNow(targetThread.id);
+      startingBuildRef.current.delete(kickoffMsg.id);
+      if (hasKickoffBuildStarted(fresh, kickoffMsg.id) || runsByThreadRef.current[targetThread.id]) {
+        showToast("This plan is already being built. Nothing was sent.");
+        return;
+      }
       const currentAgent = getAgentForThread(targetThread);
       const buildAgent =
         isPersonaSelection(currentAgent)
@@ -4474,38 +4661,53 @@ export function App() {
         showToast("Sign in to Antigravity or Claude first to edit code.", "error");
         return;
       }
-      if (buildAgent !== currentAgent) {
-        await handleSelectAgent(buildAgent);
+      // F42: an engine the hub calls unavailable starts nothing, and the thread keeps its mode and
+      // folder: no Edit switch, no worktree, no turn. The bar says why and offers another engine.
+      const held = recoveryGate(buildAgent);
+      if (held) {
+        sayHeld(held);
+        return;
       }
-      if (targetThread.mode !== "edit") {
-        try {
-          let updated = await updateThread(targetThread.id, { mode: "edit" });
-          const wt = await ensureWorktree({
-            workspaceId: targetThread.workspaceId,
-            threadId: targetThread.id
-          });
-          if (wt.thread) updated = wt.thread;
-          setThreads((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
-          showToast(`Worktree ready: ${wt.worktreeBranch}`, "success");
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : "Failed to switch to Edit mode";
-          setThreadError(targetThread.id, msg);
-          return;
+      startingBuildRef.current.add(kickoffMsg.id);
+      try {
+        if (targetThread.mode !== "edit") {
+          try {
+            let updated = await updateThread(targetThread.id, { mode: "edit" });
+            const wt = await ensureWorktree({
+              workspaceId: targetThread.workspaceId,
+              threadId: targetThread.id
+            });
+            if (wt.thread) updated = wt.thread;
+            setThreads((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
+            showToast(`Worktree ready: ${wt.worktreeBranch}`, "success");
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : "Failed to switch to Edit mode";
+            setThreadError(targetThread.id, msg);
+            startingBuildRef.current.delete(kickoffMsg.id);
+            return;
+          }
         }
+        const answeredDecisions = kickoffDecisions(kickoffMsg.metadata?.questions, kickoffMsg.metadata?.questionAnswers);
+        const promptText = buildKickoffBuildPrompt(plan, answeredDecisions);
+        void runStreamingTurn({
+          promptText,
+          agent: buildAgent,
+          explicitTarget: true,
+          projectStart: { kind: "build", planId: kickoffMsg.id },
+          threadId: targetThread.id,
+          workspaceId: targetThread.workspaceId,
+          mode: "edit",
+          // One approval, one build: a lost answer and a second tap start one turn.
+          clientSendId: `build-${kickoffMsg.id}-${buildAgent}`.slice(-100),
+          // A persona thread builds with its coding teammate; the picker follows once the hub took it.
+          ...(buildAgent !== currentAgent ? { onAccepted: () => void handleSelectAgent(buildAgent) } : {})
+        }).finally(() => startingBuildRef.current.delete(kickoffMsg.id));
+      } catch (err) {
+        startingBuildRef.current.delete(kickoffMsg.id);
+        throw err;
       }
-      const answeredDecisions = kickoffDecisions(kickoffMsg.metadata?.questions, kickoffMsg.metadata?.questionAnswers);
-      const promptText = buildKickoffBuildPrompt(plan, answeredDecisions);
-      void runStreamingTurn({
-        promptText,
-        agent: buildAgent,
-        explicitTarget: true,
-        projectStart: { kind: "build", planId: kickoffMsg.id },
-        threadId: targetThread.id,
-        workspaceId: targetThread.workspaceId,
-        mode: "edit"
-      });
     },
-    [getAgentForThread, handleSelectAgent, runStreamingTurn, setThreadError, showToast, telemetry?.agents]
+    [getAgentForThread, handleSelectAgent, readTurnsNow, recoveryGate, runStreamingTurn, sayHeld, setThreadError, showToast, telemetry?.agents]
   );
 
   const lastAssistantAvailable = useMemo(
@@ -4557,160 +4759,48 @@ export function App() {
 
   const handleContinueInterrupted = useCallback(
     async (interruptedPrompt?: string) => {
-      const targetThread = activeThread;
-      if (!targetThread || runsByThreadRef.current[targetThread.id]) return;
-      const list = messagesByThreadRef.current[targetThread.id] ?? [];
-      const stopped = list.findLast((m) => m.role === "assistant" && (m.metadata?.interrupted || m.metadata?.error));
-      // A failed turn keeps no copy of its request: the message before it is the request.
-      const request = interruptedPrompt?.trim() || (stopped ? requestBefore(list, stopped.id)?.content?.trim() : "");
-      const resumeText = request
-        ? `Continue from the interrupted turn. Original request: ${request.slice(0, 350)}`
-        : "Continue where you left off from the interrupted turn.";
-      const turnOpts = {
-        promptText: resumeText,
-        files: stopped ? requestFiles(targetThread.id, stopped.id, selectedAgent) : undefined,
-        agent: selectedAgent,
-        persona: turnPersonaFor(selectedAgent, selectedPersona),
-        threadId: targetThread.id,
-        workspaceId: targetThread.workspaceId,
-        mode: targetThread.mode
-      };
-      const res = await executePromptInThread(turnOpts);
-      if (res.code === "heavy_send_confirmation_required") {
-        const heavyErr = extractHeavySendError(res.body);
-        if (heavyErr) {
-          setHeavySendPrompt({
-            heavy: heavyErr.heavy,
-            engine: heavyErr.engine,
-            engineLabel: getAgentVisual(heavyErr.engine).shortName,
-            actionLabel: "Continue anyway",
-            onConfirm: () => {
-              setHeavySendPrompt(null);
-              void executePromptInThread({ ...turnOpts, heavySendApproval: heavyErr.heavy.approvalKey });
-            },
-            onCancel: () => setHeavySendPrompt(null)
-          });
+      const targetId = activeThread?.id;
+      if (!targetId) return;
+      return withRecovery(targetId, async () => {
+        const targetThread = activeThread;
+        if (!targetThread || runsByThreadRef.current[targetThread.id]) return;
+        if (!reachAllowsSend(hubReach())) {
+          void checkHub();
+          sayHeld("hub");
+          return;
         }
-      }
-    },
-    [activeThread, executePromptInThread, requestFiles, selectedAgent, selectedPersona]
-  );
-
-
-  const handleRunErrorAction = useCallback(
-    async (errMsg: ThreadMessage, action: RunErrorAction, handoff: HandoffOptions = {}) => {
-      const targetThread =
-        threadsRef.current.find((t) => t.id === errMsg.threadId) ?? activeThread;
-      if (!targetThread || runsByThreadRef.current[targetThread.id]) return;
-
-      if (action.id === "compact") {
-        await handleCompactSession();
-        return;
-      }
-      if (action.id === "switch_account" && action.targetSlot !== undefined) {
-        await handlePickCapacity({
-          id: `err-switch-${action.targetSlot}`,
-          kind: "account_switch",
-          label: action.label,
-          detail: "",
-          remaining: null,
-          targetAgent: "antigravity",
-          account: action.targetSlot,
-          disabled: false
-        });
-        return;
-      }
-      const prevUser = requestBefore(messagesByThreadRef.current[targetThread.id] ?? [], errMsg.id);
-      const retryPrompt =
-        prevUser?.content?.trim() ||
-        errMsg.metadata?.interruptedPrompt?.trim() ||
-        "Please retry the previous step.";
-
-      // A persona's error is retried as that persona: `errMsg.agent` is only its engine,
-      // and the coding agent behind it may edit files.
-      const personaTarget = action.id === "ask_other_agent" ? null : personaTargetOf(errMsg);
-      // With Grok Bot off, an old Grok persona message is retried on the local persona engine.
-      const personaRetry =
-        personaTarget && grokBotOff && personaTarget.agent === "grok"
-          ? { agent: PERSONA_AGENT, persona: personaTarget.persona.replace(/^grok-/, "") }
-          : personaTarget;
-      const nextAgent =
-        action.id === "ask_other_agent" && action.targetAgent
-          ? action.targetAgent
-          : personaRetry?.agent ?? errMsg.agent ?? targetThread.activeAgent ?? selectedAgent;
-      if (action.id === "ask_other_agent" && action.targetAgent) {
-        setSelectedAgentForThread(targetThread.id, action.targetAgent);
-      }
-      const files = requestFiles(targetThread.id, errMsg.id, nextAgent);
-      const turnOpts = {
-        // Files he sent without words go again without words.
-        promptText: files && !prevUser?.content?.trim() ? "" : retryPrompt,
-        files,
-        agent: nextAgent,
-        ...(personaRetry ? { persona: personaRetry.persona, explicitTarget: true } : {}),
-        // The same request: his words, with the frame Tidy up added to them.
-        ...(prevUser?.metadata?.projectStart ? { projectStart: prevUser.metadata.projectStart, explicitTarget: true } : {}),
-        tidyFrame: coerceTidyFrameChoice(prevUser?.metadata?.tidyFrame) ?? undefined,
-        tidyFrameShown: (prevUser?.metadata?.tidyFrame as { text?: string } | undefined)?.text,
-        threadId: targetThread.id,
-        workspaceId: targetThread.workspaceId,
-        mode: targetThread.mode,
-        ...handoff
-      };
-      const res = await executePromptInThread(turnOpts);
-      if (res.code === "heavy_send_confirmation_required") {
-        const heavyErr = extractHeavySendError(res.body);
-        if (heavyErr) {
-          setHeavySendPrompt({
-            heavy: heavyErr.heavy,
-            engine: heavyErr.engine,
-            engineLabel: getAgentVisual(heavyErr.engine).shortName,
-            actionLabel: action.id === "ask_other_agent" ? "Continue anyway" : "Retry anyway",
-            onConfirm: () => {
-              setHeavySendPrompt(null);
-              void executePromptInThread({ ...turnOpts, heavySendApproval: heavyErr.heavy.approvalKey });
-            },
-            onCancel: () => setHeavySendPrompt(null)
-          });
+        const list = await readTurnsNow(targetThread.id);
+        // The latest turn as it is now (S11, F47): the stopped reply, or the message the hub saved no
+        // reply for. Anything newer means the card was drawn before it: nothing is sent.
+        const latest = list.findLast((m) => m.role === "user" || m.role === "assistant");
+        const stopped = latest?.role === "assistant" && (latest.metadata?.interrupted || latest.metadata?.error) ? latest : undefined;
+        if (!stopped && latest?.role !== "user") {
+          showToast("A newer turn is in this thread. Nothing was sent.");
+          return;
         }
-      }
-    },
-    [
-      activeThread,
-      executePromptInThread,
-      grokBotOff,
-      handleCompactSession,
-      handlePickCapacity,
-      requestFiles,
-      selectedAgent,
-      setSelectedAgentForThread
-    ]
-  );
-
-  /**
-   * The out-of-usage card's Continue and Try again (agents plan, slice d). The hub composed the
-   * request, with what the stopped turn had already done; the thread moves with the turn.
-   */
-  const handleQuotaSend = useCallback(
-    (errMsg: ThreadMessage, agent: AccountAgentId, promptText: string) => {
-      const targetThread = threadsRef.current.find((t) => t.id === errMsg.threadId);
-      if (!targetThread || runsByThreadRef.current[targetThread.id]) return;
-      const runQuota = async (heavySendApproval?: string) => {
-        const res = await runStreamingTurn({
-          promptText,
-          files: requestFiles(targetThread.id, errMsg.id, agent),
-          heavySendApproval,
-          agent,
+        const held = recoveryGate(selectedAgent);
+        if (held) {
+          sayHeld(held);
+          return;
+        }
+        // A failed turn keeps no copy of its request: the message before it is the request.
+        const request = interruptedPrompt?.trim() || (stopped ? requestBefore(list, stopped.id)?.content?.trim() : "");
+        const resumeText = request
+          ? `Continue from the interrupted turn. Original request: ${request.slice(0, 350)}`
+          : "Continue where you left off from the interrupted turn.";
+        const stopId = stopped?.id ?? (latest ? heldFailureId(latest.id) : "none");
+        const turnOpts = {
+          promptText: resumeText,
+          clientSendId: retrySendId(list, stopId, selectedAgent).replace(/^retry-/, "continue-"),
+          files: stopped ? requestFiles(targetThread.id, stopped.id, selectedAgent) : undefined,
+          agent: selectedAgent,
+          persona: turnPersonaFor(selectedAgent, selectedPersona),
           threadId: targetThread.id,
           workspaceId: targetThread.workspaceId,
-          mode: targetThread.mode,
-          switchAgent: true,
-          onAccepted: () => {
-            setSelectedAgentForThread(targetThread.id, agent);
-            setThreads((prev) => prev.map((t) => (t.id === targetThread.id ? { ...t, activeAgent: agent } : t)));
-          }
-        });
-        if (res.code === "heavy_send_confirmation_required" && !heavySendApproval) {
+          mode: targetThread.mode
+        };
+        const res = await executePromptInThread(turnOpts);
+        if (res.code === "heavy_send_confirmation_required") {
           const heavyErr = extractHeavySendError(res.body);
           if (heavyErr) {
             setHeavySendPrompt({
@@ -4720,16 +4810,209 @@ export function App() {
               actionLabel: "Continue anyway",
               onConfirm: () => {
                 setHeavySendPrompt(null);
-                void runQuota(heavyErr.heavy.approvalKey);
+                void executePromptInThread({ ...turnOpts, heavySendApproval: heavyErr.heavy.approvalKey });
               },
               onCancel: () => setHeavySendPrompt(null)
             });
           }
         }
-      };
-      void runQuota();
+      });
     },
-    [requestFiles, runStreamingTurn, setSelectedAgentForThread]
+    [activeThread, executePromptInThread, readTurnsNow, recoveryGate, requestFiles, sayHeld, selectedAgent, selectedPersona, showToast, withRecovery]
+  );
+
+
+  const handleRunErrorAction = useCallback(
+    async (errMsg: ThreadMessage, action: RunErrorAction, handoff: HandoffOptions = {}, hooks: { onAccepted?: () => void } = {}) => {
+      return withRecovery(errMsg.threadId, async () => {
+        const targetThread =
+          threadsRef.current.find((t) => t.id === errMsg.threadId) ?? activeThread;
+        if (!targetThread) return;
+        if (runsByThreadRef.current[targetThread.id]) {
+          showToast("A reply is running in this thread. Nothing was sent.");
+          return;
+        }
+        if (!reachAllowsSend(hubReach())) {
+          void checkHub();
+          sayHeld("hub");
+          return;
+        }
+        // Bound to the thread as it is now (S11): only its latest turn's failure can act. Read fresh,
+        // as Reply does (ADR 0079 decision 3), so a turn another device or a hand-off started counts.
+        const list = await readTurnsNow(targetThread.id);
+        if (!failureIsCurrent(list, errMsg.id) || runsByThreadRef.current[targetThread.id]) {
+          showToast("A newer turn is in this thread. Nothing was sent.");
+          return;
+        }
+
+        if (action.id === "compact") {
+          await handleCompactSession();
+          return;
+        }
+        if (action.id === "switch_account" && action.targetSlot !== undefined) {
+          await handlePickCapacity({
+            id: `err-switch-${action.targetSlot}`,
+            kind: "account_switch",
+            label: action.label,
+            detail: "",
+            remaining: null,
+            targetAgent: "antigravity",
+            account: action.targetSlot,
+            disabled: false
+          });
+          return;
+        }
+        const prevUser = requestBefore(list, errMsg.id);
+        const retryPrompt =
+          prevUser?.content?.trim() ||
+          errMsg.metadata?.interruptedPrompt?.trim() ||
+          "Please retry the previous step.";
+
+        // A persona's error is retried as that persona: `errMsg.agent` is only its engine,
+        // and the coding agent behind it may edit files.
+        const personaTarget = action.id === "ask_other_agent" ? null : personaTargetOf(errMsg);
+        // With Grok Bot off, an old Grok persona message is retried on the local persona engine.
+        const personaRetry =
+          personaTarget && grokBotOff && personaTarget.agent === "grok"
+            ? { agent: PERSONA_AGENT, persona: personaTarget.persona.replace(/^grok-/, "") }
+            : personaTarget;
+        const nextAgent =
+          action.id === "ask_other_agent" && action.targetAgent
+            ? action.targetAgent
+            : personaRetry?.agent ?? errMsg.agent ?? targetThread.activeAgent ?? selectedAgent;
+        // The engine as it is at the tap (F42): a Retry or a hand-off to an engine the hub now calls
+        // unavailable dispatches nothing. Unknown goes on.
+        const held = recoveryGate(nextAgent);
+        if (held) {
+          sayHeld(held);
+          return;
+        }
+        const switching = action.id === "ask_other_agent" && action.targetAgent ? action.targetAgent : null;
+        const files = requestFiles(targetThread.id, errMsg.id, nextAgent);
+        const turnOpts = {
+          // One retry of this failure on this engine: a lost answer and a second tap start one turn.
+          clientSendId: retrySendId(list, errMsg.id, nextAgent),
+          // The picker follows the hand-off only once the hub took the turn: never before (ADR 0066 decision 9).
+          ...(switching ? { switchAgent: isAccountAgent(switching) } : {}),
+          onAccepted: () => {
+            if (switching) {
+              setSelectedAgentForThread(targetThread.id, switching);
+              setThreads((prev) => prev.map((t) => (t.id === targetThread.id ? { ...t, activeAgent: switching } : t)));
+            }
+            hooks.onAccepted?.();
+          },
+          // Files he sent without words go again without words.
+          promptText: files && !prevUser?.content?.trim() ? "" : retryPrompt,
+          files,
+          agent: nextAgent,
+          ...(personaRetry ? { persona: personaRetry.persona, explicitTarget: true } : {}),
+          // The same request: his words, with the frame Tidy up added to them.
+          ...(prevUser?.metadata?.projectStart ? { projectStart: prevUser.metadata.projectStart, explicitTarget: true } : {}),
+          tidyFrame: coerceTidyFrameChoice(prevUser?.metadata?.tidyFrame) ?? undefined,
+          tidyFrameShown: (prevUser?.metadata?.tidyFrame as { text?: string } | undefined)?.text,
+          threadId: targetThread.id,
+          workspaceId: targetThread.workspaceId,
+          mode: targetThread.mode,
+          ...handoff
+        };
+        const res = await executePromptInThread(turnOpts);
+        if (res.code === "heavy_send_confirmation_required") {
+          const heavyErr = extractHeavySendError(res.body);
+          if (heavyErr) {
+            setHeavySendPrompt({
+              heavy: heavyErr.heavy,
+              engine: heavyErr.engine,
+              engineLabel: getAgentVisual(heavyErr.engine).shortName,
+              actionLabel: action.id === "ask_other_agent" ? "Continue anyway" : "Retry anyway",
+              onConfirm: () => {
+                setHeavySendPrompt(null);
+                void executePromptInThread({ ...turnOpts, heavySendApproval: heavyErr.heavy.approvalKey });
+              },
+              onCancel: () => setHeavySendPrompt(null)
+            });
+          }
+        }
+      });
+    },
+    [
+      activeThread,
+      executePromptInThread,
+      grokBotOff,
+      handleCompactSession,
+      handlePickCapacity,
+      recoveryGate,
+      requestFiles,
+      sayHeld,
+      readTurnsNow,
+      selectedAgent,
+      setSelectedAgentForThread,
+      showToast,
+      withRecovery
+    ]
+  );
+
+  /**
+   * The out-of-usage card's Continue and Try again (agents plan, slice d). The hub composed the
+   * request, with what the stopped turn had already done; the thread moves with the turn.
+   */
+  const handleQuotaSend = useCallback(
+    (errMsg: ThreadMessage, agent: AccountAgentId, promptText: string) => {
+      void withRecovery(errMsg.threadId, async () => {
+        const targetThread = threadsRef.current.find((t) => t.id === errMsg.threadId);
+        if (!targetThread || runsByThreadRef.current[targetThread.id]) return;
+        if (!reachAllowsSend(hubReach())) {
+          void checkHub();
+          sayHeld("hub");
+          return;
+        }
+        const list = await readTurnsNow(targetThread.id);
+        if (!failureIsCurrent(list, errMsg.id) || runsByThreadRef.current[targetThread.id]) {
+          showToast("A newer turn is in this thread. Nothing was sent.");
+          return;
+        }
+        const held = recoveryGate(agent);
+        if (held) {
+          sayHeld(held);
+          return;
+        }
+        const sendId = retrySendId(list, errMsg.id, agent).replace(/^retry-/, "quota-");
+        const runQuota = async (heavySendApproval?: string) => {
+          const res = await runStreamingTurn({
+            promptText,
+            files: requestFiles(targetThread.id, errMsg.id, agent),
+            heavySendApproval,
+            agent,
+            threadId: targetThread.id,
+            workspaceId: targetThread.workspaceId,
+            mode: targetThread.mode,
+            switchAgent: true,
+            clientSendId: sendId,
+            onAccepted: () => {
+              setSelectedAgentForThread(targetThread.id, agent);
+              setThreads((prev) => prev.map((t) => (t.id === targetThread.id ? { ...t, activeAgent: agent } : t)));
+            }
+          });
+          if (res.code === "heavy_send_confirmation_required" && !heavySendApproval) {
+            const heavyErr = extractHeavySendError(res.body);
+            if (heavyErr) {
+              setHeavySendPrompt({
+                heavy: heavyErr.heavy,
+                engine: heavyErr.engine,
+                engineLabel: getAgentVisual(heavyErr.engine).shortName,
+                actionLabel: "Continue anyway",
+                onConfirm: () => {
+                  setHeavySendPrompt(null);
+                  void runQuota(heavyErr.heavy.approvalKey);
+                },
+                onCancel: () => setHeavySendPrompt(null)
+              });
+            }
+          }
+        };
+        await runQuota();
+      });
+    },
+    [readTurnsNow, recoveryGate, requestFiles, runStreamingTurn, sayHeld, setSelectedAgentForThread, showToast, withRecovery]
   );
 
   /** The hub sent a waiting request at the reset: load it, and follow its run if it is still going. */
@@ -5693,7 +5976,7 @@ export function App() {
       });
 
     const activity = Array.isArray(contextMsg?.metadata?.activity) ? contextMsg.metadata.activity : [];
-    const hasRunError = Boolean(error || (!streamingMsg && lastAssistant?.metadata?.error));
+    const hasRunError = Boolean(error || (!streamingMsg && (lastAssistant?.metadata?.error || heldFailure)));
     const errorRecoverable =
       !error && typeof lastAssistant?.metadata?.error === "string"
         ? isRecoverableRunError(lastAssistant.metadata.error, { agent: lastAssistant.agent, interrupted: Boolean(lastAssistant.metadata.interrupted) })
@@ -5722,6 +6005,7 @@ export function App() {
         pendingQuestions: pendingQuestionsCount,
         question: pendingQuestionsCount > 0 ? pendingBatch(messages)?.metadata?.questions?.[0]?.question : null,
         planWaiting,
+        planHeld: planWaiting && kickoffHold ? engineName(kickoffHold.agent) : null,
         isPendingGrok,
         recentlyFinished: isRecentlyFinished,
         changedFiles: contextMsg?.metadata?.changedFiles?.length ?? 0,
@@ -6526,6 +6810,10 @@ export function App() {
                       distilling={distillBusy}
                       onOpenMascotLab={mascotLabAllowed ? openMascotLab : undefined}
                       onRunErrorAction={handleRunErrorAction}
+                      recoveryCapability={recoveryCapability}
+                      onOpenHealth={() => openInspector("health")}
+                      heldFailure={heldFailure}
+                      kickoffBuildHeld={kickoffHold?.reason}
                       onDismissFailure={activeThread && failureHeld(threadStatuses.get(activeThread.id)) ? () => dismissFailure(activeThread.id) : undefined}
                       recoveryHandoff={failedTurn && recoveryTarget ? {
                         messageId: failedTurn.id,
@@ -6567,16 +6855,23 @@ export function App() {
                               className="btn btn-primary btn-sm mt-1.5 min-h-[32px] [@media(hover:none)]:min-h-[44px]"
                               onClick={() => {
                                 const brief = recoveryDraft?.brief?.trim() || undefined;
-                                setRecoveryHandoffOpen(null);
-                                setHandoffDrafts((drafts) => {
-                                  const next = { ...drafts };
-                                  delete next[recoveryKey];
-                                  return next;
-                                });
+                                const key = recoveryKey;
+                                // The panel and the brief stay until the hub took the turn: a refused
+                                // tap (the Mac, a newer turn, the engine) keeps what he wrote.
                                 void handleRunErrorAction(
                                   failedTurn,
                                   { id: "ask_other_agent", label: "Hand off", targetAgent: recoveryTarget },
-                                  { handoffIntent: recoveryIntent, handoffOverrideMarkdown: brief }
+                                  { handoffIntent: recoveryIntent, handoffOverrideMarkdown: brief },
+                                  {
+                                    onAccepted: () => {
+                                      setRecoveryHandoffOpen(null);
+                                      setHandoffDrafts((drafts) => {
+                                        const next = { ...drafts };
+                                        delete next[key];
+                                        return next;
+                                      });
+                                    }
+                                  }
                                 );
                               }}
                             >
@@ -6778,6 +7073,17 @@ export function App() {
                 )}
 
                 {selectedAgent === "claude" && <ClaudeRecovery />}
+                {/* The failed turn's own card already says why and offers the hand-off: one place, not two. */}
+                {holdsDispatch(selectedCapability) && !jobPage && !(failedTurn && failedTurn.agent === selectedAgent) && (
+                  <EngineHold
+                    reason={selectedCapability.reason}
+                    signIn={Boolean(selectedCapability.signIn) && blockedClaude}
+                    alternatives={readyAlternatives(selectedAgent, capabilityOf)}
+                    note={prompt.trim() || hasFiles ? "Your draft stays here." : undefined}
+                    onChoose={(engine) => void handleSelectAgent(engine)}
+                    onFix={() => openInspector("health")}
+                  />
+                )}
                 {!phoneBar && !blockedClaude && !jobPage && <HomeSoot.Provider value={homeB}>{renderLivingBuddy()}</HomeSoot.Provider>}
 
                 {nativeComposer && tidyHere && !barAnswer && <TidyRow {...tidyRowProps} state={tidyHere} placement="dock" />}
@@ -6831,7 +7137,7 @@ export function App() {
                     canStop={!barAnswer && Boolean(activeRunId)}
                     stopping={!barAnswer && stopping}
                     sending={barAnswer ? barAnswer.sending : sending}
-                    canSend={barAnswer ? !barAnswer.sending : !awaitingHistory && !blockedClaude}
+                    canSend={barAnswer ? !barAnswer.sending : !awaitingHistory && !blockedClaude && !blockedEngine}
                     hasAttachments={!barAnswer && hasFiles}
                     voiceOff={Boolean(barAnswer)}
                     menu={{
@@ -7058,11 +7364,11 @@ export function App() {
                         <button
                           type="submit"
                           onMouseDown={phoneBar ? e => e.preventDefault() : undefined}
-                          disabled={(!prompt.trim() && !hasFiles) || awaitingHistory || blockedClaude}
+                          disabled={(!prompt.trim() && !hasFiles) || awaitingHistory || blockedClaude || blockedEngine}
                           aria-label={phoneBar && composerRunning ? "Queue follow-up" : "Send message"}
                           // Wake the Taptic Engine at touch-down, so the send haptic lands on time.
                           onPointerDown={e => { if (phoneBar && e.isPrimary) e.preventDefault(); prepareHaptic("send"); }}
-                          data-lit={calmThread && (prompt.trim() || hasFiles) && !awaitingHistory && !blockedClaude ? "true" : undefined}
+                          data-lit={calmThread && (prompt.trim() || hasFiles) && !awaitingHistory && !blockedClaude && !blockedEngine ? "true" : undefined}
                           className={calmThread ? "calm-send hit-44 press" : "hit-44 inline-flex h-8 w-8 items-center justify-center rounded-full bg-fg text-surface-canvas press hover:opacity-85 disabled:bg-surface-selected disabled:text-fg-3 disabled:opacity-100"}
                         >
                           <ArrowUp className="h-4 w-4" strokeWidth={2.25} />
@@ -7146,7 +7452,9 @@ export function App() {
             threadId={activeThreadId}
             threadTitle={activeThread?.title}
             initialFilePath={diffInitialFile}
-            onReviewWithClaude={activeThread && !activeThread.autoRunId && !busy ? reviewDiffWithClaude : undefined}
+            onReview={activeThread && !activeThread.autoRunId && !busy && reviewEngine ? () => reviewDiffWith(reviewEngine) : undefined}
+            reviewWith={reviewEngine ? engineName(reviewEngine) : undefined}
+            reviewNote={reviewNote ?? (activeThread && !activeThread.autoRunId && !busy && !reviewEngine ? "No engine can review this right now." : undefined)}
             key={JSON.stringify([activeWorkspaceId, activeThreadId])}
             status={gitStatus}
             statusError={gitError}

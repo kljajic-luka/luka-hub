@@ -530,7 +530,7 @@ export class AccountsService {
         value =
           groups.length > 0
             ? { groups }
-            : { groups: [], signedOut, error: firstLine(res.stderr) || "agy usage returned no quota groups" };
+            : { groups: [], signedOut, error: firstLine(res.stderr) || "Antigravity gave no usage reading" };
       } catch {
         value = {
           groups: [],

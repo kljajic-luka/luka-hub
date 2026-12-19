@@ -87,13 +87,15 @@ describe("Session overview headlines (ADR 0048 D2)", () => {
     // The audit's card: telemetry never read, or the selected engine missing from it.
     expect(healthSummary({ agents: null, runningCount: 0, activeAgentId: "claude" })).toMatchObject({ tone: "unknown", line: "Checking…" });
     expect(healthSummary({ agents: [], runningCount: 0, activeAgentId: "claude" })).toMatchObject({ tone: "unknown", line: "Engine status unknown" });
-    // Claude Code unavailable one tap deeper: the card names it.
+    // Claude Code unavailable one tap deeper: the card names it, in plain words (F43).
     const down = agent({ available: false, unavailableReason: "Not signed in" });
-    expect(healthSummary({ agents: [down], runningCount: 0, activeAgentId: "claude" })).toMatchObject({ tone: "warn", line: "Claude is unavailable: Not signed in" });
+    expect(healthSummary({ agents: [down], runningCount: 0, activeAgentId: "claude" })).toMatchObject({ tone: "warn", line: "Claude needs you to sign in on the Mac" });
+    const setup = agent({ available: false, unavailableReason: "CLAUDE_CONFIG_DIR points at the host default ~/.claude. Set CLAUDE_CONFIG_DIR to a dedicated personal dir." });
+    expect(healthSummary({ agents: [setup], runningCount: 0, activeAgentId: "claude" }).line).toBe("Claude is not set up for your personal account on the Mac");
     // An engine the thread runs now counts even when another one is selected.
     const codex = agent({ id: "codex", displayName: "Codex", readinessError: "Codex app-server exited" });
     expect(healthSummary({ agents: [agent({}), codex], runningCount: 1, activeAgentId: "claude", usedAgentIds: ["codex"] }).line)
-      .toBe("Codex is not ready: Codex app-server exited");
+      .toBe("Codex is not ready on the Mac");
     // Claude's own sign-in: signed out is a problem.
     expect(healthSummary({ agents: [agent({})], runningCount: 0, activeAgentId: "claude", claudeSignIn: "missing" }).line).toBe("Claude is signed out");
     // A Mac that does not answer is the one problem, and no engine is blamed for it.

@@ -65,6 +65,7 @@ import { Markdown } from "./Markdown.tsx";
 import { RunOutputs } from "./RunOutputs.tsx";
 import { ResearchCard } from "./ResearchCard.tsx";
 import { RunErrorCard, type RecoveryHandoff } from "./RunErrorCard.tsx";
+import { heldFailureCopy, heldFailureId, supersededFailures, type HeldFailure, type RecoveryCapability } from "../utils/calmRecovery.ts";
 import { showCalmFailedFooter } from "../utils/calmRecovery.ts";
 import { RunSummaryCard } from "./RunSummaryCard.tsx";
 import { RunCommandContext, type RunCommandScope } from "./thread/CommandRun.tsx";
@@ -114,6 +115,8 @@ interface MessageListProps {
   onUseExample?: (text: string) => void;
   threadMode?: ThreadMode;
   kickoffBuildAgentLabel?: string;
+  /** The engine Start building would use is known not to run (F42): why, in one sentence. */
+  kickoffBuildHeld?: string;
   onStartKickoffStep?: (kickoffMessage: ThreadMessage, plan: KickoffPlanData) => Promise<void> | void;
   onOpenMascotLab?: () => void;
   /**
@@ -148,6 +151,18 @@ interface MessageListProps {
   recoveryHandoff?: (RecoveryHandoff & { messageId: string }) | null;
   /** Present while the thread holds a failure Luka has not settled: its latest failed turn offers Dismiss (F14). */
   onDismissFailure?: () => void;
+  /**
+   * What a failed turn's engine can do now and who else can take the turn (ADR 0075 F42, S10),
+   * read when the card draws; the handler checks again at the tap.
+   */
+  recoveryCapability?: (agent: string | null | undefined) => RecoveryCapability;
+  /** Opens Health from a recovery card (a fix only the Mac can make). */
+  onOpenHealth?: () => void;
+  /**
+   * The thread holds a failure but the hub saved no reply for its last message (F47): the same
+   * card, after that message, with the hub's own words.
+   */
+  heldFailure?: HeldFailure | null;
   /** Out of usage (agents plan, slice d): the best engine to carry a stopped request on, and how it is sent. */
   quotaTargetFor?: (from: string) => WallTarget | null;
   onQuotaSend?: (msg: ThreadMessage, agent: AccountAgentId, prompt: string) => void;
@@ -248,6 +263,11 @@ interface MessageRowProps {
   recoveryHandoff?: RecoveryHandoff | null;
   /** The thread still holds this turn's failure: the card offers Dismiss (ADR 0075 F14). */
   onDismissFailure?: () => void;
+  /** Set on a failed turn only: what its engine can do now and who else can take it. */
+  recovery?: RecoveryCapability;
+  onOpenHealth?: () => void;
+  /** A later turn went on after this failed one (S11): its card is a record only. */
+  superseded?: boolean;
   /** The message is the last one in the thread. */
   isLastMessage?: boolean;
   quotaTargetFor?: (from: string) => WallTarget | null;
@@ -260,6 +280,8 @@ interface MessageRowProps {
   /** This turn's plan is what the thread waits on (the hub's Needs you · plan). */
   kickoffWaiting?: boolean;
   kickoffBuildAgentLabel?: string;
+  /** The engine Start building would use is known not to run (F42): why, in one sentence. */
+  kickoffBuildHeld?: string;
   onStartKickoffStep?: (kickoffMessage: ThreadMessage, plan: KickoffPlanData) => Promise<void> | void;
   onAnswerQuestions: (
     threadId: string,
@@ -350,6 +372,9 @@ const MessageRow = memo(function MessageRow({
   onRunErrorAction,
   recoveryHandoff,
   onDismissFailure,
+  recovery,
+  onOpenHealth,
+  superseded,
   isLastMessage,
   quotaTargetFor,
   onQuotaSend,
@@ -359,6 +384,7 @@ const MessageRow = memo(function MessageRow({
   kickoffBuildStarted = false,
   kickoffWaiting = false,
   kickoffBuildAgentLabel,
+  kickoffBuildHeld,
   onStartKickoffStep,
   onAnswerQuestions,
   onCheckAnswer,
@@ -791,8 +817,12 @@ const MessageRow = memo(function MessageRow({
           activeAgySlot={activeAgySlot}
           busy={busy}
           calm={calm}
-          handoff={recoveryHandoff}
+          handoff={superseded ? undefined : recoveryHandoff}
           onDismiss={onDismissFailure}
+          canRun={recovery?.canRun}
+          alternatives={superseded ? undefined : recovery?.alternatives}
+          onOpenHealth={onOpenHealth}
+          superseded={superseded}
           wall={meta.error && quotaTargetFor && onQuotaSend ? {
             threadId: msg.threadId,
             messageId: msg.id,
@@ -863,6 +893,7 @@ const MessageRow = memo(function MessageRow({
           mode={threadMode}
           canStartBuild={Boolean(onStartKickoffStep)}
           buildAgentLabel={kickoffBuildAgentLabel}
+          buildHeld={kickoffBuildHeld}
           onStartBuilding={() => onStartKickoffStep?.(msg, meta.kickoffPlan!)}
         />
       )}
@@ -1238,6 +1269,7 @@ export function MessageList({
   onUseExample,
   threadMode,
   kickoffBuildAgentLabel,
+  kickoffBuildHeld,
   onStartKickoffStep,
   onSendEdited,
   resendsFiles,
@@ -1258,6 +1290,9 @@ export function MessageList({
   onRunErrorAction,
   recoveryHandoff,
   onDismissFailure,
+  recoveryCapability,
+  onOpenHealth,
+  heldFailure,
   quotaTargetFor,
   onQuotaSend,
   onQuotaHubSent,
@@ -1277,6 +1312,11 @@ export function MessageList({
   const stableDismissFailure = useStable(onDismissFailure);
   // The thread's failure is its latest failed turn: only that card offers Dismiss (F14).
   const failedTurnId = onDismissFailure ? messages.findLast((m) => m.metadata?.error || m.metadata?.interrupted)?.id : undefined;
+  // Only the latest turn's failure can be acted on; older cards are records (S11).
+  const superseded = useMemo(() => supersededFailures(messages), [messages]);
+  // F47: the hub holds a failure, its last message got no saved reply and nothing runs.
+  const heldRequest = heldFailure && !busy && !streamingMessageId ? messages.at(-1) : undefined;
+  const held = heldRequest?.role === "user" && heldFailure ? heldFailure : null;
   const [grokReplyDrafts, setGrokReplyDrafts] = useState<Record<string, string>>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [capturingState, setCapturingState] = useState<{
@@ -1502,7 +1542,10 @@ export function MessageList({
             distilling={distilling}
             onRunErrorAction={stableRunErrorAction}
             recoveryHandoff={recoveryHandoff && recoveryHandoff.messageId === msg.id ? recoveryHandoff : undefined}
-            onDismissFailure={msg.id === failedTurnId ? stableDismissFailure : undefined}
+            onDismissFailure={msg.id === failedTurnId && !held ? stableDismissFailure : undefined}
+            recovery={msg.metadata?.error || msg.metadata?.interrupted ? recoveryCapability?.(msg.agent) : undefined}
+            onOpenHealth={msg.metadata?.error || msg.metadata?.interrupted ? onOpenHealth : undefined}
+            superseded={superseded.has(msg.id)}
             // Only a failed turn reads these, so a usage poll leaves the other turns alone.
             isLastMessage={msg.metadata?.error ? idx === messages.length - 1 : undefined}
             quotaTargetFor={msg.metadata?.error ? quotaTargetFor : undefined}
@@ -1515,6 +1558,7 @@ export function MessageList({
             }
             kickoffWaiting={wait?.kind === "plan" && wait.message.id === msg.id}
             kickoffBuildAgentLabel={kickoffBuildAgentLabel}
+            kickoffBuildHeld={msg.metadata?.kickoffPlan ? kickoffBuildHeld : undefined}
             onStartKickoffStep={stableStartKickoffStep}
             onAnswerQuestions={stableAnswerQuestions}
             onCheckAnswer={stableCheckAnswer}
@@ -1525,6 +1569,22 @@ export function MessageList({
           />
         );
       })}
+      {held && heldRequest && (
+        <HeldFailureCard
+          request={heldRequest}
+          held={held}
+          repeatsEarlier={messages.some((m) => typeof m.metadata?.error === "string" && held.reason !== null &&
+            (m.metadata.error as string).replace(/\s+/g, " ").trim().startsWith(held.reason.replace(/…$/, "").trim()))}
+          calm={calm}
+          busy={busy}
+          recovery={recoveryCapability?.(held.agent)}
+          handoff={recoveryHandoff && recoveryHandoff.messageId === heldFailureId(heldRequest.id) ? recoveryHandoff : undefined}
+          onDismiss={stableDismissFailure}
+          onOpenHealth={onOpenHealth}
+          onAction={stableRunErrorAction}
+          onContinue={stableContinueInterrupted}
+        />
+      )}
       {unanchoredResearchRuns.map((run) => (
         <ResearchCard
           key={`research-${run.id}`}
@@ -1538,6 +1598,59 @@ export function MessageList({
       ))}
       <RunFooterSentinel messages={messages} busy={busy} onSeen={onRunFooterSeen} />
       {briefTarget && <HandoffBriefSheet target={briefTarget} onClose={() => setBriefTarget(null)} />}
+    </div>
+  );
+}
+
+/**
+ * The card of a failure the hub holds without a saved reply (ADR 0075 F47 A): the same card as a
+ * fresh failure, under the message that got no reply, its actions checked again at the tap.
+ */
+function HeldFailureCard({ request, held, repeatsEarlier, calm, busy, recovery, handoff, onDismiss, onOpenHealth, onAction, onContinue }: {
+  request: ThreadMessage;
+  held: HeldFailure;
+  repeatsEarlier: boolean;
+  calm?: boolean;
+  busy: boolean;
+  recovery?: RecoveryCapability;
+  handoff?: RecoveryHandoff;
+  onDismiss?: () => void;
+  onOpenHealth?: () => void;
+  onAction?: (msg: ThreadMessage, action: RunErrorAction) => void;
+  onContinue?: (promptText?: string) => Promise<void>;
+}) {
+  const copy = heldFailureCopy(held.reason, { repeatsEarlier });
+  // Not a reply: it stands for the one the hub did not save, so the handlers find the request before it.
+  const stand: ThreadMessage = {
+    id: heldFailureId(request.id),
+    threadId: request.threadId,
+    role: "assistant",
+    agent: held.agent ?? undefined,
+    content: "",
+    metadata: { error: copy.detail },
+    createdAt: request.createdAt
+  } as ThreadMessage;
+  return (
+    <div data-held-failure="" className="mb-6">
+      <RunErrorCard
+        rawError="The run stopped before replying."
+        agent={held.agent}
+        busy={busy}
+        calm={calm}
+        copy={copy}
+        canRun={recovery?.canRun}
+        alternatives={recovery?.alternatives}
+        handoff={handoff}
+        onDismiss={onDismiss}
+        onOpenHealth={onOpenHealth}
+        onAction={(action) => {
+          if (action.id === "continue_session" && onContinue) {
+            void onContinue(request.content);
+            return;
+          }
+          onAction?.(stand, action);
+        }}
+      />
     </div>
   );
 }
