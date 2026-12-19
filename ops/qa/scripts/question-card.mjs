@@ -29,6 +29,9 @@ import fs from "node:fs";
  *     error toast, no "Failed to fetch" in the card and no second error line above it; Retry
  *     finds the card's own send id and the card settles into its receipt. One answer, one
  *     continuation, one send each time
+ *   - the same, but Luka leaves the thread while the check is held and comes back while the hub
+ *     is still out of reach: the card comes back checking, then held with Retry, and never shows
+ *     an option or Send in between; no second error line; Retry settles it into its receipt
  */
 export function writeFixture(file) {
   const conv = "conv-questions";
@@ -378,6 +381,79 @@ export default async function ({ page, width, theme, assert, control, record, sh
       assert.equal(s.after, 1, "one continuation");
       assert.equal(await page.evaluate("window.__qaSends") - sends, 1, "sent once");
       await shot?.("card-lost-ack-receipt");
+    });
+
+    /** Opens a Rhythm thread from the dock, or on the phone from its drawer. */
+    const openThread = async (title) => {
+      if (!desktop) {
+        // The phone's thread goes back (to Home or to Projects); Home opens Projects.
+        await until("Projects on the phone", `(() => {
+          if (document.querySelector('[role="dialog"] [data-craft="sidebar-row"]')) return true;
+          document.querySelector('button[aria-label="Open projects and threads"], header button[aria-label^="Back"]')?.click();
+          return false;
+        })()`, 10_000);
+      }
+      const done = await page.evaluate(`(() => {
+        const b = [...document.querySelectorAll(${JSON.stringify(`${scope} [data-craft="sidebar-row"] button`)})].find((x) => x.textContent.includes(${JSON.stringify(title)}));
+        b?.click(); return Boolean(b);
+      })()`);
+      assert.ok(done, `the row ${title}`);
+    };
+
+    await control(`${width}: leave the thread while the check is held, come back with the hub still out of reach: Checking, then Retry, never a second Send`, async () => {
+      const messageId = await pending();
+      const sends = await page.evaluate("window.__qaSends");
+      await page.evaluate(loseAnswer({ stored: true, failReads: true }));
+      await answerFirst(messageId);
+      await until("the card held with Retry", `Boolean(document.querySelector(${JSON.stringify(inCard(messageId, `${CARD} [data-retry-check]`))}))`, 20_000);
+      // Away to another thread: the card leaves the page.
+      await openThread("Metronome click sound");
+      await until("the card gone with its thread", `!document.querySelector(${JSON.stringify(`article[data-message-id=${JSON.stringify(messageId)}]`)})`, 10_000);
+      // From here on, everything the card shows until Retry is pressed.
+      await page.evaluate(`(() => {
+        window.__qaBack = { notes: [], send: false, raw: false, alert: false };
+        const note = () => {
+          const card = document.querySelector('article[data-message-id=${JSON.stringify(messageId)}] [data-question-card="true"]');
+          if (!card) return;
+          const n = card.querySelector("[data-reply-note]")?.dataset.replyNote;
+          if (n && window.__qaBack.notes.at(-1) !== n) window.__qaBack.notes.push(n);
+          if (card.querySelector("[data-submit], [data-option]")) window.__qaBack.send = true;
+          if (/Failed to fetch/.test(card.textContent)) window.__qaBack.raw = true;
+          if (document.querySelector('[role="alert"]')) window.__qaBack.alert = true;
+        };
+        window.__qaBackObserver?.disconnect();
+        window.__qaBackObserver = new MutationObserver(note);
+        window.__qaBackObserver.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
+        return true;
+      })()`);
+      await openThread("Practice streaks on the home screen");
+      const back = await until("the card back, held", `(() => { const c = document.querySelector(${JSON.stringify(inCard(messageId, CARD))});
+        return c?.querySelector("[data-retry-check]") ? c.innerText.replace(/\\s+/g, " ").trim() : null; })()`, 20_000);
+      await page.sleep(600);
+      const seen = await page.evaluate(`(() => { window.__qaBackObserver?.disconnect(); return window.__qaBack; })()`);
+      console.log(`    back in the thread: ${back}`);
+      console.log(`    seen since coming back: ${JSON.stringify(seen)}`);
+      assert.match(back, /check whether your answer arrived\. It is not sent again\./);
+      assert.equal(seen.send, false, "no option or Send shown after coming back");
+      assert.ok(seen.notes[0] === "checking" || seen.notes[0] === "failed", `came back checking or held: ${JSON.stringify(seen.notes)}`);
+      assert.ok(seen.notes.includes("checking"), `it read the thread again on the way back: ${JSON.stringify(seen.notes)}`);
+      assert.equal(seen.raw, false, "no raw network error in the card");
+      assert.equal(seen.alert, false, "no second, raw error line");
+      const twice = await page.evaluate(`[...document.querySelectorAll(${JSON.stringify(`${inCard(messageId, `${CARD} [data-submit]`)}, ${inCard(messageId, `${CARD} [data-option]`)}`)})].map((e) => e.outerHTML.slice(0, 120))`);
+      assert.deepEqual(twice, [], "no Send left to press twice");
+      // One calm line, the card's, even once the thread's own refresh has failed too.
+      assert.equal(await page.evaluate(`document.querySelector('[role="alert"]')?.textContent.trim() ?? null`), null, "no second, raw error line");
+      await page.evaluate(`(() => { document.querySelector(${JSON.stringify(inCard(messageId, CARD))}).scrollIntoView({ block: "center" }); return true; })()`);
+      await page.sleep(300);
+      await shot?.("card-held-after-return");
+      await page.evaluate(`(() => { window.__qaHook = null; return true; })()`);
+      await page.click(inCard(messageId, `${CARD} [data-retry-check]`));
+      await receipt(messageId);
+      const s = await settled(messageId);
+      assert.equal(s.replies, 1, "one stored answer");
+      assert.match(s.sendIds[0] ?? "", /^card-/, "stored with the card's own send id");
+      assert.equal(s.after, 1, "one continuation");
+      assert.equal(await page.evaluate("window.__qaSends") - sends, 1, "sent once");
     });
   }
 }

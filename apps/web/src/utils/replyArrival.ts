@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from "react";
 import type { ThreadMessage } from "../types.ts";
 import { isLiveQuestionCard } from "./decisions.ts";
 import { clearQuestionDraft } from "./questionDrafts.ts";
@@ -64,6 +65,97 @@ export async function answerArrival(
 
 /** The Reply panel while it checks an unconfirmed answer, or after the check said it never arrived. */
 export type ReplyCheck = "checking" | "failed" | "missing";
+
+/**
+ * An answer sent to a thread whose arrival is not settled: being checked, the check failed, or it
+ * never arrived. Kept by thread for the page's life, so Reply and the card in the thread show the
+ * same state, and leaving the thread or closing the panel forgets nothing: no second Send until
+ * the thread, read again, says where the answer went.
+ */
+export interface HeldAnswer {
+  messageId: string;
+  sendId: string;
+  phase: ReplyCheck;
+}
+
+let held: Readonly<Record<string, HeldAnswer>> = {};
+const heldListeners = new Set<() => void>();
+
+/** The thread's held answer, if any. */
+export function heldAnswer(threadId: string | undefined): HeldAnswer | undefined {
+  return threadId ? held[threadId] : undefined;
+}
+
+/** Sets or clears the thread's held answer and tells everything that shows it. */
+export function holdAnswer(threadId: string, next: HeldAnswer | null): void {
+  if (!next && !(threadId in held)) return;
+  if (next) held = { ...held, [threadId]: next };
+  else {
+    const { [threadId]: _gone, ...rest } = held;
+    held = rest;
+  }
+  for (const l of heldListeners) l();
+}
+
+function subscribeHeld(listener: () => void): () => void {
+  heldListeners.add(listener);
+  return () => heldListeners.delete(listener);
+}
+
+/** The thread's held answer, live. */
+export function useHeldAnswer(threadId: string | undefined): HeldAnswer | undefined {
+  const get = () => heldAnswer(threadId);
+  return useSyncExternalStore(subscribeHeld, get, get);
+}
+
+/** Held answers that stop the card's own Send: being checked, or the check failed. */
+export function holdsSend(h: HeldAnswer | undefined, messageId?: string): boolean {
+  return Boolean(h && (messageId === undefined || h.messageId === messageId) && (h.phase === "checking" || h.phase === "failed"));
+}
+
+/**
+ * Reads the thread again for an answer whose send went quiet and keeps the thread's held answer
+ * in step: checking, then the check failed, or nothing arrived; ours or elsewhere let it go. A
+ * newer send of the thread wins over a check that settles late.
+ */
+export async function settleAnswer(
+  threadId: string,
+  messageId: string,
+  sendId: string,
+  reread: () => Promise<readonly ThreadMessage[] | undefined>
+): Promise<ReplyArrival | null> {
+  holdAnswer(threadId, { messageId, sendId, phase: "checking" });
+  const arrival = await answerArrival(reread, messageId, sendId);
+  if (heldAnswer(threadId)?.sendId !== sendId) return arrival;
+  holdAnswer(threadId, arrival === null ? { messageId, sendId, phase: "failed" } : arrival === "missing" ? { messageId, sendId, phase: "missing" } : null);
+  return arrival;
+}
+
+/**
+ * One send of an answer from Reply or the card, with its own send id. A refusal throws as it
+ * came. A lost acknowledgement is settled by `settle` (never a second send): nothing stored throws
+ * AnswerNotStored, a calm line in place of the network error; otherwise it resolves to where the
+ * answer went, `sent` when the hub said so, or null while the check could not reach the hub.
+ */
+export async function sendAnswerOnce(o: {
+  threadId: string;
+  from: "reply" | "card";
+  send: (sendId: string) => Promise<void>;
+  settle?: (sendId: string) => Promise<ReplyArrival | null>;
+}): Promise<"sent" | "ours" | "elsewhere" | null> {
+  holdAnswer(o.threadId, null);
+  const sendId = newSendId(o.from);
+  try {
+    await o.send(sendId);
+    return "sent";
+  } catch (err) {
+    // The hub may hold it though the page never heard: only this send id can say it is ours.
+    if (!(err instanceof AnswerUnconfirmed) || !o.settle) throw err;
+    const arrival = await o.settle(sendId);
+    if (arrival === "missing") throw new AnswerNotStored();
+    return arrival;
+  }
+}
 
 /** The panel's line when it shows no card: why, and whether a Retry of the check belongs beside it. */
 export function replyPanelNote(o: { check: ReplyCheck | null; loading: boolean; loadError: string | null; arrived: boolean }): { text: string; busy: boolean; retry: boolean } {

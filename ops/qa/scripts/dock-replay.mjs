@@ -30,6 +30,8 @@
  *   - the collapsed strip (⌘B, 48 px): its Reply opens the panel beside it and sends one answer
  *   - motion: the panel settles, or with Reduce Motion appears at once; a narrow window turns it
  *     into a sheet
+ *   - an answer that never reached the hub: the thread, read again, still waits, so the panel keeps
+ *     the card and the picks with one calm line that nothing was stored, no network error text
  *   - a lost acknowledgement: the hub stored the answer and the page never heard; the page finds
  *     it by its send id. When every read of the thread is lost too, the panel says it is checking,
  *     holds Send back and offers Retry, with no error toast; Retry finds the panel's own send id and
@@ -468,6 +470,37 @@ export default async function ({ page, width, assert, control, shot, base }) {
     assert.deepEqual(s.answers, { q3: "Fast" });
     assert.equal(s.replies.length, 1);
     assert.equal(s.after, 1, "one continuation started");
+  });
+
+  await control("an answer that never reached the hub: one calm line in the panel, no network error, nothing stored", async () => {
+    const before = await sends(LOAD_IN);
+    await page.evaluate(`(() => { let lost = false;
+      window.__qaHook = async (url, input, init) => {
+        if (!lost && url.includes("/api/chat/stream") && init?.body?.includes("questionReply")) {
+          lost = true;
+          throw new TypeError("Failed to fetch");
+        }
+        return window.__qaFetch(input, init);
+      }; return true; })()`);
+    await tap(`[data-row-reply="${ids[LOAD_IN]}"]`);
+    await panelOpen(LOAD_IN);
+    await tap(`${PANEL} [data-submit]`);
+    const back = await until("the panel's card back with its note", `(() => { const p = document.querySelector(${JSON.stringify(PANEL)});
+      return p?.querySelector('[data-reply-note="missing"]') && p.querySelector("[data-submit]") ? p.innerText.replace(/\\s+/g, " ").trim() : null; })()`, 20_000);
+    await page.evaluate(`(() => { window.__qaHook = null; return true; })()`);
+    console.log(`    after the lost send: ${back}`);
+    assert.match(back, /Nothing was stored, so you can send it again/);
+    assert.equal(back.split("Nothing was stored").length - 1, 1, "one calm line");
+    assert.doesNotMatch(back, /Failed to fetch/);
+    assert.equal(await page.evaluate(`Boolean(document.querySelector('${PANEL} [role="alert"]'))`), false, "no error line in the panel");
+    assert.deepEqual(await pressed(PANEL), ["2"], "the pick is still there");
+    assert.equal((await stored(LOAD_IN)).replies.length, 0, "nothing stored");
+    assert.equal(await sends(LOAD_IN) - before, 1, "sent once");
+    await shot?.("replay-not-stored");
+    // Closed with the draft kept, for the next control.
+    await page.evaluate(`(() => { document.querySelector('${PANEL} [data-submit]').focus(); return true; })()`);
+    await page.press("Escape");
+    await panelGone();
   });
 
   await control("a lost acknowledgement and lost checks: Checking, then Retry finds its own answer and says sent; no second send", async () => {
