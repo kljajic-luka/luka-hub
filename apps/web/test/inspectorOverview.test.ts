@@ -83,6 +83,47 @@ describe("Session overview headlines (ADR 0048 D2)", () => {
     expect(healthSummary({ agents: [limited], runningCount: 0, now: now + 3_600_000 }).tone).toBe("ok");
   });
 
+  it("F44: never All OK on unknown or conflicting evidence; the Mac connection apart from the engines", () => {
+    // The audit's card: telemetry never read, or the selected engine missing from it.
+    expect(healthSummary({ agents: null, runningCount: 0, activeAgentId: "claude" })).toMatchObject({ tone: "unknown", line: "Checking…" });
+    expect(healthSummary({ agents: [], runningCount: 0, activeAgentId: "claude" })).toMatchObject({ tone: "unknown", line: "Engine status unknown" });
+    // Claude Code unavailable one tap deeper: the card names it.
+    const down = agent({ available: false, unavailableReason: "Not signed in" });
+    expect(healthSummary({ agents: [down], runningCount: 0, activeAgentId: "claude" })).toMatchObject({ tone: "warn", line: "Claude is unavailable: Not signed in" });
+    // An engine the thread runs now counts even when another one is selected.
+    const codex = agent({ id: "codex", displayName: "Codex", readinessError: "Codex app-server exited" });
+    expect(healthSummary({ agents: [agent({}), codex], runningCount: 1, activeAgentId: "claude", usedAgentIds: ["codex"] }).line)
+      .toBe("Codex is not ready: Codex app-server exited");
+    // Claude's own sign-in: signed out is a problem.
+    expect(healthSummary({ agents: [agent({})], runningCount: 0, activeAgentId: "claude", claudeSignIn: "missing" }).line).toBe("Claude is signed out");
+    // A Mac that does not answer is the one problem, and no engine is blamed for it.
+    const lost = healthSummary({ agents: [down], runningCount: 0, activeAgentId: "claude", hub: { kind: "lost", host: "Mac" } });
+    expect(lost).toMatchObject({ tone: "error", line: "Mac unreachable" });
+    expect(JSON.stringify(lost)).not.toContain("Claude");
+    expect(healthSummary({ agents: [agent({})], runningCount: 0, activeAgentId: "claude", hub: { kind: "back", host: "Hub" } }).tone).toBe("unknown");
+    expect(healthSummary({ agents: [agent({})], runningCount: 0, activeAgentId: "claude", hub: { kind: "ok", host: "Mac" } }).line).toBe("All OK");
+  });
+
+  it("F44: an unread Claude sign-in is not All OK in a thread that uses Claude, and stays out of others", () => {
+    const unread = healthSummary({ agents: [agent({})], runningCount: 0, activeAgentId: "claude", claudeSignIn: "unknown" });
+    expect(unread).toMatchObject({ tone: "unknown", line: "Claude sign-in not checked" });
+    expect(unread.line).not.toContain("All OK");
+    expect(healthSummary({ agents: [agent({})], runningCount: 0, activeAgentId: "claude", claudeSignIn: "ready" }).line).toBe("All OK");
+    const other = agent({ id: "codex", displayName: "Codex" });
+    expect(healthSummary({ agents: [agent({}), other], runningCount: 0, activeAgentId: "codex", claudeSignIn: "unknown" }).line).toBe("All OK");
+  });
+
+  it("F44: Claude mid sign-in needs you, and a sign-in not read yet is Checking, never All OK", () => {
+    const at = (claudeSignIn: string) => healthSummary({ agents: [agent({})], runningCount: 0, activeAgentId: "claude", claudeSignIn });
+    expect(at("waiting")).toMatchObject({ tone: "warn", line: "Claude sign-in needs you" });
+    expect(at("confirm")).toMatchObject({ tone: "warn", line: "Claude sign-in needs you" });
+    expect(at("checking")).toMatchObject({ tone: "unknown", line: "Checking…" });
+    // The hub answered that it does not manage Claude's sign-in: no evidence either way.
+    expect(at("unavailable").line).toBe("All OK");
+    const other = agent({ id: "codex", displayName: "Codex" });
+    expect(healthSummary({ agents: [agent({}), other], runningCount: 0, activeAgentId: "codex", claudeSignIn: "waiting" }).line).toBe("All OK");
+  });
+
   it("Health shows a Claude guard alarm even in a thread on another agent (ADR 0051)", () => {
     const alarmed = agent({
       alerts: [{ id: "bare-default", level: "error", title: "Claude Code now runs -p in bare mode", line: "Turns are stopped.", since: "2026-12-11T10:00:00Z" }]

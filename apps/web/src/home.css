@@ -550,6 +550,13 @@
    its name beside it; the engine's name gives way first, behind its mark. */
 .phone-composer-edge .buddy-lane:has(.buddy-side :is(.calm-status-line, .calm-step-fallback)) { flex: 1 0 auto; max-width: 50%; }
 .phone-destination .home-project { flex-shrink: 0; }
+/* F64: while the Mac does not answer, its line reads whole. The engine keeps its mark and the
+   project its name; Try again is the 44 pt arrow beside the line. */
+.phone-composer-edge:has([data-calm-status="unreachable"]) .phone-destination { min-width: 0; }
+.phone-composer-edge .buddy-lane:has(.buddy-side [data-calm-status="unreachable"]) { flex: 1 1 auto; max-width: 72%; }
+.phone-composer-edge:has([data-calm-status="unreachable"]) .phone-destination .calm-engine > .truncate { display: none; }
+.phone-composer-edge .calm-status-retry { padding: 0; justify-content: center; }
+.phone-composer-edge .calm-status-retry-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .phone-composer-edge .buddy-side :is(.calm-status-line, .calm-step-fallback) {
   border-radius: var(--radius-xl);
   text-align: start;
@@ -562,6 +569,10 @@
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
+/* What the Mac left unconfirmed, or its last step, is part of the one line: a third line before a
+   word goes, and the bubble grows up over the thread, never down onto the message bar. */
+.phone-composer-edge .buddy-side [data-calm-status="unreachable"] .calm-status-line > .truncate { -webkit-line-clamp: 3; }
+.phone-composer-edge .buddy-lane:has([data-calm-status="unreachable"]) :is(.buddy-walker, .buddy-side) { align-items: flex-end; }
 .phone-composer-edge .phone-home-running { min-height: 44px; gap: 3px; }
 .phone-composer-edge .is-plain { display: flex; align-items: center; }
 .phone-composer-edge .is-plain .buddy-side { max-width: 100%; }

@@ -103,7 +103,7 @@ export function SessionOverview({
           />
         }
         line={
-          <span className={health.tone === "error" ? "text-danger-fg" : health.tone === "warn" ? "text-fg-2" : undefined}>
+          <span className={health.tone === "error" ? "text-danger-fg" : health.tone === "warn" || health.tone === "unknown" ? "text-fg-2" : undefined}>
             {health.line}
           </span>
         }

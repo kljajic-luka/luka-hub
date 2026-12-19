@@ -201,7 +201,8 @@ export type HealthTone = "ok" | "warn" | "err" | "idle";
 
 export function getHonestTone(statusLabel: string, available: boolean): HealthTone {
   const lower = statusLabel.toLowerCase();
-  if (!available || lower === "unavailable") return "idle";
+  // S12: an engine whose own check failed is no more ready than a missing one.
+  if (!available || lower === "unavailable" || lower === "not ready") return "idle";
   if (lower.includes("rate-limited") || lower === "error") return "err";
   if (lower.includes("cooldown") || lower.includes("pending")) return "warn";
   return "ok";

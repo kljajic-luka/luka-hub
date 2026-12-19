@@ -31,9 +31,11 @@ function computeHonestStatusLabel(opts: {
 /** Host tools and the honest per-agent telemetry the Usage view reads. */
 export function registerTelemetryRoutes(
   { app, listAgentSummaries }: Pick<SharedRouteDeps, "app" | "listAgentSummaries">,
-  { db, toolsMonitor, resolveWorkspaceContext, grokDropPoller }: {
+  { db, toolsMonitor, resolveWorkspaceContext, grokDropPoller, accounts }: {
     db: HubDatabase; toolsMonitor: PersonalToolsMonitor; resolveWorkspaceContext: (workspaceId?: string) => ResolvedWorkspaceContext;
     grokDropPoller: GrokDropPoller | undefined;
+    /** What the engine's own last account read said (S12), so Health and Usage never disagree. */
+    accounts?: { readinessError(agent: string): string | null };
   }
 ): void {
   app.get("/api/tools", async (c) => {
@@ -69,7 +71,9 @@ export function registerTelemetryRoutes(
     const agents = agentSummaries.map((agent) => {
       const usage = usageByAgent.get(agent.id);
       const pendingCount = agent.id === "grok" ? pendingGrokCount : 0;
-      const statusLabel = computeHonestStatusLabel({
+      // S12: an installed command is not a ready engine when its own read failed.
+      const readinessError = agent.available ? accounts?.readinessError(agent.id) ?? null : null;
+      const statusLabel = readinessError ? "Not ready" : computeHonestStatusLabel({
         available: agent.available,
         pendingCount,
         lastStatus: usage?.lastStatus,
@@ -89,7 +93,8 @@ export function registerTelemetryRoutes(
         suggestedHandoffTo: usage?.suggestedHandoffTo ?? null,
         lastUsedAt: usage?.lastUsedAt ?? null,
         pendingCount,
-        statusLabel
+        statusLabel,
+        readinessError
       };
     });
 

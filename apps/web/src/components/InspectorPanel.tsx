@@ -46,6 +46,7 @@ import { Markdown } from "./Markdown.tsx";
 import { Collection } from "./RunOutputs.tsx";
 import { presentRun } from "../utils/outputCollections.ts";
 import { OutputCard } from "./OutputCard.tsx";
+import { useHubReach } from "../hooks/useHubReach.ts";
 
 export type InspectorTab = InspectorDetailView;
 
@@ -187,6 +188,8 @@ export function InspectorPanel({
 }: InspectorPanelProps) {
   const calmUi = useCalmUi();
   const calmSwitchable = useCalmUiSwitchable();
+  // F44: the connection is its own row, apart from the engines below it.
+  const reachKind = useHubReach().kind;
   const [tokenDraft, setTokenDraft] = useState(savedToken);
   const [showAllIdeas, setShowAllIdeas] = useState(false);
   const [showAllDecisions, setShowAllDecisions] = useState(false);
@@ -733,6 +736,20 @@ export function InspectorPanel({
 
         {view === "health" && (
           <>
+            <Section title="Connection">
+              <Group>
+                <Row>
+                  <span className="flex min-w-0 items-center gap-2.5">
+                    <span className={`dot ${reachKind === "lost" ? "bg-danger" : "bg-fg-3"}`} />
+                    <span className="text-fg">Hub</span>
+                  </span>
+                  <span className={`shrink-0 text-meta ${reachKind === "lost" ? "text-danger-fg" : "text-fg-3"}`} data-hub-connection={reachKind}>
+                    {reachKind === "lost" ? "Not answering" : reachKind === "back" ? "Reconnected · checking" : "Connected"}
+                  </span>
+                </Row>
+              </Group>
+            </Section>
+
             {overview.health.problems.length > 0 && (
               <Section title="Problems">
                 <Group>
@@ -770,7 +787,7 @@ export function InspectorPanel({
               </Section>
             )}
 
-            <Section title="Agents">
+            <Section title="Agents" aside={reachKind === "lost" ? "Last known" : undefined}>
               <Group>
                 {(telemetry?.agents ?? []).map((a) => (
                   <Row key={a.id}>
@@ -782,6 +799,11 @@ export function InspectorPanel({
                       {!a.available && a.unavailableReason && (
                         <span className="mt-0.5 block pl-[15px] text-meta text-attention">
                           {a.unavailableReason}
+                        </span>
+                      )}
+                      {a.available && a.readinessError && (
+                        <span className="mt-0.5 block pl-[15px] text-meta text-attention [overflow-wrap:anywhere]">
+                          {a.readinessError}
                         </span>
                       )}
                     </span>

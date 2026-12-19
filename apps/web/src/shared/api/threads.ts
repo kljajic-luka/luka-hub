@@ -5,9 +5,9 @@ import type { RunSnapshotWithState } from "../types/runs.ts";
 import type { ThreadMode, ThreadRecord } from "../types/workspace.ts";
 import { apiJson } from "./client.ts";
 
-export async function fetchThreads(workspaceId?: string): Promise<ThreadRecord[]> {
+export async function fetchThreads(workspaceId?: string, opts?: { signal?: AbortSignal }): Promise<ThreadRecord[]> {
   const query = workspaceId ? `?workspaceId=${encodeURIComponent(workspaceId)}` : "";
-  const data = await apiJson<{ threads: ThreadRecord[] }>(`/api/threads${query}`);
+  const data = await apiJson<{ threads: ThreadRecord[] }>(`/api/threads${query}`, opts?.signal ? { signal: opts.signal } : undefined);
   return data.threads;
 }
 
@@ -27,13 +27,13 @@ export async function createThread(payload: {
   return (await apiJson<{ thread: ThreadRecord }>("/api/threads", { method: "POST", body: JSON.stringify(payload) })).thread;
 }
 
-export async function fetchThread(id: string): Promise<{
+export async function fetchThread(id: string, opts?: { signal?: AbortSignal }): Promise<{
   thread: ThreadRecord;
   messages: ThreadMessage[];
   activeRun?: RunSnapshotWithState | null;
   baton?: ThreadBatonState | null;
 }> {
-  return apiJson(`/api/threads/${encodeURIComponent(id)}`);
+  return apiJson(`/api/threads/${encodeURIComponent(id)}`, opts?.signal ? { signal: opts.signal } : undefined);
 }
 
 export async function fetchThreadState(id: string): Promise<ThreadStateView | null> {

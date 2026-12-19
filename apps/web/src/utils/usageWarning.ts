@@ -22,6 +22,18 @@ const rolledOver = (w: QuotaWindow, now: number) => {
 const pctOf = (w: QuotaWindow) => Math.round(Math.min(1, Math.max(0, w.usedFraction)) * 100);
 
 /**
+ * ADR 0075 F30 and 0066 decision 9: the few words beside the engine on the phone. Only a warning
+ * from 80% or an exhausted window: an unknown or old reading is no news there, it stays in the
+ * usage details on demand. Display only; it never holds a send.
+ */
+export function engineUsageNotice(signal: UsageSignal | null): string | null {
+  if (!signal) return null;
+  if (signal.kind === "exhausted") return "Out of usage";
+  if (signal.kind === "warn") return `${signal.pct}% used`;
+  return null;
+}
+
+/**
  * Why the usage pill should show, most urgent first, or null when the reading is fresh and
  * both windows are under 80%. Out of usage beats a warning; a missing or failed reading beats
  * an old one.

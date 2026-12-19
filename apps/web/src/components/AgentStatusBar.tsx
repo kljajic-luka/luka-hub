@@ -62,6 +62,8 @@ interface AgentStatusBarProps {
    * the agent name, and the pickers move into the agent sheet (ADR 0021).
    */
   compactLabel?: string | null;
+  /** ADR 0075 F30: "82% used" or "Out of usage" beside the engine, from 80% only. Never a gate. */
+  usageNotice?: string | null;
   /** Set inside a warm thread over the threshold (agents plan, slice d): thinking is listed first. */
   modelHint?: ModelChangeHint | null;
   /**
@@ -110,6 +112,7 @@ export function AgentStatusBar({
   onPickModel,
   onPickEffort,
   compactLabel,
+  usageNotice = null,
   modelHint,
   scope, onPickPair, onPreview, accountBusy, coldHint,
   phone = false,
@@ -207,7 +210,7 @@ export function AgentStatusBar({
           {combined ? (
           <button
             type="button"
-            aria-label={`Agent: ${chipLabel}${compactLabel ? `, ${compactLabel}` : ""}${pendingGrokCount ? `, ${pendingGrokCount} waiting` : ""}${modeControl && !isEditLocked ? `, ${modeLabel} mode` : ""}. Open agent status`}
+            aria-label={`Agent: ${chipLabel}${compactLabel ? `, ${compactLabel}` : ""}${usageNotice ? `, ${usageNotice}` : ""}${pendingGrokCount ? `, ${pendingGrokCount} waiting` : ""}${modeControl && !isEditLocked ? `, ${modeLabel} mode` : ""}. Open agent status`}
             data-calm-engine
             title={compactLabel ? `${chipLabel} · ${compactLabel}` : chipLabel}
             className="calm-engine hit-44"
@@ -216,6 +219,7 @@ export function AgentStatusBar({
             {compactLabel && <span aria-hidden><AgentIcon agentId={selectedAgent} size={16} /></span>}
             <span className="truncate">{compactLabel ? phone ? compactLabel : `${chipLabel} · ${compactLabel}` : chipLabel}</span>
             {selectedAgent === "antigravity" && agyAccount && <AgyAccountBadge label={agyAccount} active />}
+            {usageNotice && <span className="calm-engine-usage shrink-0" data-engine-usage>· {usageNotice}</span>}
             {pendingGrokCount > 0 && <span className="shrink-0 text-fg-3">· {pendingGrokCount} waiting</span>}
             <ChevronDown className="h-3 w-3 shrink-0 text-fg-3" aria-hidden />
           </button>

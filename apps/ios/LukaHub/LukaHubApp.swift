@@ -254,21 +254,38 @@ private struct OfflineView: View {
         .foregroundStyle(.secondary)
       Text("Can't reach the hub")
         .font(.title3.weight(.semibold))
-      Text(message)
+        .multilineTextAlignment(.center)
+      // S22: one clear sentence. The system's own wording is not repeated under it; the code is
+      // enough for a bug report.
+      let parts = HubLoadFailure.parts(of: message)
+      Text(parts.message)
         .font(.subheadline)
         .foregroundStyle(.secondary)
         .multilineTextAlignment(.center)
+        .accessibilityIdentifier("offline-reason")
       Text("Check that Tailscale is on (VPN icon in the status bar) and the Mac is awake.")
         .font(.footnote)
         .foregroundStyle(.secondary)
         .multilineTextAlignment(.center)
-      HStack(spacing: 12) {
-        Button("Try again", action: retry).buttonStyle(.borderedProminent)
-        Button("Settings", action: settings).buttonStyle(.bordered)
+      if let code = parts.code {
+        Text(code)
+          .font(.caption.monospacedDigit())
+          .foregroundStyle(.tertiary)
       }
+      // 44 pt targets (ADR 0075 F53); side by side while both words fit, stacked at large type.
+      ViewThatFits(in: .horizontal) {
+        HStack(spacing: 12) { offlineButtons }
+        VStack(spacing: 10) { offlineButtons }
+      }
+      .controlSize(.large)
       .padding(.top, 6)
     }
     .padding(32)
+  }
+
+  @ViewBuilder private var offlineButtons: some View {
+    Button("Try again", action: retry).buttonStyle(.borderedProminent).fixedSize()
+    Button("Settings", action: settings).buttonStyle(.bordered).fixedSize()
   }
 }
 

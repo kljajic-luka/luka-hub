@@ -27,6 +27,9 @@ import WebKit
 /// or the phone's heat changes (`powerSource`, ADR 0066).
 /// `window.__lukaNativeSounds` at load and `window.__lukaSetNativeSounds(on)` when the Sounds
 /// switch in Settings changes (`soundsSource`, ADR 0048 E4). The page plays the sounds.
+/// `window.__lukaNativeReach` ("online" or "offline") at load and `window.__lukaSetNativeReach(state)`
+/// when the phone's network path changes, or with "lost" when the wake check found no hub
+/// (`reachSource`, `reachLostSource`, ADR 0073 F64). The page says it in one line at its bar.
 ///
 /// The page sends `theme` from an injected script that watches `<html data-theme>`, so the
 /// web app needs no code for it. Unknown commands are ignored.
@@ -135,6 +138,22 @@ final class AppBridge: NSObject, WKScriptMessageHandler {
   static func soundsSource(_ on: Bool) -> String {
     "window.__lukaNativeSounds=\(on);window.__lukaSetNativeSounds&&window.__lukaSetNativeSounds(\(on));"
   }
+
+  /// The phone's own network path (F64): the page shows "Offline" at once and checks the hub when it returns.
+  static func reachSource(online: Bool) -> String {
+    let state = online ? "online" : "offline"
+    return "window.__lukaNativeReach=\"\(state)\";window.__lukaSetNativeReach&&window.__lukaSetNativeReach(\"\(state)\");"
+  }
+
+  /// A wake check that found no hub: a current page checks and keeps its draft and place; true
+  /// when it took the news. An older page has no setter, so the app shows its own screen.
+  static let reachLostSource = """
+    (() => {
+      if (typeof window.__lukaSetNativeReach !== "function") return false;
+      window.__lukaSetNativeReach("lost");
+      return true;
+    })()
+    """
 
   static func calmUiSource(_ on: Bool) -> String {
     "window.__lukaNativeCalmUi=\(on);window.dispatchEvent(new Event('luka:calmUi'));"

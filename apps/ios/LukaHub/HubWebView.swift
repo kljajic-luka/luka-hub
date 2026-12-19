@@ -322,6 +322,11 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     Task { @MainActor [weak self] in self?.pushPower() }
   }
 
+  /// The page's own one line at its bar (F64) hears about the phone's network here.
+  private func pushReach() {
+    webView.evaluateJavaScript(AppBridge.reachSource(online: isPathSatisfied), completionHandler: nil)
+  }
+
   private func pushPower() {
     Self.installUserScripts(webView.configuration.userContentController)
     webView.evaluateJavaScript(AppBridge.powerSource(), completionHandler: nil)
@@ -333,7 +338,9 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
         guard let self else { return }
         let satisfied = path.status == .satisfied
         let recovered = satisfied && (!self.isPathSatisfied || self.loadError != nil)
+        let changed = satisfied != self.isPathSatisfied
         self.isPathSatisfied = satisfied
+        if changed && self.hasLoaded { self.pushReach() }
         if recovered && self.loadError != nil {
           self.load()
         }
@@ -435,14 +442,24 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     do {
       let (_, response) = try await URLSession.shared.data(for: req)
       if let http = response as? HTTPURLResponse, [502, 503, 504].contains(http.statusCode) {
-        self.loadError = "Hub returned HTTP \(http.statusCode) — check that Luka Hub is running on your Mac."
+        await reportLostAfterWake(HubLoadFailure(httpStatus: http.statusCode))
       }
     } catch {
       let ns = error as NSError
       if ns.code != NSURLErrorCancelled {
-        self.loadError = ns.localizedDescription
+        await reportLostAfterWake(HubLoadFailure(error: error))
       }
     }
+  }
+
+  /// ADR 0073 F64 A: a page that is already here keeps the draft, scroll and run on screen and
+  /// says the Mac is unreachable in one line at its bar. Only an older page (no setter) or a page
+  /// that is gone gets the full unreachable screen, as before.
+  private func reportLostAfterWake(_ failure: HubLoadFailure) async {
+    let taken = hasLoaded && !webView.isLoading
+      ? (try? await webView.evaluateJavaScript(AppBridge.reachLostSource)) as? Bool
+      : nil
+    if taken != true { loadError = failure.display }
   }
 
   func handleDeepLink(_ url: URL) {
@@ -519,14 +536,14 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
         slowLoadTask?.cancel()
         isLoading = false
         isSlowLoading = false
-        loadError = "Hub returned HTTP \(http.statusCode) — Tailscale is connected, but Luka Hub on your Mac isn't responding."
+        loadError = HubLoadFailure(httpStatus: http.statusCode).display
         return decisionHandler(.cancel)
       }
       if [401, 403].contains(http.statusCode) {
         slowLoadTask?.cancel()
         isLoading = false
         isSlowLoading = false
-        loadError = "Hub refused the request (HTTP \(http.statusCode)). Check your Tailscale identity or HUB_TOKEN."
+        loadError = HubLoadFailure(httpStatus: http.statusCode).display
         return decisionHandler(.cancel)
       }
     }
@@ -546,6 +563,7 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     hasLoaded = true
     appBridge.refreshRunPermission()
     loadError = nil
+    pushReach()
     if let pending = pendingDeepLink {
       pendingDeepLink = nil
       dispatchDeepLink(pending)
@@ -586,7 +604,7 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     slowLoadTask?.cancel()
     isLoading = false
     isSlowLoading = false
-    loadError = ns.localizedDescription
+    loadError = HubLoadFailure(error: error).display
   }
 
   // MARK: WKUIDelegate

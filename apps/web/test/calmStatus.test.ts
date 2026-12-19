@@ -12,6 +12,12 @@ describe("calmStatus", () => {
     expect(calmStatus(base)).toEqual({ kind: "idle", text: "", announce: "" });
   });
 
+  it("a hub that does not answer leads, even over a running run and a failure (F64)", () => {
+    const hub = { text: "Mac unreachable · Last seen · Editing key.ts", announce: "Mac unreachable. Last seen · Editing key.ts" };
+    expect(calmStatus({ ...base, hub, streaming: true, hasError: true, pendingQuestions: 1 })).toEqual({ kind: "unreachable", ...hub });
+    expect(calmStatus({ ...base, hub: null, streaming: true }).kind).toBe("working");
+  });
+
   it("shows a running run above everything else", () => {
     expect(calmStatus({ ...base, streaming: true, hasError: true, pendingQuestions: 2 }).kind).toBe("working");
   });

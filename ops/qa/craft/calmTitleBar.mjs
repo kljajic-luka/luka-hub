@@ -205,6 +205,50 @@ export async function titleBar(browser, scratch, out) {
     }));
   }
 
+  // ---- ADR 0075 F30 and F45 on the phone: the title alone, the 80% warning by the engine, and
+  // the usage glance per engine with an obvious way out and the full tables on demand ----
+  const PHONE_USAGE = [["five-82", usage(0.82, 0.35), "82% used"], ["stale", USAGE[5][1], null], ["no-reading", null, null]];
+  for (const [name, reading, notice] of PHONE_USAGE) {
+    await withHub(path.join(scratch, `phone-${name}`), { calmFixture: "idle", ...(reading ? { claudeUsage: reading } : {}) }, (hub) =>
+      withCalmPage(browser, hub.base, { name: `phone-usage-${name}`, shot, width: 390, scale: 2, theme: "light", ready: ['[data-craft="title-menu"]'] }, async (page) => {
+        const { text } = on(page);
+        await page.sleep(800);
+        const title = `${await page.evaluate(`document.querySelector('[data-craft="title-menu"]').getAttribute("aria-label")`)} ${await text('[data-craft="title-menu"]')}`;
+        assert.doesNotMatch(title, /usage|% used|unknown|stale/i, `phone ${name}: the title stands alone (${title})`);
+        const engine = await page.evaluate(`document.querySelector("[data-engine-usage]")?.textContent ?? null`);
+        assert.equal(engine, notice ? `· ${notice}` : null, `phone ${name}: beside the engine`);
+        await shot(page, `phone-usage-${name}`);
+        await page.press("Meta+k");
+        await page.waitFor('[role="combobox"]');
+        await page.type('[role="combobox"]', ">usage");
+        await page.waitFor('[data-command="usage"][aria-selected="true"]');
+        await page.press("Enter");
+        await page.waitFor('[aria-label="Usage across accounts"] [data-usage-glance]');
+        await page.sleep(300);
+        const glance = await page.evaluate(`[...document.querySelectorAll("[data-usage-engine]")].map((row) => row.innerText.replace(/\\s+/g, " "))`);
+        assert(glance.length >= 2, `phone ${name}: one row per engine (${JSON.stringify(glance)})`);
+        for (const row of glance) assert.match(row, /(% left|Out of usage|No reading|Reset since reading).*(resets in|Reset unknown|Check again)/, `phone ${name}: allowance and reset in "${row}"`);
+        if (name === "stale") assert(glance.some((row) => /Last reading/.test(row)), `phone ${name}: an old reading says so`);
+        // The touch target: the button or its 44 pt hit area (.hit-44::after), whichever is larger.
+        const close = await page.evaluate(`(() => {
+          const el = document.querySelector("[data-usage-close]");
+          const r = el.getBoundingClientRect();
+          const after = getComputedStyle(el, "::after");
+          return { w: Math.max(r.width, parseFloat(after.width) || 0), h: Math.max(r.height, parseFloat(after.height) || 0) };
+        })()`);
+        assert(close.w >= 44 && close.h >= 44, `phone ${name}: Close is ${JSON.stringify(close)}`);
+        assert.equal(await page.evaluate(`document.querySelectorAll('[aria-label="Usage across accounts"] [role="meter"]').length`), 0, `phone ${name}: the tables wait behind Details`);
+        await shot(page, `phone-usage-${name}-glance`);
+        await clickDrawn(page, "[data-usage-details]");
+        await page.sleep(250);
+        assert(await page.evaluate(`document.querySelector("[data-usage-details]").getAttribute("aria-expanded") === "true"`), `phone ${name}: Details opens`);
+        await shot(page, `phone-usage-${name}-details`);
+        await clickDrawn(page, "[data-usage-close]");
+        assert(await waitInPage(page, `!document.querySelector('[aria-label="Usage across accounts"]')`, 3000), `phone ${name}: Close closes`);
+        notes.push(`phone usage ${name}: title alone, engine ${notice ?? "quiet"}, ${glance.length} engines, closes`);
+      }));
+  }
+
   // ---- changes: dirty shows the badge, a failed refresh says Stale, a click opens the review ----
   await withHub(path.join(scratch, "active"), { calmFixture: "active" }, (hub) =>
     withCalmPage(browser, hub.base, { name: "changes", shot, ready: READY }, async (page) => {

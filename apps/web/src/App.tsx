@@ -84,7 +84,10 @@ import { useRunActivity } from "./hooks/useRunActivity.ts";
 import { POLL_RUNS_EVENT, lockScreenStep } from "./utils/runActivity.ts";
 import { composerKeyAction } from "./utils/composerKeys.ts";
 import { composerPlaceholder } from "./utils/composerPlaceholder.ts";
-import { ClaudeRecovery, useClaudeConnection } from "./components/ClaudeConnection.tsx";
+import { ClaudeRecovery, claudeNeedsSignIn, useClaudeConnection } from "./components/ClaudeConnection.tsx";
+import { useHubReach } from "./hooks/useHubReach.ts";
+import { checkHub, installHubReach, markReconciled, reconcileReads, setReachWatch } from "./shared/api/reach.ts";
+import { isTransportFailure, reachAllowsSend, reachLine } from "./shared/api/hubReach.ts";
 import { blurNativeComposer, focusNativeComposer, hasCalmComposer, hasNativeComposer, runningComposerActions } from "./utils/nativeComposer.ts";
 import { decisionWait, isLiveQuestionCard } from "./utils/decisions.ts";
 import { useBarAnswer } from "./hooks/useBarAnswer.ts";
@@ -241,7 +244,7 @@ import { useAppCommands } from "./hooks/useAppCommands.ts";
 import { useMediaQuery } from "./hooks/useMediaQuery.ts";
 import { useNativeSidebar } from "./hooks/useNativeSidebar.ts";
 import { useTitlebarRow } from "./hooks/useTitlebarRow.ts";
-import { nextDensity } from "./utils/turnAnatomy.ts";
+import { nextDensity, stepPhrase } from "./utils/turnAnatomy.ts";
 import { CHAIN_PRESETS } from "./utils/format.ts";
 import { answersPromptKey } from "./utils/questionCard.ts";
 import { DensityToggle } from "./components/thread/DensityToggle.tsx";
@@ -253,7 +256,7 @@ import { PhoneHomeView, RunningLine } from "./components/calm/PhoneHome.tsx";
 import { failureHeld, phoneHome, type AttentionItem } from "./utils/homeAttention.ts";
 import { openRoute } from "./components/MacInbox.tsx";
 import { WAIT_CALM_QUIET_MS } from "./utils/waitingTimeline.ts";
-import { usageSignal } from "./utils/usageWarning.ts";
+import { engineUsageNotice, usageSignal } from "./utils/usageWarning.ts";
 import { calmStatus } from "./utils/calmStatus.ts";
 import { composeReturn, returnAnimates, type ReturnOutcome } from "./utils/returnResult.ts";
 import { useReturnResult } from "./utils/useReturnResult.ts";
@@ -382,7 +385,7 @@ export function App() {
   const [messagesByThread, setMessagesByThread] = useState<Record<string, ThreadMessage[]>>({});
   const [runsByThread, setRunsByThread] = useState<Record<string, ActiveThreadRun>>({});
   const [threadLoads, setThreadLoads] = useState<
-    Record<string, { status: "loading" } | { status: "error"; message: string } | undefined>
+    Record<string, { status: "loading" } | { status: "error"; message: string; unreached?: boolean } | undefined>
   >({});
   const [draftsByThread, setDraftsByThread] = useState(loadComposerDrafts);
   const [sendingByThread, setSendingByThread] = useState<ReadonlySet<string>>(() => new Set());
@@ -1022,12 +1025,12 @@ export function App() {
   }, []);
 
   const loadThreadMessages = useCallback(
-    async (threadId: string, opts?: { syncSelectedAgent?: boolean }) => {
+    async (threadId: string, opts?: { syncSelectedAgent?: boolean; signal?: AbortSignal }) => {
       const seq = (threadLoadSeqRef.current[threadId] ?? 0) + 1;
       threadLoadSeqRef.current[threadId] = seq;
       setThreadLoads((prev) => ({ ...prev, [threadId]: { status: "loading" } }));
       try {
-        const data = await fetchThread(threadId);
+        const data = await fetchThread(threadId, opts?.signal ? { signal: opts.signal } : undefined);
         if (threadLoadSeqRef.current[threadId] !== seq) return data.thread;
         void loadThreadResearch(threadId);
 
@@ -1081,7 +1084,8 @@ export function App() {
       } catch (err) {
         if (threadLoadSeqRef.current[threadId] === seq) {
           const message = err instanceof Error ? err.message : "The hub did not return the conversation.";
-          setThreadLoads((prev) => ({ ...prev, [threadId]: { status: "error", message } }));
+          // A Mac that did not answer is the bar's one line (F64), not a second card with its raw words.
+          setThreadLoads((prev) => ({ ...prev, [threadId]: { status: "error", message, unreached: isTransportFailure(err) } }));
         }
         throw err;
       }
@@ -2024,8 +2028,14 @@ export function App() {
   // Subscription usage bars + model/thinking pickers (Claude Code, Antigravity; not Grok Bot).
   const connection = useClaudeConnection();
   const checkLogin = connection?.act;
-  const needsLogin = !!connection && !["ready", "unavailable"].includes(connection.status.state);
+  const needsLogin = claudeNeedsSignIn(connection?.status.state);
   const blockedClaude = selectedAgent === "claude" && needsLogin;
+  // Whether the hub answers (ADR 0073 F64 A): its own fact, apart from Claude's sign-in.
+  const reach = useHubReach();
+  const sendOpen = reachAllowsSend(reach);
+  const reachRef = useRef(reach);
+  reachRef.current = reach;
+  useEffect(() => installHubReach(), []);
   useEffect(() => {
     if (selectedAgent === "claude") checkLogin?.("status");
   }, [selectedAgent, checkLogin]);
@@ -2041,7 +2051,8 @@ export function App() {
   const showAccountControls = isAccountAgent(selectedAgent);
   const usageAccount = showAccountControls ? accountsState.accounts?.find(a => a.agent === selectedAgent) : undefined;
   const usageAvailable = Boolean(usageAccount);
-  const phoneUsage = phone ? usageSignal(usageAccount) : null;
+  // ADR 0075 F30: the phone's usage warning stands beside the engine, from 80% only.
+  const phoneUsage = phone ? engineUsageNotice(usageSignal(usageAccount)) : null;
 
   // ADR 0021: after a long voice note, the composer offers Tidy up for it.
   const [voiceNote, setVoiceNote] = useState<{ raw: string } | null>(null);
@@ -2534,12 +2545,8 @@ export function App() {
             flushNow();
           }
           if (ev.type === "reconnected") continue;
-          if (ev.type === "reconnecting") {
-            if (opts.threadId === activeThreadIdRef.current) {
-              showToast("Reconnecting… Your agent is still running.");
-            }
-            continue;
-          }
+          // The bar's one line says the hub is gone (F64); nothing claims the agent still runs.
+          if (ev.type === "reconnecting") continue;
           if (ev.type === "end") {
             cancelled = ev.data.status === "cancelled";
             if (cancelled) {
@@ -2736,6 +2743,8 @@ export function App() {
       let accepted = false;
       let cancelled = false;
       let refusal: { status: number; code?: string; body?: unknown } | undefined;
+      /** The connection failed before the hub answered: no run started, nothing failed (F64). */
+      let unanswered = false;
 
       try {
         await waitForSelection(opts.threadId, opts.agent);
@@ -2785,6 +2794,7 @@ export function App() {
         if ((err as Error).name !== "AbortError") {
           streamErr = err instanceof Error ? err.message : "Streaming failed";
           if (err instanceof ApiError) refusal = { status: err.status, code: errorCode(err), body: err.body };
+          unanswered = isTransportFailure(err);
         }
       }
 
@@ -2854,8 +2864,13 @@ export function App() {
           refusal.code === "heavy_send_confirmation_required" ||
           (opts.followUp && refusal.status === 409))) ||
         (!accepted && opts.quietRefusal);
-      if (!calm && streamErr && (opts.agent === "claude" || streamErr.includes("personal Claude sign-in"))) checkLogin?.("status");
-      if (calm || streamErr?.includes("Check your personal Claude sign-in in Usage.")) {
+      if (!calm && !(unanswered && !accepted) && streamErr && (opts.agent === "claude" || streamErr.includes("personal Claude sign-in"))) checkLogin?.("status");
+      if (unanswered && !accepted) {
+        // The bar's line says the Mac is unreachable and the draft is back in the box. No error
+        // card, no "run failed", no notification: the hub never said it took the message.
+        setThreadError(opts.threadId, null);
+        streamErr = "The hub did not answer. Your message is back in the box.";
+      } else if (calm || streamErr?.includes("Check your personal Claude sign-in in Usage.")) {
         setThreadError(opts.threadId, null);
       } else if (cancelled) {
         setThreadError(opts.threadId, null);
@@ -3292,6 +3307,8 @@ export function App() {
   );
 
   useEffect(() => {
+    // Nothing queued leaves while the hub does not answer, or before the thread was read again.
+    if (!sendOpen) return;
     const visitedThreads = new Set<string>();
     let wakeAt = Infinity;
     for (const next of queuedPromptsRef.current) {
@@ -3320,7 +3337,7 @@ export function App() {
     if (wakeAt === Infinity) return;
     const timer = window.setTimeout(() => setQueueTick((n) => n + 1), Math.max(50, wakeAt - Date.now()));
     return () => window.clearTimeout(timer);
-  }, [needsLogin, queuedPrompts, runsByThread, remoteRunBlocks, threads, messagesByThread, sendingQueue, sendQueuedPrompt, queueTick, runsKnown]);
+  }, [needsLogin, queuedPrompts, runsByThread, remoteRunBlocks, threads, messagesByThread, sendingQueue, sendQueuedPrompt, queueTick, runsKnown, sendOpen]);
 
   const lastHandoffAssistant = messages.findLast((message) =>
     message.role === "assistant" && !message.metadata?.pending && (message.content || message.metadata?.error || message.metadata?.cancelled)
@@ -3409,6 +3426,12 @@ export function App() {
     e?.preventDefault();
     if (previewingPair.current) {
       showToast("Let the model settle before sending.");
+      return;
+    }
+    if (!reachAllowsSend(reachRef.current)) {
+      // The hub does not answer, or was not read since it came back (F64). The draft stays, the
+      // bar's line shows the check, and nothing is sent until the thread has been read again.
+      void checkHub();
       return;
     }
     const trimmed = prompt.trim();
@@ -3657,7 +3680,9 @@ export function App() {
         return;
       }
       if (!reserved || reserved instanceof Error) {
-        showToast("The hub has not said whether your last message arrived. Try again when it answers.", "error");
+        // A Mac that does not answer is said once, at the bar (F64); a real error still is here.
+        if (isTransportFailure(reserved)) void checkHub();
+        else showToast("The hub has not said whether your last message arrived. Try again when it answers.", "error");
         finishSending();
         return;
       }
@@ -3665,9 +3690,11 @@ export function App() {
     }
     if (ids.reconcileFirst && thread) {
       // Other words than the try whose answer was lost: find out what became of that one first.
-      const remote = await fetchThread(thread.id).catch(() => null);
+      let unreached = false;
+      const remote = await fetchThread(thread.id).catch((err: unknown) => { unreached = isTransportFailure(err); return null; });
       if (!remote) {
-        showToast("The hub has not said whether your last message arrived. Try again when it answers.", "error");
+        if (unreached) void checkHub();
+        else showToast("The hub has not said whether your last message arrived. Try again when it answers.", "error");
         finishSending();
         return;
       }
@@ -5552,6 +5579,7 @@ export function App() {
                       coldHint={busy ? undefined : sendHints.cold?.text}
                       combined={calmThread || phoneBar}
                       phone={phoneBar}
+                      usageNotice={phoneBar ? phoneUsage : null}
                       selectedAgent={selectedAgent}
                       selectedPersona={selectedPersona}
                       personas={personas}
@@ -5596,6 +5624,38 @@ export function App() {
 
   const streamingMsg = viewMode === "thread" && streamingMessageId
     ? messages.find(m => m.id === streamingMessageId) : null;
+
+  // F64: while words, a send or a run are in view, a silent hub is checked after a few seconds.
+  // Needed: typing asks the hub nothing, and the page's own polls alone found a frozen Mac only
+  // after about 16 s. It asks only after 5 s with no answer to anything (15 s on Low Power).
+  const reachWatched = viewMode === "thread" && Boolean(prompt.trim() || (activeThreadId && runsByThread[activeThreadId]));
+  useEffect(() => {
+    setReachWatch(reachWatched);
+  }, [reachWatched]);
+  useEffect(() => () => setReachWatch(false), []);
+  // Back from a loss: read the threads and the open thread before any send is offered again.
+  // A run that went on meanwhile is attached by its read (replay only, nothing is sent).
+  useEffect(() => {
+    if (reach.kind !== "back") return;
+    let live = true;
+    // Any answer counts, a 404 for a thread deleted meanwhile included; only no answer waits.
+    void (async () => {
+      for (let attempt = 1; live; attempt += 1) {
+        const threadId = activeThreadIdRef.current;
+        const verdict = await reconcileReads([
+          (signal) => fetchThreads(undefined, { signal }).then((list) => { if (live) setThreads(list); }),
+          ...(threadId ? [(signal: AbortSignal) => loadThreadMessages(threadId, { signal })] : [])
+        ], attempt);
+        if (!live) return;
+        if (verdict === "reconciled") {
+          markReconciled();
+          return;
+        }
+        await new Promise((resolve) => window.setTimeout(resolve, Math.min(2_000 * attempt, 10_000)));
+      }
+    })();
+    return () => { live = false; };
+  }, [reach.kind, loadThreadMessages]);
   // Keep the legacy start until prose arrives. The same portal then serves both shells.
   // The phone's thread keeps the slot after the run too: Done, Needs you and Failed are the same
   // one status as on the Mac, said once (session 12). Home keeps its own running line.
@@ -5645,7 +5705,16 @@ export function App() {
     let calmActive = false;
     let returned: ComponentProps<typeof LivingBuddy>["returned"] = null;
     if (replySlot) {
+      const liveRun = activeThreadId ? runsByThread[activeThreadId] : undefined;
+      const lastStep = streamingMsg ? [...activity].reverse().find((item) => item.kind === "tool") : undefined;
+      const hubLine = reachLine(reach, {
+        host: phone || isIphoneApp() ? "Mac" : "Hub",
+        unconfirmedSend: Boolean(liveRun && !liveRun.runId),
+        running: streamingMsg ? { lastStep: lastStep ? stepPhrase(lastStep) : null } : null,
+        draft: Boolean(prompt.trim())
+      });
       const own = calmStatus({
+        hub: hubLine,
         streaming: Boolean(streamingMsg),
         activity,
         hasError: hasRunError,
@@ -5658,7 +5727,8 @@ export function App() {
         changedFiles: contextMsg?.metadata?.changedFiles?.length ?? 0,
         offer: wrapUpOffer
       });
-      const { status, open, announce } = composeReturn(own, returnResult?.items ?? [], {
+      // A lost hub's line stands alone: what ended elsewhere was read before it went.
+      const { status, open, announce } = hubLine ? { status: own, open: null, announce: "" } : composeReturn(own, returnResult?.items ?? [], {
         threadId: activeThreadId,
         changedFiles: contextMsg?.metadata?.changedFiles?.length ?? 0,
         titleOf: (id) => visibleThreads.find((t) => t.id === id)?.title ?? null
@@ -5684,7 +5754,8 @@ export function App() {
       const sentAt = streamingMsg ? Date.parse(streamingMsg.createdAt) : Number.NaN;
       calmSlot = <CalmStatus status={status} onHosts={setCalmHosts} action={action} down={away && !open}
         onExtra={open ? openReturned : null} returned={returnResult ? { id: returnResult.id, announce } : null}
-        quietUntil={Number.isFinite(sentAt) ? sentAt + WAIT_CALM_QUIET_MS : null} />;
+        quietUntil={Number.isFinite(sentAt) ? sentAt + WAIT_CALM_QUIET_MS : null}
+        retry={status.kind === "unreachable" && reach.kind === "lost" ? { run: () => void checkHub(), checking: reach.checking } : null} />;
       // Home B: the slot says Home's story, not the empty draft's (slice 10e).
       if (story) {
         calmSlot = <HomeSlotLine story={story} onCommand={runHomeStory} />;
@@ -5893,7 +5964,7 @@ export function App() {
   );
 
   // The Session overview's headlines (ADR 0048 D2): computed from data the app already polls.
-  const { renderInspector } = useInspectorPanel({ activeWorkspace, activeThread, selectedAgent, activeAccountModel, telemetry, activeRuns, activeWorkspaceId, activeThreadId, threadStatuses, selectedChanges, shownChanges, threads, runsByThreadRef, updateQueuedPrompts, selectedPersona, showToast, mainFolder, chooseMainFolder, changesScope, chooseScope, reviewFocus, inspectorLayoutMode, reloadChanges, busy, gitError, openDiffDrawer, gitStatus, contextData, messages, refreshAll, inspector, openChanges, draftsByThreadRef, draftKeyRef, handleEditResend, closeMobileInspector, decisions, lessons, decisionsSource, lessonsSource, inspectorFiles, filesNoThread: !filesThreadId, reviewItems, brainSyncStatus, brainSyncBusy, lastBrainSyncResult, identity, theme, alwaysEdit, handleSyncBrain, setCaptureDraft, setCaptureModalOpen, setDecisionModalTopic, setDecisionModalOpen, setDistillSheetOpen, openOutputPreview, toggleTheme, setTelemetry });
+  const { renderInspector } = useInspectorPanel({ activeWorkspace, activeThread, selectedAgent, activeAccountModel, telemetry, activeRuns, activeWorkspaceId, activeThreadId, threadStatuses, selectedChanges, shownChanges, threads, runsByThreadRef, updateQueuedPrompts, selectedPersona, showToast, mainFolder, chooseMainFolder, changesScope, chooseScope, reviewFocus, inspectorLayoutMode, reloadChanges, busy, gitError, openDiffDrawer, gitStatus, contextData, messages, refreshAll, inspector, openChanges, draftsByThreadRef, draftKeyRef, handleEditResend, closeMobileInspector, decisions, lessons, decisionsSource, lessonsSource, inspectorFiles, filesNoThread: !filesThreadId, reviewItems, brainSyncStatus, brainSyncBusy, lastBrainSyncResult, identity, theme, alwaysEdit, handleSyncBrain, setCaptureDraft, setCaptureModalOpen, setDecisionModalTopic, setDecisionModalOpen, setDistillSheetOpen, openOutputPreview, toggleTheme, setTelemetry, hubHost: phone || isIphoneApp() ? "Mac" : "Hub" });
 
   async function removeOutput(id: string) {
     await deleteOutput(id);
@@ -6014,10 +6085,7 @@ export function App() {
 
             {homeB || (jobPage && narrow) ? null : (calmThread || phone) && !booting ? (
               <ThreadTitleMenu
-                phone={phone ? {
-                  usage: phoneUsage && ("pct" in phoneUsage ? `${phoneUsage.pct}% used` : `Usage ${phoneUsage.kind}`),
-                  nativeRename: isIphoneApp()
-                } : undefined}
+                phone={phone ? { nativeRename: isIphoneApp() } : undefined}
                 project={activeWorkspace.name}
                 // A job's page carries its own title.
                 thread={activeThread && !jobPage ? { id: activeThread.id, title: activeThread.title, pinned: Boolean(activeThread.pinnedAt) } : null}
@@ -6337,7 +6405,8 @@ export function App() {
         ) : (
           <>
             <div className="relative flex min-h-0 flex-1 flex-col" data-home-content={homeB || undefined}>
-              {threadLoad?.status === "error" && activeThreadId && (awaitingHistory || !cardHoldsRefresh) && (
+              {threadLoad?.status === "error" && activeThreadId && (awaitingHistory || !cardHoldsRefresh) &&
+                !(threadLoad.unreached && reach.kind !== "ok") && (
                 <div className="mx-auto mt-2 w-full max-w-3xl px-4 sm:px-6">
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg bg-surface-raised px-3.5 py-2.5 hairline">
                     <div role="alert" className="flex min-w-0 flex-1 items-start gap-2.5">
