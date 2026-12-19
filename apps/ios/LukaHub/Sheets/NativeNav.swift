@@ -515,10 +515,20 @@ struct NavBar: View {
     .padding(.top, 4)
     .padding(.bottom, 2)
     // Like the system's tab bar: the labels stop growing at the larger text sizes, and a long
-    // press shows the tab in the Large Content Viewer instead.
-    .dynamicTypeSize(...DynamicTypeSize.xLarge)
+    // press shows the tab in the Large Content Viewer instead. The one place the app keeps a cap
+    // (ADR 0075 F68, session 17): uncapped at the largest size the bar grows from 56 to 80 pt
+    // and its three labels run into each other, edge to edge (proof: `-qaNavUncapped YES`,
+    // debug builds only).
+    .dynamicTypeSize(...Self.largestSize)
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("nav-bar")
+  }
+
+  private static var largestSize: DynamicTypeSize {
+    #if DEBUG
+    if UserDefaults.standard.bool(forKey: "qaNavUncapped") { return .accessibility5 }
+    #endif
+    return .xLarge
   }
 
   private func tab(_ destination: NavDestination) -> some View {

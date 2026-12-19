@@ -36,9 +36,12 @@
 		15A0A0000000000000000003 /* HubLoadFailureTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 15A0A0000000000000000004 /* HubLoadFailureTests.swift */; };
 		15A0A0000000000000000005 /* HubLossUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 15A0A0000000000000000006 /* HubLossUITests.swift */; };
 		16A0A0000000000000000005 /* RecoveryUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 16A0A0000000000000000006 /* RecoveryUITests.swift */; };
+		17A0A0000000000000000001 /* AppearanceUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 17A0A0000000000000000002 /* AppearanceUITests.swift */; };
 		8F2ED5168BC4CA5E35E15470 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 894219B85CDEA0306B7359FD /* AppIcon.icon */; };
 		8FC5228BD0181686821B4712 /* SheetUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A9D3580064DE2FE5369608A /* SheetUITests.swift */; };
 		9002A1CE166C9292857FB5FD /* HubSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66873CEA950702B57D573122 /* HubSettings.swift */; };
+		17A0A0000000000000000003 /* Appearance.swift in Sources */ = {isa = PBXBuildFile; fileRef = 17A0A0000000000000000004 /* Appearance.swift */; };
+		17A0A0000000000000000005 /* AppearanceLogicTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 17A0A0000000000000000006 /* AppearanceLogicTests.swift */; };
 		91A2396339B8F39F398E084F /* AppBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5A8CE5C0855E1E1FBDAFA09 /* AppBridge.swift */; };
 		92C679E4DB1C4D9EA1A84093 /* HomeUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C39E55AC8EE7049FC317ECB2 /* HomeUITests.swift */; };
 		A7A670919EB7E1C5C78ED2BB /* RunActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A63016A11EE8AEA01386307 /* RunActivity.swift */; };
@@ -107,6 +110,7 @@
 		15A0A0000000000000000004 /* HubLoadFailureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HubLoadFailureTests.swift; sourceTree = "<group>"; };
 		15A0A0000000000000000006 /* HubLossUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HubLossUITests.swift; sourceTree = "<group>"; };
 		16A0A0000000000000000006 /* RecoveryUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecoveryUITests.swift; sourceTree = "<group>"; };
+		17A0A0000000000000000002 /* AppearanceUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppearanceUITests.swift; sourceTree = "<group>"; };
 		43501C6A949DC447569C23ED /* ChangesUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChangesUITests.swift; sourceTree = "<group>"; };
 		4C41FAD8F580AF32FBBAF8D1 /* LukaHubTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = LukaHubTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		4E336D6D8C8D5277698199D9 /* ComposerBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComposerBar.swift; sourceTree = "<group>"; };
@@ -118,6 +122,8 @@
 		60F3B1EC575690C185EBCC67 /* PageMenuLogicTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PageMenuLogicTests.swift; sourceTree = "<group>"; };
 		62A6BC29BB8B5AF11A1958B7 /* NavUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NavUITests.swift; sourceTree = "<group>"; };
 		66873CEA950702B57D573122 /* HubSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HubSettings.swift; sourceTree = "<group>"; };
+		17A0A0000000000000000004 /* Appearance.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Appearance.swift; sourceTree = "<group>"; };
+		17A0A0000000000000000006 /* AppearanceLogicTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppearanceLogicTests.swift; sourceTree = "<group>"; };
 		7E1B963EADD2B6CB3AF67CF4 /* Chime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Chime.swift; sourceTree = "<group>"; };
 		894219B85CDEA0306B7359FD /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = AppIcon.icon; sourceTree = "<group>"; };
 		95C30664777D1730C91EE8FC /* LukaHubWidget.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = LukaHubWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -153,6 +159,7 @@
 			isa = PBXGroup;
 			children = (
 				EFC6CDDE6287385077A26ABE /* CalmNavigationTests.swift */,
+				17A0A0000000000000000006 /* AppearanceLogicTests.swift */,
 				15A0A0000000000000000004 /* HubLoadFailureTests.swift */,
 				C888A43F5FDC3742C4F05225 /* ComposerLogicTests.swift */,
 				60F3B1EC575690C185EBCC67 /* PageMenuLogicTests.swift */,
@@ -181,6 +188,7 @@
 				12C0A0000000000000000002 /* WaitingUITests.swift */,
 				15A0A0000000000000000006 /* HubLossUITests.swift */,
 				16A0A0000000000000000006 /* RecoveryUITests.swift */,
+				17A0A0000000000000000002 /* AppearanceUITests.swift */,
 				5A9D3580064DE2FE5369608A /* SheetUITests.swift */,
 			);
 			path = LukaHubUITests;
@@ -235,6 +243,7 @@
 				03E64955BEBBD3452C83021E /* Assets.xcassets */,
 				7E1B963EADD2B6CB3AF67CF4 /* Chime.swift */,
 				66873CEA950702B57D573122 /* HubSettings.swift */,
+				17A0A0000000000000000004 /* Appearance.swift */,
 				189F001C5376A1BFD9B7F383 /* HubWebView.swift */,
 				F44D9ABAC044296CD529EF92 /* Info.plist */,
 				521CD3D8B03E1F12E7D202F5 /* LukaHubApp.swift */,
@@ -432,6 +441,7 @@
 				B1CF790DC77E3EFFC2708C36 /* ComposerModel.swift in Sources */,
 				2B6AB96C3BD5A0BFCC50AD99 /* ComposerTextView.swift in Sources */,
 				9002A1CE166C9292857FB5FD /* HubSettings.swift in Sources */,
+				17A0A0000000000000000003 /* Appearance.swift in Sources */,
 				61DE392AB5F7B7F589BA66DB /* HubWebView.swift in Sources */,
 				C362A540675A25072217F3A4 /* LukaHubApp.swift in Sources */,
 				53EC81741550DCA502332EE0 /* NativeNav.swift in Sources */,
@@ -462,6 +472,7 @@
 				12C0A0000000000000000001 /* WaitingUITests.swift in Sources */,
 				15A0A0000000000000000005 /* HubLossUITests.swift in Sources */,
 				16A0A0000000000000000005 /* RecoveryUITests.swift in Sources */,
+				17A0A0000000000000000001 /* AppearanceUITests.swift in Sources */,
 				8FC5228BD0181686821B4712 /* SheetUITests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -482,6 +493,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				EC1B091B6B72622DFD703EFE /* CalmNavigationTests.swift in Sources */,
+				17A0A0000000000000000005 /* AppearanceLogicTests.swift in Sources */,
 				15A0A0000000000000000003 /* HubLoadFailureTests.swift in Sources */,
 				31DC63B3F2986A3F65EC8639 /* ComposerLogicTests.swift in Sources */,
 				02257A272C1F8721BEC4C0D0 /* PageMenuLogicTests.swift in Sources */,

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/* global console, fetch, setTimeout */
+/* global console, fetch, setTimeout, clearTimeout */
 /**
  * Runs the iPhone app's simulator checks against a throwaway QA hub (ADR 0048 F4/F5).
  *
@@ -21,6 +21,9 @@
  *   node ops/qa/iphone-sim.mjs --recovery             recovery actions (session 16, RecoveryUITests): fake engine commands first in
  *                                                    PATH (Claude cannot run), a failing first Antigravity turn, a hub the tests
  *                                                    restart under a run, and a counting proxy; add --appearance, --content-size
+ *   node ops/qa/iphone-sim.mjs --themes               themes and readable text (session 17, AppearanceUITests): the tests change
+ *                                                    Dynamic Type and the appearance through the host, which records the screen
+ *                                                    (rec-*.mp4 in --out); fake engine commands first in PATH; add --reduce-motion
  *   node ops/qa/iphone-sim.mjs --device "iPhone 17" --out /tmp/shots --appearance dark
  *
  * What it does: builds the web app if stale, boots this checkout's hub on a free port with
@@ -42,6 +45,7 @@ import { bootHub, ensureBuild, ROOT } from "./hub.mjs";
 import { writeLongStream, writeReadingStream } from "./fixtures/longStream.mjs";
 import { writeFixture as writeFinishStream } from "./scripts/waiting-finish.mjs";
 import { lossProxy, pauseHub, resumeHub } from "./lossProxy.mjs";
+import { fakeEngines } from "./scripts/phonePage.mjs";
 import http from "node:http";
 
 const BUNDLE_ID = "com.kljajicluka.lukahub";
@@ -60,6 +64,7 @@ function parseArgs(argv) {
     else if (a === "--finish") o.finish = true;
     else if (a === "--hub-loss") o.hubLoss = true;
     else if (a === "--recovery") o.recovery = true;
+    else if (a === "--themes") o.themes = true;
     else if (a === "--old-page") o.oldPage = true;
     else if (a === "--boundary") o.boundary = true;
     else if (a === "--content-size") o.contentSize = next();
@@ -170,6 +175,58 @@ async function lossControl(hub, proxy, extra = {}) {
   return { url: `http://127.0.0.1:${server.address().port}`, close: () => server.close() };
 }
 
+/**
+ * Session 17: the UI tests change the simulator's text size and appearance, and record its
+ * screen, through this URL. Only this run's own simulator is touched; `size-<simctl name>`,
+ * `appearance-light|dark`, `record-start-<name>` and `record-stop`.
+ */
+async function simControl(udid, out, appearance) {
+  let recording = null;
+  const stopRecording = async () => {
+    if (!recording) return;
+    const { child, file } = recording;
+    recording = null;
+    const exited = new Promise((resolve) => child.once("exit", resolve));
+    child.kill("SIGINT");
+    await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 8000))]);
+    console.log(`iphone-sim: recorded ${file}`);
+  };
+  const server = http.createServer(async (req, res) => {
+    const action = (req.url ?? "").replace(/^\//, "").split("?")[0];
+    try {
+      let m;
+      if ((m = /^size-([a-z-]+)$/.exec(action))) sh("xcrun", ["simctl", "ui", udid, "content_size", m[1]]);
+      else if ((m = /^appearance-(light|dark)$/.exec(action))) sh("xcrun", ["simctl", "ui", udid, "appearance", m[1]]);
+      else if ((m = /^record-start-([a-z0-9-]+)$/.exec(action))) {
+        await stopRecording();
+        const file = path.join(out, `rec-${m[1]}.mp4`);
+        const child = spawn("xcrun", ["simctl", "io", udid, "recordVideo", "--codec=h264", "--force", file], { stdio: ["ignore", "pipe", "pipe"] });
+        // recordVideo says "Recording started" on stderr once frames are being written.
+        await new Promise((resolve) => {
+          const timer = setTimeout(resolve, 4000);
+          child.stderr.on("data", (d) => { if (/Recording started/i.test(String(d))) { clearTimeout(timer); resolve(); } });
+        });
+        recording = { child, file };
+      } else if (action === "record-stop") await stopRecording();
+      else return res.writeHead(404).end();
+      console.log(`iphone-sim: control ${action}`);
+      res.writeHead(200, { "content-type": "application/json" }).end("{}");
+    } catch (err) {
+      res.writeHead(500).end(String(err));
+    }
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  // A test that stops halfway leaves the size or appearance it set: put back the default size
+  // and the run's appearance, so the next run (or person) starts from them.
+  const close = async () => {
+    await stopRecording();
+    server.close();
+    sh("xcrun", ["simctl", "ui", udid, "content_size", "large"]);
+    sh("xcrun", ["simctl", "ui", udid, "appearance", appearance === "dark" ? "dark" : "light"]);
+  };
+  return { url: `http://127.0.0.1:${server.address().port}`, close };
+}
+
 const FAKE_ENGINES = [
   { option: "claudeFake", env: "TEST_RUNNER_QA_CLAUDE_FAKE", tests: ["ComposerUITests/test14_claudeGetsThePictureItself"] },
   { option: "codexFake", env: "TEST_RUNNER_QA_CODEX_FAKE", tests: ["ComposerUITests/test15_codexGetsThePictureItself"] },
@@ -239,6 +296,7 @@ async function main() {
     if (o.finish && only.length === 0) only.push("WaitingUITests");
     if (o.hubLoss && only.length === 0) only.push("HubLossUITests");
     if (o.recovery && only.length === 0) only.push("RecoveryUITests");
+    if (o.themes && only.length === 0) only.push("AppearanceUITests");
     cleanGitEnv();
     if (o.calm) {
       if (!["legacy", "idle", "active", "attention"].includes(o.calm)) throw new Error("--calm needs legacy, idle, active or attention");
@@ -278,12 +336,7 @@ async function main() {
     } else if (o.recovery) {
       // Session 16: nothing real can run. Claude refuses (no personal config folder), the first
       // Antigravity turn of a round fails, later ones succeed; the tests drive it through the control URL.
-      const bin = path.join(scratch, "fakebin");
-      fs.mkdirSync(bin, { recursive: true });
-      for (const tool of ["claude", "codex", "agy", "grok"]) {
-        fs.writeFileSync(path.join(bin, tool), `#!/bin/sh\necho "${tool}: not logged in" >&2\nexit 1\n`, { mode: 0o755 });
-      }
-      process.env.PATH = `${bin}:${process.env.PATH}`;
+      fakeEngines(scratch);
       const replay = path.join(scratch, "recovery-stream.jsonl");
       const conv = "conv-recovery-1";
       fs.writeFileSync(replay, [
@@ -325,6 +378,14 @@ async function main() {
         }
       });
       env.TEST_RUNNER_QA_CONTROL_URL = control.url;
+    } else if (o.themes) {
+      // Session 17: nothing real can run (fake engine commands first in PATH); the sample
+      // threads hold the plan card, a question, a failure and a replayed Antigravity reply.
+      fakeEngines(scratch);
+      hub = await liveHub(scratch, { agyReplay, ...(o.web ? { webDist: o.web } : {}) });
+      control = await simControl(udid, out, o.appearance);
+      env.TEST_RUNNER_QA_CONTROL_URL = control.url;
+      env.TEST_RUNNER_QA_THEMES = "1";
     } else if (o.finish) {
       // One turn with a read, an edit and the tests, slow enough to queue a follow-up by hand.
       const replay = path.join(scratch, "finish-stream.jsonl");
@@ -344,6 +405,7 @@ async function main() {
     env.TEST_RUNNER_QA_HUB_URL = base;
     env.TEST_RUNNER_QA_THREADS = threads.map((t) => `${t.title}=${t.id}`).join("|");
     env.TEST_RUNNER_QA_SHOTS_DIR = out;
+    env.TEST_RUNNER_QA_APPEARANCE = o.appearance === "dark" ? "dark" : "light";
     // The sample thread's own folder: the Changes tests edit files there, as an agent would.
     if (!o.calm) env.TEST_RUNNER_QA_FOLDER = hub.threads.A.cwd;
     console.log(`iphone-sim: QA hub at ${base}`);
@@ -360,16 +422,19 @@ async function main() {
     );
     const log = `${run.stdout}\n${run.stderr}`;
     fs.writeFileSync(path.join(out, "xcodebuild-test.log"), log);
-    const lines = log.split("\n").filter((l) => /Test Case .*(passed|failed)|error:|(F[45]|S4|CALM|NAV|LOSS)-PROOF|XCTAssert|timed out|Executed \d+ tests/.test(l));
+    const lines = log.split("\n").filter((l) => /Test Case .*(passed|failed)|error:|(F[45]|S4|CALM|NAV|LOSS|RECOVERY|TYPE|THEME)-PROOF|XCTAssert|timed out|Executed \d+ tests/.test(l));
     console.log(lines.join("\n"));
     console.log(run.status === 0 ? "iphone-sim: PASS" : `iphone-sim: FAIL (see ${path.join(out, "xcodebuild-test.log")})`);
     return run.status ?? 1;
   } finally {
     if (hub) resumeHub(hub.child);
-    control?.close();
-    loss?.close();
-    hub?.child.kill("SIGKILL");
-    if (o.calm && scratch) fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 4 });
+    try {
+      await control?.close();
+    } finally {
+      loss?.close();
+      hub?.child.kill("SIGKILL");
+      if (o.calm && scratch) fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 4 });
+    }
   }
 }
 

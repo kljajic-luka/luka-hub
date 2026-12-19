@@ -1,0 +1,169 @@
+/*
+ * Larger text on the iPhone (ADR 0075 F68). The tokens grow with the iPhone's text size
+ * (`styles/tokens.css`, `utils/typeSize.ts`); these rules make the boxes grow with their words
+ * instead of cutting them. They apply only while the app reports a size above the default, so
+ * the default size, the Mac and browsers are untouched.
+ *
+ *   data-type-grow  above the default (xl and up): controls that held one line at a fixed height
+ *                   grow with their words (`height: max(Npx, calc(1lh + 8px))`).
+ *   data-type-ax    the accessibility sizes (ax1 and up): words wrap instead of being cut short,
+ *                   and rows of controls wrap instead of running off the screen.
+ *
+ * Unlayered on purpose: they must beat the utilities' fixed heights and `truncate`.
+ */
+
+/* Above the default size a control that held one line at a fixed height is at least one line
+   of its words plus padding. Each rule repeats its component's fixed height (`styles.css`,
+   `home.css`) and its place: the components layer for those in it, so a utility's own height
+   still wins as it did, and no rule here applies at the default size, on the Mac or in a browser.
+   `1lh` is the control's own line height. */
+@layer components {
+  :root[data-type-grow] .calm-engine { height: max(29px, calc(1lh + 8px)); }
+  :root[data-type-grow] .btn { height: max(36px, calc(1lh + 8px)); }
+  :root[data-type-grow] .btn-sm { height: max(30px, calc(1lh + 8px)); }
+  :root[data-type-grow] .segmented > button { height: max(28px, calc(1lh + 8px)); }
+}
+:root[data-type-grow] .tidy-chip { height: max(28px, calc(1lh + 8px)); }
+:root[data-type-grow] .buddy-pill { height: max(22px, calc(1lh + 6px)); }
+:root[data-type-grow] .home-story-button { height: max(33px, calc(1lh + 8px)); }
+:root[data-type-grow] .home-project { height: max(34px, calc(1lh + 8px)); }
+:root[data-type-grow] .composer-card[data-home="b"] .calm-engine { height: max(30px, calc(1lh + 8px)); }
+@media (pointer: coarse) {
+  :root[data-type-grow] .segmented > button { height: max(34px, calc(1lh + 8px)); }
+  :root[data-type-grow] .tidy-chip { height: max(34px, calc(1lh + 8px)); }
+}
+:root[data-type-grow] .calm-status-line { min-height: max(24px, 1lh); }
+
+/* The phone, upright or on its side (the wider layout, but still a phone: short and touch). */
+@media (max-width: 767.98px), (max-height: 500px) and (pointer: coarse) {
+  /* Accessibility sizes: words wrap. A control's label takes as many lines as it needs. */
+  :root[data-type-ax] :is(.btn, .tidy-chip, .segmented > button, .calm-engine, .home-story-button, .home-project) {
+    height: auto;
+    min-height: 44px;
+    max-width: 100%;
+    padding-block: 6px;
+    white-space: normal;
+    text-align: start;
+    overflow-wrap: break-word;
+  }
+  :root[data-type-ax] :is(.home-project, .calm-engine) { max-width: 100%; }
+  /* Rows of controls wrap to the next line instead of running off the screen. */
+  :root[data-type-ax] :is(.btn, .home-project, .calm-engine) { flex-shrink: 1; min-width: 0; }
+  /* Words that were cut to one line, or clamped to two, wrap in full (F68: reflow, not clip).
+     The thread's title in the header is the one exception, as in the system's own bars: it
+     keeps one line, and its full name is in its menu and read out by VoiceOver. `body` only
+     lifts these over the phone bar's own clamps (`home.css`), which load later. */
+  :root[data-type-ax] body :is(.truncate, .line-clamp-1, .line-clamp-2, .line-clamp-3, .action-scene-label, .action-scene-note):not(.calm-title *) {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    -webkit-line-clamp: unset;
+    overflow-wrap: break-word;
+  }
+  :root[data-type-ax] body .calm-status-line { max-width: 100%; height: auto; white-space: normal; }
+
+  /* The phone's edge above the message bar (Soot and the status, then the project and the
+     engine): one row at the default size. At the accessibility sizes the status keeps the bottom
+     line and the two destinations stack above it: the edge grows up over the thread, never down
+     under the message bar (its row has a fixed place above the bar). */
+  :root[data-type-ax] body .phone-composer-edge { flex-direction: column-reverse; align-items: stretch; row-gap: 2px; }
+  :root[data-type-ax] body .phone-composer-edge .buddy-lane { flex: 0 0 auto; max-width: 100%; height: auto; min-height: 44px; }
+  :root[data-type-ax] body .phone-composer-edge .buddy-walker { height: auto; min-height: 44px; }
+  :root[data-type-ax] body .phone-composer-edge .buddy-side { flex: 1 1 auto; }
+  :root[data-type-ax] body .phone-destination { flex: 0 0 auto; flex-wrap: wrap; min-width: 0; }
+  :root[data-type-ax] body .phone-destination :is(.home-project, .calm-engine) { max-width: 100%; flex: 0 1 auto; }
+  /* A word wider than its line breaks with a hyphen, as the system's own text does. */
+  :root[data-type-ax] body { hyphens: auto; -webkit-hyphens: auto; }
+  /* Names (an engine, a model, a project) keep their words whole: "Hydrogen", not "Hy-drogen". */
+  :root[data-type-ax] body :is(.calm-engine, .home-project) { hyphens: manual; -webkit-hyphens: manual; }
+  /* Soot's scene above a waiting thread: the words go under the picture, full width. */
+  :root[data-type-ax] body .action-scene { height: auto; flex-wrap: wrap; row-gap: 4px; }
+  :root[data-type-ax] body .action-scene > .min-w-0 { flex: 1 1 100%; }
+  /* A failure card: the mark, the words and Dismiss each take the room they need. */
+  :root[data-type-ax] body [data-recovery-card] > .flex { flex-wrap: wrap; }
+  :root[data-type-ax] body [data-recovery-card] > .flex > .min-w-0 { flex: 1 1 100%; }
+  /* A question's head: its title on a line of its own, the count and Collapse after it. */
+  :root[data-type-ax] body [data-question-head] { flex-wrap: wrap; }
+  :root[data-type-ax] body [data-question-head] > .mr-auto { flex: 1 1 60%; }
+  /* A card above the iPhone's message bar (a hold, a recovery card, a tidy or answer row) and the
+     edge can be taller than the screen at these sizes, above all on its side or with the
+     keyboard up. The footer then shrinks to the room the window has left, measured by the layout
+     itself, and each card and the edge scroll inside their share. The bar's room never shrinks,
+     so nothing ends under the bar. In a thread the cards and the edge take at most 45% of the
+     room above the bar, so the thread keeps room to read a few lines. */
+  :root[data-type-ax] body footer:has(> div > [data-native-composer-space]) {
+    display: flex;
+    min-height: 0;
+    flex-direction: column;
+    flex-shrink: 1;
+  }
+  :root[data-type-ax] body footer:not([data-home-footer]):has(> div > [data-native-composer-space]) {
+    max-height: calc(var(--composer-h, 64px) + (100dvh - var(--composer-h, 64px)) * 0.45);
+  }
+  :root[data-type-ax] body footer > div:has(> [data-native-composer-space]) {
+    display: flex;
+    width: 100%;
+    min-height: 0;
+    flex: 0 1 auto;
+    flex-direction: column;
+  }
+  :root[data-type-ax] body footer > div:has(> [data-native-composer-space]) > :not([data-native-composer-space], .sr-only) {
+    min-height: 44px;
+    flex: 0 1 auto;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  /* The combined thread footer cap also holds when several cards are present. The controls
+     inside keep their own minimum touch sizes. */
+  :root[data-type-ax] body footer:not([data-home-footer]) > div:has(> [data-native-composer-space]) > :not([data-native-composer-space], .sr-only) {
+    min-height: 0;
+  }
+  /* A part that scrolls says so: the side with more fades instead of cutting a line through its
+     words. Only while it has more to show (a scroll timeline is inactive when nothing scrolls). */
+  @supports (animation-timeline: scroll()) {
+    :root[data-type-ax] body footer > div:has(> [data-native-composer-space]) > :not([data-native-composer-space], .sr-only) {
+      animation: type-scroll-fade linear both;
+      animation-timeline: scroll(self block);
+    }
+    /* The edge stacks from the bottom (column-reverse): at rest it sits at its scroll origin, the
+       bottom, and has more above it. */
+    :root[data-type-ax] body footer > div:has(> [data-native-composer-space]) > .phone-composer-edge {
+      animation-direction: reverse;
+    }
+  }
+  :root[data-type-ax] body [data-native-composer-space] { flex: none; }
+  /* Home's dock: Soot's lane and the recent rows sit in the flow instead of over the top of the
+     dock, so they stack above the project and engine row and never draw over it. */
+  :root[data-type-ax] body [data-home="b"] [data-home-dock] { padding-top: 0; }
+  :root[data-type-ax] body [data-home="b"] [data-home-dock] > .buddy-lane { position: relative; height: auto; min-height: var(--home-lane); }
+  /* The thread's end needs no room of its own here: its spacing grows with the text (rem follows
+     the text size), and 117 px of empty end at AX5 took most of what the cards leave. */
+  :root[data-type-ax] body [data-craft="message-list"] { padding-bottom: 12px; }
+  :root[data-type-ax] body [data-craft="message-list"] > :last-child { margin-bottom: 0; }
+  /* A headline set solid (`leading-none`) draws its ascenders above its own box at these sizes. */
+  :root[data-type-ax] body h1.leading-none { line-height: 1.15; }
+  /* Home's story room is fixed by the window. With the keyboard up at the largest sizes it can be
+     shorter than one line of the story plus its fade: it is then hidden, not shown as a sliver. */
+  :root[data-type-size="ax5"] body [data-home-content] { container: home-story / size; }
+  @container home-story (max-height: 119.98px) {
+    :root[data-type-size="ax5"] [data-home-content] > main { visibility: hidden; }
+  }
+}
+/* On its side the window has little room: the cards and the edge may shrink below one line
+   (each still scrolls) rather than push under the bar. */
+@media (max-height: 500px) and (pointer: coarse) {
+  :root[data-type-ax] body footer > div:has(> [data-native-composer-space]) > :not([data-native-composer-space], .sr-only) {
+    min-height: 0;
+  }
+  /* With under 120 px above the bar and keyboard, even a status line has no room
+     beside the header. Restore the cards and edge as soon as the bar comes back down. */
+  :root[data-type-ax][data-bar-tight] body footer:not([data-home-footer]) > div:has(> [data-native-composer-space]) > :not([data-native-composer-space], .sr-only) {
+    display: none;
+  }
+}
+/* The mask uses the foreground token’s alpha. */
+@keyframes type-scroll-fade {
+  0% { mask-image: linear-gradient(to bottom, var(--color-fg) calc(100% - 20px), transparent); }
+  1%, 99% { mask-image: linear-gradient(to bottom, transparent, var(--color-fg) 20px, var(--color-fg) calc(100% - 20px), transparent); }
+  100% { mask-image: linear-gradient(to bottom, transparent, var(--color-fg) 20px); }
+}

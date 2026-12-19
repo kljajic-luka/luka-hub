@@ -393,7 +393,7 @@ export function QuestionFlow({
         : `mt-3 scroll-mt-3 touch-manipulation rounded-xl focus:outline-none ${folded ? "" : "bg-surface-raised hairline"}`}
     >
       <div className={`flex shrink-0 flex-col ${dock ? "border-b border-hairline px-[16px] pb-[10px] pt-[13px]" : "px-3 pt-1"}`}>
-        <div className="flex min-h-[44px] items-center gap-1 text-meta font-medium sm:pointer-fine:min-h-[32px]">
+        <div data-question-head="" className="flex min-h-[44px] items-center gap-1 text-meta font-medium sm:pointer-fine:min-h-[32px]">
           {!dock && <HelpCircle className="mr-1 size-4 shrink-0 text-attention" aria-hidden />}
           <span className={`mr-auto min-w-0 truncate ${dock ? "text-ui font-semibold text-fg" : "text-fg-2"}`} title={heading}>
             {folded ? "Decision needed" : heading}

@@ -2200,3 +2200,6 @@ button.calm-status-line:hover {
 .recap-trigger { color: var(--color-accent-fg); border-radius: var(--radius-md); padding-inline: 8px; font-size: var(--text-meta); }
 .recap-trigger:hover { background: var(--color-accent-tint); }
 .menu.recap-panel { width: min(330px, calc(100vw - 16px)); max-height: var(--radix-popover-content-available-height); overflow: auto; overscroll-behavior: contain; }
+
+/* Larger text on the iPhone (ADR 0075 F68): boxes grow with their words. Last, unlayered. */
+@import "./styles/type-size.css";

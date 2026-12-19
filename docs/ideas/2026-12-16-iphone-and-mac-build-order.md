@@ -126,6 +126,8 @@ F41, F42, F43, F47. S10, S11, S19. Reproduce a persisted failure after relaunch 
 
 M11, F68, F70. Run the appearance kickoff. Extend Dynamic Type across native and web surfaces. Verify largest sizes, keyboard and sheet changes, rotation, contrast and no clipped targets. Capture theme changes frame by frame. Retest later screens in phase 5.
 
+**Status:** built 2026-12-19. The iPhone page follows Dynamic Type through AX5. At accessibility sizes the footer cards scroll within a cap while the thread keeps room to read. In short landscape with the keyboard up, the footer cards fold away and return when it closes. Appearance changes freeze web transitions and switch the app after the system fade. The native tab bar keeps its xLarge cap with the Large Content Viewer. The iPad page still uses the default text size. Physical iPhone, VoiceOver and hardware keyboard checks are pending. The [dark hold button](../state/questions/f70-hold-primary-through-menu.md) remains an open F70 exception.
+
 ## Phase 4. Specialist tools
 
 ### 18. Attachment intake

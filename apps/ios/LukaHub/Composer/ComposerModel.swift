@@ -313,14 +313,40 @@ final class ComposerModel: ObservableObject {
   func probe() {
     guard let webView, let barTop else { return }
     let top = webView.convert(webView.bounds, to: nil).minY
-    let js = "(function(){var e=document.querySelector('[data-native-composer-space]');return e?e.getBoundingClientRect().top:-1})()"
+    let js = Self.appearanceProbe ? Self.appearanceGeometry : """
+      (() => document.querySelector("[data-native-composer-space]")?.getBoundingClientRect().top ?? -1)()
+      """
     webView.evaluateJavaScript(js) { [weak self] value, _ in
-      guard let self, let y = (value as? NSNumber)?.doubleValue, y >= 0 else { return }
+      let geometry = value as? [String: Any]
+      guard let self, let y = ((geometry?["spaceTop"] ?? value) as? NSNumber)?.doubleValue, y >= 0 else { return }
       let gap = (Double(barTop - top) - y)
-      let text = String(format: "gap=%.1f h=%.1f", gap, Double(self.sentHeight))
+      var text = String(format: "gap=%.1f h=%.1f", gap, Double(self.sentHeight))
+      if let geometry, let data = try? JSONSerialization.data(withJSONObject: geometry, options: .sortedKeys),
+         let json = String(data: data, encoding: .utf8) {
+        text += " " + json
+      }
       if text != self.probeText { self.probeText = text }
     }
   }
+  // The appearance tests need the web scroller's clip and the actual scroll offset of the edge.
+  // WebKit exposes neither through XCUITest. The normal composer probe still reports two numbers.
+  private static var appearanceProbe: Bool { UserDefaults.standard.bool(forKey: "appearanceProbe") }
+  private static let appearanceGeometry = """
+    (() => {
+      const space = document.querySelector("[data-native-composer-space]");
+      const main = document.querySelector("main.thread-scroller");
+      if (!space || !main) return -1;
+      const edge = space.parentElement.querySelector("[data-phone-edge]");
+      const hold = space.parentElement.querySelector("[data-engine-hold]");
+      const spaceTop = space.getBoundingClientRect().top;
+      const footerBottom = Math.max(spaceTop, ...Array.from(space.parentElement.children)
+        .filter(el => el !== space && !el.classList.contains("sr-only") && el.getBoundingClientRect().height > 0)
+        .map(el => el.getBoundingClientRect().bottom));
+      return {spaceTop, footerBottom, main: main.getBoundingClientRect().toJSON(),
+              edge: edge?.getBoundingClientRect().toJSON() ?? null, edgeScroll: edge?.scrollTop ?? 0,
+              holdHeight: hold?.getBoundingClientRect().height ?? 0};
+    })()
+    """
   #endif
 
   private func resendHeight() {

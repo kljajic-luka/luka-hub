@@ -9,6 +9,7 @@ import { installBeepGuard } from "./utils/macKeys.ts";
 import { installPhoneReveal } from "./hooks/usePhoneReveal.ts";
 import { postFirstPaint } from "./utils/firstPaint.ts";
 import { installA11yFlags } from "./utils/a11yFlags.ts";
+import { installTypeSize, watchBarRoom } from "./utils/typeSize.ts";
 import { installNativePower } from "./utils/powerState.ts";
 import { installWindowDrag } from "./utils/windowDrag.ts";
 import { installFocusUnobscured } from "./utils/focusUnobscured.ts";
@@ -25,6 +26,9 @@ installMotionGovernor();
 // Reduce Motion, Reduce Transparency, Increase Contrast and cross-fade flags on <html>,
 // from the media queries and the native shells (ADR 0048 E2).
 installA11yFlags();
+// The iPhone's text size from the app, so the page's words grow with it (ADR 0075 F68).
+installTypeSize();
+watchBarRoom();
 // Low Power Mode and heat from the native shells (ADR 0066 slice 03).
 installNativePower();
 // Keyboard focus is never fully hidden behind sticky UI (SC 2.4.11).

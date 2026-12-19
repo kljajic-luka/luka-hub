@@ -39,6 +39,7 @@ final class AppBridge: NSObject, WKScriptMessageHandler {
 
   /// Called with "light" or "dark" when the page's theme changes.
   var onTheme: ((String) -> Void)?
+  var onThemePainted: (() -> Void)?
   /// Called once the page has painted (two animation frames after it mounted).
   var onFirstPaint: ((Int?) -> Void)?
   /// The native composer's commands (ADR 0048 F4), handled by `ComposerModel`.
@@ -108,7 +109,14 @@ final class AppBridge: NSObject, WKScriptMessageHandler {
         window.webkit.messageHandlers.lukaApp.postMessage({ cmd: "theme", theme: t });
       }
       // The toggle may write localStorage just after it flips the attribute: read it a tick later.
-      new MutationObserver(function () { setTimeout(send, 0); }).observe(root, { attributes: true, attributeFilter: ["data-theme"] });
+      // Two frames after the flip the new theme is on screen: the app takes away its picture of
+      // the old one (Appearance, F70 A).
+      new MutationObserver(function () {
+        setTimeout(send, 0);
+        requestAnimationFrame(function () {
+          requestAnimationFrame(function () { window.webkit.messageHandlers.lukaApp.postMessage({ cmd: "themePainted" }); });
+        });
+      }).observe(root, { attributes: true, attributeFilter: ["data-theme"] });
       send();
     })();
     """,
@@ -132,6 +140,25 @@ final class AppBridge: NSObject, WKScriptMessageHandler {
   static func accessibilitySource(_ flags: [String: Bool]) -> String {
     let json = flags.keys.sorted().map { "\"\($0)\":\(flags[$0] == true)" }.joined(separator: ",")
     return "window.__lukaNativeA11y={\(json)};window.__lukaSetNativeA11y&&window.__lukaSetNativeA11y(window.__lukaNativeA11y);"
+  }
+
+  /// The iPhone's text size for the page (ADR 0075 F68): its content size category, read at load
+  /// and pushed on every change. The page maps it to Apple's own ratios (`utils/typeSize.ts`); a
+  /// page from before has no setter and keeps its sizes.
+  /// Whether the page gets the text size at all: only on an iPhone, and not with
+  /// `defaults write … webType -bool YES` (an app from before F68). An iPad keeps the page's own
+  /// sizes for now, as the Mac does (iPad Dynamic Type is a follow-up in the build order).
+  nonisolated static func sendsTextSize(idiom: UIUserInterfaceIdiom, optedOut: Bool) -> Bool {
+    idiom == .phone && !optedOut
+  }
+
+  @MainActor static var sendsTextSize: Bool {
+    sendsTextSize(idiom: UIDevice.current.userInterfaceIdiom, optedOut: UserDefaults.standard.bool(forKey: "webType"))
+  }
+
+  nonisolated static func typeSource(_ category: UIContentSizeCategory) -> String {
+    let json = "{\"category\":\"\(category.rawValue)\"}"
+    return "window.__lukaNativeType=\(json);window.__lukaSetNativeType&&window.__lukaSetNativeType(window.__lukaNativeType);"
   }
 
   /// Tells the page whether Sounds is on (ADR 0048 E4): read at load, pushed on every change.
@@ -213,6 +240,8 @@ final class AppBridge: NSObject, WKScriptMessageHandler {
       runActivity.receive(body["activity"] as? [String: Any])
     case "theme":
       if let theme = body["theme"] as? String, ["light", "dark", "system"].contains(theme) { onTheme?(theme) }
+    case "themePainted":
+      onThemePainted?()
     case "askRunAlerts":
       guard let rootPage, message.webView === rootPage,
             let ticket = body["ticket"] as? String, !ticket.isEmpty, ticket.count <= 64 else { return }

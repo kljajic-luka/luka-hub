@@ -39,6 +39,7 @@ import { connect, findChrome, launchChrome } from "../cdp.mjs";
 import { cleanGitEnv, liveHub } from "../changes/live.mjs";
 import { ensureBuild } from "../hub.mjs";
 import { lossProxy, pauseHub, resumeHub } from "../lossProxy.mjs";
+import { fakeEngines } from "./phonePage.mjs";
 
 process.removeAllListeners("warning");
 
@@ -59,16 +60,6 @@ function parseArgs(argv) {
     else throw new Error(`Unknown option ${a}`);
   }
   return o;
-}
-
-/** Fake `claude`, `codex`, `agy` and `grok` first in PATH: nothing real can run, whatever the hub looks up. */
-function fakeEngines(dir) {
-  const bin = path.join(dir, "fakebin");
-  fs.mkdirSync(bin, { recursive: true });
-  for (const tool of ["claude", "codex", "agy", "grok"]) {
-    fs.writeFileSync(path.join(bin, tool), `#!/bin/sh\necho "${tool}: not logged in" >&2\nexit 1\n`, { mode: 0o755 });
-  }
-  process.env.PATH = `${bin}:${process.env.PATH}`;
 }
 
 /** Turn 1 of the replay streams for about 4 s and stops without a result (a failed run); later turns succeed. */
