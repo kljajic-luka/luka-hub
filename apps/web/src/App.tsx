@@ -1025,12 +1025,12 @@ export function App() {
   }, []);
 
   const loadThreadMessages = useCallback(
-    async (threadId: string, opts?: { syncSelectedAgent?: boolean }) => {
+    async (threadId: string, opts?: { syncSelectedAgent?: boolean; signal?: AbortSignal }) => {
       const seq = (threadLoadSeqRef.current[threadId] ?? 0) + 1;
       threadLoadSeqRef.current[threadId] = seq;
       setThreadLoads((prev) => ({ ...prev, [threadId]: { status: "loading" } }));
       try {
-        const data = await fetchThread(threadId);
+        const data = await fetchThread(threadId, opts?.signal ? { signal: opts.signal } : undefined);
         if (threadLoadSeqRef.current[threadId] !== seq) return data.thread;
         void loadThreadResearch(threadId);
 
@@ -5643,8 +5643,8 @@ export function App() {
       for (let attempt = 1; live; attempt += 1) {
         const threadId = activeThreadIdRef.current;
         const verdict = await reconcileReads([
-          () => fetchThreads().then((list) => { if (live) setThreads(list); }),
-          ...(threadId ? [() => loadThreadMessages(threadId)] : [])
+          (signal) => fetchThreads(undefined, { signal }).then((list) => { if (live) setThreads(list); }),
+          ...(threadId ? [(signal: AbortSignal) => loadThreadMessages(threadId, { signal })] : [])
         ], attempt);
         if (!live) return;
         if (verdict === "reconciled") {

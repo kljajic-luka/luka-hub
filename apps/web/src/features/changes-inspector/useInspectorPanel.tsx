@@ -88,7 +88,9 @@ interface UseInspectorPanelInputs {
 
 export function useInspectorPanel({ activeWorkspace, activeThread, selectedAgent, activeAccountModel, telemetry, activeRuns, activeWorkspaceId, activeThreadId, threadStatuses, selectedChanges, shownChanges, threads, runsByThreadRef, updateQueuedPrompts, selectedPersona, showToast, mainFolder, chooseMainFolder, changesScope, chooseScope, reviewFocus, inspectorLayoutMode, reloadChanges, busy, gitError, openDiffDrawer, gitStatus, contextData, messages, refreshAll, inspector, openChanges, draftsByThreadRef, draftKeyRef, handleEditResend, closeMobileInspector, decisions, lessons, decisionsSource, lessonsSource, inspectorFiles, filesNoThread, reviewItems, brainSyncStatus, brainSyncBusy, lastBrainSyncResult, identity, theme, alwaysEdit, handleSyncBrain, setCaptureDraft, setCaptureModalOpen, setDecisionModalTopic, setDecisionModalOpen, setDistillSheetOpen, openOutputPreview, toggleTheme, setTelemetry, hubHost }: UseInspectorPanelInputs) {
   const reachKind = useHubReach().kind;
-  const claudeSignIn = useClaudeConnection()?.status.state ?? null;
+  // Before the hub first answers about Claude its status is a placeholder: "checking", not fine.
+  const claudeConnection = useClaudeConnection();
+  const claudeSignIn = claudeConnection ? (claudeConnection.read ? claudeConnection.status.state : "checking") : null;
   const inspectorOverview = useMemo(() => {
     const isRepo = activeWorkspace.kind === "repo";
     const usage = resolveThreadContextUsage(activeThread ?? null, selectedAgent, activeAccountModel);

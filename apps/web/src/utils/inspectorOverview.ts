@@ -110,7 +110,11 @@ export function healthSummary(input: {
   activeAgentId?: string | null;
   /** Engines with turns in this thread, besides the selected one. */
   usedAgentIds?: readonly string[];
-  /** Claude's own sign-in reading: signed out or blocked is a problem, an unread one is not OK either. */
+  /**
+   * Claude's own sign-in reading. Signed out or blocked is a problem; mid sign-in (`waiting`,
+   * `confirm`) holds Send, so it needs Luka; `unknown` (a failed read) and `checking` (not read yet)
+   * are not OK either. `unavailable`: this hub does not manage Claude's sign-in.
+   */
   claudeSignIn?: string | null;
   /** Whether the hub answers (F64): "Mac" on the iPhone, "Hub" in a Mac window. */
   hub?: { kind: "ok" | "lost" | "back"; host: "Mac" | "Hub" };
@@ -136,7 +140,7 @@ export function healthSummary(input: {
   }
   const used = [...new Set([input.activeAgentId, ...(input.usedAgentIds ?? [])].filter((id): id is string => Boolean(id)))];
   let unlisted = false;
-  let signInUnknown = false;
+  let signInUnknown: string | null = null;
   for (const id of used) {
     const a = agents.find((x) => x.id === id);
     if (!a) {
@@ -151,7 +155,11 @@ export function healthSummary(input: {
     if (id === "claude" && (input.claudeSignIn === "missing" || input.claudeSignIn === "blocked")) {
       problems.push({ tone: "warn", text: input.claudeSignIn === "blocked" ? "Claude: use your personal account" : "Claude is signed out" });
     }
-    signInUnknown ||= id === "claude" && input.claudeSignIn === "unknown";
+    if (id === "claude" && (input.claudeSignIn === "waiting" || input.claudeSignIn === "confirm")) {
+      problems.push({ tone: "warn", text: "Claude sign-in needs you" });
+    }
+    if (id === "claude" && input.claudeSignIn === "unknown") signInUnknown = "Claude sign-in not checked";
+    if (id === "claude" && input.claudeSignIn === "checking") signInUnknown ??= "Checking…";
   }
   for (const a of agents) {
     const until = a.lastCooldownUntil ? Date.parse(a.lastCooldownUntil) : NaN;
@@ -170,7 +178,7 @@ export function healthSummary(input: {
   // Nothing wrong is not the same as all checked.
   if (input.agents === null) return { tone: "unknown", line: "Checking…", problems };
   if (unlisted) return { tone: "unknown", line: "Engine status unknown", problems };
-  if (signInUnknown) return { tone: "unknown", line: "Claude sign-in not checked", problems };
+  if (signInUnknown) return { tone: "unknown", line: signInUnknown, problems };
   const running = input.runningCount > 0 ? ` · ${plural(input.runningCount, "agent")} running` : "";
   return { tone: "ok", line: `All OK${running}`, problems };
 }

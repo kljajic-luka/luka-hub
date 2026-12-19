@@ -28,8 +28,8 @@ type ReachWindow = Window & {
 let state: HubReach = HUB_REACH_OK;
 const listeners = new Set<() => void>();
 let lastHeard = Date.now();
-let pending = 0;
-let slowTimer: ReturnType<typeof setTimeout> | undefined;
+/** One timer per call still out: each call that hears nothing for a few seconds asks once. */
+const slowTimers = new Set<ReturnType<typeof setTimeout>>();
 let retryTimer: ReturnType<typeof setTimeout> | undefined;
 let idleTimer: ReturnType<typeof setInterval> | undefined;
 let watching = false;
@@ -116,13 +116,19 @@ export function markReconciled(): void {
 }
 
 /**
- * One round of reads after a return, each with its own time limit (a hung read is no answer).
- * Says whether the page now matches the hub; the caller marks it reconciled or tries again.
+ * One round of reads after a return, each with its own time limit. A read past it is no answer and
+ * is aborted, so a hung read never stays out. Says whether the page now matches the hub; the
+ * caller marks it reconciled or tries again.
  */
-export async function reconcileReads(reads: readonly (() => Promise<unknown>)[], attempt: number): Promise<"reconciled" | "retry"> {
+export async function reconcileReads(reads: readonly ((signal: AbortSignal) => Promise<unknown>)[], attempt: number): Promise<"reconciled" | "retry"> {
   const timed = reads.map((read) => new Promise<unknown>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new DOMException("No answer", "TimeoutError")), RECONCILE_READ_MS);
-    read().then(resolve, reject).finally(() => clearTimeout(timer));
+    const limit = new AbortController();
+    const timer = setTimeout(() => {
+      const reason = new DOMException("No answer", "TimeoutError");
+      reject(reason);
+      limit.abort(reason);
+    }, RECONCILE_READ_MS);
+    read(limit.signal).then(resolve, reject).finally(() => clearTimeout(timer));
   }));
   return reconcileVerdict(await Promise.allSettled(timed), attempt);
 }
@@ -132,11 +138,14 @@ export async function reconcileReads(reads: readonly (() => Promise<unknown>)[],
  * out longer than a few seconds starts one too (a paused Mac answers nothing and fails nothing).
  */
 export async function trackHub<T extends Response>(request: Promise<T>): Promise<T> {
-  pending += 1;
-  if (pending === 1) {
-    clearTimeout(slowTimer);
-    slowTimer = setTimeout(() => { if (pending > 0) void checkHub(); }, REACH_SLOW_MS);
-  }
+  // Its own timer, so an older call that hangs never hides a later freeze: if nothing at all was
+  // heard since this call left, a few seconds later one health check decides.
+  const left = now();
+  const slow = setTimeout(() => {
+    slowTimers.delete(slow);
+    if (lastHeard <= left) void checkHub();
+  }, REACH_SLOW_MS);
+  slowTimers.add(slow);
   try {
     const res = await request;
     if (res.status >= 502 && res.status <= 504) void checkHub();
@@ -146,8 +155,8 @@ export async function trackHub<T extends Response>(request: Promise<T>): Promise
     noteHubFailure(err);
     throw err;
   } finally {
-    pending -= 1;
-    if (pending === 0) clearTimeout(slowTimer);
+    clearTimeout(slow);
+    slowTimers.delete(slow);
   }
 }
 
@@ -162,7 +171,8 @@ export function setReachWatch(active: boolean): void {
   if (!active) return;
   idleTimer = setInterval(() => {
     const lowPower = Boolean((globalThis as unknown as ReachWindow).__lukaNativePower?.lowPower);
-    if (!visible() || state.kind !== "ok" || pending > 0) return;
+    // A call still out does not hold this back: a hung one would hide a later freeze.
+    if (!visible() || state.kind !== "ok") return;
     if (now() - lastHeard >= (lowPower ? REACH_IDLE_LOW_POWER_MS : REACH_IDLE_MS)) void checkHub();
   }, 1_000);
 }
@@ -196,11 +206,11 @@ export function installHubReach(win: Window = window): () => void {
 /** Tests only: back to a hub that answers. */
 export function resetHubReachForTest(): void {
   state = HUB_REACH_OK;
-  pending = 0;
+  for (const timer of slowTimers) clearTimeout(timer);
+  slowTimers.clear();
   probing = null;
   watching = false;
   lastHeard = Date.now();
-  clearTimeout(slowTimer);
   clearTimeout(retryTimer);
   clearInterval(idleTimer);
   listeners.clear();

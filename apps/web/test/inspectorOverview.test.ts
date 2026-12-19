@@ -113,6 +113,17 @@ describe("Session overview headlines (ADR 0048 D2)", () => {
     expect(healthSummary({ agents: [agent({}), other], runningCount: 0, activeAgentId: "codex", claudeSignIn: "unknown" }).line).toBe("All OK");
   });
 
+  it("F44: Claude mid sign-in needs you, and a sign-in not read yet is Checking, never All OK", () => {
+    const at = (claudeSignIn: string) => healthSummary({ agents: [agent({})], runningCount: 0, activeAgentId: "claude", claudeSignIn });
+    expect(at("waiting")).toMatchObject({ tone: "warn", line: "Claude sign-in needs you" });
+    expect(at("confirm")).toMatchObject({ tone: "warn", line: "Claude sign-in needs you" });
+    expect(at("checking")).toMatchObject({ tone: "unknown", line: "Checking…" });
+    // The hub answered that it does not manage Claude's sign-in: no evidence either way.
+    expect(at("unavailable").line).toBe("All OK");
+    const other = agent({ id: "codex", displayName: "Codex" });
+    expect(healthSummary({ agents: [agent({}), other], runningCount: 0, activeAgentId: "codex", claudeSignIn: "waiting" }).line).toBe("All OK");
+  });
+
   it("Health shows a Claude guard alarm even in a thread on another agent (ADR 0051)", () => {
     const alarmed = agent({
       alerts: [{ id: "bare-default", level: "error", title: "Claude Code now runs -p in bare mode", line: "Turns are stopped.", since: "2026-12-11T10:00:00Z" }]

@@ -9,6 +9,8 @@ const Connection = createContext<{
   dismissed?: number;
   dismiss: () => void;
   success: boolean;
+  /** False until the hub first answered about Claude: `status` is then only a placeholder. */
+  read: boolean;
 } | null>(null);
 
 export function useClaudeConnection() { return useContext(Connection); }
@@ -26,6 +28,7 @@ export function ClaudeProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<ClaudeStatus>({ state: "unavailable" });
   const [dismissed, setDismissed] = useState<number>();
   const [success, setSuccess] = useState(false);
+  const [read, setRead] = useState(false);
   const current = useRef(status);
   const busy = useRef("");
   const sequence = useRef(0);
@@ -52,6 +55,7 @@ export function ClaudeProvider({ children }: { children: ReactNode }) {
       .catch((err: unknown): ClaudeStatus => isTransportFailure(err) ? previous : { state: "unknown" });
     if (request !== sequence.current) return;
     busy.current = "";
+    if (next !== previous) setRead(true);
     if (action === "status" && JSON.stringify(previous) === JSON.stringify(next)) return;
     current.current = next;
     setStatus(next);
@@ -89,7 +93,7 @@ export function ClaudeProvider({ children }: { children: ReactNode }) {
     const timer = window.setTimeout(() => setSuccess(false), 3500);
     return () => window.clearTimeout(timer);
   }, [success]);
-  return <Connection.Provider value={{ status, act, dismissed, dismiss: () => setDismissed(status.expires), success }}>
+  return <Connection.Provider value={{ status, act, dismissed, dismiss: () => setDismissed(status.expires), success, read }}>
     {children}
   </Connection.Provider>;
 }
