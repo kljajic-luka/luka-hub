@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { ReplyPanel } from "../src/components/questions/ReplyPanel.tsx";
 import type { InteractiveQuestion, ThreadMessage, ThreadRecord } from "../src/types.ts";
-import { AnswerUnconfirmed, replyArrival, replyPanelNote, type ReplyCheck } from "../src/utils/replyArrival.ts";
+import { AnswerNotStored, AnswerUnconfirmed, NOT_STORED, replyArrival, replyPanelNote, sendAnswerOnce, type ReplyCheck } from "../src/utils/replyArrival.ts";
 
 const questions: InteractiveQuestion[] = [
   { id: "q4", question: "Load-in time?", options: [{ label: "Five", recommended: true }, { label: "Six" }] }
@@ -57,7 +57,7 @@ describe("Reply after a lost acknowledgement (ADR 0079 decision 3)", () => {
       trigger: null,
       dockRight: 0,
       sheet: true,
-      onSubmit: async () => undefined,
+      onSubmit: async () => true,
       onClose: () => undefined,
       onOpenThread: () => undefined
     }));
@@ -79,6 +79,37 @@ describe("Reply after a lost acknowledgement (ADR 0079 decision 3)", () => {
     const missing = panel("missing");
     expect(missing).toContain("data-submit");
     expect(missing).toContain("did not reach the hub");
+    // One calm line, the card's own, as in the thread.
+    expect(missing.split(NOT_STORED).length - 1).toBe(1);
+    expect(missing).not.toContain('role="alert"');
     expect(panel(null)).not.toContain("did not reach the hub");
+  });
+
+  it("says nothing was stored in place of the network error once the thread says it never arrived", async () => {
+    const lost = () => Promise.reject(new AnswerUnconfirmed("Failed to fetch"));
+    const sent = sendAnswerOnce({ threadId: "t1", from: "reply", send: lost, settle: async () => "missing" });
+    // The card shows this error's text: the calm line, never "Failed to fetch".
+    await expect(sent).rejects.toBeInstanceOf(AnswerNotStored);
+    await expect(sent).rejects.toThrow(NOT_STORED);
+    await expect(sent).rejects.not.toThrow(/Failed to fetch/);
+  });
+
+  it("sends once with its own id and says where the answer went", async () => {
+    const ids: string[] = [];
+    const ok = async (id: string) => void ids.push(id);
+    expect(await sendAnswerOnce({ threadId: "t1", from: "reply", send: ok })).toBe("sent");
+    expect(ids[0]).toMatch(/^reply-/);
+    const lost = async (id: string) => {
+      ids.push(id);
+      throw new AnswerUnconfirmed("Failed to fetch");
+    };
+    let checked: string | null = null;
+    expect(await sendAnswerOnce({ threadId: "t1", from: "reply", send: lost, settle: async (id) => ((checked = id), "ours") })).toBe("ours");
+    expect(checked).toBe(ids[1]);
+    expect(await sendAnswerOnce({ threadId: "t1", from: "reply", send: lost, settle: async () => "elsewhere" })).toBe("elsewhere");
+    expect(await sendAnswerOnce({ threadId: "t1", from: "reply", send: lost, settle: async () => null })).toBeNull();
+    // A refusal is the hub's own word and goes as it came; so does a lost one with nothing to check it.
+    await expect(sendAnswerOnce({ threadId: "t1", from: "reply", send: () => Promise.reject(new Error("Already answered")), settle: async () => "missing" })).rejects.toThrow("Already answered");
+    await expect(sendAnswerOnce({ threadId: "t1", from: "reply", send: lost })).rejects.toBeInstanceOf(AnswerUnconfirmed);
   });
 });

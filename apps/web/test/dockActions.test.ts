@@ -80,6 +80,14 @@ describe("row actions in the calm dock", () => {
     expect(html).not.toMatch(/Show \d+ older/);
   });
 
+  it("keeps Find older's words one flex item, so the row's gap never widens the space after ·", () => {
+    const many = Array.from({ length: 10 }, (_, i) => thread(`t${i}`, { updatedAt: ago(10 + i) }));
+    const html = sidebar(many);
+    const button = html.slice(html.indexOf("data-find-older"), html.indexOf("</button>", html.indexOf("data-find-older")));
+    // Only elements under the button: a bare text node there would be a flex item of its own.
+    expect(button).toMatch(/<span aria-hidden="true" class="status-slot status-slot-mini"><\/span><span data-find-older-label="">Find older · <span class="tabular-nums">2<\/span><\/span>$/);
+  });
+
   it("shows no Find older when every thread is in the dock", () => {
     expect(sidebar([thread("a"), thread("b")])).not.toContain("data-find-older");
   });

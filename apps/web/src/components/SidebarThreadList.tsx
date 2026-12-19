@@ -779,7 +779,8 @@ export function SidebarThreadList({
                   className={`my-px flex h-[var(--tap-min)] w-full items-center rounded-md text-left text-ui dock-type font-[450] text-fg-3 transition-colors hover:bg-surface-hover hover:text-fg lg:h-[var(--row-h)] ${CALM_SLOT} pr-[9px]`}
                 >
                   <span aria-hidden className="status-slot status-slot-mini" />
-                  Find older · <span className="tabular-nums">{findOlder.count}</span>
+                  {/* One flex item: the row's gap would otherwise stand where the space after "·" is. */}
+                  <span data-find-older-label="">Find older · <span className="tabular-nums">{findOlder.count}</span></span>
                 </button>
               )}
               {!findOlder && hiddenCount > 0 && (

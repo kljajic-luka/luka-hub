@@ -1,10 +1,14 @@
+/* global console */
 /**
  * Row actions and project history in the dock (ADR 0079 decisions 5 and 7), on the default
  * sample: Rhythm with a pinned thread, an archived one and words that only its messages hold.
  *
- *   node ops/qa/shots.mjs --route / --script ops/qa/scripts/dock-actions.mjs --widths 1440 --themes dark
+ *   node ops/qa/shots.mjs --route / --script ops/qa/scripts/dock-actions.mjs --widths 1440 --themes dark,light
  *
- * Controls:
+ * In light and dark: "Find older · N" reads with one plain space after "·", the row's gap never in
+ * the words, and its accessible name stays "Find older · N in Rhythm".
+ *
+ * Controls (dark):
  *   - hover shows Pin, Archive and More where the age was; the title truncates, the row keeps 34 px
  *   - on a waiting row they stand before Reply, clear of it
  *   - keyboard focus on a row shows them too
@@ -18,7 +22,7 @@
 const row = (title) => `[...document.querySelectorAll('aside [data-craft="sidebar-row"][data-state]')].find((r) => r.querySelector("[data-full-title]")?.dataset.fullTitle === ${JSON.stringify(title)})`;
 
 export default async function ({ page, width, theme, assert, control, shot }) {
-  if (width < 900 || theme !== "dark") return;
+  if (width < 900) return;
   const until = async (what, js, ms = 10_000) => {
     const by = Date.now() + ms;
     for (;;) {
@@ -41,6 +45,31 @@ export default async function ({ page, width, theme, assert, control, shot }) {
     await click(`document.querySelector('[data-project-toggle="qa-rhythm"]')`);
   }
   await until("rows", `Boolean(${row("Metronome click sound")})`);
+
+  await control(`${theme}: Find older reads with one plain space after "·"`, async () => {
+    const g = await page.evaluate(`(() => {
+      const b = document.querySelector('[data-calm-project="qa-rhythm"] [data-find-older]');
+      const num = b.querySelector(".tabular-nums");
+      const walk = document.createTreeWalker(b, NodeFilter.SHOW_TEXT);
+      let dot = null;
+      for (let n = walk.nextNode(); n; n = walk.nextNode()) if (n.data.includes("·")) dot = n;
+      const r = document.createRange();
+      r.setStart(dot, dot.data.indexOf("·"));
+      r.setEnd(dot, dot.data.indexOf("·") + 1);
+      // One space in this row's own type: "· 0" less "·0", set where the words are.
+      const probe = (text) => { const s = document.createElement("span"); s.style.cssText = "position:absolute;visibility:hidden;white-space:pre"; s.textContent = text;
+        num.parentElement.append(s); const w = s.getBoundingClientRect().width; s.remove(); return w; };
+      const box = b.getBoundingClientRect();
+      return { gap: num.getBoundingClientRect().left - r.getBoundingClientRect().right, space: probe("· 0") - probe("·0"), name: b.getAttribute("aria-label"), text: b.textContent,
+        rect: { x: Math.round(box.left), y: Math.round(box.top), width: Math.round(box.width), height: Math.round(box.height) } };
+    })()`);
+    console.log(`    Find older: gap ${g.gap.toFixed(2)} px after "·", one space is ${g.space.toFixed(2)} px; ${JSON.stringify(g.rect)}`);
+    assert.ok(Math.abs(g.gap - g.space) <= 1, `one space after "·": ${g.gap.toFixed(2)} px against ${g.space.toFixed(2)} px`);
+    assert.match(g.text, /^Find older · \d+$/);
+    assert.match(g.name ?? "", /^Find older · \d+ in Rhythm$/);
+    await shot?.("find-older");
+  });
+  if (theme !== "dark") return;
 
   await control("hover shows Pin, Archive and More; the title gives up the room", async () => {
     const target = row("Lesson plan for week two");

@@ -219,7 +219,7 @@ import {
 } from "./utils/promptTidy.ts";
 import { applyThreadNameUpdates } from "./utils/threadNames.ts";
 import { clearQuestionDraft, migrateQuestionDraft } from "./utils/questionDrafts.ts";
-import { AnswerUnconfirmed, answerArrival } from "./utils/replyArrival.ts";
+import { AnswerUnconfirmed, holdsSend, settleAnswer, useHeldAnswer } from "./utils/replyArrival.ts";
 import { markDistillOfferDismissed, shouldOfferDistill } from "./utils/distillOffer.ts";
 import {
   getNotificationPermission,
@@ -3967,23 +3967,21 @@ export function App() {
 
   /**
    * The card in the thread after an unacknowledged send: the thread, read again, says where it
-   * went (ADR 0079). While that read fails the card says so with its own Retry, so the thread's
-   * refresh line stays away: one calm line, not two.
+   * went (ADR 0079), kept by thread beside Reply's. While that read fails the card says so with its
+   * own Retry, so the thread's refresh line stays away: one calm line, not two.
    */
-  const [cardCheckFailed, setCardCheckFailed] = useState<string | null>(null);
   const checkAnswerArrival = useCallback(
-    async (threadId: string, messageId: string, sendId: string) => {
-      const arrival = await answerArrival(async () => {
+    (threadId: string, messageId: string, sendId: string) =>
+      settleAnswer(threadId, messageId, sendId, async () => {
         await loadThreadMessages(threadId);
         return messagesByThreadRef.current[threadId];
-      }, messageId, sendId);
-      setCardCheckFailed((cur) => (arrival === null ? threadId : cur === threadId ? null : cur));
-      return arrival;
-    },
+      }),
     [loadThreadMessages]
   );
-  // The card's check belongs to the thread on screen; another thread, or this one opened again, starts clean.
-  useEffect(() => setCardCheckFailed(null), [activeThreadId]);
+  const activeHeld = useHeldAnswer(activeThreadId ?? undefined);
+  // Only while the held card is still drawn: a card the thread shows answered says nothing.
+  const cardHoldsRefresh = Boolean(activeThreadId && holdsSend(activeHeld) &&
+    messagesByThread[activeThreadId]?.some((m) => m.id === activeHeld!.messageId && m.metadata?.questionAnswers == null));
 
   /** Where an answer can go besides the thread's own engine: built from what is already loaded. */
   const questionSendTargets = useMemo(
@@ -6339,7 +6337,7 @@ export function App() {
         ) : (
           <>
             <div className="relative flex min-h-0 flex-1 flex-col" data-home-content={homeB || undefined}>
-              {threadLoad?.status === "error" && activeThreadId && (awaitingHistory || cardCheckFailed !== activeThreadId) && (
+              {threadLoad?.status === "error" && activeThreadId && (awaitingHistory || !cardHoldsRefresh) && (
                 <div className="mx-auto mt-2 w-full max-w-3xl px-4 sm:px-6">
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg bg-surface-raised px-3.5 py-2.5 hairline">
                     <div role="alert" className="flex min-w-0 flex-1 items-start gap-2.5">
