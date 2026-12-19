@@ -2,7 +2,7 @@ import { Loader2 } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { ThreadMessage, ThreadRecord } from "../../types.ts";
 import { isLiveQuestionCard } from "../../utils/decisions.ts";
-import { NOT_STORED, replyPanelNote, type ReplyCheck } from "../../utils/replyArrival.ts";
+import { replyPanelNote, type ReplyCheck } from "../../utils/replyArrival.ts";
 import type { SendTarget } from "../../utils/sendTargets.ts";
 import { QuestionFlow, type QuestionFlowProps } from "./QuestionFlow.tsx";
 
@@ -43,7 +43,8 @@ interface Props {
   /** Narrow screens: a sheet from the bottom instead of a panel beside the dock. */
   sheet: boolean;
   sendTargets?: SendTarget[];
-  onSubmit: (messageId: string, ...args: Parameters<QuestionFlowProps["onSubmit"]>) => Promise<void>;
+  /** Resolves true once the answer is in; false when it went elsewhere or its check is held. */
+  onSubmit: (messageId: string, ...args: Parameters<QuestionFlowProps["onSubmit"]>) => Promise<boolean>;
   /** `sent`: the hub took the answer. `dismiss`: closed, the draft kept. */
   onClose: (reason: "sent" | "dismiss") => void;
   onOpenThread: () => void;
@@ -144,12 +145,6 @@ export function ReplyPanel({ thread, projectName, messages, loading, loadError, 
         : "dock-settle fixed z-[60] flex flex-col overflow-hidden rounded-reply border border-hairline bg-surface-raised shadow-[var(--shadow-elevated)]"}
     >
       {card ? (
-        <>
-        {check === "missing" && (
-          <p role="status" data-reply-note="missing" className="px-[18px] pt-[14px] text-meta text-fg-2">
-            {NOT_STORED}
-          </p>
-        )}
         <QuestionFlow
           key={card.id}
           variant="dock"
@@ -161,13 +156,13 @@ export function ReplyPanel({ thread, projectName, messages, loading, loadError, 
           sendTargets={sendTargets}
           micPlace="Reply"
           autoFocus
+          // Nothing stored: the card's own calm line, the same as in the thread, never a network error.
+          check={check === "missing" ? "missing" : null}
           onClose={() => onClose("dismiss")}
           onSubmit={async (...args) => {
-            await onSubmit(card.id, ...args);
-            onClose("sent");
+            if (await onSubmit(card.id, ...args)) onClose("sent");
           }}
         />
-        </>
       ) : (
         <div className="flex flex-col gap-[10px] px-[18px] py-[16px]">
           <p className="text-ui font-semibold text-fg [overflow-wrap:anywhere]">{heading}</p>

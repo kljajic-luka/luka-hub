@@ -1,8 +1,8 @@
-import { useState } from "react";
+import { useEffect } from "react";
 import type { InteractiveQuestion } from "../types.ts";
 import type { BarAnswerHost } from "../hooks/useBarAnswer.ts";
 import type { SendTarget } from "../utils/sendTargets.ts";
-import { AnswerNotStored, AnswerUnconfirmed, newSendId, type ReplyArrival, type ReplyCheck } from "../utils/replyArrival.ts";
+import { holdsSend, sendAnswerOnce, useHeldAnswer, type ReplyArrival } from "../utils/replyArrival.ts";
 import { QuestionFlow } from "./questions/QuestionFlow.tsx";
 
 interface InteractiveQuestionCardProps {
@@ -22,7 +22,7 @@ interface InteractiveQuestionCardProps {
   ) => Promise<void>;
   /**
    * Reads the thread again after a send the hub never acknowledged and says where the answer went,
-   * or null when the read fails. Never sends.
+   * or null when the read fails. Never sends. It keeps the thread's held answer (`settleAnswer`).
    */
   onCheckAnswer?: (messageId: string, sendId: string) => Promise<ReplyArrival | null>;
   /** The other engines the answer can go to: Send becomes a split control. */
@@ -41,17 +41,19 @@ interface InteractiveQuestionCardProps {
  * says whether this card's answer arrived; the card never sends it twice.
  */
 export function InteractiveQuestionCard({ messageId, questions, busy, onSubmitAnswers, onCheckAnswer, sendTargets, threadId, answerInBar }: InteractiveQuestionCardProps) {
-  /** Where an unconfirmed send stands: being checked, the check failed, or it never arrived. */
-  const [check, setCheck] = useState<{ phase: ReplyCheck; sendId: string } | null>(null);
+  /**
+   * Where an unconfirmed send of this card stands, kept by thread beside Reply's: leaving the
+   * thread and coming back finds it still checking or held with Retry, never a second Send.
+   */
+  const heldKey = threadId ?? `card:${messageId}`;
+  const held = useHeldAnswer(heldKey);
+  const own = held?.messageId === messageId ? held : undefined;
 
-  async function settle(sendId: string): Promise<ReplyArrival | null> {
-    if (!onCheckAnswer) return null;
-    setCheck({ phase: "checking", sendId });
-    const arrival = await onCheckAnswer(messageId, sendId);
-    // Ours or elsewhere: the thread now holds the answer and shows its receipt in this card's place.
-    setCheck(arrival === null ? { phase: "failed", sendId } : arrival === "missing" ? { phase: "missing", sendId } : null);
-    return arrival;
-  }
+  // Back in the thread with a check that failed: it reads the thread again before anything else.
+  useEffect(() => {
+    if (own?.phase === "failed" && onCheckAnswer) void onCheckAnswer(messageId, own.sendId);
+    // Once per mount: Retry is the way to check again after this.
+  }, []);
 
   return (
     <QuestionFlow
@@ -65,21 +67,18 @@ export function InteractiveQuestionCard({ messageId, questions, busy, onSubmitAn
       answerInBar={answerInBar}
       micPlace="the question card"
       autoFocus
-      check={check?.phase ?? null}
+      check={own?.phase ?? null}
       onRetryCheck={() => {
-        if (check) void settle(check.sendId);
+        if (own && holdsSend(own) && onCheckAnswer) void onCheckAnswer(messageId, own.sendId);
       }}
       onSubmit={async (answers, formatted, target, notes) => {
-        setCheck(null);
-        const sendId = newSendId("card");
-        try {
-          await onSubmitAnswers(messageId, answers, formatted, target, notes, sendId);
-        } catch (err) {
-          // The hub may hold it though the page never heard: only this send id can say it is ours.
-          if (!(err instanceof AnswerUnconfirmed) || !onCheckAnswer) throw err;
-          // A failed check holds the card (Retry, no Send); ours or elsewhere settle into the receipt.
-          if ((await settle(sendId)) === "missing") throw new AnswerNotStored();
-        }
+        // A failed check holds the card (Retry, no Send); ours or elsewhere settle into the receipt.
+        await sendAnswerOnce({
+          threadId: heldKey,
+          from: "card",
+          send: (sendId) => onSubmitAnswers(messageId, answers, formatted, target, notes, sendId),
+          settle: onCheckAnswer && ((sendId) => onCheckAnswer(messageId, sendId))
+        });
       }}
     />
   );
