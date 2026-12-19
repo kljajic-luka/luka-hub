@@ -38,12 +38,12 @@ mode = "report"
 hint = "Report-only while Calm UI CSS is still moving; put non-Calm feature CSS in apps/web/src/styles/<feature>.css (ADR 0070 A9)."
 
 [metrics.jscpd_clone_percent]
-max = 7.12
+max = 7.07
 mode = "enforce"
 hint = "Extract duplicated code into a shared helper instead of copy-pasting (target <= 3% per ADR 0070)."
 
 [metrics.knip_unused_exports]
-max = 342
+max = 341
 mode = "enforce"
 hint = "Remove unused exports instead of leaving dead symbols behind (target 0 by end of Group A)."
 

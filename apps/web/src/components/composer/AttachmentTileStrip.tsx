@@ -15,7 +15,10 @@ import {
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
+  ArrowDown,
+  ArrowUp,
   CheckCircle2,
+  ChevronDown,
   Download,
   File,
   FileArchive,
@@ -29,14 +32,14 @@ import {
   Undo2,
   X
 } from "lucide-react";
-import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { fetchAttachmentContentBlob } from "../../api.ts";
 import { canPickPages, documentNotes, isPreviewBlockStale } from "../../utils/attachmentPages.ts";
 import { isPictureFile, PICTURE_SIZE_LABELS, pictureNotes, pictureTruth } from "../../utils/attachmentPictures.ts";
 import { findPreviewBlock } from "../../utils/attachmentReview.ts";
 import {
   RECEIPT_TEXT_PREVIEW_BYTES,
-  receiptDeliveryLabel,
+  previewDeliveryLabel,
   receiptPreviewKind
 } from "../../utils/attachmentSend.ts";
 import {
@@ -46,6 +49,7 @@ import {
   tilePreparationLabel,
   tileProgressFraction,
   tileStatusLabel,
+  traySummary,
   type AttachmentStripState,
   type AttachmentTileView
 } from "../../utils/attachmentTileStrip.ts";
@@ -84,6 +88,8 @@ export interface AttachmentTileStripProps {
   /** Shortcuts for a screenshot of an error. A tap only writes words into the box. */
   chips?: readonly ScreenshotChip[];
   onChip?: (chip: ScreenshotChip) => void;
+  /** The phone tray's one status line (F57 B, decision D6), under the tiles. */
+  statusLine?: ReactNode;
 }
 
 const KEEPS_TYPING = { "data-keeps-typing": true } as const;
@@ -158,6 +164,52 @@ function statusToneClass(state: AttachmentTileView["item"]["state"]): string {
   }
 }
 
+/** The tray in one row: a few thumbnails, how many files, and the way to the ordered list. */
+function TraySummaryRow({ tiles, scope, buttonRef, onOpen }: {
+  tiles: readonly AttachmentTileView[];
+  scope: { workspaceId: string; threadId?: string | null } | null;
+  buttonRef: { current: HTMLButtonElement | null };
+  onOpen: () => void;
+}) {
+  const summary = traySummary(tiles);
+  return (
+    <button
+      ref={buttonRef}
+      type="button"
+      data-tray-summary
+      data-tray-count={summary.count}
+      {...KEEPS_TYPING}
+      aria-label={summary.ariaLabel}
+      onClick={onOpen}
+      className="att-summary"
+    >
+      <span className="att-summary-thumbs" aria-hidden>
+        {summary.thumbs.map((tile) => (
+          <span key={tile.item.clientItemId} className="att-summary-thumb">
+            <PictureThumb
+              localUrl={tile.previewUrl}
+              attachmentId={
+                isPictureFile(tile.item.mimeType) && (tile.item.state === "ready" || tile.item.state === "redacted")
+                  ? tile.item.attachmentId
+                  : null
+              }
+              scope={scope}
+            >
+              <TileKindIcon mimeType={tile.item.mimeType} filename={tile.item.filename} />
+            </PictureThumb>
+          </span>
+        ))}
+        {summary.more > 0 && <span className="att-summary-more">+{summary.more}</span>}
+      </span>
+      <span className="min-w-0 flex-1 text-left">
+        <span className="block truncate text-meta font-medium text-fg">{summary.countLabel}</span>
+        <span className={`block truncate text-caption ${summary.attention ? "text-danger-fg" : "text-fg-3"}`}>{summary.detail}</span>
+      </span>
+      <ChevronDown aria-hidden className="h-4 w-4 shrink-0 text-fg-3" />
+    </button>
+  );
+}
+
 export function AttachmentTileStrip({
   state,
   placement = "card",
@@ -181,9 +233,19 @@ export function AttachmentTileStrip({
   onApprovePictureSecret,
   onRevokePictureSecret,
   chips = [],
-  onChip
+  onChip,
+  statusLine = null
 }: AttachmentTileStripProps) {
   const { tiles, undo, viewerItemId, announcement } = state;
+  // The phone's tray is one row (F60 B, decision D2): from two files a summary that opens the
+  // ordered list, where remove and reorder are separate, full-size targets.
+  const summarized = placement === "dock" && tiles.length >= 2;
+  const [listOpen, setListOpen] = useState(false);
+  const summaryRef = useRef<HTMLButtonElement | null>(null);
+  const showList = !summarized || listOpen;
+  useEffect(() => {
+    if (!summarized && listOpen) setListOpen(false);
+  }, [summarized, listOpen]);
   const stripRef = useRef<HTMLDivElement | null>(null);
   const triggerRefs = useRef(new Map<string, HTMLButtonElement>());
   const dragRef = useRef<DragSession | null>(null);
@@ -438,8 +500,56 @@ export function AttachmentTileStrip({
         {announcement}
       </span>
 
-      {tiles.length > 0 && (
-        <div ref={stripRef} className="att-strip thin-scroll" role="list">
+      {summarized && !listOpen && (
+        <TraySummaryRow
+          tiles={tiles}
+          scope={scope}
+          buttonRef={summaryRef}
+          onOpen={() => {
+            setListOpen(true);
+            window.requestAnimationFrame(() => {
+              const first = tiles[0];
+              if (first) triggerRefs.current.get(first.item.clientItemId)?.focus({ preventScroll: true });
+            });
+          }}
+        />
+      )}
+
+      {summarized && listOpen && (
+        <div className="att-list-head">
+          <span className="text-meta font-medium text-fg" data-tray-count>
+            {traySummary(tiles).countLabel}, in this order
+          </span>
+          <button
+            type="button"
+            data-tray-done
+            {...KEEPS_TYPING}
+            onMouseDown={keepFocus}
+            onClick={() => {
+              setListOpen(false);
+              window.requestAnimationFrame(() => summaryRef.current?.focus({ preventScroll: true }));
+            }}
+            className="btn btn-ghost btn-sm att-list-done text-accent-fg"
+          >
+            Done
+          </button>
+        </div>
+      )}
+
+      {tiles.length > 0 && showList && (
+        <div
+          ref={stripRef}
+          className="att-strip thin-scroll"
+          role="list"
+          data-list={summarized ? "" : undefined}
+          onKeyDown={summarized ? (e) => {
+            if (e.key === "Escape") {
+              e.preventDefault();
+              setListOpen(false);
+              window.requestAnimationFrame(() => summaryRef.current?.focus({ preventScroll: true }));
+            }
+          } : undefined}
+        >
           {tiles.map((tile, index) => {
             const { item } = tile;
             const fraction = tileProgressFraction(item);
@@ -448,7 +558,7 @@ export function AttachmentTileStrip({
             const tileBlock = findPreviewBlock(preview, item.attachmentId);
             const baseStatus = tileStatusLabel(tile);
             const delivery =
-              tileBlock && (item.state === "ready" || item.state === "redacted") ? receiptDeliveryLabel(tileBlock) : undefined;
+              tileBlock && (item.state === "ready" || item.state === "redacted") ? previewDeliveryLabel(tileBlock) : undefined;
             const statusText = delivery ? `${baseStatus} · ${delivery}` : baseStatus;
             const isDragging = draggingId === item.clientItemId;
             const isDropTarget = dropIndex === index && draggingId !== null && !isDragging;
@@ -467,10 +577,12 @@ export function AttachmentTileStrip({
                 data-dragging={isDragging ? "true" : undefined}
                 data-drop-target={isDropTarget ? "true" : undefined}
                 className={`att-tile${tile.hasEntered ? "" : " att-tile-enter"}`}
-                onPointerDown={(e) => handleTilePointerDown(e, item.clientItemId, index)}
-                onPointerMove={handleTilePointerMove}
-                onPointerUp={handleTilePointerUp}
-                onPointerCancel={clearDrag}
+                // The phone's list scrolls up and down: a swipe there is a scroll, never a removal,
+                // and order changes only with its buttons or the keyboard.
+                onPointerDown={summarized ? undefined : (e) => handleTilePointerDown(e, item.clientItemId, index)}
+                onPointerMove={summarized ? undefined : handleTilePointerMove}
+                onPointerUp={summarized ? undefined : handleTilePointerUp}
+                onPointerCancel={summarized ? undefined : clearDrag}
               >
                 <button
                   ref={(node) => {
@@ -578,7 +690,7 @@ export function AttachmentTileStrip({
                         e.stopPropagation();
                         onCancel(item.clientItemId);
                       }}
-                      className="btn btn-ghost btn-sm hit-44 !h-7 !px-1.5 !text-caption"
+                      className={summarized ? "btn btn-ghost btn-sm att-list-target !w-auto !px-2 !text-caption" : "btn btn-ghost btn-sm hit-44 !h-7 !px-1.5 !text-caption"}
                     >
                       Cancel
                     </button>
@@ -594,7 +706,7 @@ export function AttachmentTileStrip({
                         e.stopPropagation();
                         onRetry(item.clientItemId);
                       }}
-                      className="btn-icon btn-icon-sm hit-44 !h-7 !w-7 text-accent-fg"
+                      className={summarized ? "btn-icon att-list-target text-accent-fg" : "btn-icon btn-icon-sm hit-44 !h-7 !w-7 text-accent-fg"}
                     >
                       <RotateCcw aria-hidden className="h-3.5 w-3.5" />
                     </button>
@@ -612,9 +724,9 @@ export function AttachmentTileStrip({
                           e.stopPropagation();
                           onMoveDelta(item.clientItemId, -1);
                         }}
-                        className="btn-icon btn-icon-sm hit-44 !h-6 !w-6"
+                        className={summarized ? "btn-icon att-list-target" : "btn-icon btn-icon-sm hit-44 !h-6 !w-6"}
                       >
-                        <ArrowLeft aria-hidden className="h-3 w-3" />
+                        {summarized ? <ArrowUp aria-hidden className="h-4 w-4" /> : <ArrowLeft aria-hidden className="h-3 w-3" />}
                       </button>
                       <button
                         type="button"
@@ -627,9 +739,9 @@ export function AttachmentTileStrip({
                           e.stopPropagation();
                           onMoveDelta(item.clientItemId, 1);
                         }}
-                        className="btn-icon btn-icon-sm hit-44 !h-6 !w-6"
+                        className={summarized ? "btn-icon att-list-target" : "btn-icon btn-icon-sm hit-44 !h-6 !w-6"}
                       >
-                        <ArrowRight aria-hidden className="h-3 w-3" />
+                        {summarized ? <ArrowDown aria-hidden className="h-4 w-4" /> : <ArrowRight aria-hidden className="h-3 w-3" />}
                       </button>
                     </div>
                   )}
@@ -643,7 +755,7 @@ export function AttachmentTileStrip({
                       e.stopPropagation();
                       onRemove(item.clientItemId);
                     }}
-                    className="btn-icon btn-icon-sm hit-44 !h-7 !w-7"
+                    className={summarized ? "btn-icon att-list-target" : "btn-icon btn-icon-sm hit-44 !h-7 !w-7"}
                   >
                     <X aria-hidden className="h-3.5 w-3.5" />
                   </button>
@@ -654,7 +766,7 @@ export function AttachmentTileStrip({
         </div>
       )}
 
-      {chips.length > 0 && onChip && (
+      {chips.length > 0 && onChip && showList && (
         <div data-screenshot-chips role="group" aria-label="Words for this screenshot" className="att-chips">
           {chips.map((chip) => (
             <button
@@ -706,6 +818,9 @@ export function AttachmentTileStrip({
         </div>
       )}
 
+      {/* One line, in the tray: the Undo above already says the most recent thing. */}
+      {!(placement === "dock" && undo) && statusLine}
+
       <Dialog.Root
         open={Boolean(viewerTile)}
         onOpenChange={(open) => {
@@ -751,7 +866,7 @@ export function AttachmentTileStrip({
                     ? ` · ${tileStatusLabel(viewerTile)}`
                     : ""}
                   {tilePreparationLabel(viewerTile) ? ` · ${tilePreparationLabel(viewerTile)}` : ""}
-                  {viewerBlock && viewerTab !== "agent" ? ` · ${receiptDeliveryLabel(viewerBlock)}` : ""}
+                  {viewerBlock && viewerTab !== "agent" ? ` · ${previewDeliveryLabel(viewerBlock)}` : ""}
                 </p>
 
                 {viewerHasAgentView && (
@@ -805,7 +920,7 @@ export function AttachmentTileStrip({
                       <>
                         <div className="att-agent-sees-meta">
                           <span className="font-medium text-fg">
-                            {receiptDeliveryLabel(viewerBlock)}
+                            {previewDeliveryLabel(viewerBlock)}
                           </span>
                           <span data-agent-sees-tokens role="status">
                             {viewerStale

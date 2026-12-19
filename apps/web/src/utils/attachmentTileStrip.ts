@@ -756,3 +756,60 @@ export function createAttachmentStripFixtures(): AttachmentStripState {
     announcement: ""
   };
 }
+
+export interface TraySummary {
+  count: number;
+  countLabel: string;
+  /** Up to three, in order: the rest are "+more". */
+  thumbs: AttachmentTileView[];
+  more: number;
+  /** What kinds, or how far adding has come, or what blocks. */
+  detail: string;
+  attention: boolean;
+  ariaLabel: string;
+}
+
+const SUMMARY_THUMBS = 3;
+
+function kindWord(tile: AttachmentTileView): "picture" | "PDF" | "text" | "file" {
+  const mime = tile.item.mimeType.toLowerCase();
+  const name = tile.item.filename.toLowerCase();
+  if (mime.startsWith("image/")) return "picture";
+  if (mime === "application/pdf" || name.endsWith(".pdf")) return "PDF";
+  if (mime.startsWith("text/") || /\.(txt|md|log|csv|json)$/.test(name)) return "text";
+  return "file";
+}
+
+/**
+ * The phone tray's one row (iPhone audit F60 B): how many, a few thumbnails, and the one thing to
+ * know. Its words name every file in order for VoiceOver, so nothing is hidden by the summary.
+ */
+export function traySummary(tiles: readonly AttachmentTileView[]): TraySummary {
+  const count = tiles.length;
+  const countLabel = count === 1 ? "1 file" : `${count} files`;
+  const thumbs = tiles.slice(0, SUMMARY_THUMBS);
+  const states = tiles.map((t) => (t.isPlaceholder ? "uploading" : t.item.state));
+  const done = states.filter((s) => s === "ready" || s === "redacted").length;
+  const adding = states.some((s) => s === "uploading" || s === "paused");
+  const blocked = states.filter((s) => s === "blocked" || s === "quarantined" || s === "needs_reselect" || s === "error").length;
+  let detail: string;
+  if (blocked > 0) detail = blocked === 1 ? "1 needs a look" : `${blocked} need a look`;
+  else if (adding) detail = `Adding ${Math.min(done + 1, count)} of ${count}`;
+  else {
+    const counts = new Map<string, number>();
+    for (const tile of tiles) counts.set(kindWord(tile), (counts.get(kindWord(tile)) ?? 0) + 1);
+    detail = [...counts.entries()]
+      .map(([kind, n]) => (n === 1 ? `1 ${kind}` : `${n} ${kind === "text" ? "texts" : `${kind}s`}`))
+      .join(" · ");
+  }
+  const names = tiles.map((t) => t.item.filename).join(", ");
+  return {
+    count,
+    countLabel,
+    thumbs,
+    more: Math.max(0, count - SUMMARY_THUMBS),
+    detail,
+    attention: blocked > 0,
+    ariaLabel: `${countLabel} attached, in order: ${names}. ${detail}. Open the list`
+  };
+}

@@ -1,4 +1,4 @@
-Sessions 01 to 17 are built (17 of 24). Next is 18, “Attachment intake”: native pickers and explicit paste, long text, unsupported input, tray limits and grouped sent receipts with test-only attachments (M09, F56, F57, F60, F61, S24). Mac, Xcode, high effort.
+Sessions 01 to 18 are built (18 of 24). Next is 19, “Attachment review”: capability reasons, visible omissions, preview numbers and F55 retested (M10, F58, F59, F62, F63), on 18's tray and pick fixture. Mac, Xcode, high effort.
 
 The build order is `docs/ideas/2026-12-16-iphone-and-mac-build-order.md`. Session 12's replay (`node ops/qa/iphone-sim.mjs --finish`) and session 15's Mac loss (`node ops/qa/hub-loss.mjs`, `node ops/qa/iphone-sim.mjs --hub-loss`) are ready bases for a failing engine and a lost hub. Session 16's recovery replay (`node ops/qa/scripts/recovery-actions.mjs`, `node ops/qa/iphone-sim.mjs --recovery`) shows the failure card and the engine hold.
 
@@ -9,3 +9,5 @@ The 260 ms Home-travel prototype stays withheld at the p95 gate (#360): touch se
 The idle `testCalmControls` step "Home after the cutoff" is flaky on main as well (paired runs in #360). It is quarantined behind `TEST_RUNNER_QA_CUTOFF=1` since Calm 20c; fix it in its own change.
 
 The QA hubs' Claude is not set up, and since 16 Send waits on an engine the hub calls unavailable: a native or craft test that sends to Claude for another reason uses a thread on the replayed Antigravity, or `ENGINES_READY` in `ops/qa/craft/calmPage.mjs`. ComposerUITests test07 and HomeUITests testHomeAttention ("the message to be sent") also fail on the page from before 16.
+
+Session 18's pickers run out of process: on the simulator, `-attachFixture <n|cancel|denied|unavailable|missing>` (DEBUG only) makes the app's own picker answer with synthetic files. Start with `HUB_ATTACHMENTS_TEST_ONLY=on node ops/qa/iphone-sim.mjs --only ComposerUITests/test20_plusPhotosOpensThePickerAtOnce`.

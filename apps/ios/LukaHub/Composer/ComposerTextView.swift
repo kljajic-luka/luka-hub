@@ -39,6 +39,7 @@ struct ComposerTextView: UIViewRepresentable {
     view.text = model.text
     view.refreshPlaceholder()
     model.textView = view
+    view.model = model
     return view
   }
 
@@ -156,6 +157,8 @@ struct ComposerTextView: UIViewRepresentable {
 /// Adds the placeholder and remembers whether Shift or Option is held on a hardware keyboard.
 final class ComposerUITextView: UITextView {
   let placeholderLabel = UILabel()
+  /// Pictures on the pasteboard go to the page as tiles (F61 A). Read only inside Paste itself.
+  weak var model: ComposerModel?
   private(set) var newlineModifierDown = false
   private(set) var steerModifierDown = false
   private(set) var insertingMenuNewline = false
@@ -190,6 +193,26 @@ final class ComposerUITextView: UITextView {
   @available(*, unavailable)
   required init?(coder: NSCoder) {
     fatalError("init(coder:) is not used")
+  }
+
+  // MARK: Paste (iPhone audit F61 A)
+
+  /// Paste is offered for a copied picture too, where the page takes files. `hasImages` reads
+  /// only the pasteboard's types, never its contents, so it shows no paste banner.
+  override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+    if action == #selector(paste(_:)), !isTidying, model?.acceptsPastedFiles == true, UIPasteboard.general.hasImages {
+      return true
+    }
+    return super.canPerformAction(action, withSender: sender)
+  }
+
+  override func paste(_ sender: Any?) {
+    let board = UIPasteboard.general
+    guard !isTidying, model?.acceptsPastedFiles == true, board.hasImages else { return super.paste(sender) }
+    let images = board.images ?? []
+    // Words copied with the picture still go into the field; the picture becomes a tile.
+    if board.hasStrings { super.paste(sender) }
+    model?.pasteImages(images)
   }
 
   override func layoutSubviews() {

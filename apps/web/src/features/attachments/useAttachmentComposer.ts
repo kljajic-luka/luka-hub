@@ -12,8 +12,11 @@ import { isReadingPictures, PICTURE_READING_MAX_RETRIES, PICTURE_READING_RETRY_M
 import { appendWords, screenshotChips, type ScreenshotChip } from "../../utils/screenshotChips.ts";
 import { buildAttachmentCostHint, type HeavySendConsent } from "../../utils/attachmentReview.ts";
 import { createAttachmentUploadManager, type AttachmentUploadManager } from "../../utils/attachmentUploader.ts";
-import { postNativeAttachmentPicker, type NativeAttachedFilePayload, type NativeAttachmentSource } from "../../utils/nativeComposer.ts";
-import { decodeBase64ToFile, unavailableSourceMessage, type AttachmentIntakeSource } from "../../utils/attachmentIntake.ts";
+import { postNativeAttachmentPicker, type NativeAttachedFilePayload, type NativeAttachmentSource, type NativePickerSource } from "../../utils/nativeComposer.ts";
+import { createPickDeduper, readNativePickedFiles } from "../../utils/nativePick.ts";
+import { longPasteOffer, pastedTextFilename, removePastedSpan, restorePastedSpan, type LongPaste } from "../../utils/longPaste.ts";
+import { ATTACHMENT_MAX_FILES_PER_MESSAGE } from "@luka-ai-hub/core/attachments";
+import { unavailableSourceMessage, type AttachmentIntakeSource } from "../../utils/attachmentIntake.ts";
 import { getOrCreatePreThreadKey } from "../../utils/attachmentDraftSync.ts";
 import { notePaste, type DraftOrigin } from "../../utils/turnProvenance.ts";
 import { createDropEventDeduper, createDropZoneState, dropZoneReducer, extractDroppedFiles, hasFileDragPayload, shouldAcceptDrop, type DropZoneAction } from "../../utils/attachmentDrop.ts";
@@ -235,9 +238,26 @@ export function useAttachmentComposer({ attachmentsEnabled, stripHere, alwaysEdi
     reselectInputRef.current?.click();
   };
 
+  // A native picker that was asked to open and has not answered: the tray says so, and a
+  // second tap waits for the first answer (no second picker, no second set of tiles).
+  const [picking, setPicking] = useState<{ key: string; source: NativePickerSource } | null>(null);
+  const pickingTimer = useRef<number | undefined>(undefined);
+  const pickDeduper = useRef(createPickDeduper());
+  const endPicking = useCallback(() => {
+    window.clearTimeout(pickingTimer.current);
+    setPicking(null);
+  }, []);
+  useEffect(() => () => window.clearTimeout(pickingTimer.current), []);
+
   const openAttachmentPicker = (source: "photos" | "camera" | "files") => {
     reselectItemIdRef.current = null;
-    if (nativeComposer && postNativeAttachmentPicker(source, draftKey)) {
+    if (nativeComposer && picking?.key === draftKey) return;
+    const held = stripHere?.tiles.length ?? 0;
+    if (nativeComposer && postNativeAttachmentPicker(source, draftKey, undefined, Math.max(0, ATTACHMENT_MAX_FILES_PER_MESSAGE - held))) {
+      setPicking({ key: draftKey, source });
+      window.clearTimeout(pickingTimer.current);
+      // The system picker is up after this; the line only covers the wait before it shows.
+      pickingTimer.current = window.setTimeout(() => setPicking(null), 8000);
       return;
     }
     if (source === "photos") photosInputRef.current?.click();
@@ -282,9 +302,12 @@ export function useAttachmentComposer({ attachmentsEnabled, stripHere, alwaysEdi
     source: NativeAttachmentSource;
     files: NativeAttachedFilePayload[];
     accompanyingText?: string | null;
+    pickId?: string;
+    dropped?: number;
   }) => {
     if (!attachmentsEnabled || payload.key !== draftKey) return;
-    const decodedFiles: File[] = [];
+    if (!pickDeduper.current.claim(payload.pickId)) return;
+    endPicking();
     const preUploaded: Array<{
       filename: string;
       mimeType: string;
@@ -294,14 +317,7 @@ export function useAttachmentComposer({ attachmentsEnabled, stripHere, alwaysEdi
     }> = [];
 
     for (const item of payload.files) {
-      if (item.dataBase64) {
-        const file = decodeBase64ToFile({
-          filename: item.filename,
-          mimeType: item.mimeType,
-          dataBase64: item.dataBase64
-        });
-        if (file) decodedFiles.push(file);
-      } else if (item.attachmentId) {
+      if (!item.dataBase64 && !item.url && item.attachmentId) {
         preUploaded.push({
           filename: item.filename || "attachment",
           mimeType: item.mimeType || "application/octet-stream",
@@ -312,15 +328,28 @@ export function useAttachmentComposer({ attachmentsEnabled, stripHere, alwaysEdi
       }
     }
 
+    // The bytes are read for the draft they were picked for, even if he moved on meanwhile:
+    // this render's keys travel with the read.
+    const toRead = payload.files.filter((item) => item.dataBase64 || item.url);
+    const dropped = Math.max(0, Math.floor(payload.dropped ?? 0));
+    if (toRead.length > 0) {
+      void readNativePickedFiles(toRead).then(({ files, missing: unread }) => {
+        const missing = unread + dropped;
+        if (files.length > 0) {
+          setMissingBytesKey((cur) => (cur === attachmentStripKey ? null : cur));
+          enqueuePickedFiles(files, payload.source);
+        }
+        if (missing > 0) {
+          if (files.length === 0) setMissingBytesKey(attachmentStripKey);
+          else showToast(missing === 1 ? "1 file could not be added. Choose it again." : `${missing} files could not be added. Choose them again.`, "error");
+        }
+      });
+    } else if (dropped > 0) setMissingBytesKey(attachmentStripKey);
+
     if (payload.accompanyingText && payload.accompanyingText.trim()) {
       const incoming = payload.accompanyingText;
       draftOriginRef.current = notePaste(draftOriginRef.current, incoming);
       setPromptForKey(draftKey, (cur) => (cur ? `${cur}\n${incoming}` : incoming));
-    }
-
-    if (decodedFiles.length > 0) {
-      setMissingBytesKey((cur) => (cur === attachmentStripKey ? null : cur));
-      enqueuePickedFiles(decodedFiles, payload.source);
     }
 
     if (preUploaded.length > 0 && activeWorkspaceId) {
@@ -365,14 +394,93 @@ export function useAttachmentComposer({ attachmentsEnabled, stripHere, alwaysEdi
     detail?: string;
   }) => {
     if (!attachmentsEnabled || payload.key !== draftKey) return;
+    endPicking();
+    // Cancel changes nothing: the draft, its tiles and the caret stay as they were.
     if (payload.reason === "cancelled") return;
     if (payload.reason === "missing_bytes") {
       setMissingBytesKey(attachmentStripKey);
       return;
     }
-    const msg = unavailableSourceMessage(payload.source, payload.reason, payload.detail);
+    // Fixed words only: a native error's own text can carry a path.
+    const msg = unavailableSourceMessage(payload.source, payload.reason);
     if (msg) showToast(msg, "error");
   };
+
+  // A long paste (decisions D3, D4): offered as a file, never moved without his tap. The words
+  // leave the draft only when the file's tile is ready; Undo puts them back.
+  const [longPaste, setLongPaste] = useState<{ key: string; paste: LongPaste } | null>(null);
+  const [pasteConversion, setPasteConversion] = useState<{ key: string; stripKey: string; paste: LongPaste; filename: string } | null>(null);
+  const [pasteUndo, setPasteUndo] = useState<{ key: string; stripKey: string; clientItemId: string; paste: LongPaste } | null>(null);
+  const noteComposerInput = (before: string, after: string) => {
+    if (!attachmentsEnabled) return;
+    const offer = longPasteOffer(before, after);
+    if (offer) setLongPaste({ key: draftKey, paste: offer });
+    else if (longPaste && longPaste.key === draftKey && !after.includes(longPaste.paste.text)) setLongPaste(null);
+  };
+  const keepLongPasteAsText = () => setLongPaste(null);
+  // Sent, cleared or edited away: an offer for words that are gone goes too.
+  useEffect(() => {
+    if (longPaste && longPaste.key === draftKey && !prompt.includes(longPaste.paste.text)) setLongPaste(null);
+  }, [longPaste, draftKey, prompt]);
+  const attachLongPaste = () => {
+    if (!longPaste || longPaste.key !== draftKey || pasteConversion) return;
+    // A name no tile in this draft has, so the file is found by its own name only.
+    const taken = (attachmentStripsRef.current[attachmentStripKey]?.tiles ?? [])
+      .map((t) => /^Pasted text(?: (\d+))?\.txt$/.exec(t.item.filename))
+      .filter((m): m is RegExpExecArray => m !== null)
+      .map((m) => Number(m[1] ?? 1));
+    const filename = pastedTextFilename(Math.max(0, ...taken) + 1);
+    const file = new File([longPaste.paste.text], filename, { type: "text/plain" });
+    setPasteConversion({ key: draftKey, stripKey: attachmentStripKey, paste: longPaste.paste, filename });
+    setLongPaste(null);
+    enqueuePickedFiles([file], "paste");
+  };
+  const pasteTile = pasteConversion
+    ? attachmentStripsRef.current[pasteConversion.stripKey]?.tiles.find((t) => t.item.filename === pasteConversion.filename) ?? null
+    : null;
+  const pasteTileState = pasteTile?.item.state ?? null;
+  useEffect(() => {
+    if (!pasteConversion) return;
+    if (pasteTileState === "ready" || pasteTileState === "redacted") {
+      const { key, stripKey, paste } = pasteConversion;
+      setPasteConversion(null);
+      // Provenance stays: a paste moved into a file is still pasted text (turnProvenance).
+      // Edited since: the words stay as he left them, and there is nothing to undo.
+      const removed = removePastedSpan(draftsByThreadRef.current[key] ?? "", paste);
+      if (!removed || !pasteTile) return;
+      setPromptForKey(key, (cur) => removePastedSpan(cur, paste)?.text ?? cur);
+      setPasteUndo({ key, stripKey, clientItemId: pasteTile.item.clientItemId, paste });
+    } else if (pasteTileState === "error" || pasteTileState === "blocked" || pasteTileState === "quarantined") {
+      // The file did not take: the words never left the field.
+      setPasteConversion(null);
+    }
+  }, [pasteConversion, pasteTileState, pasteTile, setPromptForKey, draftsByThreadRef]);
+  // A tile that never appears (the batch was refused, or the large-upload question said no).
+  useEffect(() => {
+    if (!pasteConversion || pasteTileState) return;
+    const timer = window.setTimeout(() => setPasteConversion(null), 15000);
+    return () => window.clearTimeout(timer);
+  }, [pasteConversion, pasteTileState]);
+  useEffect(() => {
+    if (!pasteUndo) return;
+    const timer = window.setTimeout(() => setPasteUndo(null), 8000);
+    return () => window.clearTimeout(timer);
+  }, [pasteUndo]);
+  const undoLongPaste = (removeTile: (clientItemId: string) => void, dropRemovalUndo: () => void) => {
+    if (!pasteUndo) return;
+    const { key, stripKey, clientItemId, paste } = pasteUndo;
+    setPasteUndo(null);
+    // Only while that very file is still in this draft: once sent or removed, the words stay out.
+    const still = attachmentStripsRef.current[stripKey]?.tiles.some((t) => t.item.clientItemId === clientItemId);
+    if (!still || stripKey !== attachmentStripKey) return;
+    setPromptForKey(key, (cur) => restorePastedSpan(cur, paste));
+    removeTile(clientItemId);
+    // The words are back: a second Undo that brought the file back too would send them twice.
+    dropRemovalUndo();
+  };
+  const longPasteHere = longPaste?.key === draftKey && !pasteConversion;
+  const pasteUndoHere = pasteUndo?.key === draftKey ? pasteUndo : null;
+  const pickingHere = picking?.key === draftKey ? picking.source : null;
 
   const handleNativeComposerMenu = (id: string) => {
     const [kind, value] = [id.slice(0, id.indexOf(":")), id.slice(id.indexOf(":") + 1)];
@@ -477,5 +585,5 @@ export function useAttachmentComposer({ attachmentsEnabled, stripHere, alwaysEdi
       setMissingBytesKey(attachmentStripKey);
     }
   };
-  return { openAttachmentPicker, dispatchDropZone, dropZoneRef, handleThreadCanvasDrop, dropOverlayState, attachmentCostHint, attachmentScope, chipsHere, handleScreenshotChip, handleNativeComposerMenu, handleNativeAttachFiles, handleNativeAttachUnavailable, enqueuePickedFiles, handleReselectFile };
+  return { pickingHere, longPasteHere, pasteUndoHere, converting: Boolean(pasteConversion && pasteConversion.key === draftKey), noteComposerInput, keepLongPasteAsText, attachLongPaste, undoLongPaste, openAttachmentPicker, dispatchDropZone, dropZoneRef, handleThreadCanvasDrop, dropOverlayState, attachmentCostHint, attachmentScope, chipsHere, handleScreenshotChip, handleNativeComposerMenu, handleNativeAttachFiles, handleNativeAttachUnavailable, enqueuePickedFiles, handleReselectFile };
 }

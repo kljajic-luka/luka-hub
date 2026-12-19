@@ -19,6 +19,10 @@
  *
  * `window.__lukaNativeComposer` is the bar's version. 2: it can show Tidy up's words as they
  * stream (ADR 0061). An older app gets the tidied text whole, through `composerText`.
+ * 3: ＋ opens Photos, Camera and Files itself (`composerAttach`) and the field pastes pictures
+ * (iPhone audit F56 A, F61 A). The files come back as `attachFiles` with a `luka-pick://` address
+ * for each, read once with `fetch`; the page's own checks run before anything uploads. An older
+ * app keeps the page's file inputs.
  */
 
 import type { AccountSnapshot, EffortLevel, ThreadMode } from "../types.ts";
@@ -71,6 +75,8 @@ export interface NativeAttachedFilePayload {
   mimeType?: string;
   sizeBytes?: number;
   dataBase64?: string;
+  /** Version 3: where the page reads the bytes once (`luka-pick://file/<id>`). */
+  url?: string;
   attachmentId?: string;
   uploadId?: string;
 }
@@ -95,6 +101,10 @@ export type NativeComposerMessage = Partial<Stamp> & { key?: string } & (
       source: NativeAttachmentSource;
       files: NativeAttachedFilePayload[];
       accompanyingText?: string | null;
+      /** One pick, one answer: a repeated id is dropped. */
+      pickId?: string;
+      /** Picked but not delivered (over the limit, or unreadable on the phone): said once. */
+      dropped?: number;
     }
   | {
       type: "attachUnavailable";
@@ -227,12 +237,16 @@ export function nativeComposerSupportsAttachments(win?: Window): boolean {
 export function postNativeAttachmentPicker(
   source: NativePickerSource,
   key: string,
-  win?: Window
+  win?: Window,
+  limit?: number
 ): boolean {
   if (!nativeComposerSupportsAttachments(win)) return false;
-  post({ cmd: "composerAttach", source, key }, win);
+  post({ cmd: "composerAttach", source, key, ...(limit === undefined ? {} : { limit }) }, win);
   return true;
 }
+
+/** Only the app's own pick store: never another scheme, host or path shape. */
+export const NATIVE_PICK_URL = /^luka-pick:\/\/file\/[0-9a-f-]{36}$/;
 
 export type NativeTidyMessage =
   /** The field dims and stops taking input. Its own text stays the draft. */
