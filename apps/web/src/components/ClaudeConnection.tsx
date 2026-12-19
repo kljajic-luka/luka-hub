@@ -1,6 +1,7 @@
 import { hasNativeComposer } from "../utils/nativeComposer.ts";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { claudeConnection, type ClaudeStatus } from "../api.ts";
+import { isTransportFailure } from "../shared/api/hubReach.ts";
 
 const Connection = createContext<{
   status: ClaudeStatus;
@@ -11,6 +12,14 @@ const Connection = createContext<{
 } | null>(null);
 
 export function useClaudeConnection() { return useContext(Connection); }
+
+/**
+ * Whether Claude's sign-in holds a send: only known trouble (signed out, blocked, mid sign-in).
+ * "unknown" is no evidence against Claude and never blocks or pauses anything (F64, F42).
+ */
+export function claudeNeedsSignIn(state: ClaudeStatus["state"] | undefined): boolean {
+  return state !== undefined && !["ready", "unavailable", "unknown"].includes(state);
+}
 
 export function ClaudeProvider({ children }: { children: ReactNode }) {
   const [owner] = useState(() => globalThis.crypto?.randomUUID?.());
@@ -37,8 +46,10 @@ export function ClaudeProvider({ children }: { children: ReactNode }) {
         if (popup.current) popup.current.opener = null;
       }
     }
+    // A hub that does not answer says nothing about Claude (F64): keep the last answer. Whether
+    // the hub answers is shared/api/reach.ts's to say, once, at the bar.
     const next = await claudeConnection(owner, action, previous.id, value)
-      .catch((): ClaudeStatus => ({ state: "unknown" }));
+      .catch((err: unknown): ClaudeStatus => isTransportFailure(err) ? previous : { state: "unknown" });
     if (request !== sequence.current) return;
     busy.current = "";
     if (action === "status" && JSON.stringify(previous) === JSON.stringify(next)) return;
@@ -133,6 +144,8 @@ export function ClaudeRecovery({ place = "composer", review }: {
     note = s.email;
     actions = <>{button("Confirm", () => act("confirm", s.email))}{button("Sign in again", start, false)}</>;
   } else if (s.state === "unknown") {
+    // Not knowing is no evidence against Claude: it never interrupts the message box (F44).
+    if (place === "composer") return null;
     title = "Couldn’t check Claude";
     actions = button("Check again", () => act("status"));
   } else {

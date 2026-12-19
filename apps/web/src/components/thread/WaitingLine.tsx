@@ -8,6 +8,7 @@ import { ciPhrase } from "@luka-ai-hub/core/ciEvidence";
 import type { MessageMetadata } from "../../types.ts";
 import { ageScene, earlierEvents, type SootScene } from "../../utils/sootScene.ts";
 import { ActionScene, useSootScenes } from "./ActionScene.tsx";
+import { useHubReach } from "../../hooks/useHubReach.ts";
 
 /** The words beside a scene. The line above the message bar says the same when this is scrolled away. */
 function sceneWords(scene: SootScene, meta: MessageMetadata, props: Pick<WaitingInput, "heldStep" | "lastAction">, action: string | undefined) {
@@ -56,7 +57,10 @@ export function WaitingLine({ expanded, onToggle, scene: confirmed, meta, ...pro
     observer.observe(el);
     return () => observer.disconnect();
   }, [showInline, hosts?.step]);
-  const lost = meta.lostAt !== undefined;
+  // A hub that stopped answering is a lost connection too, before the stream's own 45 s gives up
+  // (F64): the turn stops looking busy. The bar's line is the one that is read out.
+  const hubLost = useHubReach().kind === "lost";
+  const lost = meta.lostAt !== undefined || hubLost;
   const [earlier] = useState(() => earlierEvents(meta, confirmed));
   const scenes = useSootScenes();
   const scene = showInline && scenes && confirmed ? ageScene(confirmed, { lost, stalled }) : null;

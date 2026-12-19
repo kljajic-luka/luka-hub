@@ -64,3 +64,33 @@ it("shows an old reading as stale, but not a 5-hour window that only reset", () 
   wasFull.quota.groups[0]!.windows[0]!.resetsAt = at(-1);
   expect(usageSignal(wasFull, now)).toBeNull();
 });
+
+it("F30: beside the engine only a warning from 80% or an empty window; unknown and old readings stay in the details", async () => {
+  const { engineUsageNotice } = await import("../src/utils/usageWarning.ts");
+  expect(engineUsageNotice(usageSignal(snap(0.82, 0.3), now))).toBe("82% used");
+  expect(engineUsageNotice(usageSignal(snap(0.79, 0.3), now))).toBeNull();
+  expect(engineUsageNotice(usageSignal(snap(1, 0.3), now))).toBe("Out of usage");
+  expect(engineUsageNotice({ kind: "unknown" })).toBeNull();
+  expect(engineUsageNotice({ kind: "stale" })).toBeNull();
+  expect(engineUsageNotice(null)).toBeNull();
+});
+
+it("F45: allowance left and reset for each engine, including unknown and old readings", async () => {
+  const { engineAllowance } = await import("../src/components/AccountControls.tsx");
+  expect(engineAllowance(snap(0.82, 0.3), now)).toMatchObject({ left: "18% left", window: "5-hour", reset: "resets in 3h 0m", tone: "warn", stale: false });
+  expect(engineAllowance(snap(0.1, 0.4), now)).toMatchObject({ left: "60% left", window: "Weekly", tone: "ok" });
+  expect(engineAllowance(snap(1, 0.4, {}, "rejected"), now)).toMatchObject({ left: "Out of usage", tone: "out" });
+  // A failed read: no numbers invented, the reset unknown.
+  expect(engineAllowance(snap(null, null, { error: "Codex app-server exited", source: "none" }), now))
+    .toMatchObject({ left: "No reading", window: null, reset: "Reset unknown", stale: true, tone: "unknown" });
+  // A day-old reading keeps its numbers and says it is old.
+  expect(engineAllowance(snap(0.5, 0.2, { observedAt: at(-30) }), now)).toMatchObject({ left: "50% left", stale: true });
+  // Both windows rolled over since the reading: no stale percentage.
+  const rolled = snap(0.9, 0.9);
+  rolled.quota.groups[0]!.windows = rolled.quota.groups[0]!.windows.map((w) => ({ ...w, resetsAt: at(-1) }));
+  expect(engineAllowance(rolled, now)).toMatchObject({ left: "Reset since reading", tone: "unknown" });
+  // A window with no reset time says so instead of guessing.
+  const noReset = snap(0.5, null);
+  noReset.quota.groups[0]!.windows[0]!.resetsAt = null;
+  expect(engineAllowance(noReset, now).reset).toBe("Reset unknown");
+});

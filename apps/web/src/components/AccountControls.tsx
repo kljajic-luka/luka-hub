@@ -1,7 +1,7 @@
 import { newerSelection, selectionWrites } from "../utils/selectionWrites.ts";
 import { ClaudeRecovery } from "./ClaudeConnection.tsx";
 import * as Popover from "@radix-ui/react-popover";
-import { Brain, Check, ChevronDown, Loader2, Plus, RefreshCw } from "lucide-react";
+import { Brain, Check, ChevronDown, Loader2, Plus, RefreshCw, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   addAgyAccount as addAgyAccountRequest,
@@ -14,7 +14,7 @@ import {
 import type { CapacityOption } from "../utils/capacity.ts";
 import type { ModelChangeHint } from "../utils/sendHints.ts";
 import { activeAgyAccount, pct, quotaRefreshOnPick } from "../utils/capacity.ts";
-import { usageSignal } from "../utils/usageWarning.ts";
+import { USAGE_STALE_MS, usageSignal } from "../utils/usageWarning.ts";
 import { BackgroundSpend } from "./BackgroundSpend.tsx";
 import { CapacityOptionIcon } from "./CapacitySwitcherBanner.tsx";
 import type {
@@ -427,6 +427,72 @@ export function sourceText(snap: AccountSnapshot): string {
   if (snap.quota.source === "live") return `live · ${formatAge(snap.quota.observedAt) ?? "now"}`;
   if (snap.quota.source === "last_run") return `last run · ${formatAge(snap.quota.observedAt) ?? "earlier"}`;
   return "no reading yet";
+}
+
+/** One engine's allowance at a glance (ADR 0075 F45): what is left, when it resets, how fresh. */
+export interface EngineAllowance {
+  agent: string;
+  name: string;
+  /** "18% left", "Out of usage", "No reading" or "Reset since reading". */
+  left: string;
+  /** The window that is fuller, when there is a reading: "5-hour" or "Weekly". */
+  window: string | null;
+  /** "resets in 2h 10m", or "Reset unknown". */
+  reset: string;
+  /** "live · now", "saved · 3h ago", "no reading yet", as the full list says it. */
+  source: string;
+  /** The reading is missing, failed or older than a day: the numbers may be wrong. */
+  stale: boolean;
+  tone: "ok" | "warn" | "out" | "unknown";
+}
+
+export function engineAllowance(snap: AccountSnapshot, now = Date.now()): EngineAllowance {
+  const { five, week } = windowsOf(snap);
+  const read = snap.quota.source !== "none" ? [five, week].filter((w): w is QuotaWindow => Boolean(w) && Number.isFinite(w!.usedFraction)) : [];
+  const meters = read.map((w) => ({ w, m: meterState(w, now) }));
+  const current = meters.filter((x) => !x.m.rolledOver).sort((a, b) => b.m.pct - a.m.pct)[0];
+  const observed = Date.parse(snap.quota.observedAt ?? "");
+  const stale = Boolean(snap.quota.error) || !Number.isFinite(observed) || now - observed >= USAGE_STALE_MS;
+  const base = { agent: snap.agent, name: snap.displayName, source: sourceText(snap), stale };
+  if (!current) {
+    if (meters.length > 0) return { ...base, left: "Reset since reading", window: null, reset: "Check again for the new window", tone: "unknown" };
+    return { ...base, left: "No reading", window: null, reset: "Reset unknown", tone: "unknown" };
+  }
+  const out = current.w.status === "rejected" || current.m.pct >= 100;
+  const reset = Number.isFinite(Date.parse(current.w.resetsAt ?? "")) ? current.m.resetText : "Reset unknown";
+  return {
+    ...base,
+    left: out ? "Out of usage" : `${100 - current.m.pct}% left`,
+    window: WINDOW_LABEL[current.w.window],
+    reset,
+    tone: out ? "out" : current.m.pct >= 80 ? "warn" : "ok"
+  };
+}
+
+/** The daily question, one row per engine: how much is left and when it comes back. */
+function UsageGlance({ accounts, now = Date.now() }: { accounts: AccountSnapshot[]; now?: number }) {
+  return (
+    <ul aria-label="Allowance by engine" className="px-1 pb-1" data-usage-glance>
+      {accounts.map((snap) => {
+        const a = engineAllowance(snap, now);
+        const color = a.tone === "out" ? "var(--color-danger-fg)" : a.tone === "warn" ? "var(--color-attention)" : undefined;
+        return (
+          <li key={a.agent} className="flex min-h-[44px] items-center justify-between gap-3 border-t border-hairline px-2 py-1.5 first:border-t-0" data-usage-engine={a.agent}>
+            <span className="min-w-0">
+              <span className="block truncate text-ui font-medium text-fg">{a.name}</span>
+              <span className="block truncate text-caption text-fg-3">{a.stale && a.tone !== "unknown" ? `Last reading · ${a.source}` : a.source}</span>
+            </span>
+            <span className="shrink-0 text-right">
+              <span className="block text-ui font-semibold tabular-nums" style={{ color }}>
+                {a.left}{a.window && <span className="font-normal text-fg-3"> · {a.window}</span>}
+              </span>
+              <span className="block text-caption text-fg-3">{a.reset}</span>
+            </span>
+          </li>
+        );
+      })}
+    </ul>
+  );
 }
 
 function EmptyMeters({ snap }: { snap: AccountSnapshot }) {
@@ -882,6 +948,9 @@ export function UsageHeaderPill({
     return () => window.clearInterval(t);
   }, []);
   const [open, setOpen] = useState(false);
+  // F45: on the phone the glance comes first and the full tables wait behind Details.
+  const [details, setDetails] = useState(false);
+  useEffect(() => { if (!open) setDetails(false); }, [open]);
   // Whatever asked for the popover gets the focus back when it closes.
   const opener = useRef<HTMLElement | null>(null);
   useEffect(() => {
@@ -1019,17 +1088,37 @@ export function UsageHeaderPill({
           }}
           className="menu anim-pop max-h-[var(--radix-popover-content-available-height)] w-[min(26rem,calc(100vw-24px))] overflow-y-auto p-1.5"
         >
-          <div className="menu-label">Usage across accounts</div>
-          <AccountUsageList
-            apply={state.apply}
-            accounts={state.accounts}
-            refreshing={state.refreshing}
-            onRefresh={(a) => void state.refresh(a)}
-            highlight={snap.agent}
-          />
-          <BackgroundSpend />
-          <GoogleAccountsSection state={state} />
-          <CapacitySection options={capacityOptions} busyId={capacityBusyId} onPick={onPickCapacity} />
+          {/* F45: an obvious way out on every device, not only a tap outside. */}
+          <div className="flex items-center justify-between gap-2">
+            <div className="menu-label">Usage across accounts</div>
+            <Popover.Close asChild>
+              <button type="button" aria-label="Close usage" className="btn-icon btn-icon-sm hit-44 shrink-0" data-usage-close>
+                <X className="h-4 w-4" aria-hidden />
+              </button>
+            </Popover.Close>
+          </div>
+          {phone && <UsageGlance accounts={state.accounts} />}
+          {phone && (
+            <button type="button" className="btn btn-ghost btn-sm mx-1 mb-1 min-h-[44px] w-[calc(100%-8px)] justify-between"
+              aria-expanded={details} onClick={() => setDetails((d) => !d)} data-usage-details>
+              {details ? "Hide details" : "Details"}
+              <ChevronDown className={`h-3.5 w-3.5 transition-transform ${details ? "rotate-180" : ""}`} aria-hidden />
+            </button>
+          )}
+          {(!phone || details) && (
+            <>
+              <AccountUsageList
+                apply={state.apply}
+                accounts={state.accounts}
+                refreshing={state.refreshing}
+                onRefresh={(a) => void state.refresh(a)}
+                highlight={snap.agent}
+              />
+              <BackgroundSpend />
+              <GoogleAccountsSection state={state} />
+              <CapacitySection options={capacityOptions} busyId={capacityBusyId} onPick={onPickCapacity} />
+            </>
+          )}
           <p className="px-3 pb-1.5 pt-1 text-caption leading-snug text-fg-3">
             Usage checks are free and send no prompt.
           </p>

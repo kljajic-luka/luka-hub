@@ -1,3 +1,5 @@
+import { trackHub } from "./reach.ts";
+
 const TOKEN_STORAGE_KEY = "luka_hub_token";
 
 export function getSavedToken(): string {
@@ -45,10 +47,11 @@ export class ApiError extends Error {
 }
 
 export async function apiJson<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(path, {
+  // Every answer says the hub is there; a slow or failed call starts one health check (F64).
+  const res = await trackHub(fetch(path, {
     ...init,
     headers: buildHeaders(init?.headers as Record<string, string> | undefined)
-  });
+  }));
   let data: (T & { error?: string }) | null = null;
   const text = await res.text();
   if (text) {

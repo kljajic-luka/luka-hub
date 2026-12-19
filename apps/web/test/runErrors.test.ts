@@ -76,3 +76,11 @@ it("separates Claude expiry from quota, outages and unreachable login", () => {
     expect(classifyRunError(message!, { agent: "claude" }).kind).toBe(kind);
   }
 });
+
+it("a browser's own word for a Mac that did not answer never blames the engine (F64)", () => {
+  for (const raw of ["Load failed", "Failed to fetch", "Lost connection to the hub; the agent keeps running on the server."]) {
+    const c = classifyRunError(raw, { agent: "claude" });
+    expect(c.kind).toBe("network");
+    expect(c.headline).not.toMatch(/claude/i);
+  }
+});

@@ -83,42 +83,77 @@ export function contextSummary(input: {
   return { percent, line: [used, files].filter(Boolean).join(" · ") };
 }
 
-export type HealthTone = "ok" | "warn" | "error";
+/** `unknown`: something the verdict needs was not read, so there is no verdict (F44). */
+export type HealthTone = "ok" | "warn" | "error" | "unknown";
 
 export interface HealthSummary {
   tone: HealthTone;
   /** One line: "All OK · 2 agents running", or the first problem in plain words. */
   line: string;
-  problems: { tone: Exclude<HealthTone, "ok">; text: string }[];
+  problems: { tone: Exclude<HealthTone, "ok" | "unknown">; text: string }[];
 }
 
 /**
  * Health is quiet when everything works (report 5.4): accounts and limits appear only when an
  * agent this thread uses is unavailable, a limit is active, the context is over 80% or a run
  * failed. Agents the thread doesn't use don't count as problems.
+ *
+ * ADR 0075 F44: the Mac connection, each engine's readiness and the usage readings are separate
+ * facts. A hub that does not answer is the one problem (the engines are then unknown, not down),
+ * an engine is named when it is the one in trouble, and "All OK" needs every fact it rests on:
+ * unread telemetry, or an engine the thread uses that the hub did not list, is no verdict.
  */
 export function healthSummary(input: {
-  agents: readonly AgentTelemetry[];
+  /** Null while the hub's telemetry was never read (or its read failed). */
+  agents: readonly AgentTelemetry[] | null;
   tools?: PersonalToolsSnapshot | null;
   activeAgentId?: string | null;
+  /** Engines with turns in this thread, besides the selected one. */
+  usedAgentIds?: readonly string[];
+  /** Claude's own sign-in reading: signed out or blocked is a problem, an unread one is not OK either. */
+  claudeSignIn?: string | null;
+  /** Whether the hub answers (F64): "Mac" on the iPhone, "Hub" in a Mac window. */
+  hub?: { kind: "ok" | "lost" | "back"; host: "Mac" | "Hub" };
   runningCount: number;
   threadError?: string | null;
   contextPercent?: number | null;
   now?: number;
 }): HealthSummary {
   const now = input.now ?? Date.now();
+  if (input.hub && input.hub.kind !== "ok") {
+    const text = input.hub.kind === "lost" ? `${input.hub.host} unreachable · engines not checked` : "Reconnected · checking";
+    return input.hub.kind === "lost"
+      ? { tone: "error", line: `${input.hub.host} unreachable`, problems: [{ tone: "error", text }] }
+      : { tone: "unknown", line: "Checking…", problems: [] };
+  }
+  const agents = input.agents ?? [];
   const problems: HealthSummary["problems"] = [];
   if (input.threadError) problems.push({ tone: "error", text: `Last run failed: ${input.threadError}` });
   if (input.tools?.gh.status === "blocked") problems.push({ tone: "error", text: `${input.tools.gh.name}: ${input.tools.gh.detail || "blocked"}` });
   // Guard alarms count for every agent, used here or not: they change how the hub signs in.
-  for (const a of input.agents) {
+  for (const a of agents) {
     for (const alert of a.alerts ?? []) problems.push({ tone: alert.level, text: `${alert.title}. ${alert.line}` });
   }
-  const active = input.agents.find((a) => a.id === input.activeAgentId);
-  if (active && !active.available) {
-    problems.push({ tone: "warn", text: `${active.displayName} is unavailable${active.unavailableReason ? `: ${active.unavailableReason}` : ""}` });
+  const used = [...new Set([input.activeAgentId, ...(input.usedAgentIds ?? [])].filter((id): id is string => Boolean(id)))];
+  let unlisted = false;
+  let signInUnknown = false;
+  for (const id of used) {
+    const a = agents.find((x) => x.id === id);
+    if (!a) {
+      unlisted ||= input.agents !== null;
+      continue;
+    }
+    if (!a.available) {
+      problems.push({ tone: "warn", text: `${a.displayName} is unavailable${a.unavailableReason ? `: ${a.unavailableReason}` : ""}` });
+    } else if (a.readinessError) {
+      problems.push({ tone: "warn", text: `${a.displayName} is not ready: ${a.readinessError}` });
+    }
+    if (id === "claude" && (input.claudeSignIn === "missing" || input.claudeSignIn === "blocked")) {
+      problems.push({ tone: "warn", text: input.claudeSignIn === "blocked" ? "Claude: use your personal account" : "Claude is signed out" });
+    }
+    signInUnknown ||= id === "claude" && input.claudeSignIn === "unknown";
   }
-  for (const a of input.agents) {
+  for (const a of agents) {
     const until = a.lastCooldownUntil ? Date.parse(a.lastCooldownUntil) : NaN;
     if (a.lastStatus === "rate_limited" && Number.isFinite(until) && until > now) {
       const at = new Date(until).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -132,6 +167,10 @@ export function healthSummary(input: {
     const first = problems.find((p) => p.tone === tone)!;
     return { tone, line: first.text, problems };
   }
+  // Nothing wrong is not the same as all checked.
+  if (input.agents === null) return { tone: "unknown", line: "Checking…", problems };
+  if (unlisted) return { tone: "unknown", line: "Engine status unknown", problems };
+  if (signInUnknown) return { tone: "unknown", line: "Claude sign-in not checked", problems };
   const running = input.runningCount > 0 ? ` · ${plural(input.runningCount, "agent")} running` : "";
   return { tone: "ok", line: `All OK${running}`, problems };
 }

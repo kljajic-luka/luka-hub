@@ -1,4 +1,4 @@
-import { ArrowDown } from "lucide-react";
+import { ArrowDown, RotateCw } from "lucide-react";
 import { createContext, useEffect, useRef, useState, type ReactNode } from "react";
 import type { CalmStatus as Status } from "../../utils/calmStatus.ts";
 
@@ -27,6 +27,8 @@ interface CalmStatusProps {
   returned?: { id: string; announce: string } | null;
   /** A run was sent a moment ago: until this time the slot shows nothing new (ADR 0066 decision 5). */
   quietUntil?: number | null;
+  /** The hub does not answer: Try again checks the connection and nothing else (F64). */
+  retry?: { run: () => void; checking: boolean } | null;
 }
 
 /**
@@ -34,7 +36,7 @@ interface CalmStatusProps {
  * It says a status once, when the status becomes it; the clock is never read out. Results from
  * a time away have a region of their own, so they never make the thread's status repeat itself.
  */
-export function CalmStatus({ status, onHosts, action, down, onExtra, returned, quietUntil }: CalmStatusProps) {
+export function CalmStatus({ status, onHosts, action, down, onExtra, returned, quietUntil, retry }: CalmStatusProps) {
   const [step, setStep] = useState<HTMLElement | null>(null);
   const [stall, setStall] = useState<HTMLElement | null>(null);
   const [tick, setTick] = useState(0);
@@ -70,6 +72,22 @@ export function CalmStatus({ status, onHosts, action, down, onExtra, returned, q
         {status.extra && (
           <button type="button" className="calm-status-line calm-status-extra pointer-events-auto" onClick={onExtra ?? undefined}>
             <span className="truncate">{status.extra}</span>
+          </button>
+        )}
+      </>
+    );
+  } else if (status.kind === "unreachable") {
+    line = (
+      <>
+        <span className="calm-status-line" data-hub-reach>
+          <span className="truncate">{status.text}</span>
+        </span>
+        {retry && (
+          <button type="button" className="calm-status-retry pointer-events-auto" disabled={retry.checking}
+            aria-label={retry.checking ? "Checking the connection" : "Try again: check the connection"}
+            onClick={retry.run}>
+            <RotateCw className="calm-status-retry-icon h-4 w-4 shrink-0" strokeWidth={2.25} aria-hidden />
+            <span className="calm-status-retry-text">{retry.checking ? "Checking…" : "Try again"}</span>
           </button>
         )}
       </>

@@ -34,6 +34,11 @@ export interface AgentTelemetry extends AgentSummary {
   lastUsedAt: string | null;
   pendingCount: number;
   statusLabel: string;
+  /**
+   * The engine's command is there but its own check failed (S12: Codex's app-server exited), in
+   * the hub's words. An older hub leaves it out.
+   */
+  readinessError?: string | null;
 }
 
 /** Where a thread's persona turns run (ADR 0041). Null = the fast local default. */

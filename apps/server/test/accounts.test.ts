@@ -562,3 +562,47 @@ describe("Codex account (kickoff slice 2)", () => {
     expect(snap.selection).toEqual({ model: "gpt-6.1-terra", effort: "medium" });
   });
 });
+
+describe("Health and Usage agree on Codex (S12)", () => {
+  it("telemetry stops saying Ready once Codex's own read says its server exited", async () => {
+    const root = await tmpDir();
+    let exited = true;
+    const { service } = await makeService({
+      codexRead: async () => {
+        if (exited) throw new Error("Codex app-server exited before it answered (code 1)\n  at stderr line two");
+        return { rateLimits: CODEX_LIMITS, models: CODEX_MODELS, accountType: "chatgpt" };
+      }
+    });
+    // A controlled engine: the command is there (`--version` works), its app-server is not.
+    const codex = { id: "codex", displayName: "Codex", capabilities: [], stub: false, mode: "cli", available: async () => true };
+    const { server, db } = createAppServer({
+      adapters: [codex as never],
+      brainDir: path.join(root, "brain"),
+      projectsRoot: path.join(root, "projects"),
+      accounts: service
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    cleanups.push(async () => {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      db.close();
+    });
+    const addr = server.address();
+    if (!addr || typeof addr === "string") throw new Error("no address");
+    const base = `http://127.0.0.1:${addr.port}`;
+    const codexRow = async () => ((await (await fetch(`${base}/api/telemetry`)).json()) as {
+      agents: Array<{ id: string; available: boolean; statusLabel: string; readinessError: string | null }>;
+    }).agents.find((a) => a.id === "codex")!;
+
+    // Before any read, the hub knows nothing against Codex.
+    expect(await codexRow()).toMatchObject({ statusLabel: "Ready", readinessError: null });
+    // Usage reads it and shows the error...
+    const usage = (await (await fetch(`${base}/api/accounts`)).json()) as { accounts: Array<{ agent: string; quota: { error?: string } }> };
+    expect(usage.accounts.find((a) => a.agent === "codex")?.quota.error).toMatch(/app-server exited/);
+    // ...and Health says the same, in one line, with the command still available.
+    expect(await codexRow()).toMatchObject({ available: true, statusLabel: "Not ready", readinessError: "Codex app-server exited before it answered (code 1)" });
+
+    exited = false;
+    await service.refresh("codex");
+    expect(await codexRow()).toMatchObject({ statusLabel: "Ready", readinessError: null });
+  });
+});

@@ -16,11 +16,14 @@
  *   node ops/qa/iphone-sim.mjs --reading follow       a resting finger mid-reply (11b, ReadingUITests); `words` for split words and a code fence
  *   node ops/qa/iphone-sim.mjs --finish               the wait, queue, finish and sheets of one replayed turn (session 12, WaitingUITests); --web as below
  *   node ops/qa/iphone-sim.mjs --reading follow --web /path/to/dist   the same page from another web build (before and after)
+ *   node ops/qa/iphone-sim.mjs --hub-loss             losing the Mac (session 15, HubLossUITests): the tests pause and refuse the
+ *                                                    throwaway hub through a control URL and count every send that reaches it
  *   node ops/qa/iphone-sim.mjs --device "iPhone 17" --out /tmp/shots --appearance dark
  *
  * What it does: builds the web app if stale, boots this checkout's hub on a free port with
  * sample data and a replayed Antigravity stream (no real agent runs), builds the app for
- * testing, lets the scratch build load plain http from this Mac (`NSAllowsLocalNetworking`,
+ * testing, points the scratch build's own default address at a dead loopback port (every launch
+ * passes -hubURL), lets the scratch build load plain http from this Mac (`NSAllowsLocalNetworking`,
  * never committed), and runs XCUITest on a simulator of its own. Screenshots land in --out.
  * It never touches the live hub or a real device.
  */
@@ -35,6 +38,8 @@ import { cleanGitEnv, liveHub } from "./changes/live.mjs";
 import { bootHub, ensureBuild, ROOT } from "./hub.mjs";
 import { writeLongStream, writeReadingStream } from "./fixtures/longStream.mjs";
 import { writeFixture as writeFinishStream } from "./scripts/waiting-finish.mjs";
+import { lossProxy, pauseHub, resumeHub } from "./lossProxy.mjs";
+import http from "node:http";
 
 const BUNDLE_ID = "com.kljajicluka.lukahub";
 const DEFAULT_DEVICE = "LukaHub-QA";
@@ -50,6 +55,8 @@ function parseArgs(argv) {
     else if (a === "--reading") o.reading = next();
     else if (a === "--web") o.web = next();
     else if (a === "--finish") o.finish = true;
+    else if (a === "--hub-loss") o.hubLoss = true;
+    else if (a === "--old-page") o.oldPage = true;
     else if (a === "--boundary") o.boundary = true;
     else if (a === "--content-size") o.contentSize = next();
     else if (a === "--reduce-motion") o.reduceMotion = true;
@@ -115,18 +122,47 @@ function applyAccessibility(udid, o) {
   sh("xcrun", ["simctl", "bootstatus", udid, "-b"]);
 }
 
+// The built app's own address when a launch carries no -hubURL: a loopback port nothing answers,
+// on every launch, so no run can reach a live hub (iPhone audit isolation). Tests pass -hubURL.
+const DEAD_DEFAULT_URL = "http://127.0.0.1:9";
+
 function patchForLocalHttp(app, base) {
   const plist = path.join(app, "Info.plist");
-  // A cold URL launch may not carry XCUITest's launch arguments. Keep the
-  // scratch app on its disposable server even then.
   if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(base)) throw new Error("Expected a local QA hub");
-  sh("/usr/libexec/PlistBuddy", ["-c", `Set :LukaHubDefaultURL ${base}`, plist]);
+  const fallback = DEAD_DEFAULT_URL;
+  sh("/usr/libexec/PlistBuddy", ["-c", `Set :LukaHubDefaultURL ${fallback}`, plist]);
   const buddy = (c) => spawnSync("/usr/libexec/PlistBuddy", ["-c", c, plist]);
   buddy("Add :NSAppTransportSecurity dict");
   buddy("Add :NSAppTransportSecurity:NSAllowsLocalNetworking bool true");
   const widget = path.join(app, "PlugIns", "LukaHubWidget.appex");
   if (fs.existsSync(widget)) sh("codesign", ["-f", "-s", "-", widget]);
   sh("codesign", ["-f", "-s", "-", app]);
+  const set = sh("/usr/libexec/PlistBuddy", ["-c", "Print :LukaHubDefaultURL", plist]).trim();
+  if (set !== fallback) throw new Error(`LukaHubDefaultURL is ${set}, not ${fallback}`);
+  console.log(`iphone-sim: LukaHubDefaultURL ${set} (verified, re-signed)`);
+}
+
+/**
+ * Session 15: the UI tests lose the Mac on purpose through this URL. Only the throwaway hub's
+ * own process is paused; "refuse" closes the counting proxy's port as a stopped hub would.
+ */
+async function lossControl(hub, proxy) {
+  const server = http.createServer(async (req, res) => {
+    const action = (req.url ?? "").replace(/^\//, "").split("?")[0];
+    try {
+      if (action === "pause") pauseHub(hub.child);
+      else if (action === "resume") resumeHub(hub.child);
+      else if (action === "refuse") await proxy.refuse();
+      else if (action === "open") await proxy.open();
+      else if (action !== "counts") return res.writeHead(404).end();
+      console.log(`iphone-sim: control ${action}`);
+      res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ ...proxy.counts, refusing: proxy.refusing }));
+    } catch (err) {
+      res.writeHead(500).end(String(err));
+    }
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  return { url: `http://127.0.0.1:${server.address().port}`, close: () => server.close() };
 }
 
 const FAKE_ENGINES = [
@@ -173,10 +209,14 @@ async function main() {
 
   let hub = null;
   let scratch;
+  let loss = null;
+  let control = null;
   const env = { ...process.env };
   const only = [...o.only];
   if (o.unit) {
     only.push("LukaHubTests");
+    // The unit tests run inside the app, which loads its default address at launch: never the live hub.
+    patchForLocalHttp(path.join(o.derived, "Build", "Products", "Debug-iphonesimulator", "Luka Hub.app"), DEAD_DEFAULT_URL);
     // The unit tests cannot start in the app that a UI run left behind ("No such process").
     spawnSync("xcrun", ["simctl", "boot", udid]);
     sh("xcrun", ["simctl", "bootstatus", udid, "-b"]);
@@ -192,6 +232,7 @@ async function main() {
       only.push(`ReadingUITests/${o.reading === "follow" ? "testRestingFingerHoldsTheLineUntilJumpToLatest" : "testStreamedWordsCodeLabelAndLastFragment"}`);
     }
     if (o.finish && only.length === 0) only.push("WaitingUITests");
+    if (o.hubLoss && only.length === 0) only.push("HubLossUITests");
     cleanGitEnv();
     if (o.calm) {
       if (!["legacy", "idle", "active", "attention"].includes(o.calm)) throw new Error("--calm needs legacy, idle, active or attention");
@@ -219,6 +260,15 @@ async function main() {
       hub = await liveHub(scratch, { [fake.option]: true, realImages: true });
       env[fake.env] = "1";
       if (!(fake.keepOnly && only.length > 0)) only.splice(0, only.length, ...fake.tests);
+    } else if (o.hubLoss) {
+      // A long replayed run, its own connection per request (a paused hub drops idle kept-alive ones).
+      const replay = writeLongStream(path.join(scratch, "loss-stream.jsonl"), { seconds: 120, wordsPerSecond: 5, toolEvery: 4, edits: true });
+      hub = await liveHub(scratch, { agyReplay: replay, freshConnections: true, ...(o.web ? { webDist: o.web } : {}) });
+      loss = await lossProxy(hub.base);
+      control = await lossControl(hub, loss);
+      env.TEST_RUNNER_QA_CONTROL_URL = control.url;
+      // With --web pointing at a build from before session 15: the older page's own fallback.
+      if (o.oldPage) env.TEST_RUNNER_QA_OLD_PAGE = "1";
     } else if (o.finish) {
       // One turn with a read, an edit and the tests, slow enough to queue a follow-up by hand.
       const replay = path.join(scratch, "finish-stream.jsonl");
@@ -227,19 +277,20 @@ async function main() {
       env.TEST_RUNNER_QA_FINISH = "1";
     } else hub = await liveHub(scratch, { agyReplay, ...(o.web ? { webDist: o.web } : {}) });
     const { threads } = await (await fetch(`${hub.base}/api/threads`)).json();
-    patchForLocalHttp(path.join(o.derived, "Build", "Products", "Debug-iphonesimulator", "Luka Hub.app"), hub.base);
+    const base = loss ? loss.url : hub.base;
+    patchForLocalHttp(path.join(o.derived, "Build", "Products", "Debug-iphonesimulator", "Luka Hub.app"), base);
     spawnSync("xcrun", ["simctl", "boot", udid]);
     sh("xcrun", ["simctl", "bootstatus", udid, "-b"]);
     spawnSync("xcrun", ["simctl", "ui", udid, "appearance", o.appearance === "dark" ? "dark" : "light"]);
     applyAccessibility(udid, o);
     // A clean app each run: no drafts or last thread from an earlier run.
     spawnSync("xcrun", ["simctl", "uninstall", udid, BUNDLE_ID]);
-    env.TEST_RUNNER_QA_HUB_URL = hub.base;
+    env.TEST_RUNNER_QA_HUB_URL = base;
     env.TEST_RUNNER_QA_THREADS = threads.map((t) => `${t.title}=${t.id}`).join("|");
     env.TEST_RUNNER_QA_SHOTS_DIR = out;
     // The sample thread's own folder: the Changes tests edit files there, as an agent would.
     if (!o.calm) env.TEST_RUNNER_QA_FOLDER = hub.threads.A.cwd;
-    console.log(`iphone-sim: QA hub at ${hub.base}`);
+    console.log(`iphone-sim: QA hub at ${base}`);
   }
 
   try {
@@ -253,11 +304,14 @@ async function main() {
     );
     const log = `${run.stdout}\n${run.stderr}`;
     fs.writeFileSync(path.join(out, "xcodebuild-test.log"), log);
-    const lines = log.split("\n").filter((l) => /Test Case .*(passed|failed)|error:|(F[45]|S4|CALM|NAV)-PROOF|XCTAssert|timed out|Executed \d+ tests/.test(l));
+    const lines = log.split("\n").filter((l) => /Test Case .*(passed|failed)|error:|(F[45]|S4|CALM|NAV|LOSS)-PROOF|XCTAssert|timed out|Executed \d+ tests/.test(l));
     console.log(lines.join("\n"));
     console.log(run.status === 0 ? "iphone-sim: PASS" : `iphone-sim: FAIL (see ${path.join(out, "xcodebuild-test.log")})`);
     return run.status ?? 1;
   } finally {
+    if (hub) resumeHub(hub.child);
+    control?.close();
+    loss?.close();
     hub?.child.kill("SIGKILL");
     if (o.calm && scratch) fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 4 });
   }

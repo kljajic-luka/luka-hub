@@ -3,9 +3,14 @@
 import type { AgentActivityItem } from "../types.ts";
 import { companionDoneText, companionFailedText } from "./companionEvents.ts";
 
-export type CalmStatusKind = "idle" | "working" | "needs-you" | "done" | "failed";
+export type CalmStatusKind = "idle" | "working" | "needs-you" | "done" | "failed" | "unreachable";
 
 export interface CalmStatusInput {
+  /**
+   * The hub does not answer (ADR 0073 F64 A): its one line, from `reachLine`. It leads, because
+   * every other status was read from the hub and may have changed since.
+   */
+  hub?: { text: string; announce: string } | null;
   streaming: boolean;
   activity: readonly AgentActivityItem[];
   /** The last run failed and nothing has replaced it. */
@@ -60,6 +65,7 @@ export function calmFailedText(activity: readonly AgentActivityItem[]): string {
  * of them.
  */
 export function calmStatus(input: CalmStatusInput): CalmStatus {
+  if (input.hub) return { kind: "unreachable", text: input.hub.text, announce: input.hub.announce };
   if (input.streaming) return { kind: "working", text: "Working", announce: "Working" };
   if (input.hasError) {
     if (input.errorRecoverable) return { kind: "needs-you", text: "Needs you · Run paused", announce: "Needs you. The run paused." };

@@ -4,6 +4,7 @@ import type { HandoffOptions } from "../types/messages.ts";
 import type { RunSnapshotWithState, StreamEvent } from "../types/runs.ts";
 import type { ThreadMode } from "../types/workspace.ts";
 import { ApiError, apiJson, buildHeaders, readErrorBody } from "./client.ts";
+import { noteHubAnswer, trackHub } from "./reach.ts";
 
 interface SseFrame {
   type: StreamEvent["type"];
@@ -72,6 +73,7 @@ export async function* readSseFrames(res: Response, signal?: AbortSignal, stallM
         break;
       }
       watchdog.heard();
+      noteHubAnswer();
       buffer += decoder.decode(value, { stream: true });
 
       const frames = buffer.split("\n\n");
@@ -165,10 +167,10 @@ async function* followRun(
       await waitUntilVisible(signal);
       if (signal?.aborted) return;
       try {
-        response = await fetch(`/api/runs/${encodeURIComponent(runId)}/stream?after=${lastSeq}`, {
+        response = await trackHub(fetch(`/api/runs/${encodeURIComponent(runId)}/stream?after=${lastSeq}`, {
           headers: buildHeaders(),
           signal
-        });
+        }));
       } catch (err) {
         if ((err as Error).name === "AbortError") return;
         response = null;
@@ -251,12 +253,13 @@ export async function* streamChat(
   } & HandoffOptions,
   signal?: AbortSignal
 ): AsyncIterable<StreamEvent> {
-  const res = await fetch("/api/chat/stream", {
+  // Sent once. A lost answer is never sent again from here: the app reconciles by clientSendId.
+  const res = await trackHub(fetch("/api/chat/stream", {
     method: "POST",
     headers: buildHeaders(),
     body: JSON.stringify(req),
     signal
-  });
+  }));
   if (!res.ok || !res.body) {
     const { text, body } = await readErrorBody(res);
     throw new ApiError(res.status, text || `Stream failed (${res.status})`, body);

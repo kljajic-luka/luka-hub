@@ -21,7 +21,8 @@ export function ThreadTitleMenu({
   onSearch,
   longPress
 }: {
-  phone?: { usage: string | null; nativeRename: boolean };
+  /** ADR 0075 F30: on the phone the title stands alone; usage warns beside the engine. */
+  phone?: { nativeRename: boolean };
   project: string;
   /** Null on a thread that has no message yet: there is nothing to rename or pin. */
   thread: { id: string; title: string; pinned: boolean } | null;
@@ -142,7 +143,7 @@ export function ThreadTitleMenu({
           }}
           style={phone ? { minHeight: 44, justifyContent: "center" } : undefined}
           aria-label={phone && thread
-            ? `${thread.title}${phone.usage ? " " + phone.usage : ""}. ${project}. Thread menu`
+            ? `${thread.title}. ${project}. Thread menu`
             : `${thread ? `${project} / ${thread.title}` : project}. Thread menu`}
           title={thread ? thread.title : "Thread menu"}
           className="calm-title thread-header-vt group flex min-w-0 flex-1 items-center gap-1.5 rounded-md text-left transition-colors hover:bg-surface-hover data-[state=open]:bg-surface-hover sm:flex-initial"
@@ -154,7 +155,6 @@ export function ThreadTitleMenu({
               <span className="min-w-0 truncate text-ui font-semibold text-fg sm:max-w-[420px]">{thread.title}</span>
             </>
           )}
-          {phone?.usage && <span className="shrink-0 text-meta text-fg-2">{" "}{phone.usage}</span>}
           <ChevronDown className="h-3.5 w-3.5 shrink-0 text-fg-3" aria-hidden />
         </button>
       }

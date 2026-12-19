@@ -118,7 +118,7 @@ export function createAppServer(deps: AppServerDeps) {
   registerPrRoutes(routeInfra, { resolveRepoGitDir: worktreeRoutes.checkout.resolveRepoGitDir, notifications, prRunner: deps.prRunner });
   registerNotificationRoutes(routeInfra, notifications);
   brain.registerSyncRoutes();
-  registerTelemetryRoutes(routeInfra, { ...hub, grokDropPoller: t.grokDropPoller });
+  registerTelemetryRoutes(routeInfra, { ...hub, grokDropPoller: t.grokDropPoller, accounts: deps.accounts });
   registerWatchRoutes(app, deps.watch);
   const { builder, company, routes: companyRoutes } = createCompanyServices(deps, db, () => Boolean(updater?.isUpdating()));
   registerCompanyRoutes(app, companyRoutes);

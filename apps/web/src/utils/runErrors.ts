@@ -205,7 +205,8 @@ export function classifyRunError(rawError: string, ctx: RunErrorContext = {}): F
     };
   }
 
-  if (/(timed out|timeout|econnrefused|econnreset|network|fetch failed)/i.test(low)) {
+  // WebKit says "Load failed" and Chromium "Failed to fetch" when the Mac does not answer: never the engine's fault (F64).
+  if (/(timed out|timeout|econnrefused|econnreset|network|fetch failed|failed to fetch|load failed|lost connection to the hub)/i.test(low)) {
     return {
       kind: "network",
       headline: "The connection dropped mid-run",

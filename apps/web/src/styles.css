@@ -1769,6 +1769,39 @@ button.calm-status-line:hover {
 .calm-status[data-calm-status="done"] .calm-status-line {
   color: var(--color-success-fg);
 }
+/* ADR 0075 F30: the usage warning beside the engine, never by the title. */
+.calm-engine-usage {
+  color: var(--color-attention);
+  font-variant-numeric: tabular-nums;
+}
+/* The hub does not answer (F64): one plain line and a connectivity check beside it. */
+.calm-status[data-calm-status="unreachable"] .calm-status-line {
+  color: var(--color-fg);
+}
+.calm-status-retry {
+  display: inline-flex;
+  flex-shrink: 0;
+  min-height: 28px;
+  align-items: center;
+  gap: 5px;
+  padding: 0 10px;
+  border-radius: 9999px;
+  font-size: var(--text-ui);
+  font-weight: 500;
+  color: var(--color-accent-fg);
+}
+.calm-status-retry:hover:not(:disabled) {
+  background: var(--color-surface-hover);
+}
+.calm-status-retry:disabled {
+  color: var(--color-fg-2);
+}
+@media (pointer: coarse) {
+  .calm-status-retry {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
 .calm-lane.is-plain .calm-step:empty + .calm-step-fallback,
 .calm-lane.is-plain .calm-status-line {
   border: 1px solid var(--color-hairline-strong);

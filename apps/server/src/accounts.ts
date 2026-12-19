@@ -938,6 +938,18 @@ export class AccountsService {
     this.recordWindows("antigravity", reading.group, reading.windows, reading.at, String(slot) as AgyKey);
   }
 
+  /**
+   * S12: an engine whose command is there but whose own last read failed (Codex's app-server
+   * exited), in one short line, or null. Never runs a read: telemetry shows what Usage last saw.
+   */
+  readinessError(agent: string): string | null {
+    if (agent !== "codex") return null;
+    const error = this.codexCatalog?.value.error;
+    if (!error) return null;
+    const line = error.split("\n")[0]!.trim();
+    return line.length > 160 ? `${line.slice(0, 159).trimEnd()}…` : line;
+  }
+
   /** What the last account read said about the Codex sign-in, without a new read; null before the first one. */
   codexSignedInSeen(): boolean | null {
     const catalog = this.codexCatalog?.value;

@@ -4,6 +4,8 @@ import type { InspectorToggleSource } from "../../components/inspector/useInspec
 import { Suspense, useMemo, type RefObject, type SetStateAction } from "react";
 import { getAgentVisual, resolveThreadContextUsage } from "../../utils/format.ts";
 import { changesSummary, contextSummary, healthSummary } from "../../utils/inspectorOverview.ts";
+import { useHubReach } from "../../hooks/useHubReach.ts";
+import { useClaudeConnection } from "../../components/ClaudeConnection.tsx";
 import { turnPersonaFor } from "../../utils/personas.ts";
 import { hapticFor } from "../../utils/haptics.ts";
 import { playSound } from "../../utils/sounds.ts";
@@ -80,9 +82,13 @@ interface UseInspectorPanelInputs {
   openOutputPreview: (out: RunOutputRecord) => Promise<void>;
   toggleTheme: () => void;
   setTelemetry: (value: SetStateAction<TelemetryPayload | null>) => void;
+  /** Where the hub runs as Luka sees it: "Mac" from the iPhone, "Hub" in a Mac window (F44). */
+  hubHost: "Mac" | "Hub";
 }
 
-export function useInspectorPanel({ activeWorkspace, activeThread, selectedAgent, activeAccountModel, telemetry, activeRuns, activeWorkspaceId, activeThreadId, threadStatuses, selectedChanges, shownChanges, threads, runsByThreadRef, updateQueuedPrompts, selectedPersona, showToast, mainFolder, chooseMainFolder, changesScope, chooseScope, reviewFocus, inspectorLayoutMode, reloadChanges, busy, gitError, openDiffDrawer, gitStatus, contextData, messages, refreshAll, inspector, openChanges, draftsByThreadRef, draftKeyRef, handleEditResend, closeMobileInspector, decisions, lessons, decisionsSource, lessonsSource, inspectorFiles, filesNoThread, reviewItems, brainSyncStatus, brainSyncBusy, lastBrainSyncResult, identity, theme, alwaysEdit, handleSyncBrain, setCaptureDraft, setCaptureModalOpen, setDecisionModalTopic, setDecisionModalOpen, setDistillSheetOpen, openOutputPreview, toggleTheme, setTelemetry }: UseInspectorPanelInputs) {
+export function useInspectorPanel({ activeWorkspace, activeThread, selectedAgent, activeAccountModel, telemetry, activeRuns, activeWorkspaceId, activeThreadId, threadStatuses, selectedChanges, shownChanges, threads, runsByThreadRef, updateQueuedPrompts, selectedPersona, showToast, mainFolder, chooseMainFolder, changesScope, chooseScope, reviewFocus, inspectorLayoutMode, reloadChanges, busy, gitError, openDiffDrawer, gitStatus, contextData, messages, refreshAll, inspector, openChanges, draftsByThreadRef, draftKeyRef, handleEditResend, closeMobileInspector, decisions, lessons, decisionsSource, lessonsSource, inspectorFiles, filesNoThread, reviewItems, brainSyncStatus, brainSyncBusy, lastBrainSyncResult, identity, theme, alwaysEdit, handleSyncBrain, setCaptureDraft, setCaptureModalOpen, setDecisionModalTopic, setDecisionModalOpen, setDistillSheetOpen, openOutputPreview, toggleTheme, setTelemetry, hubHost }: UseInspectorPanelInputs) {
+  const reachKind = useHubReach().kind;
+  const claudeSignIn = useClaudeConnection()?.status.state ?? null;
   const inspectorOverview = useMemo(() => {
     const isRepo = activeWorkspace.kind === "repo";
     const usage = resolveThreadContextUsage(activeThread ?? null, selectedAgent, activeAccountModel);
@@ -99,9 +105,13 @@ export function useInspectorPanel({ activeWorkspace, activeThread, selectedAgent
       changes: changesSummary(isRepo ? selectedChanges : null, isRepo ? shownChanges.changes : null),
       context,
       health: healthSummary({
-        agents: telemetry?.agents ?? [],
+        agents: telemetry ? telemetry.agents : null,
         tools: telemetry?.tools ?? null,
         activeAgentId: selectedAgent,
+        // ADR 0075 F44: the engines this thread uses now, the Mac's connection and Claude's sign-in, apart.
+        usedAgentIds: runningRuns.filter((r) => r.threadId === activeThreadId).map((r) => r.agent),
+        claudeSignIn,
+        hub: { kind: reachKind, host: hubHost },
         runningCount: running,
         threadError: threadStatus?.status === "error" ? (threadStatus.reason ?? "unknown error") : null,
         contextPercent: context.percent
@@ -113,7 +123,7 @@ export function useInspectorPanel({ activeWorkspace, activeThread, selectedAgent
         startedAt: r.startedAt
       }))
     };
-  }, [activeWorkspace.kind, activeThread, selectedAgent, activeAccountModel, telemetry, activeRuns, activeWorkspaceId, activeThreadId, threadStatuses, selectedChanges, shownChanges.changes, threads]);
+  }, [activeWorkspace.kind, activeThread, selectedAgent, activeAccountModel, telemetry, activeRuns, activeWorkspaceId, activeThreadId, threadStatuses, selectedChanges, shownChanges.changes, threads, reachKind, claudeSignIn, hubHost]);
 
   // Review comments go to the agent as one turn (ADR 0048 D4): through the queue, so they wait
   // behind a running turn and go out at once when the thread is idle.

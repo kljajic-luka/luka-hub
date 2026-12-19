@@ -95,11 +95,14 @@ async function waitHealthy(base, child, ms = 40_000) {
 
 /** Give scratch browsers and native probes an authenticated URL. The daemon's
  * own HTTP listener still requires its per-fixture bearer credential. */
-async function serveFixture(port, token, child) {
+async function serveFixture(port, token, child, { freshConnections = false } = {}) {
   const proxy = http.createServer((req, res) => {
     const upstream = http.request({
       host: "127.0.0.1",
       port,
+      // A paused hub (M08) closes its idle kept-alive sockets the moment it resumes, under a
+      // request it never read. A phone's request arrives on its own connection.
+      ...(freshConnections ? { agent: false } : {}),
       method: req.method,
       path: req.url,
       headers: { ...req.headers, authorization: `Bearer ${token}` }
@@ -238,7 +241,7 @@ export async function bootHub(scratch, o) {
   let base;
   try {
     await waitHealthy(`http://127.0.0.1:${port}`, child);
-    base = await serveFixture(port, token, child);
+    base = await serveFixture(port, token, child, { freshConnections: Boolean(o.freshConnections) });
   } catch (err) {
     child.kill("SIGKILL");
     const tail = fs.existsSync(logFile) ? fs.readFileSync(logFile, "utf8").slice(-1200) : "";
