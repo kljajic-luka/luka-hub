@@ -1,8 +1,9 @@
 import * as Popover from "@radix-ui/react-popover";
-import { ArrowRight, Check, ChevronDown, ChevronLeft, ChevronUp, HelpCircle, Send, X } from "lucide-react";
-import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { ArrowRight, Check, ChevronDown, ChevronLeft, ChevronUp, HelpCircle, Loader2, Send, X } from "lucide-react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import type { InteractiveQuestion } from "../../types.ts";
 import { useQuestionDraft } from "../../utils/questionDrafts.ts";
+import { AnswerNotStored, NOT_STORED, replyPanelNote, type ReplyCheck } from "../../utils/replyArrival.ts";
 import { answerOf, cardPayload, fillBlanks, formatAnswerReply, ownAnswerName, withOwnAnswer } from "../../utils/questionCard.ts";
 import type { BarAnswerHost } from "../../hooks/useBarAnswer.ts";
 import { hapticFor } from "../../utils/haptics.ts";
@@ -39,6 +40,14 @@ export interface QuestionFlowProps {
   micPlace?: string;
   /** Takes the keyboard when it first appears and nothing else has it. */
   autoFocus?: boolean;
+  /**
+   * The card in the thread after a send the hub never acknowledged (ADR 0079 decision 3):
+   * `checking` and `failed` hold the options and Send back until the thread says where the answer
+   * went; `missing`: it never arrived, so the picks stay with a word that nothing was stored.
+   */
+  check?: ReplyCheck | null;
+  /** Reads the thread again after a failed check; never sends. */
+  onRetryCheck?: () => void;
 }
 
 function focusComposer(): boolean {
@@ -66,14 +75,17 @@ export function QuestionFlow({
   answerInBar,
   onClose,
   micPlace = "a question",
-  autoFocus = false
+  autoFocus = false,
+  check = null,
+  onRetryCheck
 }: QuestionFlowProps) {
   const [draft, updateDraft] = useQuestionDraft(messageId);
   const dock = variant === "dock";
   const [folded, setFolded] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [sendingTo, setSendingTo] = useState<string | null>(null);
-  const [submitError, setSubmitError] = useState<string | null>(null);
+  /** Why the last Send did not go; `calm`: the hub was checked and holds nothing, so no alarm. */
+  const [submitError, setSubmitError] = useState<{ text: string; calm: boolean } | null>(null);
   const [filter, setFilter] = useState("");
   const [micPhase, setMicPhase] = useState<QuestionMicControl["phase"]>("idle");
   const micBusy = micPhase !== "idle";
@@ -84,6 +96,15 @@ export function QuestionFlow({
   const rootRef = useRef<HTMLDivElement>(null);
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   const baseId = useId();
+  const retryRef = useRef<HTMLButtonElement>(null);
+  /** One press, one answer: while an unconfirmed send is checked nothing here can send it again. */
+  const held = check === "checking" || check === "failed";
+  // The Send that was pressed is gone: Retry takes the keyboard unless something else has it.
+  useEffect(() => {
+    if (check !== "failed") return;
+    const active = document.activeElement;
+    if (!active || active === document.body || rootRef.current?.contains(active)) retryRef.current?.focus({ preventScroll: true });
+  }, [check]);
   // The microphone is disabled while it starts and transcribes, so a failure leaves the keyboard
   // nowhere: Esc and typing would stop working. The field, with the typed words, takes it back.
   useEffect(() => {
@@ -107,7 +128,7 @@ export function QuestionFlow({
   const review = screen === "review";
   const editing = screen === "edit";
   const current = questions[index]!;
-  const disabled = busy || submitting;
+  const disabled = busy || submitting || held;
   const canFill = questions.some((q, i) => !answered[i] && q.options.some((o) => o.recommended));
   const focusNext = useRef<"option" | "review" | "field" | null>(null);
   const submitLock = useRef(false);
@@ -222,7 +243,7 @@ export function QuestionFlow({
       return null;
     } catch (err) {
       const message = err instanceof Error ? err.message : "Could not send the answers.";
-      setSubmitError(message);
+      setSubmitError({ text: message, calm: err instanceof AnswerNotStored });
       return message;
     } finally {
       submitLock.current = false;
@@ -377,7 +398,7 @@ export function QuestionFlow({
           <span className={`mr-auto min-w-0 truncate ${dock ? "text-ui font-semibold text-fg" : "text-fg-2"}`} title={heading}>
             {folded ? "Decision needed" : heading}
           </span>
-          {batch && !folded && (
+          {batch && !folded && !held && (
             <button type="button" data-answer-count aria-pressed={review} aria-label={`${answeredCount} of ${count} answered. Review answers`}
               onClick={() => navigate(review ? index : "review", false)}
               className="flex min-h-[44px] items-center gap-1 rounded-md px-2 tabular-nums text-fg-2 hover:text-fg sm:pointer-fine:min-h-[30px]">
@@ -385,7 +406,7 @@ export function QuestionFlow({
               <ChevronDown className={`size-3.5 ${review ? "rotate-180" : ""}`} aria-hidden />
             </button>
           )}
-          {!dock && (
+          {!dock && !held && (
             <button type="button" aria-label={folded ? "Resume decisions" : "Collapse decisions"} aria-expanded={!folded}
               className="flex min-h-[44px] min-w-[44px] items-center justify-center gap-1 rounded-md text-fg-2 hover:text-fg sm:pointer-fine:min-h-[30px] sm:pointer-fine:min-w-[30px]"
               onClick={() => setFolded(!folded)}>
@@ -399,7 +420,7 @@ export function QuestionFlow({
             </button>
           )}
         </div>
-        {batch && !folded && (
+        {batch && !folded && !held && (
           <div aria-hidden className="mt-[6px] flex gap-[3px]">
             {questions.map((q, i) => (
               <i key={q.id} className={`h-[3px] flex-1 rounded-full ${!review && i === index ? "bg-fg" : answered[i] ? "bg-accent-fg" : "bg-hairline-strong"}`} />
@@ -408,6 +429,7 @@ export function QuestionFlow({
         )}
       </div>
 
+      {check === "checking" || check === "failed" ? <HeldNote phase={check} retryRef={retryRef} onRetry={onRetryCheck} /> : (
       <div className={dock ? "flex min-h-0 flex-1 flex-col" : "activity-body"} data-expanded={dock ? undefined : !folded} inert={folded || undefined}>
         <div className={dock ? "flex min-h-0 flex-1 flex-col" : "min-h-0 overflow-hidden"}>
           <span role="status" aria-atomic="true" className="sr-only">{status}</span>
@@ -480,7 +502,9 @@ export function QuestionFlow({
             )}
           </div>
 
-          {submitError && <p role="alert" className={`text-meta text-danger-fg ${dock ? "px-[16px]" : "px-3"}`}>{submitError}</p>}
+          {submitError && !submitError.calm
+            ? <p role="alert" className={`text-meta text-danger-fg ${dock ? "px-[16px]" : "px-3"}`}>{submitError.text}</p>
+            : (submitError?.calm || check === "missing") && <p role="status" data-reply-note="missing" className={`text-meta text-fg-2 ${dock ? "px-[16px]" : "px-3"}`}>{NOT_STORED}</p>}
           <div className={`shrink-0 ${dock ? "border-t border-hairline px-[16px] pb-[14px] pt-[12px]" : "px-3 pb-2"}`}>
             {!review && (inBar ? (
               <button type="button" data-own-answer={current.id} disabled={disabled}
@@ -577,6 +601,28 @@ export function QuestionFlow({
           </div>
         </div>
       </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * In place of the options and Send while an unconfirmed answer is checked: what the card is doing,
+ * and once the hub cannot be reached, Retry, which only reads the thread again.
+ */
+function HeldNote({ phase, retryRef, onRetry }: { phase: "checking" | "failed"; retryRef: RefObject<HTMLButtonElement | null>; onRetry?: () => void }) {
+  const note = replyPanelNote({ check: phase, loading: false, loadError: null, arrived: false });
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 pb-2 pt-1">
+      <p role="status" data-reply-note={phase} className={`min-w-0 flex-1 text-meta text-fg-2 ${note.busy ? "flex items-center gap-[8px]" : ""}`}>
+        {note.busy && <Loader2 className="size-4 shrink-0 motion-safe:animate-spin" aria-hidden />}
+        {note.text}
+      </p>
+      {note.retry && onRetry && (
+        <button ref={retryRef} type="button" data-retry-check onClick={onRetry} className="btn btn-primary ml-auto min-h-[44px] sm:pointer-fine:min-h-[34px]">
+          Retry
+        </button>
+      )}
     </div>
   );
 }

@@ -2,7 +2,7 @@ import { Loader2 } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { ThreadMessage, ThreadRecord } from "../../types.ts";
 import { isLiveQuestionCard } from "../../utils/decisions.ts";
-import { replyPanelNote, type ReplyCheck } from "../../utils/replyArrival.ts";
+import { NOT_STORED, replyPanelNote, type ReplyCheck } from "../../utils/replyArrival.ts";
 import type { SendTarget } from "../../utils/sendTargets.ts";
 import { QuestionFlow, type QuestionFlowProps } from "./QuestionFlow.tsx";
 
@@ -147,7 +147,7 @@ export function ReplyPanel({ thread, projectName, messages, loading, loadError, 
         <>
         {check === "missing" && (
           <p role="status" data-reply-note="missing" className="px-[18px] pt-[14px] text-meta text-fg-2">
-            Your answer did not reach the hub. Nothing was stored, so you can send it again.
+            {NOT_STORED}
           </p>
         )}
         <QuestionFlow
