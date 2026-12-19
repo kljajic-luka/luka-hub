@@ -162,6 +162,14 @@ enum ComposerLogic {
   }
 
   /// The one button at the end of the row.
+  /// The tallest the message field grows before its text scrolls (ADR 0075 F68): six lines, but
+  /// never under the 156 pt it always had and never over about a third of the screen, so at the
+  /// largest text sizes it still holds four lines or more and leaves the thread and keyboard room.
+  static func fieldMaxHeight(lineHeight: CGFloat, screenHeight: CGFloat) -> CGFloat {
+    let sixLines = ceil(lineHeight * 6 + 22)
+    return max(156, min(sixLines, floor(screenHeight * 0.35)))
+  }
+
   static func primary(text: String, state: State) -> Primary {
     if state.sending { return .sending }
     if state.running {

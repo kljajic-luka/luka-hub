@@ -32,11 +32,11 @@ class HubUITestCase: XCTestCase {
 
   /// Launches against the QA hub. Launch arguments land in the app's defaults for this run only.
   /// `calmChoice: false` stores no Calm UI choice at all, like a fresh install (Calm since slice 21).
-  func launch(_ extra: [String] = [], calmChoice: Bool = true) {
+  func launch(_ extra: [String] = [], calmChoice: Bool = true, at url: String? = nil) {
     app = XCUIApplication()
     // A real iPhone keeps its own Calm UI choice between runs; a test gets the legacy page unless it asks.
     let calm = !calmChoice || extra.contains("-calmUi") ? [] : ["-calmUi", "NO"]
-    app.launchArguments = ["-hubURL", hubURL, "-composerProbe", "YES"] + calm + extra
+    app.launchArguments = ["-hubURL", url ?? hubURL, "-composerProbe", "YES"] + calm + extra
     app.launch()
     XCTAssertTrue(app.webViews.firstMatch.waitForExistence(timeout: 30), "the hub page never appeared")
   }

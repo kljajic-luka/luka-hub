@@ -27,26 +27,26 @@
   --font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
   --text-*: initial;
-  --text-caption: 11px; /* section headers, badges */
-  --text-meta: 12px; /* timestamps, counts, "Worked for…" */
-  --text-ui: 13px; /* rows, buttons, menus, inspector rows */
-  --text-title: 15px; /* thread title, card and sheet titles */
-  --text-reading: 15px; /* agent replies and user messages */
-  --text-code: 13px;
-  --text-input: 16px; /* phone inputs: 16 px stops iOS focus zoom */
-  --text-dock: 12.5px; /* left dock rows: Mac only, the iPhone keeps --text-ui */
-  --text-compose: 14px; /* the Calm thread box: Mac only, the iPhone keeps --text-title */
-  --text-heading: 22px; /* Home and empty-state headlines */
-  --text-question: 19px; /* a question waiting on Luka, in the thread and in Reply (ADR 0079) */
-  --text-display: 28px; /* the Home greeting */
-  --leading-caption: 14px;
-  --leading-meta: 15px;
-  --leading-ui: 16px;
-  --leading-title: 20px;
-  --leading-question: 25px;
-  --leading-reading: 24px;
-  --leading-code: 20px;
-  --leading-heading: 28px;
+  --text-caption: calc(11px * var(--type-scale, 1)); /* section headers, badges */
+  --text-meta: calc(12px * var(--type-scale, 1)); /* timestamps, counts, "Worked for…" */
+  --text-ui: calc(13px * var(--type-scale, 1)); /* rows, buttons, menus, inspector rows */
+  --text-title: calc(15px * var(--type-scale, 1)); /* thread title, card and sheet titles */
+  --text-reading: calc(15px * var(--type-scale, 1)); /* agent replies and user messages */
+  --text-code: calc(13px * var(--type-scale, 1));
+  --text-input: max(16px, calc(16px * var(--type-scale, 1))); /* phone inputs: 16 px stops iOS focus zoom */
+  --text-dock: calc(12.5px * var(--type-scale, 1)); /* left dock rows: Mac only, the iPhone keeps --text-ui */
+  --text-compose: calc(14px * var(--type-scale, 1)); /* the Calm thread box: Mac only, the iPhone keeps --text-title */
+  --text-heading: calc(22px * var(--type-scale-heading, 1)); /* Home and empty-state headlines */
+  --text-question: calc(19px * var(--type-scale, 1)); /* a question waiting on Luka, in the thread and in Reply (ADR 0079) */
+  --text-display: calc(28px * var(--type-scale-heading, 1)); /* the Home greeting */
+  --leading-caption: calc(14px * var(--type-scale, 1));
+  --leading-meta: calc(15px * var(--type-scale, 1));
+  --leading-ui: calc(16px * var(--type-scale, 1));
+  --leading-title: calc(20px * var(--type-scale, 1));
+  --leading-question: calc(25px * var(--type-scale, 1));
+  --leading-reading: calc(24px * var(--type-scale, 1));
+  --leading-code: calc(20px * var(--type-scale, 1));
+  --leading-heading: calc(28px * var(--type-scale-heading, 1));
 
   --color-*: initial;
   --color-white: #fff; /* craft-allow: only for labels on the accent fill */
@@ -198,21 +198,37 @@
 /* iPhone type scale (report 4.2): iOS Footnote/Subhead/Headline/Body. */
 @media (max-width: 767px) {
   :root {
-    --text-caption: 12px;
-    --text-meta: 13px;
-    --text-ui: 15px;
-    --text-title: 17px;
-    --text-reading: 17px;
-    --text-code: 14px;
-    --text-heading: 28px;
-    --leading-caption: 16px;
-    --leading-meta: 18px;
-    --leading-ui: 20px;
-    --leading-title: 22px;
-    --leading-reading: 26px;
-    --leading-heading: 34px;
+    --text-caption: calc(12px * var(--type-scale, 1));
+    --text-meta: calc(13px * var(--type-scale, 1));
+    --text-ui: calc(15px * var(--type-scale, 1));
+    --text-title: calc(17px * var(--type-scale, 1));
+    --text-reading: calc(17px * var(--type-scale, 1));
+    --text-code: calc(14px * var(--type-scale, 1));
+    --text-heading: calc(28px * var(--type-scale-heading, 1));
+    --leading-caption: calc(16px * var(--type-scale, 1));
+    --leading-meta: calc(18px * var(--type-scale, 1));
+    --leading-ui: calc(20px * var(--type-scale, 1));
+    --leading-title: calc(22px * var(--type-scale, 1));
+    --leading-reading: calc(26px * var(--type-scale, 1));
+    --leading-heading: calc(34px * var(--type-scale-heading, 1));
   }
 }
+
+/* iOS Dynamic Type (ADR 0075 F68, ADR 0067 §1). The iPhone app reports its content size category
+   (`utils/typeSize.ts`); these are Apple's Body and Title 1 sizes for each one over their default
+   (17 and 28 pt). Without the app nothing is marked and every token keeps its own size. */
+:root[data-type-size="xs"] { --type-scale: 0.824; --type-scale-heading: 0.893; }
+:root[data-type-size="s"] { --type-scale: 0.882; --type-scale-heading: 0.929; }
+:root[data-type-size="m"] { --type-scale: 0.941; --type-scale-heading: 0.964; }
+:root[data-type-size="l"] { --type-scale: 1; --type-scale-heading: 1; }
+:root[data-type-size="xl"] { --type-scale: 1.118; --type-scale-heading: 1.071; }
+:root[data-type-size="xxl"] { --type-scale: 1.235; --type-scale-heading: 1.143; }
+:root[data-type-size="xxxl"] { --type-scale: 1.353; --type-scale-heading: 1.214; }
+:root[data-type-size="ax1"] { --type-scale: 1.647; --type-scale-heading: 1.357; }
+:root[data-type-size="ax2"] { --type-scale: 1.941; --type-scale-heading: 1.536; }
+:root[data-type-size="ax3"] { --type-scale: 2.353; --type-scale-heading: 1.714; }
+:root[data-type-size="ax4"] { --type-scale: 2.765; --type-scale-heading: 1.893; }
+:root[data-type-size="ax5"] { --type-scale: 3.118; --type-scale-heading: 2.071; }
 
 [data-theme="light"] {
   color-scheme: light;
@@ -252,6 +268,18 @@
  * queries and from the Mac and iPhone settings over the bridge (`utils/a11yFlags.ts`).
  * Reduce Motion rules sit next to the animations they change, under `:root[data-reduce-motion]`.
  */
+
+/* An appearance change (F70 A, `features/settings/themeSwitch.ts`): for the two frames after the
+   theme flips, nothing runs its own colour transition, so the first new frame is the whole theme.
+   It stops every transition on purpose, not only colours: for those two frames nothing else is
+   meant to move, and a list of colour properties would miss the next one someone adds.
+   `html` outranks Reduce Motion's colour fades (`styles.css`), which would otherwise fade the
+   whole page through grey. */
+html:root[data-theme-switching] *,
+html:root[data-theme-switching] *::before,
+html:root[data-theme-switching] *::after {
+  transition: none !important;
+}
 
 /* Increase Contrast: rings use text-tertiary (≥ 3:1) and every divider is visible. */
 :root[data-increase-contrast] {

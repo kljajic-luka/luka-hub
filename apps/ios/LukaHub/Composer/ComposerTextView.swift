@@ -8,8 +8,12 @@ struct ComposerTextView: UIViewRepresentable {
   let placeholder: String
 
   static let minHeight: CGFloat = 44
-  /// About six lines; longer text scrolls inside the field.
-  static let maxHeight: CGFloat = 156
+  /// About six lines at the current text size; longer text scrolls inside the field (F68).
+  @MainActor static func maxHeight(for view: UITextView) -> CGFloat {
+    let line = (view.font ?? .preferredFont(forTextStyle: .body)).lineHeight
+    let screen = view.window?.windowScene?.screen.bounds.height ?? view.window?.bounds.height ?? 844
+    return ComposerLogic.fieldMaxHeight(lineHeight: line, screenHeight: screen)
+  }
 
   func makeCoordinator() -> Coordinator { Coordinator(model: model) }
 
@@ -76,7 +80,7 @@ struct ComposerTextView: UIViewRepresentable {
     // ones can make it taller: his dimmed words after them may run past the bottom edge.
     let natural = max(Self.minHeight, ceil(fitting))
     let held = uiView.tidyHeight
-    let height = min(Self.maxHeight, uiView.isTidying ? max(Self.minHeight, held) : max(natural, held))
+    let height = min(Self.maxHeight(for: uiView), uiView.isTidying ? max(Self.minHeight, held) : max(natural, held))
     // A bar that is shorter than its text scrolls: at its limit, and while it holds its height.
     let scrolls = fitting > height + 0.5
     if uiView.isScrollEnabled != scrolls { uiView.isScrollEnabled = scrolls }
@@ -165,7 +169,18 @@ final class ComposerUITextView: UITextView {
     super.init(frame: frame, textContainer: textContainer)
     placeholderLabel.font = .preferredFont(forTextStyle: .body)
     placeholderLabel.adjustsFontForContentSizeCategory = true
-    placeholderLabel.textColor = .placeholderText
+    // The page's quiet text (`--color-fg-3`), a step brighter in dark: the system's placeholder
+    // grey measured about 2:1 on the bar's glass (F70 A), and fg-3 itself 4.4:1 in dark where the
+    // glass lifts a lighter card behind it. This one reads at 4.5:1 or more in both themes.
+    // Increase Contrast takes it a step further toward the text colour.
+    placeholderLabel.textColor = UIColor { traits in
+      switch (traits.userInterfaceStyle == .dark, traits.accessibilityContrast == .high) {
+      case (true, false): UIColor(red: 0.66, green: 0.66, blue: 0.69, alpha: 1)
+      case (true, true): UIColor(red: 0.80, green: 0.80, blue: 0.82, alpha: 1)
+      case (false, false): UIColor(red: 0.385, green: 0.386, blue: 0.416, alpha: 1)
+      case (false, true): UIColor(red: 0.24, green: 0.24, blue: 0.26, alpha: 1)
+      }
+    }
     placeholderLabel.numberOfLines = 1
     placeholderLabel.lineBreakMode = .byTruncatingTail
     placeholderLabel.isAccessibilityElement = false
@@ -322,7 +337,7 @@ final class ComposerUITextView: UITextView {
   /// grows while he types.
   private func growTidy(settled: Int) {
     guard let bottom = tidyFront(settled: settled) else { return }
-    let needed = min(ComposerTextView.maxHeight, ceil(bottom + textContainerInset.bottom))
+    let needed = min(ComposerTextView.maxHeight(for: self), ceil(bottom + textContainerInset.bottom))
     guard needed > tidyHeight + 0.5 else { return }
     tidyHeight = needed
     invalidateIntrinsicContentSize()

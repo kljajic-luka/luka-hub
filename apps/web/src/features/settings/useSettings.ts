@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getInitialTheme, THEME_KEY } from "./theme.ts";
+import { applyTheme } from "./themeSwitch.ts";
 import { hapticFor } from "../../utils/haptics.ts";
 import { installSoundsBridge, playSound, setSoundsEnabled, soundsEnabled } from "../../utils/sounds.ts";
 
@@ -68,14 +69,10 @@ export function useSettings() {
     // Turning them on plays one, so the switch says what it does.
     if (next) playSound("sent", { force: true });
   }, []);
+  // The change itself is applied where it happens (below), in one frame (F70 A); this only
+  // catches a theme that reached the state some other way.
   useEffect(() => {
-    document.documentElement.setAttribute("data-theme", theme);
-    const metaTheme = document.querySelector('meta[name="theme-color"]');
-    if (metaTheme) {
-      // The canvas token as the browser resolves it (theme-color takes any CSS colour).
-      const canvas = getComputedStyle(document.documentElement).getPropertyValue("--color-surface-canvas").trim();
-      if (canvas) metaTheme.setAttribute("content", canvas);
-    }
+    applyTheme(theme);
   }, [theme]);
 
   // With no saved choice the app follows the system, live (a saved theme only comes from the toggle).
@@ -93,25 +90,26 @@ export function useSettings() {
       } catch {
         // Storage unavailable: still follow the system.
       }
-      setTheme(media.matches ? "light" : "dark");
+      const next = media.matches ? "light" : "dark";
+      // On the page at once, not after React renders: the iPhone flips its own chrome now too.
+      applyTheme(next);
+      setTheme(next);
     };
     media.addEventListener("change", follow);
     return () => media.removeEventListener("change", follow);
   }, []);
-  const toggleTheme = useCallback(
-    () =>
-      setTheme((t) => {
-        const next = t === "dark" ? "light" : "dark";
-        try {
-          // Only the toggle saves a theme; until then the app follows the system.
-          localStorage.setItem(THEME_KEY, next);
-        } catch {
-          // Ignore storage errors
-        }
-        return next;
-      }),
-    []
-  );
+  const toggleTheme = useCallback(() => {
+    const next = document.documentElement.getAttribute("data-theme") === "light" ? "dark" : "light";
+    try {
+      // Only the toggle saves a theme; until then the app follows the system. Saved first: the
+      // iPhone app reads it when the theme attribute changes.
+      localStorage.setItem(THEME_KEY, next);
+    } catch {
+      // Ignore storage errors
+    }
+    applyTheme(next);
+    setTheme(next);
+  }, []);
   const openMascotLab = useCallback(() => {
     if (mascotLabAllowed) setMascotLabOpen(true);
   }, [mascotLabAllowed]);

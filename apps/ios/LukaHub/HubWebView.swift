@@ -18,8 +18,10 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
   @Published private(set) var returning = false
   private var revealID = 0
   private var routeAware = false
-  /// The page's theme ("light" or "dark"); drives the status bar and the app background.
+  /// The page's theme ("light", "dark" or "system"); drives the status bar and the app background.
   @Published private(set) var theme: String? = HubSettings.lastTheme
+  /// Pins the window's light or dark and changes it in one step (F70 A).
+  let appearance = Appearance(saved: HubSettings.lastTheme)
   /// A hub update ready to apply, as the page said it when Settings opened (ADR 0075 F18).
   @Published private(set) var hubUpdate: String?
 
@@ -125,7 +127,10 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     appBridge.onTheme = { [weak self] theme in
       HubSettings.lastTheme = theme
       if self?.theme != theme { self?.theme = theme }
+      self?.attachAppearance()
+      self?.appearance.saved = theme
     }
+    appBridge.onThemePainted = { [weak self] in self?.appearance.pagePainted() }
 
     let settingsGesture = UILongPressGestureRecognizer(target: self, action: #selector(onSettingsGesture(_:)))
     settingsGesture.numberOfTouchesRequired = 2
@@ -144,6 +149,8 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     for name in AppBridge.accessibilityNotifications {
       NotificationCenter.default.addObserver(self, selector: #selector(accessibilityChanged(_:)), name: name, object: nil)
     }
+    NotificationCenter.default.addObserver(self, selector: #selector(textSizeChanged(_:)),
+                                           name: UIContentSizeCategory.didChangeNotification, object: nil)
     for name in AppBridge.powerNotifications {
       NotificationCenter.default.addObserver(self, selector: #selector(powerChanged(_:)), name: name, object: nil)
     }
@@ -186,6 +193,14 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
       controller.addUserScript(WKUserScript(source: "window.__lukaNativeDiscovery=true;", injectionTime: .atDocumentStart, forMainFrameOnly: true))
     }
     if !UserDefaults.standard.bool(forKey: "webMenus") { controller.addUserScript(PageMenu.capabilityScript) }
+    // The text size (F68), on an iPhone only (`AppBridge.sendsTextSize`).
+    if AppBridge.sendsTextSize {
+      controller.addUserScript(WKUserScript(
+        source: AppBridge.typeSource(UIApplication.shared.preferredContentSizeCategory),
+        injectionTime: .atDocumentStart,
+        forMainFrameOnly: true
+      ))
+    }
     controller.addUserScript(WKUserScript(
       source: AppBridge.accessibilitySource(AppBridge.accessibilityFlags()),
       injectionTime: .atDocumentStart,
@@ -317,6 +332,18 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     webView.evaluateJavaScript(AppBridge.accessibilitySource(AppBridge.accessibilityFlags()), completionHandler: nil)
   }
 
+  /// Settings or Control Center changed the text size: the open page follows without a reload (F68).
+  @objc private func textSizeChanged(_ note: Notification) {
+    Self.installUserScripts(webView.configuration.userContentController)
+    guard AppBridge.sendsTextSize else { return }
+    webView.evaluateJavaScript(AppBridge.typeSource(UIApplication.shared.preferredContentSizeCategory), completionHandler: nil)
+  }
+
+  /// The window is known once the web view is in it; from then on the app pins its style (F70 A).
+  func attachAppearance() {
+    if let window = webView.window { appearance.attach(window) }
+  }
+
   /// Low Power Mode or the phone's heat changed (ADR 0066). iOS may post these from any thread.
   @objc nonisolated private func powerChanged(_ note: Notification) {
     Task { @MainActor [weak self] in self?.pushPower() }
@@ -384,6 +411,7 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
   }
 
   private func reveal() {
+    attachAppearance()
     slowLoadTask?.cancel()
     isSlowLoading = false
     hasPainted = true
@@ -415,10 +443,12 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
 
   func onSceneActive() {
     SigningInfo.scheduleExpiryReminderIfNeeded()
+    appearance.sceneBecameActive()
     // A setting changed while the app was suspended: resend it (the page ignores no-op updates).
     if hasLoaded {
       appBridge.refreshRunPermission()
       accessibilityChanged(Notification(name: UIAccessibility.reduceMotionStatusDidChangeNotification))
+      textSizeChanged(Notification(name: UIContentSizeCategory.didChangeNotification))
       pushPower()
     }
     if loadError != nil {

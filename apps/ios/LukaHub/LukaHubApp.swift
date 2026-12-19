@@ -41,6 +41,8 @@ struct ContentView: View {
   var body: some View {
     ZStack {
       Color("HubBackground").ignoresSafeArea()
+        // Pins the window's light or dark from the first frame, before the page loads (F70 A).
+        .background(WindowReader { window in model.appearance.attach(window) })
       // Edge to edge (the page pads itself for the notch and home bar), but not under the
       // keyboard: the web view shrinks above it, so the composer rises with the keyboard
       // instead of the page scrolling to find the caret.
@@ -90,8 +92,8 @@ struct ContentView: View {
         model.onSceneBackground()
       }
     }
-    // Follows the hub's own theme switch, so the status bar text stays readable.
-    .preferredColorScheme(model.theme == "light" ? .light : model.theme == "dark" ? .dark : nil)
+    // Light or dark: the window is pinned by `model.appearance` (the page's switch, else the
+    // system's), which changes it in one step instead of the system's cross-fade (F70 A).
   }
 }
 
@@ -384,6 +386,30 @@ struct SettingsView: View {
           }
         }
       }
+    }
+  }
+}
+
+/// Hands the window a view lands in to `found`, once it is there.
+private struct WindowReader: UIViewRepresentable {
+  let found: (UIWindow) -> Void
+
+  func makeUIView(context: Context) -> Reader { Reader(found: found) }
+  func updateUIView(_ view: Reader, context: Context) {}
+
+  final class Reader: UIView {
+    let found: (UIWindow) -> Void
+    init(found: @escaping (UIWindow) -> Void) {
+      self.found = found
+      super.init(frame: .zero)
+      isUserInteractionEnabled = false
+      isAccessibilityElement = false
+    }
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+    override func didMoveToWindow() {
+      super.didMoveToWindow()
+      if let window { found(window) }
     }
   }
 }
