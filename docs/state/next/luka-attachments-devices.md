@@ -1,3 +1,3 @@
-Luka: decide whether to turn on `HUB_ATTACHMENTS_TEST_ONLY=on` for the live hub. Physical-device acceptance of Attachments v1 passed on 2026-12-16 (iPhone app, Safari, installed PWA, Mac rollback).
+Luka: send one real file (a PDF and a picture) on Claude, Codex and Antigravity. Attachments v1 is live since 2026-12-19, but PRs 17 and 18 proved the opening scenario on fake engines only.
 
-Turning it on is feature activation (ADR 0064 decisions 1 and 16): add the variable to the live hub's launch environment and restart it. Rolling back is the same switch off; stored drafts and files stay and come back when it is on again.
+The live hub runs with `HUB_ATTACHMENTS_TEST_ONLY=on` in its launch environment (ADR 0064 decision 1). Rolling back is the same variable off plus a hub restart; stored drafts and files stay and come back when it is on again.
