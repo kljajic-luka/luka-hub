@@ -9,6 +9,7 @@
  *   node ops/qa/hub-loss.mjs --out /tmp/loss                     assert (the after)
  *   node ops/qa/hub-loss.mjs --measure --web /path/to/dist       print what happens (a before)
  *   node ops/qa/hub-loss.mjs --width 1440 --theme dark --phases typing
+ *   node ops/qa/hub-loss.mjs --phases latency                 a send at once, at 400 ms and at 3 s (opt-in)
  *
  * Asserted for every phase: zero automatic resends (POSTs to /api/chat/stream reaching the hub),
  * the draft kept, one line that says the Mac is unreachable and names no engine, no raw network
@@ -326,6 +327,56 @@ async function main() {
       check("refused", report.phases.refused.afterManualSend.posts === 1 && report.phases.refused.afterManualSend.committed === 1, "the manual send after the return did not go exactly once");
       await page.evaluate(`(document.querySelector('button[aria-label="Stop generation"]')?.click(), true)`);
       await watch(15_000, (s) => !s.stop);
+    }
+
+    // --- A send over a link that answers at once, in 400 ms or slowly (iPhone audit 24, F54) ---
+    // Opt-in (--phases latency). The page owns the send: the bubble and the empty box come before
+    // the hub hears it, it goes exactly once, and a 400 ms link shows no loss line or raw text.
+    if (o.phases.includes("latency")) {
+      report.phases.latency = {};
+      for (const ms of [0, 400, 3000]) {
+        await open(agyThread);
+        const words = `Check the tempo map at ${ms} ms`;
+        await setDraft(words);
+        const posts = proxy.counts.chatPosts;
+        proxy.delayChat(ms);
+        // Frame-timed in the page: the first frame with the words in the thread and an empty box.
+        await page.evaluate(`(() => {
+          const w = ${JSON.stringify(words)};
+          const r = (window.__lat = { bubble: null, cleared: null });
+          const t0 = performance.now();
+          const tick = () => {
+            const t = performance.now() - t0;
+            const field = document.querySelector('textarea[aria-label="Message"]');
+            if (r.cleared === null && field && field.value === "") r.cleared = Math.round(t);
+            if (r.bubble === null && document.body.innerText.includes(w)) r.bubble = Math.round(t);
+            if ((r.bubble === null || r.cleared === null) && t < 10000) requestAnimationFrame(tick);
+          };
+          requestAnimationFrame(tick);
+          return true;
+        })()`);
+        await pressSend();
+        const started = await watch(ms + 15_000, (s) => s.stop);
+        const after = await watch(1500, () => false);
+        const frames = [...started.samples, ...after.samples];
+        const painted = await page.evaluate("window.__lat");
+        await shot(`f54-latency-${ms}`);
+        const row = {
+          bubbleMs: painted.bubble, clearedMs: painted.cleared, runShownMs: started.at,
+          posts: proxy.counts.chatPosts - posts, committed: await userMessages(agyThread, words),
+          lostLine: everyFrame(frames, "lostLine"), rawNetwork: everyFrame(frames, "rawNetwork"), runFailed: everyFrame(frames, "runFailed")
+        };
+        report.phases.latency[ms] = row;
+        proxy.delayChat(0);
+        check("latency", row.posts === 1 && row.committed === 1, `${ms} ms: posts ${row.posts}, committed ${row.committed}`);
+        check("latency", row.bubbleMs !== null && row.bubbleMs <= 300, `${ms} ms: the sent words showed after ${row.bubbleMs} ms`);
+        check("latency", row.clearedMs !== null && row.clearedMs <= 300, `${ms} ms: the box emptied after ${row.clearedMs} ms`);
+        check("latency", !row.rawNetwork && !row.runFailed, `${ms} ms: raw network text or a failed run was shown`);
+        if (ms <= 400) check("latency", !row.lostLine, `${ms} ms: a loss line showed on a working link`);
+        await page.evaluate(`(document.querySelector('button[aria-label="Stop generation"]')?.click(), true)`);
+        await watch(15_000, (s) => !s.stop);
+        await page.sleep(1500);
+      }
     }
 
     // --- The hub process ends for good ---
