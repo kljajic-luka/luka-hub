@@ -53,6 +53,8 @@ interface UseInspectorPanelInputs {
   busy: boolean;
   gitError: string | undefined;
   openDiffDrawer: (filePath?: string | null) => void;
+  /** Review the diff with another engine (S19, S22), offered where Changes finishes. */
+  reviewDiff?: { with?: string; run?: () => void; note?: string };
   gitStatus: Uncommitted | null;
   contextData: ContextPayload | null;
   messages: ThreadMessage[];
@@ -99,7 +101,7 @@ interface UseInspectorPanelInputs {
   hubHost: "Mac" | "Hub";
 }
 
-export function useInspectorPanel({ activeWorkspace, activeThread, selectedAgent, activeAccountModel, telemetry, activeRuns, activeWorkspaceId, activeThreadId, threadStatuses, selectedChanges, threadChangesData, shownChanges, threads, runsByThreadRef, updateQueuedPrompts, selectedPersona, showToast, mainFolder, chooseMainFolder, changesScope, chooseScope, reviewFocus, inspectorLayoutMode, reloadChanges, busy, gitError, openDiffDrawer, gitStatus, contextData, messages, refreshAll, inspector, openChanges, draftsByThreadRef, draftKeyRef, handleEditResend, closeMobileInspector, decisions, lessons, decisionsSource, lessonsSource, inspectorFiles, filesNoThread, reviewItems, brainSyncStatus, brainSyncBusy, lastBrainSyncResult, identity, theme, alwaysEdit, handleSyncBrain, setCaptureDraft, setCaptureModalOpen, setDecisionModalTopic, setDecisionModalOpen, setDistillSheetOpen, openOutputPreview, onOpenCurrentMarkdown, inspectorItem, inspectorItemExpanded = false, setInspectorItem, setInspectorItemExpanded, setTransientInspectorOpen, fromReply = false, setFromReply, returnPointRef, toggleTheme, setTelemetry, hubHost }: UseInspectorPanelInputs) {
+export function useInspectorPanel({ activeWorkspace, activeThread, selectedAgent, activeAccountModel, telemetry, activeRuns, activeWorkspaceId, activeThreadId, threadStatuses, selectedChanges, threadChangesData, shownChanges, threads, runsByThreadRef, updateQueuedPrompts, selectedPersona, showToast, mainFolder, chooseMainFolder, changesScope, chooseScope, reviewFocus, inspectorLayoutMode, reloadChanges, busy, gitError, openDiffDrawer, gitStatus, contextData, messages, refreshAll, inspector, openChanges, draftsByThreadRef, draftKeyRef, handleEditResend, closeMobileInspector, decisions, lessons, decisionsSource, lessonsSource, inspectorFiles, filesNoThread, reviewItems, brainSyncStatus, brainSyncBusy, lastBrainSyncResult, identity, theme, alwaysEdit, handleSyncBrain, setCaptureDraft, setCaptureModalOpen, setDecisionModalTopic, setDecisionModalOpen, setDistillSheetOpen, openOutputPreview, onOpenCurrentMarkdown, inspectorItem, inspectorItemExpanded = false, setInspectorItem, setInspectorItemExpanded, setTransientInspectorOpen, fromReply = false, setFromReply, returnPointRef, toggleTheme, setTelemetry, hubHost, reviewDiff }: UseInspectorPanelInputs) {
   const reachKind = useHubReach().kind;
   // Before the hub first answers about Claude its status is a placeholder: "checking", not fine.
   const claudeConnection = useClaudeConnection();
@@ -181,7 +183,8 @@ export function useInspectorPanel({ activeWorkspace, activeThread, selectedAgent
         fullScreen={inspectorLayoutMode === "sheet"}
         reload={reloadChanges}
         writable={Boolean(activeThread) && !activeThread?.autoRunId && !busy && !gitError}
-        onOpenCommit={() => openDiffDrawer(null)}
+        onFinished={refreshAll}
+        reviewDiff={reviewDiff?.run ? { ...reviewDiff, run: () => { closeMobileInspector(); reviewDiff.run?.(); } } : reviewDiff}
         canRevert={Boolean(gitStatus?.isWorktree) && !activeThread?.autoRunId}
         onSendComments={activeThread && !activeThread.autoRunId ? sendReviewComments : undefined}
       />

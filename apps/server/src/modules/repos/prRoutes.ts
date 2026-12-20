@@ -7,13 +7,15 @@ import type { WorktreeCheckout } from "../worktrees/index.js";
 
 interface PrRouteDeps {
   resolveRepoGitDir: WorktreeCheckout["resolveRepoGitDir"];
+  /** One Git action a person clicks per folder: a second tap is refused, never run twice. */
+  gitAction: WorktreeCheckout["gitAction"];
   notifications: HubNotificationService;
   prRunner?: PrCommandRunner;
 }
 
 export function registerPrRoutes(
   { app, expectedGithubUser }: Pick<SharedRouteDeps, "app" | "expectedGithubUser">,
-  { resolveRepoGitDir, notifications, prRunner }: PrRouteDeps
+  { resolveRepoGitDir, gitAction, notifications, prRunner }: PrRouteDeps
 ): void {
   app.get("/api/git/pr", async (c) => {
     const workspaceId = c.req.query("workspaceId") || undefined;
@@ -35,13 +37,13 @@ export function registerPrRoutes(
       workspaceId: body.workspaceId,
       threadId: body.threadId
     });
-    const result = await publishBranchPr(targetDir, {
+    const result = await gitAction(targetDir, thread?.id, () => publishBranchPr(targetDir, {
       expectedUser: expectedGithubUser,
       title: body.title,
       body: body.body,
       draft: Boolean(body.draft),
       runCmd: prRunner
-    });
+    }));
     if (result.pr.checkStatus === "failing") {
       void notifications.notifyPrCiFailed({
         workspaceName: workspace.name,
@@ -77,13 +79,13 @@ export function registerPrRoutes(
       threadId: body.threadId
     });
     try {
-      const result = await mergeBranchPr(targetDir, {
+      const result = await gitAction(targetDir, thread?.id, () => mergeBranchPr(targetDir, {
         expectedUser: expectedGithubUser,
         prNumber: typeof body.prNumber === "number" ? body.prNumber : undefined,
         reviewed: body.reviewed,
         waitForChecks: body.waitForChecks,
         runCmd: prRunner
-      });
+      }));
       if (result.status === "merged") {
         void notifications.notifyPrMerged({
           workspaceName: workspace.name,

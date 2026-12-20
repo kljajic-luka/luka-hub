@@ -1163,6 +1163,8 @@ export async function mergeThreadWorktreeToMain(opts: {
   cleanupWorktree?: boolean;
   personalGitName?: string;
   personalGitEmail?: string;
+  /** What the person reviewed and confirmed: refused, with nothing merged, when either changed. */
+  expected?: { head: string; targetBranch: string };
 }): Promise<{
   merged: boolean;
   targetBranch: string;
@@ -1189,6 +1191,8 @@ export async function mergeThreadWorktreeToMain(opts: {
         "Main working tree has uncommitted changes. Clean or commit them before merging."
       );
     }
+
+    if (opts.expected) await assertReviewedMerge(realRepo, opts.worktreeBranch, mainStatus.branch, opts.expected);
 
     const identity = await assertPersonalGitIdentity(realRepo, {
       name: opts.personalGitName,
@@ -1242,6 +1246,22 @@ export async function mergeThreadWorktreeToMain(opts: {
       cleanedUp
     };
   });
+}
+
+/** A confirmed merge goes into the branch it named, with exactly the head that was reviewed, once. */
+async function assertReviewedMerge(repo: string, source: string, target: string, expected: { head: string; targetBranch: string }) {
+  if (!/^[0-9a-f]{40}$/i.test(expected.head) || !expected.targetBranch) {
+    throw new GitError(400, "A reviewed merge names the head and target branch it confirmed.");
+  }
+  if (target !== expected.targetBranch) {
+    throw new GitError(409, `The main folder is on ${target || "a detached HEAD"}, not ${expected.targetBranch}. Nothing was merged.`);
+  }
+  const head = await runGit(["rev-parse", "--verify", "--quiet", `refs/heads/${source}^{commit}`], { cwd: repo, allowFailure: true });
+  if (head.exitCode !== 0 || head.stdout.trim().toLowerCase() !== expected.head.toLowerCase()) {
+    throw new GitError(409, `${source} changed since you reviewed it. Reload Changes. Nothing was merged.`);
+  }
+  const merged = await runGit(["merge-base", "--is-ancestor", expected.head, "HEAD"], { cwd: repo, allowFailure: true });
+  if (merged.exitCode === 0) throw new GitError(409, `${source} is already in ${target}. Nothing was merged.`);
 }
 
 function isAllowedMarkdownBrainFile(relPath: string): boolean {

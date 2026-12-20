@@ -115,7 +115,7 @@ export function createAppServer(deps: AppServerDeps) {
   worktreeRoutes.registerWorktreeRoutes();
   changesRoutes.registerHunkRoutes();
   worktreeRoutes.registerWorktreeFinishRoutes();
-  registerPrRoutes(routeInfra, { resolveRepoGitDir: worktreeRoutes.checkout.resolveRepoGitDir, notifications, prRunner: deps.prRunner });
+  registerPrRoutes(routeInfra, { resolveRepoGitDir: worktreeRoutes.checkout.resolveRepoGitDir, gitAction: worktreeRoutes.checkout.gitAction, notifications, prRunner: deps.prRunner });
   registerNotificationRoutes(routeInfra, notifications);
   brain.registerSyncRoutes();
   registerTelemetryRoutes(routeInfra, { ...hub, grokDropPoller: t.grokDropPoller, accounts: deps.accounts });

@@ -206,10 +206,16 @@ export function createWorktreeModule({ app }: Pick<SharedRouteDeps, "app">, deps
         threadId?: string;
         message?: string;
         cleanupWorktree?: boolean;
+        expected?: { head?: unknown; targetBranch?: unknown };
       }>(c);
       if (!body.threadId) {
         throw new HttpError(400, "threadId is required");
       }
+      if (runs.activeForThread(body.threadId)) {
+        throw new HttpError(409, "Wait for the active run on this thread to finish before merging.");
+      }
+      const expected = body.expected === undefined ? undefined
+        : { head: String(body.expected?.head ?? ""), targetBranch: String(body.expected?.targetBranch ?? "") };
       const thread = db.getThread(body.threadId);
       if (!thread) {
         throw new HttpError(404, `Unknown thread: ${body.threadId}`);
@@ -228,6 +234,7 @@ export function createWorktreeModule({ app }: Pick<SharedRouteDeps, "app">, deps
         worktreeBranch,
         message: body.message,
         cleanupWorktree: body.cleanupWorktree,
+        expected,
         personalGitName: deps.personalGitName,
         personalGitEmail: deps.personalGitEmail
       })));

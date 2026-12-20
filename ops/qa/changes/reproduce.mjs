@@ -325,10 +325,10 @@ async function run(browser, name, root) {
       await page.waitFor('[data-card="changes"]');
       assert.ok(await page.evaluate(`document.querySelector('[data-card="changes"]').textContent.includes("+15 −0")`));
       await page.click('[data-card="changes"]');
-      await page.clickText("Commit…");
-      await page.waitFor("[data-review-drawer]");
+      // Finishing lives inside Changes (iPhone audit F48) and reads no file bodies to offer it.
+      await page.waitFor('[data-craft="changes-finish"]');
+      assert.equal(await page.evaluate(`[...document.querySelectorAll("button")].some((b) => b.textContent.includes("Commit…"))`), false);
       assert.equal(await page.evaluate("window.stats.bodies"), 0);
-      await page.click('[aria-label="Close diff drawer"]');
       await page.evaluate('window.expanded = performance.now(); document.querySelector("[data-review-file] button").click()');
       await until("window.stats.bodyMs !== undefined");
       assert.equal(await page.evaluate('[...document.querySelectorAll("[data-kind=add]")].filter(el=>el.textContent.includes("next")).length'), 15);

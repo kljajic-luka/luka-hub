@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { RepoHubStore, type AgentAdapter, type AgentEvent, type AgentId, type AgentRequest, type AgentResponse, type HandoffPayload } from "@luka-ai-hub/core";
+import type { PrCommandRunner } from "../src/gitPr.js";
 import { createAppServer, type AppServerDeps } from "../src/server.js";
 
 /**
@@ -317,5 +318,131 @@ describe("one writer per folder", () => {
     await expect(hub.call("/api/git/changes/hold", { ids: [] })).rejects.toMatchObject({ status: 400 });
     stop.abort();
     await reader.cancel().catch(() => undefined);
+  });
+});
+
+/**
+ * Review through merge (iPhone audit F48): Changes merges only what was reviewed, into the branch it
+ * named, once. Disposable repos and a simulated GitHub only.
+ */
+describe("review through merge", () => {
+  const committed = async (hub: Hub) => {
+    const id = await thread(hub, "Ship it");
+    hub.claude.work = async (req) => {
+      await fs.writeFile(path.join(req.cwd!, "a.ts"), "export const a = 2;\n");
+      git(req.cwd!, "add", "a.ts");
+      git(req.cwd!, "commit", "-qm", "change a");
+    };
+    await hub.call("/api/chat", { threadId: id, prompt: "Change a" });
+    const p = await changes(hub, id);
+    expect(p).toMatchObject({ targetBranch: "main", aheadCommits: 1, uncommitted: { clean: true } });
+    return { id, cwd: hub.db.getThread(id)!.worktreePath!, expected: { head: p.uncommitted.head as string, targetBranch: "main" } };
+  };
+  const tip = (hub: Hub, ref = "main") => git(hub.repo, "rev-parse", ref).trim();
+  const merge = (hub: Hub, threadId: string, expected?: object) =>
+    hub.call("/api/git/merge", { threadId, cleanupWorktree: true, ...(expected ? { expected } : {}) });
+
+  it("merges the reviewed head into the branch it named", async () => {
+    const hub = await boot();
+    const { id, expected } = await committed(hub);
+    expect(expected.head).toMatch(/^[0-9a-f]{40}$/);
+    const res = await merge(hub, id, expected);
+    expect(res).toMatchObject({ merged: true, sourceBranch: expect.any(String), targetBranch: "main" });
+    expect(git(hub.repo, "merge-base", "--is-ancestor", expected.head, "main")).toBe("");
+  });
+
+  it("refuses when the main folder moved to another branch since the review", async () => {
+    const hub = await boot();
+    const { id, expected } = await committed(hub);
+    git(hub.repo, "checkout", "-qb", "other");
+    const before = [tip(hub), tip(hub, "other")];
+    await expect(merge(hub, id, expected)).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/other.*main|main.*other/) });
+    expect([tip(hub), tip(hub, "other")]).toEqual(before);
+    expect(hub.db.getThread(id)!.worktreePath).toBeTruthy();
+  });
+
+  it("refuses a branch that gained commits nobody reviewed", async () => {
+    const hub = await boot();
+    const { id, cwd, expected } = await committed(hub);
+    await fs.writeFile(path.join(cwd, "b.ts"), "export const b = 9;\n");
+    git(cwd, "commit", "-qam", "unreviewed");
+    const before = tip(hub);
+    await expect(merge(hub, id, expected)).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/changed since/i) });
+    expect(tip(hub)).toBe(before);
+  });
+
+  it("aborts a conflict cleanly and keeps the thread's folder", async () => {
+    const hub = await boot();
+    const { id, cwd, expected } = await committed(hub);
+    await fs.writeFile(path.join(hub.repo, "a.ts"), "export const a = 3;\n");
+    git(hub.repo, "commit", "-qam", "main moved a");
+    const before = tip(hub);
+    await expect(merge(hub, id, expected)).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/conflict/i) });
+    expect(tip(hub)).toBe(before);
+    expect(git(hub.repo, "status", "--porcelain")).toBe("");
+    expect(await fs.readFile(path.join(cwd, "a.ts"), "utf8")).toBe("export const a = 2;\n");
+  });
+
+  it("merges once when the button is tapped twice", async () => {
+    const hub = await boot();
+    const { id, expected } = await committed(hub);
+    const start = tip(hub);
+    const both = await Promise.allSettled([merge(hub, id, expected), merge(hub, id, expected)]);
+    expect(both.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    expect(git(hub.repo, "rev-list", "--count", `${start}..main`, "--merges").trim()).toBe("1");
+    // A late third tap finds nothing left to merge.
+    await expect(merge(hub, id, expected)).rejects.toMatchObject({ status: expect.any(Number) });
+    expect(git(hub.repo, "rev-list", "--count", `${start}..main`, "--merges").trim()).toBe("1");
+  });
+
+  it("refuses to merge while the thread's agent is running", async () => {
+    const hub = await boot();
+    const { id, expected } = await committed(hub);
+    const held = gate();
+    let entered = false;
+    hub.claude.work = async () => { entered = true; await held.p; };
+    const run = stream(hub, { threadId: id, prompt: "hold" });
+    while (!entered) await new Promise((r) => setTimeout(r, 20));
+    const before = tip(hub);
+    await expect(merge(hub, id, expected)).rejects.toMatchObject({ status: 409 });
+    expect(tip(hub)).toBe(before);
+    held.open();
+    await run;
+  });
+
+  it("never merges a pull request whose checks failed after the review, and merges it once", async () => {
+    let checks = "FAILURE";
+    let merges = 0;
+    let mergedState = false;
+    const head = "c".repeat(40);
+    const prRunner: PrCommandRunner = async (bin, args) => {
+      const ok = (stdout: string) => ({ stdout, stderr: "", exitCode: 0 });
+      if (bin === "gh" && args[0] === "api") return ok("kljajic-luka\n");
+      if (bin === "git" && args[0] === "rev-parse") return ok("feat/ship-it\n");
+      if (bin === "git" && args[0] === "remote") return ok("https://github.com/kljajic-luka/demo.git\n");
+      if (bin === "git") return ok("");
+      if (bin === "gh" && args[1] === "view") return ok(JSON.stringify({
+        number: 7, url: "https://github.com/kljajic-luka/demo/pull/7", title: "Ship it", state: mergedState ? "MERGED" : "OPEN", isDraft: false,
+        mergeable: "MERGEABLE", headRefName: "feat/ship-it", headRefOid: head, baseRefName: "main",
+        statusCheckRollup: [{ name: "verify", status: "COMPLETED", conclusion: checks }]
+      }));
+      if (bin === "gh" && args[1] === "merge") {
+        merges++;
+        await new Promise((r) => setTimeout(r, 60));
+        mergedState = true;
+        return ok("merged\n");
+      }
+      return { stdout: "", stderr: "unexpected", exitCode: 1 };
+    };
+    const hub = await boot(undefined, { prRunner, expectedGithubUser: "kljajic-luka" });
+    const { id } = await committed(hub);
+    const reviewed = { head, base: "main", checks: "passing" };
+    const mergePr = () => hub.call("/api/git/pr/merge", { threadId: id, prNumber: 7, reviewed, waitForChecks: true });
+    await expect(mergePr()).rejects.toMatchObject({ status: 409 });
+    expect(merges).toBe(0);
+    checks = "SUCCESS";
+    const both = await Promise.allSettled([mergePr(), mergePr()]);
+    expect(both.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    expect(merges).toBe(1);
   });
 });
