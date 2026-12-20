@@ -42,9 +42,10 @@ export function CapacitySwitcherBanner({
       role="status"
       className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg bg-surface-raised px-3 py-1.5 text-meta text-fg-2 hairline anim-rise"
     >
-      <span className="flex min-w-0 items-center gap-2">
-        <span className={`dot ${trigger.reason === "rate_limited" ? "bg-danger" : "bg-attention"}`} />
-        <span className="truncate">
+      <span className="flex min-w-0 items-start gap-2">
+        <span className={`dot mt-[5px] shrink-0 ${trigger.reason === "rate_limited" ? "bg-danger" : "bg-attention"}`} />
+        {/* The whole sentence wraps: cut short, the part that says who has room was lost (audit 23). */}
+        <span className="min-w-0 break-words">
           {headline}
           <span className="text-fg-3">. {note}</span>
         </span>

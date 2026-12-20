@@ -37,6 +37,7 @@
 		15A0A0000000000000000005 /* HubLossUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 15A0A0000000000000000006 /* HubLossUITests.swift */; };
 		16A0A0000000000000000005 /* RecoveryUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 16A0A0000000000000000006 /* RecoveryUITests.swift */; };
 		17A0A0000000000000000001 /* AppearanceUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 17A0A0000000000000000002 /* AppearanceUITests.swift */; };
+		23A0A0000000000000000001 /* AccessibilityUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 23A0A0000000000000000002 /* AccessibilityUITests.swift */; };
 		8F2ED5168BC4CA5E35E15470 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 894219B85CDEA0306B7359FD /* AppIcon.icon */; };
 		8FC5228BD0181686821B4712 /* SheetUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A9D3580064DE2FE5369608A /* SheetUITests.swift */; };
 		9002A1CE166C9292857FB5FD /* HubSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66873CEA950702B57D573122 /* HubSettings.swift */; };
@@ -113,6 +114,7 @@
 		15A0A0000000000000000006 /* HubLossUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HubLossUITests.swift; sourceTree = "<group>"; };
 		16A0A0000000000000000006 /* RecoveryUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecoveryUITests.swift; sourceTree = "<group>"; };
 		17A0A0000000000000000002 /* AppearanceUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppearanceUITests.swift; sourceTree = "<group>"; };
+		23A0A0000000000000000002 /* AccessibilityUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccessibilityUITests.swift; sourceTree = "<group>"; };
 		43501C6A949DC447569C23ED /* ChangesUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChangesUITests.swift; sourceTree = "<group>"; };
 		4C41FAD8F580AF32FBBAF8D1 /* LukaHubTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = LukaHubTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		4E336D6D8C8D5277698199D9 /* ComposerBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComposerBar.swift; sourceTree = "<group>"; };
@@ -194,6 +196,7 @@
 				15A0A0000000000000000006 /* HubLossUITests.swift */,
 				16A0A0000000000000000006 /* RecoveryUITests.swift */,
 				17A0A0000000000000000002 /* AppearanceUITests.swift */,
+				23A0A0000000000000000002 /* AccessibilityUITests.swift */,
 				5A9D3580064DE2FE5369608A /* SheetUITests.swift */,
 			);
 			path = LukaHubUITests;
@@ -480,6 +483,7 @@
 				15A0A0000000000000000005 /* HubLossUITests.swift in Sources */,
 				16A0A0000000000000000005 /* RecoveryUITests.swift in Sources */,
 				17A0A0000000000000000001 /* AppearanceUITests.swift in Sources */,
+				23A0A0000000000000000001 /* AccessibilityUITests.swift in Sources */,
 				8FC5228BD0181686821B4712 /* SheetUITests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
