@@ -550,13 +550,26 @@ final class HomeUITests: HubUITestCase {
     field.tap()
     field.typeText("Rotate draft")
     if calm {
-      // With the keyboard up, a held engine's card (iPhone audit 16) fills the room above the
-      // field and covers More tools; a touch there lands on the card. Put the keyboard away and
-      // scroll More tools into the open first, as a reader would.
-      putKeyboardAway()
-      revealAboveBar(inbox)
+      // With the keyboard up, a held engine's card (iPhone audit 16) sits above the field and can
+      // cover More tools, the list's last row, while the list scrolls in its own room above it.
+      // Scroll the list to its end, as a reader would, then one tap with the keyboard still up
+      // opens More tools, and the engine stays as it was (the touch did not reach the card).
+      let engine = app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Agent:")).firstMatch
+      XCTAssertTrue(engine.waitForExistence(timeout: 5), "the Agent row above the field")
+      let engineBefore = engine.label
+      for _ in 0..<4 {
+        let before = inbox.frame.minY
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.22))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -100)))
+        idle(0.6)
+        if abs(inbox.frame.minY - before) < 1 { break }
+      }
+      XCTAssertTrue(app.keyboards.firstMatch.exists, "the keyboard stays up while the list scrolls")
+      shot("rotation-keyboard-up")
       tapAtCentre(inbox)
       wait("More tools") { probe.exists && probe.label.hasPrefix("sheet=tools ") }
+      print("CALM-PROOF rotation engine before=\(engineBefore) after=\(engine.label)")
+      XCTAssertEqual(engine.label, engineBefore, "the tap reached More tools, not the held engine's card")
     }
     XCUIDevice.shared.orientation = .landscapeLeft
     idle(2)

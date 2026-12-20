@@ -12,7 +12,8 @@
  * shares one hub, so the scenario runs on the first one only.
  */
 const COMPOSER = 'textarea[aria-label="Message"]';
-const CONTINUE = '[data-recovery-action="continue_session"]';
+/** Calm's card marks its actions; the legacy card (--legacy) names it "Continue session". */
+const CONTINUE = `(document.querySelector('[data-recovery-action="continue_session"]') ?? [...document.querySelectorAll("button")].find((b) => /^Continue( session)?$/.test(b.innerText.trim())))`;
 let ran = false;
 
 export default async function ({ page, base, assert, control, shot }) {
@@ -44,15 +45,15 @@ export default async function ({ page, base, assert, control, shot }) {
 
   // The partial stream, then the recovery card with Continue after the mid-stream exit.
   await until(
-    `Boolean(document.querySelector(${JSON.stringify(CONTINUE)})) && document.body.innerText.includes("Checking the streak helper before answering.")`,
+    `Boolean(${CONTINUE}) && document.body.innerText.includes("Checking the streak helper before answering.")`,
     "interrupted-run recovery card should render with Continue and keep the partial reply"
   );
   await shot("interrupted-card");
 
   // Continue through the card and confirm the follow-up completes cleanly.
   // The card can draw a moment before the stopped run lets go of the thread; Continue waits for it.
-  await until(`!document.querySelector(${JSON.stringify(CONTINUE)})?.disabled`, "Continue should become usable once the run has stopped");
-  await page.evaluate(`(document.querySelector(${JSON.stringify(CONTINUE)}).click(), true)`);
+  await until(`!${CONTINUE}?.disabled`, "Continue should become usable once the run has stopped");
+  await page.evaluate(`(${CONTINUE}.click(), true)`);
   await until(`document.body.innerText.includes("Recovered cleanly on the follow-up turn.")`, "continuing an interrupted stream should complete cleanly", 20_000);
-  await until(`!document.querySelector(${JSON.stringify(CONTINUE)})`, "the recovery card should go once the follow-up finishes");
+  await until(`!${CONTINUE}`, "the recovery card should go once the follow-up finishes");
 }
