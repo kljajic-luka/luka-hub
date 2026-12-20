@@ -19,9 +19,22 @@ interface OutputPreviewModalProps {
   onClose: () => void;
   collection?: { label: string; list: ReactNode; back: () => void; trigger: HTMLButtonElement | null };
   onDelete?: (id: string) => Promise<void>;
+  initialMode?: "rendered" | "raw";
+  initialScrollTop?: number;
+  onStateChange?: (state: { mode: "rendered" | "raw"; scrollTop: number }) => void;
+  onReturnFocus?: () => void;
 }
 
-export function OutputPreviewModal({ output, onClose, onDelete, collection }: OutputPreviewModalProps) {
+export function OutputPreviewModal({
+  output,
+  onClose,
+  onDelete,
+  collection,
+  initialMode = "rendered",
+  initialScrollTop = 0,
+  onStateChange,
+  onReturnFocus
+}: OutputPreviewModalProps) {
   // The iPhone app shows this in its own full-height sheet (ADR 0048 F5).
   const sheetRoot = useNativeSheet(Boolean(output || collection), onClose, { id: "output", detent: "large" });
   // Text is kept with the id it was read for: another file's text is never shown or copied.
@@ -30,7 +43,9 @@ export function OutputPreviewModal({ output, onClose, onDelete, collection }: Ou
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [viewport, setViewport] = useState<"desktop" | "mobile">("desktop");
-  const [mdMode, setMdMode] = useState<"rendered" | "raw">("rendered");
+  const [mdMode, setMdMode] = useState<"rendered" | "raw">(initialMode);
+  const bodyScrollRef = useRef<HTMLDivElement>(null);
+  const restoredScroll = useRef(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [showPath, setShowPath] = useState(false);
   // Delete lives under More and asks about this exact file at the bottom, away from Close (ADR 0075 F71).
@@ -74,7 +89,8 @@ export function OutputPreviewModal({ output, onClose, onDelete, collection }: Ou
 
     let cancelled = false;
     setViewport("desktop");
-    setMdMode("rendered");
+    setMdMode(initialMode);
+    restoredScroll.current = initialScrollTop <= 0;
 
     if (output.kind === "report") {
       setLoading(true);
@@ -110,6 +126,17 @@ export function OutputPreviewModal({ output, onClose, onDelete, collection }: Ou
       cancelled = true;
     };
   }, [output]);
+
+  useEffect(() => {
+    if (loading || restoredScroll.current || textContent === null || !bodyScrollRef.current) return;
+    restoredScroll.current = true;
+    bodyScrollRef.current.scrollTop = initialScrollTop;
+  }, [loading, textContent, initialScrollTop]);
+
+  const setReportMode = (next: "rendered" | "raw") => {
+    setMdMode(next);
+    onStateChange?.({ mode: next, scrollTop: bodyScrollRef.current?.scrollTop ?? initialScrollTop });
+  };
 
   if (!output && !collection) return null;
 
@@ -180,6 +207,9 @@ export function OutputPreviewModal({ output, onClose, onDelete, collection }: Ou
             onCloseAutoFocus={collection ? e => {
               e.preventDefault();
               collection.trigger?.focus({ preventScroll: true });
+            } : onReturnFocus ? e => {
+              e.preventDefault();
+              onReturnFocus();
             } : undefined}
             onInteractOutside={sheetRoot ? (e) => e.preventDefault() : undefined}
             onEscapeKeyDown={(e) => {
@@ -244,7 +274,7 @@ export function OutputPreviewModal({ output, onClose, onDelete, collection }: Ou
                     <button
                       type="button"
                       data-active={mdMode === "rendered" ? "true" : undefined}
-                      onClick={() => setMdMode("rendered")}
+                      onClick={() => setReportMode("rendered")}
                       className="hit-44 px-2 text-meta"
                     >
                       Read
@@ -252,7 +282,7 @@ export function OutputPreviewModal({ output, onClose, onDelete, collection }: Ou
                     <button
                       type="button"
                       data-active={mdMode === "raw" ? "true" : undefined}
-                      onClick={() => setMdMode("raw")}
+                      onClick={() => setReportMode("raw")}
                       className="hit-44 px-2 text-meta"
                     >
                       Raw
@@ -373,7 +403,11 @@ export function OutputPreviewModal({ output, onClose, onDelete, collection }: Ou
             </div>
           </div>
 
-          <div className="flex-1 overflow-auto bg-surface-canvas sm:p-6">
+          <div
+            ref={bodyScrollRef}
+            onScroll={(e) => onStateChange?.({ mode: mdMode, scrollTop: e.currentTarget.scrollTop })}
+            className="flex-1 overflow-auto bg-surface-canvas sm:p-6"
+          >
             {error && (
               <div className="m-4 rounded-lg bg-surface-raised px-4 py-3 text-ui text-danger-fg">
                 {error}

@@ -8,7 +8,7 @@ import { useReviewBody } from "../../hooks/useChanges.ts";
 import type { ReviewRow } from "../../types.ts";
 import { parseUnifiedDiff, type DiffFile, type DiffHunk, type DiffLine } from "../../utils/diffParse.ts";
 import { commentAnchor, type ReviewComment } from "../../utils/reviewComments.ts";
-import { LONG_LINE, WHOLE_LINES, blocksOf, estimateHeight, hunkLabel, type Block, type LineMetrics, type Segment } from "../../utils/reviewRows.ts";
+import { LONG_LINE, WHOLE_LINES, blocksOf, estimateHeight, firstChangeLineIndex, hunkLabel, type Block, type LineMetrics, type Segment } from "../../utils/reviewRows.ts";
 import { scrollerOf } from "../../utils/scroller.ts";
 
 export interface ReviewFile extends DiffFile {
@@ -47,6 +47,8 @@ export interface FileBodyProps {
   editing: LineId | null;
   /** The text the open comment box starts with. */
   draft: string;
+  /** Called once a file's hunks load, reporting whether it has any added/removed line (F50). */
+  onLinesLoaded?: (hasChange: boolean) => void;
   picked: LineId | null;
   act: ReviewActions;
 }
@@ -65,6 +67,11 @@ export function FileBody(p: FileBodyProps) {
   const hunks = useMemo(() => (detail?.body ? parseUnifiedDiff(detail.body.diff)[0]?.hunks ?? [] : null), [detail]);
   const blocks = useMemo(() => (hunks ? blocksOf(hunks) : []), [hunks]);
   const saved = useMemo(() => new Map(p.comments.map((c) => [lineId(c), c])), [p.comments]);
+  const onLinesLoaded = p.onLinesLoaded;
+  useEffect(() => {
+    if (!hunks || !onLinesLoaded) return;
+    onLinesLoaded(firstChangeLineIndex(hunks) >= 0);
+  }, [hunks, onLinesLoaded]);
   const lineAt = (id: LineId) => hunks?.flatMap((h) => h.lines).find((l) => l.kind !== "note" && lineId(commentAnchor(file.path, l)) === id);
 
   const onClick = (e: ReactMouseEvent<HTMLDivElement>) => {
@@ -310,6 +317,16 @@ function LineTools({ id, line, file, touch, canComment, saved, editing, draft, a
   const comment = saved.get(id);
   const isEditing = editing === id;
   const no = id.slice(id.indexOf(":") + 1);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const keepRef = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    if (!isEditing) setConfirmDiscard(false);
+  }, [isEditing]);
+  useEffect(() => {
+    if (confirmDiscard) keepRef.current?.focus();
+  }, [confirmDiscard]);
+  const savedText = (comment?.text ?? "").trim();
   return (
     <>
       {!isEditing && !touch && (
@@ -320,19 +337,39 @@ function LineTools({ id, line, file, touch, canComment, saved, editing, draft, a
         <div className="basis-full px-3 pb-2 pt-1 font-sans text-ui" data-craft="review-comment">
           {isEditing ? (
             <div className="rounded-md bg-surface-canvas p-2 hairline">
-              <textarea ref={touch ? lineToTop : undefined} autoFocus aria-label={`Comment on ${file.path} line ${no}`} defaultValue={draft} onChange={(e) => act.draft(e.target.value)}
+              <textarea ref={(el) => { textareaRef.current = el; if (touch) lineToTop(el); }} autoFocus aria-label={`Comment on ${file.path} line ${no}`} defaultValue={draft} onChange={(e) => { setConfirmDiscard(false); act.draft(e.target.value); }}
                 onKeyDown={(e) => {
                   if (e.key !== "Escape") return;
                   e.preventDefault();
                   e.stopPropagation();
+                  if (e.currentTarget.value.trim() !== savedText) {
+                    setConfirmDiscard(true);
+                    return;
+                  }
                   act.finishComment(false);
                 }}
                 placeholder={touch ? "Comment for the agent" : "Comment for the agent. ⌘↩ sends all comments."}
                 className="field min-h-[60px] w-full resize-y [field-sizing:content]" />
-              <div className="mt-1.5 flex items-center justify-end gap-1.5">
-                <button type="button" onClick={() => act.finishComment(false)} className="btn btn-ghost btn-sm">Cancel</button>
-                <button type="button" onClick={() => act.finishComment(true)} className="btn btn-sm">Add comment</button>
-              </div>
+              {confirmDiscard ? (
+                <div className="mt-1.5 flex flex-wrap items-center justify-end gap-1.5" role="group" aria-label="Unsaved comment">
+                  <span className="mr-auto text-caption text-fg-3">Discard unsaved comment?</span>
+                  <button ref={keepRef} type="button" onClick={() => { setConfirmDiscard(false); textareaRef.current?.focus(); }}
+                    onKeyDown={(e) => {
+                      if (e.key !== "Escape") return;
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setConfirmDiscard(false);
+                      textareaRef.current?.focus();
+                    }}
+                    className="btn btn-ghost btn-sm">Keep editing</button>
+                  <button type="button" onClick={() => { setConfirmDiscard(false); act.finishComment(false); }} className="btn btn-danger-solid btn-sm">Discard</button>
+                </div>
+              ) : (
+                <div className="mt-1.5 flex items-center justify-end gap-1.5">
+                  <button type="button" onClick={() => act.finishComment(false)} className="btn btn-ghost btn-sm">Cancel</button>
+                  <button type="button" onClick={() => act.finishComment(true)} className="btn btn-sm">Add comment</button>
+                </div>
+              )}
             </div>
           ) : (
             <div className="flex items-start gap-2 rounded-md bg-surface-canvas px-2.5 py-1.5 text-fg-2 hairline">

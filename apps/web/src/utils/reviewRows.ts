@@ -116,3 +116,15 @@ export function totalsLabel(v: { files: readonly { label?: string | null }[]; to
     ...(countsKnown(v.totalAdditions, v.totalDeletions, unread > 0) ? [plural(v.totalAdditions, "addition"), plural(v.totalDeletions, "deletion")] : []),
     ...(unread ? [`partial, ${plural(unread, "file")} not counted`] : [])].join(", ");
 }
+
+/** Zero-based index of the first added or removed line across hunks, or -1 if none (F50). */
+export function firstChangeLineIndex(hunks: readonly DiffHunk[]): number {
+  let index = 0;
+  for (const hunk of hunks) {
+    for (const line of hunk.lines) {
+      if (line.kind === "add" || line.kind === "del") return index;
+      index += 1;
+    }
+  }
+  return -1;
+}

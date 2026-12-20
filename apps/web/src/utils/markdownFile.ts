@@ -20,6 +20,12 @@ export function isMarkdownPath(p: string | null | undefined): boolean {
   return MD_EXT.test(stripLineSuffix(p));
 }
 
+/** Client-side pre-check matching server protected paths (server 403 remains authoritative). */
+export function isProtectedPathClient(relPath: string): boolean {
+  const normalized = relPath.replace(/[İı]/g, "i");
+  return /(^|\/)(\.env[^/]*|\.git|\.hub|private|\.ssh|\.aws|\.npmrc|\.netrc|id_rsa|id_ed25519|credentials[^/]*|secrets?[^/]*|[^/]*\.(pem|key|p12|pfx))(\/|$)/iu.test(normalized);
+}
+
 export function stripLineSuffix(p: string): string {
   return p.replace(/#.*$/, "").replace(/:\d+(?:-\d+)?$/, "");
 }

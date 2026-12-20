@@ -1,17 +1,20 @@
 import type { ChangesPublication } from "../../shared/types/changes.ts";
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject, type SetStateAction } from "react";
 import { isMarkdownPath } from "../../utils/markdownFile.ts";
-import { scopeWithFile, type ChangesScope } from "../../utils/changesReview.ts";
+import { findFileInScope, type ChangesScope } from "../../utils/changesReview.ts";
 import { copyToClipboard } from "../../utils/format.ts";
 import type { RunOutputRecord, ThreadMessage } from "../../types.ts";
 import { outputAvailable } from "../../api.ts";
 import type { ActiveThreadRun } from "../../utils/threadSessions.ts";
 import { createOpenGate, filesInScope, scopeKey } from "../../utils/fileScope.ts";
+import type { InspectorView } from "../../utils/inspectorPrefs.ts";
+import { captureReturnPoint, consumeReplyClick, type InspectorItemTarget, type InspectorReturnPoint } from "../../utils/inspectorSource.ts";
+import type { ReplyOpenOrigin } from "./useChangesReview.ts";
 
 export interface UseWorkspaceFilesInputs {
   setMarkdownFile: (value: SetStateAction<{ relPath: string; absPath: string; } | null>) => void;
   changesRef: RefObject<ChangesPublication | null>;
-  openChanges: (filePath?: string | null, scope?: ChangesScope) => void;
+  openChanges: (filePath?: string | null, scope?: ChangesScope, origin?: ReplyOpenOrigin) => void;
   showToast: (message: string, tone?: "success" | "info" | "error") => void;
   activeThreadId: string | null;
   /** The thread on screen: null on Home, the Inbox and other pages, even with a thread open behind them. */
@@ -24,44 +27,105 @@ export interface UseWorkspaceFilesInputs {
   runsByThread: { [x: string]: ActiveThreadRun; };
   messagesByThread: { [x: string]: ThreadMessage[]; };
   outputs: RunOutputRecord[];
+  inspectorLayoutMode?: "push" | "overlay" | "sheet";
+  inspectorOpen?: boolean;
+  inspectorView?: InspectorView;
+  setInspectorItem?: (value: SetStateAction<InspectorItemTarget | null>) => void;
+  setInspectorItemExpanded?: (value: SetStateAction<boolean>) => void;
+  setTransientInspectorOpen?: (value: SetStateAction<boolean>) => void;
+  setFromReply?: (value: SetStateAction<boolean>) => void;
+  returnPointRef?: RefObject<InspectorReturnPoint | null>;
+  clearInspectorSource?: () => void;
 }
 
-export function useWorkspaceFiles({ setMarkdownFile, changesRef, openChanges, showToast, activeThreadId, filesThreadId, activeWorkspaceId, setPreviewOutput, setOutputs, messagesByThreadRef, updateThreadMessages, runsByThread, messagesByThread, outputs }: UseWorkspaceFilesInputs) {
+export function useWorkspaceFiles({
+  setMarkdownFile, changesRef, openChanges, showToast, activeThreadId, filesThreadId, activeWorkspaceId,
+  setPreviewOutput, setOutputs, messagesByThreadRef, updateThreadMessages, runsByThread, messagesByThread, outputs,
+  inspectorLayoutMode = "sheet", inspectorOpen = false, inspectorView = "overview",
+  setInspectorItem, setInspectorItemExpanded, setTransientInspectorOpen, setFromReply, returnPointRef, clearInspectorSource
+}: UseWorkspaceFilesInputs) {
+  // A file opened from one thread does not stay open over another, and one still on its way
+  // (the hub is checking it exists) does not open there either (ADR 0075 F40).
+  const scope = `${scopeKey({ workspaceId: activeWorkspaceId, threadId: filesThreadId })}\u0000${activeThreadId ?? ""}`;
+  const scopeRef = useRef(scope);
+  scopeRef.current = scope;
+  const inspectorScope = scopeKey({ workspaceId: activeWorkspaceId, threadId: activeThreadId });
+
+  const openReplyItem = useCallback((target: InspectorItemTarget, element: HTMLElement | null, messageId: string | null) => {
+    if (!setInspectorItem) return false;
+    if (returnPointRef) {
+      returnPointRef.current = captureReturnPoint({
+        element,
+        messageId,
+        scope: inspectorScope,
+        priorOpen: inspectorOpen,
+        priorView: inspectorView
+      });
+    }
+    setFromReply?.(true);
+    setInspectorItemExpanded?.(false);
+    setInspectorItem(target);
+    if (!inspectorOpen) setTransientInspectorOpen?.(true);
+    requestAnimationFrame(() => {
+      document.querySelector<HTMLElement>('[data-craft="inspector-item"] button[aria-keyshortcuts="Escape"]')?.focus({ preventScroll: true });
+    });
+    return true;
+  }, [setInspectorItem, setInspectorItemExpanded, setTransientInspectorOpen, setFromReply, returnPointRef, inspectorScope, inspectorOpen, inspectorView]);
+
   const handleOpenWorkspaceFile = useCallback(
     (relPath: string, absPath?: string) => {
+      const replyClick = consumeReplyClick();
       if (isMarkdownPath(relPath)) {
+        if (inspectorLayoutMode !== "sheet" && replyClick && setInspectorItem) {
+          openReplyItem(
+            { kind: "file", relPath, absPath: absPath ?? relPath, workspaceId: activeWorkspaceId, threadId: activeThreadId, mode: "read", scrollTop: 0 },
+            replyClick.element,
+            replyClick.messageId
+          );
+          return;
+        }
         setMarkdownFile({ relPath, absPath: absPath ?? relPath });
         return;
       }
-      const scope = scopeWithFile(relPath, changesRef.current);
-      if (scope) {
-        openChanges(relPath, scope);
+      const found = findFileInScope(relPath, changesRef.current);
+      if (found) {
+        const origin: ReplyOpenOrigin | undefined = replyClick
+          ? { source: "reply", element: replyClick.element, messageId: replyClick.messageId }
+          : undefined;
+        openChanges(found.row.path, found.scope, origin);
         return;
       }
       void copyToClipboard(relPath).then((ok) => {
         showToast(ok ? `Copied path: ${relPath}` : relPath, ok ? "success" : "info");
       });
     },
-    [openChanges, showToast]
+    [openChanges, showToast, inspectorLayoutMode, activeWorkspaceId, activeThreadId, openReplyItem, setInspectorItem, setMarkdownFile]
   );
 
-  // A file opened from one thread does not stay open over another, and one still on its way
-  // (the hub is checking it exists) does not open there either (ADR 0075 F40).
-  const scope = `${scopeKey({ workspaceId: activeWorkspaceId, threadId: filesThreadId })}\u0000${activeThreadId ?? ""}`;
-  const scopeRef = useRef(scope);
-  scopeRef.current = scope;
   const [gate] = useState(createOpenGate);
   useEffect(() => {
     gate.cancel();
     setMarkdownFile(null);
     setPreviewOutput(null);
+    clearInspectorSource?.();
   }, [scope]);
 
-  const openOutputPreview = useCallback(async (out: RunOutputRecord) => {
+  const openOutputPreview = useCallback(async (out: RunOutputRecord, button?: HTMLButtonElement) => {
     if (out.missing || out.generating) return;
+    const replyClick = consumeReplyClick();
     const stillHere = gate.begin(scopeRef.current);
-    if (await outputAvailable(out.id) && stillHere(scopeRef.current)) setPreviewOutput(out);
-  }, []);
+    if (await outputAvailable(out.id) && stillHere(scopeRef.current)) {
+      if (inspectorLayoutMode !== "sheet" && replyClick && setInspectorItem) {
+        openReplyItem(
+          { kind: "report", output: out, workspaceId: activeWorkspaceId, threadId: activeThreadId, mode: "rendered", scrollTop: 0 },
+          button ?? replyClick.element,
+          replyClick.messageId
+        );
+        return;
+      }
+      setPreviewOutput(out);
+    }
+  }, [inspectorLayoutMode, activeWorkspaceId, activeThreadId, openReplyItem, setInspectorItem, setPreviewOutput]);
   useEffect(() => {
     const missing = (event: Event) => {
       const id = (event as CustomEvent<string>).detail;

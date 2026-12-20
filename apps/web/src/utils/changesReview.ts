@@ -1,7 +1,8 @@
 /**
  * Changes review state (ADR 0048 D3, ADR 0058): scopes and the "Viewed" marks.
  */
-import type { ChangesPublication, ComparisonView, ThreadScope } from "../types.ts";
+import type { ChangesPublication, ComparisonView, ReviewRow, ThreadScope } from "../types.ts";
+import { isMarkdownPath } from "./markdownFile.ts";
 import { totalsLabel } from "./reviewRows.ts";
 
 export type ChangesScope = "thread" | "uncommitted" | "last" | "branch";
@@ -94,10 +95,188 @@ export function turnSaved(runId: string | null, changes: ChangesPublication | nu
   return Boolean(runId) && changes?.last?.state === "ready" && changes.last.runId === runId;
 }
 
+/**
+ * Same check, also bound to the active thread so a stale publication from another thread
+ * or the main folder never satisfies a reply's turn lookup.
+ */
+export function turnSavedForThread(
+  runId: string | null | undefined,
+  changes: ChangesPublication | null,
+  threadId: string | null
+): boolean {
+  if (!runId || !threadId || !changes) return false;
+  if (changes.threadId !== threadId || changes.folder === "main") return false;
+  return turnSaved(runId, changes);
+}
+
+/** Plain checkout label for buttons and notices (F49). */
+export function checkoutLabel(changes: ChangesPublication | null, main = false): string {
+  if (main || changes?.folder === "main" || !changes?.uncommitted?.isWorktree) return "Main folder";
+  return "this thread's folder";
+}
+
+interface FoundFileInScope {
+  scope: Extract<ChangesScope, "thread" | "uncommitted">;
+  row: ReviewRow;
+  renamedFrom: string | null;
+}
+
+/**
+ * Finds an exact path (or a file renamed away from that exact path) in This thread first,
+ * then Uncommitted. Never matches by basename or suffix.
+ */
+export function findFileInScope(path: string, changes: ChangesPublication | null): FoundFileInScope | null {
+  if (!changes) return null;
+  const candidates: Array<{ scope: Extract<ChangesScope, "thread" | "uncommitted">; files: readonly ReviewRow[] }> = [];
+  if (changes.thread?.state === "ready" && changes.thread.view) {
+    candidates.push({ scope: "thread", files: changes.thread.view.files });
+  }
+  if (changes.uncommitted) {
+    candidates.push({ scope: "uncommitted", files: changes.uncommitted.files });
+  }
+  for (const c of candidates) {
+    const exact = c.files.find((f) => f.path === path);
+    if (exact) return { scope: c.scope, row: exact, renamedFrom: null };
+  }
+  for (const c of candidates) {
+    const renamed = c.files.find((f) => f.oldPath === path);
+    if (renamed) return { scope: c.scope, row: renamed, renamedFrom: path };
+  }
+  return null;
+}
+
 /** The comparison that holds a file as it is now: This thread first, then Uncommitted. */
 export function scopeWithFile(path: string, changes: ChangesPublication | null): ChangesScope | null {
   if (changes?.thread?.state === "ready" && changes.thread.view?.files.some((f) => f.path === path)) return "thread";
   return changes?.uncommitted?.files.some((f) => f.path === path) ? "uncommitted" : null;
+}
+
+function firstNonEmptyScope(changes: ChangesPublication): Extract<ChangesScope, "thread" | "uncommitted"> | null {
+  if (changes.thread?.state === "ready" && (changes.thread.view?.files.length ?? 0) > 0) return "thread";
+  if ((changes.uncommitted?.files.length ?? 0) > 0) return "uncommitted";
+  return null;
+}
+
+type CurrentFileTarget =
+  | { kind: "loading" }
+  | { kind: "unavailable"; checkout: string; reason: string }
+  | {
+      kind: "diff";
+      checkout: string;
+      branch?: string;
+      scope: Extract<ChangesScope, "thread" | "uncommitted">;
+      path: string;
+      renamedFrom: string | null;
+    }
+  | {
+      kind: "blocked";
+      checkout: string;
+      scope: Extract<ChangesScope, "thread" | "uncommitted">;
+      path: string;
+      renamedFrom: string | null;
+      label: "Protected" | "Too large";
+      reason: string;
+    }
+  | {
+      kind: "absent";
+      checkout: string;
+      path: string | null;
+      canOpenMarkdown: boolean;
+      fallbackScope: Extract<ChangesScope, "thread" | "uncommitted"> | null;
+    }
+  | {
+      kind: "list";
+      checkout: string;
+      scope: Extract<ChangesScope, "thread" | "uncommitted">;
+    };
+
+/**
+ * Resolves what "Open current file" may offer when a past turn's diff is missing (F49).
+ * Refuses stale cross-thread publications, never bypasses protected/too-large rows, and
+ * never claims a clean file has current diff changes.
+ */
+export function resolveCurrentTarget(
+  focusFile: string | null,
+  changes: ChangesPublication | null,
+  main = false,
+  threadId: string | null = null
+): CurrentFileTarget {
+  if (!changes) return { kind: "loading" };
+  if (threadId && !main && changes.threadId !== threadId) return { kind: "loading" };
+
+  const checkout = checkoutLabel(changes, main);
+  const branch = !main && changes.uncommitted?.isWorktree && changes.uncommitted.branch
+    ? changes.uncommitted.branch
+    : undefined;
+  if (!changes.uncommitted && changes.thread?.state !== "ready") {
+    return {
+      kind: "unavailable",
+      checkout,
+      reason: changes.error ?? changes.thread?.reason ?? "The checkout isn't available right now."
+    };
+  }
+
+  const fallbackScope = firstNonEmptyScope(changes);
+  if (!focusFile) {
+    if (fallbackScope) return { kind: "list", checkout, scope: fallbackScope };
+    return { kind: "absent", checkout, path: null, canOpenMarkdown: false, fallbackScope: null };
+  }
+
+  const found = findFileInScope(focusFile, changes);
+  if (found) {
+    if (found.row.label === "Protected") {
+      return {
+        kind: "blocked",
+        checkout,
+        scope: found.scope,
+        path: found.row.path,
+        renamedFrom: found.renamedFrom,
+        label: "Protected",
+        reason: "Content of protected and ignored files is never shown."
+      };
+    }
+    if (found.row.label === "Too large") {
+      return {
+        kind: "blocked",
+        checkout,
+        scope: found.scope,
+        path: found.row.path,
+        renamedFrom: found.renamedFrom,
+        label: "Too large",
+        reason: "This file is too large to review here, so its lines were not counted."
+      };
+    }
+    return {
+      kind: "diff",
+      checkout,
+      ...(branch ? { branch } : {}),
+      scope: found.scope,
+      path: found.row.path,
+      renamedFrom: found.renamedFrom
+    };
+  }
+
+  return {
+    kind: "absent",
+    checkout,
+    path: focusFile,
+    canOpenMarkdown: Boolean(changes.uncommitted && isMarkdownPath(focusFile)),
+    fallbackScope
+  };
+}
+
+/** Plain, jargon-free footer for the More comparisons menu (S18). */
+export function scopeFactsText(changes: ChangesPublication, formatTime: (ms: number) => string): string {
+  const start = changes.thread?.since
+    ? `Tracking since ${formatTime(changes.thread.since)}`
+    : changes.thread?.state === "legacy"
+      ? "Not tracked from the start"
+      : changes.thread?.state === "expired"
+        ? "Earlier history expired"
+        : changes.thread?.state === "failed"
+          ? "Start wasn't saved"
+          : "Starts tracking on first edit";
+  return `${start} · Updated ${formatTime(changes.capturedAt)}`;
 }
 
 /** While a turn runs, its files are part of This thread, or of Uncommitted when the start is unknown. */

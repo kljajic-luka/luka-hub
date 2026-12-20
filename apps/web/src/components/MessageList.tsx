@@ -1,5 +1,6 @@
 import { SentBubble } from "./thread/ThreadReading.tsx";
 import { useThreadHistory, type MountHistory } from "../hooks/useThreadHistory.ts";
+import { noteReplyClick } from "../utils/inspectorSource.ts";
 import * as Popover from "@radix-ui/react-popover";
 import {
   ArrowRightLeft,
@@ -139,8 +140,8 @@ interface MessageListProps {
     personaId?: string;
   }) => Promise<void>;
   /** `runId` is the finished turn the files came from, null when it was never saved, undefined while it runs. */
-  onOpenFileDiff: (filePath: string | null, runId?: string | null) => void;
-  onOpenOutput: (output: RunOutputRecord) => void;
+  onOpenFileDiff: (filePath: string | null, runId?: string | null, origin?: { source: "reply" | "inspector"; element?: HTMLElement | null; messageId?: string | null }) => void;
+  onOpenOutput: (output: RunOutputRecord, button?: HTMLButtonElement) => void;
   gitFiles?: FileChangeSummary[];
   agyAccounts?: AgyAccountInfo[];
   activeAgySlot?: number | null;
@@ -252,8 +253,8 @@ interface MessageRowProps {
     personaId?: string;
   }) => Promise<void>;
   /** `runId` is the finished turn the files came from, null when it was never saved, undefined while it runs. */
-  onOpenFileDiff: (filePath: string | null, runId?: string | null) => void;
-  onOpenOutput: (output: RunOutputRecord) => void;
+  onOpenFileDiff: (filePath: string | null, runId?: string | null, origin?: { source: "reply" | "inspector"; element?: HTMLElement | null; messageId?: string | null }) => void;
+  onOpenOutput: (output: RunOutputRecord, button?: HTMLButtonElement) => void;
   gitFiles?: FileChangeSummary[];
   agyAccounts?: AgyAccountInfo[];
   activeAgySlot?: number | null;
@@ -405,7 +406,16 @@ const MessageRow = memo(function MessageRow({
   const packedPrompt = pendingGrokRecord?.packedPrompt || meta.packedPrompt || msg.content;
   const changedFiles = Array.isArray(meta.changedFiles) ? meta.changedFiles : [];
   const reviewRun = isStreamingThis ? undefined : meta.review?.runId ?? null;
-  const onOpenFileDiff = useCallback((path: string | null) => openTurnFile(path, reviewRun), [openTurnFile, reviewRun]);
+  const onOpenFileDiff = useCallback(
+    (path: string | null) => {
+      const active = typeof document !== "undefined" && document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      const el = lastClickedEl.current && lastClickedEl.current.isConnected ? lastClickedEl.current : active;
+      lastClickedEl.current = null;
+      openTurnFile(path, reviewRun, { source: "reply", element: el, messageId: msg.id });
+    },
+    [openTurnFile, reviewRun, msg.id]
+  );
+  const lastClickedEl = useRef<HTMLElement | null>(null);
   const outputs = Array.isArray(meta.outputs) ? meta.outputs : [];
   const questions = Array.isArray(meta.questions) ? meta.questions : [];
   const fileRequest = meta.fileRequest && Array.isArray(meta.fileRequest.files) ? meta.fileRequest : null;
@@ -670,6 +680,13 @@ const MessageRow = memo(function MessageRow({
       ref={article}
       data-message-id={msg.id}
       className={`group ${rowClass}`}
+      onClickCapture={(e) => {
+        const hit = (e.target as Element | null)?.closest?.("button, a") as HTMLElement | null;
+        if (hit) {
+          lastClickedEl.current = hit;
+          noteReplyClick(msg.id, hit);
+        }
+      }}
       onContextMenu={(e) => {
         // On text WebKit's menu (Copy, Look Up) is the right one; beside it, the reply's own.
         if (!showActions || !macMenus() || keepsWebKitMenu(e.target, String(window.getSelection() ?? ""))) return;

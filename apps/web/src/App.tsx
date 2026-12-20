@@ -14,6 +14,8 @@ import { useAutoRunJobs, useAutoRunState } from "./features/auto-runs/index.ts";
 
 import { isPartial, totalsLabel, totalsText } from "./utils/reviewRows.ts";
 import { scopeWithFile } from "./utils/changesReview.ts";
+import { itemMatchesScope, restoreReturnPoint } from "./utils/inspectorSource.ts";
+import { scopeKey } from "./utils/fileScope.ts";
 import { createPortal } from "react-dom";
 import * as Dialog from "@radix-ui/react-dialog";
 import {
@@ -455,7 +457,13 @@ export function App() {
   });
   useSpringSize(sidebarRef, sidebarCollapsed ? (nativeSidebar.native ? 0 : 48) : sidebarWidth, sidebarCollapsed);
   // The inspector (ADR 0048 D1): open state, width and view remembered per project.
-  const { setDiffInitialFile, setDiffDrawerOpen, inspector, inspectorLayoutMode, setMobileInspectorOpen, diffDrawerOpen, mobileInspectorOpen, desktopInspectorOpen, closeMobileInspector, inspectorSheetRoot, diffInitialFile } = useInspectorShellState({ activeWorkspaceId });
+  const {
+    setDiffInitialFile, setDiffDrawerOpen, inspector, inspectorLayoutMode, setMobileInspectorOpen,
+    diffDrawerOpen, mobileInspectorOpen, desktopInspectorOpen, setTransientInspectorOpen,
+    closeMobileInspector, inspectorSheetRoot, diffInitialFile,
+    inspectorItem, setInspectorItem, inspectorItemExpanded, setInspectorItemExpanded,
+    fromReply, setFromReply, returnPointRef, clearInspectorSource
+  } = useInspectorShellState({ activeWorkspaceId });
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   /** The iPhone app's project sheet: a project's threads and New thread. */
   const [projectSheetId, setProjectSheetId] = useState<string | null>(null);
@@ -4727,7 +4735,7 @@ export function App() {
     [messages]
   );
 
-  const { openChanges, openInspector, toggleInspectorCommand, showChangesBadge, aheadCommits, liveFiles, openTurnChanges, chooseMainFolder, chooseScope, reviewFocus, openDiffDrawer, changesView, changedCount, changesHeadline, stagedCount } = useChangesReview({ setDiffInitialFile, setDiffDrawerOpen, inspector, inspectorLayoutMode, setMobileInspectorOpen, activeThreadIdRef, setScopeByThread, setMainFolderByThread, reloadChanges, lookAtChanges, changesRef, reloadThreadChanges, activeThreadId, threadChanges, diffDrawerOpen, activeWorkspace, selectedChanges, gitStatus, changesScope, shownChanges, viewMode, jobPage });
+  const { openChanges, openInspector, toggleInspectorCommand, showChangesBadge, aheadCommits, liveFiles, openTurnChanges, chooseMainFolder, chooseScope, reviewFocus, openDiffDrawer, changesView, changedCount, changesHeadline, stagedCount } = useChangesReview({ setDiffInitialFile, setDiffDrawerOpen, inspector, inspectorLayoutMode, setMobileInspectorOpen, setTransientInspectorOpen, setInspectorItem, setInspectorItemExpanded, setFromReply, returnPointRef, activeWorkspaceId, activeThreadIdRef, setScopeByThread, setMainFolderByThread, reloadChanges, lookAtChanges, changesRef, reloadThreadChanges, activeThreadId, threadChanges, diffDrawerOpen, activeWorkspace, selectedChanges, gitStatus, changesScope, shownChanges, viewMode, jobPage });
 
   const handleResetSession = useCallback(async () => {
     const targetThread = activeThread;
@@ -5278,7 +5286,12 @@ export function App() {
 
   // Files follow the thread on screen, not one left open behind Home or the Inbox (ADR 0075 F40).
   const filesThreadId = viewMode === "thread" && !(workspaceHome && workspaceRoute) ? activeThreadId : null;
-  const { inspectorFiles, openOutputPreview, handleOpenWorkspaceFile } = useWorkspaceFiles({ setMarkdownFile, changesRef, openChanges, showToast, activeThreadId, filesThreadId, activeWorkspaceId, setPreviewOutput, setOutputs, messagesByThreadRef, updateThreadMessages, runsByThread, messagesByThread, outputs });
+  const { inspectorFiles, openOutputPreview, handleOpenWorkspaceFile } = useWorkspaceFiles({
+    setMarkdownFile, changesRef, openChanges, showToast, activeThreadId, filesThreadId, activeWorkspaceId,
+    setPreviewOutput, setOutputs, messagesByThreadRef, updateThreadMessages, runsByThread, messagesByThread, outputs,
+    inspectorLayoutMode, inspectorOpen: inspector.open, inspectorView: inspector.view,
+    setInspectorItem, setInspectorItemExpanded, setTransientInspectorOpen, setFromReply, returnPointRef, clearInspectorSource
+  });
 
   const activeAccountModel = useMemo(() => {
     if (!isAccountAgent(selectedAgent)) return undefined;
@@ -6308,7 +6321,7 @@ export function App() {
   );
 
   // The Session overview's headlines (ADR 0048 D2): computed from data the app already polls.
-  const { renderInspector } = useInspectorPanel({ activeWorkspace, activeThread, selectedAgent, activeAccountModel, telemetry, activeRuns, activeWorkspaceId, activeThreadId, threadStatuses, selectedChanges, shownChanges, threads, runsByThreadRef, updateQueuedPrompts, selectedPersona, showToast, mainFolder, chooseMainFolder, changesScope, chooseScope, reviewFocus, inspectorLayoutMode, reloadChanges, busy, gitError, openDiffDrawer, gitStatus, contextData, messages, refreshAll, inspector, openChanges, draftsByThreadRef, draftKeyRef, handleEditResend, closeMobileInspector, decisions, lessons, decisionsSource, lessonsSource, inspectorFiles, filesNoThread: !filesThreadId, reviewItems, brainSyncStatus, brainSyncBusy, lastBrainSyncResult, identity, theme, alwaysEdit, handleSyncBrain, setCaptureDraft, setCaptureModalOpen, setDecisionModalTopic, setDecisionModalOpen, setDistillSheetOpen, openOutputPreview, toggleTheme, setTelemetry, hubHost: phone || isIphoneApp() ? "Mac" : "Hub" });
+  const { renderInspector } = useInspectorPanel({ activeWorkspace, activeThread, selectedAgent, activeAccountModel, telemetry, activeRuns, activeWorkspaceId, activeThreadId, threadStatuses, selectedChanges, threadChangesData: threadChanges.changes, shownChanges, threads, runsByThreadRef, updateQueuedPrompts, selectedPersona, showToast, mainFolder, chooseMainFolder, changesScope, chooseScope, reviewFocus, inspectorLayoutMode, reloadChanges, busy, gitError, openDiffDrawer, gitStatus, contextData, messages, refreshAll, inspector, openChanges, draftsByThreadRef, draftKeyRef, handleEditResend, closeMobileInspector, decisions, lessons, decisionsSource, lessonsSource, inspectorFiles, filesNoThread: !filesThreadId, reviewItems, brainSyncStatus, brainSyncBusy, lastBrainSyncResult, identity, theme, alwaysEdit, handleSyncBrain, setCaptureDraft, setCaptureModalOpen, setDecisionModalTopic, setDecisionModalOpen, setDistillSheetOpen, openOutputPreview, onOpenCurrentMarkdown: (relPath) => setMarkdownFile({ relPath, absPath: relPath }), inspectorItem, inspectorItemExpanded, setInspectorItem, setInspectorItemExpanded, setTransientInspectorOpen, fromReply, setFromReply, returnPointRef, toggleTheme, setTelemetry, hubHost: phone || isIphoneApp() ? "Mac" : "Hub" });
 
   async function removeOutput(id: string) {
     await deleteOutput(id);
@@ -6778,6 +6791,7 @@ export function App() {
               <main
                 key={activeViewKey}
                 ref={mainScrollRef}
+                data-thread-scroll=""
                 aria-label="Conversation"
                 tabIndex={0}
                 className="thread-scroller flex-1 overflow-y-auto outline-offset-[-2px] thin-scroll"
@@ -7461,14 +7475,21 @@ export function App() {
       {/* Right inspector from 1024 px: pushes the thread at ≥ 1100 px, overlays below (ADR 0048 D1). */}
       {inspectorLayoutMode !== "sheet" && (
         <InspectorShell
-          open={inspector.open}
+          open={desktopInspectorOpen}
           width={inspector.width}
           layout={inspectorLayoutMode}
           animate={inspector.animate}
           onResize={inspector.resize}
           onResizeEnd={inspector.resizeEnd}
         >
-          {renderInspector(pointer => inspector.setOpen(false, pointer ? "pointer" : "keyboard"))}
+          {renderInspector((pointer) => {
+            const ret = returnPointRef.current;
+            clearInspectorSource();
+            inspector.setOpen(false, pointer ? "pointer" : "keyboard");
+            if (!pointer && ret) {
+              requestAnimationFrame(() => restoreReturnPoint(ret, scopeKey({ workspaceId: activeWorkspaceId, threadId: activeThreadId })));
+            }
+          })}
         </InspectorShell>
       )}
 
@@ -7571,15 +7592,22 @@ export function App() {
 
         <BrainOverlays captureModalOpen={captureModalOpen} setCaptureModalOpen={setCaptureModalOpen} activeWorkspaceId={activeWorkspaceId} activeWorkspace={activeWorkspace} captureDraft={captureDraft} loadWorkspaceDetails={loadWorkspaceDetails} activeThreadId={activeThreadId} showToast={showToast} decisionModalOpen={decisionModalOpen} setDecisionModalOpen={setDecisionModalOpen} decisionModalTopic={decisionModalTopic} decisionsSource={decisionsSource} distillSheetOpen={distillSheetOpen} setDistillSheetOpen={setDistillSheetOpen} reviewLoadSeqRef={reviewLoadSeqRef} setReviewSheetTarget={setReviewSheetTarget} reviewSheetTarget={reviewSheetTarget} workspaces={workspaces} reviewItems={reviewItems} openReviewForScope={openReviewForScope} setPendingReviewItems={setPendingReviewItems} setWorkspaces={setWorkspaces} activeWorkspaceIdRef={activeWorkspaceIdRef} activeThreadIdRef={activeThreadIdRef} viewModeRef={viewModeRef} mountHistory={mountHistory} mainScrollRef={mainScrollRef} navigateToHistory={navigateToHistory} threadsRef={threadsRef} pendingJumpMessageRef={pendingJumpMessageRef} handleSelectThread={handleSelectThread} />
 
-        {markdownFile && (
+        {(markdownFile || (inspectorItemExpanded && inspectorItem?.kind === "file" && itemMatchesScope(inspectorItem, activeWorkspaceId, activeThreadId))) && (
           <LazyMarkdownFileSheet
-            target={markdownFile}
+            target={markdownFile ?? { relPath: (inspectorItem as { relPath: string }).relPath, absPath: (inspectorItem as { absPath: string }).absPath }}
             workspaceId={activeWorkspaceId}
             threadId={activeThreadId}
             hasDiff={(p) => scopeWithFile(p, changesRef.current) !== null}
-            onClose={() => setMarkdownFile(null)}
+            initialMode={!markdownFile && inspectorItem?.kind === "file" ? inspectorItem.mode : undefined}
+            initialScrollTop={!markdownFile && inspectorItem?.kind === "file" ? inspectorItem.scrollTop : undefined}
+            onStateChange={!markdownFile ? (st) => setInspectorItem((prev) => prev?.kind === "file" ? { ...prev, mode: st.mode, scrollTop: st.scrollTop } : prev) : undefined}
+            onClose={() => {
+              if (markdownFile) setMarkdownFile(null);
+              else setInspectorItemExpanded(false);
+            }}
             onOpenDiff={(p) => {
               setMarkdownFile(null);
+              setInspectorItemExpanded(false);
               openChanges(p, scopeWithFile(p, changesRef.current) ?? undefined);
             }}
             onStartThread={(text, title) => {
@@ -7634,10 +7662,16 @@ export function App() {
           />
         )}
 
-        {previewOutput && (
+        {(previewOutput || (inspectorItemExpanded && inspectorItem?.kind === "report" && itemMatchesScope(inspectorItem, activeWorkspaceId, activeThreadId))) && (
           <LazyOutputPreviewModal
-            output={previewOutput}
-            onClose={() => setPreviewOutput(null)}
+            output={previewOutput ?? (inspectorItem as { output: RunOutputRecord }).output}
+            initialMode={!previewOutput && inspectorItem?.kind === "report" ? inspectorItem.mode : undefined}
+            initialScrollTop={!previewOutput && inspectorItem?.kind === "report" ? inspectorItem.scrollTop : undefined}
+            onStateChange={!previewOutput ? (st) => setInspectorItem((prev) => prev?.kind === "report" ? { ...prev, mode: st.mode, scrollTop: st.scrollTop } : prev) : undefined}
+            onClose={() => {
+              if (previewOutput) setPreviewOutput(null);
+              else setInspectorItemExpanded(false);
+            }}
             onDelete={removeOutput}
           />
         )}

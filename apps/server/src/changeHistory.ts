@@ -19,7 +19,7 @@ export const CHANGE_HISTORY_SCHEMA = `
 `;
 
 export const ARCHIVE_RETENTION_MS = 7 * 24 * 60 * 60_000;
-export const LEGACY_REASON = "This thread made changes before the hub recorded thread starts.";
+export const LEGACY_REASON = "Changes weren't tracked from the start of this thread. Track from now to see future edits here.";
 
 interface Saved {
   dir: string;

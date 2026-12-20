@@ -17,8 +17,9 @@ import {
   PRIMARY_SCOPES,
   SCOPE_LABELS,
   isViewed,
-  liveScope,
   readViewed,
+  resolveCurrentTarget,
+  scopeFactsText,
   selectScope,
   viewedCount,
   writeViewed,
@@ -114,6 +115,7 @@ export function ChangesReview({
   workspaceId,
   threadId,
   changes,
+  checkoutChanges,
   error,
   controls,
   main = false,
@@ -125,6 +127,7 @@ export function ChangesReview({
   focusFile,
   focusAt = 0,
   turn,
+  onOpenCurrentMarkdown,
   onOpenCommit,
   canRevert = false,
   fullScreen = false,
@@ -134,6 +137,8 @@ export function ChangesReview({
   threadId: string | null;
   /** The thread's publication, or the main folder's while `main` is on. */
   changes: ChangesPublication | null;
+  /** Always the thread's own publication when inspecting a turn's history or expired card (F49). */
+  checkoutChanges?: ChangesPublication | null;
   /** The last request failed. What is shown is older than that. */
   error?: string;
   /** Holds the shown publication while it is read, and takes the newest one. */
@@ -150,6 +155,8 @@ export function ChangesReview({
   focusAt?: number;
   /** A past turn asked for its files: still checking, or its saved comparison is gone. */
   turn?: "checking" | "gone";
+  /** Opens a clean Markdown file as it is now when it has no current diff (F49). */
+  onOpenCurrentMarkdown?: (relPath: string) => void;
   onOpenCommit?: () => void;
   /** Revert edits files, so only in the thread's own worktree (like Discard). */
   canRevert?: boolean;
@@ -162,9 +169,14 @@ export function ChangesReview({
   const touch = useTouch();
   const [previewing, setPreviewing] = useState(false);
   const [tracking, setTracking] = useState(false);
+  const [currentNotice, setCurrentNotice] = useState<string | null>(null);
+  const [pendingFocusPath, setPendingFocusPath] = useState<{ path: string; seq: number } | null>(null);
   const gone = turn !== undefined;
   const selected = selectScope(scope, changes, error);
   const summary = changes?.uncommitted ?? null;
+  const currentTarget = gone && turn === "gone"
+    ? resolveCurrentTarget(focusFile ?? null, checkoutChanges ?? changes, checkoutChanges ? false : main, threadId)
+    : null;
   const preview = previewing ? selected.preview : undefined;
   const view = gone ? null : preview ?? selected.view;
   const live = scope === "uncommitted";
@@ -248,17 +260,28 @@ export function ChangesReview({
 
   /** A tab starts folded, at its top. */
   const toTop = () => scrollerOf(rootRef.current)?.scrollTo({ top: 0 });
-  const setScope = (next: ChangesScope) => {
+  const setScope = (next: ChangesScope, keepNotice = false) => {
     if (next !== scope) toTop();
     setPreviewing(false);
     setPicked(null);
+    if (!keepNotice) setCurrentNotice(null);
     onScopeChange(next);
     if (next !== "uncommitted" && main) onMainChange?.(false);
   };
   const pickScope = (next: ChangesScope) => {
     jumped.current = focusAt;
+    setPendingFocusPath(null);
     setScope(next);
     setOpen(() => NOTHING);
+  };
+  const openCurrentTarget = (
+    nextScope: ChangesScope,
+    targetPath: string | null,
+    notice: string
+  ) => {
+    setCurrentNotice(notice);
+    if (targetPath) setPendingFocusPath({ path: targetPath, seq: Date.now() });
+    setScope(nextScope, true);
   };
 
   const toggleViewed = (f: ReviewFile) => {
@@ -273,16 +296,27 @@ export function ChangesReview({
   };
 
   // An edit chip or run footer asked for one file: open it once and bring it into view.
+  // On iPhone (`fullScreen`), open straight to ReviewFileScreen at the first change (F50).
   const jumped = useRef<number | null>(null);
-  const focusIndex = focusFile && !gone && jumped.current !== focusAt ? shown.findIndex((f) => f.path === focusFile) : -1;
+  const effectiveFocus = pendingFocusPath?.path ?? focusFile ?? null;
+  const effectiveAt = pendingFocusPath?.seq ?? focusAt;
+  const focusIndex = effectiveFocus && !gone && jumped.current !== effectiveAt
+    ? shown.findIndex((f) => f.path === effectiveFocus)
+    : -1;
   const rows = useGradual(shown.length, list, focusIndex + 1);
   useEffect(() => {
     if (focusIndex < 0) return;
     const { key } = shown[focusIndex]!;
-    jumped.current = focusAt;
+    jumped.current = effectiveAt;
+    if (pendingFocusPath) setPendingFocusPath(null);
+    if (fullScreen) {
+      setPicked(null);
+      setScreen({ key, opener: key });
+      return;
+    }
     setOpen((prev) => ({ ...(Object.values(prev).filter(Boolean).length < MAX_OPEN ? prev : NOTHING), [key]: true }));
     requestAnimationFrame(() => rootRef.current?.querySelector(`[data-review-file="${CSS.escape(key)}"]`)?.scrollIntoView({ block: "start" }));
-  }, [focusIndex, focusAt, shown, setOpen]);
+  }, [focusIndex, effectiveAt, pendingFocusPath, fullScreen, shown, setOpen]);
 
   const runHunk = async (file: ReviewFile, hunk: { index: number; header: string }, action: "stage" | "unstage" | "revert") => {
     if (!threadId || !summary || !live || main || running || pending || behind) return;
@@ -392,6 +426,12 @@ export function ChangesReview({
     deleteComment: (id) => saveComments(comments.filter((c) => c.id !== id)),
     pick: (file, id) => setPicked(id ? { key: file.key, id } : null),
     toggle: (file) => {
+      // On iPhone (F50), tap opens straight to full screen at the first change.
+      if (fullScreen) {
+        setPicked(null);
+        setScreen({ key: file.key, opener: file.key });
+        return;
+      }
       if (!open[file.key] && openKeys.length >= MAX_OPEN) {
         setActionError("Close a file before opening another. Five files can be open at once.");
         return;
@@ -534,9 +574,7 @@ export function ChangesReview({
                   ))}
                   {changes && (
                     <p className="px-2.5 pb-1 pt-1.5 text-caption text-fg-3 [overflow-wrap:anywhere]" data-craft="scope-facts">
-                      {changes.thread?.since ? `This thread since ${when(changes.thread.since)}` : "This thread has no saved start"}
-                      {summary && ` · ${summary.branch}`}
-                      {` · Read ${when(changes.capturedAt)}`}
+                      {scopeFactsText(changes, when)}
                     </p>
                   )}
                 </Popover.Content>
@@ -563,12 +601,101 @@ export function ChangesReview({
 
       {turn === "checking" ? null : gone ? (
         <div className="rounded-lg bg-surface-raised p-3 text-ui text-fg-2" data-craft="review-expired">
-          <p>This turn's line changes are not saved. The hub keeps them for the latest turn only. Its files and counts stay in the message, and nothing newer is shown in its place.</p>
-          <button type="button" className="btn btn-sm mt-2 max-w-full" onClick={() => setScope(liveScope(changes))}>
-            <span className="truncate">{focusFile ? `Open ${focusFile.split("/").at(-1)} as it is now` : "Review current changes"}</span>
-          </button>
+          <p>This turn&apos;s line changes are not saved. The hub keeps them for the latest turn only. Its files and counts stay in the message, and nothing newer is shown in its place.</p>
+          {currentTarget?.kind === "loading" && (
+            <p className="mt-2 text-meta text-fg-3">Checking current checkout…</p>
+          )}
+          {currentTarget?.kind === "unavailable" && (
+            <p className="mt-2 text-meta text-fg-3">{currentTarget.reason}</p>
+          )}
+          {currentTarget?.kind === "blocked" && (
+            <p className="mt-2 text-meta text-fg-3">
+              {currentTarget.renamedFrom
+                ? `${currentTarget.renamedFrom.split("/").at(-1)} was renamed to ${currentTarget.path.split("/").at(-1)} in ${currentTarget.checkout}. `
+                : `${currentTarget.path.split("/").at(-1)} is marked ${currentTarget.label} in ${currentTarget.checkout}. `}
+              {currentTarget.reason}
+            </p>
+          )}
+          {currentTarget?.kind === "diff" && (
+            <>
+              {currentTarget.renamedFrom && (
+                <p className="mt-2 text-meta text-fg-3">
+                  Renamed to <span className="font-mono">{currentTarget.path}</span> in {currentTarget.checkout}{currentTarget.branch ? ` (${currentTarget.branch})` : ""}.
+                </p>
+              )}
+              <button
+                type="button"
+                className="btn btn-sm hairline mt-2 max-w-full"
+                aria-label={`Open current file ${currentTarget.path} in ${currentTarget.checkout}`}
+                onClick={() => openCurrentTarget(
+                  currentTarget.scope,
+                  currentTarget.path,
+                  `Showing current file in ${currentTarget.checkout}${currentTarget.branch ? ` (${currentTarget.branch})` : ""} — not the saved turn diff.`
+                )}
+              >
+                <span className="truncate">
+                  {currentTarget.renamedFrom
+                    ? `Open current ${currentTarget.path.split("/").at(-1)} in ${currentTarget.checkout}`
+                    : `Open current file in ${currentTarget.checkout}`}
+                </span>
+              </button>
+            </>
+          )}
+          {currentTarget?.kind === "list" && (
+            <button
+              type="button"
+              className="btn btn-sm hairline mt-2 max-w-full"
+              onClick={() => openCurrentTarget(
+                currentTarget.scope,
+                null,
+                `Showing current changes in ${currentTarget.checkout} — not the saved turn diff.`
+              )}
+            >
+              <span className="truncate">Review current changes in {currentTarget.checkout}</span>
+            </button>
+          )}
+          {currentTarget?.kind === "absent" && (
+            <div className="mt-2 space-y-2">
+              <p className="text-meta text-fg-3">
+                {currentTarget.path
+                  ? `No current changes for ${currentTarget.path.split("/").at(-1)} in ${currentTarget.checkout}.`
+                  : `There are no current changes in ${currentTarget.checkout}.`}
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {currentTarget.path && currentTarget.canOpenMarkdown && onOpenCurrentMarkdown && (
+                  <button
+                    type="button"
+                    className="btn btn-sm hairline max-w-full"
+                    aria-label={`Open current file ${currentTarget.path} in ${currentTarget.checkout}`}
+                    onClick={() => onOpenCurrentMarkdown(currentTarget.path!)}
+                  >
+                    <span className="truncate">Open current file in {currentTarget.checkout}</span>
+                  </button>
+                )}
+                {currentTarget.fallbackScope && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm max-w-full"
+                    onClick={() => openCurrentTarget(
+                      currentTarget.fallbackScope!,
+                      null,
+                      `Showing other current changes in ${currentTarget.checkout} — not the saved turn diff.`
+                    )}
+                  >
+                    <span className="truncate">Review current changes in {currentTarget.checkout}</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
         </div>
       ) : <>
+      {currentNotice && (
+        <div className="mb-2 flex items-center gap-2 rounded-lg bg-surface-raised px-3 py-1.5 text-caption text-fg-2" data-craft="current-file-notice">
+          <span className="min-w-0 flex-1">{currentNotice}</span>
+          <button type="button" className="btn btn-ghost btn-sm shrink-0 !px-2" onClick={() => setCurrentNotice(null)}>Dismiss</button>
+        </div>
+      )}
       {live && summary && (
         <div className="mb-2 flex flex-wrap items-center gap-2 text-meta text-fg-3" data-craft="review-place">
           <span className="inline-flex min-w-0 items-center gap-1.5" title={`${summary.head} · ${new Date(summary.capturedAt).toLocaleString()}`}>
@@ -658,12 +785,15 @@ export function ChangesReview({
       )}
       {screen && screenFile && (
         <ReviewFileScreen file={screenFile} at={screenAt} total={shown.length} body={bodyOf(screenFile, true)} updates={updates}
+          notice={currentNotice}
           viewed={isViewed(marks, screenFile.key, screenFile.fingerprint)} onToggleViewed={() => toggleViewed(screenFile)}
           onMove={(by) => { setPicked(null); if (editing) commitEditing(); const to = shown[screenAt + by]; if (to) setScreen({ ...screen, key: to.key }); }}
           onClose={() => { setPicked(null); if (editing) commitEditing(); setScreen(null); }}
-          // Back to the row it was opened from. The list itself never moved.
+          // Back to the row it was opened from (or nearest survivor). The list itself never moved.
           returnFocus={() => {
-            const row = rootRef.current?.querySelector(`[data-review-file="${CSS.escape(screen.opener)}"]`);
+            const opener = rootRef.current?.querySelector(`[data-review-file="${CSS.escape(screen.opener)}"]`);
+            const fallbackKey = !opener ? nearestKey(order.current, screen.opener, new Set(shown.map((f) => f.key))) : null;
+            const row = opener ?? (fallbackKey ? rootRef.current?.querySelector(`[data-review-file="${CSS.escape(fallbackKey)}"]`) : null);
             (row?.querySelector<HTMLElement>('[data-craft="full-screen"]') ?? row?.querySelector<HTMLElement>("button"))?.focus({ preventScroll: true });
           }} />
       )}
