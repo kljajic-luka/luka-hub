@@ -1,5 +1,7 @@
 /**
  * Review what the agent sees, added-token estimates, heavy-send confirmation, and 25 MB phone stop (PR 10 / ADR 0064).
+ * Since iPhone audit 19 the review is summary first: the tile says what it will send, the hint
+ * counts what is cut short or sent by name, and the exact payload sits behind "Show exact payload".
  *
  *   HUB_ATTACHMENTS_TEST_ONLY=on node ops/qa/shots.mjs --route / --guards \
  *     --script ops/qa/scripts/attachment-review-cost.mjs \
@@ -39,6 +41,9 @@ export default async function ({ page, width, theme, route, base, assert, contro
       return true;
     })()`);
 
+  const tile = (index) => `[data-attachment-tile][data-tile-index="${index}"]`;
+  const tileSays = (index, words) =>
+    page.evaluate(`(document.querySelector(${JSON.stringify(tile(index))})?.innerText ?? "").toLowerCase().includes(${JSON.stringify(words)})`);
   const readyCount = (n) =>
     until(`document.querySelectorAll('[data-attachment-tile][data-tile-state="ready"]').length === ${n}`, `${n} tiles ready`);
 
@@ -57,25 +62,21 @@ export default async function ({ page, width, theme, route, base, assert, contro
     ]);
     await readyCount(4);
 
-    // Wait for preview & added-token estimate hint (single row).
-    await until(`Boolean(document.querySelector('[data-attachment-cost-hint]'))`, "added-token estimate hint appears");
+    // The one hint row counts what is cut short and what goes by name only.
+    await until(`Boolean(document.querySelector('[data-attachment-cost-hint]'))`, "attachment hint appears");
     const hintText = await page.evaluate(`document.querySelector('[data-attachment-cost-hint]').innerText`);
-    assert.match(hintText, /est\./, "estimate is marked as an estimate");
-    assert.equal(
-      await page.evaluate(`document.querySelector('[data-attachment-tile]:nth-child(3)').innerText.includes('First part sent')`),
-      true,
-      "tile uses receiptDeliveryLabel 'First part sent' before Send"
-    );
-    assert.equal(
-      await page.evaluate(`document.querySelector('[data-attachment-tile]:nth-child(4)').innerText.includes('Name only')`),
-      true,
-      "fourth tile uses receiptDeliveryLabel 'Name only' before Send"
-    );
+    assert.match(hintText, /1 cut short/, "the hint counts the file cut short");
+    assert.match(hintText, /1 name only/, "the hint counts the file sent by name only");
+    assert.equal(await tileSays(2, "will send the first part"), true, "the third tile says only its first part goes");
+    assert.equal(await tileSays(3, "will send the name only"), true, "the fourth tile says only its name goes");
 
-    // Open third tile: shows cut banner + line-numbered inline extract + Original tab.
-    await page.click(`[data-attachment-tile]:nth-child(3) [data-tile-trigger]`);
+    // Open third tile: the estimate is marked as one, the cut banner, then the exact line-numbered extract.
+    await page.click(`${tile(2)} [data-tile-trigger]`);
     await page.waitFor("[data-attachment-viewer]", 5_000);
     await until(`Boolean(document.querySelector('[data-agent-sees-truncated]'))`, "cut banner visible in What agent sees");
+    await until(`/est\\./.test(document.querySelector('[data-agent-sees-tokens]')?.innerText ?? "")`, "estimate is marked as an estimate");
+    await page.click("[data-toggle-exact-payload]");
+    await until(`Boolean(document.querySelector('[data-agent-sees-payload]')?.textContent)`, "Show exact payload opens the extract");
     const preText = await page.evaluate(`document.querySelector('[data-agent-sees-payload]')?.textContent ?? ""`);
     assert.match(preText, /^\s*1 \| gamma-line-with-clean-words/, "shows real line-numbered extract");
     await page.sleep(250);
@@ -87,49 +88,53 @@ export default async function ({ page, width, theme, route, base, assert, contro
     await until(`!document.querySelector('[data-attachment-viewer]')`, "viewer closes on Escape");
 
     // Open fourth tile: "Name only" with reason, then Move earlier x3 -> becomes inline "Text sent"!
-    await page.click(`[data-attachment-tile]:nth-child(4) [data-tile-trigger]`);
+    await page.click(`${tile(3)} [data-tile-trigger]`);
     await page.waitFor("[data-attachment-viewer]", 5_000);
     await until(`Boolean(document.querySelector('[data-agent-sees-metadata-only]'))`, "fourth tile shows Name only");
     const reasonText = await page.evaluate(`document.querySelector('[data-agent-sees-metadata-only]').innerText`);
-    assert.match(reasonText, /Name only/, "shows Name only heading");
+    assert.match(reasonText, /name only/i, "shows the name only heading");
     assert.match(reasonText, /text limit/i, "explains why only name was sent");
 
     for (let i = 0; i < 3; i += 1) {
       await page.evaluate(`([...document.querySelectorAll('[data-attachment-viewer] button')].find((b) => b.textContent.includes('Move earlier'))?.click(), true)`);
       await page.sleep(150);
     }
-    await until(`(document.querySelector('[data-agent-sees-payload]')?.textContent ?? "").includes("tail note stays inline")`, "reordering recomputes What agent sees live");
+    // Moved first, it fits: the panel turns from name only to its text, behind Show exact payload.
+    await until(`Boolean(document.querySelector('[data-toggle-exact-payload]'))`, "reordering recomputes What agent sees live");
+    await page.evaluate(`(() => { const t = document.querySelector('[data-toggle-exact-payload]'); if (t.getAttribute("aria-expanded") !== "true") t.click(); return true; })()`);
+    await until(`(document.querySelector('[data-agent-sees-payload]')?.textContent ?? "").includes("tail note stays inline")`, "the moved file's text is what the agent sees");
     await page.press("Escape");
     await until(`!document.querySelector('[data-attachment-viewer]')`, "viewer closes");
   });
 
-  // 2. Engine switch recomputes viewer & hint.
-  await control(`${tag}: switching engine recomputes What the agent sees`, async () => {
+  // 2. Engine switch recomputes the viewer. An engine's usage row in the agent status menu picks it;
+  // Codex, as Claude is unavailable on the QA hub (no personal config).
+  const pickEngine = async (name) => {
     await page.click('button[aria-label*="Open agent status"]');
-    await page.waitFor('[role="dialog"] button, .menu button', 5_000);
-    await page.evaluate(`(() => {
-      const btn = [...document.querySelectorAll('button')].find((b) => b.innerText.includes('Claude Code'));
-      btn?.click();
-      return true;
+    await page.waitFor('[role="dialog"] button', 5_000);
+    const picked = await page.evaluate(`(() => {
+      const row = [...document.querySelectorAll('[role="dialog"] button')].find((b) => {
+        const text = b.innerText.trim();
+        return text.startsWith(${JSON.stringify(name)}) && /5h/.test(text);
+      });
+      row?.click();
+      return Boolean(row);
     })()`);
-    await page.sleep(250);
+    assert.ok(picked, `no ${name} row in the agent status menu`);
+    await until(`(document.querySelector('button[aria-label*="Open agent status"]')?.getAttribute("aria-label") ?? "").startsWith(${JSON.stringify(`Agent: ${name}`)})`, `${name} is the thread's engine`);
     await page.press("Escape");
-    await page.click(`[data-attachment-tile]:nth-child(1) [data-tile-trigger]`);
+    await until(`!document.querySelector('[role="dialog"]')`, "the agent status menu closes");
+  };
+  await control(`${tag}: switching engine recomputes What the agent sees`, async () => {
+    await pickEngine("Codex");
+    await page.click(`${tile(0)} [data-tile-trigger]`);
     await page.waitFor("[data-attachment-viewer]", 5_000);
-    await until(`(document.querySelector('[data-viewer-tab="agent"]')?.innerText ?? "").includes("Claude")`, "viewer label updates to Claude");
+    await until(`(document.querySelector('[data-viewer-tab="agent"]')?.innerText ?? "").includes("Codex")`, "viewer label updates to Codex");
     await page.press("Escape");
     await until(`!document.querySelector('[data-attachment-viewer]')`, "viewer closes");
 
     // Switch back to Antigravity for the replay send below.
-    await page.click('button[aria-label*="Open agent status"]');
-    await page.waitFor('[role="dialog"] button, .menu button', 5_000);
-    await page.evaluate(`(() => {
-      const btn = [...document.querySelectorAll('button')].find((b) => b.innerText.includes('Antigravity'));
-      btn?.click();
-      return true;
-    })()`);
-    await page.sleep(250);
-    await page.press("Escape");
+    await pickEngine("Antigravity");
     await clearTiles(page);
   });
 
@@ -208,15 +213,12 @@ export default async function ({ page, width, theme, route, base, assert, contro
   }
 
   // 5. Cold-thread hint + attachment cost hint sit in one single row without two stacked warnings (when --guards seeded).
-  const hasColdThread = await page.evaluate(`fetch("/api/threads").then((r) => r.json()).then((d) => d.threads.some((t) => t.title.includes("Weekly summary card")))`);
-  if (hasColdThread) {
+  const coldThread = await page.evaluate(`fetch("/api/threads").then((r) => r.json()).then((d) => d.threads.find((t) => t.title.includes("Weekly summary card"))?.id ?? null)`);
+  if (coldThread) {
     await control(`${tag}: cold-thread hint and attachment cost hint share one single bar`, async () => {
-      await page.goto(`${base}${route}`);
-      if (width < 900) {
-        await page.click('button[aria-label="Open projects and threads"]');
-        await page.sleep(300);
-      }
-      await page.clickText("Weekly summary card");
+      // Calm Home lists only recent work: open the thread by its address.
+      await page.goto(`${base}${route}?thread=${coldThread}`);
+      await page.waitFor(COMPOSER, 15_000);
       await until(`Boolean(document.querySelector('[data-cold-hint]'))`, "cold-thread hint present");
       await clearTiles(page);
       await pasteFiles([

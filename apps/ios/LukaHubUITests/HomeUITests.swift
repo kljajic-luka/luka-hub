@@ -508,18 +508,23 @@ final class HomeUITests: HubUITestCase {
     tapAtCentre(app.webViews.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Search or jump to")).firstMatch)
     let palette = app.searchFields["Search threads, messages and actions"]
     wait("one native search field", timeout: 10) { palette.exists && self.app.webViews.searchFields.count == 0 }
+    // A native cell's own label is empty; its title and its "group · detail" line are texts in it.
     let rows = app.tables.cells
-    XCTAssertTrue(rows.matching(NSPredicate(format: "label CONTAINS %@", "Recent")).firstMatch.waitForExistence(timeout: 5))
-    XCTAssertFalse(rows.matching(NSPredicate(format: "label CONTAINS %@", "Ask @")).firstMatch.exists)
+    func row(_ words: String) -> XCUIElement {
+      rows.containing(NSPredicate(format: "label CONTAINS %@", words)).firstMatch
+    }
+    XCTAssertTrue(row("Recent").waitForExistence(timeout: 5), "an empty search starts with recent work")
+    XCTAssertFalse(row("Ask @").exists)
     shot("search-empty")
     if !app.keyboards.firstMatch.exists { tapAtCentre(palette) }
     wait("the keyboard") { self.app.keyboards.firstMatch.exists }
     app.typeText("consecutive")
-    let result = rows.matching(NSPredicate(format: "label CONTAINS %@", "Count consecutive practice days")).firstMatch
+    let result = row("Count consecutive practice days")
     wait("a passage from the reply", timeout: 8) { result.exists }
-    XCTAssertTrue(result.label.contains("In messages"))
+    let lines = result.staticTexts.allElementsBoundByIndex.map(\.label)
+    XCTAssertTrue(lines.contains { $0.hasPrefix("In messages") }, "the passage is under In messages: \(lines)")
     shot("search-passage")
-    print("SEARCH-PROOF passage=\(result.label)")
+    print("SEARCH-PROOF passage=\(lines.joined(separator: " | "))")
 
     tapAtCentre(result)
     wait("the thread at the reply", timeout: 15) { !palette.exists && self.pageText("Count consecutive practice days. A missed day resets the streak.").exists }
@@ -539,13 +544,32 @@ final class HomeUITests: HubUITestCase {
     let inbox = moreTools
     let projects = calm ? app.buttons["nav-projects"] : app.webViews.buttons["Open projects and threads"]
     let probe = app.staticTexts["sheet-probe"]
-    XCTAssertTrue((calm ? inbox : field).waitForExistence(timeout: 15))
+    // Legacy Home has no field since the native bar (session 09): the draft goes in a thread.
+    if calm { XCTAssertTrue(inbox.waitForExistence(timeout: 15)) } else { openThread("Practice streaks on the home screen") }
     clearField()
     field.tap()
     field.typeText("Rotate draft")
     if calm {
+      // With the keyboard up, a held engine's card (iPhone audit 16) sits above the field and can
+      // cover More tools, the list's last row, while the list scrolls in its own room above it.
+      // Scroll the list to its end, as a reader would, then one tap with the keyboard still up
+      // opens More tools, and the engine stays as it was (the touch did not reach the card).
+      let engine = app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Agent:")).firstMatch
+      XCTAssertTrue(engine.waitForExistence(timeout: 5), "the Agent row above the field")
+      let engineBefore = engine.label
+      for _ in 0..<4 {
+        let before = inbox.frame.minY
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.22))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -100)))
+        idle(0.6)
+        if abs(inbox.frame.minY - before) < 1 { break }
+      }
+      XCTAssertTrue(app.keyboards.firstMatch.exists, "the keyboard stays up while the list scrolls")
+      shot("rotation-keyboard-up")
       tapAtCentre(inbox)
       wait("More tools") { probe.exists && probe.label.hasPrefix("sheet=tools ") }
+      print("CALM-PROOF rotation engine before=\(engineBefore) after=\(engine.label)")
+      XCTAssertEqual(engine.label, engineBefore, "the tap reached More tools, not the held engine's card")
     }
     XCUIDevice.shared.orientation = .landscapeLeft
     idle(2)
