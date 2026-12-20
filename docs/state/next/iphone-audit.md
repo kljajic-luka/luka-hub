@@ -1,4 +1,4 @@
-Sessions 01 to 21 are built (21 of 24). Next is 22, “Review through merge”: consolidate commit, PR, merge and discard paths inside Changes with disposable local repos and simulated remotes (F48). Mac, Xcode, high effort.
+Sessions 01 to 22 are built (22 of 24). Next is 23, “Accessibility pass”: run every integrated automated accessibility check, fix what fails within scope, list device checks for Luka (F53, S23). Mac, Xcode, high effort.
 
 The build order is `docs/ideas/2026-12-16-iphone-and-mac-build-order.md`. Session 12's replay (`node ops/qa/iphone-sim.mjs --finish`) and session 15's Mac loss (`node ops/qa/hub-loss.mjs`, `node ops/qa/iphone-sim.mjs --hub-loss`) are ready bases for a failing engine and a lost hub. Session 16's recovery replay (`node ops/qa/scripts/recovery-actions.mjs`, `node ops/qa/iphone-sim.mjs --recovery`) shows the failure card and the engine hold.
 
@@ -11,3 +11,5 @@ The idle `testCalmControls` step "Home after the cutoff" is flaky on main as wel
 The QA hubs' Claude is not set up, and since 16 Send waits on an engine the hub calls unavailable: a native or craft test that sends to Claude for another reason uses a thread on the replayed Antigravity, or `ENGINES_READY` in `ops/qa/craft/calmPage.mjs`. ComposerUITests test07 and HomeUITests testHomeAttention ("the message to be sent") also fail on the page from before 16.
 
 Session 18's pickers run out of process: on the simulator, `-attachFixture <n|cancel|denied|unavailable|missing>` (DEBUG only) makes the app's own picker answer with synthetic files. Start with `HUB_ATTACHMENTS_TEST_ONLY=on node ops/qa/iphone-sim.mjs --only ComposerUITests/test20_plusPhotosOpensThePickerAtOnce`.
+
+Session 22 moved finishing into Changes (`apps/web/src/components/inspector/ChangesFinish.tsx`). Its guards are route tests on disposable repos with a fake `gh` (`prRunner`) in `apps/server/test/changesRoutes.test.ts` ("review through merge"); never test a merge, push or discard against a real remote.

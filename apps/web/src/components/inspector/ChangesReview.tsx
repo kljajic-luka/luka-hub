@@ -1,4 +1,5 @@
-import { ChevronDown, ChevronRight, Folder, GitCommit, Maximize2, RefreshCw } from "lucide-react";
+import { ChevronDown, ChevronRight, Folder, Maximize2, RefreshCw } from "lucide-react";
+import { ChangesFinish } from "./ChangesFinish.tsx";
 import * as Popover from "@radix-ui/react-popover";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { applyGitHunk, trackFromNow, undoGitHunkRevert, type BodySource } from "../../api.ts";
@@ -134,7 +135,8 @@ export function ChangesReview({
   focusAt = 0,
   turn,
   onOpenCurrentMarkdown,
-  onOpenCommit,
+  onFinished,
+  reviewDiff,
   canRevert = false,
   fullScreen = false,
   onSendComments
@@ -163,7 +165,10 @@ export function ChangesReview({
   turn?: "checking" | "gone";
   /** Opens a clean Markdown file as it is now when it has no current diff (F49). */
   onOpenCurrentMarkdown?: (relPath: string) => void;
-  onOpenCommit?: () => void;
+  /** After a commit, discard or merge from Changes (the rest of the page refreshes too). */
+  onFinished?: () => Promise<void> | void;
+  /** Review the diff with another engine, named on the button (S19, S22). */
+  reviewDiff?: { with?: string; run?: () => void; note?: string };
   /** Revert edits files, so only in the thread's own worktree (like Discard). */
   canRevert?: boolean;
   /** Files can also open over the whole screen (phone and iPad sheets). */
@@ -697,12 +702,6 @@ export function ChangesReview({
           <button type="button" onClick={() => void load()} aria-label="Reload changes" className="btn-icon btn-icon-sm">
             <RefreshCw className={`h-3.5 w-3.5 ${busy ? "animate-spin" : ""}`} />
           </button>
-          {onOpenCommit && !main && (
-            <button type="button" onClick={onOpenCommit} className="btn btn-ghost btn-sm">
-              <GitCommit className="h-3.5 w-3.5" />
-              Commit…
-            </button>
-          )}
         </span>
         {updates && !screen && <div className="pointer-events-none absolute inset-x-0 top-full z-20 flex justify-center pt-1.5">{updates}</div>}
       </div>
@@ -903,6 +902,10 @@ export function ChangesReview({
             })}
           </div>
         </details>
+      )}
+      {!gone && turn !== "checking" && !main && (
+        <ChangesFinish workspaceId={workspaceId} threadId={threadId} changes={changes} pending={pending} accept={accept}
+          writable={writable} reload={reload} onFinished={onFinished} reviewDiff={reviewDiff} />
       )}
       {bar && (
         <div ref={barRef} className="review-bottom sticky z-[6] -mx-4 mt-auto space-y-1.5 bg-surface-sidebar px-4 pt-2">

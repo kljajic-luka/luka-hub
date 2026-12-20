@@ -523,10 +523,9 @@ async function main() {
     if (o.phases.includes("review")) {
       fs.writeFileSync(path.join(hub.threads.A.cwd, "lesson-two.md"), "# Lesson two\n\nA first groove.\n");
       await open(claudeThread.id);
-      // Review changes (⇧⌘D), then Commit…: the sheet the audit saw (13).
+      // Review changes (⇧⌘D): Changes offers the review where it finishes (iPhone audit F48).
       await page.evaluate(`(document.dispatchEvent(new KeyboardEvent("keydown", { key: "D", code: "KeyD", metaKey: true, shiftKey: true, bubbles: true, cancelable: true })), true)`);
       await page.sleep(2000);
-      await clickText("", "Commit…");
       const opened = await until("document.querySelector('[data-review-diff]')", 8_000);
       const after = await read();
       await shot("review");

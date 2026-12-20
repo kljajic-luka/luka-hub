@@ -250,6 +250,8 @@ export async function mergeWorktreeToMain(payload: {
   threadId: string;
   message?: string;
   cleanupWorktree?: boolean;
+  /** The reviewed head and target branch: the hub refuses, merging nothing, when either changed. */
+  expected?: { head: string; targetBranch: string };
 }): Promise<{
   merged: boolean;
   targetBranch: string;

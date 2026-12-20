@@ -283,9 +283,9 @@ final class SheetUITests: HubUITestCase {
     XCTAssertEqual(anchor.frame.minY, anchorAt.minY, accuracy: 1)
   }
 
-  /// ADR 0075 F36 and F40 with a real change (`--calm active`): Changes opens full height, and
-  /// Commit… shows the review in the same native sheet instead of a web sheet over a hidden one.
-  func test07_changesAndCommitShareTheOneSheet() throws {
+  /// ADR 0075 F36 and F40 with a real change (`--calm active`): Changes opens full height and
+  /// finishes the work itself (iPhone audit F48). No second review sheet opens over it.
+  func test07_changesFinishesInTheOneSheet() throws {
     try XCTSkipIf(ProcessInfo.processInfo.environment["QA_CALM"] != "active", "Use --calm active")
     launch(["-calmUi", "YES"])
     let projects = app.buttons["nav-projects"]
@@ -301,20 +301,22 @@ final class SheetUITests: HubUITestCase {
     let changes = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Changes")).firstMatch
     if changes.exists { changes.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }
     wait("Changes at full height") { self.sheetValues()?.detent == "large" }
-    let commit = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Commit…")).firstMatch
-    XCTAssertTrue(commit.waitForExistence(timeout: 10), "no Commit… in Changes")
+    let message = app.textFields["Commit message"].firstMatch
+    for _ in 0..<8 where !message.isHittable { app.swipeUp() }
+    XCTAssertTrue(message.waitForExistence(timeout: 10), "no commit inside Changes")
+    XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Commit…")).firstMatch.exists, "the second review path is still offered")
+    XCTAssertTrue(app.buttons["Discard all…"].exists, "discard is not inside Changes")
     RunLoop.current.run(until: Date().addingTimeInterval(0.6))
-    shot("own-changes-full")
-    commit.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-    wait("the review to take the sheet") { self.sheetValues()?.id == "review" }
-    RunLoop.current.run(until: Date().addingTimeInterval(0.8))
-    XCTAssertEqual(sheetValues()?.detent, "large")
-    XCTAssertTrue(app.buttons["Close diff drawer"].exists, "the review is not in the native sheet")
-    shot("own-review-in-sheet")
-    app.buttons["Close diff drawer"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-    // The page brings the inspector back in the same sheet; a returning sheet reports no new paint.
-    wait("the inspector to come back") { !self.app.buttons["Close diff drawer"].exists && self.app.buttons["Close inspector"].exists }
-    XCTAssertTrue(commit.exists, "Changes came back as it was")
+    shot("own-changes-finish")
+    // Discard asks first; Cancel changes nothing and the sheet stays the inspector's.
+    app.buttons["Discard all…"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    let cancel = app.buttons["Cancel"].firstMatch
+    XCTAssertTrue(cancel.waitForExistence(timeout: 5), "discard did not ask first")
+    shot("own-changes-discard-asks")
+    cancel.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    wait("the question to go") { self.app.buttons["Discard all…"].exists }
+    XCTAssertTrue(message.exists, "the work is still there")
+    XCTAssertEqual(sheetValues()?.id, "inspector")
     app.buttons["Close inspector"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
     wait("the sheet to go") { !self.app.buttons["Close inspector"].exists }
   }
