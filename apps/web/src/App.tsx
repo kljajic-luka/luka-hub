@@ -125,11 +125,10 @@ import { createEmptyStripState } from "./utils/attachmentTileStrip.ts";
 
 /** A tray with only its status line: a long paste or a picker opening, before any file. */
 const EMPTY_TRAY = createEmptyStripState();
-import { extractHeavySendError, heavySendConsentHolds, heavySendFilesSignature, isHeavySendApprovalValid, type HeavySendConsent } from "./utils/attachmentReview.ts";
+import { extractHeavySendError, heavySendConsentHolds, heavySendFilesSignature, isHeavySendApprovalValid, previewMatchesSend, previewOmissionCounts, unsupportedEngineHint, type HeavySendConsent } from "./utils/attachmentReview.ts";
 import { countDraggedFilesHint, hasFileDragPayload } from "./utils/attachmentDrop.ts";
 import { getOrCreateAttachmentDeviceId } from "./utils/attachmentDraftSync.ts";
 import { attachmentSendLabel, filterPictureSecretApprovals, pictureSecretApprovalsFromReceipts, planAttachmentSend, type AttachmentSendFiles, type AttachmentSendPlan } from "./utils/attachmentSend.ts";
-import { isPreviewBlockStale } from "./utils/attachmentPages.ts";
 import { classifyClipboardPaste, insertTextAtSelection } from "./utils/attachmentIntake.ts";
 import { sentEditSendId, sentEditSignature } from "./utils/sentEdits.ts";
 import { filesToSend, HELD_RETRY_MS, isTakenElsewhere, mergeStoredFollowUps, OTHER_DEVICE_GRACE_MS, putTilesFirst, queuedAfterNotAccepted, requestBefore, retrySendId, tilesFromReceipts, type QueuedPrompt } from "./utils/followUps.ts";
@@ -3700,14 +3699,9 @@ export function App() {
       };
     };
     if (files) {
-      const currentPreview =
-        attachmentPreview &&
-        attachmentPreview.blocks.length === files.items.length &&
-        attachmentPreview.blocks.every((b, idx) =>
-          b.attachmentId === files.items[idx]?.attachmentId && !isPreviewBlockStale(b, files.items[idx]?.selection)
-        )
-          ? attachmentPreview
-          : null;
+      const currentPreview = previewMatchesSend(attachmentPreview, selectedAgent, files.items)
+        ? attachmentPreview
+        : null;
       if (currentPreview && !currentPreview.supported) {
         showToast(
           currentPreview.unsupportedReason ??
@@ -3732,6 +3726,7 @@ export function App() {
             engineLabel: getAgentVisual(currentPreview.engine).shortName,
             actionLabel: isQueueing ? "Queue anyway" : "Send anyway",
             words: trimmed,
+            omissions: previewOmissionCounts(currentPreview),
             ...(firstTileId
               ? {
                   onReviewFiles: () => {
@@ -5899,6 +5894,7 @@ export function App() {
                       worktreeBranch={activeThread?.worktreeBranch ?? gitStatus?.worktreeBranch ?? null}
                       pendingGrokCount={pendingGrokRequests.length}
                       hasLastAssistantMessage={lastAssistantAvailable}
+                      hasAttachments={attachmentsEnabled && hasFiles}
                       onSelectAgent={(id) => void handleSelectAgent(id)}
                       onSelectPersona={(pid) => setSelectedPersona(pid)}
                       onToggleMode={(m) => void handleToggleMode(m)}
@@ -5969,7 +5965,20 @@ export function App() {
   const trayTiles = nativeComposer && !barAnswer && stripHere ? stripHere.tiles : [];
   const trayFolds = trayTiles.length > 0;
   const trayHandoff = trayFolds && handoffStripShown && Boolean(activeThreadId) && isAccountAgent(selectedAgent);
-  const trayCost = trayFolds && attachmentCostHint && attachmentCostHint.kind !== "unsupported" ? attachmentCostHint : null;
+  const viewerPreviewForEngine =
+    attachmentPreview &&
+    (!["claude", "codex", "antigravity", "grok"].includes(selectedAgent) || attachmentPreview.engine === selectedAgent)
+      ? attachmentPreview
+      : null;
+  const filesBlockedByEngine = Boolean(
+    attachmentsEnabled && hasFiles && (selectedAgent === "grok" || viewerPreviewForEngine?.supported === false)
+  );
+  const attachmentSwitchTarget = readyAlternatives("grok", capabilityOf)[0] ?? "claude";
+  const attachmentSwitchLabel = getAgentVisual(attachmentSwitchTarget).shortName;
+  const effectiveAttachmentHint = filesBlockedByEngine
+    ? unsupportedEngineHint(agentDisplayName, viewerPreviewForEngine?.unsupportedReason)
+    : attachmentCostHint;
+  const trayCost = trayFolds && effectiveAttachmentHint && effectiveAttachmentHint.kind !== "unsupported" ? effectiveAttachmentHint : null;
   const trayBlockingTile = trayTiles.find((t) => ["blocked", "quarantined", "needs_reselect", "error"].includes(t.item.state));
   const trayStatus = nativeComposer && !barAnswer ? pickComposerStatus({
     blocking: blockingTileLine(trayTiles.map((t) => t.item.state)),
@@ -7095,19 +7104,20 @@ export function App() {
                   </div>
                 )}
 
-                {((showColdHint && sendHints.cold) || (attachmentCostHint && attachmentCostHint !== trayCost)) && (
+                {((showColdHint && sendHints.cold) || (effectiveAttachmentHint && effectiveAttachmentHint !== trayCost)) && (
                   <SendHintBar
                     cold={showColdHint ? sendHints.cold : null}
                     working={compacting}
                     onFresh={() => void handleCompactSession()}
                     onDismissCold={() => setDismissedColdKey(sendHints.cold?.key ?? null)}
-                    attachmentHint={attachmentCostHint === trayCost ? null : attachmentCostHint}
+                    attachmentHint={effectiveAttachmentHint === trayCost ? null : effectiveAttachmentHint}
                     onReviewAttachments={
                       stripHere?.tiles[0]
                         ? () => attachmentStripHandlers.onOpenViewer(stripHere.tiles[0]!.item.clientItemId)
                         : undefined
                     }
-                    onSwitchEngine={selectedAgent === "grok" ? () => void handleSelectAgent("claude") : undefined}
+                    onSwitchEngine={filesBlockedByEngine ? () => void handleSelectAgent(attachmentSwitchTarget) : undefined}
+                    switchEngineLabel={attachmentSwitchLabel}
                   />
                 )}
 
@@ -7152,10 +7162,12 @@ export function App() {
                     state={stripHere ?? EMPTY_TRAY}
                     placement="dock"
                     statusLine={trayStatusLine}
-                    preview={attachmentPreview}
-                    previewLoading={attachmentPreviewLoading}
+                    preview={viewerPreviewForEngine}
+                    previewLoading={attachmentPreviewLoading || (Boolean(attachmentPreview) && !viewerPreviewForEngine)}
                     scope={attachmentScope}
                     engineLabel={agentDisplayName}
+                    onSwitchEngine={filesBlockedByEngine ? () => void handleSelectAgent(attachmentSwitchTarget) : undefined}
+                    switchEngineLabel={attachmentSwitchLabel}
                     chips={chipsHere}
                     onChip={handleScreenshotChip}
                     {...attachmentStripHandlers}
@@ -7191,7 +7203,8 @@ export function App() {
                     canStop={!barAnswer && Boolean(activeRunId)}
                     stopping={!barAnswer && stopping}
                     sending={barAnswer ? barAnswer.sending : sending}
-                    canSend={barAnswer ? !barAnswer.sending : !awaitingHistory && !blockedClaude && !blockedEngine}
+                    canSend={barAnswer ? !barAnswer.sending : !awaitingHistory && !blockedClaude && !blockedEngine && !filesBlockedByEngine}
+                    disabledReason={!barAnswer && filesBlockedByEngine ? effectiveAttachmentHint?.text : undefined}
                     hasAttachments={!barAnswer && hasFiles}
                     voiceOff={Boolean(barAnswer)}
                     menu={{
@@ -7247,10 +7260,12 @@ export function App() {
                     <AttachmentTileStrip
                       state={stripHere}
                       placement="card"
-                      preview={attachmentPreview}
-                      previewLoading={attachmentPreviewLoading}
+                      preview={viewerPreviewForEngine}
+                      previewLoading={attachmentPreviewLoading || (Boolean(attachmentPreview) && !viewerPreviewForEngine)}
                       scope={attachmentScope}
                       engineLabel={agentDisplayName}
+                      onSwitchEngine={filesBlockedByEngine ? () => void handleSelectAgent(attachmentSwitchTarget) : undefined}
+                      switchEngineLabel={attachmentSwitchLabel}
                       chips={chipsHere}
                       onChip={handleScreenshotChip}
                       {...attachmentStripHandlers}
@@ -7421,11 +7436,11 @@ export function App() {
                         <button
                           type="submit"
                           onMouseDown={phoneBar ? e => e.preventDefault() : undefined}
-                          disabled={(!prompt.trim() && !hasFiles) || awaitingHistory || blockedClaude || blockedEngine}
+                          disabled={(!prompt.trim() && !hasFiles) || awaitingHistory || blockedClaude || blockedEngine || filesBlockedByEngine}
                           aria-label={phoneBar && composerRunning ? "Queue follow-up" : "Send message"}
                           // Wake the Taptic Engine at touch-down, so the send haptic lands on time.
                           onPointerDown={e => { if (phoneBar && e.isPrimary) e.preventDefault(); prepareHaptic("send"); }}
-                          data-lit={calmThread && (prompt.trim() || hasFiles) && !awaitingHistory && !blockedClaude && !blockedEngine ? "true" : undefined}
+                          data-lit={calmThread && (prompt.trim() || hasFiles) && !awaitingHistory && !blockedClaude && !blockedEngine && !filesBlockedByEngine ? "true" : undefined}
                           className={calmThread ? "calm-send hit-44 press" : "hit-44 inline-flex h-8 w-8 items-center justify-center rounded-full bg-fg text-surface-canvas press hover:opacity-85 disabled:bg-surface-selected disabled:text-fg-3 disabled:opacity-100"}
                         >
                           <ArrowUp className="h-4 w-4" strokeWidth={2.25} />

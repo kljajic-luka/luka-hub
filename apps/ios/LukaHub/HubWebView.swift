@@ -113,7 +113,7 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
       guard let self else { return }
       switch command {
       case .back(let enabled, let revision): back.update(enabled: enabled, revision: revision)
-      case .open(let id, let large, let retarget): sheets.open(id, large: large, retarget: retarget)
+      case .open(let id, let large, let retarget, let fixed): sheets.open(id, large: large, retarget: retarget, fixed: fixed)
       case .close: sheets.close()
       case .painted(let id, let ms): sheets.painted(id, ms: ms)
       case .nav(let report): nav.handle(report)

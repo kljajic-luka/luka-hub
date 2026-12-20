@@ -1,5 +1,6 @@
 import * as Popover from "@radix-ui/react-popover";
 import { plainEngineReason } from "../utils/plainReason.ts";
+import { ENGINE_CANNOT_TAKE_FILES_SHORT } from "../utils/attachmentReview.ts";
 import { ArrowRightLeft, Check, ChevronDown, GitBranch, Lock, Zap } from "lucide-react";
 import { ModelWheels } from "./ModelWheels.tsx";
 import { PickerUsage } from "./PickerUsage.tsx";
@@ -46,6 +47,8 @@ interface AgentStatusBarProps {
   worktreeBranch: string | null;
   pendingGrokCount: number;
   hasLastAssistantMessage: boolean;
+  /** Files wait in the composer: explain engines that cannot receive them beside the engine (F62). */
+  hasAttachments?: boolean;
   onSelectAgent: (agentId: string) => void;
   onSelectPersona: (personaId: string) => void;
   onToggleMode: (nextMode: ThreadMode) => void;
@@ -103,6 +106,7 @@ export function AgentStatusBar({
   worktreeBranch,
   pendingGrokCount,
   hasLastAssistantMessage,
+  hasAttachments = false,
   onSelectAgent,
   onSelectPersona,
   onToggleMode,
@@ -288,6 +292,11 @@ export function AgentStatusBar({
                   {identity(selectedAgent, chipLabel)}
                   {isAccountAgent(selectedAgent) && <PickerUsage snap={active} />}
                 </div>
+                {hasAttachments && selectedAgent === "grok" && (
+                  <p data-engine-file-reason className="px-2.5 pb-1 text-caption text-attention">
+                    {ENGINE_CANNOT_TAKE_FILES_SHORT}. Switch engine or remove the files.
+                  </p>
+                )}
                 {active ? (
                   <ModelWheels key={JSON.stringify([open, scope, selectedAgent, active.activeAccount, locked, active.models])}
                     desktop={!phone} snap={active} save={onPickPair} hint={modelHint?.note ?? coldHint}
@@ -298,7 +307,11 @@ export function AgentStatusBar({
                     <button type="button" key={id} onClick={() => onSelectAgent(id)}>
                       {identity(id, v.shortName)}
                       {isAccountAgent(id) && <PickerUsage snap={accounts.find(a => a.agent === id)} />}
-                      {t && (!t.available || t.lastStatus === "rate_limited") && <span className="text-attention">{t.statusLabel}</span>}
+                      {hasAttachments && id === "grok" ? (
+                        <span data-engine-file-reason className="text-attention">{ENGINE_CANNOT_TAKE_FILES_SHORT}</span>
+                      ) : (
+                        t && (!t.available || t.lastStatus === "rate_limited") && <span className="text-attention">{t.statusLabel}</span>
+                      )}
                     </button>
                   ))}
                 </div>
@@ -403,11 +416,14 @@ export function AgentStatusBar({
             {rows.map(({ id, visual: v, telemetry: t }) => {
               const tone = t ? getHonestTone(t.statusLabel, t.available) : "ok";
               const unavailable = t && !t.available;
-              // Plain words in the menu (F43); Health keeps the hub's own text behind Details.
-              const hint = (unavailable && t ? plainEngineReason(id, t.unavailableReason, t.displayName) : null) || t?.lastHint || v.roleHint;
+              const cannotTakeFiles = hasAttachments && id === "grok";
+              // Plain words in the menu (F43, F62); Health keeps the hub's own text behind Details.
+              const hint = cannotTakeFiles
+                ? ENGINE_CANNOT_TAKE_FILES_SHORT
+                : (unavailable && t ? plainEngineReason(id, t.unavailableReason, t.displayName) : null) || t?.lastHint || v.roleHint;
               const isSelected = selectedAgent === id;
               const canQuickHandoff =
-                hasLastAssistantMessage && id !== selectedAgent && (t?.available ?? true);
+                hasLastAssistantMessage && id !== selectedAgent && (t?.available ?? true) && !cannotTakeFiles;
               return (
                 <div key={id}>
                   <div className="menu-item !items-start" data-active={isSelected ? "true" : undefined}>
@@ -427,8 +443,9 @@ export function AgentStatusBar({
                           </span>
                         </span>
                         <span
+                          data-engine-file-reason={cannotTakeFiles ? "" : undefined}
                           className={`mt-0.5 block text-meta leading-snug ${
-                            unavailable && t?.unavailableReason
+                            cannotTakeFiles || (unavailable && t?.unavailableReason)
                               ? "text-attention"
                               : "text-fg-3"
                           }`}

@@ -93,7 +93,8 @@ export function SendHintBar({
   onDismissCold,
   attachmentHint,
   onReviewAttachments,
-  onSwitchEngine
+  onSwitchEngine,
+  switchEngineLabel = "Claude"
 }: {
   cold: ColdHint | null;
   working: boolean;
@@ -102,6 +103,7 @@ export function SendHintBar({
   attachmentHint: AttachmentCostHint | null;
   onReviewAttachments?: () => void;
   onSwitchEngine?: () => void;
+  switchEngineLabel?: string;
 }) {
   const [slow, setSlow] = useState(false);
   useEffect(() => {
@@ -177,7 +179,7 @@ export function SendHintBar({
               onClick={onSwitchEngine}
               className="btn btn-sm hit-44 !h-6 shrink-0 !px-2.5 !text-caption"
             >
-              Switch to Claude
+              Switch to {switchEngineLabel}
             </button>
           ) : (attachmentHint.kind === "heavy" || attachmentHint.kind === "estimate" || attachmentHint.kind === "metadata_only") &&
             onReviewAttachments ? (

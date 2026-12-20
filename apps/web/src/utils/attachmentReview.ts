@@ -1,12 +1,19 @@
 import type {
+  AttachmentDraftSelection,
   AttachmentHeavySendCheck,
   AttachmentPreviewBlock,
   AttachmentSendPreview
 } from "@luka-ai-hub/core/attachments";
-import { formatTokensShort } from "./cacheState.ts";
+import { isPreviewBlockStale } from "./attachmentPages.ts";
 
 /** Added-token estimate below this stays quiet unless files are cut, name-only, or unsupported. */
 export const ATTACHMENT_HINT_MIN_TOKENS = 1_000;
+
+/** Engines whose preview must match the selected engine explicitly (ADR 0064 §9, F55). */
+const CONCRETE_ENGINES: ReadonlySet<string> = new Set(["claude", "codex", "antigravity", "grok"]);
+
+/** Short reason shown beside an engine that cannot receive attachments (F62). */
+export const ENGINE_CANNOT_TAKE_FILES_SHORT = "Can't take files";
 
 export interface AttachmentCostHint {
   kind: "unsupported" | "heavy" | "estimate" | "metadata_only";
@@ -14,9 +21,62 @@ export interface AttachmentCostHint {
   text: string;
 }
 
+export interface PreviewOmissionCounts {
+  cutCount: number;
+  nameOnlyCount: number;
+}
+
+/** Counts blocks whose text is cut short or whose contents will not be included at all. */
+export function previewOmissionCounts(preview: AttachmentSendPreview | null | undefined): PreviewOmissionCounts {
+  if (!preview || !preview.supported || preview.blocks.length === 0) {
+    return { cutCount: 0, nameOnlyCount: 0 };
+  }
+  const cutCount = preview.blocks.filter((b) => b.deliveryMode === "inline_text" && b.truncated).length;
+  const nameOnlyCount = preview.blocks.filter(
+    (b) => b.deliveryMode === "metadata_only" && b.imageDelivery !== "native"
+  ).length;
+  return { cutCount, nameOnlyCount };
+}
+
+/** Plain-word incompatibility hint shown next to disabled Send even before a preview returns (F62). */
+export function unsupportedEngineHint(engineLabel: string, reason?: string | null): AttachmentCostHint {
+  return {
+    kind: "unsupported",
+    tone: "attention",
+    text:
+      reason ||
+      `${engineLabel || "This agent"} cannot receive files. Pick Claude, Codex or Antigravity, or remove the files.`
+  };
+}
+
 /**
- * Summarizes the cost and delivery of ready draft attachments in plain words,
- * marked as an estimate and shown only when it helps.
+ * True only when `preview` describes this exact engine, ordered files, and page/image choices.
+ * Rejects stale previews after an engine switch, reorder, or page choice (F55, M10).
+ */
+export function previewMatchesSend(
+  preview: AttachmentSendPreview | null | undefined,
+  selectedAgent: string,
+  items: readonly { attachmentId: string; selection?: AttachmentDraftSelection | null }[]
+): preview is AttachmentSendPreview {
+  if (!preview || preview.blocks.length !== items.length) return false;
+  if (CONCRETE_ENGINES.has(selectedAgent) && preview.engine !== selectedAgent) return false;
+  return items.every((item, idx) => {
+    const block = preview.blocks[idx];
+    return Boolean(block && block.attachmentId === item.attachmentId && !isPreviewBlockStale(block, item.selection));
+  });
+}
+
+function omissionParts({ cutCount, nameOnlyCount }: PreviewOmissionCounts): string[] {
+  const parts: string[] = [];
+  if (cutCount > 0) parts.push(`${cutCount} cut short`);
+  if (nameOnlyCount > 0) parts.push(`${nameOnlyCount} name only`);
+  return parts;
+}
+
+/**
+ * Summarizes the delivery of ready draft attachments in plain words before Send (F63).
+ * Raw token estimates live in the preview sheet and the heavy-send confirmation, never here,
+ * and file names never leak into the status line. Thresholds stay unchanged.
  */
 export function buildAttachmentCostHint(
   preview: AttachmentSendPreview | null | undefined,
@@ -25,35 +85,25 @@ export function buildAttachmentCostHint(
   if (!preview || preview.blocks.length === 0) return null;
 
   if (!preview.supported) {
-    return {
-      kind: "unsupported",
-      tone: "attention",
-      text:
-        preview.unsupportedReason ||
-        `${opts?.engineLabel || "This agent"} cannot receive files. Pick Claude, Codex or Antigravity.`
-    };
+    return unsupportedEngineHint(opts?.engineLabel || "This agent", preview.unsupportedReason);
   }
 
   const deliveredCount = preview.blocks.filter(
     (b) => b.deliveryMode === "inline_text" || b.imageDelivery === "native"
   ).length;
-  const cutCount = preview.blocks.filter((b) => b.deliveryMode === "inline_text" && b.truncated).length;
-  const nameOnlyCount = preview.blocks.filter(
-    (b) => b.deliveryMode === "metadata_only" && b.imageDelivery !== "native"
-  ).length;
-  const tokenStr = `~${formatTokensShort(preview.estimatedAddedTokens)} added tokens (est.)`;
+  const omissions = previewOmissionCounts(preview);
+  const omissionText = omissionParts(omissions);
 
   if (preview.heavy.required) {
     const parts: string[] = [];
-    if (preview.heavy.reasons.includes("tokens")) parts.push(tokenStr);
+    if (preview.heavy.reasons.includes("tokens")) parts.push("Large files");
     if (preview.heavy.reasons.includes("images")) {
       const native = preview.heavy.nativeImageCount ?? 0;
       parts.push(
-        native <= 0 ? `text of ${preview.heavy.imageCount} pictures` : `${preview.heavy.imageCount} pictures`
+        native <= 0 ? `Text of ${preview.heavy.imageCount} pictures` : `${preview.heavy.imageCount} pictures`
       );
     }
-    if (cutCount > 0) parts.push(`${cutCount} cut`);
-    if (nameOnlyCount > 0) parts.push(`${nameOnlyCount} name only`);
+    parts.push(...omissionText);
     return {
       kind: "heavy",
       tone: "attention",
@@ -61,10 +111,15 @@ export function buildAttachmentCostHint(
     };
   }
 
-  if (deliveredCount > 0 && (preview.estimatedAddedTokens >= ATTACHMENT_HINT_MIN_TOKENS || cutCount > 0 || nameOnlyCount > 0)) {
-    const parts = [tokenStr];
-    if (cutCount > 0) parts.push(`${cutCount} first part only`);
-    if (nameOnlyCount > 0) parts.push(`${nameOnlyCount} name only`);
+  if (
+    deliveredCount > 0 &&
+    (preview.estimatedAddedTokens >= ATTACHMENT_HINT_MIN_TOKENS ||
+      omissions.cutCount > 0 ||
+      omissions.nameOnlyCount > 0)
+  ) {
+    const parts: string[] = [];
+    if (preview.estimatedAddedTokens >= ATTACHMENT_HINT_MIN_TOKENS) parts.push("Larger files");
+    parts.push(...omissionText);
     return {
       kind: "estimate",
       tone: "neutral",
@@ -72,14 +127,14 @@ export function buildAttachmentCostHint(
     };
   }
 
-  if (deliveredCount === 0 && nameOnlyCount > 0) {
+  if (deliveredCount === 0 && omissions.nameOnlyCount > 0) {
     return {
       kind: "metadata_only",
       tone: "neutral",
       text:
-        nameOnlyCount === 1
-          ? `Name only (${preview.blocks[0]!.filename})`
-          : `Name only (${nameOnlyCount} files)`
+        omissions.nameOnlyCount === 1
+          ? "Name only for 1 file"
+          : `Name only for ${omissions.nameOnlyCount} files`
     };
   }
 

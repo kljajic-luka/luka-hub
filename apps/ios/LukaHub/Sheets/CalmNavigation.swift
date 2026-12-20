@@ -5,7 +5,7 @@ import Foundation
 /// accepting a revision of true or treating a malformed open as a close.
 enum CalmCommand: Equatable {
   case back(enabled: Bool, revision: Int)
-  case open(id: String, large: Bool, retarget: Bool)
+  case open(id: String, large: Bool, retarget: Bool, fixed: Bool = false)
   case close
   case painted(id: String, ms: Double)
   /// The page's destination changed (ADR 0073 NavA).
@@ -35,7 +35,8 @@ enum CalmCommand: Equatable {
       guard let id = body["id"] as? String, !id.isEmpty,
             let detent = body["detent"] as? String, ["medium", "large"].contains(detent),
             let retarget = flag("retarget") else { return nil }
-      self = .open(id: id, large: detent == "large", retarget: retarget)
+      if body["fixed"] != nil, flag("fixed") == nil { return nil }
+      self = .open(id: id, large: detent == "large", retarget: retarget, fixed: flag("fixed") ?? false)
     case "nav":
       guard let revision = number("revision") as? Int, revision > 0,
             let destination = (body["destination"] as? String).flatMap(NavDestination.init(rawValue:)),
@@ -104,6 +105,8 @@ enum SheetKind: String, Identifiable {
 struct SheetSession {
   private(set) var id: String?
   private(set) var large = false
+  /// True when the sheet keeps one detent (no half-height pause on pull down, F59).
+  private(set) var fixed = false
   private(set) var generation = 0
   private var dismissedID: String?
   /// Settings was asked for and not closed yet.
@@ -131,10 +134,11 @@ struct SheetSession {
   /// Anything presented, asked for or still leaving.
   var isActive: Bool { onScreen != nil || id != nil || settingsWanted || discoveryWanted }
 
-  mutating func open(_ id: String, large: Bool, retarget: Bool) {
+  mutating func open(_ id: String, large: Bool, retarget: Bool, fixed: Bool = false) {
     if self.id != id || retarget {
       generation += 1
       self.large = large
+      self.fixed = fixed
     }
     self.id = id
     dismissedID = nil
@@ -149,6 +153,7 @@ struct SheetSession {
     let leaving = id != nil && presented == .web
     if leaving { coverID = id }
     id = nil
+    fixed = false
     dismissedID = nil
     settle()
     return leaving
@@ -197,6 +202,7 @@ struct SheetSession {
     let dismissed = onScreen == .web ? dismissedID : nil
     if onScreen == .web { coverID = nil }
     onScreen = nil
+    if id == nil { fixed = false }
     dismissedID = nil
     settle()
     return dismissed

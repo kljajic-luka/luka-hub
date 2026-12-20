@@ -398,7 +398,7 @@ describe("native picture delivery, token estimates, and secret hold (PR 13)", ()
     expect(buildAttachmentCostHint(pictureOnlyPreview)).toEqual({
       kind: "estimate",
       tone: "neutral",
-      text: "~1.5k added tokens (est.)"
+      text: "Larger files"
     });
 
     const elevenNative = {
@@ -413,7 +413,7 @@ describe("native picture delivery, token estimates, and secret hold (PR 13)", ()
       estimatedAddedTokens: 2_000,
       heavy: { required: true, reasons: ["images"], imageCount: 11, nativeImageCount: 0, estimatedAddedTokens: 2_000, approvalKey: "k" }
     } as unknown as AttachmentSendPreview;
-    expect(buildAttachmentCostHint(elevenText)?.text).toBe("text of 11 pictures — Send asks once");
+    expect(buildAttachmentCostHint(elevenText)?.text).toBe("Text of 11 pictures — Send asks once");
 
     const claudeKey = computePictureSecretApprovalKey({ engine: "claude", attachmentId: "att_1", sha256: "hash1" });
     const codexKey = computePictureSecretApprovalKey({ engine: "codex", attachmentId: "att_1", sha256: "hash1" });

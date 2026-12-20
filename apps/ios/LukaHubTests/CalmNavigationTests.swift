@@ -39,7 +39,21 @@ final class CalmNavigationTests: XCTestCase {
     XCTAssertNil(CalmCommand("calmBack", ["enabled": true, "revision": 1.5]))
     XCTAssertNil(CalmCommand("sheet", ["open": 0]))
     XCTAssertNil(CalmCommand("sheet", ["open": true, "id": "projects", "detent": "small", "retarget": true]))
+    XCTAssertNil(CalmCommand("sheet", ["open": true, "id": "attachment-viewer", "detent": "large", "retarget": true, "fixed": 1]))
+    XCTAssertEqual(CalmCommand("sheet", ["open": true, "id": "attachment-viewer", "detent": "large", "retarget": true, "fixed": true]),
+                   .open(id: "attachment-viewer", large: true, retarget: true, fixed: true))
     XCTAssertNil(CalmCommand("sheetPainted", ["id": "inbox", "ms": Double.nan]))
+  }
+
+  func testFixedSheetDetentAndSendHintCompatibility() {
+    var sheet = SheetSession()
+    sheet.open("attachment-viewer", large: true, retarget: true, fixed: true)
+    XCTAssertTrue(sheet.fixed)
+    sheet.close()
+    XCTAssertFalse(sheet.fixed)
+    XCTAssertEqual(ComposerLogic.State(["canSend": false, "sendHint": "Grok cannot receive files."]).sendHint,
+                   "Grok cannot receive files.")
+    XCTAssertNil(ComposerLogic.State(["canSend": true]).sendHint)
   }
 
   func testBackCommitsOnceAndNeverNavigatesForShortOrVerticalDrags() {

@@ -200,6 +200,7 @@ struct ComposerBar: View {
     .buttonStyle(.plain)
     .disabled(!active)
     .accessibilityLabel(Self.label(primary))
+    .accessibilityHint(active ? "" : (model.state.sendHint ?? ""))
     .accessibilityIdentifier("composer-send")
   }
 

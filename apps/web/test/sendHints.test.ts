@@ -98,6 +98,6 @@ describe("attachment cost hints are counted apart from cold-thread hints", () =>
         imageThreshold: 10
       }
     });
-    expect(attHint?.text).toBe("~2.0k added tokens (est.)");
+    expect(attHint?.text).toBe("Larger files");
   });
 });

@@ -25,6 +25,8 @@ enum ComposerLogic {
     var stopping = false
     var sending = false
     var canSend = false
+    /// Optional VoiceOver hint explaining why Send is disabled (F62).
+    var sendHint: String?
     /// Files wait in the strip above: they can go without words.
     var hasAttachments = false
     var voice = "off"
@@ -43,6 +45,7 @@ enum ComposerLogic {
       stopping = body["stopping"] as? Bool ?? false
       sending = body["sending"] as? Bool ?? false
       canSend = body["canSend"] as? Bool ?? false
+      sendHint = body["sendHint"] as? String
       hasAttachments = body["hasAttachments"] as? Bool ?? false
       voice = body["voice"] as? String ?? "off"
       voiceElapsed = (body["voiceElapsed"] as? NSNumber)?.intValue ?? 0

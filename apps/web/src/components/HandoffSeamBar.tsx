@@ -67,8 +67,7 @@ export function HandoffSeamBar({
         <div className="flex min-w-0 flex-wrap items-center gap-x-2">
           {preview && (
             <span className="rounded-full bg-surface-raised px-2 py-1 text-caption text-fg-2">
-              {preview.syncMode === "resume_delta" ? "Warm Resume + Delta" : "Fresh + Ledger"}
-              {briefOverride === undefined && <> · ~{preview.budget.estimatedTokens} tokens</>}
+              {preview.syncMode === "resume_delta" ? "Warm resume" : "Fresh start"}
             </span>
           )}
           <button
@@ -105,6 +104,11 @@ export function HandoffSeamBar({
                 <button type="button" className="btn btn-ghost btn-sm min-h-11 sm:min-h-8" onClick={() => onOverride()}>
                   Reset brief
                 </button>
+              )}
+              {briefOverride === undefined && (
+                <span data-handoff-tokens className="ml-auto text-caption text-fg-3">
+                  ~{preview.budget.estimatedTokens} tokens (est.)
+                </span>
               )}
             </div>
           </>

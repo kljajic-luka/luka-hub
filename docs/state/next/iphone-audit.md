@@ -1,4 +1,4 @@
-Sessions 01 to 18 are built (18 of 24). Next is 19, “Attachment review”: capability reasons, visible omissions, preview numbers and F55 retested (M10, F58, F59, F62, F63), on 18's tray and pick fixture. Mac, Xcode, high effort.
+Sessions 01 to 19 are built (19 of 24). Next is 20, “Reply to exact work”: open a reply’s file, report or change directly with exact targeting and preserved revisions (F49, F50, S17, S18). Mac, Xcode, high effort.
 
 The build order is `docs/ideas/2026-12-16-iphone-and-mac-build-order.md`. Session 12's replay (`node ops/qa/iphone-sim.mjs --finish`) and session 15's Mac loss (`node ops/qa/hub-loss.mjs`, `node ops/qa/iphone-sim.mjs --hub-loss`) are ready bases for a failing engine and a lost hub. Session 16's recovery replay (`node ops/qa/scripts/recovery-actions.mjs`, `node ops/qa/iphone-sim.mjs --recovery`) shows the failure card and the engine hold.
 

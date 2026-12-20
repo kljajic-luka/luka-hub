@@ -58,6 +58,8 @@ export function calmPhoneSupported(win: SheetWindow = page()): boolean {
 export interface SheetEntry {
   id: string;
   detent: SheetDetent;
+  /** Keep the sheet at its opened detent (no half-height stop on pull down, F59). */
+  fixed?: boolean;
   onClose: () => void;
 }
 
@@ -71,7 +73,11 @@ export function createSheetStack(post: (message: Record<string, unknown>) => voi
   const top = () => entries[entries.length - 1];
   const sync = (retarget: boolean) => {
     const t = top();
-    post(t && !suspended ? { cmd: "sheet", open: true, id: t.id, detent: t.detent, retarget } : { cmd: "sheet", open: false });
+    post(
+      t && !suspended
+        ? { cmd: "sheet", open: true, id: t.id, detent: t.detent, retarget, ...(t.fixed ? { fixed: true } : {}) }
+        : { cmd: "sheet", open: false }
+    );
   };
   return {
     open(entry: SheetEntry): void {

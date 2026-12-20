@@ -26,6 +26,7 @@
  */
 
 import type { AccountSnapshot, EffortLevel, ThreadMode } from "../types.ts";
+import { ENGINE_CANNOT_TAKE_FILES_SHORT } from "./attachmentReview.ts";
 
 export type NativeVoicePhase = "off" | "idle" | "starting" | "recording" | "transcribing";
 
@@ -56,8 +57,10 @@ export interface NativeComposerState {
   canStop: boolean;
   stopping: boolean;
   sending: boolean;
-  /** False while the thread's history is still loading. */
+  /** False while the thread's history is still loading or this engine cannot take the attached files. */
   canSend: boolean;
+  /** Optional VoiceOver hint explaining why Send is disabled (ignored by older apps). */
+  sendHint?: string;
   /** Files wait in the strip: Return and the send button work without words. An older app ignores it. */
   hasAttachments: boolean;
   voice: NativeVoicePhase;
@@ -471,7 +474,14 @@ export function buildComposerMenu(i: ComposerMenuInput): NativeMenuItem[] {
       children: i.agents.map((a) => ({
         id: `agent:${a.id}`,
         title: a.name,
-        subtitle: a.available ? undefined : "Unavailable",
+        subtitle:
+          i.hasFiles && a.id === "grok"
+            ? a.available
+              ? ENGINE_CANNOT_TAKE_FILES_SHORT
+              : `Unavailable · ${ENGINE_CANNOT_TAKE_FILES_SHORT.toLowerCase()}`
+            : a.available
+              ? undefined
+              : "Unavailable",
         checked: a.id === i.selectedAgent
       }))
     });
