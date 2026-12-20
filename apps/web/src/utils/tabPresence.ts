@@ -103,11 +103,30 @@ function setFaviconHref(href: string): void {
   }
 }
 
+/**
+ * The document's title. A browser tab and the Mac window show the alert for any thread (ADR 0018).
+ * The iPhone app has neither: VoiceOver reads the title as the page's name, so there it names the
+ * place on screen and never another thread (audit 23, F53).
+ */
+export function pageTitle(presence: TabPresenceState, opts: { native: boolean; place: string | null }): string {
+  if (!opts.native) return presence.title;
+  return opts.place?.trim() || DEFAULT_TITLE;
+}
+
+/**
+ * What is on screen, as the page's name in the iPhone app: a route over the thread (Projects keeps
+ * the thread chosen behind it), else the thread, else Home.
+ */
+export function placeName(opts: { route: { view: string } | null; threadTitle: string | null }): string | null {
+  if (opts.route) return opts.route.view === "projects" ? "Projects" : opts.route.view === "inbox" ? "Inbox" : null;
+  return opts.threadTitle ?? "Home";
+}
+
 /** Updates document.title and draws a 64x64 canvas favicon badge when status changes. */
-export function applyTabPresence(presence: TabPresenceState): void {
+export function applyTabPresence(presence: TabPresenceState, title: string = presence.title): void {
   if (typeof document === "undefined") return;
-  if (document.title !== presence.title) {
-    document.title = presence.title;
+  if (document.title !== title) {
+    document.title = title;
   }
   if (cachedKind === presence.kind) return;
   cachedKind = presence.kind;

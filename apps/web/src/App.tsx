@@ -234,6 +234,7 @@ import { AnswerUnconfirmed, holdsSend, settleAnswer, useHeldAnswer } from "./uti
 import { markDistillOfferDismissed, shouldOfferDistill } from "./utils/distillOffer.ts";
 import {
   getNotificationPermission,
+  inPhoneApp,
   lookingAtThread,
   readNotificationsEnabled,
   shouldFireDesktopNotification,
@@ -273,7 +274,7 @@ import { bannerRepeatsCard, failureIsCurrent, heldFailureId, showsHeldFailure, t
 import { defaultHandoffTarget, engineCapability, holdsDispatch, readyAlternatives, type AlternativeEngine, type EngineCapability } from "./utils/engineCapability.ts";
 import { engineName } from "./utils/plainReason.ts";
 import { EngineHold } from "./components/EngineHold.tsx";
-import { applyTabPresence, deriveTabPresence } from "./utils/tabPresence.ts";
+import { applyTabPresence, deriveTabPresence, pageTitle, placeName } from "./utils/tabPresence.ts";
 import {
   mergeActiveRunLists,
   mergeFetchedMessagesWithLive,
@@ -5273,16 +5274,18 @@ export function App() {
 
   useEffect(() => {
     const threadTitles = new Map(threads.map((t) => [t.id, t.title]));
-    applyTabPresence(
-      deriveTabPresence({
-        activeRuns: combinedActiveRuns,
-        needsYouThreadIds,
-        errorThreadIds,
-        unreadDoneThreadIds,
-        threadTitles
-      })
-    );
-  }, [combinedActiveRuns, errorThreadIds, needsYouThreadIds, threads, unreadDoneThreadIds]);
+    const presence = deriveTabPresence({
+      activeRuns: combinedActiveRuns,
+      needsYouThreadIds,
+      errorThreadIds,
+      unreadDoneThreadIds,
+      threadTitles
+    });
+    applyTabPresence(presence, pageTitle(presence, {
+      native: inPhoneApp(),
+      place: placeName({ route: workspaceHome ? workspaceRoute : null, threadTitle: viewMode === "thread" && activeThreadId ? (threadTitles.get(activeThreadId) ?? null) : null })
+    }));
+  }, [activeThreadId, combinedActiveRuns, errorThreadIds, needsYouThreadIds, threads, unreadDoneThreadIds, viewMode, workspaceHome, workspaceRoute]);
 
   // Files follow the thread on screen, not one left open behind Home or the Inbox (ADR 0075 F40).
   const filesThreadId = viewMode === "thread" && !(workspaceHome && workspaceRoute) ? activeThreadId : null;

@@ -18,6 +18,12 @@ export function inNativeApp(): boolean {
   return Boolean(handlers?.lukaMac || handlers?.lukaApp);
 }
 
+/** Inside the iPhone app, old bridge or new: there is no browser tab and no window title. */
+export function inPhoneApp(): boolean {
+  if (typeof window === "undefined") return false;
+  return Boolean((window as { webkit?: { messageHandlers?: Record<string, unknown> } }).webkit?.messageHandlers?.lukaApp);
+}
+
 /**
  * Opted in from Inspector Preferences. The Mac and iPhone apps are on unless switched off
  * there: Luka chose run notifications (ADR 0048 C4), and the app asks the OS itself.

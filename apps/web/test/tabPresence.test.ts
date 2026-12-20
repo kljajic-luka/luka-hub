@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { RunSnapshot } from "../src/types.ts";
-import { deriveTabPresence } from "../src/utils/tabPresence.ts";
+import { deriveTabPresence, pageTitle, placeName } from "../src/utils/tabPresence.ts";
 
 function makeRun(id: string, threadId: string): RunSnapshot {
   return {
@@ -65,5 +65,28 @@ describe("deriveTabPresence", () => {
     expect(idle.kind).toBe("idle");
     expect(idle.title).toBe("Luka AI Hub");
     expect(idle.dotColor).toBeNull();
+  });
+});
+
+describe("pageTitle (audit 23, F53)", () => {
+  const titles = new Map([["t1", "Rhythm"], ["t2", "Metronome click sound"]]);
+  const needsYou = deriveTabPresence({ activeRuns: [], needsYouThreadIds: new Set(["t2"]), threadTitles: titles });
+
+  it("a browser tab keeps the alert for another thread", () => {
+    expect(pageTitle(needsYou, { native: false, place: "Rhythm" })).toBe("? Needs you · Metronome click sound");
+  });
+
+  it("inside the app the page is named after the place on screen, never another thread", () => {
+    expect(pageTitle(needsYou, { native: true, place: "Rhythm" })).toBe("Rhythm");
+    expect(pageTitle(needsYou, { native: true, place: null })).toBe("Luka AI Hub");
+  });
+});
+
+describe("placeName (audit 23, F53)", () => {
+  it("Home and Projects are never named after the thread chosen behind them", () => {
+    expect(placeName({ route: null, threadTitle: null })).toBe("Home");
+    expect(placeName({ route: { view: "projects" }, threadTitle: "Rhythm" })).toBe("Projects");
+    expect(placeName({ route: { view: "tools" }, threadTitle: "Rhythm" })).toBeNull();
+    expect(placeName({ route: null, threadTitle: "Rhythm" })).toBe("Rhythm");
   });
 });
