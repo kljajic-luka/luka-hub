@@ -115,24 +115,35 @@ export function checkoutLabel(changes: ChangesPublication | null, main = false):
   return "this thread's folder";
 }
 
-interface FoundFileInScope {
-  scope: Extract<ChangesScope, "thread" | "uncommitted">;
+export const ALL_SCOPES: readonly ChangesScope[] = ["thread", "uncommitted", "last", "branch"];
+
+interface FoundFileInScope<S extends ChangesScope = Extract<ChangesScope, "thread" | "uncommitted">> {
+  scope: S;
   row: ReviewRow;
   renamedFrom: string | null;
 }
 
+function rowsForScope(changes: ChangesPublication, scope: ChangesScope): readonly ReviewRow[] | null {
+  if (scope === "thread") return changes.thread?.state === "ready" ? changes.thread.view?.files ?? null : null;
+  if (scope === "uncommitted") return changes.uncommitted?.files ?? null;
+  if (scope === "last") return changes.last?.state === "ready" ? changes.last.view?.files ?? null : null;
+  return changes.branch?.state === "ready" ? changes.branch.view?.files ?? null : null;
+}
+
 /**
- * Finds an exact path (or a file renamed away from that exact path) in This thread first,
- * then Uncommitted. Never matches by basename or suffix.
+ * Finds an exact path (or a file renamed away from that exact path) across the given scopes
+ * in priority order. Never matches by basename or suffix. Reused by F49 and S16 comment routing.
  */
-export function findFileInScope(path: string, changes: ChangesPublication | null): FoundFileInScope | null {
+export function findFileInScopes<S extends ChangesScope>(
+  path: string,
+  changes: ChangesPublication | null,
+  scopes: readonly S[]
+): FoundFileInScope<S> | null {
   if (!changes) return null;
-  const candidates: Array<{ scope: Extract<ChangesScope, "thread" | "uncommitted">; files: readonly ReviewRow[] }> = [];
-  if (changes.thread?.state === "ready" && changes.thread.view) {
-    candidates.push({ scope: "thread", files: changes.thread.view.files });
-  }
-  if (changes.uncommitted) {
-    candidates.push({ scope: "uncommitted", files: changes.uncommitted.files });
+  const candidates: Array<{ scope: S; files: readonly ReviewRow[] }> = [];
+  for (const scope of scopes) {
+    const files = rowsForScope(changes, scope);
+    if (files) candidates.push({ scope, files });
   }
   for (const c of candidates) {
     const exact = c.files.find((f) => f.path === path);
@@ -143,6 +154,14 @@ export function findFileInScope(path: string, changes: ChangesPublication | null
     if (renamed) return { scope: c.scope, row: renamed, renamedFrom: path };
   }
   return null;
+}
+
+/**
+ * Finds an exact path (or a file renamed away from that exact path) in This thread first,
+ * then Uncommitted. Never matches by basename or suffix.
+ */
+export function findFileInScope(path: string, changes: ChangesPublication | null): FoundFileInScope | null {
+  return findFileInScopes(path, changes, PRIMARY_SCOPES as readonly Extract<ChangesScope, "thread" | "uncommitted">[]);
 }
 
 /** The comparison that holds a file as it is now: This thread first, then Uncommitted. */
@@ -190,6 +209,12 @@ type CurrentFileTarget =
       scope: Extract<ChangesScope, "thread" | "uncommitted">;
     };
 
+export function blockedRowInfo(row: Pick<ReviewRow, "label">): { label: "Protected" | "Too large"; reason: string } | null {
+  if (row.label === "Protected") return { label: "Protected", reason: "Content of protected and ignored files is never shown." };
+  if (row.label === "Too large") return { label: "Too large", reason: "This file is too large to review here, so its lines were not counted." };
+  return null;
+}
+
 /**
  * Resolves what "Open current file" may offer when a past turn's diff is missing (F49).
  * Refuses stale cross-thread publications, never bypasses protected/too-large rows, and
@@ -224,26 +249,15 @@ export function resolveCurrentTarget(
 
   const found = findFileInScope(focusFile, changes);
   if (found) {
-    if (found.row.label === "Protected") {
+    const blocked = blockedRowInfo(found.row);
+    if (blocked) {
       return {
         kind: "blocked",
         checkout,
         scope: found.scope,
         path: found.row.path,
         renamedFrom: found.renamedFrom,
-        label: "Protected",
-        reason: "Content of protected and ignored files is never shown."
-      };
-    }
-    if (found.row.label === "Too large") {
-      return {
-        kind: "blocked",
-        checkout,
-        scope: found.scope,
-        path: found.row.path,
-        renamedFrom: found.renamedFrom,
-        label: "Too large",
-        reason: "This file is too large to review here, so its lines were not counted."
+        ...blocked
       };
     }
     return {

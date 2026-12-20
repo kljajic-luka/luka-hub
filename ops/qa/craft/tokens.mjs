@@ -89,7 +89,12 @@ export const PAIRS = [
   { token: "--color-success", kind: "dot", on: SURFACES },
   { token: "--color-info", kind: "dot", on: SURFACES },
   { token: "--color-diff-add-fg", kind: "text", on: ["--color-diff-add-bg"] },
-  { token: "--color-diff-del-fg", kind: "text", on: ["--color-diff-del-bg"] }
+  { token: "--color-diff-del-fg", kind: "text", on: ["--color-diff-del-bg"] },
+  { token: "--color-syntax-keyword", kind: "text", on: ["--color-surface-canvas", "--color-surface-raised", "--color-diff-add-bg", "--color-diff-del-bg"] },
+  { token: "--color-syntax-string", kind: "text", on: ["--color-surface-canvas", "--color-surface-raised", "--color-diff-add-bg", "--color-diff-del-bg"] },
+  { token: "--color-syntax-number", kind: "text", on: ["--color-surface-canvas", "--color-surface-raised", "--color-diff-add-bg", "--color-diff-del-bg"] },
+  { token: "--color-syntax-comment", kind: "text", on: ["--color-surface-canvas", "--color-surface-raised", "--color-diff-add-bg", "--color-diff-del-bg"] },
+  { token: "--color-syntax-type", kind: "text", on: ["--color-surface-canvas", "--color-surface-raised", "--color-diff-add-bg", "--color-diff-del-bg"] }
 ];
 
 export const MIN = { text: 4.5, dot: 3, ring: 3 };

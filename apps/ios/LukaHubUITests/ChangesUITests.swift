@@ -110,16 +110,15 @@ final class ChangesUITests: HubUITestCase {
     let comment = button("Comment on lines")
     XCTAssertTrue(comment.waitForExistence(timeout: 10), "no way to comment without hover")
     settle()
-    // The button picks the first changed line. Its toolbar moves to another line or comments on it.
+    // F51: hunk Comment opens the editor immediately at the first added line (no extra LineBar step).
     tap(comment)
-    XCTAssertTrue(app.buttons["Close line tools"].waitForExistence(timeout: 10), "the line's toolbar did not open")
-    settle()
-    shot("changes-line-tools")
-    for name in ["Previous line", "Next line", "Close line tools"] { assertTouchSize(app.buttons[name].firstMatch, name) }
-    tap(app.buttons["Next line"].firstMatch)
-    settle(0.4)
-    tap(app.buttons.matching(NSPredicate(format: "label == %@", "Comment")).firstMatch)
-    XCTAssertTrue(button("Add comment").waitForExistence(timeout: 10), "the comment box did not open")
+    XCTAssertTrue(button("Add comment").waitForExistence(timeout: 10), "F51: Comment did not open the editor immediately")
+    XCTAssertFalse(app.buttons["Close line tools"].exists, "F51: hunk Comment should skip the intermediate LineBar")
+    XCTAssertFalse(app.buttons["Previous file"].exists, "bottom Previous/Next bar should hide while editing a comment")
+    XCTAssertTrue(
+      app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Added line 1")).firstMatch.waitForExistence(timeout: 5),
+      "editor did not show Added side and line number"
+    )
     settle()
     shot("changes-comment")
     // The sheet does not shrink for the keyboard, so the box and its buttons must sit above it.
@@ -128,9 +127,17 @@ final class ChangesUITests: HubUITestCase {
       XCTAssertLessThan(button("Add comment").frame.maxY, keyboard.frame.minY, "the keyboard covers Add comment")
       print("S4-PROOF Add comment ends \(Int(keyboard.frame.minY - button("Add comment").frame.maxY)) pt above the keyboard")
     }
+    // Cancel on a dirty draft asks before discarding.
     app.typeText("Simpler, please")
+    tap(button("Cancel"))
+    XCTAssertTrue(button("Keep editing").waitForExistence(timeout: 5), "Cancel silently dropped unsaved comment")
+    tap(button("Keep editing"))
     tap(button("Add comment"))
     XCTAssertTrue(button("Edit comment: Simpler, please").waitForExistence(timeout: 10), "the comment was not kept")
+    XCTAssertTrue(
+      app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Added line 1")).firstMatch.exists,
+      "saved comment did not show side and line badge"
+    )
     tap(app.buttons["Close full screen"].firstMatch)
     wait("the file to close") { !self.app.buttons["Close full screen"].exists }
     XCTAssertTrue(button("Send to agent").waitForExistence(timeout: 10), "nothing to send the comment with")
@@ -190,5 +197,105 @@ final class ChangesUITests: HubUITestCase {
     XCTAssertTrue(facts.waitForExistence(timeout: 10), "no plain scope facts in More menu")
     XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] %@", "no saved start")).firstMatch.exists, "S18 internal text leaked")
     shot("s20-s18-more-menu")
+  }
+
+  func test05_commentTargetsAddedLineTracksShiftAndShowsRevertUndo() throws {
+    let streaksURL = folder.appendingPathComponent("src/streaks.ts")
+    let original = try String(contentsOf: streaksURL, encoding: .utf8)
+    defer { try? original.write(to: streaksURL, atomically: true, encoding: .utf8) }
+    let modified = original
+      .replacingOccurrences(of: "let n = 0;", with: "let count = 0;")
+      .replacingOccurrences(of: "return n;", with: "return count;")
+    XCTAssertNotEqual(modified, original, "expected streaks.ts fixture to contain let n = 0")
+    try modified.write(to: streaksURL, atomically: true, encoding: .utf8)
+
+    openReview()
+    let row = button("streaks.ts")
+    XCTAssertTrue(row.waitForExistence(timeout: 15), "modified streaks.ts did not appear")
+    tap(row)
+    wait("streaks.ts full screen") { self.sheetProbe.exists && self.sheetProbe.label.contains("review-file") }
+    settle()
+
+    // S14: Comment, Stage, and Revert are separated with touch-sized targets.
+    let comment = button("Comment on lines")
+    let stage = button("Stage lines")
+    let revert = button("Revert lines")
+    XCTAssertTrue(comment.waitForExistence(timeout: 10), "no hunk Comment button")
+    XCTAssertTrue(stage.exists, "no Stage button on tracked modified file")
+    XCTAssertTrue(revert.exists, "no Revert button on tracked modified file")
+    for (el, name) in [(comment, "Comment"), (stage, "Stage"), (revert, "Revert")] {
+      assertTouchSize(el, name)
+    }
+    XCTAssertGreaterThan(stage.frame.minX, comment.frame.maxX + 20, "S14: Stage sits too close to Comment")
+    XCTAssertGreaterThanOrEqual(revert.frame.minX, stage.frame.maxX + 10, "S14: Revert sits too close to Stage")
+    shot("s21-diff-syntax-and-actions")
+
+    // F51 + S15: hunk Comment opens editor immediately targeting Added line (not Removed).
+    tap(comment)
+    XCTAssertTrue(button("Add comment").waitForExistence(timeout: 10), "F51: Comment did not open editor")
+    let targetHeader = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Added line 2")).firstMatch
+    XCTAssertTrue(targetHeader.waitForExistence(timeout: 5), "S15: Comment targeted removed line instead of added line 2")
+    let switchRemoved = button("Switch to removed line")
+    XCTAssertTrue(switchRemoved.exists, "no one-tap switch to removed line")
+    let commentField = app.textViews.matching(NSPredicate(format: "label BEGINSWITH %@", "Comment on ")).firstMatch
+    XCTAssertTrue(commentField.waitForExistence(timeout: 5), "comment textarea missing")
+    let kb = app.keyboards.firstMatch
+    if !kb.waitForExistence(timeout: 5) {
+      tap(commentField)
+      _ = kb.waitForExistence(timeout: 5)
+    }
+    settle(0.4)
+    app.typeText("Keep clear")
+    settle(0.2)
+    XCTAssertEqual(commentField.value as? String, "Keep clear", "textarea did not receive typed draft before switch")
+    tap(switchRemoved)
+    XCTAssertTrue(
+      app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Removed old line 2")).firstMatch.waitForExistence(timeout: 5),
+      "did not switch editor target to removed line"
+    )
+    XCTAssertEqual(commentField.value as? String, "Keep clear", "draft lost after switching to removed line")
+    let switchAdded = button("Switch to added line")
+    XCTAssertTrue(switchAdded.waitForExistence(timeout: 5), "no switch back to added line")
+    tap(switchAdded)
+    XCTAssertTrue(targetHeader.waitForExistence(timeout: 5), "did not switch back to added line 2")
+    XCTAssertTrue(commentField.waitForExistence(timeout: 5), "comment textarea missing after switching back")
+    XCTAssertEqual(commentField.value as? String, "Keep clear", "textarea lost draft text while switching back to added line")
+    shot("s21-comment-editor-scope")
+    tap(button("Add comment"))
+    XCTAssertTrue(button("Edit comment: Keep clear").waitForExistence(timeout: 10), "saved comment missing after Add comment")
+    XCTAssertTrue(
+      app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Added line 2")).firstMatch.exists,
+      "saved comment did not land on Added line 2"
+    )
+
+    // S16: Insert 4 lines above the commented line; comment must NOT silently retarget and must show Now at line 6.
+    let shifted = "// shift 1\n// shift 2\n// shift 3\n// shift 4\n" + modified
+    try shifted.write(to: streaksURL, atomically: true, encoding: .utf8)
+    XCTAssertTrue(button("Updates available").waitForExistence(timeout: 15), "Updates available did not appear after shift")
+    tap(button("Updates available"))
+    let moveBtn = button("Move to line 6")
+    XCTAssertTrue(moveBtn.waitForExistence(timeout: 10), "earlier comment did not locate shifted line 6")
+    XCTAssertTrue(
+      app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Now at line 6")).firstMatch.exists,
+      "banner did not report Now at line 6"
+    )
+    shot("s21-shifted-comment-banner")
+    tap(moveBtn)
+    XCTAssertTrue(button("Edit comment: Keep clear").waitForExistence(timeout: 10), "re-anchor lost the comment")
+    XCTAssertTrue(
+      app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Added line 6")).firstMatch.exists,
+      "comment did not move explicitly onto Added line 6"
+    )
+    shot("s21-comment-moved-to-line-6")
+
+    // Revert Undo stays visible inside ReviewFileScreen and restores the file.
+    tap(button("Revert lines"))
+    let undoBtn = app.buttons["Undo"].firstMatch
+    XCTAssertTrue(undoBtn.waitForExistence(timeout: 10), "Revert Undo banner hidden behind ReviewFileScreen")
+    shot("s21-revert-undo-visible")
+    tap(undoBtn)
+    settle(1.0)
+    let afterUndo = try String(contentsOf: streaksURL, encoding: .utf8)
+    XCTAssertEqual(afterUndo, shifted, "Undo did not restore the shifted file")
   }
 }

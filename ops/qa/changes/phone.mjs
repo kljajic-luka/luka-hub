@@ -118,7 +118,7 @@ try {
       await tap(`${row}.querySelectorAll("[data-line]")[3]`);
       await until(`document.querySelector('[data-craft="line-bar"]')`);
       await page.evaluate(`document.querySelector('[data-craft="line-bar"] [aria-label="Next line"]').click()`);
-      await until(`document.querySelector('[data-craft="line-bar"]').textContent.includes("Line 5")`);
+      await until(`/line 5/i.test(document.querySelector('[data-craft="line-bar"]').textContent)`);
       await check("tapped line");
       await press("Comment", `document.querySelector('[data-craft="line-bar"]')`);
       await page.waitFor('[data-craft="review-comment"] textarea');

@@ -6,10 +6,10 @@ import { FileBody, type FileBodyProps, type ReviewFile } from "./ReviewLines.tsx
 
 /**
  * One file over the whole phone screen (ADR 0058 §4 amended by ADR 0075 F50): opens straight
- * to full height at the first changed line, with Previous and Next in list order and exact
- * return to the list row on close.
+ * to full height at the first changed line (or a routed earlier-version comment line), with
+ * Previous and Next in list order, Revert Undo visibility, and exact return to the list row on close.
  */
-export function ReviewFileScreen({ file, at, total, body, viewed, updates, notice, onToggleViewed, onMove, onClose, returnFocus }: {
+export function ReviewFileScreen({ file, at, total, body, viewed, updates, notice, undoBanner, actionError, onToggleViewed, onMove, onClose, returnFocus }: {
   file: ReviewFile;
   at: number;
   total: number;
@@ -18,6 +18,10 @@ export function ReviewFileScreen({ file, at, total, body, viewed, updates, notic
   updates: ReactNode;
   /** Optional notice when viewing a current file instead of a missing historic turn (F49). */
   notice?: ReactNode;
+  /** Eight-second Revert Undo banner (S14), kept visible inside the full-screen phone sheet. */
+  undoBanner?: ReactNode;
+  /** Action error banner, kept visible inside the full-screen phone sheet. */
+  actionError?: ReactNode;
   onToggleViewed: () => void;
   onMove: (by: 1 | -1) => void;
   onClose: () => void;
@@ -34,10 +38,10 @@ export function ReviewFileScreen({ file, at, total, body, viewed, updates, notic
     scroller.current?.scrollTo({ top: 0 });
   }, [file.key]);
 
-  const jumpToFirstChange = useCallback((hasChange: boolean) => {
+  const jumpToFirstChange = useCallback((hasChange: boolean, didJumpToTarget?: boolean) => {
     if (jumpedFor.current === file.key || userMoved.current === file.key) return;
     jumpedFor.current = file.key;
-    if (!hasChange) return;
+    if (didJumpToTarget || !hasChange) return;
     requestAnimationFrame(() => {
       if (userMoved.current === file.key) return;
       const el = scroller.current;
@@ -72,6 +76,7 @@ export function ReviewFileScreen({ file, at, total, body, viewed, updates, notic
             <button type="button" onClick={onClose} aria-label="Close full screen" className="btn-icon"><X className="h-4 w-4" /></button>
           </div>
           {notice && <div className="shrink-0 border-b border-hairline px-4 py-1.5 text-caption text-fg-2" data-craft="current-file-notice">{notice}</div>}
+          {actionError && <div className="shrink-0 border-b border-hairline px-4 py-1.5">{actionError}</div>}
           <div className="relative min-h-0 flex-1">
             {updates && <div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex justify-center pt-1.5">{updates}</div>}
             <div
@@ -79,19 +84,22 @@ export function ReviewFileScreen({ file, at, total, body, viewed, updates, notic
               onWheel={markMoved}
               onTouchStart={markMoved}
               onPointerDown={markMoved}
-              className="h-full overflow-y-auto overscroll-contain [overflow-anchor:none]"
+              className={`h-full overflow-y-auto overscroll-contain [overflow-anchor:none] ${body.editing ? "pb-[45dvh]" : ""}`}
             >
               <FileBody key={file.key} {...body} onLinesLoaded={jumpToFirstChange} />
             </div>
           </div>
-          <div className="flex shrink-0 items-center gap-1 border-t border-hairline px-2 pb-[max(0.25rem,env(safe-area-inset-bottom))] pt-1">
-            <button type="button" className="btn btn-ghost" disabled={at === 0} onClick={() => onMove(-1)} aria-label="Previous file"><ChevronLeft className="h-4 w-4" />Previous</button>
-            <label className="mx-auto flex min-h-[44px] min-w-[44px] cursor-default items-center justify-center gap-1.5 px-1 text-meta text-fg-3">
-              <input type="checkbox" checked={viewed} onChange={onToggleViewed} aria-label={`Viewed ${file.path}`} />
-              Viewed
-            </label>
-            <button type="button" className="btn btn-ghost" disabled={at === total - 1} onClick={() => onMove(1)} aria-label="Next file">Next<ChevronRight className="h-4 w-4" /></button>
-          </div>
+          {undoBanner && <div className="shrink-0 border-t border-hairline bg-surface-sidebar px-3 py-1.5">{undoBanner}</div>}
+          {!body.editing && (
+            <div className="flex shrink-0 items-center gap-1 border-t border-hairline px-2 pb-[max(0.25rem,env(safe-area-inset-bottom))] pt-1">
+              <button type="button" className="btn btn-ghost" disabled={at === 0} onClick={() => onMove(-1)} aria-label="Previous file"><ChevronLeft className="h-4 w-4" />Previous</button>
+              <label className="mx-auto flex min-h-[44px] min-w-[44px] cursor-default items-center justify-center gap-1.5 px-1 text-meta text-fg-3">
+                <input type="checkbox" checked={viewed} onChange={onToggleViewed} aria-label={`Viewed ${file.path}`} />
+                Viewed
+              </label>
+              <button type="button" className="btn btn-ghost" disabled={at === total - 1} onClick={() => onMove(1)} aria-label="Next file">Next<ChevronRight className="h-4 w-4" /></button>
+            </div>
+          )}
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>

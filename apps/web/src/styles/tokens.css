@@ -96,6 +96,13 @@
   --color-diff-add-fg: var(--color-success-fg);
   --color-diff-del-bg: color-mix(in oklab, var(--color-danger) 12%, transparent);
   --color-diff-del-fg: var(--color-danger-fg);
+
+  /* Syntax colours for unified diffs (iPhone audit 21, S13): WCAG AA >= 4.5:1 on canvas, raised, add and del tints. */
+  --color-syntax-keyword: oklch(78% 0.12 285);
+  --color-syntax-string: oklch(81% 0.10 190);
+  --color-syntax-number: oklch(82% 0.11 75);
+  --color-syntax-comment: oklch(72% 0.015 265);
+  --color-syntax-type: oklch(79% 0.10 240);
 }
 
 :root,
@@ -256,6 +263,12 @@
   --color-success: oklch(57% 0.14 155);
   --color-success-fg: oklch(48% 0.105 155);
   --color-info: oklch(55% 0.15 245);
+
+  --color-syntax-keyword: oklch(44% 0.16 285);
+  --color-syntax-string: oklch(41% 0.10 195);
+  --color-syntax-number: oklch(44% 0.12 65);
+  --color-syntax-comment: oklch(46% 0.018 265);
+  --color-syntax-type: oklch(42% 0.12 245);
 
   --shadow-soft: 0 10px 30px -14px oklch(22% 0.008 285 / 0.18);
   --composer-highlight: oklch(100% 0 0 / 0.7);

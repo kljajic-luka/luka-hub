@@ -1,5 +1,6 @@
-/* Changes review (ADR 0058, slice 4). "Updates available" floats under the header, so the line
-   being read does not move. A tapped line is marked by its edge, in both themes and contrasts. */
+/* Changes review (ADR 0058, slice 4, iPhone audit 21). "Updates available" floats under the header,
+   so the line being read does not move. Removed and added lines carry solid vs dashed side bars
+   (non-colour cue) in both themes and contrast modes. */
 /* The pane's own bottom padding would show a strip of text under the bar. */
 .review-bottom {
   bottom: calc(-1 * max(0.75rem, env(safe-area-inset-bottom)));
@@ -11,18 +12,38 @@
 }
 [data-line] {
   scroll-margin-block: 9.5rem var(--review-clear, 5rem);
+  border-left: 3px solid transparent;
+}
+[data-line][data-kind="add"] {
+  border-left: 3px solid var(--color-diff-add-fg);
+}
+[data-line][data-kind="del"] {
+  border-left: 3px dashed var(--color-diff-del-fg);
 }
 [data-line][data-picked] {
-  box-shadow: inset 3px 0 0 var(--color-accent-fg);
+  outline: 1.5px solid var(--color-accent-fg);
+  outline-offset: -1.5px;
   background-color: var(--color-accent-tint);
 }
-:root[data-increase-contrast] [data-craft="changes-review"] :is([data-kind="add"], [data-kind="del"]),
-:root[data-increase-contrast] [data-craft="review-screen"] :is([data-kind="add"], [data-kind="del"]) {
-  box-shadow: inset 3px 0 0 var(--color-success);
+[data-line][data-comment-target] {
+  outline: 1.5px solid var(--color-attention);
+  outline-offset: -1.5px;
+  background-color: var(--color-attention-tint);
 }
-:root[data-increase-contrast] [data-kind="del"][data-kind] {
-  box-shadow: inset 3px 0 0 var(--color-danger);
+:root[data-increase-contrast] [data-craft="changes-review"] [data-kind="add"],
+:root[data-increase-contrast] [data-craft="review-screen"] [data-kind="add"] {
+  border-left: 4px solid var(--color-success);
 }
+:root[data-increase-contrast] [data-craft="changes-review"] [data-kind="del"],
+:root[data-increase-contrast] [data-craft="review-screen"] [data-kind="del"] {
+  border-left: 4px dashed var(--color-danger);
+}
+/* Diff syntax roles (S13): tokens live in tokens.css and are WCAG AA checked on add/del tints. */
+.syn-keyword { color: var(--color-syntax-keyword); }
+.syn-string { color: var(--color-syntax-string); }
+.syn-number { color: var(--color-syntax-number); }
+.syn-comment { color: var(--color-syntax-comment); font-style: italic; }
+.syn-type { color: var(--color-syntax-type); }
 /* Touch: every control in the review is really 44 pt, not only its invisible hit area, because
    its rows sit close together and two enlarged areas would overlap. iOS draws a half-height
    sheet at 96% of its size, so 44 pt on the glass takes 46 px here. */

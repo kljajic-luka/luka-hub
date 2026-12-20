@@ -6,10 +6,15 @@ import { clearIdleBodies, preloadBodies, type ChangesControls } from "../../hook
 import { KeepPlace, useReadingHold } from "../../hooks/useReadingHold.ts";
 import type { ChangesPublication, ReviewRow } from "../../types.ts";
 import {
+  captureLineContext,
   commentAnchor,
+  commentSideBadge,
   formatReviewComments,
   readDraftComments,
+  reanchorComment,
+  resolveCommentRoute,
   writeDraftComments,
+  type CommentRoute,
   type ReviewComment
 } from "../../utils/reviewComments.ts";
 import {
@@ -99,8 +104,9 @@ const NO_COMMENTS: readonly ReviewComment[] = [];
 /** Narrower than this, "Viewed" is only its checkbox and the path gets the room. */
 const COMPACT_WIDTH = 360;
 
-interface Editing extends Pick<ReviewComment, "path" | "side" | "line" | "quote"> {
+interface Editing extends Pick<ReviewComment, "path" | "side" | "line" | "quote" | "lineKind" | "contextBefore" | "contextAfter" | "scope" | "checkout"> {
   fingerprint: string;
+  range: { start: number; end: number } | null;
 }
 
 /**
@@ -196,6 +202,7 @@ export function ChangesReview({
   const [undo, setUndo] = useState<{ token: string; expires: number; label: string } | null>(null);
   const [comments, setComments] = useState<ReviewComment[]>(() => readDraftComments(threadId));
   const [editing, setEditing] = useState<Editing | null>(null);
+  const [jumpComment, setJumpComment] = useState<{ id: string; path: string; seq: number } | null>(null);
   /** The open comment's text. Typing draws nothing again except the box itself. */
   const draft = useRef("");
   const [picked, setPicked] = useState<{ key: string; id: LineId } | null>(null);
@@ -271,6 +278,7 @@ export function ChangesReview({
   const pickScope = (next: ChangesScope) => {
     jumped.current = focusAt;
     setPendingFocusPath(null);
+    setJumpComment(null);
     setScope(next);
     setOpen(() => NOTHING);
   };
@@ -298,8 +306,8 @@ export function ChangesReview({
   // An edit chip or run footer asked for one file: open it once and bring it into view.
   // On iPhone (`fullScreen`), open straight to ReviewFileScreen at the first change (F50).
   const jumped = useRef<number | null>(null);
-  const effectiveFocus = pendingFocusPath?.path ?? focusFile ?? null;
-  const effectiveAt = pendingFocusPath?.seq ?? focusAt;
+  const effectiveFocus = pendingFocusPath?.path ?? jumpComment?.path ?? focusFile ?? null;
+  const effectiveAt = pendingFocusPath?.seq ?? jumpComment?.seq ?? focusAt;
   const focusIndex = effectiveFocus && !gone && jumped.current !== effectiveAt
     ? shown.findIndex((f) => f.path === effectiveFocus)
     : -1;
@@ -377,19 +385,47 @@ export function ChangesReview({
   };
   const on = (c: ReviewComment, e: Editing) => c.fingerprint === e.fingerprint && c.path === e.path && c.side === e.side && c.line === e.line;
 
+  const currentCheckout = summary?.checkout ?? undefined;
+  const activeFingerprints = useMemo(() => new Set([...shown, ...sides].map((f) => f.fingerprint)), [shown, sides]);
+  const drift = useMemo(() => comments.filter((c) => !activeFingerprints.has(c.fingerprint ?? "")), [comments, activeFingerprints]);
+  const earlierByPath = useMemo(() => {
+    const by = new Map<string, ReviewComment[]>();
+    for (const c of drift) {
+      // Never mix comments from another checkout into this checkout's diff.
+      if (c.checkout && currentCheckout && c.checkout !== currentCheckout) continue;
+      const list = by.get(c.path);
+      if (list) list.push(c);
+      else by.set(c.path, [c]);
+    }
+    return by;
+  }, [drift, currentCheckout]);
+  const earlierIds = useMemo(() => new Set(drift.map((c) => c.id)), [drift]);
+
   /** Keeps the open box's text as a comment (or drops it when empty) and returns the new list. */
   const commitEditing = (): ReviewComment[] => {
     if (!editing) return comments;
     const text = draft.current.trim();
-    const existing = comments.find((c) => on(c, editing));
+    const { range, ...base } = editing;
+    const endLine = range && range.end > range.start ? range.end : undefined;
+    const existing = comments.find((c) =>
+      on(c, editing) || (endLine !== undefined && c.fingerprint === base.fingerprint && c.path === base.path && c.side === base.side && c.line === range!.start)
+    );
     const rest = comments.filter((c) => c !== existing);
-    const next = text ? [...rest, { ...editing, quote: existing?.quote ?? editing.quote, id: existing?.id ?? `c-${Date.now()}`, text }] : rest;
+    const next: ReviewComment[] = text
+      ? [...rest, {
+          ...base,
+          ...(endLine !== undefined ? { line: range!.start, endLine } : {}),
+          quote: existing?.quote ?? base.quote,
+          id: existing?.id ?? `c-${Date.now()}`,
+          text
+        }]
+      : rest;
     setEditing(null);
     saveComments(next);
     return next;
   };
 
-  // A refresh can remove a line while its comment box is open.
+  // A refresh can remove a line while its comment box is open. Preserve the draft under its original fingerprint.
   useEffect(() => {
     if (editing && ![...shown, ...sides].some((f) => f.fingerprint === editing.fingerprint)) commitEditing();
   }, [shown, sides, editing]);
@@ -397,8 +433,21 @@ export function ChangesReview({
   const sendComments = () => {
     const all = commitEditing();
     if (all.length === 0 || !onSendComments) return;
-    onSendComments(formatReviewComments(all));
+    const allEarlier = new Set(all.filter((c) => !activeFingerprints.has(c.fingerprint ?? "")).map((c) => c.id));
+    onSendComments(formatReviewComments(all, { earlierIds: allEarlier }));
     saveComments([]);
+  };
+
+  const openCommentRoute = (comment: ReviewComment, route: Extract<CommentRoute, { kind: "open" }>) => {
+    setJumpComment({ id: comment.id, path: route.path, seq: Date.now() });
+    if (route.scope !== scope) setScope(route.scope);
+    else {
+      const target = shown.find((f) => f.path === route.path);
+      if (target) {
+        if (fullScreen) setScreen({ key: target.key, opener: target.key });
+        else setOpen((prev) => ({ ...(Object.values(prev).filter(Boolean).length < MAX_OPEN ? prev : NOTHING), [target.key]: true }));
+      }
+    }
   };
 
   // ⌘↩ anywhere in the review sends the batch; nothing goes out before it.
@@ -411,15 +460,43 @@ export function ChangesReview({
     }
   };
 
+  const buildEditing = (file: ReviewFile, line: Parameters<ReviewActions["startComment"]>[1], hunk: Parameters<ReviewActions["startComment"]>[2], range: { start: number; end: number } | null): Editing => {
+    const a = commentAnchor(file.path, line);
+    const ctx = captureLineContext(hunk, line);
+    return {
+      fingerprint: file.fingerprint,
+      scope,
+      ...(currentCheckout ? { checkout: currentCheckout } : {}),
+      path: a.path,
+      side: a.side,
+      line: a.line,
+      ...(line.kind !== "note" ? { lineKind: line.kind } : {}),
+      quote: a.quote,
+      ...ctx,
+      range
+    };
+  };
+
   const latest = {
     hunk: (file, hunk, action) => void runHunk(file, hunk, action),
-    startComment: (file, line) => {
-      const a = commentAnchor(file.path, line);
-      const next: Editing = { fingerprint: file.fingerprint, path: a.path, side: a.side, line: a.line, quote: a.quote };
+    startComment: (file, line, hunk) => {
+      const next = buildEditing(file, line, hunk, null);
       const all = commitEditing();
-      draft.current = all.find((c) => on(c, next))?.text ?? "";
+      const prior = all.find((c) => on(c, next));
+      draft.current = prior?.text ?? "";
+      if (prior && typeof prior.endLine === "number" && prior.endLine > prior.line) {
+        next.range = { start: prior.line, end: prior.endLine };
+      }
       setPicked(null);
       setEditing(next);
+    },
+    retargetEditing: (file, line, hunk, range) => {
+      // Keep the user's draft text intact while correcting side or block scope (F51, S15).
+      setEditing(buildEditing(file, line, hunk, range));
+    },
+    reanchorComment: (comment, file, hunk, line) => {
+      const updated = reanchorComment(comment, { path: file.path, fingerprint: file.fingerprint, scope, checkout: currentCheckout }, hunk, line);
+      saveComments(comments.map((c) => (c.id === comment.id ? updated : c)));
     },
     draft: (text) => { draft.current = text; },
     finishComment: (save) => { if (save) commitEditing(); else setEditing(null); },
@@ -460,12 +537,33 @@ export function ChangesReview({
     return f.staged ? "unstage" : canRevert ? "stage-revert" : "stage";
   };
   /** The same file can be open in the list and over the screen. Only the one in front is edited. */
-  const bodyOf = (f: ReviewFile, front: boolean): FileBodyProps => ({
-    file: f, source, touch, canComment: Boolean(onSendComments && threadId), hunkMode: hunkMode(f),
-    frozen: running || pending || Boolean(behind), comments: commentsOn.get(f.fingerprint) ?? NO_COMMENTS,
-    editing: front && editing?.fingerprint === f.fingerprint && editing.path === f.path ? `${editing.side}:${editing.line}` : null,
-    draft: draft.current, picked: front && picked?.key === f.key ? picked.id : null, act
-  });
+  const handleJumpHandled = useCallback(() => setJumpComment(null), []);
+  const bodyOf = (f: ReviewFile, front: boolean): FileBodyProps => {
+    const fileEarlier = [
+      ...(earlierByPath.get(f.path) ?? []),
+      ...(f.oldPath ? earlierByPath.get(f.oldPath) ?? [] : [])
+    ];
+    const isEditingHere = front && editing?.fingerprint === f.fingerprint && editing.path === f.path;
+    return {
+      file: f,
+      source,
+      touch,
+      canComment: Boolean(onSendComments && threadId),
+      scope,
+      hunkMode: hunkMode(f),
+      frozen: running || pending || Boolean(behind),
+      comments: commentsOn.get(f.fingerprint) ?? NO_COMMENTS,
+      ...(fileEarlier.length ? { earlierComments: fileEarlier } : {}),
+      ...(front && jumpComment && (jumpComment.path === f.path || jumpComment.path === f.oldPath)
+        ? { jumpCommentId: jumpComment.id, onJumpHandled: handleJumpHandled }
+        : {}),
+      editing: isEditingHere ? `${editing.side}:${editing.line}` : null,
+      editingRange: isEditingHere ? editing.range : null,
+      draft: draft.current,
+      picked: front && picked?.key === f.key ? picked.id : null,
+      act
+    };
+  };
   const renderFile = (f: ReviewFile) => {
     const expanded = Boolean(open[f.key]);
     return (
@@ -509,7 +607,6 @@ export function ChangesReview({
     style?.setProperty("--review-clear", `${(own || pad) + 64}px`);
   }, [bar, undo, width]);
 
-  const drift = comments.filter(c => ![...shown, ...sides].some(f => f.fingerprint === c.fingerprint));
   const moreActive = MORE_SCOPES.includes(scope);
   // The Uncommitted tab always carries its own exact count, whichever comparison is open.
   const uncommitted = main ? null : summary;
@@ -530,6 +627,17 @@ export function ChangesReview({
   const updates = pending ? (
     <button type="button" data-craft="updates-available" onClick={() => void accept()} className="review-pill btn btn-primary btn-sm">Updates available</button>
   ) : behind ? <span data-craft="updates-behind" className="review-pill rounded-md bg-surface-overlay px-3 py-1.5 text-meta text-fg-2">{behind} · trying again</span> : null;
+  const undoBanner = undo ? (
+    <div role="status" data-craft="revert-undo" className="flex items-center gap-2 rounded-lg bg-surface-raised py-1.5 pl-3 pr-1.5 text-meta text-fg-2">
+      <span className="min-w-0 flex-1 truncate">{undo.label}</span>
+      <button type="button" onClick={() => void undoRevert()} className="btn btn-ghost btn-sm">
+        Undo
+      </button>
+    </div>
+  ) : null;
+  const errorBanner = actionError ? (
+    <p role="alert" className="text-ui text-danger-fg">{actionError} <button type="button" className="btn btn-sm" onClick={() => { setActionError(null); void load(); }}>Retry</button></p>
+  ) : null;
 
   return (
     <div ref={rootRef} onKeyDown={onKeyDown} data-craft="changes-review" data-review-id={view?.id} data-checkout={summary?.checkout}
@@ -740,7 +848,7 @@ export function ChangesReview({
       {changes?.writer && !writable && live && <p className="mb-2 text-meta text-fg-3">{changes.writer.label} is editing this folder. Git actions wait until it finishes.</p>}
       {openKeys.length > 0 && <div className="mb-2"><button type="button" className="btn btn-ghost btn-sm" onClick={() => setOpen(() => NOTHING)}>Collapse all</button></div>}
       </>}
-      {actionError && <p role="alert" className="mb-2 text-ui text-danger-fg">{actionError} <button type="button" className="btn btn-sm" onClick={() => { setActionError(null); void load(); }}>Retry</button></p>}
+      {actionError && <div className="mb-2">{errorBanner}</div>}
       <div className="space-y-2 pb-4" data-net-list role="tabpanel" aria-label={selected.label}>{shown.slice(0, rows).map(renderFile)}</div>
       {staging && sides.length > 0 && (
         <div className="space-y-2 pb-4" data-staging>
@@ -752,29 +860,58 @@ export function ChangesReview({
         </div>
       )}
       {drift.length > 0 && (
-        <details className="text-meta">
-          <summary>Comments from an earlier version or another view ({drift.length})</summary>
-          {drift.map(c => <div key={c.id} className="break-words p-2">
-            <code>{c.path}:{c.line} {c.quote}</code>
-            <p>{c.text}</p>
-            <button type="button" className="btn btn-sm" onClick={() => saveComments(comments.filter(other => other.id !== c.id))}>Delete comment</button>
-          </div>)}
+        <details open data-craft="earlier-comments" className="mb-3 rounded-lg bg-surface-raised p-2 text-meta">
+          <summary className="px-1 py-1 font-medium text-fg">Earlier version comments ({drift.length})</summary>
+          <div className="mt-1.5 space-y-2">
+            {drift.map((c) => {
+              const badge = commentSideBadge(c.side, c.lineKind, c.quote);
+              const origin = c.scope ? `From ${SCOPE_LABELS[c.scope]}` : "Earlier version";
+              const route = resolveCommentRoute(c, changes, scope, main, currentCheckout);
+              const range = typeof c.endLine === "number" && c.endLine !== c.line ? `${c.line}–${c.endLine}` : `${c.line}`;
+              return (
+                <div key={c.id} className="space-y-1 rounded-md bg-surface-canvas p-2.5 hairline">
+                  <div className="flex flex-wrap items-center gap-1.5 text-caption">
+                    <span className="font-medium text-fg">{origin}</span>
+                    <span className={c.side === "old" ? "text-diff-del-fg" : badge.label === "Added" ? "text-diff-add-fg" : "text-fg-3"}>
+                      {badge.symbol} {badge.short}
+                    </span>
+                    <code className="text-fg-2 [overflow-wrap:anywhere]">{c.path}:{range}</code>
+                  </div>
+                  <code className="block truncate text-caption text-fg-3">{c.quote}</code>
+                  <p className="whitespace-pre-wrap text-fg">{c.text}</p>
+                  {route.kind === "blocked" && (
+                    <p className="text-caption text-fg-3">
+                      {route.renamedFrom ? `Renamed to ${route.path} (${route.label}). ` : `${route.label}. `}
+                      {route.reason}
+                    </p>
+                  )}
+                  {(route.kind === "other-folder" || route.kind === "absent") && (
+                    <p className="text-caption text-fg-3">{route.reason}</p>
+                  )}
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                    {route.kind === "open" && (
+                      <button type="button" className="btn btn-sm hairline" onClick={() => openCommentRoute(c, route)}>
+                        {route.label}
+                      </button>
+                    )}
+                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => saveComments(comments.filter((other) => other.id !== c.id))}>
+                      Delete
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         </details>
       )}
       {bar && (
         <div ref={barRef} className="review-bottom sticky z-[6] -mx-4 mt-auto space-y-1.5 bg-surface-sidebar px-4 pt-2">
-          {undo && (
-            <div role="status" className="flex items-center gap-2 rounded-lg bg-surface-raised py-1.5 pl-3 pr-1.5 text-meta text-fg-2">
-              <span className="min-w-0 flex-1 truncate">{undo.label}</span>
-              <button type="button" onClick={() => void undoRevert()} className="btn btn-ghost btn-sm">
-                Undo
-              </button>
-            </div>
-          )}
+          {undoBanner}
           {comments.length > 0 && (
             <div data-craft="comment-batch" className="flex items-center gap-2 rounded-lg bg-surface-raised py-1.5 pl-3 pr-1.5 text-meta text-fg-2 hairline">
               <span className="min-w-0 flex-1 truncate">
                 {comments.length} {comments.length === 1 ? "comment" : "comments"}
+                {earlierIds.size > 0 && ` · ${earlierIds.size} earlier`}
               </span>
               <button type="button" onClick={sendComments} aria-keyshortcuts="Meta+Enter" className="btn btn-primary btn-sm">
                 Send to agent {!touch && <kbd className="font-sans opacity-70">⌘↩</kbd>}
@@ -786,6 +923,8 @@ export function ChangesReview({
       {screen && screenFile && (
         <ReviewFileScreen file={screenFile} at={screenAt} total={shown.length} body={bodyOf(screenFile, true)} updates={updates}
           notice={currentNotice}
+          undoBanner={undoBanner}
+          actionError={errorBanner}
           viewed={isViewed(marks, screenFile.key, screenFile.fingerprint)} onToggleViewed={() => toggleViewed(screenFile)}
           onMove={(by) => { setPicked(null); if (editing) commitEditing(); const to = shown[screenAt + by]; if (to) setScreen({ ...screen, key: to.key }); }}
           onClose={() => { setPicked(null); if (editing) commitEditing(); setScreen(null); }}
