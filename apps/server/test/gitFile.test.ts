@@ -28,6 +28,10 @@ async function createGitTestApp() {
   await fs.writeFile(path.join(repoDir, "README.md"), "# Sample\n\nHello markdown.\n", "utf8");
   await fs.writeFile(path.join(repoDir, "docs", "prompt.md"), "# Prompt\n\nCopy me.\n", "utf8");
   await fs.writeFile(path.join(repoDir, ".env"), "SECRET=123\n", "utf8");
+  await fs.writeFile(path.join(repoDir, "secrets.md"), "# Top secret\n", "utf8");
+  await fs.mkdir(path.join(repoDir, "private"), { recursive: true });
+  await fs.writeFile(path.join(repoDir, "private", "notes.md"), "# Private\n", "utf8");
+  await fs.symlink(path.join(repoDir, "private", "notes.md"), path.join(repoDir, "docs", "alias.md"));
   await fs.mkdir(path.join(repoDir, "src"), { recursive: true });
   await fs.writeFile(path.join(repoDir, "src", "app.ts"), "export const x = 1;\n", "utf8");
   await fs.writeFile(path.join(rootDir, "outside.md"), "# Secret outside\n", "utf8");
@@ -131,5 +135,18 @@ describe("GET /api/git/file", () => {
       "/api/git/file?workspaceId=sample-repo&filePath=docs%2Fmissing.md"
     );
     expect(missingRes.status).toBe(404);
+  });
+
+  it("refuses protected Markdown files and symlinks pointing at protected files", async () => {
+    const { req } = await createGitTestApp();
+
+    const secretRes = await req("/api/git/file?workspaceId=sample-repo&filePath=secrets.md");
+    expect(secretRes.status).toBe(403);
+
+    const privateRes = await req("/api/git/file?workspaceId=sample-repo&filePath=private%2Fnotes.md");
+    expect(privateRes.status).toBe(403);
+
+    const aliasRes = await req("/api/git/file?workspaceId=sample-repo&filePath=docs%2Falias.md");
+    expect(aliasRes.status).toBe(403);
   });
 });

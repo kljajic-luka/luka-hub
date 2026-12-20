@@ -10,7 +10,10 @@ import { turnPersonaFor } from "../../utils/personas.ts";
 import { hapticFor } from "../../utils/haptics.ts";
 import { playSound } from "../../utils/sounds.ts";
 import { ChangesReview } from "../../components/inspector/ChangesReview.tsx";
+import { InspectorItemPreview } from "../../components/inspector/InspectorItemPreview.tsx";
 import { contextBreakdown, feedbackPrompt, filesReadTokens, loadedMemoryFiles } from "../../utils/contextBreakdown.ts";
+import { itemMatchesScope, resolveInspectorEscape, restoreReturnPoint, type InspectorItemTarget, type InspectorReturnPoint } from "../../utils/inspectorSource.ts";
+import { scopeKey } from "../../utils/fileScope.ts";
 import { LazyContextDetail } from "./lazy.ts";
 import { attachmentSendLabel } from "../../utils/attachmentSend.ts";
 import { InspectorPanel } from "../../components/InspectorPanel.tsx";
@@ -33,6 +36,7 @@ interface UseInspectorPanelInputs {
   activeThreadId: string | null;
   threadStatuses: ReadonlyMap<string, ThreadStatusView>;
   selectedChanges: ScopeSelection;
+  threadChangesData?: ChangesPublication | null;
   shownChanges: { reload: () => Promise<void>; look: () => void | undefined; accept: () => Promise<void>; setReading: (on: boolean) => void; setPrepare: (fn: (next: ChangesPublication) => Promise<unknown> | undefined) => void; release: () => void; changes: ChangesPublication | null; gitStatus: Uncommitted | null; error: string | undefined; gitError: string | undefined; pending: boolean; behind: string | undefined; };
   threads: ThreadRecord[];
   runsByThreadRef: RefObject<Record<string, ActiveThreadRun>>;
@@ -79,14 +83,23 @@ interface UseInspectorPanelInputs {
   setDecisionModalTopic: (value: SetStateAction<string | null>) => void;
   setDecisionModalOpen: (value: SetStateAction<boolean>) => void;
   setDistillSheetOpen: (value: SetStateAction<boolean>) => void;
-  openOutputPreview: (out: RunOutputRecord) => Promise<void>;
+  openOutputPreview: (out: RunOutputRecord, button?: HTMLButtonElement) => Promise<void>;
+  onOpenCurrentMarkdown?: (relPath: string) => void;
+  inspectorItem?: InspectorItemTarget | null;
+  inspectorItemExpanded?: boolean;
+  setInspectorItem?: (value: SetStateAction<InspectorItemTarget | null>) => void;
+  setInspectorItemExpanded?: (value: SetStateAction<boolean>) => void;
+  setTransientInspectorOpen?: (value: SetStateAction<boolean>) => void;
+  fromReply?: boolean;
+  setFromReply?: (value: SetStateAction<boolean>) => void;
+  returnPointRef?: RefObject<InspectorReturnPoint | null>;
   toggleTheme: () => void;
   setTelemetry: (value: SetStateAction<TelemetryPayload | null>) => void;
   /** Where the hub runs as Luka sees it: "Mac" from the iPhone, "Hub" in a Mac window (F44). */
   hubHost: "Mac" | "Hub";
 }
 
-export function useInspectorPanel({ activeWorkspace, activeThread, selectedAgent, activeAccountModel, telemetry, activeRuns, activeWorkspaceId, activeThreadId, threadStatuses, selectedChanges, shownChanges, threads, runsByThreadRef, updateQueuedPrompts, selectedPersona, showToast, mainFolder, chooseMainFolder, changesScope, chooseScope, reviewFocus, inspectorLayoutMode, reloadChanges, busy, gitError, openDiffDrawer, gitStatus, contextData, messages, refreshAll, inspector, openChanges, draftsByThreadRef, draftKeyRef, handleEditResend, closeMobileInspector, decisions, lessons, decisionsSource, lessonsSource, inspectorFiles, filesNoThread, reviewItems, brainSyncStatus, brainSyncBusy, lastBrainSyncResult, identity, theme, alwaysEdit, handleSyncBrain, setCaptureDraft, setCaptureModalOpen, setDecisionModalTopic, setDecisionModalOpen, setDistillSheetOpen, openOutputPreview, toggleTheme, setTelemetry, hubHost }: UseInspectorPanelInputs) {
+export function useInspectorPanel({ activeWorkspace, activeThread, selectedAgent, activeAccountModel, telemetry, activeRuns, activeWorkspaceId, activeThreadId, threadStatuses, selectedChanges, threadChangesData, shownChanges, threads, runsByThreadRef, updateQueuedPrompts, selectedPersona, showToast, mainFolder, chooseMainFolder, changesScope, chooseScope, reviewFocus, inspectorLayoutMode, reloadChanges, busy, gitError, openDiffDrawer, gitStatus, contextData, messages, refreshAll, inspector, openChanges, draftsByThreadRef, draftKeyRef, handleEditResend, closeMobileInspector, decisions, lessons, decisionsSource, lessonsSource, inspectorFiles, filesNoThread, reviewItems, brainSyncStatus, brainSyncBusy, lastBrainSyncResult, identity, theme, alwaysEdit, handleSyncBrain, setCaptureDraft, setCaptureModalOpen, setDecisionModalTopic, setDecisionModalOpen, setDistillSheetOpen, openOutputPreview, onOpenCurrentMarkdown, inspectorItem, inspectorItemExpanded = false, setInspectorItem, setInspectorItemExpanded, setTransientInspectorOpen, fromReply = false, setFromReply, returnPointRef, toggleTheme, setTelemetry, hubHost }: UseInspectorPanelInputs) {
   const reachKind = useHubReach().kind;
   // Before the hub first answers about Claude its status is a placeholder: "checking", not fine.
   const claudeConnection = useClaudeConnection();
@@ -154,6 +167,7 @@ export function useInspectorPanel({ activeWorkspace, activeThread, selectedAgent
         workspaceId={activeWorkspaceId}
         threadId={activeThreadId}
         changes={shownChanges.changes}
+        checkoutChanges={threadChangesData ?? shownChanges.changes}
         error={shownChanges.error}
         controls={shownChanges}
         main={mainFolder}
@@ -163,6 +177,7 @@ export function useInspectorPanel({ activeWorkspace, activeThread, selectedAgent
         turn={reviewFocus.thread === activeThreadId && reviewFocus.turn !== undefined ? (reviewFocus.checked ? "gone" : "checking") : undefined}
         focusFile={reviewFocus.thread === activeThreadId ? reviewFocus.path : null}
         focusAt={reviewFocus.at}
+        onOpenCurrentMarkdown={onOpenCurrentMarkdown}
         fullScreen={inspectorLayoutMode === "sheet"}
         reload={reloadChanges}
         writable={Boolean(activeThread) && !activeThread?.autoRunId && !busy && !gitError}
@@ -211,11 +226,85 @@ export function useInspectorPanel({ activeWorkspace, activeThread, selectedAgent
     return titles;
   }, [messages]);
 
+  const currentScope = scopeKey({ workspaceId: activeWorkspaceId, threadId: activeThreadId });
+  const visibleItem = inspectorLayoutMode !== "sheet" && itemMatchesScope(inspectorItem, activeWorkspaceId, activeThreadId)
+    ? inspectorItem!
+    : null;
+
+  const backFromInspector = (): boolean => {
+    const ret = returnPointRef?.current ?? null;
+    const action = resolveInspectorEscape({
+      hasUnsavedComment: false,
+      hasExpandedOverlay: inspectorItemExpanded,
+      hasItem: Boolean(visibleItem),
+      view: inspector.view,
+      fromReply,
+      returnPoint: ret,
+      currentScope
+    });
+    if (action === "collapse-expanded") {
+      setInspectorItemExpanded?.(false);
+      return true;
+    }
+    if (action === "close-inspector-and-restore") {
+      setInspectorItem?.(null);
+      setInspectorItemExpanded?.(false);
+      setTransientInspectorOpen?.(false);
+      setFromReply?.(false);
+      if (returnPointRef) returnPointRef.current = null;
+      inspector.setOpen(false, "keyboard");
+      requestAnimationFrame(() => restoreReturnPoint(ret, currentScope));
+      return true;
+    }
+    if (action === "restore-prior-view") {
+      setInspectorItem?.(null);
+      setInspectorItemExpanded?.(false);
+      setFromReply?.(false);
+      if (returnPointRef) returnPointRef.current = null;
+      if (ret && ret.priorView !== inspector.view) inspector.setView(ret.priorView);
+      requestAnimationFrame(() => restoreReturnPoint(ret, currentScope));
+      return true;
+    }
+    return false;
+  };
+
   const renderInspector = (onClose: (pointer: boolean) => void) => (
     <Suspense fallback={null}>
       <InspectorPanel
         view={inspector.view}
         onViewChange={view => view === "changes" ? openChanges(null) : inspector.setView(view)}
+        onBack={backFromInspector}
+        itemPreview={visibleItem ? (
+          <InspectorItemPreview
+            item={visibleItem}
+            onBack={() => { void backFromInspector(); }}
+            onClose={(pointer) => {
+              const ret = returnPointRef?.current ?? null;
+              setInspectorItem?.(null);
+              setInspectorItemExpanded?.(false);
+              setTransientInspectorOpen?.(false);
+              setFromReply?.(false);
+              if (returnPointRef) returnPointRef.current = null;
+              onClose(pointer);
+              if (!pointer) requestAnimationFrame(() => restoreReturnPoint(ret, currentScope));
+            }}
+            onStateChange={(state) => {
+              setInspectorItem?.((prev) => prev && itemMatchesScope(prev, activeWorkspaceId, activeThreadId)
+                ? (prev.kind === "file"
+                    ? { ...prev, mode: state.mode === "raw" ? "raw" : "read", scrollTop: state.scrollTop }
+                    : { ...prev, mode: state.mode === "raw" ? "raw" : "rendered", scrollTop: state.scrollTop })
+                : prev);
+            }}
+            onExpand={(state) => {
+              setInspectorItem?.((prev) => prev && itemMatchesScope(prev, activeWorkspaceId, activeThreadId)
+                ? (prev.kind === "file"
+                    ? { ...prev, mode: state.mode === "raw" ? "raw" : "read", scrollTop: state.scrollTop }
+                    : { ...prev, mode: state.mode === "raw" ? "raw" : "rendered", scrollTop: state.scrollTop })
+                : prev);
+              setInspectorItemExpanded?.(true);
+            }}
+          />
+        ) : undefined}
         overview={inspectorOverview}
         changesReview={changesReview}
         contextDetail={contextDetail}

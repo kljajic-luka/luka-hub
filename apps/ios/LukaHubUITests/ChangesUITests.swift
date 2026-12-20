@@ -67,23 +67,11 @@ final class ChangesUITests: HubUITestCase {
   func test01_reviewOpensAFileFullScreenAndComesBack() {
     openReview()
     shot("changes-list")
-    tap(button("qa-1.ts, 60 additions"))
-    let full = button("Full screen qa-1.ts")
-    XCTAssertTrue(full.waitForExistence(timeout: 10), "the file did not open in place")
-    settle()
-    shot("changes-open-file")
-    // iOS draws the half-height sheet smaller than full size, so it is measured here.
-    assertTouchSize(full, "Full screen")
-    assertTouchSize(button("qa-1.ts, 60 additions"), "the file's row")
-    print("S4-PROOF full screen control at half height \(full.frame.size)")
-    // Read at full height, so coming back must keep that height too.
-    let top = app.buttons["Close inspector"].firstMatch.frame.midY
-    app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 200, dy: top - 44))
-      .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)))
-    wait("the sheet to reach full height") { self.app.buttons["Close inspector"].firstMatch.frame.midY < top - 200 }
-    settle()
-    let before = full.frame
-    tap(full)
+    let row = button("qa-1.ts, 60 additions")
+    assertTouchSize(row, "the file's row")
+    let before = row.frame
+    // F50: on iPhone, tapping a file row opens straight to full height at the first change.
+    tap(row)
     wait("the file to take its own sheet") { self.sheetProbe.exists && self.sheetProbe.label.contains("review-file") }
     settle()
     shot("changes-full-screen")
@@ -102,10 +90,9 @@ final class ChangesUITests: HubUITestCase {
     wait("the file to close") { !self.app.buttons["Close full screen"].exists }
     settle()
     shot("changes-back-in-list")
-    let after = button("Full screen qa-1.ts")
-    XCTAssertTrue(after.exists, "the open file was lost")
-    XCTAssertEqual(after.frame.minY, before.minY, accuracy: 2, "the list moved")
-    print("S4-PROOF full screen and back, control \(Int(before.width))x\(Int(before.height)), row moved \(after.frame.minY - before.minY)")
+    XCTAssertTrue(row.exists, "the list row was lost")
+    XCTAssertEqual(row.frame.minY, before.minY, accuracy: 2, "the list moved")
+    print("S20-PROOF direct full screen and back, row moved \(row.frame.minY - before.minY)")
   }
 
   func test02_moreMenuAndTouchCommentWorkInTheSheet() {
@@ -119,6 +106,7 @@ final class ChangesUITests: HubUITestCase {
     tap(button("Uncommitted"))
     XCTAssertTrue(button("qa-1.ts, 60 additions").waitForExistence(timeout: 10))
     tap(button("qa-1.ts, 60 additions"))
+    wait("the file to take its own sheet") { self.sheetProbe.exists && self.sheetProbe.label.contains("review-file") }
     let comment = button("Comment on lines")
     XCTAssertTrue(comment.waitForExistence(timeout: 10), "no way to comment without hover")
     settle()
@@ -143,7 +131,9 @@ final class ChangesUITests: HubUITestCase {
     app.typeText("Simpler, please")
     tap(button("Add comment"))
     XCTAssertTrue(button("Edit comment: Simpler, please").waitForExistence(timeout: 10), "the comment was not kept")
-    XCTAssertTrue(button("Send to agent").exists, "nothing to send the comment with")
+    tap(app.buttons["Close full screen"].firstMatch)
+    wait("the file to close") { !self.app.buttons["Close full screen"].exists }
+    XCTAssertTrue(button("Send to agent").waitForExistence(timeout: 10), "nothing to send the comment with")
     settle()
     shot("changes-comment-saved")
   }
@@ -151,18 +141,19 @@ final class ChangesUITests: HubUITestCase {
   func test03_updatesWaitWhileReadingAndArriveAfterTheBackground() {
     openReview()
     tap(button("qa-1.ts, 60 additions"))
-    XCTAssertTrue(button("Full screen qa-1.ts").waitForExistence(timeout: 10))
+    wait("the file to take its own sheet") { self.sheetProbe.exists && self.sheetProbe.label.contains("review-file") }
     settle()
     write("qa-new.ts", lines: 3)
     XCTAssertTrue(button("Updates available").waitForExistence(timeout: 10), "the waiting update was not shown")
     XCTAssertFalse(button("qa-new.ts").exists, "the list changed under the reader")
     shot("changes-updates-available")
     tap(button("Updates available"))
-    XCTAssertTrue(button("qa-new.ts, 3 additions").waitForExistence(timeout: 10), "the update did not apply")
-    XCTAssertTrue(button("Full screen qa-1.ts").exists, "the open file closed")
+    wait("the update to apply") { self.app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "of 7")).firstMatch.exists }
+    XCTAssertTrue(app.buttons["Close full screen"].exists, "the open file closed")
 
-    // Close the row, so nothing is being read. Then leave, edit, and come back.
-    tap(button("qa-1.ts, 60 additions"))
+    // Close the file, so nothing is being read. Then leave, edit, and come back.
+    tap(app.buttons["Close full screen"].firstMatch)
+    wait("the file to close") { !self.app.buttons["Close full screen"].exists }
     settle()
     XCUIDevice.shared.press(.home)
     settle(10)
@@ -172,5 +163,32 @@ final class ChangesUITests: HubUITestCase {
     XCTAssertTrue(button("qa-away.ts, 5 additions").waitForExistence(timeout: 15), "the edit made while away never arrived")
     print("S4-PROOF back from 10 s in the background, the edit shown after \(String(format: "%.1f", Date().timeIntervalSince(back))) s")
     shot("changes-back-from-background")
+  }
+
+  func test04_legacyTurnNamesCheckoutAndOpensCurrentFile() {
+    launch()
+    openThread("Practice streaks on the home screen")
+    let chip = app.webViews.buttons.matching(NSPredicate(format: "label CONTAINS %@", "streaks.ts")).firstMatch
+    XCTAssertTrue(chip.waitForExistence(timeout: 15), "no streaks.ts chip on reply")
+    chip.tap()
+    let expired = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "not saved")).firstMatch
+    XCTAssertTrue(expired.waitForExistence(timeout: 15), "legacy turn did not explain missing history")
+    settle(0.4)
+    shot("s20-f49-expired")
+
+    // F49: Practice streaks has a clean worktree on the simulator fixture, so the card must say
+    // there are no current changes in this thread's folder rather than offering a dead button.
+    XCTAssertTrue(
+      app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "No current changes for streaks.ts in this thread's folder.")).firstMatch.waitForExistence(timeout: 10),
+      "expected plain absence message naming this thread's folder"
+    )
+    XCTAssertFalse(button("Open current file").exists, "must not offer a dead Open current file button on a clean worktree")
+
+    // S18: More menu avoids internal jargon ("no saved start", raw branch, "Read ").
+    tap(button("More comparisons"))
+    let facts = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Updated")).firstMatch
+    XCTAssertTrue(facts.waitForExistence(timeout: 10), "no plain scope facts in More menu")
+    XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] %@", "no saved start")).firstMatch.exists, "S18 internal text leaked")
+    shot("s20-s18-more-menu")
   }
 }

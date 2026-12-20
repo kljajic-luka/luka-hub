@@ -1,20 +1,23 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { ChevronLeft, ChevronRight, X } from "lucide-react";
-import { useLayoutEffect, useRef, type ReactNode } from "react";
+import { useCallback, useLayoutEffect, useRef, type ReactNode } from "react";
 import { useNativeSheet } from "../../hooks/useNativeSheet.ts";
 import { FileBody, type FileBodyProps, type ReviewFile } from "./ReviewLines.tsx";
 
 /**
- * One file over the whole phone screen (ADR 0058, slice 4): always one column, with Previous and
- * Next in the list's own order under the thumb. The list stays where it was behind it.
+ * One file over the whole phone screen (ADR 0058 §4 amended by ADR 0075 F50): opens straight
+ * to full height at the first changed line, with Previous and Next in list order and exact
+ * return to the list row on close.
  */
-export function ReviewFileScreen({ file, at, total, body, viewed, updates, onToggleViewed, onMove, onClose, returnFocus }: {
+export function ReviewFileScreen({ file, at, total, body, viewed, updates, notice, onToggleViewed, onMove, onClose, returnFocus }: {
   file: ReviewFile;
   at: number;
   total: number;
   body: FileBodyProps;
   viewed: boolean;
   updates: ReactNode;
+  /** Optional notice when viewing a current file instead of a missing historic turn (F49). */
+  notice?: ReactNode;
   onToggleViewed: () => void;
   onMove: (by: 1 | -1) => void;
   onClose: () => void;
@@ -22,7 +25,30 @@ export function ReviewFileScreen({ file, at, total, body, viewed, updates, onTog
 }) {
   const sheetRoot = useNativeSheet(true, onClose, { id: "review-file", detent: "large" });
   const scroller = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => { scroller.current?.scrollTo({ top: 0 }); }, [file.key]);
+  const jumpedFor = useRef<string | null>(null);
+  const userMoved = useRef<string | null>(null);
+
+  useLayoutEffect(() => {
+    jumpedFor.current = null;
+    userMoved.current = null;
+    scroller.current?.scrollTo({ top: 0 });
+  }, [file.key]);
+
+  const jumpToFirstChange = useCallback((hasChange: boolean) => {
+    if (jumpedFor.current === file.key || userMoved.current === file.key) return;
+    jumpedFor.current = file.key;
+    if (!hasChange) return;
+    requestAnimationFrame(() => {
+      if (userMoved.current === file.key) return;
+      const el = scroller.current;
+      const target = el?.querySelector<HTMLElement>('[data-kind="add"], [data-kind="del"]');
+      if (!el || !target) return;
+      const top = target.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop - 28;
+      el.scrollTo({ top: Math.max(0, top) });
+    });
+  }, [file.key]);
+
+  const markMoved = () => { userMoved.current = file.key; };
   const slash = file.path.lastIndexOf("/") + 1;
   return (
     <Dialog.Root open onOpenChange={(open) => { if (!open) onClose(); }} modal={!sheetRoot}>
@@ -45,10 +71,17 @@ export function ReviewFileScreen({ file, at, total, body, viewed, updates, onTog
             </div>
             <button type="button" onClick={onClose} aria-label="Close full screen" className="btn-icon"><X className="h-4 w-4" /></button>
           </div>
+          {notice && <div className="shrink-0 border-b border-hairline px-4 py-1.5 text-caption text-fg-2" data-craft="current-file-notice">{notice}</div>}
           <div className="relative min-h-0 flex-1">
             {updates && <div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex justify-center pt-1.5">{updates}</div>}
-            <div ref={scroller} className="h-full overflow-y-auto overscroll-contain [overflow-anchor:none]">
-              <FileBody key={file.key} {...body} />
+            <div
+              ref={scroller}
+              onWheel={markMoved}
+              onTouchStart={markMoved}
+              onPointerDown={markMoved}
+              className="h-full overflow-y-auto overscroll-contain [overflow-anchor:none]"
+            >
+              <FileBody key={file.key} {...body} onLinesLoaded={jumpToFirstChange} />
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-1 border-t border-hairline px-2 pb-[max(0.25rem,env(safe-area-inset-bottom))] pt-1">

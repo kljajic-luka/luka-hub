@@ -4,6 +4,7 @@ import { resolveSafePath, type FileChangeSummary } from "@luka-ai-hub/core";
 import { countAheadCommits, getBranchDiff, getGitDiff, getGitStatus, getHeadBranch } from "../../git.js";
 import type { AppHono } from "../../infra/context.js";
 import { HttpError } from "../../infra/http.js";
+import { isProtectedPath } from "../../protectedPaths.js";
 import { isPathWithinRoot } from "../../workspaces.js";
 import type { WorktreeCheckout } from "./checkout.js";
 
@@ -116,6 +117,9 @@ export function registerCheckoutReadRoutes(app: AppHono, resolveRepoGitDir: Work
     if (!/\.(md|markdown)$/i.test(rawPath)) {
       throw new HttpError(400, "Only Markdown (.md / .markdown) files can be read here.");
     }
+    if (isProtectedPath(rawPath)) {
+      throw new HttpError(403, "Content of protected files is never shown.");
+    }
 
     const { workspace, thread, targetDir } = await resolveRepoGitDir({ workspaceId, threadId });
     let absPath: string;
@@ -142,6 +146,10 @@ export function registerCheckoutReadRoutes(app: AppHono, resolveRepoGitDir: Work
     ]);
     if (!isPathWithinRoot(realFile, realTargetDir)) {
       throw new HttpError(400, "filePath symlink escapes workspace root.");
+    }
+    const realRel = path.relative(realTargetDir, realFile).replaceAll(path.sep, "/");
+    if (isProtectedPath(realRel)) {
+      throw new HttpError(403, "Content of protected files is never shown.");
     }
     if (!lstat.isFile()) {
       throw new HttpError(400, "Requested path is not a regular file.");

@@ -106,6 +106,10 @@ interface InspectorPanelProps {
   onSaveToken: (token: string) => void;
   onRefreshTools: () => Promise<void>;
   onClose: (pointer: boolean) => void;
+  /** Optional inline preview for a reply's file or report inside the Mac pane (ADR 0075, U16). */
+  itemPreview?: ReactNode;
+  /** Overrides Escape/Back when returning from a reply-opened drill-in or item. */
+  onBack?: () => boolean;
 }
 
 function Section({ title, aside, children }: { title: string; aside?: ReactNode; children: ReactNode }) {
@@ -185,7 +189,9 @@ export function InspectorPanel({
   onToggleTheme,
   onSaveToken,
   onRefreshTools,
-  onClose
+  onClose,
+  itemPreview,
+  onBack
 }: InspectorPanelProps) {
   const calmUi = useCalmUi();
   const calmSwitchable = useCalmUiSwitchable();
@@ -289,19 +295,28 @@ export function InspectorPanel({
   const filteredOutputs =
     outputFilter === "all" ? outputs : outputs.filter((o) => o.kind === outputFilter);
 
+  if (itemPreview) return <>{itemPreview}</>;
+
+  const handleBack = () => {
+    if (onBack?.()) return;
+    onViewChange("overview");
+  };
+
   return (
     <div
       data-craft="inspector"
       data-view={view}
       className="flex h-full flex-col bg-surface-sidebar"
       onKeyDown={(e) => {
-        // Esc in a drill-in goes back to the overview, and doesn't reach the thread's Esc-to-stop.
-        if (e.key !== "Escape" || view === "overview" || e.defaultPrevented) return;
+        // Esc in a drill-in backs out one level (restoring reply focus if opened from a reply),
+        // and never reaches the thread's Esc-to-stop.
+        if (e.key !== "Escape" || e.defaultPrevented) return;
         const t = e.target as HTMLElement;
         if (t.closest("input, textarea, select, [contenteditable=true]")) return;
+        if (view === "overview") return;
         e.preventDefault();
         e.stopPropagation();
-        onViewChange("overview");
+        handleBack();
       }}
     >
       {/* Header: "Session" on the overview, "‹ Session  Changes" in a drill-in (Esc goes back). */}
@@ -312,7 +327,7 @@ export function InspectorPanel({
           <>
             <button
               type="button"
-              onClick={() => onViewChange("overview")}
+              onClick={handleBack}
               aria-keyshortcuts="Escape"
               className="btn btn-ghost btn-sm min-h-[44px] !px-1.5 text-fg-3 lg:min-h-0"
             >

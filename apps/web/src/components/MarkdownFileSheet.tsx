@@ -45,6 +45,10 @@ interface MarkdownFileSheetProps {
   onUseInComposer?: (text: string) => void;
   /** Starts a new thread with this text in its message box, on the same agent. */
   onStartThread?: (text: string, title: string) => void;
+  initialMode?: "read" | "raw";
+  initialScrollTop?: number;
+  onStateChange?: (state: { mode: "read" | "raw"; scrollTop: number }) => void;
+  onReturnFocus?: () => void;
 }
 
 type LoadState =
@@ -67,13 +71,18 @@ export function MarkdownFileSheet({
   onClose,
   onOpenDiff,
   onUseInComposer,
-  onStartThread
+  onStartThread,
+  initialMode = "read",
+  initialScrollTop = 0,
+  onStateChange,
+  onReturnFocus
 }: MarkdownFileSheetProps) {
   const [stack, setStack] = useState<MarkdownFileTarget[]>(() => (target ? [target] : []));
   // The iPhone app shows this in its own full-height sheet (ADR 0048 F5).
   const sheetRoot = useNativeSheet(true, onClose, { id: "file", detent: "large" });
   const [load, setLoad] = useState<LoadState>({ status: "loading" });
-  const [mode, setMode] = useState<"read" | "raw">("read");
+  const [mode, setMode] = useState<"read" | "raw">(initialMode);
+  const restoredScroll = useRef(false);
   const [copied, setCopied] = useState<string | null>(null);
   const [manualCopy, setManualCopy] = useState<string | null>(null);
   const [activeSlug, setActiveSlug] = useState<string | null>(null);
@@ -94,8 +103,9 @@ export function MarkdownFileSheet({
   useEffect(() => {
     if (!current) return;
     let cancelled = false;
-    setMode("read");
+    setMode(current === target ? initialMode : "read");
     setActiveSlug(null);
+    restoredScroll.current = current !== target || initialScrollTop <= 0;
     scrollRef.current?.scrollTo({ top: 0 });
     if (current.relPath.startsWith("/")) {
       setLoad({
@@ -118,6 +128,17 @@ export function MarkdownFileSheet({
       cancelled = true;
     };
   }, [current, workspaceId, threadId]);
+
+  useEffect(() => {
+    if (load.status !== "ready" || restoredScroll.current || !scrollRef.current) return;
+    restoredScroll.current = true;
+    scrollRef.current.scrollTop = initialScrollTop;
+  }, [load.status, initialScrollTop]);
+
+  const setViewMode = (next: "read" | "raw") => {
+    setMode(next);
+    onStateChange?.({ mode: next, scrollTop: scrollRef.current?.scrollTop ?? initialScrollTop });
+  };
 
   useEffect(
     () => () => {
@@ -349,6 +370,7 @@ export function MarkdownFileSheet({
         <Dialog.Content
           aria-describedby={undefined}
           onInteractOutside={sheetRoot ? (e) => e.preventDefault() : undefined}
+          onCloseAutoFocus={onReturnFocus ? (e) => { e.preventDefault(); onReturnFocus(); } : undefined}
           className={
             sheetRoot
               ? "mdfile-sheet native-sheet-content"
@@ -401,7 +423,7 @@ export function MarkdownFileSheet({
                 <button
                   type="button"
                   data-active={mode === "read" ? "true" : undefined}
-                  onClick={() => setMode("read")}
+                  onClick={() => setViewMode("read")}
                   className="hit-44 px-2 text-meta"
                   title="Rendered (R)"
                 >
@@ -410,7 +432,7 @@ export function MarkdownFileSheet({
                 <button
                   type="button"
                   data-active={mode === "raw" ? "true" : undefined}
-                  onClick={() => setMode("raw")}
+                  onClick={() => setViewMode("raw")}
                   className="hit-44 px-2 text-meta"
                   title="Markdown source (R)"
                 >
@@ -478,7 +500,11 @@ export function MarkdownFileSheet({
               </nav>
             )}
 
-            <div ref={scrollRef} className="thin-scroll min-w-0 flex-1 overflow-y-auto overscroll-contain">
+            <div
+              ref={scrollRef}
+              onScroll={(e) => onStateChange?.({ mode, scrollTop: e.currentTarget.scrollTop })}
+              className="thin-scroll min-w-0 flex-1 overflow-y-auto overscroll-contain"
+            >
               {load.status === "loading" && (
                 <div className="mx-auto max-w-[72ch] space-y-3 px-5 py-8" aria-label="Loading">
                   {[72, 100, 92, 96, 60, 88, 94].map((w, i) => (
