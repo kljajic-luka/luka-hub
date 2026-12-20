@@ -40,4 +40,3 @@ Use a test project and a thread on an idle engine. Never a real merge, push or d
 
 **Every tucked feature still has a way in**
 - [ ] On the iPhone, find each without the Mac: Search, Usage, Settings, Transcript density, Rename and Pin (thread menu), Changes, Files, Auto-runs and Hub update. Each opens from a visible button or menu, not only a gesture.
-- [ ] Type a draft so the keyboard is up, then tap More tools once on Home: note whether it opens, or only closes the keyboard (the simulator shows the second).
