@@ -1,4 +1,4 @@
-Sessions 01 to 20 are built (20 of 24). Next is 21, “Comment at the right line”: immediate editor with editable scope, distinct removed/added sides, syntax contrast, and separated Stage/Revert (F51, S13–S16). Mac, Xcode, high effort.
+Sessions 01 to 21 are built (21 of 24). Next is 22, “Review through merge”: consolidate commit, PR, merge and discard paths inside Changes with disposable local repos and simulated remotes (F48). Mac, Xcode, high effort.
 
 The build order is `docs/ideas/2026-12-16-iphone-and-mac-build-order.md`. Session 12's replay (`node ops/qa/iphone-sim.mjs --finish`) and session 15's Mac loss (`node ops/qa/hub-loss.mjs`, `node ops/qa/iphone-sim.mjs --hub-loss`) are ready bases for a failing engine and a lost hub. Session 16's recovery replay (`node ops/qa/scripts/recovery-actions.mjs`, `node ops/qa/iphone-sim.mjs --recovery`) shows the failure card and the engine hold.
 
