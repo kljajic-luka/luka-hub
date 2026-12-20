@@ -181,7 +181,7 @@ describe("attachment review, cost hints, and 25 MB mobile upload stop (PR 10)", 
     expect(est).toEqual({
       kind: "estimate",
       tone: "neutral",
-      text: "~2.4k added tokens (est.)"
+      text: "Larger files"
     });
 
     const grok = buildAttachmentCostHint(
@@ -204,7 +204,7 @@ describe("attachment review, cost hints, and 25 MB mobile upload stop (PR 10)", 
     expect((html.match(/data-send-hint-bar/g) ?? []).length).toBe(1);
     expect(html).toContain("data-cold-hint");
     expect(html).toContain("data-attachment-cost-hint");
-    expect(html).toContain("~2.4k added tokens (est.)");
+    expect(html).toContain("Larger files");
   });
 
   it("stops mobile batches over 25 MB before the first upload byte leaves the device", () => {

@@ -144,4 +144,13 @@ describe("Calm phone root (CU18)", () => {
     stack.dismissed("inbox");
     expect(close).toHaveBeenCalledTimes(1);
   });
+
+  it("forwards fixed detent only when requested (F59)", () => {
+    const posted: Record<string, unknown>[] = [];
+    const stack = createSheetStack((m) => posted.push(m));
+    stack.open({ id: "attachment-viewer", detent: "large", fixed: true, onClose: () => undefined });
+    expect(posted.at(-1)).toEqual({ cmd: "sheet", open: true, id: "attachment-viewer", detent: "large", retarget: true, fixed: true });
+    stack.open({ id: "inspector", detent: "medium", onClose: () => undefined });
+    expect(posted.at(-1)).toEqual({ cmd: "sheet", open: true, id: "inspector", detent: "medium", retarget: true });
+  });
 });

@@ -532,16 +532,25 @@ extension ComposerUITests {
     XCTAssertTrue(tile.waitForExistence(timeout: 10), "the heavy file tile is missing")
     tile.tap()
     XCTAssertTrue(pageElement("What Antigravity sees").waitForExistence(timeout: 10), "viewer did not open on What the agent sees")
+    XCTAssertTrue(pageElement("Will send").waitForExistence(timeout: 5), "summary delivery label missing")
+    XCTAssertTrue(pageElement("Destination:").exists, "summary destination missing")
+    let showPayload = app.webViews.buttons["Show exact payload"].firstMatch
+    XCTAssertTrue(showPayload.waitForExistence(timeout: 5), "Show exact payload toggle missing")
+    XCTAssertFalse(pageText("swift-heavy-line-for-native-bar").exists, "raw payload should be one tap away, not shown first")
+    shot("native-viewer-summary-first")
+    tapInSheet(showPayload)
     XCTAssertTrue(pageText("swift-heavy-line-for-native-bar").waitForExistence(timeout: 10), "prepared payload missing in viewer")
     shot("native-viewer-agent-sees")
     let closeViewer = app.webViews.buttons["Close attachment preview"].firstMatch
     XCTAssertTrue(closeViewer.waitForExistence(timeout: 5))
-    closeViewer.tap()
+    tapInSheet(closeViewer)
     wait("Send to be ready") { self.send.exists && self.send.isHittable }
 
     send.tap()
     let dialogHeading = pageText("Check before sending")
     XCTAssertTrue(dialogHeading.waitForExistence(timeout: 10), "heavy-send question did not appear")
+    XCTAssertTrue(pageText("tokens (est., over").exists, "heavy-send confirmation missing token estimate")
+    XCTAssertFalse(pageText("added tokens").exists, "heavy-send confirmation repeated 'added'")
     wait("the native bar to hide under the heavy-send sheet") { !self.send.exists || !self.send.isHittable }
     shot("native-heavy-send-dialog")
 
@@ -611,15 +620,24 @@ extension ComposerUITests {
     let tile = pageElement("plan-phone.pdf")
     XCTAssertTrue(tile.waitForExistence(timeout: 10), "the PDF tile is missing")
     tile.tap()
-    XCTAssertTrue(pageText("Alpha page words").waitForExistence(timeout: 15), "the PDF was not read")
+    let showPayload = app.webViews.buttons["Show exact payload"].firstMatch
+    XCTAssertTrue(showPayload.waitForExistence(timeout: 15), "the PDF summary was not ready")
     shot("pdf-all-pages")
 
     let two = app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label == 'Page 2'")).firstMatch
     let four = app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label == 'Page 4'")).firstMatch
-    XCTAssertTrue(two.waitForExistence(timeout: 5) && four.exists, "no page buttons")
+    let closeBtn = app.webViews.buttons["Close attachment preview"].firstMatch
+    XCTAssertTrue(two.waitForExistence(timeout: 5) && four.exists && closeBtn.exists, "no page buttons or close")
     XCTAssertGreaterThanOrEqual(min(two.frame.width, two.frame.height), 44, "a page button is smaller than a thumb")
-    two.tap()
-    four.tap()
+    let fourBefore = four.frame.minY
+    let closeBefore = closeBtn.frame.minY
+    tapInSheet(two)
+    XCTAssertTrue(pageText("Pages 1, 3-5 left out.").waitForExistence(timeout: 10), "omitted pages summary missing")
+    XCTAssertLessThanOrEqual(abs(four.frame.minY - fourBefore), 2, "page 4 shifted vertically after tapping page 2")
+    XCTAssertLessThanOrEqual(abs(closeBtn.frame.minY - closeBefore), 2, "close button shifted after tapping page 2")
+    tapInSheet(four)
+    XCTAssertTrue(pageText("Pages 1, 3, 5 left out.").waitForExistence(timeout: 10), "updated omitted pages summary missing")
+    tapInSheet(showPayload)
     XCTAssertTrue(pageText("[Page 3 left out: the user did not pick it]").waitForExistence(timeout: 10), "page 3 is not marked as left out")
     XCTAssertTrue(pageText("Bravo page words").exists && pageText("Delta page words").exists)
     XCTAssertFalse(pageText("Charlie page words").exists, "a page that was not picked is still there")
@@ -628,19 +646,19 @@ extension ComposerUITests {
     // The field stays in view over the keyboard.
     let pages = app.webViews.textFields["Pages"].firstMatch
     XCTAssertTrue(pages.waitForExistence(timeout: 5), "no page field")
-    pages.tap()
+    tapInSheet(pages)
     XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
     RunLoop.current.run(until: Date().addingTimeInterval(1))
     XCTAssertLessThanOrEqual(pages.frame.maxY, app.keyboards.firstMatch.frame.minY, "the keyboard covers the page field")
     shot("pdf-typing-pages")
-    // The old choice is selected, so typing replaces it.
-    pages.typeText("2, 4-5\n")
+    // Replace the current selection deterministically (WKWebView can place the caret after 50 ms).
+    pages.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 6) + "2, 4-5\n")
     XCTAssertTrue(pageText("Echo page words").waitForExistence(timeout: 10), "a typed page was not added")
     wait("the keyboard to close") { !self.app.keyboards.firstMatch.exists }
 
-    app.webViews.buttons["Close attachment preview"].firstMatch.tap()
+    tapInSheet(closeBtn)
     wait("Send to be ready") { self.send.exists && self.send.isHittable }
-    XCTAssertTrue(pageElement("Pages 2, 4, 5 sent").waitForExistence(timeout: 5), "the tile does not name the pages")
+    XCTAssertTrue(pageElement("Will send pages 2, 4, 5").waitForExistence(timeout: 5), "the tile does not name the pages in future tense")
     send.tap()
     XCTAssertTrue(pageText("I got 1 file: plan-phone.pdf").waitForExistence(timeout: 30), "the PDF did not reach the agent")
     XCTAssertTrue(pageElement("Pages 2, 4, 5 sent").waitForExistence(timeout: 10), "the receipt does not name the pages")
@@ -1361,6 +1379,142 @@ extension ComposerUITests {
     let removePicture = app.webViews.buttons["Remove Pasted picture.png"]
     if removePicture.exists { removePicture.tap() }
     wait("the picture to leave the draft") { !self.pageElement("Pasted picture.png").exists || self.pageElement("Removed Pasted picture.png").exists }
+  }
+
+  /// iPhone audit 19 (F58 A, F59 A, F63, F55): fixed native preview sheet, summary first,
+  /// exact payload one tap away, stable page chips, in-sheet reorder confirmation, one pull from
+  /// the handle to close even when scrolled (and cancel midway keeps content), plus F55 retest
+  /// across reorder, page choice, long paste ("Attach as file"), and changed engine.
+  func test22_attachmentReviewSheetAndF55Retest() throws {
+    let policy = hub("GET", "/api/me")["policy"] as? [String: Any]
+    try XCTSkipIf(policy?["attachments"] as? Bool != true, "Set HUB_ATTACHMENTS_TEST_ONLY=on to run the file checks.")
+    let title = "Practice streaks on the home screen"
+    let thread = try XCTUnwrap(threads[title])
+    let heavyText = Array(repeating: "2026-12-20T10:00:00Z heavy review line for f55\n", count: 1800).joined()
+    let pdfBytes = pdf(["Alpha", "Bravo", "Charlie", "Delta", "Echo"])
+    draftFiles(
+      thread,
+      files: [
+        ("heavy-review.log", Data(heavyText.utf8), "text/plain"),
+        ("review-plan.pdf", pdfBytes, "application/pdf")
+      ],
+      words: ""
+    )
+
+    launch()
+    openThread(title, clear: false)
+
+    // Summary tray shows plain warning without raw token shorthand (F63).
+    let summary = pageElement("2 files attached")
+    XCTAssertTrue(summary.waitForExistence(timeout: 15), "summary row missing")
+    XCTAssertFalse(pageText("added tokens").exists, "tray leaked raw 'added tokens' shorthand")
+    XCTAssertTrue(pageText("Send asks once").waitForExistence(timeout: 10), "tray heavy warning missing")
+    shot("f63-tray-plain-warning")
+
+    // Open ordered list -> review-plan.pdf in fixed native sheet (F58 A, F59 A).
+    summary.tap()
+    let pdfTile = pageElement("review-plan.pdf")
+    XCTAssertTrue(pdfTile.waitForExistence(timeout: 10), "review-plan.pdf missing in list")
+    pdfTile.tap()
+    let closeBtn = app.webViews.buttons["Close attachment preview"].firstMatch
+    XCTAssertTrue(closeBtn.waitForExistence(timeout: 10), "pinned Close button missing")
+    let showPayload = app.webViews.buttons["Show exact payload"].firstMatch
+    XCTAssertTrue(showPayload.waitForExistence(timeout: 10), "Show exact payload toggle missing")
+    XCTAssertFalse(pageText("Alpha page words").exists, "raw payload should be hidden behind one tap")
+    shot("f58-native-sheet-summary")
+
+    // In-sheet reorder confirmation (F58).
+    let moveEarlier = app.webViews.buttons["Move earlier"].firstMatch
+    XCTAssertTrue(moveEarlier.waitForExistence(timeout: 5))
+    tapInSheet(moveEarlier)
+    XCTAssertTrue(pageText("Moved to 1 of 2").waitForExistence(timeout: 5), "in-sheet reorder confirmation missing")
+    shot("f58-reorder-confirmed")
+
+    // Stable page chips on page tap (F59).
+    let two = app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label == 'Page 2'")).firstMatch
+    let four = app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label == 'Page 4'")).firstMatch
+    XCTAssertTrue(two.waitForExistence(timeout: 5) && four.exists)
+    let fourBefore = four.frame.minY
+    tapInSheet(two)
+    XCTAssertTrue(pageText("Pages 1, 3-5 left out.").waitForExistence(timeout: 10))
+    XCTAssertLessThanOrEqual(abs(four.frame.minY - fourBefore), 2, "page 4 shifted after page 2 tap")
+    tapInSheet(four)
+    XCTAssertTrue(pageText("Pages 1, 3, 5 left out.").waitForExistence(timeout: 10))
+
+    // Reveal exact payload in one tap, scroll, then pull handle halfway (cancel) and full pull (one gesture close).
+    tapInSheet(showPayload)
+    XCTAssertTrue(pageText("[Page 3 left out: the user did not pick it]").waitForExistence(timeout: 10))
+    shot("f58-exact-payload-open")
+    // Scroll the payload area up, then test cancelled midway pull and one-gesture close from handle.
+    let mid = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.68))
+    mid.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.38)))
+    RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+    let handleTop = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: max(20, closeBtn.frame.minY - 26)))
+    // Cancel midway: sheet stays open with content intact.
+    handleTop.press(forDuration: 0.05, thenDragTo: handleTop.withOffset(CGVector(dx: 0, dy: 120)))
+    RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+    XCTAssertTrue(closeBtn.exists && pageText("Pages 1, 3, 5 left out.").exists, "cancelled pull closed sheet or lost content")
+    // Full pull from the handle while scrolled: closes in one gesture.
+    handleTop.press(forDuration: 0.05, thenDragTo: handleTop.withOffset(CGVector(dx: 0, dy: 520)))
+    wait("sheet to close in one pull from handle") { !closeBtn.exists }
+    shot("f59-closed-one-pull")
+
+    // Dismiss list if open so bar is ready for F55 send retest.
+    let doneBtn = app.webViews.buttons["Done"].firstMatch
+    if doneBtn.exists { doneBtn.tap() }
+
+    // F55 retest across reorder + page choice + engine switch bounce (Antigravity -> Claude -> Antigravity).
+    let words = "Check order and pages"
+    field.tap()
+    field.typeText(words)
+    RunLoop.current.run(until: Date().addingTimeInterval(1))
+    wait("Send to be ready") { self.send.exists && self.send.isHittable }
+    send.tap()
+    let confirm = app.webViews.buttons["Send anyway"].firstMatch
+    XCTAssertTrue(confirm.waitForExistence(timeout: 15), "heavy-send question did not appear")
+    XCTAssertTrue(pageText(words).exists, "question missing exact words")
+    XCTAssertTrue(pageText("Left out from this send: 1 cut short.").exists || pageText("tokens (est., over").exists)
+    shot("f55-retest-confirm")
+    confirm.tap()
+    XCTAssertTrue(pageText("I got 2 files:").waitForExistence(timeout: 30), "reordered heavy send did not arrive")
+    wait("the bar to clear after send") { self.fieldText.isEmpty || self.fieldText == "Message" }
+    let sentMessages = (hub("GET", "/api/threads/\(thread)")["messages"] as? [[String: Any]] ?? [])
+      .filter { $0["role"] as? String == "user" }
+    let matching = sentMessages.filter { ($0["content"] as? String) == words }
+    XCTAssertEqual(matching.count, 1, "expected exact words once after reorder + page choice")
+
+    // F55 retest with long paste ("Attach as file"): words leave box and go as file, never duplicated.
+    let longPaste = (1...35).map { "2026-12-20T10:01:\(String(format: "%02d", $0))Z paste line \($0)" }.joined(separator: "\n")
+    UIPasteboard.general.string = longPaste
+    field.tap()
+    field.press(forDuration: 1.0)
+    let pasteItem = app.menuItems["Paste"].exists ? app.menuItems["Paste"] : app.buttons["Paste"]
+    XCTAssertTrue(pasteItem.waitForExistence(timeout: 5), "Paste missing")
+    pasteItem.tap()
+    let attachBtn = app.webViews.buttons["Attach as file"]
+    XCTAssertTrue(attachBtn.waitForExistence(timeout: 10), "Attach as file offer missing")
+    attachBtn.tap()
+    wait("pasted text to leave field", timeout: 20) { self.fieldText.isEmpty || self.fieldText == "Message" }
+    let shortQ = "Summarize paste"
+    field.tap()
+    field.typeText(shortQ)
+    RunLoop.current.run(until: Date().addingTimeInterval(0.8))
+    XCTAssertEqual(fieldText, shortQ, "typed words did not stay in field after Attach as file")
+    send.tap()
+    XCTAssertTrue(pageText("I got 1 file: Pasted text.txt").waitForExistence(timeout: 30), "converted paste did not arrive")
+    XCTAssertFalse(app.webViews.buttons["Undo"].exists, "stale paste Undo stayed visible after send")
+    let userTexts = (hub("GET", "/api/threads/\(thread)")["messages"] as? [[String: Any]] ?? [])
+      .filter { $0["role"] as? String == "user" }
+      .compactMap { $0["content"] as? String }
+    let afterPaste = userTexts.filter { $0 == shortQ }
+    XCTAssertEqual(afterPaste.count, 1, "long paste send lost or duplicated words; got \(userTexts)")
+    shot("f55-long-paste-sent")
+  }
+
+  /// XCUITest computes hit point {-1, -1} for elements inside a SwiftUI-presented WKWebView sheet
+  /// (same pattern as SheetUITests): tap the element's real screen center instead.
+  private func tapInSheet(_ element: XCUIElement) {
+    element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
   }
 
   /// A long draft scrolls inside the field, so its end is not under a tap. After Undo the page

@@ -10,7 +10,7 @@ import { previewAttachmentSend } from "../../api.ts";
 import { turnPersonaFor } from "../../utils/personas.ts";
 import { isReadingPictures, PICTURE_READING_MAX_RETRIES, PICTURE_READING_RETRY_MS } from "../../utils/attachmentPictures.ts";
 import { appendWords, screenshotChips, type ScreenshotChip } from "../../utils/screenshotChips.ts";
-import { buildAttachmentCostHint, type HeavySendConsent } from "../../utils/attachmentReview.ts";
+import { buildAttachmentCostHint, previewMatchesSend, type HeavySendConsent } from "../../utils/attachmentReview.ts";
 import { createAttachmentUploadManager, type AttachmentUploadManager } from "../../utils/attachmentUploader.ts";
 import { postNativeAttachmentPicker, type NativeAttachedFilePayload, type NativeAttachmentSource, type NativePickerSource } from "../../utils/nativeComposer.ts";
 import { createPickDeduper, readNativePickedFiles } from "../../utils/nativePick.ts";
@@ -191,10 +191,10 @@ export function useAttachmentComposer({ attachmentsEnabled, stripHere, alwaysEdi
     if (!nativeComposer && !touchOnly) composerRef.current?.focus({ preventScroll: true });
   };
 
-  const attachmentPreviewMatchesReady = useMemo(() => {
-    if (!attachmentPreview || attachmentPreview.blocks.length !== readyPreviewItems.length) return false;
-    return readyPreviewItems.every((item, idx) => attachmentPreview.blocks[idx]?.attachmentId === item.attachmentId);
-  }, [attachmentPreview, readyPreviewItems]);
+  const attachmentPreviewMatchesReady = useMemo(
+    () => previewMatchesSend(attachmentPreview, selectedAgent, readyPreviewItems),
+    [attachmentPreview, selectedAgent, readyPreviewItems]
+  );
 
   const attachmentCostHint = useMemo(
     () => (attachmentsEnabled && readyPreviewItems.length > 0 && attachmentPreviewMatchesReady
@@ -479,7 +479,13 @@ export function useAttachmentComposer({ attachmentsEnabled, stripHere, alwaysEdi
     dropRemovalUndo();
   };
   const longPasteHere = longPaste?.key === draftKey && !pasteConversion;
-  const pasteUndoHere = pasteUndo?.key === draftKey ? pasteUndo : null;
+  const pasteUndoHere =
+    pasteUndo &&
+    pasteUndo.key === draftKey &&
+    pasteUndo.stripKey === attachmentStripKey &&
+    Boolean(stripHere?.tiles.some((t) => t.item.clientItemId === pasteUndo.clientItemId))
+      ? pasteUndo
+      : null;
   const pickingHere = picking?.key === draftKey ? picking.source : null;
 
   const handleNativeComposerMenu = (id: string) => {

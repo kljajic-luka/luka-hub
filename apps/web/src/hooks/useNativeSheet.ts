@@ -14,20 +14,21 @@ import {
  * the sheet's content into, or null in a browser, the Mac app, an older iPhone app or on a
  * wide screen: the caller then draws its own web sheet, as before.
  */
-export function useNativeSheet(open: boolean, onClose: () => void, opts: { id: string; detent?: SheetDetent }): HTMLElement | null {
+export function useNativeSheet(open: boolean, onClose: () => void, opts: { id: string; detent?: SheetDetent; fixed?: boolean }): HTMLElement | null {
   const [root] = useState(() => nativeSheetRoot());
   const close = useRef(onClose);
   close.current = onClose;
   const detent = opts.detent ?? "medium";
   const opening = useRef(detent);
   opening.current = detent;
+  const fixed = Boolean(opts.fixed);
 
   // Before paint, so the app starts presenting in the same frame the content is committed.
   // The height is read when it opens: a later change must not close and reopen the sheet.
   useLayoutEffect(() => {
     if (!root || !open) return;
-    return presentNativeSheet({ id: opts.id, detent: opening.current, onClose: () => close.current() });
-  }, [root, open, opts.id]);
+    return presentNativeSheet({ id: opts.id, detent: opening.current, fixed, onClose: () => close.current() });
+  }, [root, open, opts.id, fixed]);
 
   // Content that needs the full height grows the open sheet in place (ADR 0075 F40).
   useLayoutEffect(() => {

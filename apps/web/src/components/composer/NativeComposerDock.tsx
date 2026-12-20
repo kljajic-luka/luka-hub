@@ -42,6 +42,8 @@ export interface NativeComposerDockProps {
   stopping: boolean;
   sending: boolean;
   canSend: boolean;
+  /** VoiceOver hint explaining why Send is disabled (F62). */
+  disabledReason?: string;
   /** Files alone can be sent (ADR 0064). */
   hasAttachments: boolean;
   /** The mic stays off: the bar holds a card's answer, and a transcript belongs to the draft. */
@@ -99,7 +101,7 @@ export function isCovered(el: HTMLElement, doc: Document = document): boolean | 
 }
 
 export function NativeComposerDock(props: NativeComposerDockProps) {
-  const { draftKey, text, placeholder, running, canStop, stopping, sending, canSend, hasAttachments, menu, voice, tidyStream, tidyOpen } = props;
+  const { draftKey, text, placeholder, running, canStop, stopping, sending, canSend, disabledReason, hasAttachments, menu, voice, tidyStream, tidyOpen } = props;
   const spaceRef = useRef<HTMLDivElement | null>(null);
   const handlers = useRef(props);
   handlers.current = props;
@@ -175,15 +177,16 @@ export function NativeComposerDock(props: NativeComposerDockProps) {
       stopping,
       sending,
       canSend,
+      ...(!canSend && disabledReason ? { sendHint: disabledReason } : {}),
       hasAttachments,
       voice: voicePhase,
       voiceElapsed: Math.floor(voiceState.elapsed),
       editor: session && { session: session.id, home: Boolean(props.editor?.home), micReason: voiceState.reason },
       menu: (session ? phoneWritingMenu : (rows: NativeComposerState["menu"]) => rows)(
-        buildComposerMenu({ ...menu, running, canStop, hasText, hasFiles: Boolean(session && hasAttachments), hasRecordings: voiceState.hasSaved })
+        buildComposerMenu({ ...menu, running, canStop, hasText, hasFiles: hasAttachments, hasRecordings: voiceState.hasSaved })
       )
     }),
-    [session, props.editor?.home, voiceState.reason, covered, draftKey, placeholder, props.label, running, canStop, stopping, sending, canSend, hasAttachments, voicePhase, voiceState.elapsed, voiceState.hasSaved, menu, hasText]
+    [session, props.editor?.home, voiceState.reason, covered, draftKey, placeholder, props.label, running, canStop, stopping, sending, canSend, disabledReason, hasAttachments, voicePhase, voiceState.elapsed, voiceState.hasSaved, menu, hasText]
   );
 
   // Send only what changed: the menu is rebuilt on every render of the app.

@@ -53,6 +53,9 @@ final class SheetModel: ObservableObject {
   /// A picture of the content the page took away while its sheet was still on screen (F11).
   @Published private(set) var cover: UIView?
 
+  var detents: Set<PresentationDetent> {
+    session.fixed && session.large ? [.large] : [.medium, .large]
+  }
   // SwiftUI writes this binding on interactive changes. Updating the model from
   // the page never invokes the setter, unlike observing every detent change.
   var selection: Binding<PresentationDetent> {
@@ -102,12 +105,12 @@ final class SheetModel: ObservableObject {
     return child
   }
 
-  func open(_ id: String, large: Bool, retarget: Bool) {
+  func open(_ id: String, large: Bool, retarget: Bool, fixed: Bool = false) {
     guard webView != nil else { return }
     if !isPresented { onPresent?() }
     // The same content growing (F40) or coming back is already painted.
     if session.id != id { paint = nil }
-    session.open(id, large: large, retarget: retarget)
+    session.open(id, large: large, retarget: retarget, fixed: fixed)
     cover = nil
   }
 
@@ -217,7 +220,7 @@ struct SheetContent: View {
           .contentShape(Rectangle())
           .accessibilityHidden(true)
       }
-      .presentationDetents([.medium, .large], selection: model.selection)
+      .presentationDetents(model.detents, selection: model.selection)
       .presentationDragIndicator(.visible)
       // Only the sheet is live (ADR 0075 F36): the page behind dims, a touch there closes the
       // sheet, and VoiceOver stays inside it.
