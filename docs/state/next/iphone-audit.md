@@ -1,4 +1,4 @@
-Sessions 01 to 23 are built (23 of 24). Next is 24, “End-to-end acceptance”: run the safe automated journeys, mark the result PARTIAL, point this handoff at the earliest unresolved gate and write Luka’s device checklist (F54). Mac, Xcode, high effort.
+Audit sessions 01 to 24 are built; 24's acceptance is PARTIAL. Earliest open gate: Luka's device pass in docs/state/questions/iphone-end-to-end-device-checks.md, starting with 01's exact send on a real iPhone. Attachments stay off by default; turning them on is separate.
 
 The build order is `docs/ideas/2026-12-16-iphone-and-mac-build-order.md`. Session 12's replay (`node ops/qa/iphone-sim.mjs --finish`) and session 15's Mac loss (`node ops/qa/hub-loss.mjs`, `node ops/qa/iphone-sim.mjs --hub-loss`) are ready bases for a failing engine and a lost hub. Session 16's recovery replay (`node ops/qa/scripts/recovery-actions.mjs`, `node ops/qa/iphone-sim.mjs --recovery`) shows the failure card and the engine hold.
 
@@ -15,3 +15,6 @@ Session 18's pickers run out of process: on the simulator, `-attachFixture <n|ca
 Session 22 moved finishing into Changes (`apps/web/src/components/inspector/ChangesFinish.tsx`). Its guards are route tests on disposable repos with a fake `gh` (`prRunner`) in `apps/server/test/changesRoutes.test.ts` ("review through merge"); never test a merge, push or discard against a real remote.
 
 Session 23 added Xcode’s accessibility audit on the phone screens: `node ops/qa/iphone-sim.mjs --calm active --only AccessibilityUITests` (add `--appearance dark`). A new exception goes into its `accepted` list with a reason. Luka’s device checks for VoiceOver, Switch Control and a hardware keyboard are in `docs/state/questions/iphone-accessibility-device-checks.md`.
+
+Session 24 ran the safe journeys end to end. `node ops/qa/hub-loss.mjs --phases latency` sends at once, at 400 ms and at 3 s behind the counting proxy (`delayChat`) and times the sent words and the empty box in page frames. Stale and not run in 24: `ops/qa/scripts/attachment-review-cost.mjs` (labels and viewer before 18 and 19) and `ops/qa/scripts/interrupted-stream.mjs` (pre-Calm thread list); the simulator's ComposerUITests test19 and test22 cover the same consent.
+Failing on main and not fixed in 24: `HomeUITests/testCalmRotation` (with a draft typed, one tap on More tools only closes the keyboard; decide whether that tap should also open the sheet) and `HomeUITests/testLocalSearch` (the empty search shows no Recent row).

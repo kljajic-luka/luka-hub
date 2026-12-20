@@ -29,6 +29,19 @@ final class HomeUITests: HubUITestCase {
       start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -(element.frame.maxY - floor() + 40))))
       idle(0.6)
     }
+    // A held engine's card (iPhone audit 16) sits in the page's footer above the bar and can cover
+    // the list's last rows, More tools among them: scroll the list to its end, until it stops.
+    guard app.webViews.buttons["Open Health"].exists else {
+      XCTAssertLessThanOrEqual(element.frame.maxY, floor(), "\(element.label) cannot be scrolled above the bar")
+      return
+    }
+    for _ in 0..<4 where element.exists {
+      let before = element.frame.minY
+      let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45))
+      start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -160)))
+      idle(0.6)
+      if abs(element.frame.minY - before) < 1 { break }
+    }
     XCTAssertLessThanOrEqual(element.frame.maxY, floor(), "\(element.label) cannot be scrolled above the bar")
   }
 

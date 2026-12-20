@@ -1,4 +1,4 @@
-/* global URL */
+/* global URL, setTimeout, clearTimeout */
 /**
  * Losing the Mac on purpose (iPhone audit M08, ADR 0073 F64). A proxy in front of a throwaway QA
  * hub that counts what reaches it and can refuse every connection, as a stopped hub does, while
@@ -32,6 +32,7 @@ export async function lossProxy(upstream) {
   const counts = { chatPosts: 0, health: 0, requests: 0, refused: 0, dropped: 0 };
   // Chat sends whose answer is lost on the way back: the hub takes them, the page hears nothing.
   let dropChat = 0;
+  let chatDelay = 0;
   const log = [];
   const sockets = new Set();
   let refusing = false;
@@ -47,21 +48,37 @@ export async function lossProxy(upstream) {
       return res.writeHead(gateway, { "content-type": "text/plain" }).end("Bad Gateway");
     }
     const chat = req.method === "POST" && req.url?.startsWith("/api/chat/stream");
-    const forward = http.request({ host: target.hostname, port: target.port, method: req.method, path: req.url, headers: req.headers }, (response) => {
-      if (chat && dropChat > 0) {
-        dropChat -= 1;
-        counts.dropped += 1;
-        response.resume();
-        return res.destroy();
+    const send = () => {
+      const forward = http.request({ host: target.hostname, port: target.port, method: req.method, path: req.url, headers: req.headers }, (response) => {
+        if (chat && dropChat > 0) {
+          dropChat -= 1;
+          counts.dropped += 1;
+          response.resume();
+          return res.destroy();
+        }
+        res.writeHead(response.statusCode ?? 502, response.headers);
+        response.pipe(res);
+        response.on("error", () => res.destroy());
+      });
+      // A hub that is gone: the phone sees its connection drop, not an answer from this proxy.
+      forward.on("error", () => res.destroy());
+      res.once("close", () => { if (!res.writableFinished) forward.destroy(); });
+      req.pipe(forward);
+    };
+    if (!(chat && chatDelay > 0)) return send();
+    // A slow link: the chat send reaches the hub `chatDelay` ms late (the body waits, paused).
+    // A send the page gave up on, or one held while the link went down, never reaches the hub.
+    const timer = setTimeout(() => {
+      res.off("close", cancel);
+      if (res.destroyed || refusing) return res.destroy();
+      if (gateway) {
+        req.resume();
+        return res.writeHead(gateway, { "content-type": "text/plain" }).end("Bad Gateway");
       }
-      res.writeHead(response.statusCode ?? 502, response.headers);
-      response.pipe(res);
-      response.on("error", () => res.destroy());
-    });
-    // A hub that is gone: the phone sees its connection drop, not an answer from this proxy.
-    forward.on("error", () => res.destroy());
-    res.once("close", () => { if (!res.writableFinished) forward.destroy(); });
-    req.pipe(forward);
+      send();
+    }, chatDelay);
+    const cancel = () => clearTimeout(timer);
+    res.once("close", cancel);
   });
   server.on("connection", (socket) => {
     if (refusing) return socket.destroy();
@@ -95,6 +112,8 @@ export async function lossProxy(upstream) {
     get refusing() { return refusing; },
     /** The next `n` chat sends reach the hub, and their answers never come back. */
     dropChatAnswers(n = 1) { dropChat = n; },
+    /** Every chat send reaches the hub `ms` late (0 for at once): a 400 ms or a slow link. */
+    delayChat(ms) { chatDelay = ms; },
     /** A relaunched hub answers on a new address: the page keeps this one. */
     retarget(url) { target = new URL(url); },
     /** Every request gets this status from the proxy itself (502 by default); 0 forwards again. */
