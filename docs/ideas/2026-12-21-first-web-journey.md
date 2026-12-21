@@ -1,10 +1,49 @@
 # Start a project you can try in the first session
 
-2026-12-21 · Codex · Design for review · [Six agreed choices in ADR 0080](../adr/0080-first-web-journey.md)
+2026-12-21 · Codex · Design for review · [Product decisions in ADR 0080](../adr/0080-first-web-journey.md)
 
 The example, interaction details, technical approach and build order below are proposals. No implementation has started.
 
-## Walk through the experience
+## First milestone
+
+**Can the Hub improve a real product decision, then leave the next agent a project it can safely change?** Demonstrate both before automating discovery, building a web starter or adding a new workflow. See the [follow-up decisions](../adr/0080-first-web-journey.md#what-makes-the-hub-worth-choosing).
+
+### Proposed trial · Change the first milestone without losing the goal
+
+Use a real change to this project. The original plan began with a fix to starter verification. The revised plan starts with a comparison and defers that fix. The first-session goal, web target and account boundaries stay intact. The developer must see what will happen next and what is no longer authorized.
+
+The existing [plan card](../../apps/web/src/components/KickoffPlanCard.tsx) shows a goal, first step, **Review plan** and **Start building**. It provides no inline revision control. [The build prompt](../../packages/core/src/projectStart.ts) uses the starting step, summary and answered decisions. This explains why keeping a revision consistent matters. It gives no evidence yet that one editing interaction is faster.
+
+| | Original approach | One alternative |
+| --- | --- | --- |
+| Interaction | Edit the full proposal in place, then review the updated plan. | Select the affected step and describe what changed. See the old and new step, affected check and deferred work together. Expand to inspect the entire plan. |
+| What it makes easy | Broad changes with all the context visible. | Verifying the consequences of one decision without rereading unrelated text. |
+| What could go wrong | The reader might miss an obsolete check further down. | A compact view might hide a change in scope or make a broad rewrite slower. |
+
+For example, the alternative might show **First explore two ways to revise a plan** and **Check that a new agent can change the winner safely**. Under **Still later**, keep the starter fix. Preserve the approved boundaries when either version is edited. Show an unexpected permission change as a blocker. No implicit approval.
+
+### How to run it
+
+1. **Agree on the observation.** Before trying either version, confirm the real task and success signal with the developer. The proposed signal is whether the developer can correctly state the next action, its check and the deferred task in less time, without missing a changed boundary. Allow the original to win. Record any other change that would make the trial unfair.
+2. **Challenge the premise.** For this consequential choice, offer one explicitly selected independent reviewer the same goal, observed constraints and source material, withholding the preferred solution. Ask what would change the decision. Only surface a material objection, for example that the user actually needs a broad rewrite. If unavailable, mark the independent check missing. Never choose another account automatically.
+3. **Make a fair pair.** Build only two disposable, interactive local versions of the same task in one small standalone web repo. Match copy, starting data, visual care, input method, viewport and response delay. Both get a correct updated plan and a working review action. Use fixed local responses and a fake build destination so neither can launch work. The fake destination records an explicit approval once and rejects obsolete revisions. This isolates the interaction from model quality. Keep a short recording of each.
+4. **Observe a real user.** Let the developer use both without coaching or preference labels. For the second task, move the phone preview ahead of the desktop polish while preserving both device checks. Reverse the order of the versions to check for practice effects. Time from seeing the task to correctly describing the revised plan. Record errors, backtracking and the choice after trying both. Include one deliberately stale check for each version. Separate those fault trials from the timed runs.
+5. **Decide.** Keep the alternative for another trial only if it wins both matched timings, the developer prefers it and it introduces no missed boundaries, stale approvals or accidental starts. If the original wins, retain it and drop the added interaction. For split results, change one detail and retest or report insufficient evidence. One person's result supports a local decision only. No simulated user can establish this result.
+6. **Prove transfer on the winner.** Give a fresh agent a clean local clone of the chosen prototype and one new requirement. Keep the assignment outside the clone until handoff. Use a fresh session with no earlier chat, inherited personal memory or author coaching. Verify the context boundary with a harmless marker present only in the prior session. If isolation cannot be established, record the limitation and withhold a pass.
+
+### Engineering challenge
+
+Give the fresh agent this proposed follow-up. **Let me undo my last revision without making an old approval valid again.** Include only the approved behavior, decision rationale, setup and runnable tests in the trial repo. Keep this evaluator brief and the original transcript outside it.
+
+Count one attempt as one uninterrupted assignment through the first submitted change. The agent can run and repair its own tests. No hints or second assignment. An independent check must show that undo restores the text, the previous approval stays invalid, review never dispatches work, and a fresh approval dispatches the restored revision just once. Prove the check catches a deliberately reused approval. Test the submitted revision from a clean clone without Hub configuration. Record any setup fix or repeated context as a miss.
+
+### What to bring back
+
+One short comparison with the two recordings, raw timings and errors, user preference, recommendation and strongest contrary observation. Beside it show the fresh agent's first submission, verification command, planted fault result and any coaching. Keep **works as specified**, **benefits the user** and **safe to extend** separate.
+
+Advance only after showing an interaction improvement over the baseline and an independent handoff pass. If the baseline wins, keep it and revisit the problem before assuming automation is worthwhile. If only the handoff fails, repair the repo guidance or checks and repeat with a fresh agent. A missing observation stays open. Even success earns a review of which steps deserve automation, never blanket approval for six PRs.
+
+## Later release walkthrough
 
 **Start a project** already suggests a bakery. Use it to see whether the Hub can turn a few words into a useful product without making the developer manage a sequence of prompts.
 
@@ -38,6 +77,12 @@ For this rehearsal, supply a sample menu that says “Saturday pickup, 9 to 11. 
 If the menu is missing, show **Assumption · One pickup window. No schedule supplied.** Surface uncertainty when the evidence cannot settle the choice. Never invent a source or run an external research job in the background. A material conflict gets one focused question that waits for an answer. Opening a source or editing the card leaves it pending.
 
 **Try changing the proposal.** Type “Actually, offer 9 or 10.” Keep the original menu attribution, show the owner's override, add the time picker and update the test to check that the selected time survives refresh. Show the revised lines together before approval. An older card still open on a phone cannot start the previous version.
+
+### When there is a better idea to test
+
+Suppose the baker supplies a log of repeat orders. Offer **Reserve last week’s loaf again** alongside the original form. It could save typing, but someone might repeat the wrong quantity. Show the loaf, quantity, price and date before confirmation. Without repeat-order evidence, keep this as a hypothesis.
+
+Agree on the trial with the baker. Compare time to a correct reservation and mistaken orders among returning customers who try each path. Keep the old form available. Record the agreed observation period and decision rule before starting. If there are no returning customers to observe, leave the benefit unknown. Never infer demand from passing browser tests.
 
 ### Build, try, refine
 
@@ -73,9 +118,9 @@ A teammate with only the repo follows its setup instructions, runs `./scripts/ve
 
 Keep the small starter in [B05](../research/2026-12-08-strategy-ai-native-blueprint/ledger.md) and the handoff in [H01 to H08](../research/2026-12-09-agents-seamless-handoff/ledger.md). B24 and B25 rule out a heavy specification workflow and a cloud sandbox per task here. Preserve [0075 F34 and F42](../adr/0075-iphone-and-mac-interactions.md) for review and unavailable engines. The architecture report's portable projects, targeted research and visible proof fit this release. Defer five starter families, watch controls, automated rule promotion and multi-tenant infrastructure. Never time out a question into consent.
 
-## Build order after review
+## Candidate slices after the comparison
 
-One pull request per slice. Each row is planned. Stop at its exit test and fix a miss before expanding scope.
+All six slices are deferred. After reviewing both results, keep only the steps the evidence justifies. Use one pull request per retained slice and stop at its exit test.
 
 | Slice | Smallest useful change | Exit test |
 | --- | --- | --- |
@@ -99,14 +144,16 @@ Run the bakery example from an empty folder. Repeat with a different idea, such 
 
 Release only when both journeys work at both widths, a real phone can open and use the preview, a planted regression is caught and a fresh clone can verify independently. Require zero manual terminal steps in the original developer's Hub flow and zero retyping of the goal at handoff. If either app still feels like the same template, revisit the design direction before adding another stack.
 
-## Kickoff for slice 01
+## Kickoff for the comparison
 
-Run only after walkthrough review. Suggested model and effort are Codex, medium.
+Suggested model and effort are Codex, high. This is a rehearsal with one developer. The product implementation stays on hold.
 
 ```text
-Implement only slice 01 of docs/ideas/2026-12-21-first-web-journey.md after review approval. Read AGENTS.md, run npm run state, then use a fresh origin/main worktree on fix/starter-verification. Read ADR 0080, ledger B05, the relevant docs/LESSONS.md lines, apps/server/src/projects.ts and apps/server/test/projects.test.ts.
+Prepare the first comparison in docs/ideas/2026-12-21-first-web-journey.md. Read AGENTS.md, run npm run state and read ADR 0080 including its amendment, ADR 0075 F34 and F42, the comparison lessons in docs/LESSONS.md, KickoffPlanCard.tsx and packages/core/src/projectStart.ts. Use a fresh origin/main worktree for Hub documentation. Leave the live checkout and product code untouched.
 
-Add a regression test first. Use createProjectRepo with temporary paths and the test identity. Run ./scripts/verify.sh as an executable in the new project and in a fresh local clone. Assert nonzero status, actionable feedback about configuring a real check and clean git status. Prove it fails against the old seed. Change only the generated placeholder and any essential seed guidance. Keep creation successful and the script executable. Leave existing repos, UI, templates for web apps and engine behavior alone.
+Start with the actual decision to move the first milestone while keeping the goal. Show the proposed task and success signal in a clickable card. Wait for agreement before building any trial. Use only explicitly chosen engines. Keep the independent review blind to the recommendation. No new paid services, customer contact, deployment or real build dispatch.
 
-Run npm test -- apps/server/test/projects.test.ts and the full node ops/qa/checks.mjs. Stop if another workflow relies on the empty script succeeding and describe that dependency. Update this slice's status and docs/state/next/web-journey.md with the next kickoff. Follow the repository PR and cleanup rules. Report what passed and what was not tested. Do not begin slice 02.
+Follow the trial protocol. Use disposable standalone local prototypes, two fair runs in opposite order, a real person and a separate clean-clone exercise for a fresh agent. Keep the evaluator brief outside the clone. If the user or fresh session is unavailable, mark the missing proof and keep the comparison open. Never invent a result.
+
+Return one compact comparison, a keep, change, drop or inconclusive recommendation and the handoff result. Record only approved, shareable evidence in the plan. Update docs/state/next/web-journey.md, run the applicable repo checks and follow PR and cleanup rules. Stop for review. Do not start slice 01 or automate the workflow.
 ```

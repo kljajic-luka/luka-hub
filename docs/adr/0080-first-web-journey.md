@@ -26,3 +26,17 @@ This keeps team use possible through ordinary version control. Each developer br
 A successful build alone cannot establish that the customer journey works. Evidence must identify both the approved behavior and the code tested. Changes to either call for a new check. A preview can be useful even if a check fails, provided the failure stays visible.
 
 The first release stops at a tested, revisable preview and a portable project. Publishing, taking payments and operating a production service need separate decisions. Revisit a second stack after a new developer can reproduce the first one independently.
+
+## What makes the Hub worth choosing
+
+Seven follow-up decisions on 2026-12-21 set the priority and change the first milestone. The six first-session choices above still apply. The preview remains an engineering checkpoint. The product question stays open until there is evidence of benefit.
+
+1. **Improve the idea.** The most important outcome is a product better than the one the developer originally imagined. Challenge assumptions and surface opportunities worth testing.
+2. **Offer one credible alternative.** Put it beside the original request with evidence, a downside and the cheapest useful test. Keep both in one editable proposal. If nothing earns the comparison, keep the original.
+3. **Test the benefit.** Agree on the success signal before building the smallest reversible trial. When observations arrive, recommend keeping, changing or dropping it. Say when evidence is insufficient.
+4. **Use a second perspective selectively.** For a consequential decision, let a separately chosen engine form an independent judgment before seeing the leading recommendation. Show only disagreement that could change the decision. One writer remains in charge. Neither agreement nor critique is evidence of customer demand.
+5. **Demonstrate originality through use.** Show how someone completes the central task more easily or gains a genuinely new ability. Visual polish alone cannot pass this test.
+6. **Prove the engineering head start.** A fresh agent should be able to change a core behavior safely on its first attempt using only the repo, a short change request and its own tools. Decisions must be discoverable and important rules executable.
+7. **Compare before automating.** Run one real comparison and a fresh-agent handoff before committing to the implementation sequence. The [first comparison](../ideas/2026-12-21-first-web-journey.md#first-milestone) is proposed for review. Neither the comparison nor the implementation has run.
+
+A recommendation never authorizes a build, a second subscription, a wider rollout or customer contact. Decisions stay with the developer. A trial can use local observations without adding analytics. Record the outcome with its scope before carrying a lesson into another project.
