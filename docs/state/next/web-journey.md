@@ -1,0 +1,1 @@
+Web journey 01 (ADR 0080) awaits walkthrough review. After approval use the kickoff in `docs/ideas/2026-12-21-first-web-journey.md` to make an unconfigured starter fail verification. Suggested model and effort are Codex, medium.
