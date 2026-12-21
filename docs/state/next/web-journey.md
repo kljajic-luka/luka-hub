@@ -1,1 +1,1 @@
-Web journey 01 (ADR 0080) awaits walkthrough review. After approval use the kickoff in `docs/ideas/2026-12-21-first-web-journey.md` to make an unconfigured starter fail verification. Suggested model and effort are Codex, medium.
+Web journey (ADR 0080). Review the proposed comparison in `docs/ideas/2026-12-21-first-web-journey.md` and use its kickoff. Prove an easier interaction and a safe fresh-agent change before automating. Suggested model and effort are Codex, high.
