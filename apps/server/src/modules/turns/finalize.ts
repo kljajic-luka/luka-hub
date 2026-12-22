@@ -76,7 +76,7 @@ export function createFinalize(t: TurnEngine): Pick<TurnEngine, "finalizeComplet
           messageId,
           agent: opts.agentId
         });
-    const files = replyOutputs(opts.runId, indexed.records, indexed.found, baton?.artifacts);
+    const files = replyOutputs(opts.runId, indexed.records, indexed.found, baton?.artifacts, t.runFiles.filesInReply ? cleanedText : undefined);
     const hasFiles = indexed.records.length > 0;
 
     const safeContextUsage = opts.contextUsage
