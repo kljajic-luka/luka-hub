@@ -1,13 +1,12 @@
 import { type AgentActivityItem, appendProgressText, buildUserPromptWithAttachments, classifyUsageSignal,
   type ContextWindowUsage, type FileChangeSummary, finalTurnText, inferContextWindow, type PlanTodoItem,
   sanitizeContextUsage, TurnRequestMeter, type UsageSignal } from "@luka-ai-hub/core";
-import { trackRunOutputs } from "../../outputs.js";
 import { type RunExecutor, upsertRunActivity } from "../../runs.js";
 import type { CodingTurn, RunCodingTurn, TurnEngine } from "./types.js";
 
 /** What a coding agent's baton turn streams, saves and hands on (ADR 0041). */
 export function createCodingRun(t: TurnEngine): { runCodingTurn: RunCodingTurn } {
-  const { hubDir, db, editing, waitNarration, writerLabel } = t;
+  const { db, editing, waitNarration, writerLabel } = t;
   /** One baton turn on a coding agent, from its first event to the next hop. */
   function runCodingTurn(turn: CodingTurn, ...[emitRaw, signal]: Parameters<RunExecutor>) {
     const {
@@ -18,7 +17,7 @@ export function createCodingRun(t: TurnEngine): { runCodingTurn: RunCodingTurn }
       workspace, thread: target.activeThread, executionMode: adapter.stub ? "ask" : target.executionMode, cwd: target.cwd,
       runId: streamRunId, label: writerLabel(adapter.id, target.activeThread), signal, onWait: waitNarration(emitRaw)
     }, async (editingTurn) => {
-      const tracking = adapter.stub ? null : trackRunOutputs(hubDir, streamRunId, workspace.id, opts.thread.id, adapter.id, emitRaw);
+      const tracking = adapter.stub ? null : t.runFiles.track({ runId: streamRunId, workspaceId: workspace.id, threadId: opts.thread.id, agent: adapter.id }, emitRaw);
       const emit = async (frame: { event: string; data: string }) => {
         emitRaw(frame.event, frame.data);
       };

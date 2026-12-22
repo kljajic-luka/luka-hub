@@ -181,7 +181,7 @@ export interface CoreHttpMiddlewareOptions extends AuthConfig {
  * 5. Authenticated `GET /api/me` and `GET /api/agents`
  */
 export function registerCoreHttpMiddleware(
-  infra: Pick<SharedRouteDeps, "app" | "alwaysEdit" | "attachmentsEnabled" | "listAgentSummaries">,
+  infra: Pick<SharedRouteDeps, "app" | "alwaysEdit" | "attachmentsEnabled" | "filesInReply" | "listAgentSummaries">,
   opts: CoreHttpMiddlewareOptions
 ): void {
   const { app } = infra;
@@ -251,7 +251,8 @@ export function registerCoreHttpMiddleware(
       identity: c.get("auth"),
       policy: {
         alwaysEdit: infra.alwaysEdit,
-        attachments: infra.attachmentsEnabled
+        attachments: infra.attachmentsEnabled,
+        filesInReply: infra.filesInReply
       }
     });
   });

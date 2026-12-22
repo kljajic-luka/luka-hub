@@ -160,6 +160,8 @@ export interface ServerConfig {
   autoRunForceDryRun: boolean;
   /** Test-only gate for the file attachments workflow (`HUB_ATTACHMENTS_TEST_ONLY=on`, default false). */
   attachmentsEnabled: boolean;
+  /** Files in the reply (ADR 0082): `HUB_FILES_IN_REPLY=on`, off until slice 07 is merged. */
+  filesInReply: boolean;
 }
 
 function minutes(raw: string | undefined, fallback: number): number {
@@ -403,6 +405,7 @@ export function loadConfig(cwd = process.cwd()): ServerConfig {
       return Number.isFinite(v) && v >= 1 ? Math.min(v, 300) : 30;
     })(),
     autoRunForceDryRun: process.env.AUTO_RUN_FORCE_DRY_RUN?.trim().toLowerCase() === "on",
-    attachmentsEnabled: process.env.HUB_ATTACHMENTS_TEST_ONLY?.trim().toLowerCase() === "on"
+    attachmentsEnabled: process.env.HUB_ATTACHMENTS_TEST_ONLY?.trim().toLowerCase() === "on",
+    filesInReply: process.env.HUB_FILES_IN_REPLY?.trim().toLowerCase() === "on"
   };
 }

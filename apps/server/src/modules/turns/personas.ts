@@ -3,7 +3,6 @@ import { type AgentActivityItem, appendProgressText, buildUserPromptWithAttachme
   finalTurnText, rolePersonaMeta, TurnRequestMeter, type UsageSignal, withTidyFrame } from "@luka-ai-hub/core";
 import { buildBatonAugmentationHint, buildGrokThreadTranscript, extractHubBaton } from "../../baton.js";
 import { HttpError } from "../../infra/http.js";
-import { trackRunOutputs } from "../../outputs.js";
 import { buildPersonaRoleBlock, PERSONA_TRANSCRIPT, personaModelPick } from "../../personaTurn.js";
 import { upsertRunActivity } from "../../runs.js";
 import type { PersonaTurnResult } from "../../turnRouteDeps.js";
@@ -12,7 +11,7 @@ import type { TurnEngine } from "./types.js";
 
 /** A persona's turn on a local engine (ADR 0041). */
 export function createPersonaTurns(t: TurnEngine): Pick<TurnEngine, "startPersonaRun" | "startPersonaChatTurn"> {
-  const { hubDir, db, tidyFrameContext, defaultAutonomousTurnBudget, selectionForTurn, adapterMap, runs, threadNamer } = t;
+  const { db, tidyFrameContext, defaultAutonomousTurnBudget, selectionForTurn, adapterMap, runs, threadNamer } = t;
   /**
    * One persona turn on a local engine (ADR 0041): the role card, the shared thread
    * state and a recent transcript, run read-only with no saved CLI session. It streams
@@ -84,7 +83,7 @@ export function createPersonaTurns(t: TurnEngine): Pick<TurnEngine, "startPerson
         ...(opts.baton?.userMessageId ? { userMessageId: opts.baton.userMessageId } : {})
       },
       async (emitRaw, signal) => {
-        const tracking = adapter.stub ? null : trackRunOutputs(hubDir, runId, workspace.id, thread?.id ?? null, engine, emitRaw);
+        const tracking = adapter.stub ? null : t.runFiles.track({ runId, workspaceId: workspace.id, threadId: thread?.id ?? null, agent: engine }, emitRaw);
         let result: PersonaTurnResult = { text: "", questions: [] };
         try {
           emitRaw("route", JSON.stringify(route));

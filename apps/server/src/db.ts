@@ -39,6 +39,8 @@ import { ATTACHMENT_STORAGE_SCHEMA, AttachmentStorage, type AttachmentStorageOpt
 import { ThreadCreateRequestStore } from "./infra/db/createReservations.js";
 import { MessageSearchStore } from "./infra/db/messageSearch.js";
 import { withoutDeletedOutputs } from "./infra/db/replyOutputs.js";
+import { type AddRunOutputInput, migrateRunOutputs, type RunOutputKind, type RunOutputRecord, RunOutputStore } from "./infra/db/runOutputs.js";
+export type { RunOutputKind, RunOutputRecord };
 import { CHAT_SEND_IDEMPOTENCY_SCHEMA, isClientSendId, readChatSend, recordChatSend, type ChatSendRecord } from "./infra/db/chatSends.js";
 export { isClientSendId, type ChatSendRecord };
 import {
@@ -426,43 +428,6 @@ export interface CreateReviewItemInput {
   sourceMessageId?: string | null;
 }
 
-export type RunOutputKind = "image" | "mockup" | "report" | "file";
-
-export interface RunOutputRecord {
-  generating?: boolean;
-  missing?: boolean;
-  id: string;
-  runId: string;
-  workspaceId: string;
-  threadId: string | null;
-  messageId: string | null;
-  agent: string | null;
-  kind: RunOutputKind;
-  title: string;
-  filename: string;
-  relPath: string;
-  mimeType: string;
-  sizeBytes: number;
-  previewText: string | null;
-  createdAt: string;
-}
-
-export interface AddRunOutputInput {
-  id?: string;
-  runId: string;
-  workspaceId: string;
-  threadId?: string | null;
-  messageId?: string | null;
-  agent?: string | null;
-  kind: RunOutputKind;
-  title: string;
-  filename: string;
-  relPath: string;
-  mimeType: string;
-  sizeBytes: number;
-  previewText?: string | null;
-}
-
 interface WorkspaceRow {
   id: string;
   name: string;
@@ -545,23 +510,6 @@ interface ReviewItemRow {
   source_message_id: string | null;
   created_at: string;
   resolved_at: string | null;
-}
-
-interface RunOutputRow {
-  id: string;
-  run_id: string;
-  workspace_id: string;
-  thread_id: string | null;
-  message_id: string | null;
-  agent: string | null;
-  kind: RunOutputKind;
-  title: string;
-  filename: string;
-  rel_path: string;
-  mime_type: string;
-  size_bytes: number;
-  preview_text: string | null;
-  created_at: string;
 }
 
 function parseRolePaths(json: string | null): WorkspaceRolePaths | null {
@@ -770,25 +718,6 @@ function mapReviewItem(row: ReviewItemRow): ReviewItemRecord {
   };
 }
 
-function mapRunOutput(row: RunOutputRow): RunOutputRecord {
-  return {
-    id: row.id,
-    runId: row.run_id,
-    workspaceId: row.workspace_id,
-    threadId: row.thread_id ?? null,
-    messageId: row.message_id ?? null,
-    agent: row.agent ?? null,
-    kind: row.kind,
-    title: row.title,
-    filename: row.filename,
-    relPath: row.rel_path,
-    mimeType: row.mime_type,
-    sizeBytes: Number(row.size_bytes),
-    previewText: row.preview_text ?? null,
-    createdAt: row.created_at
-  };
-}
-
 /**
  * Local SQLite persistence built on Node 22's built-in `node:sqlite`.
  */
@@ -857,6 +786,7 @@ export class HubDatabase {
   private brainHitsStore: BrainHitsStore | null = null;
   private tidyRunsStore: TidyRunsStore | null = null;
   private attachmentCapabilityStore: AttachmentCapabilityStore | null = null;
+  private runOutputStore: RunOutputStore | null = null;
   private threadCreateRequestStore: ThreadCreateRequestStore<ThreadRecord> | null = null;
 
   constructor(private readonly dbPath: string) {
@@ -1385,6 +1315,7 @@ export class HubDatabase {
       CREATE INDEX IF NOT EXISTS idx_checkpoints_thread
         ON run_checkpoints(thread_id);
     `);
+    migrateRunOutputs(this.db, (...column) => this.ensureColumn(...column), (fn) => this.withWriteTx(fn));
     // Existing threads were already seen. Only turns that finish after this point show on Home.
     this.db.prepare(`UPDATE threads SET reviewed_at = updated_at WHERE reviewed_at IS NULL`).run();
     this.ensureColumn("usage_events", "signal_code", "TEXT");
@@ -3038,90 +2969,25 @@ export class HubDatabase {
 
   // ---- Per-Run Outputs ----
 
+  /** One row per run and path, with its versions (ADR 0082). */
+  get runOutputs(): RunOutputStore {
+    return (this.runOutputStore ??= new RunOutputStore(this.db, (fn) => this.withWriteTx(fn)));
+  }
+
   addRunOutput(input: AddRunOutputInput): RunOutputRecord {
-    const id = input.id ?? randomUUID();
-    const now = new Date().toISOString();
-    this.db
-      .prepare(
-        `INSERT INTO run_outputs (
-           id, run_id, workspace_id, thread_id, message_id, agent, kind, title,
-           filename, rel_path, mime_type, size_bytes, preview_text, created_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      )
-      .run(
-        id,
-        input.runId,
-        input.workspaceId,
-        input.threadId ?? null,
-        input.messageId ?? null,
-        input.agent ?? null,
-        input.kind,
-        input.title,
-        input.filename,
-        input.relPath,
-        input.mimeType,
-        input.sizeBytes,
-        input.previewText ?? null,
-        now
-      );
-    const created = this.getRunOutput(id);
-    if (!created) {
-      throw new Error(`Failed to read back run output: ${id}`);
-    }
-    return created;
+    return this.runOutputs.add(input);
   }
 
   getRunOutput(id: string): RunOutputRecord | null {
-    const row = this.db
-      .prepare(
-        `SELECT id, run_id, workspace_id, thread_id, message_id, agent, kind, title,
-                filename, rel_path, mime_type, size_bytes, preview_text, created_at
-         FROM run_outputs WHERE id = ?`
-      )
-      .get(id) as unknown as RunOutputRow | undefined;
-    return row ? mapRunOutput(row) : null;
+    return this.runOutputs.get(id);
   }
 
-  listRunOutputs(opts?: {
-    workspaceId?: string;
-    threadId?: string;
-    runId?: string;
-    kind?: RunOutputKind;
-  }): RunOutputRecord[] {
-    const clauses: string[] = [];
-    const params: string[] = [];
-    if (opts?.workspaceId) {
-      clauses.push("workspace_id = ?");
-      params.push(opts.workspaceId);
-    }
-    if (opts?.threadId) {
-      clauses.push("thread_id = ?");
-      params.push(opts.threadId);
-    }
-    if (opts?.runId) {
-      clauses.push("run_id = ?");
-      params.push(opts.runId);
-    }
-    if (opts?.kind) {
-      clauses.push("kind = ?");
-      params.push(opts.kind);
-    }
-    const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
-    const rows = this.db
-      .prepare(
-        `SELECT id, run_id, workspace_id, thread_id, message_id, agent, kind, title,
-                filename, rel_path, mime_type, size_bytes, preview_text, created_at
-         FROM run_outputs
-         ${whereSql}
-         ORDER BY created_at DESC, rowid DESC`
-      )
-      .all(...params) as unknown as RunOutputRow[];
-    return rows.map(mapRunOutput);
+  listRunOutputs(opts?: Parameters<RunOutputStore["list"]>[0]): RunOutputRecord[] {
+    return this.runOutputs.list(opts);
   }
 
   deleteRunOutput(id: string): boolean {
-    const res = this.db.prepare(`DELETE FROM run_outputs WHERE id = ?`).run(id);
-    return Number(res.changes) > 0;
+    return this.runOutputs.delete(id);
   }
 
   // ---- Run Checkpoints & Restart Recovery ----

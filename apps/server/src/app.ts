@@ -90,7 +90,7 @@ export function createAppServer(deps: AppServerDeps) {
       })
     : undefined;
   brain.registerLearningRoutes({ runs, createExecutionThread: t.createExecutionThread, prRunner: deps.prRunner });
-  registerOutputRoutes(routeInfra, db);
+  registerOutputRoutes(routeInfra, db, hub.runFiles);
   hub.voice.registerRoutes(routeInfra);
   // Subscription accounts: 5-hour / weekly usage and model + thinking pickers.
   registerAccountRoutes(routeInfra, {

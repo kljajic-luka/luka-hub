@@ -369,7 +369,8 @@ class AgentRun {
 
   finish(status: RunStatus): void {
     if (this.status !== "running") return;
-    if (this.state.outputs?.some(o => o.generating)) this.emit("outputs", { outputs: [] });
+    // A run that ended without its final files keeps the ready ones. Names alone go.
+    if (this.state.outputs?.some(o => o.generating)) this.emit("outputs", { outputs: this.state.outputs.filter(o => !o.generating) });
     this.status = status;
     delete this.state.progress;
     this.finishedAt = new Date().toISOString();
