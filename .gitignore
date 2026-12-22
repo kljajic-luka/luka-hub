@@ -11,3 +11,7 @@ qa-gallery/
 
 # Design render output (sheets, icon variants); the sources are committed, the PNGs are not
 design/**/out/
+
+# Sotto Swift package (ADR 0083)
+apps/sotto/.build/
+apps/sotto/.swiftpm/

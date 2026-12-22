@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
-import { compileMacApp } from "./mac-compile.mjs";
+import { compileMacApp, pickSigningIdentity } from "./mac-compile.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "..");
@@ -69,21 +69,6 @@ function escapeXml(value) {
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;");
-}
-
-function pickSigningIdentity() {
-  try {
-    const out = execFileSync("/usr/bin/security", ["find-identity", "-v", "-p", "codesigning"], {
-      encoding: "utf8"
-    });
-    const localCert = out.match(/"(Luka Hub Local Signing)"/)?.[1];
-    if (localCert) return { identity: localCert, label: localCert };
-    const appleDev = out.match(/"(Apple Development: [^"]+)"/)?.[1];
-    if (appleDev) return { identity: appleDev, label: appleDev };
-  } catch {
-    // Fall back to ad-hoc signing when Keychain is locked or unavailable.
-  }
-  return { identity: "-", label: "ad-hoc (-)" };
 }
 
 function readPackageVersion() {
