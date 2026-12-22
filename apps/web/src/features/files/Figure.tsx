@@ -2,21 +2,25 @@ import { outputFamily } from "@luka-ai-hub/core/runOutputs";
 import { useContext, useState, type CSSProperties } from "react";
 import type { RunOutputRecord as Output } from "../../shared/types/messages.ts";
 import { FileIcon } from "./FileName.tsx";
-import { FAMILY, InReplyContext } from "./filesContext.ts";
+import { FAMILY } from "./families.ts";
+import { InReplyContext } from "./filesContext.ts";
 import { boxesOf, type Box } from "./shape.ts";
 import { Still } from "./Still.tsx";
 
-/** A picture on a surface with a quiet tint of its own colour. Its box never waits for it. */
-export function Tile({ file, box, onOpen }: { file: Output; box: Box; onOpen: (file: Output, button: HTMLButtonElement) => void }) {
+/**
+ * A picture on a surface with a quiet tint of its own colour. Its box never waits for it.
+ * `picture`: the version to draw, when the file's own is not there yet.
+ */
+export function Tile({ file, picture = file, loading, box, onOpen }: { file: Output; picture?: Output; loading?: "eager"; box: Box; onOpen: (file: Output, button: HTMLButtonElement) => void }) {
   const style = {
-    "--ratio": box.ratio, ...(box.height ? { "--own-height": `${box.height}px` } : {}), ...(file.tint ? { "--tint": file.tint } : {})
+    "--ratio": box.ratio, ...(box.height ? { "--own-height": `${box.height}px` } : {}), ...(picture.tint ? { "--tint": picture.tint } : {})
   } as CSSProperties;
-  const drawable = file.kind === "image" || (Boolean(file.version) && file.still !== false);
+  const drawable = file.kind === "image" || (Boolean(picture.version) && picture.still !== false);
   const title = <span className="file-tile-title"><FileIcon file={file} className="h-5 w-5" />{file.title}</span>;
   return (
     <button type="button" data-file-tile={file.relPath} aria-label={`Open ${file.title}, ${FAMILY[outputFamily(file)]}`} style={style}
       onClick={(event) => onOpen(file, event.currentTarget)} className="file-tile">
-      {drawable ? <Still output={file} alt="" className="file-tile-picture">{title}</Still> : title}
+      {drawable ? <Still output={picture} alt="" loading={loading} className="file-tile-picture">{title}</Still> : title}
     </button>
   );
 }

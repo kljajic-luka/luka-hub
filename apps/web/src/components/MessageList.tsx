@@ -64,7 +64,7 @@ import { RepoGuardCard } from "./RepoGuardCard.tsx";
 import { KickoffPlanCard } from "./KickoffPlanCard.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { RunOutputs } from "./RunOutputs.tsx";
-import { FILES_IN_WORDS, FilesAfterWords, FilesInReply, ThreadFilesContext } from "../features/files/index.ts";
+import { FILES_IN_WORDS, FilesAfterWords, FilesInReply, FilesWhileRunning, ThreadFilesContext } from "../features/files/index.ts";
 import { ResearchCard } from "./ResearchCard.tsx";
 import { RunErrorCard, type RecoveryHandoff } from "./RunErrorCard.tsx";
 import { heldFailureCopy, heldFailureId, supersededFailures, type HeldFailure, type RecoveryCapability } from "../utils/calmRecovery.ts";
@@ -806,6 +806,8 @@ const MessageRow = memo(function MessageRow({
       {/* Calm UI: the reply's first line has its place before any word has come (Wait A). */}
       {live && !displayText && <ReplyPlaceholder sentAt={Date.parse(msg.createdAt)} />}
 
+      <FilesWhileRunning />
+
       {live && (
         <WaitingLine
           sentAt={Date.parse(msg.createdAt)}
@@ -933,7 +935,7 @@ const MessageRow = memo(function MessageRow({
       )}
 
       {/* Outputs (screenshots, mockups, reports) */}
-      {filesInReply && !isStreamingThis ? <FilesAfterWords /> : (outputs.length > 0 || Boolean(meta.outputTotals?.saved)) && (
+      {filesInReply ? <FilesAfterWords /> : (outputs.length > 0 || Boolean(meta.outputTotals?.saved)) && (
         <RunOutputs outputs={outputs} totals={meta.outputTotals} live={isStreamingThis} artifacts={meta.baton?.artifacts} onOpen={onOpenOutput} />
       )}
 

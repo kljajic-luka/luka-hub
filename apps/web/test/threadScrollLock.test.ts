@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { glideStep, mayRepin, nextScrollLock, replySpace, restoredTop, touchStopsFollowing } from "../src/hooks/useThreadScrollLock.ts";
+import { glideStep, mayRepin, nextScrollLock, replySpace, restoredTop, roomFor, touchStopsFollowing } from "../src/hooks/useThreadScrollLock.ts";
 
 const styles = new URL("../src/styles/", import.meta.url);
 /** styles.css and the feature files it imports (ADR 0070 A9). */
@@ -112,5 +112,12 @@ describe("iPhone follow (ADR 0073 F01 B)", () => {
 
   it("keeps a thread reply's lines where they were set (F04 A)", () => {
     expect(css).toMatch(/\.md-stream p\s*\{\s*text-wrap:\s*wrap;/);
+  });
+});
+
+describe("the room under a reply whose row of files is gone", () => {
+  it("is what the thread misses to stay where it is, and none when there is enough below", () => {
+    expect(roomFor(900, 740)).toBe(160);
+    expect(roomFor(900, 1200)).toBe(0);
   });
 });

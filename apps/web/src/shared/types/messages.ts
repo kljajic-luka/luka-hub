@@ -27,6 +27,8 @@ export interface RunOutputRecord {
   createdAt: string;
   /** While the run works: only the name is known, or the file opens (ADR 0082). */
   state?: "making" | "ready";
+  /** The same: its place in the order the run's files started. */
+  started?: number;
   /** Which content of the file this is. Missing for a file saved without versions. */
   version?: number;
   width?: number;
