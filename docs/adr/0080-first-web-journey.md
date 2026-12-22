@@ -2,6 +2,7 @@
 
 - Date 2026-12-21
 - Product direction agreed in six interactive decisions. Implementation awaits review of the [walkthrough and plan](../ideas/2026-12-21-first-web-journey.md).
+- Amended on 2026-12-22 by [0081](0081-proof-and-lessons-in-every-project.md): proof comes first, the comparison moves to a later gate, and the finish line is a private repository.
 - Recorded by Codex. Extends [0050](0050-one-product-over-every-ai-subscription.md) and [0036](0036-seamless-cross-agent-handoff.md).
 
 ## First session
@@ -37,6 +38,6 @@ Seven follow-up decisions on 2026-12-21 set the priority and change the first mi
 4. **Use a second perspective selectively.** For a consequential decision, let a separately chosen engine form an independent judgment before seeing the leading recommendation. Show only disagreement that could change the decision. One writer remains in charge. Neither agreement nor critique is evidence of customer demand.
 5. **Demonstrate originality through use.** Show how someone completes the central task more easily or gains a genuinely new ability. Visual polish alone cannot pass this test.
 6. **Prove the engineering head start.** A fresh agent should be able to change a core behavior safely on its first attempt using only the repo, a short change request and its own tools. Decisions must be discoverable and important rules executable.
-7. **Compare before automating.** Run one real comparison and a fresh-agent handoff before committing to the implementation sequence. The [first comparison](../ideas/2026-12-21-first-web-journey.md#first-milestone) is proposed for review. Neither the comparison nor the implementation has run.
+7. **Compare before automating.** *(Order replaced by [0081](0081-proof-and-lessons-in-every-project.md).)* Run one real comparison and a fresh-agent handoff before committing to the implementation sequence. The [first comparison](../ideas/2026-12-21-first-web-journey.md#first-milestone) is proposed for review. Neither the comparison nor the implementation has run.
 
 A recommendation never authorizes a build, a second subscription, a wider rollout or customer contact. Decisions stay with the developer. A trial can use local observations without adding analytics. Record the outcome with its scope before carrying a lesson into another project.
