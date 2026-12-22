@@ -154,12 +154,24 @@ describe("what a check can reach from its copy", { timeout: 90_000 }, () => {
     });
     const id = await thread(hub);
     await turn(hub, id, edit("a.ts", "export const a = 2;\n"));
-    await fs.mkdir(path.join(folder(hub, id), "node_modules/@x"), { recursive: true });
-    await fs.symlink(path.join(hub.repo, "packages/secrets"), path.join(folder(hub, id), "node_modules/@x/secrets"));
+    const at = (name: string) => path.join(folder(hub, id), name);
+    await fs.mkdir(at("node_modules/@x"), { recursive: true });
+    await fs.mkdir(at("ignored"));
+    await fs.symlink(path.join(hub.repo, "packages/secrets"), at("node_modules/@x/secrets"));
     await turn(hub, id, edit("packages/secrets/index.js", "module.exports = { ok: false };\n"));
-    await hub.call(`/api/threads/${id}/proof/run`, { command: CHECK });
-    const view = await settled(hub, id);
-    expect(view.run.outcome).toBe("refused");
+    const refused = async (link: string) => {
+      await hub.call(`/api/threads/${id}/proof/run`, { command: CHECK });
+      expect((await settled(hub, id)).run).toMatchObject({ outcome: "refused", reason: expect.stringContaining(`${link} leads out`) });
+      await fs.rm(at(link));
+    };
+    await refused("node_modules/@x/secrets");
+    // Its code is in Git, so the name alone does not make it a private file.
+    await fs.symlink(path.join(hub.repo, "packages/secrets"), at("ignored/secrets"));
+    await refused("ignored/secrets");
+    // An installed package is not in Git, and is no private file either.
+    await fs.mkdir(path.join(hub.repo, "node_modules/secrets"), { recursive: true });
+    await fs.symlink(path.join(hub.repo, "node_modules/secrets"), at("node_modules/secrets"));
+    await refused("node_modules/secrets");
   });
 
   it("a check that builds and runs its own output can be Proven, and an ignored script still counts as the check", async () => {

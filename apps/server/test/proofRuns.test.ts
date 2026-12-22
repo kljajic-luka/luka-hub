@@ -133,10 +133,13 @@ describe("running it", { timeout: 90_000 }, () => {
   });
 
   it("tells every open page of the project when a run moves or a check is confirmed", async () => {
-    const hub = await boot();
+    const gate = await held();
+    const hub = await boot({ verify: script(...gate.lines) });
+    await gate.release();
     const [one, two] = [await thread(hub), await proven(hub)];
     await turn(hub, one, edit("a.ts", "export const a = 3;\n"));
     await settled(hub, one);
+    await gate.close();
     const stop = new AbortController();
     const res = await fetch(`${hub.url}/api/git/changes/stream?threadId=${one}`, { signal: stop.signal });
     const reader = res.body!.getReader();
@@ -152,14 +155,16 @@ describe("running it", { timeout: 90_000 }, () => {
     const heard = async (after?: string) => until("a new mark", async () => newest() !== after && newest() === (await proof(hub, one)).mark && newest());
     const first = await heard();
     // Another device runs it again, and another thread confirms another check.
-    await hub.call(`/api/threads/${one}/proof/run`, {});
+    await gate.startedBy(() => hub.call(`/api/threads/${one}/proof/run`, {}));
+    const during = await heard(first);
+    await gate.release();
     await settled(hub, one);
-    const second = await heard(first);
+    const second = await heard(during);
     await confirm(hub, two, "true");
     const third = await heard(second);
     expect((await proof(hub, one)).state).toBe("recheck");
     const n = (mark: unknown) => Number(String(mark).split(":")[1]);
-    expect([n(second) > n(first), n(third) > n(second)]).toEqual([true, true]);
+    expect([n(during) > n(first), n(second) > n(during), n(third) > n(second)]).toEqual([true, true, true]);
     stop.abort();
   });
 

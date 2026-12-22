@@ -209,6 +209,10 @@ describe("the copy", { timeout: 90_000 }, () => {
       for (let j = 0; j < 40; j++) await fs.writeFile(path.join(many, `p${i}`, `${j}.js`), "");
     }
     const { copies } = hub.proof["deps"];
+    const gone = await copies.make(hub.proof.place(id)!, id);
+    await gone.remove();
+    // The deletion takes a while. What is still being deleted no longer lies where the next copy goes.
+    expect(await exists(path.dirname(path.dirname(gone.dir)))).toBe(false);
     for (let i = 0; i < 12; i++) {
       const copy = await copies.make(hub.proof.place(id)!, id);
       const last = copy.remove();

@@ -10,7 +10,7 @@ class Page extends EventTarget {
   show(on: boolean) { this.visibilityState = on ? "visible" : "hidden"; this.dispatchEvent(new Event("visibilitychange")); }
 }
 let page: Page;
-let opened: { send: (event: string, mark: string | null) => void; end: () => void; closed: () => boolean }[];
+let opened: { send: (event: string, mark: string | null, proof?: string) => void; end: () => void; closed: () => boolean }[];
 const settle = () => vi.advanceTimersByTimeAsync(0);
 
 beforeEach(() => {
@@ -25,7 +25,7 @@ beforeEach(() => {
     const body = new ReadableStream<Uint8Array>({ start: (c) => { out = c; }, cancel: () => { closed = true; } });
     init.signal?.addEventListener("abort", () => { closed = true; });
     opened.push({
-      send: (event, mark) => out.enqueue(new TextEncoder().encode(`event: ${event}\ndata: ${JSON.stringify({ mark })}\n\n`)),
+      send: (event, mark, proof) => out.enqueue(new TextEncoder().encode(`event: ${event}\ndata: ${JSON.stringify({ mark, proof })}\n\n`)),
       end: () => out.close(), closed: () => closed
     });
     return new Response(body, { status: 200 });
@@ -57,6 +57,19 @@ describe("the change stream", () => {
     await done;
     expect(opened[0]!.closed()).toBe(true);
     expect(page.listeners).toBe(0);
+  });
+
+  it("passes on where the hub's own check stands, whatever the event", async () => {
+    const { seen, stop, done } = follow();
+    await settle();
+    opened[0]!.send("hello", "e:1", "p:1");
+    opened[0]!.send("proof", null, "p:2");
+    opened[0]!.send("ping", null, "p:2");
+    await settle();
+    expect(seen.filter((what) => what.startsWith("proof"))).toEqual(["proof p:1", "proof p:2", "proof p:2"]);
+    stop.abort();
+    await settle();
+    await done;
   });
 
   it("replaces a stream that is open and silent, and one that broke", async () => {
