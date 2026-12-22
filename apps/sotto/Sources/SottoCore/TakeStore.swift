@@ -1,0 +1,140 @@
+import Foundation
+
+/// What became of a take.
+public enum TakeOutcome: String, Codable, Sendable {
+  /// Saved, not yet written down.
+  case recorded
+  case landed
+  /// Written down, but no text field took it. It waits in Recent takes with Copy.
+  case nowhereToType
+  case cancelled
+  case silent
+  case failed
+}
+
+/// One row per take, kept beside its audio (plan: "The log and the gate").
+public struct TakeRecord: Codable, Equatable, Sendable {
+  public var id: String
+  public var createdAt: Date
+  public var seconds: Double
+  public var mode: TakeMode
+  public var outcome: TakeOutcome
+  public var text: String?
+  public var words: Int?
+  /// Milliseconds from the end of the take to the text landing.
+  public var landMs: Int?
+  public var speechModel: String?
+  /// "accessibility", "paste" or "typed".
+  public var insertedBy: String?
+  /// The front app's name. Stays on this Mac, to see where dictation is used.
+  public var app: String?
+  public var error: String?
+
+  public init(id: String, createdAt: Date, seconds: Double, mode: TakeMode, outcome: TakeOutcome = .recorded) {
+    self.id = id
+    self.createdAt = createdAt
+    self.seconds = seconds
+    self.mode = mode
+    self.outcome = outcome
+  }
+}
+
+/// 16 kHz mono 16-bit WAV from samples in -1...1.
+public enum Wav {
+  public static let sampleRate = 16_000
+
+  public static func encode(_ samples: [Float]) -> Data {
+    var data = Data(capacity: 44 + samples.count * 2)
+    func put32(_ v: UInt32) { withUnsafeBytes(of: v.littleEndian) { data.append(contentsOf: $0) } }
+    func put16(_ v: UInt16) { withUnsafeBytes(of: v.littleEndian) { data.append(contentsOf: $0) } }
+    let bytes = UInt32(samples.count * 2)
+    data.append(contentsOf: Array("RIFF".utf8))
+    put32(36 + bytes)
+    data.append(contentsOf: Array("WAVEfmt ".utf8))
+    put32(16)
+    put16(1)
+    put16(1)
+    put32(UInt32(sampleRate))
+    put32(UInt32(sampleRate * 2))
+    put16(2)
+    put16(16)
+    data.append(contentsOf: Array("data".utf8))
+    put32(bytes)
+    var pcm = [Int16](repeating: 0, count: samples.count)
+    for i in samples.indices { pcm[i] = Int16(max(-1, min(1, samples[i])) * 32767) }
+    pcm.withUnsafeBufferPointer { data.append(UnsafeBufferPointer(start: UnsafeRawPointer($0.baseAddress!).assumingMemoryBound(to: UInt8.self), count: samples.count * 2)) }
+    return data
+  }
+}
+
+/// Sotto's local vault: every take is on disk before anything else happens to it (ADR 0083
+/// boundaries, ADR 0037). Audio and words stay in this folder, for seven days.
+///
+/// The folder is always passed in, so tests use a temporary one.
+public struct TakeStore: Sendable {
+  public static let retention: TimeInterval = 7 * 24 * 60 * 60
+
+  public let folder: URL
+
+  public init(folder: URL) {
+    self.folder = folder
+  }
+
+  public static func newId(at date: Date = Date()) -> String {
+    let stamp = ISO8601DateFormatter().string(from: date).replacingOccurrences(of: "-", with: "").replacingOccurrences(of: ":", with: "")
+    return "\(stamp)-\(UUID().uuidString.prefix(8).lowercased())"
+  }
+
+  private func audioURL(_ id: String) -> URL { folder.appendingPathComponent("\(id).wav") }
+  private func recordURL(_ id: String) -> URL { folder.appendingPathComponent("\(id).json") }
+
+  private var encoder: JSONEncoder {
+    let e = JSONEncoder()
+    e.dateEncodingStrategy = .iso8601
+    e.outputFormatting = [.prettyPrinted, .sortedKeys]
+    return e
+  }
+
+  private var decoder: JSONDecoder {
+    let d = JSONDecoder()
+    d.dateDecodingStrategy = .iso8601
+    return d
+  }
+
+  /// Writes the audio, then the record. Throws if either fails, so no take is read before it is safe.
+  @discardableResult
+  public func save(samples: [Float], mode: TakeMode, at date: Date = Date()) throws -> TakeRecord {
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+    let record = TakeRecord(id: Self.newId(at: date), createdAt: date, seconds: Double(samples.count) / Double(Wav.sampleRate), mode: mode)
+    try Wav.encode(samples).write(to: audioURL(record.id), options: [.atomic])
+    try update(record)
+    return record
+  }
+
+  public func update(_ record: TakeRecord) throws {
+    try encoder.encode(record).write(to: recordURL(record.id), options: [.atomic])
+  }
+
+  /// Newest first.
+  public func recent(limit: Int = 10) -> [TakeRecord] {
+    let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+    return files
+      .filter { $0.pathExtension == "json" }
+      .compactMap { try? decoder.decode(TakeRecord.self, from: Data(contentsOf: $0)) }
+      .sorted { $0.createdAt > $1.createdAt }
+      .prefix(limit)
+      .map { $0 }
+  }
+
+  /// Removes takes older than the retention. Returns how many went.
+  @discardableResult
+  public func prune(now: Date = Date()) -> Int {
+    var removed = 0
+    for record in recent(limit: .max) where now.timeIntervalSince(record.createdAt) > Self.retention {
+      try? FileManager.default.removeItem(at: audioURL(record.id))
+      try? FileManager.default.removeItem(at: recordURL(record.id))
+      removed += 1
+    }
+    return removed
+  }
+}
