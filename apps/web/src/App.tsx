@@ -6337,8 +6337,8 @@ export function App() {
   // The Session overview's headlines (ADR 0048 D2): computed from data the app already polls.
   // The hub's own check of this thread's code (ADR 0081). "Fix it" goes to the engine that wrote the code, and at once.
   const { proofPart, proofSheet } = useThreadProof({
-    threadId: activeThread?.worktreePath && !activeThread.autoRunId ? activeThread.id : null, changes: threadChanges.newest, trouble: threadChanges.behind ?? threadChanges.error,
-    moving: threadChanges.moving, mark: threadChanges.proofMark, busy,
+    threadId: activeThread?.worktreePath && !activeThread.autoRunId ? activeThread.id : null, files: threadChanges.files, reads: threadChanges.reads, trouble: threadChanges.behind ?? threadChanges.error,
+    moving: threadChanges.moving, lost: threadChanges.lost, mark: threadChanges.proofMark, busy,
     onFix: (text, writer) => {
       if (!activeThread) return;
       // One that was refused or stopped waits in the queue. Tapping again sends that one.

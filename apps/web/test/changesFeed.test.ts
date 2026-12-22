@@ -143,7 +143,7 @@ describe("asking", () => {
     feed.dirty("e:2");
     for (const n of [1, 2]) {
       await asked[n]!.answer({ changes: raced, mark: "e:2" });
-      expect(feed.state()).toEqual({ changes: expect.objectContaining({ revision: 1 }), newest: expect.objectContaining({ revision: 1 }), moving: true, pending: false });
+      expect(feed.state()).toEqual({ changes: expect.objectContaining({ revision: 1 }), files: 1, moving: true, pending: false, reads: 1 + n, lost: false });
       await vi.advanceTimersByTimeAsync(400);
     }
     await asked[3]!.answer({ changes: raced, mark: "e:2" });
@@ -171,7 +171,54 @@ describe("asking", () => {
     expect(feed.state().moving).toBe(true);
     // Nothing changed after all.
     await asked[2]!.answer({ changes: null, mark: "e:3" });
-    expect(feed.state()).toMatchObject({ moving: false, newest: { revision: 2 } });
+    expect(feed.state()).toMatchObject({ moving: false, files: 2 });
+  });
+
+  it("counts what it read at a newer moment, also when Git sees the same files", async () => {
+    const { feed, asked } = setup();
+    feed.wake();
+    await asked[0]!.answer({ changes: pub(1, ["a"]), mark: "e:1" });
+    feed.live(true);
+    feed.hello("e:1");
+    expect(feed.state().reads).toBe(1);
+    // A file that only got another upper or lower case.
+    feed.dirty("e:2");
+    await asked[1]!.answer({ changes: null, mark: "e:2" });
+    expect(feed.state()).toMatchObject({ reads: 2, moving: false, files: 1 });
+    // A new capture of the same files.
+    feed.dirty("e:3");
+    await asked[2]!.answer({ changes: pub(2, ["a"]), mark: "e:3" });
+    expect(feed.state()).toMatchObject({ reads: 3, files: 1, changes: { revision: 2 } });
+    // Coming back to a page that missed nothing.
+    await vi.advanceTimersByTimeAsync(2000);
+    feed.wake();
+    await asked[3]!.answer({ changes: null, mark: "e:3" });
+    expect(feed.state().reads).toBe(3);
+  });
+
+  it("reads again for the hub's own second look, and does not call that a change", async () => {
+    const { feed, asked } = setup();
+    feed.wake();
+    await asked[0]!.answer({ changes: pub(1, ["a"]), mark: "e:1" });
+    feed.dirty("e:2", true);
+    expect(feed.state().moving).toBe(false);
+    await asked[1]!.answer({ changes: null, mark: "e:2" });
+    expect(feed.state()).toMatchObject({ moving: false, reads: 2 });
+    // A real one that comes meanwhile counts, whatever is said after it.
+    feed.dirty("e:3", true);
+    feed.dirty("e:4");
+    expect(feed.state().moving).toBe(true);
+    feed.dirty("e:5", true);
+    await asked[2]!.answer({ changes: null, mark: "e:3" });
+    expect(feed.state().moving).toBe(true);
+    await asked[3]!.answer({ changes: null, mark: "e:5" });
+    expect(feed.state()).toMatchObject({ moving: false, reads: 4 });
+    // And one more second look while it reads is not one either.
+    feed.dirty("e:6", true);
+    feed.dirty("e:7", true);
+    await asked[4]!.answer({ changes: null, mark: "e:6" });
+    expect(feed.state().moving).toBe(false);
+    expect(asked).toHaveLength(6);
   });
 
   it("asks for readable captures when the hub dropped the newest, not when it dropped an old one", async () => {
@@ -183,11 +230,74 @@ describe("asking", () => {
     await asked[1]!.answer({ changes: pub(2, ["b"]), mark: "e:2" });
     expect(feed.ids()).toEqual(["cap-1", "cap-2"]);
     // What is shown stays for the reader. Who judges the code by it gets the newest (ADR 0081).
-    expect(feed.state()).toMatchObject({ changes: { revision: 1 }, newest: { revision: 2 }, pending: true, moving: false });
+    expect(feed.state()).toMatchObject({ changes: { revision: 1 }, files: 2, pending: true, moving: false });
     feed.gone(["cap-1"]);
     expect(asked).toHaveLength(2);
     feed.gone(["cap-2"]);
     expect(asked[2]!.q.etag).toBeNull();
+  });
+});
+
+describe("without events", () => {
+  /** What the page does while no stream is up: every 5 s. */
+  const wait = async (feed: ChangesFeed, ms: number) => {
+    for (let at = 0; at < ms; at += 5000) { await vi.advanceTimersByTimeAsync(5000); feed.ask(); }
+  };
+  const start = async () => {
+    const t = setup();
+    t.feed.wake();
+    await t.asked[0]!.answer({ changes: pub(1, ["a"]), mark: "e:1" });
+    t.feed.live(true);
+    t.feed.hello("e:1");
+    return t;
+  };
+
+  it("says that a hub that hangs does not answer, however often the page asks", async () => {
+    const { feed, asked } = await start();
+    feed.live(false);
+    await wait(feed, 20_000);
+    expect(asked).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(feed.state()).toMatchObject({ error: "The hub did not answer.", changes: { revision: 1 } });
+  });
+
+  it("knows nothing from the moment the stream broke until something was read after it", async () => {
+    const { feed, asked } = setup();
+    // Opening a page is not a break, also when the stream takes long.
+    feed.wake();
+    feed.live(false);
+    expect(feed.state().lost).toBe(false);
+    await asked[0]!.answer({ changes: pub(1, ["a"]), mark: "e:1" });
+    feed.live(true);
+    feed.dirty("e:2");
+    feed.live(false);
+    expect(feed.state().lost).toBe(true);
+    // This one was asked before the break, and may be older than what the stream could not say.
+    await asked[1]!.answer({ changes: null, mark: "e:2" });
+    expect(feed.state().lost).toBe(true);
+    await wait(feed, 5000);
+    await asked[2]!.answer({ changes: null, mark: "e:2" });
+    expect(feed.state().lost).toBe(false);
+    feed.live(true);
+    feed.live(false);
+    feed.live(false);
+    expect(feed.state().lost).toBe(true);
+    feed.live(true);
+    expect(feed.state().lost).toBe(false);
+  });
+
+  it("counts every answer, because nobody says what else moved", async () => {
+    const { feed, asked } = await start();
+    feed.live(false);
+    await wait(feed, 5000);
+    await asked[1]!.answer({ changes: null, mark: "e:1" });
+    await wait(feed, 5000);
+    await asked[2]!.answer({ changes: null, mark: "e:1" });
+    expect(feed.state().reads).toBe(3);
+    // The stream is back: it says so itself.
+    feed.live(true);
+    await wait(feed, 20_000);
+    expect(asked).toHaveLength(3);
   });
 });
 
