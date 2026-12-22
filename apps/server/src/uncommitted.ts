@@ -69,6 +69,8 @@ export interface CaptureJob {
   history?: boolean;
   /** Save the full start inventory, so later captures can compare against this one. */
   boundary?: boolean;
+  /** Also say when each file was last written, so an edit that was undone still shows. */
+  touch?: boolean;
   thread?: Baseline;
   turn?: Baseline;
   latest?: { dir: string };
@@ -91,6 +93,17 @@ export interface Frozen extends Identity {
   scopes: Partial<Record<HistorySide, Comparison>>;
   manifest?: string;
   log?: number;
+  touch?: Record<string, string>;
+  look?: Record<string, string>;
+}
+/** One exact state of a checkout's code (ADR 0081). */
+export interface CodeState {
+  /** Every path, mode and content that Git does not ignore. A commit of the same content keeps it. */
+  manifest: string;
+  /** One value per file that moves with every write to it. */
+  touch: Record<string, string>;
+  /** Mode, size and change time per file: what a faithful copy has as well. */
+  look: Record<string, string>;
 }
 
 const changed = () => new GitError(409, "Checkout changed. Reload Changes before trying again.");
@@ -214,6 +227,7 @@ export class Reviews {
   private pinned = new Map<string, number>();
   private pinnedBytes = 0;
   private boundaries: Promise<unknown> = Promise.resolve();
+  private codes: Promise<unknown> = Promise.resolve();
   private reserved = 0;
   private jobs = 0;
   private waiting: (() => void)[] = [];
@@ -373,24 +387,39 @@ export class Reviews {
    * at a time with their own reservation, so open reviews cannot starve the history of a turn.
    */
   boundary(s: Selection, job: CaptureJob): Promise<{ dir: string; frozen: Frozen }> {
-    const next = this.boundaries.then(async () => {
-      await this.ready;
-      for (let attempt = 1; ; attempt++) {
-        if (this.pinnedBytes + EXTENDED > this.historyBudget) throw new GitError(507, HISTORY_FULL);
-        const dir = await fs.mkdtemp(path.join(this.root, this.prefix + process.pid + "-"));
-        mine.add(dir);
-        try {
-          return { dir, frozen: await scan(s, dir, undefined, undefined, { ...job, history: true, boundary: true }) };
-        } catch (e) {
-          await this.drop(dir);
-          // An editor or a build may still be settling. A refusal would not change by asking again.
-          if (attempt >= 4 || !(e instanceof GitError) || !/retry/i.test(e.message)) throw e;
-          await new Promise(resolve => setTimeout(resolve, 120 * attempt));
-        }
-      }
-    });
+    const next = this.boundaries.then(() => this.whole(s, job, () => {
+      if (this.pinnedBytes + EXTENDED > this.historyBudget) throw new GitError(507, HISTORY_FULL);
+    }));
     this.boundaries = next.catch(() => undefined);
     return next;
+  }
+
+  /** What the code is right now, by the same capture. Nothing is kept, and no turn waits for it. */
+  code(s: Selection): Promise<CodeState> {
+    const next = this.codes.then(async () => {
+      const { dir, frozen } = await this.whole(s, { touch: true });
+      await this.discard(dir);
+      return { manifest: frozen.manifest!, touch: frozen.touch!, look: frozen.look! };
+    });
+    this.codes = next.catch(() => undefined);
+    return next;
+  }
+
+  private async whole(s: Selection, job: CaptureJob, admit?: () => void): Promise<{ dir: string; frozen: Frozen }> {
+    await this.ready;
+    for (let attempt = 1; ; attempt++) {
+      admit?.();
+      const dir = await fs.mkdtemp(path.join(this.root, this.prefix + process.pid + "-"));
+      mine.add(dir);
+      try {
+        return { dir, frozen: await scan(s, dir, undefined, undefined, { ...job, history: true, boundary: true }) };
+      } catch (e) {
+        await this.drop(dir);
+        // An editor or a build may still be settling. A refusal would not change by asking again.
+        if (attempt >= 4 || !(e instanceof GitError) || !/retry/i.test(e.message)) throw e;
+        await new Promise(resolve => setTimeout(resolve, 120 * attempt));
+      }
+    }
   }
 
   async discard(dir: string) {

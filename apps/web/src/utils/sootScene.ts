@@ -107,7 +107,7 @@ export interface TurnVerdict {
  * What stays in the slot when the turn is over: a question that waits for Luka, checks that really
  * passed, or CI that is still open or failed. Everything else ends as it always did.
  */
-export function turnVerdict(id: string, meta: MessageMetadata, waits: "question" | "plan" | null): TurnVerdict | null {
+export function turnVerdict(id: string, meta: MessageMetadata, waits: "question" | "plan" | null, hubChecks = false): TurnVerdict | null {
   if (meta.error || meta.interrupted || meta.cancelled || meta.pending) return null;
   if (waits) return { scene: { kind: "needs", subject: id, event: `${id}:needs` }, label: "Needs you", note: waits === "plan" ? "Plan waiting for your approval" : "Paused until you answer", tone: null };
   if (meta.questions?.length) return null;
@@ -118,7 +118,8 @@ export function turnVerdict(id: string, meta: MessageMetadata, waits: "question"
   }
   const checks = meta.runSummary?.checks ?? [];
   if (checks.some((check) => check.status !== "passed") || unresolvedFailures(meta.activity ?? []).some((item) => checkName(item))) return null;
-  if (!ci && !checks.length) return null;
+  // In a folder of its own the hub runs the check and says so: an engine's own run is no verdict there.
+  if (!ci && (hubChecks || !checks.length)) return null;
   const local = [...new Set(checks.map((check) => check.label))].join(", ");
   return {
     scene: { kind: "success", subject: id, event: `${id}:passed` },

@@ -1294,6 +1294,12 @@ exports[`thread, run, Tidy and handoff route parity with the inline handlers (AD
   "GET /api/threads/:id/commands",
   "POST /api/threads/:id/commands",
   "GET /api/commands/:id/output",
+  "POST /api/commands/:id/stop",
+  "GET /api/threads/:id/proof",
+  "POST /api/threads/:id/proof/run",
+  "POST /api/threads/:id/proof/stop",
+  "POST /api/threads/:id/proof/confirm",
+  "GET /api/findings",
 ]
 `;
 

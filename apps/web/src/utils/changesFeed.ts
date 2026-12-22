@@ -13,6 +13,14 @@ export interface Shown {
 export interface FeedState extends Shown {
   /** A newer publication with different content is ready. */
   pending: boolean;
+  /** Grows when the newest publication, shown or held back, has other files in it. 0: none is here. */
+  files: number;
+  /** The hub said that the folder moved, and what it holds now is not here yet. */
+  moving: boolean;
+  /** Grows with each answer about a newer moment, also when Git sees the same files in it. */
+  reads: number;
+  /** The events broke off and nothing was read since, so nobody knows whether the folder moved. */
+  lost: boolean;
   /** Why the newest state is not known, while an older one stays on screen for the reader. */
   behind?: string;
 }
@@ -78,6 +86,12 @@ export class ChangesFeed {
   private races = 0;
   private reading = false;
   private pending = false;
+  private moving = false;
+  private files = 0;
+  private reads = 0;
+  private streaming = false;
+  /** The last request from before the events broke off. */
+  private brokeAt: number | undefined;
   private stopped = false;
   private branch = false;
   private adopting = 0;
@@ -91,7 +105,8 @@ export class ChangesFeed {
   state(): FeedState {
     const error = this.pending || this.reading ? this.shown.error : this.newest.error;
     return {
-      changes: this.shown.changes, ...(error ? { error } : {}), pending: this.pending,
+      changes: this.shown.changes, ...(error ? { error } : {}), pending: this.pending, files: this.files,
+      moving: this.moving, reads: this.reads, lost: this.brokeAt !== undefined,
       ...(this.newest.error && this.newest.error !== error ? { behind: this.newest.error } : {})
     };
   }
@@ -122,9 +137,29 @@ export class ChangesFeed {
     void this.request();
   }
 
-  /** The folder moved to this mark. A null mark means the hub is polling, so always look. */
-  dirty(mark: ChangesMark) {
+  /** Whether events arrive. A page that just opened has not lost any. */
+  live(on: boolean) {
+    if (this.stopped || on === this.streaming) return;
+    this.streaming = on;
+    this.brokeAt = on ? undefined : this.serial;
+    this.emit();
+  }
+
+  /** While no events arrive, the page asks. One still out keeps its deadline, or a hub that hangs never shows. */
+  ask() {
+    if (!this.streaming && !this.current) this.wake();
+  }
+
+  /**
+   * The folder moved to this mark. A null mark means the hub is polling, so always look. A reread
+   * is the hub looking once more without having seen anything: worth a request, not a change.
+   */
+  dirty(mark: ChangesMark, reread = false) {
     if (this.stopped) return;
+    if (!reread && !this.moving && behindMark(this.mark, mark)) {
+      this.moving = true;
+      this.emit();
+    }
     if (this.current) this.wanted = mark;
     else if (behindMark(this.mark, mark)) void this.request();
   }
@@ -164,6 +199,8 @@ export class ChangesFeed {
       const changes = answer.changes ?? this.newest.changes;
       if (!changes) throw new Error("Changes unavailable");
       if (answer.changes) this.opts.check(answer.changes);
+      if (!this.streaming || behindMark(this.mark, answer.mark)) this.reads++;
+      if (this.brokeAt !== undefined && ticket > this.brokeAt) this.brokeAt = undefined;
       this.mark = answer.mark;
       this.etag = answer.etag;
       if (changes.raced && this.newest.changes?.uncommitted) {
@@ -186,6 +223,7 @@ export class ChangesFeed {
         clearTimeout(this.retry);
       }
       this.end();
+      this.moving &&= this.wanted !== undefined && behindMark(this.mark, this.wanted);
       await this.arrive({ changes }, inherited);
       // A capture that lost a race with a writer says so. Nothing else may come to correct it.
       if (changes.error) this.again();
@@ -227,6 +265,7 @@ export class ChangesFeed {
       next = { changes: old };
       this.etag = null;
     }
+    if (!old || !sameContent(old, next.changes)) this.files++;
     this.newest = next;
     const held = this.shown.changes;
     if (held && !explicit && (this.reading || this.pending)) {

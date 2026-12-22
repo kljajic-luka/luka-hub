@@ -41,13 +41,13 @@ import { MessageSearchStore } from "./infra/db/messageSearch.js";
 import { withoutDeletedOutputs } from "./infra/db/replyOutputs.js";
 import { type AddRunOutputInput, migrateRunOutputs, type RunOutputKind, type RunOutputRecord, RunOutputStore } from "./infra/db/runOutputs.js";
 export type { RunOutputKind, RunOutputRecord };
+import { ProofStore } from "./infra/db/proofs.js";
 import { CHAT_SEND_IDEMPOTENCY_SCHEMA, isClientSendId, readChatSend, recordChatSend, type ChatSendRecord } from "./infra/db/chatSends.js";
 export { isClientSendId, type ChatSendRecord };
 import {
   ATTACHMENT_DRAFTS_SCHEMA,
   AttachmentDraftStore,
-  deleteThreadDraftRecords,
-  deleteWorkspaceDraftRecords,
+  deleteThreadDraftRecords, deleteWorkspaceDraftRecords,
   type AttachmentDraftStoreOptions
 } from "./attachments/draftStore.js";
 import { ATTACHMENT_QUEUE_SCHEMA, AttachmentQueueStore } from "./attachments/queueStore.js";
@@ -773,6 +773,7 @@ export class HubDatabase {
   private txDepth = 0;
   private handoffStore?: HandoffStore;
   private messageSearchStore?: MessageSearchStore;
+  private proofStore?: ProofStore;
   private changeHistoryStore?: ChangeHistoryStore;
   private threadStateStore?: ThreadStateStore;
   private findingStore: FindingStore | null = null;
@@ -834,35 +835,34 @@ export class HubDatabase {
 
   /** The auto-run finding queue (ADR 0032, slice 2) on this database. */
   get findings(): FindingStore {
-    this.findingStore ??= new FindingStore(this.db, (fn) => this.withWriteTx(fn));
-    return this.findingStore;
+    return (this.findingStore ??= new FindingStore(this.db, (fn) => this.withWriteTx(fn)));
   }
 
   /** Project company proposals (ADR 0045), apart from the hub's own auto-run queue. */
   get companyFindings(): CompanyFindingStore {
-    this.companyFindingStore ??= new CompanyFindingStore(this.db, (fn) => this.withWriteTx(fn));
-    return this.companyFindingStore;
+    return (this.companyFindingStore ??= new CompanyFindingStore(this.db, (fn) => this.withWriteTx(fn)));
   }
 
   /** End-to-end auto-run outcomes & yield metrics (ADR 0032, slice 5). */
   get outcomes(): OutcomeStore {
-    this.outcomeStore ??= new OutcomeStore(this.db, (fn) => this.withWriteTx(fn));
-    return this.outcomeStore;
+    return (this.outcomeStore ??= new OutcomeStore(this.db, (fn) => this.withWriteTx(fn)));
   }
 
   /** Versioned lesson evaluation, activation & rollback (ADR 0032, slice 6). */
   get lessonGovernance(): LessonGovernanceStore {
-    this.lessonGovernanceStore ??= new LessonGovernanceStore(this.db, (fn) => this.withWriteTx(fn), this.outcomes);
-    return this.lessonGovernanceStore;
+    return (this.lessonGovernanceStore ??= new LessonGovernanceStore(this.db, (fn) => this.withWriteTx(fn), this.outcomes));
   }
 
   /** Versioned thread state written by turn-card ops (ADR 0041). */
   get threadStates(): ThreadStateStore {
-    this.threadStateStore ??= new ThreadStateStore(this.db, (fn) => this.withWriteTx(fn));
-    return this.threadStateStore;
+    return (this.threadStateStore ??= new ThreadStateStore(this.db, (fn) => this.withWriteTx(fn)));
   }
 
-  /** Five-state thread status (ADR 0048 A5). */
+  /** Each project's own check and what it proved (ADR 0081). */
+  get proofs(): ProofStore {
+    return (this.proofStore ??= new ProofStore(this.db, (fn) => this.withWriteTx(fn)));
+  }
+
   /** End-of-Walk Say-Back cards (ADR 0042 decision 8). */
   get walkCaptures(): WalkCaptureStore {
     return (this.walkCaptureStore ??= new WalkCaptureStore(this.db));

@@ -61,7 +61,10 @@ export function holdReviews(client: string, ids: string[], parked = false): Prom
 export interface ChangesEvents {
   /** The stream is up. Anything that happened before it is in the mark. */
   hello: (mark: ChangesMark) => void;
-  dirty: (mark: ChangesMark) => void;
+  /** `reread`: the hub only looks once more, in case it missed something. */
+  dirty: (mark: ChangesMark, reread: boolean) => void;
+  /** The newest moment of the thread's proof state (ADR 0081), said again with every heartbeat. */
+  proof: (mark: string) => void;
   /** Whether events are arriving right now. While they are not, the page has to ask. */
   live: (on: boolean) => void;
 }
@@ -89,11 +92,12 @@ export async function followChanges(
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       for await (const frame of readSseFrames(res, visit.signal, CHANGES_STALL_MS)) {
         const type = frame.type as string;
+        if (typeof frame.data.proof === "string") on.proof(frame.data.proof);
         if (type === "hello") {
           failures = 0;
           on.live(true);
           on.hello((frame.data.mark as ChangesMark) ?? null);
-        } else if (type === "git_dirty") on.dirty((frame.data.mark as ChangesMark) ?? null);
+        } else if (type === "git_dirty") on.dirty((frame.data.mark as ChangesMark) ?? null, frame.data.reread === true);
       }
     } catch {
       // Reconnect below. The page keeps what it shows and asks for the latest by itself.

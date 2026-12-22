@@ -163,11 +163,12 @@ describe("turn anatomy (ADR 0048 C1)", () => {
     }
   });
 
-  it("puts Worked for, the clock, files and checks in the run footer", () => {
+  it("puts Worked for, the clock and files in the run footer", () => {
     const html = renderTurn("normal", fortyToolMetadata());
     expect(/Worked for 4m 12s · [^<]+ · 2 files/.test(html)).toBe(true);
     has(html, '<span class="text-diff-add-fg">+52</span>');
-    has(html, "tests ✓");
+    // What the engine says about its own tests is no proof (ADR 0081); the hub's check has its own place.
+    hasNot(html, "tests ✓");
     has(html, "Review changes");
     // Normal folds the session summary card into the footer.
     hasNot(html, "Session summary");
@@ -177,7 +178,6 @@ describe("turn anatomy (ADR 0048 C1)", () => {
     expect(runFooterParts({ kind: "stopped", workedMs: 63_000, clock: "11:42", files: [] }).lead).toBe("Stopped after 1m 3s");
     expect(runFooterParts({ kind: "failed", workedMs: 500, clock: "11:42", files: [] }).lead).toBe("Failed");
     expect(runFooterParts({ kind: "finished", workedMs: null, clock: "11:42", files: [] }).lead).toBe("Finished");
-    expect(runFooterParts({ kind: "finished", workedMs: 1, clock: "", files: [], checks: [{ label: "tests", status: "failed" }] }).checks).toBe("tests failed");
     expect(formatSpan(3_725_000)).toBe("1h 2m");
   });
 

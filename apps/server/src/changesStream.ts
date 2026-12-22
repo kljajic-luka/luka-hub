@@ -5,7 +5,9 @@ import type { CheckoutWatch, CheckoutWatches } from "./checkoutWatch.js";
 /**
  * The idle half of `git_dirty` (ADR 0058, slice 4). A run already reports its edits on its own
  * stream. This one covers everything else that changes a visible folder, in the same format:
- * `hello` once with the current mark, then `git_dirty` with each new one.
+ * `hello` once with the current mark, then `git_dirty` with each new one, and `reread` in it when
+ * the watch only looks again to be sure, as it does once a minute. It also says when the
+ * hub's own check of the thread moved, because that can start on another device.
  */
 export interface ChangesStreamOptions {
   watches: CheckoutWatches;
@@ -13,6 +15,8 @@ export interface ChangesStreamOptions {
   /** The folder this page shows right now. Asked again whenever the thread may have moved. */
   folder: () => Promise<string | null>;
   onThread: (fn: () => void) => () => void;
+  /** Which moment of the thread's proof state is the newest (ADR 0081), and when that may have moved. */
+  proof: { mark: () => string | null; onMove: (fn: () => void) => () => void };
 }
 
 export function streamChanges(c: Context, opts: ChangesStreamOptions) {
@@ -36,7 +40,7 @@ export function streamChanges(c: Context, opts: ChangesStreamOptions) {
       if (closed || next === watch) return false;
       stop();
       watch = next;
-      stop = next?.subscribe(() => write("git_dirty", { mark: next.mark() })) ?? (() => {});
+      stop = next?.subscribe((reread) => write("git_dirty", { mark: next.mark(), ...(reread ? { reread } : {}) })) ?? (() => {});
       return true;
     };
     let looking: Promise<unknown> = Promise.resolve();
@@ -48,12 +52,20 @@ export function streamChanges(c: Context, opts: ChangesStreamOptions) {
 
     const aborted = new Promise<void>((resolve) => stream.onAbort(() => { closed = true; resolve(); }));
     await follow();
-    write("hello", { mark: mark() });
+    let told = opts.proof.mark();
+    const proof = () => { const now = opts.proof.mark(); return now ? { proof: now } : {}; };
+    write("hello", { mark: mark(), ...proof() });
     const off = opts.onThread(look);
-    const heartbeat = setInterval(() => { write("ping", {}); look(); }, opts.heartbeatMs);
+    const offProof = opts.proof.onMove(() => {
+      const now = opts.proof.mark();
+      if (now !== told) write("proof", { proof: (told = now) });
+    });
+    // It says the mark again, so an event that got lost costs one heartbeat at most.
+    const heartbeat = setInterval(() => { write("ping", proof()); look(); }, opts.heartbeatMs);
     await aborted;
     clearInterval(heartbeat);
     off();
+    offProof();
     stop();
   });
 }

@@ -1,14 +1,16 @@
-Jumpstart 01 (ADR 0081): the hub runs each project's own check after a turn, ties the result to the exact code and shows Proven, Failed, Unchecked or Needs recheck. Newest Opus, high effort. Kickoff below.
+Jumpstart 02 (ADR 0081): the hub's merge buttons follow the proof state. An unproven merge is held on the server in both merge routes, Continue anyway is recorded, and a change of engine carries the result along. Newest Opus, high effort. Kickoff below.
 
-Session title: Jumpstart 01 · Hub-run check
+Session title: Jumpstart 02 · Proof opens the door
 Section: 8 · Jumpstart
 
-Start from fresh `origin/main` in a worktree. Read ADR 0081, then "Slice 01 in detail" and "How every slice runs" in `docs/ideas/2026-12-22-jumpstart-plan.md`, `apps/server/src/modules/turns/finalize.ts`, `apps/server/src/commandRuns.ts`, `apps/server/src/uncommitted.ts`, `apps/server/src/changeHistory.ts`, `apps/server/src/checkSurfaces.ts`, `apps/server/src/projects.ts` and `apps/web/src/components/thread/RunFooter.tsx`. Search `docs/LESSONS.md` and `docs/archive/lessons-log.md` for worktree and watcher.
+Start from fresh `origin/main` in a worktree. Read ADR 0081, then the slice 02 row, "Slice 01 in detail" and "How every slice runs" in `docs/ideas/2026-12-22-jumpstart-plan.md`. Then read `apps/server/src/modules/proof/` (`service.ts`, `view.ts`, `copy.ts`), `apps/server/src/modules/worktrees/routes.ts` (`/api/git/merge`), `apps/server/src/modules/repos/prRoutes.ts` (`/api/git/pr/merge`), `apps/server/src/handoff/service.ts` and `apps/web/src/components/inspector/ChangesFinish.tsx`.
 
-1. Write the planted faults from the plan as tests first and show them red.
-2. Build the seven points of slice 01, nothing from slice 02: this slice shows the state and holds nothing back.
-3. Rehearse the planted faults on a throwaway project with a throwaway hub (`ops/qa/hub.mjs`, whose engines are fakes). Then run one real editing turn per engine Luka is signed in to, on a scratch hub started like `ops/qa/rehearsals/measure-and-clock.mjs`. Name any engine that was not tested.
-4. Bring one compact before and after of the finished line on Mac and phone width.
-5. Stop here if the state is wrong even once. A false Proven is worse than none.
+1. Write the planted faults as tests first and show them red. In both routes: a merge that is Failed, Unchecked, Needs recheck or Checking, a merge called without the button, code that changes between the state and the merge, a pull request whose head is not the proven code, and an override that leaves no record.
+2. Hold an unproven merge on the server in both routes, for the exact code that would be merged. A held merge starts the check when the last run took over 60 seconds and so waited for a tap.
+3. **Continue anyway** is there every time, with one tap more. It is recorded and shows in the thread and in the handoff brief. An engine and a plan that runs by itself never get it.
+4. A project without a confirmed check is not held if it exists today. A new project is held from the start. A check that passed but uses a kind of tool the hub cannot vouch for yet (`kinds.ts`, for example Swift in Mali Ritam until slice 03, or a project with pnpm) is Unchecked too: ask Luka with a card whether that holds a merge.
+5. A change of engine is never held. The brief carries the hub's result, the command and the first failing lines.
+6. Rehearse the faults on a throwaway project and hub, with a local bare repository and a fake `gh`. Merge nothing real.
+7. Bring one compact before and after of the merge step on Mac and phone width.
 
-Do not touch Mali Ritam or this repository's own check in this slice. At the end follow "How every slice runs" and write the Jumpstart 02 kickoff here.
+Decide what to say when the thread's branch is behind `main`: the proof covers the thread's code, not the merged result. Do not touch Mali Ritam or this repository's own check in this slice. A turn and a check start about 40 processes in a test, so test the hold itself without a hub where you can (`bench` in `test/proofHub.ts`), and compare the time of the whole suite with and without your new files. Stop here if a merge gets through unproven and unrecorded even once. At the end follow "How every slice runs" and write the Jumpstart 03 kickoff here.

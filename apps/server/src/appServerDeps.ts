@@ -33,6 +33,15 @@ export interface AppServerDeps extends BaseServerDeps {
   repoGuard?: RepoGuardStore;
   /** Settings for commands Luka runs from a thread (ADR 0054). */
   commands?: CommandRunnerOptions;
+  /** The hub-run check of a project (ADR 0081; tests). */
+  proof?: {
+    /** A check that runs longer than this is stopped, and says nothing about the code. */
+    timeoutMs?: number;
+    /** A check whose last run took longer than this waits for a tap. */
+    longMs?: number;
+    /** Where the private copies a check runs in are made. Default: a folder of this hub in the system's temporary one. */
+    copies?: string;
+  };
   toolsMonitor?: PersonalToolsMonitor;
   /** Optional runtime/test provider for active CLI versions and model ids when evaluating cached capabilities. */
   resolveAttachmentIdentities?: () =>

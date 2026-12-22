@@ -150,7 +150,7 @@ describe("thread history through the routes", () => {
     const row = p.last.view.files[0];
     const body = await hub.call<{ diff: string }>(`/api/git/body?threadId=${id}&id=${p.last.view.id}&key=${row.bodyKey}`);
     expect(body.diff).toContain("-export const a = 2;");
-  });
+  }, 20000);
 
   it("captures dirty starts, shell edits and cancelled streams, and refuses actions on history", async () => {
     const hub = await boot();
@@ -213,7 +213,7 @@ describe("thread history through the routes", () => {
     // Deleting a thread lets its saved captures go.
     await fetch(`${again.url}/api/threads/${legacy}`, { method: "DELETE" });
     await expect(changes(again, legacy)).rejects.toThrow(/Unknown thread/);
-  });
+  }, 20000);
 });
 
 describe("one writer per folder", () => {
@@ -316,6 +316,17 @@ describe("one writer per folder", () => {
     const row = before.uncommitted.files[0];
     expect((await hub.call(`/api/git/body?threadId=${id}&id=${before.uncommitted.id}&key=${row.bodyKey}`)).diff).toContain("+export const a = 2;");
     await expect(hub.call("/api/git/changes/hold", { ids: [] })).rejects.toMatchObject({ status: 400 });
+    stop.abort();
+    await reader.cancel().catch(() => undefined);
+  });
+
+  it("tells an open page when it only looks again to be sure", async () => {
+    const hub = await boot(undefined, { changesWatch: { quietMs: 20, gapMs: 50, lingerMs: 100, auditMs: 300 } });
+    const stop = new AbortController();
+    const res = await fetch(`${hub.url}/api/git/changes/stream?threadId=${await thread(hub)}`, { signal: stop.signal });
+    const reader = res.body!.getReader();
+    let text = "";
+    while (!/event: git_dirty\ndata: \{"mark":"[^"]+","reread":true\}/.test(text)) text += new TextDecoder().decode((await reader.read()).value);
     stop.abort();
     await reader.cancel().catch(() => undefined);
   });

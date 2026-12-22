@@ -11,7 +11,8 @@ interface RunFooterProps {
   workedMs: number | null | undefined;
   finishedAtMs: number;
   files: readonly FooterFile[];
-  checks?: ReadonlyArray<{ label: string; status: string }>;
+  /** What the hub's own check says about the code (ADR 0081), on the last reply only. */
+  proof?: ReactNode;
   onReviewChanges?: () => void;
   /** Offered on the last reply until the thread has been distilled. */
   onSaveWhatWeLearned?: () => void;
@@ -31,14 +32,15 @@ const dot = <span aria-hidden className="mx-[7px]">·</span>;
 
 /**
  * The run footer (ADR 0048 C1, report 5.3): "Worked for 4m 12s · 11:42 · 2 files +52 −11"
- * with Review changes. 12/15 meta, tabular numbers; checks read "tests ✓" in success text.
+ * with Review changes. 12/15 meta, tabular numbers. What an engine says about its own tests is
+ * not here: the hub's check is (`proof`).
  */
 export function RunFooter({
-  expanded, onToggle, kind, workedMs, finishedAtMs, files, checks, onReviewChanges, onSaveWhatWeLearned, distilling = false,
+  expanded, onToggle, kind, workedMs, finishedAtMs, files, proof, onReviewChanges, onSaveWhatWeLearned, distilling = false,
   calm = false, who, whoTitle, actions
 }: RunFooterProps) {
   const now = Date.now();
-  const parts = runFooterParts({ kind, workedMs, clock: formatClock(finishedAtMs, Math.max(now, finishedAtMs)), files, checks });
+  const parts = runFooterParts({ kind, workedMs, clock: formatClock(finishedAtMs, Math.max(now, finishedAtMs)), files });
   const finished = finishedLine(kind, finishedAtMs, Math.max(now, finishedAtMs));
   const sep = calm ? dot : " · ";
   const stamp = (
@@ -59,12 +61,6 @@ export function RunFooter({
             <LineTotals additions={parts.add} deletions={parts.del} partial={parts.partial} />
           </>
         )}
-        {parts.checks && (
-          <>
-            {sep}
-            <span className={parts.checksOk ? "text-success-fg" : "text-danger-fg"}>{parts.checks}</span>
-          </>
-        )}
       </time>
   );
   return (
@@ -82,6 +78,7 @@ export function RunFooter({
           <span className="sr-only">Activity</span>
         </button>
       ) : stamp}
+      {proof}
       <span className={calm ? "ml-auto flex items-center gap-[7px]" : "ml-auto flex items-center gap-1"}>
         {onSaveWhatWeLearned && !calm && (
           <button type="button" disabled={distilling} onClick={onSaveWhatWeLearned} className="btn btn-ghost btn-sm hit-44">

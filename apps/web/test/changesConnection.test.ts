@@ -10,7 +10,7 @@ class Page extends EventTarget {
   show(on: boolean) { this.visibilityState = on ? "visible" : "hidden"; this.dispatchEvent(new Event("visibilitychange")); }
 }
 let page: Page;
-let opened: { send: (event: string, mark: string | null) => void; end: () => void; closed: () => boolean }[];
+let opened: { send: (event: string, mark: string | null, more?: { proof?: string; reread?: boolean }) => void; end: () => void; closed: () => boolean }[];
 const settle = () => vi.advanceTimersByTimeAsync(0);
 
 beforeEach(() => {
@@ -25,7 +25,7 @@ beforeEach(() => {
     const body = new ReadableStream<Uint8Array>({ start: (c) => { out = c; }, cancel: () => { closed = true; } });
     init.signal?.addEventListener("abort", () => { closed = true; });
     opened.push({
-      send: (event, mark) => out.enqueue(new TextEncoder().encode(`event: ${event}\ndata: ${JSON.stringify({ mark })}\n\n`)),
+      send: (event, mark, more) => out.enqueue(new TextEncoder().encode(`event: ${event}\ndata: ${JSON.stringify({ mark, ...more })}\n\n`)),
       end: () => out.close(), closed: () => closed
     });
     return new Response(body, { status: 200 });
@@ -37,7 +37,7 @@ function follow() {
   const seen: string[] = [];
   const stop = new AbortController();
   const done = followChanges({ workspaceId: "w", threadId: "t" }, {
-    hello: (m) => seen.push(`hello ${m}`), dirty: (m) => seen.push(`dirty ${m}`), live: (on) => seen.push(`live ${on}`)
+    hello: (m) => seen.push(`hello ${m}`), dirty: (m, reread) => seen.push(`${reread ? "reread" : "dirty"} ${m}`), proof: (m) => seen.push(`proof ${m}`), live: (on) => seen.push(`live ${on}`)
   }, stop.signal);
   return { seen, stop, done };
 }
@@ -57,6 +57,31 @@ describe("the change stream", () => {
     await done;
     expect(opened[0]!.closed()).toBe(true);
     expect(page.listeners).toBe(0);
+  });
+
+  it("tells a file that moved from the hub reading once more", async () => {
+    const { seen, stop, done } = follow();
+    await settle();
+    opened[0]!.send("git_dirty", "e:2", { reread: true });
+    opened[0]!.send("git_dirty", "e:3");
+    await settle();
+    expect(seen).toEqual(["reread e:2", "dirty e:3"]);
+    stop.abort();
+    await settle();
+    await done;
+  });
+
+  it("passes on where the hub's own check stands, whatever the event", async () => {
+    const { seen, stop, done } = follow();
+    await settle();
+    opened[0]!.send("hello", "e:1", { proof: "p:1" });
+    opened[0]!.send("proof", null, { proof: "p:2" });
+    opened[0]!.send("ping", null, { proof: "p:2" });
+    await settle();
+    expect(seen.filter((what) => what.startsWith("proof"))).toEqual(["proof p:1", "proof p:2", "proof p:2"]);
+    stop.abort();
+    await settle();
+    await done;
   });
 
   it("replaces a stream that is open and silent, and one that broke", async () => {

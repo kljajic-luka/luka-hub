@@ -82,7 +82,9 @@ export class CheckoutWatch {
   readonly epoch = randomUUID().slice(0, 8);
   private seq = 0;
   private state: "starting" | "watching" | "polling" | "stopped" = "starting";
-  private readonly listeners = new Set<() => void>();
+  private readonly listeners = new Set<(reread: boolean) => void>();
+  /** Something happened here since the last notification, as far as this watch knows. */
+  private happened = false;
   private handles: FSWatcher[] = [];
   private canary = "";
   private heard: (() => void) | undefined;
@@ -98,10 +100,13 @@ export class CheckoutWatch {
   private skip = new Set<string>();
   private gitDir = "";
   private commonDir = "";
+  /** An event of the folder itself comes under this name, like one of an entry that is called the same. */
+  private readonly own: string;
+  private namesake = false;
   ready: Promise<void> = Promise.resolve();
 
   constructor(readonly key: string, readonly cwd: string, private readonly opts: Settings,
-    private readonly events: { stopped: () => void; disturbed: () => void }) {}
+    private readonly events: { stopped: () => void; disturbed: () => void }) { this.own = path.basename(cwd); }
 
   get mode() { return this.state; }
   /** A getter, because the state can change across an await. */
@@ -145,6 +150,7 @@ export class CheckoutWatch {
     // Added last: the stream that delivers this one already carries every watch above.
     add(canary, false, () => this.heard?.());
     await this.prove();
+    await this.hasNamesake();
     if (this.over) return;
     this.state = "watching";
     this.steady = setInterval(() => void this.audit(), this.opts.auditMs);
@@ -175,7 +181,7 @@ export class CheckoutWatch {
     try {
       if (await checkoutKey(this.cwd) !== this.key) throw new Error("replaced");
       await this.prove();
-      this.touch();
+      this.reread();
     } catch {
       this.fail();
     }
@@ -235,6 +241,11 @@ export class CheckoutWatch {
     return this.skip.has(name + "/");
   }
 
+  /** Whether an entry has the folder's own name, or had it since the watch began: its last event is that it went. */
+  private async hasNamesake() {
+    return this.namesake ||= await fs.lstat(path.join(this.cwd, this.own)).then(() => true, () => false);
+  }
+
   private async flush() {
     this.flushTimer = undefined;
     if (this.flushing) {
@@ -249,7 +260,10 @@ export class CheckoutWatch {
     this.overflow = false;
     this.firstEventAt = 0;
     try {
-      if (overflow || await this.matters(names)) this.touch();
+      const itself = names.includes(this.own) && !(await this.hasNamesake());
+      if (overflow || await this.matters(itself ? names.filter((name) => name !== this.own) : names)) this.touch();
+      // macOS reports this of a folder that was cloned, as before each check (ADR 0081). Nothing in it changed.
+      else if (itself) this.reread();
     } catch {
       this.touch();
     } finally {
@@ -289,6 +303,12 @@ export class CheckoutWatch {
 
   /** Readers are behind from this moment. `now` skips the gap, for the hub's own turn ends and actions. */
   touch(now = false) {
+    this.happened = true;
+    this.reread(now);
+  }
+
+  /** Readers look again, only to be sure. */
+  reread(now = false) {
     if (this.state === "stopped") return;
     this.seq++;
     const wait = now ? 0 : this.notifiedAt + this.opts.gapMs - Date.now();
@@ -302,10 +322,13 @@ export class CheckoutWatch {
     clearTimeout(this.notifyTimer);
     this.notifyTimer = undefined;
     this.notifiedAt = Date.now();
-    for (const fn of [...this.listeners]) fn();
+    const reread = !this.happened;
+    this.happened = false;
+    for (const fn of [...this.listeners]) fn(reread);
   }
 
-  subscribe(fn: () => void): () => void {
+  /** `reread`: nothing is known to have happened, the reader only looks to be sure. */
+  subscribe(fn: (reread: boolean) => void): () => void {
     this.listeners.add(fn);
     clearTimeout(this.linger);
     return () => {
@@ -361,7 +384,7 @@ export class CheckoutWatches {
         stopped: () => { if (this.open.get(key) === created) this.open.delete(key); },
         disturbed: () => {
           // The shared event stream just restarted: what happened meanwhile elsewhere is unknown.
-          setTimeout(() => { for (const w of this.open.values()) if (w !== created) w.touch(); }, 60).unref();
+          setTimeout(() => { for (const w of this.open.values()) if (w !== created) w.reread(); }, 60).unref();
         }
       });
       const room = this.open.size < this.opts.limit;

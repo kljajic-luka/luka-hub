@@ -1,7 +1,8 @@
 import { spawn as nodeSpawn } from "node:child_process";
 import crypto from "node:crypto";
 import { StringDecoder } from "node:string_decoder";
-import { applyAgentGuards, type GitIdentity, type SpawnLike } from "@luka-ai-hub/core";
+import path from "node:path";
+import { applyAgentGuards, blockedGhConfigDir, BLOCKED_PUSH_SCHEME, type GitIdentity, type SpawnLike } from "@luka-ai-hub/core";
 import { killProcessGroup } from "./autoRun/agentTurn.js";
 
 /**
@@ -94,15 +95,74 @@ export interface CommandEnvOptions {
   claudeConfigDir?: string;
 }
 
+/** What closes every push of a project's check. */
+export interface CheckGuard {
+  /** Every address its Git config could push to. */
+  addresses: string[];
+  /** Git settings that close this repository's own remotes, the Git folders they hold for, and its
+   *  folders, which nothing pushes into either. */
+  closed: { rules: string; repositories: string[]; folders: string[] };
+  /** A pre-push hook that refuses this project's own pushes. */
+  noPush: string;
+  /** An empty folder, where a shell finds no profile. */
+  empty: string;
+  /** What else its copy needs. */
+  env: Record<string, string>;
+}
+
 const KEEP_ENV = /^(?:HOME|USER|LOGNAME|PATH|SHELL|TMPDIR|LANG|LC_\w+|SSH_AUTH_SOCK|DEVELOPER_DIR)$/;
+
+/** What each command gets, whoever starts it. */
+const PLAIN = { PAGER: "cat", GIT_PAGER: "cat", GIT_TERMINAL_PROMPT: "0" };
+/** Sign-ins a shell profile could bring back after the guards took them out. */
+const NO_SIGN_IN = "unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN CLOUDFLARE_API_TOKEN CLOUDFLARE_API_KEY CF_API_TOKEN CF_API_KEY";
+
+/**
+ * What a project's check runs with (ADR 0081). An agent can edit what the check script does, so
+ * every push is closed whatever the command says: the strict agent guard, plus this repository's
+ * own remotes, which may be a plain folder, an SSH alias or a separate push address, and a
+ * pre-push hook for any other address (Git 2.54 and later). Fetching keeps working, and so do
+ * pushes between repositories a test just made, with the author it gave them. It stops
+ * mistakes and shortcuts, not a script that wants out. The tools of whoever started the hub are
+ * not on the path. `CI` is what tools ask to be strict: no server that is already open is reused
+ * and no test is left out. Nothing asks for colour, because tests read output.
+ */
+function checkEnv(base: NodeJS.ProcessEnv, guard: CheckGuard, opts: CommandEnvOptions = {}): NodeJS.ProcessEnv {
+  const clean = keep(base);
+  clean.PATH = clean.PATH?.split(path.delimiter).filter((dir) => !/[\\/]node_modules[\\/]\.bin[\\/]?$/.test(dir)).join(path.delimiter);
+  const closed = [
+    // Git reads the names in these conditions as patterns.
+    ...guard.closed.repositories.map((dir) => [`includeIf.gitdir:${dir.replace(/[\\*?[\]]/g, "\\$&")}.path`, guard.closed.rules]),
+    // One with a sign-in inside stays out of the environment. The strict guard closes all of https.
+    ...[...guard.closed.folders, ...guard.addresses].filter((url) => !/^https?:\/\/[^/]*@/i.test(url)).map((url) => [`url.${BLOCKED_PUSH_SCHEME}.pushInsteadOf`, url]),
+    ["hook.hub-check.event", "pre-push"], ["hook.hub-check.command", guard.noPush]
+  ];
+  closed.forEach(([key, value], i) => {
+    clean[`GIT_CONFIG_KEY_${i}`] = key;
+    clean[`GIT_CONFIG_VALUE_${i}`] = value;
+  });
+  clean.GIT_CONFIG_COUNT = String(closed.length);
+  return {
+    ...applyAgentGuards(clean),
+    ...(opts.claudeConfigDir ? { CLAUDE_CONFIG_DIR: opts.claudeConfigDir } : {}),
+    TERM: "dumb", CI: "true", NO_COLOR: "1",
+    ...PLAIN,
+    ...guard.env
+  };
+}
+
+function keep(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const clean: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(base)) if (value !== undefined && KEEP_ENV.test(key)) clean[key] = value;
+  return clean;
+}
 
 /**
  * What a fresh Terminal window has, and nothing of the hub's own: its tokens, port and
  * settings would leak into the output or change what the command does.
  */
 export function commandEnv(base: NodeJS.ProcessEnv, command: string, opts: CommandEnvOptions = {}): NodeJS.ProcessEnv {
-  const clean: NodeJS.ProcessEnv = {};
-  for (const [key, value] of Object.entries(base)) if (value !== undefined && KEEP_ENV.test(key)) clean[key] = value;
+  const clean = keep(base);
   // The push guard (never `main`, only personal remotes) works through git settings in the
   // environment, which a project's own git tests can trip over, so only git and gh get it.
   const guarded = applyAgentGuards(clean, {
@@ -118,9 +178,7 @@ export function commandEnv(base: NodeJS.ProcessEnv, command: string, opts: Comma
     TERM: "xterm-256color",
     FORCE_COLOR: "1",
     CLICOLOR_FORCE: "1",
-    PAGER: "cat",
-    GIT_PAGER: "cat",
-    GIT_TERMINAL_PROMPT: "0"
+    ...PLAIN
   };
 }
 
@@ -157,9 +215,15 @@ export class CommandRunner {
    * dev server left running does not block the next turn.
    */
   start(input: { threadId: string; source: string; command: string; cwd: string; folder: string; branch: string | null;
+    /** The hub runs this one as a project's check: every push is closed. */
+    check?: CheckGuard;
     wait?: (signal: AbortSignal, note: (text: string) => void) => Promise<void> }): CommandRunView {
     const now = this.opts.now ?? (() => new Date());
-    const env = commandEnv(this.opts.baseEnv ?? process.env, input.command, this.opts);
+    const base = this.opts.baseEnv ?? process.env;
+    const env = input.check ? checkEnv(base, input.check, this.opts) : commandEnv(base, input.command, this.opts);
+    // A shell that a script starts would read his profiles again, so from here on it finds none.
+    const line = input.check
+      ? `${NO_SIGN_IN} BASH_ENV ENV; export GH_CONFIG_DIR='${blockedGhConfigDir()}' ZDOTDIR='${input.check.empty}'\n${input.command}` : input.command;
     const view: CommandRunView = {
       id: crypto.randomUUID(),
       threadId: input.threadId,
@@ -183,7 +247,8 @@ export class CommandRunner {
       const settle = async (patch: Partial<CommandRunView>) => {
         if (settled) return;
         settled = true;
-        // Whatever the command left in the background goes with it: nothing runs unseen.
+        // Whatever the command left in the background goes with it. For a project's check, one that
+        // left this group is ended too (`copy.ts`).
         if (entry.pgid) await killProcessGroup(entry.pgid, this.opts.killGraceMs);
         entry.pgid = null;
         Object.assign(view, patch, { endedAt: now().toISOString() });
@@ -194,7 +259,7 @@ export class CommandRunner {
         if (entry.stopping) return void settle({ status: "stopped", exitCode: null });
         // A login shell, so the command finds what it finds in Terminal. No stdin: a command that
         // asks a question ends instead of waiting forever. Its own group, so Stop gets all of it.
-        const child = spawnFn(env.SHELL || "/bin/zsh", ["-lc", input.command], { cwd: input.cwd, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+        const child = spawnFn(env.SHELL || "/bin/zsh", ["-lc", line], { cwd: input.cwd, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
         entry.pgid = child.pid ?? null;
         for (const stream of [child.stdout, child.stderr]) {
           const decoder = new StringDecoder("utf8");
@@ -215,6 +280,12 @@ export class CommandRunner {
   get(id: string): CommandRunView | null {
     const e = this.runs.get(id);
     return e ? { ...e.view } : null;
+  }
+
+  /** The run once it has ended, whatever ended it. */
+  async finished(id: string): Promise<CommandRunView | null> {
+    await this.runs.get(id)?.done;
+    return this.get(id);
   }
 
   /** A thread's runs, oldest first. */

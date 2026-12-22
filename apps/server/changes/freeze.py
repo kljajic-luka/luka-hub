@@ -22,6 +22,7 @@ import re
 import stat
 import subprocess
 import sys
+import unicodedata
 import zlib
 from threading import Thread
 from concurrent.futures import ThreadPoolExecutor
@@ -191,6 +192,36 @@ def inventory():
             except FileNotFoundError:
                 stats[name] = None
     return tracked, fingerprint.hexdigest(), stats
+
+
+def spelled(names):
+    """Refuse a file whose name on disk differs from Git's only in upper and lower case.
+
+    A Mac opens it under both names and Git does not see the rename, so what a check saw is not
+    what a commit would hold.
+    """
+    wanted = {}
+    for name in names:
+        while name:
+            parent, _, leaf = name.rpartition("/")
+            if leaf in wanted.setdefault(parent, set()):
+                break
+            wanted[parent].add(leaf)
+            name = parent
+    for parent, leaves in wanted.items():
+        if parent:
+            with anchored(parent, directory=True) as fd:
+                real = os.listdir(fd)
+        else:
+            real = os.listdir(".")
+        have = {unicodedata.normalize("NFC", n) for n in real}
+        folded = {n.casefold() for n in have}
+        for leaf in sorted(leaves):
+            name = unicodedata.normalize("NFC", leaf)
+            # One that is simply gone was deleted a moment ago, which the validation sees.
+            if name not in have and name.casefold() in folded:
+                shown = "%s/%s" % (parent, leaf) if parent else leaf
+                raise Unavailable("%s has another upper or lower case on disk than in Git. Rename it with git mv." % shown)
 
 
 def version(hint=None, anybranch=False):
@@ -672,10 +703,17 @@ def capture():
     job = json.loads(sys.stdin.buffer.read(2*MIB))
     hint, loose = job.get("hint"), bool(job.get("history"))
     info, names, disk, flags, status, hint, blocked, stats = version(hint, loose)
+    extra, scopes = {}, {}
+    if job.get("touch"):
+        # Every write moves a change time, also one that is undone later, and nothing sets it back.
+        now = {**stats, **{name: meta for name, (meta, _) in disk.items()}, **blocked}
+        extra["touch"] = {name: digest(meta)[:16] for name, meta in now.items() if meta}
+        # What a faithful copy of these files has as well.
+        extra["look"] = {name: "%d.%d.%d" % tuple(meta[2:5]) for name, meta in now.items() if meta}
+        spelled([name for name, meta in now.items() if meta])
     # After copying all live inputs the two sides are immutable. Revalidate
     # while Git reduces them, without overlapping any read of live blobs.
     (a, b, c), (base, index, work_side), labels, sizes, committed, current = freeze(info, names, disk, flags, status, blocked)
-    extra, scopes = {}, {}
     if loose:
         CEILING = EXTENDED
         try:

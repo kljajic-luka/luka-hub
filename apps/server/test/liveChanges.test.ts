@@ -70,11 +70,13 @@ const settled = async (watch: CheckoutWatch) => {
 /** Follow a folder and count what it reports for one piece of work. */
 const follow = async (w: CheckoutWatches, cwd: string) => {
   const watch = (await w.get(cwd))!;
-  let told = 0;
-  const stop = watch.subscribe(() => { told++; });
+  /** One entry each time readers were told: whether the watch only looked again to be sure. */
+  const said: boolean[] = [];
+  const stop = watch.subscribe((reread) => { said.push(reread); });
   // Setting up the repository can still be arriving.
   await settled(watch);
-  return { watch, stop, during: async (work: () => unknown) => { const from = told; await work(); await settled(watch); return told - from; } };
+  const says = async (work: () => unknown) => { const from = said.length; await work(); await settled(watch); return said.slice(from); };
+  return { watch, stop, says, during: async (work: () => unknown) => (await says(work)).length };
 };
 
 describe("the checkout watch, on the real file system", () => {
@@ -111,6 +113,31 @@ describe("the checkout watch, on the real file system", () => {
     expect(await during(() => fs.writeFile(path.join(linked, "dist/kept.js"), "y\n"))).toBeGreaterThan(0);
     expect(await during(() => fs.writeFile(path.join(linked, ".gitignore"), "*.log\n"))).toBeGreaterThan(0);
     expect(await during(() => fs.writeFile(path.join(linked, "dist/other.js"), "z"))).toBeGreaterThan(0);
+  }, 60_000);
+
+  // Before a check the hub clones the folder (ADR 0081), and macOS reports that on the folder itself.
+  it.runIf(process.platform === "darwin")("only looks again when the folder was cloned, and still reports an edit beside the clone", async () => {
+    const { watch, says } = await follow(watches(), linked);
+    // The call `proof/copy_code.py` makes.
+    const clone = (to: string) => execFileSync("python3", ["-Ic",
+      "import ctypes, os, sys; sys.exit(ctypes.CDLL(None).clonefile(*map(os.fsencode, sys.argv[1:]), 0))", linked, path.join(base, to)]);
+    const mark = watch.mark();
+    const cloned = await says(() => clone("copy"));
+    expect(heard.some((e) => e.dir === linked && e.name === "linked")).toBe(true);
+    expect(cloned.length).toBeGreaterThan(0);
+    expect(cloned).not.toContain(false);
+    expect(watch.mark()).not.toBe(mark);
+    expect(await says(() => { clone("again"); return fs.writeFile(path.join(linked, "src/a.ts"), "two\n"); })).toContain(false);
+  }, 60_000);
+
+  it("reports an entry that has the folder's own name, also when it goes", async () => {
+    const { says } = await follow(watches(), linked);
+    const own = path.join(linked, "linked");
+    expect(await says(() => fs.writeFile(own, "one\n"))).toContain(false);
+    expect(await says(() => fs.writeFile(own, "two\n"))).toContain(false);
+    expect(await says(() => fs.rm(own))).toContain(false);
+    expect(await says(async () => { await fs.mkdir(own); await fs.writeFile(path.join(own, "a.ts"), "one\n"); })).toContain(false);
+    expect(await says(() => fs.rm(own, { recursive: true }))).toContain(false);
   }, 60_000);
 
   it("marks other folders as changed when the shared event stream restarts", async () => {
@@ -160,9 +187,9 @@ describe("the checkout watch, on a clock the test moves", () => {
   afterEach(() => { vi.useRealTimers(); });
 
   /** Opening a folder runs Git and writes files, so let real work finish while the clock ticks. */
-  const opened = async (w: CheckoutWatches) => {
+  const opened = async (w: CheckoutWatches, dir = linked) => {
     let done = false;
-    const result = w.get(linked).finally(() => { done = true; });
+    const result = w.get(dir).finally(() => { done = true; });
     while (!done) await vi.advanceTimersByTimeAsync(1);
     return (await result)!;
   };
@@ -190,6 +217,63 @@ describe("the checkout watch, on a clock the test moves", () => {
     expect(told).toEqual([20]);
     expect(it.mark()).not.toBe(mark);
     expect(it.busy).toBe(false);
+  });
+
+  it("says when it only looks again to be sure, and not when something happened as well", async () => {
+    const { w, it } = await listen({ auditMs: 60_000 });
+    const said: boolean[] = [];
+    it.subscribe((reread) => { said.push(reread); });
+    const mark = it.mark();
+    await opened(w, root);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(said).toEqual([true]);
+    // Readers are behind all the same, so they do ask.
+    expect(it.mark()).not.toBe(mark);
+    // The first goes out at once. The others share the next notification, and one of them was a change.
+    it.reread();
+    it.reread();
+    it.touch();
+    it.reread();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(said).toEqual([true, true, false]);
+    it.reread();
+    expect(said).toEqual([true, true, false, true]);
+  });
+
+  /** What readers are told about a batch of events of the folder: `true` is only one more look. */
+  const says = async (it: CheckoutWatch, ...names: string[]) => {
+    const said: boolean[] = [];
+    const stop = it.subscribe((reread) => { said.push(reread); });
+    for (const name of names) reports.get(linked)!("rename", name);
+    // Git is asked about files, so let real work finish while the clock ticks.
+    while (it.busy) await vi.advanceTimersByTimeAsync(5);
+    stop();
+    return said;
+  };
+
+  it("takes an event of the folder itself for no change, unless something in it moved as well", async () => {
+    const { it } = await listen({});
+    expect(await says(it, "linked")).toEqual([true]);
+    expect(await says(it, "linked", "debug.log")).toEqual([true]);
+    expect(await says(it, "linked", "src/a.ts")).toEqual([false]);
+    // Another name is never the folder, also when that file is already gone.
+    expect(await says(it, "src/gone.ts")).toEqual([false]);
+  });
+
+  it("knows an entry with the folder's own name, also once it is gone", async () => {
+    const own = path.join(linked, "linked");
+    const { it, w } = await listen({});
+    // A link to nowhere is an entry too.
+    await fs.symlink("nowhere", own);
+    expect(await says(it, "linked")).toEqual([false]);
+    await fs.rm(own);
+    expect(await says(it, "linked")).toEqual([false]);
+    // It was there before the watch, and going is the first thing it does.
+    w.close();
+    await fs.writeFile(own, "one\n");
+    const next = await listen({});
+    await fs.rm(own);
+    expect(await says(next.it, "linked")).toEqual([false]);
   });
 
   it("coalesces a steady writer instead of postponing it", async () => {

@@ -20,6 +20,8 @@ describe("auto-run strays", () => {
     const cwds = parseLsofCwds("p10\nfcwd\nn/run/wt/scratch\np11\nfcwd\nn/\np20\nfcwd\nn/run/wt-other\np30\nfcwd\nn/run/wt\np40\nfcwd\nn/home/luka\n");
     // 20 is in a sibling folder, 30 still has a parent (a terminal Luka opened there).
     expect(pickStrays(rows, cwds, ["/run/wt"]).sort()).toEqual([10, 11, 12]);
+    // In the private copy of a check nobody opens a terminal, so whoever is there goes.
+    expect(pickStrays(rows, cwds, ["/run/wt"], true).sort()).toEqual([10, 11, 12, 30]);
   });
 
   // Orphans are reparented to pid 1 on macOS; Linux CI may have a subreaper instead.

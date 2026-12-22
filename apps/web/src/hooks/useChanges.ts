@@ -27,6 +27,7 @@ const ASK_MS = 5000;
 export function useChanges(workspaceId: string, threadId: string | null, checkout: string | null, enabled: boolean, branch = false) {
   const selection = JSON.stringify([workspaceId, threadId, checkout, enabled]);
   const [view, setView] = useState<{ selection: string; state: FeedState }>();
+  const [proof, setProof] = useState<{ selection: string; mark: string }>();
   const feedRef = useRef<ChangesFeed | null>(null);
   const branchRef = useRef(branch);
   branchRef.current = branch;
@@ -66,20 +67,20 @@ export function useChanges(workspaceId: string, threadId: string | null, checkou
     feedRef.current = feed;
     feed.setReading(reading.current);
     feed.prepare = (next) => prepare.current?.(next);
-    setView({ selection, state: { changes: null, pending: false } });
+    setView({ selection, state: { changes: null, pending: false, files: 0, moving: false, reads: 0, lost: false } });
     feed.setBranch(branchRef.current);
     feed.wake();
 
     const stop = new AbortController();
-    let live = false;
     void followChanges({ workspaceId, threadId }, {
       hello: (mark) => feed.hello(mark),
-      dirty: (mark) => feed.dirty(mark),
-      live: (on) => { live = on; }
+      dirty: (mark, reread) => feed.dirty(mark, reread),
+      proof: (mark) => setProof({ selection, mark }),
+      live: (on) => feed.live(on)
     }, stop.signal);
     // Every way back to the page asks by itself, whatever the stream does. The feed joins them.
     const wake = () => feed.wake();
-    const asking = window.setInterval(() => { if (!live) feed.wake(); }, ASK_MS);
+    const asking = window.setInterval(() => feed.ask(), ASK_MS);
     document.addEventListener("visibilitychange", wake);
     window.addEventListener("pageshow", wake);
     window.addEventListener("online", wake);
@@ -127,7 +128,9 @@ export function useChanges(workspaceId: string, threadId: string | null, checkou
     : null, [changes]);
   return {
     changes, gitStatus, error: active?.error, gitError: active?.error ?? changes?.error ?? undefined,
-    pending: active?.pending ?? false, behind: active?.behind, ...controls
+    pending: active?.pending ?? false, files: active?.files ?? 0,
+    moving: active?.moving ?? false, reads: active?.reads ?? 0, lost: active?.lost ?? false,
+    proofMark: proof?.selection === selection ? proof.mark : null, behind: active?.behind, ...controls
   };
 }
 export type ChangesControls = Pick<ReturnType<typeof useChanges>, "pending" | "behind" | "accept" | "setReading" | "setPrepare" | "release">;

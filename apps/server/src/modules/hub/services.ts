@@ -21,6 +21,7 @@ import { createAutoRun } from "../autoRun/index.js";
 import { createBrainServices } from "../brain/index.js";
 import { createChangeServices } from "../changes/index.js";
 import { createCommandRunner } from "../commands/index.js";
+import { createProofServices } from "../proof/index.js";
 import { createTidyFrame } from "../tidy/index.js";
 import { createVoiceModule } from "../voice/index.js";
 import { createNaming } from "./naming.js";
@@ -159,6 +160,7 @@ export function createHubServices(deps: AppServerDeps) {
     db, runs, editing: changes.editing, adapterMap, workspaces, nameJob: (id, note) => naming.jobNamer.name(id, note)
   });
   const commands = createCommandRunner(deps);
+  const proofs = createProofServices(deps, { ...changes, db, workspaces, hubDir });
   const stop = () => {
     voice.close();
     files.stopAttachments();
@@ -170,7 +172,7 @@ export function createHubServices(deps: AppServerDeps) {
     ...brainServices, workspaces, defaultMaxChars, defaultAutonomousTurnBudget, expectedGithubUser, notifications,
     accountSelections, requireAccounts, selectionForTurn, pinSelectionForTurn, saveThreadSelection, toolsMonitor,
     resolveWorkspaceContext, defaultMode, globalContextStore, adapterMap, orchestrator, ...naming, runs, routeInfra, autoRun,
-    commands, stop
+    commands, ...proofs, stop
   };
 }
 
