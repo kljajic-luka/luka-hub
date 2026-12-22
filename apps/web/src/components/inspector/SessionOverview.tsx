@@ -1,6 +1,6 @@
 import { ChevronRight, FileCode2, FileText, Image as ImageIcon, Paperclip } from "lucide-react";
 import type { ReactNode } from "react";
-import { getOutputContentUrl, outputAvailable } from "../../api.ts";
+import { Still } from "../../features/files/index.ts";
 import { LineTotals } from "../LineTotals.tsx";
 import type { RunOutputRecord } from "../../types.ts";
 import type { InspectorDetailView } from "../../utils/inspectorPrefs.ts";
@@ -158,13 +158,7 @@ function FileChip({ output }: { output: RunOutputRecord }) {
   return (
     <span data-file-chip="" title={output.filename} className="flex min-w-0 items-center gap-1">
       {output.kind === "image" && !output.missing && !output.generating ? (
-        <img
-          onError={() => void outputAvailable(output.id)}
-          src={getOutputContentUrl(output)}
-          alt=""
-          loading="lazy"
-          className="h-4 w-4 shrink-0 rounded-xs bg-surface-canvas object-cover"
-        />
+        <Still output={output} alt="" className="h-4 w-4 shrink-0 rounded-xs bg-surface-canvas object-cover" />
       ) : (
         <Icon aria-hidden className="h-3.5 w-3.5 shrink-0" />
       )}

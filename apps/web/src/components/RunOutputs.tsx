@@ -2,7 +2,8 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { ChevronRight, Files, FileText, FileCode2, X } from "lucide-react";
 import { folder, raster, type OutputTotals } from "@luka-ai-hub/core/runOutputs";
 import { createContext, lazy, Suspense, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { fetchOutputs, getOutputContentUrl, outputAvailable } from "../api.ts";
+import { fetchOutputs, outputAvailable } from "../api.ts";
+import { Still } from "../features/files/index.ts";
 import type { RunOutputRecord as Output } from "../types.ts";
 import { outputRuns, presentRun } from "../utils/outputCollections.ts";
 import { OutputCard } from "./OutputCard.tsx";
@@ -32,11 +33,10 @@ export function RunOutputs({ outputs, totals, live, artifacts, onOpen }: {
 }
 
 function Thumbnail({ file }: { file: Output }) {
-  const [failed, setFailed] = useState(false);
-  return failed ? <Files aria-hidden className="h-6 w-6" /> : (
-    <img alt="" loading="lazy" src={getOutputContentUrl(file)}
-      onError={() => { setFailed(true); void outputAvailable(file.id); }}
-      className="h-11 w-7 rounded-md object-cover object-top hairline sm:h-12 sm:w-8" />
+  return (
+    <Still output={file} alt="" className="h-11 w-7 rounded-md object-cover object-top hairline sm:h-12 sm:w-8">
+      <Files aria-hidden className="h-6 w-6" />
+    </Still>
   );
 }
 

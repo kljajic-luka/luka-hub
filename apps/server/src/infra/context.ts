@@ -11,6 +11,7 @@ import type {
   Orchestrator
 } from "@luka-ai-hub/core";
 import { Hono, type Context } from "hono";
+import type { StillTools } from "../runFiles/stillTools.js";
 import type { AuthConfig, AuthIdentity } from "./auth.js";
 import type { TailscaleServeVerifier } from "./tailscaleAuth.js";
 import { DEFAULT_SSE_HEARTBEAT_MS, pipeRunToSSE, type RunStreamSource } from "./sse.js";
@@ -51,6 +52,8 @@ export interface BaseServerDeps extends Omit<AuthConfig, "allowLocalFixture"> {
   attachmentsEnabled?: boolean;
   /** Files are saved while the run works (ADR 0082). Off unless set. */
   filesInReply?: boolean;
+  /** Null: no small pictures and posters. Not set: what the system has. */
+  stillTools?: StillTools | null;
   /** Optional runner to run a minimal live capability probe when Luka triggers verification. */
   probeAttachmentCapabilities?: (input: {
     agent: AttachmentEngineId;

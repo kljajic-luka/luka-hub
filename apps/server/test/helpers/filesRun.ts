@@ -6,6 +6,7 @@ import { GrokBotAdapter, type AgentAdapter, type AgentEvent, type AgentRequest, 
 import { readImageHeader } from "../../src/attachments/imageHeader.js";
 import type { ImageTools } from "../../src/attachments/images.js";
 import type { RunOutputRecord } from "../../src/db.js";
+import type { StillTools } from "../../src/runFiles/stillTools.js";
 import { createAppServer } from "../../src/server.js";
 
 export type LiveOutput = RunOutputRecord & { state?: "making" | "ready" };
@@ -83,7 +84,7 @@ class WritingAdapter implements AgentAdapter {
 
 export const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-export async function filesHub(opts: { filesInReply?: boolean; imageTools?: ImageTools | null } = {}) {
+export async function filesHub(opts: { filesInReply?: boolean; imageTools?: ImageTools | null; stillTools?: StillTools | null } = {}) {
   const rootDir = await fs.mkdtemp(path.join(os.tmpdir(), "luka-files-run-"));
   const hubDir = path.join(rootDir, "hub");
   const outside = path.join(rootDir, "outside");
@@ -95,6 +96,7 @@ export async function filesHub(opts: { filesInReply?: boolean; imageTools?: Imag
     adapters: [adapter, grok], grokBotAdapter: grok, hubDir, brainDir: path.join(rootDir, "brain"),
     projectsRoot: path.join(rootDir, "projects"), extraAllowedRoots: [hubDir], getRemoteAddress: () => "127.0.0.1",
     filesInReply: opts.filesInReply ?? true,
+    stillTools: opts.stillTools ?? null,
     attachmentsStorage: { imageTools: opts.imageTools === undefined ? forgivingTools : opts.imageTools }
   });
   const req = (pathname: string, init?: RequestInit) =>

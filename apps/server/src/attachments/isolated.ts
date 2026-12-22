@@ -32,11 +32,25 @@ export function sandboxed(command: string, args: string[], home?: HomeAccess): [
     });
     params.push("-D", `HOME=${os.userInfo().homedir}`);
     // Names stay visible, contents do not: the system looks at folders on the way to its own files.
-    profile += `(deny file-read-data (subpath (param "HOME")))(allow file-read-data ${folders.join(" ")})`;
-    if (home.write) profile += `(allow file-write* ${folders.join(" ")})`;
+    profile += `(deny file-read-data (subpath (param "HOME")))`;
+    // A rule that names no folder would allow them all.
+    if (folders.length) profile += `(allow file-read-data ${folders.join(" ")})`;
+    if (home.write && folders.length) profile += `(allow file-write* ${folders.join(" ")})`;
   }
   return [SANDBOX_EXEC, [...params, "-p", profile, command, ...args]];
 }
+
+/**
+ * For a page nobody has checked, whose own scripts run: on top of `SANDBOX_PROFILE` it reads
+ * nothing but the system's own files, and cannot open an app, talk to one, make a sound, or touch
+ * the clipboard.
+ */
+const SEALED_PROFILE = `${SANDBOX_PROFILE}(deny file-read-data)(allow file-read-data (literal "/") (subpath "/System") (subpath "/usr")
+  (subpath "/Library/Fonts") (subpath "/dev") (subpath "/private/var/db/timezone"))(deny lsopen)(deny appleevent-send)
+  (deny mach-lookup (global-name-regex #"^com[.]apple[.](audio|speech|pasteboard|nsurlsessiond)"))`;
+
+/** macOS only. */
+export const sealed = (command: string, args: string[]): [string, string[]] => [SANDBOX_EXEC, ["-p", SEALED_PROFILE, command, ...args]];
 
 /**
  * The command that runs a script which may read itself and `readable`, and nothing else. Node

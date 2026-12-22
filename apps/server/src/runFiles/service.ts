@@ -3,9 +3,11 @@ import { type ImageTools, isPassingImageFailure, macImageTools } from "../attach
 import type { HubDatabase, RunOutputRecord } from "../db.js";
 import {
   describeOutput, getRunOutputsDir, type IndexOutputsInput, indexRunOutputs, listOutputPaths, MAX_SAVED_OUTPUTS,
-  outputFileState, readPreview, removeEmptyOutputs, trackRunOutputs
+  outputFileState, readPreview, readStart, removeEmptyOutputs, trackRunOutputs
 } from "../outputs.js";
 import { dropCopies, dropEmptyCopies, findCopy, placeCopy, takeCopy, type TakenCopy } from "./copies.js";
+import { createStills } from "./stills.js";
+import { macStillTools, type StillTools } from "./stillTools.js";
 import { watchRunFiles, type Emit, type RunOfFiles, type SaveOutcome } from "./watch.js";
 import { wholeFile, wholePicture } from "./whole.js";
 
@@ -16,13 +18,16 @@ export interface RunFilesOptions {
   filesInReply: boolean;
   /** Null: this system cannot open pictures. Not set: what the system has. */
   imageTools?: ImageTools | null;
+  /** The same for small pictures and posters. */
+  stillTools?: StillTools | null;
 }
 
 const isPicture = (about: ReturnType<typeof describeOutput>) => raster(about) || about.mimeType === "image/gif";
 
 /** The files of a run: watched while it works, saved when they are ready or when it ends. */
-export function createRunFiles({ hubDir, db, filesInReply, imageTools }: RunFilesOptions) {
+export function createRunFiles({ hubDir, db, filesInReply, imageTools, stillTools }: RunFilesOptions) {
   const tools = filesInReply && imageTools === undefined ? macImageTools() : (imageTools ?? null);
+  const stills = createStills({ hubDir, db, tools: filesInReply ? (stillTools === undefined ? macStillTools() : stillTools) : null });
 
   /**
    * Opens a picture with the system's isolated reader. It gives the upright size, and refuses
@@ -44,6 +49,7 @@ export function createRunFiles({ hubDir, db, filesInReply, imageTools }: RunFile
         (id, version) => placeCopy(hubDir, { id, runId: run.runId }, version, copy)
       );
       if (dropped.length) void dropCopies(hubDir, record, dropped).catch(() => undefined);
+      stills.want(record);
       return record;
     };
   }
@@ -145,13 +151,49 @@ export function createRunFiles({ hubDir, db, filesInReply, imageTools }: RunFile
     return { records, found };
   }
 
+  function track(run: RunOfFiles, emit: Emit) {
+    if (!filesInReply) return trackRunOutputs(hubDir, run.runId, run.workspaceId, run.threadId, run.agent, emit);
+    const watch = watchRunFiles({ root: getRunOutputsDir(hubDir, run.runId), run, emit, save: (...file) => saveIfReady(run, ...file) });
+    const unfollow = stills.follow(run.runId, watch.update);
+    return {
+      tool: watch.tool,
+      stop() {
+        unfollow();
+        watch.stop();
+      }
+    };
+  }
+
+  /** The small picture of a version. Null: there is none, or not yet, and then it is made now. */
+  async function stillOf(record: RunOutputRecord, version: number): Promise<{ path: string; mime: string } | null> {
+    const file = await stills.find(record, version);
+    if (!file) {
+      if (record.version === version) stills.want(record);
+      return null;
+    }
+    const [first] = await readStart(file, 1);
+    return { path: file, mime: first === 0x89 ? "image/png" : "image/jpeg" };
+  }
+
+  /** A message keeps its files as they were when the reply was saved. Small pictures come later. */
+  function refresh(outputs: RunOutputRecord[]): void {
+    for (const output of outputs) {
+      if (!output.version || output.still !== undefined) continue;
+      const now = db.getRunOutput(output.id);
+      if (now?.version !== output.version || now.still === undefined) continue;
+      const { still, tint, width, height } = now;
+      Object.assign(output, { still, ...(tint ? { tint } : {}), ...(width && height ? { width, height } : {}) });
+    }
+  }
+
   return {
     filesInReply,
     index,
-    track: (run: RunOfFiles, emit: Emit) =>
-      filesInReply
-        ? watchRunFiles({ root: getRunOutputsDir(hubDir, run.runId), run, emit, save: (...file) => saveIfReady(run, ...file) })
-        : trackRunOutputs(hubDir, run.runId, run.workspaceId, run.threadId, run.agent, emit),
+    track,
+    stillOf,
+    refresh,
+    /** Ends what is still being made. */
+    close: stills.close,
     /** The hub's own copy of a version. It never changes. */
     copyOf: (record: RunOutputRecord, version: number) => findCopy(hubDir, record, version),
     dropCopies: (record: RunOutputRecord) => dropCopies(hubDir, record)

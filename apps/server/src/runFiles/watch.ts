@@ -173,7 +173,7 @@ export function watchRunFiles({ root, run, emit, save }: {
     const shown = (all.length > MAX_REPLY_OUTPUTS ? all.sort((a, b) => b.at - a.at).slice(0, MAX_REPLY_OUTPUTS) : all)
       .sort((a, b) => compareOutputPaths(a.relPath, b.relPath));
     const saved = savedCount();
-    const signature = JSON.stringify([all.length, saved, shown.map(({ relPath, record }) => [relPath, record?.id, record?.version])]);
+    const signature = JSON.stringify([all.length, saved, shown.map(({ relPath, record }) => [relPath, record?.id, record?.version, record?.still])]);
     if (signature === previous) return;
     previous = signature;
     emitted = performance.now();
@@ -192,6 +192,13 @@ export function watchRunFiles({ root, run, emit, save }: {
       else if (ev.toolStatus === "running") return;
       if (looking) lookAgain = true;
       else schedule(Math.max(restUntil, Math.min(nextLook, performance.now() + 50)));
+    },
+    /** Something new is known about a file that is ready. */
+    update(record: RunOutputRecord) {
+      const seen = files.get(record.relPath);
+      if (seen?.record?.id !== record.id || seen.record.version !== record.version) return;
+      seen.record = record;
+      publish();
     },
     stop() {
       stop.abort();

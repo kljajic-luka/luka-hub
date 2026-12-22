@@ -12,7 +12,7 @@ import type { TurnRouteDeps } from "../../turnRouteDeps.js";
 export function registerThreadRoutes(
   { app, hubDir }: Pick<SharedRouteDeps, "app" | "hubDir">,
   {
-    adapterMap, createExecutionThread, db, defaultAutonomousTurnBudget, deps, readPersonaEngine, runs,
+    adapterMap, createExecutionThread, db, defaultAutonomousTurnBudget, deps, readPersonaEngine, runFiles, runs,
     startCodexAhead, workspaces
   }: TurnRouteDeps
 ) {
@@ -72,6 +72,7 @@ export function registerThreadRoutes(
     const messages = db.listMessages(id);
     const attached = messages.flatMap(m => Array.isArray(m.metadata?.outputs) ? m.metadata.outputs as RunOutputRecord[] : []);
     if (attached.length) await markMissingOutputs(hubDir, attached);
+    runFiles.refresh(attached);
     const activeRun = runs.activeForThreadWithState(id) ?? null;
     const baton = db.getThreadBaton(id, { turnBudget: defaultAutonomousTurnBudget });
     // A thread that opens on Codex (or with a card that offers Codex) gets its next child now.

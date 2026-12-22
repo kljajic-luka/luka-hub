@@ -71,23 +71,38 @@ export async function takeCopy(hubDir: string, runId: string, relPath: string): 
 }
 
 /** Puts a taken copy where a version belongs. Sync, so it happens inside the row's transaction. */
-export function placeCopy(hubDir: string, output: OutputRef, version: number, copy: TakenCopy): void {
+export function placeCopy(hubDir: string, output: OutputRef, version: number | string, copy: { path: string }): void {
   const dir = path.join(versionsDir(hubDir, output.runId), output.id);
   mkdirSync(dir, { recursive: true });
   renameSync(copy.path, path.join(dir, String(version)));
 }
 
+/** The small picture of a version lies beside its copy. */
+const stillName = (version: number) => `${version}.still`;
+
+/** Writes a small picture down, to be put beside its version once that is known to be kept. */
+export async function takeStill(hubDir: string, runId: string, bytes: Buffer) {
+  const file = path.join(versionsDir(hubDir, runId), `.${randomUUID()}`);
+  await fs.writeFile(file, bytes, { flag: "wx", mode: 0o600 });
+  return {
+    place: (id: string, version: number) => placeCopy(hubDir, { id, runId }, stillName(version), { path: file }),
+    discard: () => fs.rm(file, { force: true })
+  };
+}
+
 /** The copy of one version, or null when the hub has none. */
-export async function findCopy(hubDir: string, output: OutputRef, version: number): Promise<string | null> {
+export async function findCopy(hubDir: string, output: OutputRef, version: number | string): Promise<string | null> {
   const dir = versionsDir(hubDir, output.runId);
   const name = `${output.id}/${version}`;
   return (await safeDestination(dir, name, false)) ? path.join(dir, name) : null;
 }
 
-/** Removes some versions of a file, or all of them. */
+export const findStill = (hubDir: string, output: OutputRef, version: number) => findCopy(hubDir, output, stillName(version));
+
+/** Removes some versions of a file with their small pictures, or all of them. */
 export async function dropCopies(hubDir: string, output: OutputRef, versions?: readonly number[]): Promise<void> {
   const dir = path.join(versionsDir(hubDir, output.runId), output.id);
-  const gone = versions ? versions.map((version) => path.join(dir, String(version))) : [dir];
+  const gone = versions ? versions.flatMap((version) => [String(version), stillName(version)]).map((name) => path.join(dir, name)) : [dir];
   await Promise.all(gone.map((file) => fs.rm(file, { recursive: true, force: true })));
 }
 

@@ -84,7 +84,9 @@ const COPY_BYTES = 3.75 * MiB;
 const THUMB = { thumbShort: 176, thumbEdge: 2400 };
 const TEXT_PIXELS = 24_000_000;
 
-const OSASCRIPT = "/usr/bin/osascript";
+export const OSASCRIPT = "/usr/bin/osascript";
+/** What runs scripts for the system's own frameworks: only there on a Mac. */
+export const hasSystemScripts = () => process.platform === "darwin" && fs.existsSync(OSASCRIPT);
 /**
  * Where macOS keeps the text models it built for `osascript`. Without them it reads no text, and
  * it builds them again for each version of macOS. Nothing else in his home folder is open to the
@@ -94,24 +96,33 @@ const MODEL_FOLDERS = ["com.apple.osascript", "osascript"].map((name) => path.jo
 /** What `wake` draws and reads. Any letters will do: the models are the same for every script. */
 const WAKE_WORDS = ["Luka Hub reads 42 words"];
 
+/** Runs a script of the system's own readers on one file, and says why when there is no answer. */
+export async function runSystemScript<T>(opts: {
+  command: [string, string[]];
+  file: string;
+  limits: { timeoutMs: number; maxRssBytes: number; maxOutputBytes: number };
+  signal?: AbortSignal;
+}): Promise<T | ImageRefusal> {
+  const result = await runIsolated<T | ImageRefusal>({ ...opts, onLine: (line) => line as T | ImageRefusal });
+  if ("answer" in result) return result.answer;
+  const { stopped } = result;
+  if (stopped.why === "cancelled") throw cancelled();
+  // A picture that breaks the system's own decoder ends the child with a signal.
+  const crashed = stopped.why === "ended" && stopped.signal !== null;
+  return { ok: false, reason: crashed || stopped.why === "too_heavy" || stopped.why === "too_large" ? "too_heavy" : "unavailable" };
+}
+
 /** ImageIO and Vision of this Mac, through `osascript` in the sandbox. Null on other systems. */
 export function macImageTools(limits: Partial<typeof JOB_LIMITS> = {}): ImageTools | null {
-  if (process.platform !== "darwin" || !fs.existsSync(OSASCRIPT)) return null;
-  const run = async <T>(job: keyof typeof JOB_LIMITS, options: object, file: string, signal?: AbortSignal): Promise<T | ImageRefusal> => {
+  if (!hasSystemScripts()) return null;
+  const run = <T>(job: keyof typeof JOB_LIMITS, options: object, file: string, signal?: AbortSignal) => {
     const all = { job, ...options, maxPixels: ATTACHMENT_IMAGE_MAX_PIXELS, textPixels: TEXT_PIXELS, copyBytes: COPY_BYTES, ...THUMB };
-    const result = await runIsolated<T | ImageRefusal>({
+    return runSystemScript<T>({
       command: sandboxed(OSASCRIPT, ["-l", "JavaScript", "-e", IMAGE_SCRIPT, JSON.stringify(all)], { folders: MODEL_FOLDERS, write: job === "wake" }),
       file,
       limits: { ...JOB_LIMITS, ...limits }[job],
-      onLine: (line) => line as T | ImageRefusal,
       signal
     });
-    if ("answer" in result) return result.answer;
-    const { stopped } = result;
-    if (stopped.why === "cancelled") throw cancelled();
-    // A picture that breaks the system's own decoder ends the child with a signal.
-    const crashed = stopped.why === "ended" && stopped.signal !== null;
-    return { ok: false, reason: crashed || stopped.why === "too_heavy" || stopped.why === "too_large" ? "too_heavy" : "unavailable" };
   };
   return {
     names: { ocr: "Apple Vision", decode: "ImageIO" },

@@ -576,6 +576,7 @@ describe.skipIf(process.platform !== "darwin")("the sandbox of macOS (skipped el
       expect(await works("/bin/ls", [homeDir])).toBe(true);
       expect(await works("/bin/ls", [homeDir], { folders: [library] })).toBe(false);
       expect(await works("/bin/ls", [library], { folders: [library] })).toBe(true);
+      expect(await works("/bin/ls", [library], { folders: [] })).toBe(false);
       // Even a writer stays inside its folder.
       const inside = path.join(dir, "models");
       await fs.mkdir(inside);

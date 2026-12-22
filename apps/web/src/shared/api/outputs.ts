@@ -28,6 +28,19 @@ export function getOutputContentUrl({ id, version }: OutputContent): string {
   return `/api/outputs/${encodeURIComponent(id)}/content${version ? `?v=${version}` : ""}`;
 }
 
+/**
+ * What a tile draws. A picture is its own until the hub has made a small copy, and a drawing (SVG)
+ * always is. Null: this file has no picture, so its tile is a title.
+ */
+export function getOutputStillUrl(output: OutputContent & Pick<RunOutputRecord, "kind" | "mimeType" | "state" | "still">): string | null {
+  const { id, kind, mimeType, state, still, version } = output;
+  if (kind !== "image" && kind !== "mockup") return null;
+  // While the run works the next event says when the small copy is there.
+  const known = still ?? !state;
+  if (version && known && !mimeType.startsWith("image/svg")) return `/api/outputs/${encodeURIComponent(id)}/still?v=${version}`;
+  return kind === "image" ? getOutputContentUrl(output) : null;
+}
+
 function notifyMissing(id: string) {
   window.dispatchEvent(new CustomEvent("hub-output-missing", { detail: id }));
 }

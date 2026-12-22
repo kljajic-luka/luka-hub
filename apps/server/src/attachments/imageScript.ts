@@ -1,4 +1,79 @@
 /**
+ * What every script that hands out a picture needs: drawing without metadata, encoding, and the
+ * small still copy of `runFiles/` (ADR 0082). Needs CoreGraphics and ImageIO.
+ */
+export const PIXEL_SCRIPT = String.raw`
+function refuse(reason) { const error = new Error(reason); error.reason = reason; throw error; }
+const sizeOf = (image) => ({ width: Number($.CGImageGetWidth(image)), height: Number($.CGImageGetHeight(image)) });
+/** The kinds of CGImageAlphaInfo that can hold transparent pixels. */
+const isClear = (image) => [1, 2, 3, 4, 7].includes(Number($.CGImageGetAlphaInfo(image)) & 31);
+
+/** Draws the pixels into a plain sRGB picture. Only pixels come along, so no metadata of the original can. */
+function redraw(image, width, height, clear) {
+  const space = $.CGColorSpaceCreateWithName($.kCGColorSpaceSRGB);
+  const context = $.CGBitmapContextCreate($(), width, height, 8, 0, space, clear ? 1 : 5);
+  const all = $.CGRectMake(0, 0, width, height);
+  if (!clear) {
+    $.CGContextSetRGBFillColor(context, 1, 1, 1, 1);
+    $.CGContextFillRect(context, all);
+  }
+  $.CGContextSetInterpolationQuality(context, 3);
+  $.CGContextDrawImage(context, all, image);
+  return $.CGBitmapContextCreateImage(context);
+}
+
+function encode(image, type, quality) {
+  const out = $.NSMutableData.alloc.init;
+  const target = $.CGImageDestinationCreateWithData(out, $(type), 1, $());
+  const options = $.NSMutableDictionary.dictionary;
+  options.setObjectForKey($.NSNumber.numberWithDouble(quality), "kCGImageDestinationLossyCompressionQuality");
+  $.CGImageDestinationAddImage(target, image, options);
+  if (!$.CGImageDestinationFinalize(target)) refuse("malformed");
+  return out;
+}
+const base64 = (data) => ObjC.unwrap(data.base64EncodedStringWithOptions(0));
+
+/** The pixels of a tiny copy, as base64. */
+function pixelsOf(image, width, height, clear) {
+  const tiny = redraw(image, width, height, clear);
+  return base64(ObjC.castRefToObject($.CGDataProviderCopyData($.CGImageGetDataProvider(tiny))));
+}
+
+/** Most screenshots can hold transparency and have none. */
+function seeThrough(image) {
+  const context = $.CGBitmapContextCreate($(), 64, 64, 8, 64, $(), 7);
+  $.CGContextDrawImage(context, $.CGRectMake(0, 0, 64, 64), image);
+  const alpha = $.CGDataProviderCopyData($.CGImageGetDataProvider($.CGBitmapContextCreateImage(context)));
+  // 64 x 64 bytes of 255.
+  return !/^\/{5461}w==$/.test(base64(ObjC.castRefToObject(alpha)));
+}
+
+/** The average colour, as #rrggbb. */
+function tintOf(image) {
+  const code = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  const n = pixelsOf(image, 1, 1, false).slice(0, 4).split("").reduce((sum, c) => sum * 64 + code.indexOf(c), 0);
+  return "#" + n.toString(16).padStart(6, "0");
+}
+
+/** The picture in at most "stillBytes", as sharp and large as that allows. */
+function still(image, o) {
+  const full = sizeOf(image);
+  const clear = isClear(image) && seeThrough(image);
+  for (let scale = 1; ; scale *= 0.8) {
+    const width = Math.max(1, Math.round(full.width * scale));
+    const height = Math.max(1, Math.round(full.height * scale));
+    const small = redraw(image, width, height, clear);
+    for (const quality of clear ? [1] : [0.82, 0.7, 0.58]) {
+      const data = encode(small, clear ? "public.png" : "public.jpeg", quality);
+      if (Number(data.length) > o.stillBytes) continue;
+      return { mime: clear ? "image/png" : "image/jpeg", tint: clear ? null : tintOf(small), data: base64(data) };
+    }
+    if (Math.max(width, height) < 32) refuse("too_heavy");
+  }
+}
+`;
+
+/**
  * The part of image preparation that only macOS can do (ADR 0064 decision 11): ImageIO decodes
  * and encodes, Vision reads text. Both come with the system, so nothing is installed. The script
  * runs through `osascript` in the sandbox of `isolated.ts`: the picture comes in on stdin, one
@@ -6,10 +81,8 @@
  *
  * It is a string because it is JavaScript for another runtime: there is no Node in there.
  */
-export const IMAGE_SCRIPT = String.raw`
+export const IMAGE_SCRIPT = PIXEL_SCRIPT + String.raw`
 ObjC.import("Foundation"); ObjC.import("CoreGraphics"); ObjC.import("ImageIO"); ObjC.import("Vision");
-
-function refuse(reason) { const error = new Error(reason); error.reason = reason; throw error; }
 
 /** The main picture of the file. Only its header is read here: nothing is decoded yet. */
 function open(o) {
@@ -43,35 +116,6 @@ function decode(file, edge) {
   return image;
 }
 
-const sizeOf = (image) => ({ width: Number($.CGImageGetWidth(image)), height: Number($.CGImageGetHeight(image)) });
-/** The kinds of CGImageAlphaInfo that can hold transparent pixels. */
-const isClear = (image) => [1, 2, 3, 4, 7].includes(Number($.CGImageGetAlphaInfo(image)) & 31);
-
-/** Draws the pixels into a plain sRGB picture. Only pixels come along, so no metadata of the original can. */
-function redraw(image, width, height, clear) {
-  const space = $.CGColorSpaceCreateWithName($.kCGColorSpaceSRGB);
-  const context = $.CGBitmapContextCreate($(), width, height, 8, 0, space, clear ? 1 : 5);
-  const all = $.CGRectMake(0, 0, width, height);
-  if (!clear) {
-    $.CGContextSetRGBFillColor(context, 1, 1, 1, 1);
-    $.CGContextFillRect(context, all);
-  }
-  $.CGContextSetInterpolationQuality(context, 3);
-  $.CGContextDrawImage(context, all, image);
-  return $.CGBitmapContextCreateImage(context);
-}
-
-function encode(image, type, quality) {
-  const out = $.NSMutableData.alloc.init;
-  const target = $.CGImageDestinationCreateWithData(out, $(type), 1, $());
-  const options = $.NSMutableDictionary.dictionary;
-  options.setObjectForKey($.NSNumber.numberWithDouble(quality), "kCGImageDestinationLossyCompressionQuality");
-  $.CGImageDestinationAddImage(target, image, options);
-  if (!$.CGImageDestinationFinalize(target)) refuse("malformed");
-  return out;
-}
-const base64 = (data) => ObjC.unwrap(data.base64EncodedStringWithOptions(0));
-
 /** A copy for a model and a small one for the tile, from one decode. */
 function prepare(o) {
   const file = open(o);
@@ -97,6 +141,14 @@ function prepare(o) {
     copy: { width: size.width, height: size.height, mime, data: base64(copy) },
     thumb: base64(encode(thumb, "public.jpeg", 0.8))
   };
+}
+
+/** The still copy of a file's picture. A very tall one keeps its width, so its middle stays readable. */
+function stillCopy(o) {
+  const file = open(o);
+  const long = Math.max(file.width, file.height);
+  const scale = Math.min(1, o.stillMax / long, Math.max(o.stillEdge / long, o.stillShort / Math.min(file.width, file.height)));
+  return { ok: true, width: file.width, height: file.height, ...still(decode(file, Math.max(1, Math.round(long * scale))), o) };
 }
 
 function readPiece(image) {
@@ -168,7 +220,7 @@ function wake(o) {
 function run(argv) {
   const o = JSON.parse(argv[0]);
   try {
-    return JSON.stringify(o.job === "wake" ? wake(o) : o.job === "text" ? text(o) : prepare(o));
+    return JSON.stringify(o.job === "wake" ? wake(o) : o.job === "text" ? text(o) : o.job === "still" ? stillCopy(o) : prepare(o));
   } catch (error) {
     return JSON.stringify({ ok: false, reason: error.reason || "malformed" });
   }
