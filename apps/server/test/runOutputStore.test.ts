@@ -5,6 +5,8 @@ import { DatabaseSync } from "node:sqlite";
 import zlib from "node:zlib";
 import { describe, expect, it, type TestContext } from "vitest";
 import { HubDatabase } from "../src/db.js";
+import { takeCopy } from "../src/runFiles/copies.js";
+import { getRunOutputsDir } from "../src/outputs.js";
 import { wholeFile, wholePicture } from "../src/runFiles/whole.js";
 import { png } from "./helpers/filesRun.js";
 
@@ -68,6 +70,27 @@ describe("the run_outputs migration", () => {
     expect(() => db.runOutputs.saveVersion({ ...file("b.png"), contentHash: "h3" }, () => { throw new Error("no room"); })).toThrow("no room");
     expect(db.listRunOutputs()).toMatchObject([{ id: record.id, version: 1 }]);
     expect(db.runOutputs.version(record.id, 2)).toBeNull();
+  });
+});
+
+describe("the copy of a run's file", () => {
+  it("is never taken through a link, also when the file or its folder was swapped after the look", async (t) => {
+    const hubDir = await scratch(t);
+    const outside = path.join(hubDir, "outside");
+    const root = getRunOutputsDir(hubDir, "run-1");
+    await fs.mkdir(outside);
+    await fs.mkdir(path.join(root, "real"), { recursive: true });
+    await fs.writeFile(path.join(outside, "a.txt"), "secret");
+    await fs.writeFile(path.join(root, "real", "a.txt"), "mine");
+    await fs.symlink(outside, path.join(root, "folder"));
+    await fs.symlink(path.join(outside, "a.txt"), path.join(root, "a.txt"));
+    for (const relPath of ["folder/a.txt", "a.txt", "../../../outside/a.txt", "gone.txt"]) {
+      expect(await takeCopy(hubDir, "run-1", relPath), relPath).toBeNull();
+    }
+    const copy = (await takeCopy(hubDir, "run-1", "real/a.txt"))!;
+    expect(await fs.readFile(copy.path, "utf8")).toBe("mine");
+    await copy.discard();
+    expect(await fs.readdir(path.dirname(copy.path))).toEqual([]);
   });
 });
 
