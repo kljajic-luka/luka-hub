@@ -1,4 +1,5 @@
 import fs from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { boot, CHECK, confirm, edit, folder, git, proven, script, settled, thread, turn, type Setup } from "./proofHub.js";
@@ -57,7 +58,13 @@ describe("planted faults in the folder and the shell", { timeout: 30_000 }, () =
     ["a file address", (url: string) => [["remote", "add", "origin", `file://${url}`]]],
     ["a separate push address", (url: string) => [["remote", "add", "origin", "https://example.invalid/app.git"], ["remote", "set-url", "--push", "origin", url]]]
   ])("a check script that tries to push to %s gets nowhere", async (_name, remotes) => {
+    // His login profile signs in again after the guards took the sign-ins out.
+    const home = await fs.mkdtemp(path.join(os.tmpdir(), "proof-home-"));
+    for (const name of [".profile", ".bash_profile", ".zprofile"]) {
+      await fs.writeFile(path.join(home, name), "export GH_TOKEN=leaked GH_CONFIG_DIR=/his/gh\necho profile-read\n");
+    }
     const hub = await boot({
+      deps: { commands: { killGraceMs: 300, baseEnv: { ...process.env, HOME: home } } },
       // Nothing in the command says git, and the script hides that the push failed.
       verify: script("git push origin HEAD:refs/heads/main || true", "git push origin HEAD:refs/heads/feat/x || true", 'echo "gh:$GH_CONFIG_DIR token:${GH_TOKEN:-none}"'),
       after: (repo, base) => {
@@ -68,8 +75,10 @@ describe("planted faults in the folder and the shell", { timeout: 30_000 }, () =
     });
     const id = await proven(hub);
     const view = await settled(hub, id);
+    expect(view.run.log).toContain("profile-read");
     expect(view.run.log).toMatch(/gh:\S*gh-disabled token:none/);
     expect(git(path.join(hub.base, "remote.git"), "for-each-ref").trim()).toBe("");
+    await fs.rm(home, { recursive: true });
   });
 });
 

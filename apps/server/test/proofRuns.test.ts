@@ -1,6 +1,8 @@
 import fs from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { HubDatabase } from "../src/db.js";
 import { boot, CHECK, confirm, edit, exists, folder, git, proof, proven, script, settled, thread, turn, until } from "./proofHub.js";
 
 describe("what else is never Proven", { timeout: 30_000 }, () => {
@@ -53,7 +55,60 @@ describe("what else is never Proven", { timeout: 30_000 }, () => {
   });
 });
 
-describe("running it", () => {
+describe("closer to a false Proven", { timeout: 30_000 }, () => {
+  it("the same script with something behind it that hides a red exit", async () => {
+    // Both commands are made of the same files, so only their text tells them apart.
+    const hub = await boot({ verify: script("exit 1") });
+    const id = await thread(hub);
+    await turn(hub, id, edit("a.ts", "export const a = 2;\n"));
+    expect((await confirm(hub, id)).state).toBe("failed");
+    await hub.call(`/api/threads/${id}/proof/run`, { command: `${CHECK} || true` });
+    expect(await settled(hub, id)).toMatchObject({ state: "recheck", check: { command: CHECK }, run: { outcome: "passed" } });
+  });
+
+  it("a check script that Git ignores, changed after the run", async () => {
+    const command = "bash ignored/check.sh";
+    const hub = await boot({ verify: null });
+    const id = await thread(hub);
+    await turn(hub, id, async (req) => {
+      await fs.mkdir(path.join(req.cwd!, "ignored"));
+      await fs.writeFile(path.join(req.cwd!, "ignored", "check.sh"), script("exit 0"));
+      await fs.writeFile(path.join(req.cwd!, "a.ts"), "2\n");
+    });
+    expect((await confirm(hub, id, command)).state).toBe("proven");
+    // No capture sees this file, but the check is made of it.
+    await fs.writeFile(path.join(folder(hub, id), "ignored", "check.sh"), script("exit 1"));
+    expect(await proof(hub, id)).toMatchObject({ state: "recheck", checkChanged: ["ignored/check.sh"] });
+  });
+
+  it("while an agent works on the code, also before its first edit", async () => {
+    const hub = await boot();
+    const id = await proven(hub);
+    expect((await proof(hub, id)).state).toBe("proven");
+    let seen: { state: string } | undefined;
+    await turn(hub, id, async () => { seen = await proof(hub, id); });
+    expect(seen).toMatchObject({ state: "recheck", reason: expect.stringMatching(/agent is working/i) });
+    expect((await settled(hub, id)).state).toBe("proven");
+  });
+
+  it("a run that ends after another hub took over", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "proof-db-"));
+    const file = path.join(dir, "hub.db");
+    const old = new HubDatabase(file);
+    old.upsertWorkspace({ id: "w", name: "w", path: dir, kind: "repo", defaultAgent: "claude" });
+    const threadId = old.createThread({ workspaceId: "w", title: "t" }).id;
+    old.proofs.start({ id: "r", threadId, workspaceId: "w", trigger: "turn", command: CHECK, code: "c", files: {} });
+    const next = new HubDatabase(file);
+    expect(next.proofs.get("r")).toMatchObject({ outcome: "interrupted", code: null });
+    old.proofs.finish("r", { outcome: "passed", reason: null, exitCode: 0, attempts: 1, touched: [], failure: "", log: "", durationMs: 1 });
+    expect(next.proofs.latest(threadId)).toMatchObject({ outcome: "interrupted", code: null, exitCode: null });
+    old.close();
+    next.close();
+    await fs.rm(dir, { recursive: true });
+  });
+});
+
+describe("running it", { timeout: 30_000 }, () => {
   it("runs by itself after a turn that changed the code, and not after one that did not", async () => {
     const hub = await boot({ verify: script("echo run >> \"$(git rev-parse --show-toplevel)/ignored/runs\""), after: undefined });
     const id = await thread(hub);
