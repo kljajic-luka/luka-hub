@@ -12,6 +12,8 @@ export interface ProofView {
   suggestions: { command: string; detail: string }[];
   /** The check takes long, so it starts on a tap only. */
   waits: boolean;
+  /** The engine that last changed this code, if the hub saw it. */
+  writer: string | null;
   run: {
     id: string;
     command: string;

@@ -114,12 +114,13 @@ describe("planted faults in the folder and the shell", { timeout: 30_000 }, () =
 
   it("a sign-in inside a remote's address reaches neither the check nor its log", async () => {
     const hub = await boot({
-      verify: script("env | grep GIT_CONFIG_VALUE || true", "git remote -v", "exit 1"),
+      verify: script('if env | grep -q "not-a-real""-token"; then echo "it is in the environment"; fi', "git remote -v", "exit 1"),
       after: (repo) => { git(repo, "remote", "add", "origin", "https://me:not-a-real-token@example.invalid/app.git"); }
     });
     const id = await proven(hub);
     const view = await settled(hub, id);
     expect(view.run.log).toContain("https://***@example.invalid/app.git");
+    expect(view.run.log).not.toContain("it is in the environment");
     expect(JSON.stringify(view)).not.toContain("not-a-real-token");
   });
 });

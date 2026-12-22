@@ -6335,13 +6335,14 @@ export function App() {
   );
 
   // The Session overview's headlines (ADR 0048 D2): computed from data the app already polls.
-  // The hub's own check of this thread's code (ADR 0081). "Fix it" goes to whoever wrote the last reply.
+  // The hub's own check of this thread's code (ADR 0081). "Fix it" goes to the engine that wrote the code, and at once.
   const { proofPart, proofSheet } = useThreadProof({
-    threadId: activeThread?.worktreePath && !activeThread.autoRunId ? activeThread.id : null, changes: threadChanges.changes, busy,
-    onFix: (text) => {
-      if (!activeThread) return;
-      const agent = messages.findLast((m) => m.role === "assistant" && m.agent)?.agent ?? selectedAgent;
-      updateQueuedPrompts((prev) => [...prev, { id: `q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, text, agent, threadId: activeThread.id }]);
+    threadId: activeThread?.worktreePath && !activeThread.autoRunId ? activeThread.id : null, changes: threadChanges.newest, trouble: threadChanges.behind ?? threadChanges.error, busy,
+    onFix: (text, writer) => {
+      if (!activeThread || queuedPromptsRef.current.some((q) => q.threadId === activeThread.id && q.text === text)) return;
+      const item = { id: `q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, text, agent: isAccountAgent(writer) ? writer : getAgentForThread(activeThread), threadId: activeThread.id };
+      updateQueuedPrompts((prev) => [...prev, item]);
+      void sendQueuedPrompt(item);
       hapticFor("send");
     }
   });

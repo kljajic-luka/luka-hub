@@ -66,7 +66,7 @@ export function useChanges(workspaceId: string, threadId: string | null, checkou
     feedRef.current = feed;
     feed.setReading(reading.current);
     feed.prepare = (next) => prepare.current?.(next);
-    setView({ selection, state: { changes: null, pending: false } });
+    setView({ selection, state: { changes: null, pending: false, newest: null } });
     feed.setBranch(branchRef.current);
     feed.wake();
 
@@ -127,7 +127,7 @@ export function useChanges(workspaceId: string, threadId: string | null, checkou
     : null, [changes]);
   return {
     changes, gitStatus, error: active?.error, gitError: active?.error ?? changes?.error ?? undefined,
-    pending: active?.pending ?? false, behind: active?.behind, ...controls
+    pending: active?.pending ?? false, newest: active?.newest ?? null, behind: active?.behind, ...controls
   };
 }
 export type ChangesControls = Pick<ReturnType<typeof useChanges>, "pending" | "behind" | "accept" | "setReading" | "setPrepare" | "release">;

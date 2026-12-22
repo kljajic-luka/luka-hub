@@ -80,7 +80,7 @@ export function ProofSheet({ view, busy, note, onRun, onStop, onConfirm, onFix, 
                     ))}
                   </div>
                 )}
-                <p className="text-meta text-fg-3">The hub runs it once in this thread&apos;s folder. You then say whether it is the check.</p>
+                <p className="text-meta text-fg-3">The hub runs it once in a copy of this thread&apos;s code. You then say whether it is the check.</p>
               </form>
             )}
             {!picking && run?.log && (
@@ -90,6 +90,7 @@ export function ProofSheet({ view, busy, note, onRun, onStop, onConfirm, onFix, 
 
           <footer className="flex flex-wrap items-center gap-2 border-t border-hairline px-3.5 py-2.5 pb-[max(10px,env(safe-area-inset-bottom))] md:px-5">
             {asked && <p role="alert" className="w-full text-ui text-fg-2">{asked.text}</p>}
+            {asked?.risky && !picking && <p className={`w-full break-words ${MONO} text-fg`}>{asked.about}</p>}
             {asked?.risky ? (
               <button type="button" disabled={busy} className={`${BUTTON} btn-primary`} onClick={() => void start(asked.about, true)}>Run it anyway</button>
             ) : state === "checking" ? (

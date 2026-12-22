@@ -11,7 +11,7 @@ const run: NonNullable<ProofView["run"]> = {
   id: "r1", command: "bash scripts/verify.sh", outcome: "passed", exitCode: 0, attempts: 1, failure: "", log: "", durationMs: 4200, confirmable: false
 };
 const view = (state: ProofState, over: Partial<ProofView> = {}): ProofView =>
-  ({ state, reason: null, check: null, checkChanged: [], suggestions: [], waits: false, run, ...over });
+  ({ state, reason: null, check: null, checkChanged: [], suggestions: [], waits: false, writer: null, run, ...over });
 const part = (v: ProofView) => renderToStaticMarkup(createElement(ProofPart, { view: v, onOpen: () => undefined }));
 const text = (html: string) => html.replace(/<[^>]+>/g, "");
 

@@ -138,16 +138,33 @@ describe("the copy", { timeout: 30_000 }, () => {
   });
 
   it("follows links into the thread's folder and refuses those into the project's other folders", async () => {
-    const hub = await boot({ verify: script("cat node_modules/own/a.ts"), files: { "package.json": pkg("app", ["own"]) } });
+    const hub = await boot({ verify: script('[ "$(cd -P node_modules/own && pwd -P)" = "$(pwd -P)" ]'), files: { "package.json": pkg("app", ["own"]) } });
     const id = await thread(hub);
     await turn(hub, id, edit("a.ts", "export const a = 'thread';\n"));
     const modules = path.join(folder(hub, id), "node_modules");
     await fs.mkdir(modules);
     await fs.symlink(folder(hub, id), path.join(modules, "own"));
-    expect(await confirm(hub, id)).toMatchObject({ state: "proven", run: { log: expect.stringContaining("thread") } });
+    expect((await confirm(hub, id)).state).toBe("proven");
     await fs.symlink(hub.repo, path.join(modules, "main"));
     await hub.call(`/api/threads/${id}/proof/run`, {});
     expect(await settled(hub, id)).toMatchObject({ state: "unchecked", run: { outcome: "refused", reason: expect.stringContaining("node_modules/main leads out") } });
+  });
+
+  it("is refused when it does not hold exactly the code the hub read", async () => {
+    const hub = await boot({ verify: script("grep -q good a.ts") });
+    const id = await thread(hub);
+    await turn(hub, id, edit("a.ts", "bad\n"));
+    const file = path.join(folder(hub, id), "a.ts");
+    const { copies } = hub.proof["deps"];
+    const make = copies.make.bind(copies);
+    copies.make = async (...args) => {
+      await fs.writeFile(file, "good\n");
+      const copy = await make(...args);
+      await fs.writeFile(file, "bad\n");
+      return copy;
+    };
+    await hub.call(`/api/threads/${id}/proof/run`, { command: CHECK });
+    expect(await settled(hub, id)).toMatchObject({ state: "unchecked", run: { outcome: "refused", reason: expect.stringContaining("changed while the hub copied") } });
   });
 
   it("is refused where a check could climb into something else", async () => {

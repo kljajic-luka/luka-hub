@@ -13,6 +13,8 @@ export interface Shown {
 export interface FeedState extends Shown {
   /** A newer publication with different content is ready. */
   pending: boolean;
+  /** The newest publication, shown or held back: it moves whenever the folder did. */
+  newest: ChangesPublication | null;
   /** Why the newest state is not known, while an older one stays on screen for the reader. */
   behind?: string;
 }
@@ -91,7 +93,7 @@ export class ChangesFeed {
   state(): FeedState {
     const error = this.pending || this.reading ? this.shown.error : this.newest.error;
     return {
-      changes: this.shown.changes, ...(error ? { error } : {}), pending: this.pending,
+      changes: this.shown.changes, ...(error ? { error } : {}), pending: this.pending, newest: this.newest.changes,
       ...(this.newest.error && this.newest.error !== error ? { behind: this.newest.error } : {})
     };
   }

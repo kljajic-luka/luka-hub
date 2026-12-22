@@ -143,7 +143,7 @@ describe("asking", () => {
     feed.dirty("e:2");
     for (const n of [1, 2]) {
       await asked[n]!.answer({ changes: raced, mark: "e:2" });
-      expect(feed.state()).toEqual({ changes: expect.objectContaining({ revision: 1 }), pending: false });
+      expect(feed.state()).toEqual({ changes: expect.objectContaining({ revision: 1 }), newest: expect.objectContaining({ revision: 1 }), pending: false });
       await vi.advanceTimersByTimeAsync(400);
     }
     await asked[3]!.answer({ changes: raced, mark: "e:2" });
@@ -164,6 +164,8 @@ describe("asking", () => {
     feed.dirty("e:2");
     await asked[1]!.answer({ changes: pub(2, ["b"]), mark: "e:2" });
     expect(feed.ids()).toEqual(["cap-1", "cap-2"]);
+    // What is shown stays for the reader. Who judges the code by it gets the newest (ADR 0081).
+    expect(feed.state()).toMatchObject({ changes: { revision: 1 }, newest: { revision: 2 }, pending: true });
     feed.gone(["cap-1"]);
     expect(asked).toHaveLength(2);
     feed.gone(["cap-2"]);

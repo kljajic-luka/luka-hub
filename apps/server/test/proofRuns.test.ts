@@ -112,15 +112,19 @@ describe("closer to a false Proven", { timeout: 30_000 }, () => {
 
 describe("running it", { timeout: 30_000 }, () => {
   it("a thread whose agent works again does not hold up another thread's check", async () => {
-    const hub = await boot();
-    const [one, two] = [await thread(hub), await thread(hub)];
-    await turn(hub, one, edit("a.ts", "2\n"));
-    await turn(hub, two, edit("a.ts", "3\n"));
+    const gate = await held();
+    const hub = await boot({ verify: script(...gate.lines) });
+    const [one, two, first] = [await thread(hub), await thread(hub), await thread(hub)];
+    for (const id of [one, two, first]) await turn(hub, id, edit("a.ts", `${id}\n`));
+    const run = (id: string) => hub.call(`/api/threads/${id}/proof/run`, { command: CHECK });
+    await gate.startedBy(() => run(first));
+    await run(one);
+    await run(two);
+    // Its folder was free when it got in line, and is not when its turn comes.
     let finish: (() => void) | undefined;
     const working = turn(hub, one, () => new Promise<void>((resolve) => { finish = resolve; }));
     await until("the turn to start", async () => finish !== undefined);
-    await hub.call(`/api/threads/${one}/proof/run`, { command: CHECK });
-    await hub.call(`/api/threads/${two}/proof/run`, { command: CHECK });
+    await gate.release();
     expect((await settled(hub, two)).run.outcome).toBe("passed");
     expect((await proof(hub, one)).state).toBe("checking");
     finish!();
