@@ -8,6 +8,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
+import { writeLivePictures } from "./live-pictures.mjs";
 
 const args = process.argv.slice(2);
 if (args.includes("--version")) {
@@ -109,9 +110,13 @@ function writeHandoff(dir, total) {
 // A text turn carries its request in the arguments, a picture turn in stdin.
 const asked = [firstText, ...args].join("\n");
 const wantsFiles = [...asked.matchAll(/\bqa-reply-files\b(?: (\d+))?/g)].at(-1);
+// `qa-live-pictures <rounds>`: three pictures written over and over while the run works.
+const wantsPictures = [...asked.matchAll(/\bqa-live-pictures (\d+)/g)].at(-1);
 const outputsDir = /save them inside: (.+)/.exec(asked)?.[1]?.trim();
 
-const reply = wantsFiles && outputsDir
+const reply = wantsPictures && outputsDir
+  ? await writeLivePictures(outputsDir, Number(wantsPictures[1]), path.join(path.dirname(logFile), "live-pictures.json"))
+  : wantsFiles && outputsDir
   ? writeHandoff(outputsDir, Number(wantsFiles[1] ?? 106))
   : images.length > 0
     ? `I saw ${images.length} picture${images.length === 1 ? "" : "s"} (${imageTypes.join(", ")}) natively over stdin.`

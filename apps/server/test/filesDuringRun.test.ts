@@ -282,6 +282,14 @@ describe("versions", () => {
 });
 
 describe("a large run", () => {
+  it.concurrent("says nothing about files in a run that makes none", async (t) => {
+    const h = await hub(t);
+    const run = await h.start(() => sleep(1200));
+    const { events, message } = await run.end();
+    expect(events.filter((e) => e.event === "outputs")).toEqual([]);
+    expect(message.metadata?.outputs).toBeUndefined();
+  });
+
   it.concurrent("names the newest 50 of 120 files, counts them all, and still shows the next picture", async (t) => {
     const h = await hub(t);
     const late = gate();

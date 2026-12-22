@@ -69,7 +69,7 @@ export function watchRunFiles({ root, run, emit, save }: {
   let restUntil = 0;
   let emitted = 0;
   let checks = 0;
-  let previous = JSON.stringify([0, []]);
+  let previous = JSON.stringify([0, 0, []]);
 
   const quietFor = (relPath: string, seen: Seen) => {
     const extra = (seen.record?.version ?? 0) - QUICK_VERSIONS;

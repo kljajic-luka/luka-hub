@@ -308,6 +308,7 @@ async function main() {
     personalGitName,
     personalGitEmail,
     attachmentsEnabled: process.env.HUB_ATTACHMENTS_TEST_ONLY === "on",
+    filesInReply: process.env.HUB_FILES_IN_REPLY === "on",
     resolveAttachmentIdentities: () => ({
       claude: { cliVersion: "2.1.340", model: "opus" },
       codex: {
