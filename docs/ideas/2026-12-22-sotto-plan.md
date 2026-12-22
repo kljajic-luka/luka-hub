@@ -1,6 +1,6 @@
 # Sotto: one key, any app, and directions spoken in the take
 
-2026-12-22 · Claude Code with Luka · Governs: [ADR 0083](../adr/0083-sotto-smart-dictation.md) · Design brief: [key feedback prompt](2026-12-22-sotto-key-feedback-design-prompt.md)
+2026-12-22 · Claude Code with Luka · Governs: [ADR 0083](../adr/0083-sotto-smart-dictation.md), [ADR 0084](../adr/0084-sotto-speech-in-its-own-app.md) · Design brief: [key feedback prompt](2026-12-22-sotto-key-feedback-design-prompt.md)
 
 ## What Luka will notice
 
@@ -74,6 +74,7 @@ Rules:
 - Code accepts the spellings the hearing test finds, for example "Sotto" and "Soto". "So to" is never accepted.
 - **The hearing test.** Ten takes with the name at the start of a sentence, ten with it inside a sentence, five that say "Soot" (the mascot). Pass: 10 of 10 found, none of the other 15 found, on the exact binary, model and flags the hub runs. The test runs again whenever the speech model changes.
 - If Sotto fails, the name is Tangent and the test runs once more.
+- **Not decided yet.** The test has not run on Luka's voice. `npm run sotto:bakeoff -- record`, then `run` and `table`, runs it on the model the key ships with. Slice 03 waits for it.
 
 ## The card
 
@@ -138,7 +139,7 @@ Sotto never presses Return. Before landing it checks that the focused element ta
 
 Luka names both models. Both are settings.
 
-**The speech model.** Slice 01 measures the candidates on his own takes and he picks from the table. What the research found on 2026-12-22:
+**The speech model.** Decided on 2026-12-22 ([ADR 0084](../adr/0084-sotto-speech-in-its-own-app.md)): Parakeet Ultra through FluidAudio, inside Sotto's own app, English only. Its numbers on the Mac mini are in the ADR. What the research found before that, on 2026-12-22:
 
 | Model | Accuracy (word error rate) | Speed on a Mac | Live words | Serbian | Licence |
 |---|---|---|---|---|---|
@@ -173,15 +174,15 @@ Below them: Recent takes with Copy, and a line that says how many takes stayed o
 
 | Part | Place |
 |---|---|
-| The key, the recorder, the floating panel, landing | New Swift files in `apps/mac/Sources/`, beside `main.swift`. The app already has the menu bar item, the microphone permission text and a stable local signing identity (`ops/build-mac-app.mjs#pickSigningIdentity`), which keeps Accessibility and Microphone grants across rebuilds. |
-| Speech | Behind `apps/server/src/transcribe.ts`, so the Mac key, the hub mic and the iPhone share one model setting. |
-| Takes and the vault | `apps/server/src/voiceStore.ts#VoiceRecordingStore`, with the take's kind and outcome added. |
+| The key, the recorder, the floating panel, landing | Sotto's own menu bar app ([ADR 0084](../adr/0084-sotto-speech-in-its-own-app.md)): the Swift package `apps/sotto`, built by `ops/build-sotto-app.mjs`. Rules without a screen or a microphone are in `apps/sotto/Sources/SottoCore` with tests. It is signed with the hub app's identity (`ops/mac-compile.mjs#pickSigningIdentity`), which keeps Accessibility and Microphone grants across rebuilds. |
+| Speech | Inside the app: `apps/sotto/Sources/Sotto/Speech.swift`. The hub's own mic keeps `apps/server/src/transcribe.ts` until slice 07. |
+| Takes and the vault | For the trial, Sotto's own folder on the Mac: `apps/sotto/Sources/SottoCore/TakeStore.swift`, one record per take with its outcome. The hub's `apps/server/src/voiceStore.ts#VoiceRecordingStore` is open (ADR 0084). |
 | Name spotting, the split into text and directions | New `apps/server/src/sotto/`, pure functions with table tests. |
 | The engine run | The pattern of `apps/server/src/tidy/stream.ts#runTidyClean`: one streamed run with its own short system prompt. |
 | The log | A local table beside `apps/server/src/tidy/runsStore.ts#TidyRunsStore`. |
 | Routes | A `sotto` module beside `apps/server/src/modules/voice/routes.ts#createVoiceModule`. |
 
-New permissions on the Mac: Accessibility (to read the key, find the cursor and insert) and Input Monitoring. Microphone is already granted to the app.
+Permissions on the Mac, asked by Sotto's own app: Accessibility (to read the key, find the cursor and insert) and Microphone. Input Monitoring is not needed.
 
 ## The log and the gate
 
@@ -203,8 +204,8 @@ One pull request each, in this order. Each is useful if the work stops after it.
 
 | # | Slice | Done when | Stop here if |
 |---|---|---|---|
-| 01 | **Bake-off and hearing test.** A script runs the candidate speech models over Luka's recorded takes on the Mac mini and prints speed, errors on technical words and name hits. | Luka has picked a speech model from the table, and the name has passed or been replaced. | No local model matches Handy on his takes. Then the key is not worth building, and directions go into the hub's own mic only. |
-| 02 | **The key and plain dictation.** The key, the recorder, speech, landing with its three methods, the vault, the chosen feedback for listening, stop, landed, cancel and problems, the settings rows for key, model and sounds, and the log. | Three days of use: median time to land no worse than Handy's, no lost take, Handy closed. | Landing fails in the apps he uses most and no method fixes it. |
+| 01 | **Bake-off and hearing test.** *Model picked without the bake-off (ADR 0084); the script exists (`npm run sotto:bakeoff`); the hearing test on Luka's voice is still to run.* A script runs the candidate speech models over Luka's recorded takes on the Mac mini and prints speed, errors on technical words and name hits. | Luka has picked a speech model from the table, and the name has passed or been replaced. | No local model matches Handy on his takes. Then the key is not worth building, and directions go into the hub's own mic only. |
+| 02 | **The key and plain dictation.** *In trial since 2026-12-22: the key, recorder, speech, landing, local vault, listening cue and log are built. Not built: the settings rows, the report, start at login.* The key, the recorder, speech, landing with its three methods, the vault, the chosen feedback for listening, stop, landed, cancel and problems, the settings rows for key, model and sounds, and the log. | Three days of use: median time to land no worse than Handy's, no lost take, Handy closed. | Landing fails in the apps he uses most and no method fixes it. |
 | 03 | **Rewrites on a card.** Name spotting, the card, the undo window, one engine run for rewrite, shape and translate, the rewrite guard, Shift plus key. | "Sotto, make this tighter" lands a guarded rewrite, and the six privacy checks pass. | False triggers stay above 1 in 10 takes after the spelling list is tuned. |
 | 04 | **Research on a card.** Search and read, extras with the source guard, true status lines, the small card that follows, up to three cards, the menu bar list, the report. | A research direction lands with real sources while he dictates another take. The 14 days of the gate start here. | Research runs use so much of the Claude window that agent turns suffer. |
 | 05 | **Engines by name.** "Sotto, ask Codex" and "Sotto, use Gemini", the low-window suggestion, the settings row for engine and model. | A take runs on a named engine and never on Codex without the name. | |
@@ -215,10 +216,10 @@ Slice 02 needs the picked design concept. Slices 03 and 04 need the card part of
 
 ## Open for Luka
 
-- **The design.** Run the [design prompt](2026-12-22-sotto-key-feedback-design-prompt.md) and pick a concept.
-- **The models.** The speech model after the slice 01 table, and the model and effort Sotto works with.
-- **Serbian.** Whether takes in Serbian have to work. Only Whisper does it, and it is the slowest of the candidates.
-- **The takes for slice 01.** About ten minutes of reading a sheet aloud into the hub's mic.
+- **The trial.** Three days with Sotto instead of the old dictation app. Quit Sotto from its menu to go back.
+- **The name.** About three minutes of reading the sheet aloud: `npm run sotto:bakeoff -- record`.
+- **Custom words.** Whether to download the small model that boosts "Sotto" and technical names (ADR 0084, open).
+- **The model and effort Sotto works with**, before slice 03.
 
 ## Risks
 
@@ -241,26 +242,31 @@ Checked on 2026-12-22. Vendor pages and reviews, several written by competitors.
 
 Sources: [Wispr Flow review](https://www.eesel.ai/blog/wispr-flow-review), [Wispr Flow what's new](https://wisprflow.ai/whats-new), [Superwhisper modes](https://superwhisper.com/docs/modes/custom), [VoiceOS](https://www.voiceos.com/use-cases/voice-coding-for-developers), [Claude voice, TechCrunch](https://techcrunch.com/2026/12/17/claude-will-now-let-you-trigger-tasks-and-write-emails-by-voice/), [Quick Write changelog](https://claude.com/changelog/dictate-with-quick-write), [dictation apps for coding agents](https://agentpedia.codes/blog/best-ai-dictation-apps-wispr-flow-alternatives-2026), [nine ways compared](https://enjoy.dev/blog/voice-dictation-claude-code-codex/), [Handy](https://github.com/cjpais/Handy), [FluidAudio](https://github.com/FluidInference/FluidAudio), [streaming speech models compared](https://arxiv.org/abs/2604.14493), [Monologue changelog](https://www.monologue.to/changelog), [FluidVoice overlays](https://www.greptile.com/grepository/altic-dev/fluidvoice/docs/recording-overlays-and-modes), [macOS Dictation guide](https://support.apple.com/guide/mac-help/mh40584/mac), [response time limits](https://www.nngroup.com/articles/response-times-3-important-limits/), [Wispr iPhone keyboard](https://docs.wisprflow.ai/articles/7453988911-set-up-the-flow-keyboard-on-iphone).
 
-## Kickoff: slice 01
+## Kickoff: slice 02, the rest
 
 ```text
-Session title: Sotto 01 · Bake-off and hearing
-Section: 10 · Sotto · 0/7
+Session title: Sotto 02 · Trial and settings
+Section: 10 · Sotto · 1/7
 
-Slice 01 of Sotto (ADR 0083, plan: docs/ideas/2026-12-22-sotto-plan.md, sections "The name" and "Models").
+Slice 02 of Sotto, the rest (ADR 0083, ADR 0084, plan: docs/ideas/2026-12-22-sotto-plan.md).
 
-Goal: Luka picks Sotto's speech model from a table measured on his own voice on this Mac mini, and the name "Sotto" passes or fails its hearing test.
+Goal: Sotto is Luka's only dictation for three days and nothing about it needs a terminal.
+
+Read first: ADR 0084, apps/sotto/Sources (SottoCore holds the rules and their tests), ops/build-sotto-app.mjs, apps/server/test/sottoApp.test.ts.
 
 Do:
-1. Write a one-page reading sheet: ten sentences with the technical words he uses (ground truth for errors), ten directions that start with "Sotto", ten sentences with "Sotto" inside, five with "Soot". Luka reads it once into the hub's mic. Copy the audio from the vault to .hub/sotto-bakeoff/ so the 7-day cleanup does not remove it.
-2. Ask Luka which model he runs in Handy. It is the baseline.
-3. Run each candidate from the plan's table over the same audio with the binary and flags the hub would use. One runtime that covers several candidates is better than five. No Homebrew and no sudo. Ask Luka before each model download, with its size and source, and check its checksum.
-4. Print one table: seconds to text for a 10 second, 60 second and 3 minute take, word errors on the ten ground-truth sentences, name hits out of 10, false hits out of 15, the spellings the name was written with, memory in use.
-5. Put the script in ops/ with a test for its counting. Audio and transcripts stay in .hub/ and never reach a cloud engine or the repo.
+1. Ask Luka how the trial went, then read the local log as counts and times only (~/Library/Application Support/Sotto/takes/*.json: outcome, insertedBy, landMs, mode). Never print a take's text or the app names.
+2. Fix what the trial showed first: apps where the text did not land, a lost first word, a wrong cue.
+3. Add `npm run sotto:report` with a test for its counting: takes per day, median and slowest time to land, insert methods, accidental takes, takes with nowhere to type.
+4. Add the settings rows in the menu: the key, the speech model, sounds (off by default), and start at login.
+5. Run the hearing test for the name on Luka's voice: `npm run sotto:bakeoff -- record`, then `run --models sotto-parakeet-ultra` and `table`. Ask Luka on a question card whether the name stays. Custom words need his yes for a 100 MB download (ADR 0084, open).
+6. Ask Luka whether takes should also go to the hub's vault.
 
-Done when: the table is in the PR description, Luka has picked the model on a question card, the plan's "The name" and "Models" sections say what was decided, and docs/state/next/sotto.md points at slice 02.
+Done when: three days of use, median time to land under one second, no lost take, the old dictation app closed, and the plan's "The name" says what was decided.
 
-Stop here if: no local model matches the Handy baseline on his takes. Say so and ask Luka whether to keep Handy and move directions into the hub's own mic.
+Stop here if: landing fails in the apps he uses most and no method fixes it.
 
-Effort: medium. Model: Luka picks.
+Checks: `swift test --package-path apps/sotto`, then `node ops/qa/checks.mjs`. Rebuild with `node ops/build-sotto-app.mjs`.
+
+Effort: high (native input, permissions, private audio). Model: Luka picks.
 ```

@@ -68,6 +68,7 @@ Find the row, search for the symbol, then read about 100 lines around it. `App.t
 | Responsibility | Start at | How to check |
 |---|---|---|
 | Mac window, menus, sidebar | `apps/mac/Sources/main.swift`, `apps/mac/Sources/WindowChrome.swift` | `ops/qa/calm-mac.mjs`, `ops/qa/native-probe.mjs` |
+| Sotto, the dictation key (ADR 0083, 0084) | `apps/sotto/Sources/Sotto/App.swift`, the rules: `apps/sotto/Sources/SottoCore/KeyGesture.swift`, `apps/sotto/Sources/SottoCore/Landing.swift`, the build: `ops/build-sotto-app.mjs`, measuring a model: `ops/sotto-bakeoff.mjs` | `swift test --package-path apps/sotto`, `sottoApp.test.ts`, `sottoBakeoff.test.ts` |
 | iPhone app, Live Activity, the bar with Home, Thread and Projects; light and dark in one step | `apps/ios/LukaHub/HubWebView.swift`, `apps/ios/LukaHub/RunActivityController.swift`, `apps/ios/LukaHub/Sheets/NativeNav.swift`, `apps/ios/LukaHub/Appearance.swift`, `apps/web/src/utils/nativeNav.ts` | `ops/qa/iphone-sim.mjs` (`--themes` for text sizes and appearance), `apps/web/test/nativeNav.test.ts` |
 
 ## Checks (`ops/qa/`)

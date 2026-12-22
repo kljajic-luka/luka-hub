@@ -1,1 +1,1 @@
-Sotto: slice 01, the speech model bake-off and the hearing test for the name, medium effort, model Luka's pick; kickoff under "Kickoff: slice 01" at the end of `docs/ideas/2026-12-22-sotto-plan.md`.
+Sotto: slice 02, the rest (the trial's fixes, the report, the settings rows, the hearing test for the name), high effort, model Luka's pick; kickoff under "Kickoff: slice 02, the rest" at the end of `docs/ideas/2026-12-22-sotto-plan.md`.
