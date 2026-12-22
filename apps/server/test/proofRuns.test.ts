@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { HubDatabase } from "../src/db.js";
-import { boot, CHECK, confirm, edit, exists, folder, git, proof, proven, script, settled, thread, turn, until } from "./proofHub.js";
+import { CHECK, boot, confirm, edit, exists, folder, git, held, proof, proven, script, settled, thread, turn, until } from "./proofHub.js";
 
 describe("what else is never Proven", { timeout: 30_000 }, () => {
   it("a run that is too slow or that he stops", async () => {
@@ -26,6 +26,8 @@ describe("what else is never Proven", { timeout: 30_000 }, () => {
     const view = await settled(hub, id);
     expect(view.run).toMatchObject({ outcome: "void", touched: ["b.ts"] });
     expect(view.run.reason).toContain("b.ts");
+    // It happened in the hub's copy. His own files are as the turn left them.
+    expect(git(folder(hub, id), "status", "--short").trim()).toBe("M a.ts");
   });
 
   it("code the hub refuses to read, and a folder that is gone", async () => {
@@ -50,7 +52,7 @@ describe("what else is never Proven", { timeout: 30_000 }, () => {
     // A green run of something else changes nothing until he says it is the check now.
     await hub.call(`/api/threads/${id}/proof/run`, { command: "bash scripts/check.sh" });
     const view = await settled(hub, id);
-    expect(view).toMatchObject({ state: "recheck", check: { command: CHECK }, run: { outcome: "passed", command: "bash scripts/check.sh" } });
+    expect(view).toMatchObject({ state: "recheck", check: { command: CHECK }, run: { outcome: "passed", command: "bash scripts/check.sh", confirmable: true } });
     expect((await hub.call(`/api/threads/${id}/proof/confirm`, { runId: view.run.id })).state).toBe("proven");
   });
 });
@@ -109,14 +111,43 @@ describe("closer to a false Proven", { timeout: 30_000 }, () => {
 });
 
 describe("running it", { timeout: 30_000 }, () => {
-  it("runs by itself after a turn that changed the code, and not after one that did not", async () => {
-    const hub = await boot({ verify: script("echo run >> \"$(git rev-parse --show-toplevel)/ignored/runs\""), after: undefined });
+  it("a thread whose agent works again does not hold up another thread's check", async () => {
+    const hub = await boot();
+    const [one, two] = [await thread(hub), await thread(hub)];
+    await turn(hub, one, edit("a.ts", "2\n"));
+    await turn(hub, two, edit("a.ts", "3\n"));
+    let finish: (() => void) | undefined;
+    const working = turn(hub, one, () => new Promise<void>((resolve) => { finish = resolve; }));
+    await until("the turn to start", async () => finish !== undefined);
+    await hub.call(`/api/threads/${one}/proof/run`, { command: CHECK });
+    await hub.call(`/api/threads/${two}/proof/run`, { command: CHECK });
+    expect((await settled(hub, two)).run.outcome).toBe("passed");
+    expect((await proof(hub, one)).state).toBe("checking");
+    finish!();
+    await working;
+    expect((await settled(hub, one)).run.outcome).toBe("passed");
+  });
+
+  it("can be ended after its thread is gone", async () => {
+    const gate = await held();
+    const hub = await boot({ verify: script(...gate.lines) });
     const id = await thread(hub);
-    await turn(hub, id, async (req) => { await fs.mkdir(path.join(req.cwd!, "ignored")); await fs.writeFile(path.join(req.cwd!, "a.ts"), "2\n"); });
+    await turn(hub, id, edit("a.ts", "2\n"));
+    await gate.startedBy(() => hub.call(`/api/threads/${id}/proof/run`, { command: CHECK }));
+    await fetch(`${hub.url}/api/workspaces/app`, { method: "DELETE" });
+    expect(hub.proof.job(id)).toBeDefined();
+    await hub.call(`/api/threads/${id}/proof/stop`, {}).catch(() => undefined);
+    expect(hub.proof.job(id)).toBeUndefined();
+  });
+
+  it("runs by itself after a turn that changed the code, and not after one that did not", async () => {
+    const hub = await boot({ verify: script('echo run >> "$(git rev-parse --git-common-dir)/runs"') });
+    const id = await thread(hub);
+    await turn(hub, id, edit("a.ts", "2\n"));
     // No confirmed check yet: nothing runs by itself.
     expect((await settled(hub, id)).run).toBeNull();
     await confirm(hub, id);
-    const runs = async () => (await fs.readFile(path.join(folder(hub, id), "ignored", "runs"), "utf8")).trim().split("\n").length;
+    const runs = async () => (await fs.readFile(path.join(hub.repo, ".git", "runs"), "utf8")).trim().split("\n").length;
     expect(await runs()).toBe(1);
     await turn(hub, id, edit("a.ts", "3\n"));
     expect((await settled(hub, id)).state).toBe("proven");

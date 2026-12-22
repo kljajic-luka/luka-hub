@@ -94,6 +94,7 @@ export interface Frozen extends Identity {
   manifest?: string;
   log?: number;
   touch?: Record<string, string>;
+  look?: Record<string, string>;
 }
 /** One exact state of a checkout's code (ADR 0081). */
 export interface CodeState {
@@ -101,6 +102,8 @@ export interface CodeState {
   manifest: string;
   /** One value per file that moves with every write to it. */
   touch: Record<string, string>;
+  /** Mode, size and change time per file: what a faithful copy has as well. */
+  look: Record<string, string>;
 }
 
 const changed = () => new GitError(409, "Checkout changed. Reload Changes before trying again.");
@@ -396,7 +399,7 @@ export class Reviews {
     const next = this.codes.then(async () => {
       const { dir, frozen } = await this.whole(s, { touch: true });
       await this.discard(dir);
-      return { manifest: frozen.manifest!, touch: frozen.touch! };
+      return { manifest: frozen.manifest!, touch: frozen.touch!, look: frozen.look! };
     });
     this.codes = next.catch(() => undefined);
     return next;

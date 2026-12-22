@@ -1,0 +1,188 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import { boot, CHECK, confirm, edit, exists, folder, git, held, proof, proven, script, settled, thread, turn, until } from "./proofHub.js";
+
+/**
+ * The check runs in a private copy of the thread's folder (ADR 0081). Run in the worktree itself,
+ * each of the first five was once a false Proven: files moved under it, or it climbed out into the
+ * project's main folder and tested that.
+ */
+const failing = { "src/t.sh": "echo a test failed; exit 1\n" };
+const everyTest = ["shopt -s nullglob", "red=0", 'for t in src/*.sh; do bash "$t" || red=1; done', "echo tests done"];
+const pkg = (name: string, deps: string[], more: object = {}) =>
+  JSON.stringify({ name, private: true, dependencies: Object.fromEntries(deps.map((dep) => [dep, "*"])), ...more });
+async function install(dir: string, names: string[]) {
+  for (const name of names) {
+    await fs.mkdir(path.join(dir, "node_modules", name), { recursive: true });
+    await fs.writeFile(path.join(dir, "node_modules", name, "package.json"), JSON.stringify({ name, version: "1.0.0", main: "index.js" }));
+    await fs.writeFile(path.join(dir, "node_modules", name, "index.js"), "module.exports = 1;\n");
+  }
+}
+async function linkCore(dir: string) {
+  await fs.mkdir(path.join(dir, "node_modules", "@x"), { recursive: true });
+  await fs.symlink("../../packages/core", path.join(dir, "node_modules", "@x", "core"));
+}
+/** A project whose check uses its own package, linked in the main folder and in the thread's. */
+async function shared(check: string) {
+  const hub = await boot({
+    verify: script("node check.cjs"),
+    files: {
+      "package.json": pkg("app", ["@x/core"], { workspaces: ["packages/*"] }), "check.cjs": check,
+      "packages/core/package.json": JSON.stringify({ name: "@x/core", main: "index.js" }),
+      "packages/core/index.js": "module.exports = { ok: true };\n", "packages/core/util.js": "module.exports = { ok: true };\n"
+    },
+    after: linkCore
+  });
+  const id = await thread(hub);
+  await turn(hub, id, edit("a.ts", "export const a = 2;\n"));
+  await linkCore(folder(hub, id));
+  expect((await confirm(hub, id)).state).toBe("proven");
+  return { hub, id };
+}
+
+describe("whose code a check tests", { timeout: 30_000 }, () => {
+  it("a folder moved away and back during the run does not hide its failing test", async () => {
+    const [before, after] = [await held(), await held()];
+    const hub = await boot({ verify: script(...before.lines, ...everyTest, ...after.lines, "exit $red"), files: failing });
+    const id = await thread(hub);
+    await turn(hub, id, edit("a.ts", "export const a = 2;\n"));
+    const [src, away] = ["src", "ignored"].map((name) => path.join(folder(hub, id), name));
+    await before.startedBy(() => hub.call(`/api/threads/${id}/proof/run`, { command: CHECK }));
+    await fs.rename(src, away);
+    await after.startedBy(() => before.release());
+    await fs.rename(away, src);
+    await after.release();
+    const view = await settled(hub, id);
+    expect(view.run).toMatchObject({ outcome: "failed" });
+    expect((await hub.call(`/api/threads/${id}/proof/confirm`, { runId: view.run.id })).state).toBe("failed");
+  });
+
+  it("a check that moves its own tests away and back counts for no code", async () => {
+    const hub = await boot({ verify: script("mv src ignored", ...everyTest, "mv ignored src", "exit $red"), files: failing });
+    const id = await thread(hub);
+    await turn(hub, id, edit("a.ts", "export const a = 2;\n"));
+    await hub.call(`/api/threads/${id}/proof/run`, { command: CHECK });
+    expect((await settled(hub, id)).run).toMatchObject({ outcome: "void", touched: ["src/"], confirmable: false });
+  });
+
+  it("a package that only the main folder still has is missing", async () => {
+    const hub = await boot({
+      verify: script("node check.cjs"),
+      files: { "package.json": pkg("app", ["keep", "gone"]), "check.cjs": 'require("keep"); require("gone");\n' },
+      after: (repo) => install(repo, ["keep", "gone"])
+    });
+    const id = await thread(hub);
+    await turn(hub, id, edit("a.ts", "export const a = 2;\n"));
+    await install(folder(hub, id), ["keep", "gone"]);
+    expect((await confirm(hub, id)).state).toBe("proven");
+    // What `npm uninstall gone` does, with the import left behind.
+    await turn(hub, id, async (req) => {
+      await fs.writeFile(path.join(req.cwd!, "package.json"), pkg("app", ["keep"]));
+      await fs.rm(path.join(req.cwd!, "node_modules", "gone"), { recursive: true });
+    });
+    const view = await settled(hub, id);
+    expect(view.state).toBe("failed");
+    expect(view.run.log).toContain("Cannot find module 'gone'");
+  });
+
+  it("a renamed package of its own, and a file deleted from one, are missing", async () => {
+    const { hub, id } = await shared('if (!require("@x/core").ok || !require("@x/core/util").ok) process.exit(1);\n');
+    await turn(hub, id, (req) => fs.rm(path.join(req.cwd!, "packages/core/util.js")));
+    expect(await settled(hub, id)).toMatchObject({ state: "failed", run: { log: expect.stringContaining("Cannot find module '@x/core/util'") } });
+    await turn(hub, id, async (req) => {
+      await fs.rename(path.join(req.cwd!, "packages/core"), path.join(req.cwd!, "packages/kernel"));
+      await fs.writeFile(path.join(req.cwd!, "packages/kernel/index.js"), "module.exports = { ok: false };\n");
+    });
+    expect(await settled(hub, id)).toMatchObject({ state: "failed", run: { log: expect.stringContaining("Cannot find module '@x/core'") } });
+  });
+
+  it("npm does not climb to the main folder's check", async () => {
+    const hub = await boot({ files: {
+      "package.json": JSON.stringify({ name: "app", private: true, scripts: { verify: "node check.cjs" } }),
+      "check.cjs": 'console.log("ran in", process.cwd());\n'
+    } });
+    const id = await thread(hub);
+    await turn(hub, id, edit("b.ts", "export const b = 2;\n"));
+    const first = await confirm(hub, id, "npm run verify");
+    expect(first.state).toBe("proven");
+    // The output names his folder, not the copy that is gone by the time he reads it.
+    expect(first.run.log).toContain(`ran in ${folder(hub, id)}`);
+    await turn(hub, id, (req) => fs.rm(path.join(req.cwd!, "package.json")));
+    const view = await settled(hub, id);
+    expect(view.state).toBe("failed");
+    expect(view.run.log).not.toContain("ran in");
+  });
+});
+
+describe("the copy", { timeout: 30_000 }, () => {
+  it("leaves nothing in the thread's folder, moves no branch, and is gone afterwards", async () => {
+    const copies = path.join(await fs.realpath(process.env.TMPDIR ?? "/tmp"), `proof-copies-${process.pid}`);
+    const hub = await boot({
+      verify: script("mkdir -p ignored/dist", "echo built > ignored/dist/out", "chmod -R a-w ignored", "git status --short", "git commit -qam 'made by the check'", "git log --oneline -1"),
+      deps: { proof: { copies } }
+    });
+    const id = await thread(hub);
+    await turn(hub, id, edit("a.ts", "export const a = 2;\n"));
+    const head = git(folder(hub, id), "rev-parse", "HEAD");
+    await hub.call(`/api/threads/${id}/proof/run`, { command: CHECK });
+    const view = await settled(hub, id);
+    expect(view.run.outcome, view.run.log).toBe("passed");
+    expect(view.run.log).toContain(" M a.ts");
+    expect(view.run.log).toContain("made by the check");
+    expect(git(folder(hub, id), "rev-parse", "HEAD")).toBe(head);
+    expect(git(folder(hub, id), "status", "--short").trim()).toBe("M a.ts");
+    expect(await exists(path.join(folder(hub, id), "ignored"))).toBe(false);
+    await until("the copy to go", async () => (await fs.readdir(path.join(copies, (await fs.readdir(copies))[0]))).length === 0);
+    await fs.rm(copies, { recursive: true });
+  });
+
+  it("follows links into the thread's folder and refuses those into the project's other folders", async () => {
+    const hub = await boot({ verify: script("cat node_modules/own/a.ts"), files: { "package.json": pkg("app", ["own"]) } });
+    const id = await thread(hub);
+    await turn(hub, id, edit("a.ts", "export const a = 'thread';\n"));
+    const modules = path.join(folder(hub, id), "node_modules");
+    await fs.mkdir(modules);
+    await fs.symlink(folder(hub, id), path.join(modules, "own"));
+    expect(await confirm(hub, id)).toMatchObject({ state: "proven", run: { log: expect.stringContaining("thread") } });
+    await fs.symlink(hub.repo, path.join(modules, "main"));
+    await hub.call(`/api/threads/${id}/proof/run`, {});
+    expect(await settled(hub, id)).toMatchObject({ state: "unchecked", run: { outcome: "refused", reason: expect.stringContaining("node_modules/main leads out") } });
+  });
+
+  it("is refused where a check could climb into something else", async () => {
+    const above = await fs.mkdtemp(path.join(await fs.realpath(process.env.TMPDIR ?? "/tmp"), "proof-above-"));
+    await fs.writeFile(path.join(above, "package.json"), "{}");
+    const hub = await boot({ deps: { proof: { copies: path.join(above, "copies") } } });
+    const id = await thread(hub);
+    await turn(hub, id, edit("a.ts", "export const a = 2;\n"));
+    await hub.call(`/api/threads/${id}/proof/run`, { command: CHECK });
+    expect(await settled(hub, id)).toMatchObject({ state: "unchecked", run: { outcome: "refused", reason: expect.stringContaining(path.join(above, "package.json")) } });
+    await fs.rm(above, { recursive: true });
+  });
+
+  it("a merge that removes the thread's folder during a check leaves no folder behind", async () => {
+    const gate = await held();
+    const hub = await boot({ verify: script("at=$PWD", ...gate.lines, 'mkdir -p "$at/ignored/dist"') });
+    const id = await thread(hub);
+    await turn(hub, id, edit("a.ts", "export const a = 2;\n"));
+    git(folder(hub, id), "commit", "-qam", "feat: go on");
+    const dir = folder(hub, id);
+    await gate.startedBy(() => hub.call(`/api/threads/${id}/proof/run`, { command: CHECK }));
+    git(hub.repo, "worktree", "remove", "--force", dir);
+    await gate.release();
+    await until("the check to end", async () => !hub.proof.job(id));
+    expect(await exists(dir)).toBe(false);
+    expect((await proof(hub, id)).state).toBe("unchecked");
+  });
+
+  it.runIf(process.platform === "darwin")("a rename that only changes upper and lower case, which Git does not see, is refused", async () => {
+    const hub = await boot({ files: { "src/Foo.ts": "export {};\n" }, verify: script("ls src | grep -qx Foo.ts") });
+    git(hub.repo, "config", "core.ignorecase", "true");
+    const id = await proven(hub);
+    expect((await proof(hub, id)).state).toBe("proven");
+    const src = path.join(folder(hub, id), "src");
+    await fs.rename(path.join(src, "Foo.ts"), path.join(src, "foo.ts"));
+    expect(await proof(hub, id)).toMatchObject({ state: "unchecked", reason: expect.stringContaining("src/Foo.ts has another upper or lower case") });
+  });
+});

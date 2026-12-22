@@ -45,7 +45,7 @@ export function registerProofRoutes(
 
   app.post("/api/threads/:id/proof/stop", async (c) => {
     const threadId = c.req.param("id");
-    proof.place(threadId);
+    // Before the thread is looked up, so a check can still be ended after its project was removed.
     await proof.stop(threadId);
     return c.json(await answer(threadId, true));
   });

@@ -372,7 +372,11 @@ export function createFinalize(t: TurnEngine): Pick<TurnEngine, "finalizeComplet
     }
 
     // The turn is over and its files are written. The project's check runs off this path (ADR 0081).
-    if (threadId && opts.worktreePath && !opts.cancelled && !opts.adapterIsStub) t.proof.afterTurn(threadId, opts.errorMsg ? "turn-error" : "turn");
+    if (threadId && opts.worktreePath && !opts.cancelled && !opts.adapterIsStub) {
+      // A turn that only read, like a review by another engine, did not write this code.
+      const wrote = opts.changedFiles?.length || opts.errorMsg ? opts.personaEngine ?? opts.agentId : null;
+      t.proof.afterTurn(threadId, opts.errorMsg ? "turn-error" : "turn", wrote);
+    }
     return {
       messageId: savedMessageId,
       cleanedText,

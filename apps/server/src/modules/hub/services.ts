@@ -160,7 +160,7 @@ export function createHubServices(deps: AppServerDeps) {
     db, runs, editing: changes.editing, adapterMap, workspaces, nameJob: (id, note) => naming.jobNamer.name(id, note)
   });
   const commands = createCommandRunner(deps);
-  const proofs = createProofServices(deps, { ...changes, db, workspaces });
+  const proofs = createProofServices(deps, { ...changes, db, workspaces, hubDir });
   const stop = () => {
     voice.close();
     files.stopAttachments();

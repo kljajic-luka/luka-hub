@@ -2,7 +2,8 @@ import type { ProofOutcome, ProofRun } from "../../infra/db/proofs.js";
 import type { HubDatabase } from "../../db.js";
 import type { ChangeHistory } from "../../changeHistory.js";
 import { scanCheckSurfaces } from "../../checkSurfaces.js";
-import { changedFiles } from "./checkFiles.js";
+import type { AgentId } from "@luka-ai-hub/core";
+import { changedFiles, checkFiles } from "./checkFiles.js";
 import { isAbout, present, type ProofService } from "./service.js";
 
 /** `none`: there is nothing to prove here, so nothing is shown. */
@@ -19,6 +20,8 @@ export interface ProofView {
   suggestions: { command: string; detail: string }[];
   /** The check takes long, so it starts on a tap only. */
   waits: boolean;
+  /** The engine that last worked on this code, if the hub saw it. "Fix it" goes there. */
+  writer: AgentId | null;
   run: (Omit<ProofRun, "threadId" | "workspaceId" | "code" | "files" | "outcome"> & {
     outcome: ProofOutcome;
     /** Luka can say that this run is the project's check. */
@@ -48,7 +51,7 @@ async function suggest(root: string): Promise<ProofView["suggestions"]> {
  */
 export function createProofViews({ service, db, history }: { service: ProofService; db: HubDatabase; history: ChangeHistory }) {
   const blank = (state: ProofState, reason: string | null): ProofView =>
-    ({ state, reason, check: null, checkChanged: [], suggestions: [], waits: false, run: null });
+    ({ state, reason, check: null, checkChanged: [], suggestions: [], waits: false, writer: null, run: null });
   const shown = ({ threadId: _thread, workspaceId: _workspace, code: _code, files: _files, ...run }: ProofRun, confirmable = false) => ({ ...run, confirmable });
   const checkOf = (workspaceId: string) => {
     const check = db.proofs.check(workspaceId);
@@ -60,7 +63,7 @@ export function createProofViews({ service, db, history }: { service: ProofServi
     if (!job) return null;
     const run = job.runId ? db.proofs.get(job.runId) : null;
     return {
-      ...blank("checking", run ? null : "Waiting for its turn."), check: checkOf(workspaceId).view,
+      ...blank("checking", run ? null : "Waiting for its turn."), check: checkOf(workspaceId).view, writer: service.writer(threadId),
       run: run && { ...shown(run), log: service.output(job) }
     };
   }
@@ -72,6 +75,7 @@ export function createProofViews({ service, db, history }: { service: ProofServi
       const busy = checking(threadId, s.workspaceId);
       if (busy) return busy;
       await service.decided(threadId);
+      if (service.job(threadId)) continue;
       const command = db.proofs.check(s.workspaceId)?.command ?? db.proofs.latest(threadId)?.command ?? "";
       const here = await present(s.cwd);
       const suggestions = here && !db.proofs.check(s.workspaceId) ? await suggest(s.cwd) : [];
@@ -80,19 +84,22 @@ export function createProofViews({ service, db, history }: { service: ProofServi
         unread = `The hub could not read this code. ${err instanceof Error ? err.message : ""}`.trim();
         return null;
       }) : null;
+      // "Another command" can be made of other files than the one he confirmed.
+      const last = db.proofs.latest(threadId);
+      const lastFiles = now && last && last.command !== command ? await checkFiles(s.cwd, last.command).catch(() => null) : now?.files;
 
       // From here on nothing waits, so check, result, code and running work belong to one moment.
       const { check, view } = checkOf(s.workspaceId);
       const run = db.proofs.latest(threadId);
       if (service.job(threadId) || (check?.command ?? run?.command ?? "") !== command) continue;
-      const base = { ...blank("unchecked", unread), check: view, suggestions, run: run && shown(run) };
+      const base = { ...blank("unchecked", unread), check: view, suggestions, writer: service.writer(threadId), run: run && shown(run) };
       if (!now) return { ...base, reason: (run?.outcome === "refused" && run.reason) || unread };
       const same = run && isAbout(run, run.command, now);
       const said = run?.outcome === "passed" || run?.outcome === "failed";
       const untouched = !run && now.manifest === history.state(threadId)?.start?.manifest;
       if (untouched) return { ...base, state: "none", reason: null };
       if (run) {
-        base.run = shown(run, said && changedFiles(run.files, now.files).length === 0 &&
+        base.run = shown(run, said && run.id === last?.id && lastFiles != null && changedFiles(run.files, lastFiles).length === 0 &&
           (!check || check.command !== run.command || changedFiles(check.files, run.files).length > 0));
       }
       if (!check) {

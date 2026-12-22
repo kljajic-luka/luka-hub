@@ -95,10 +95,16 @@ export interface CommandEnvOptions {
   claudeConfigDir?: string;
 }
 
-/** A repository's own remotes, as its Git config writes them. */
-export interface RemoteUrls {
-  urls: string[];
-  pushUrls: string[];
+/** What closes every push of a project's check. */
+export interface CheckGuard {
+  /** The names of the repository's remotes. */
+  remotes: string[];
+  /** Every address its Git config could push to. */
+  addresses: string[];
+  /** A pre-push hook that refuses this project's own pushes. */
+  noPush: string;
+  /** An empty folder, where a shell finds no profile. */
+  empty: string;
 }
 
 const KEEP_ENV = /^(?:HOME|USER|LOGNAME|PATH|SHELL|TMPDIR|LANG|LC_\w+|SSH_AUTH_SOCK|DEVELOPER_DIR)$/;
@@ -111,17 +117,24 @@ const NO_SIGN_IN = "unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTER
 /**
  * What a project's check runs with (ADR 0081). An agent can edit what the check script does, so
  * every push is closed whatever the command says: the strict agent guard, plus this repository's
- * own remotes, which may be a plain folder, an SSH alias or a separate push address. It stops
+ * own remotes, which may be a plain folder, an SSH alias or a separate push address, and a
+ * pre-push hook for any other address (Git 2.54 and later). Fetching keeps working. It stops
  * mistakes and shortcuts, not a script that wants out. The tools of whoever started the hub are
  * not on the path, and nothing asks for colour, because tests read output.
  */
-function checkEnv(base: NodeJS.ProcessEnv, remotes: RemoteUrls, opts: CommandEnvOptions = {}): NodeJS.ProcessEnv {
+function checkEnv(base: NodeJS.ProcessEnv, guard: CheckGuard, opts: CommandEnvOptions = {}): NodeJS.ProcessEnv {
   const clean = keep(base);
   clean.PATH = clean.PATH?.split(path.delimiter).filter((dir) => !/[\\/]node_modules[\\/]\.bin[\\/]?$/.test(dir)).join(path.delimiter);
-  const closed = [...remotes.urls.map((url) => ["pushInsteadOf", url]), ...remotes.pushUrls.map((url) => ["insteadOf", url])];
-  closed.forEach(([rule, url], i) => {
-    clean[`GIT_CONFIG_KEY_${i}`] = `url.${BLOCKED_PUSH_SCHEME}.${rule}`;
-    clean[`GIT_CONFIG_VALUE_${i}`] = url;
+  const closed = [
+    // The empty value drops the addresses this repository set itself.
+    ...guard.remotes.flatMap((name) => [[`remote.${name}.pushurl`, ""], [`remote.${name}.pushurl`, `${BLOCKED_PUSH_SCHEME}${name}`]]),
+    // One with a sign-in inside stays out of the environment. The strict guard closes all of https.
+    ...guard.addresses.filter((url) => !/^https?:\/\/[^/]*@/i.test(url)).map((url) => [`url.${BLOCKED_PUSH_SCHEME}.pushInsteadOf`, url]),
+    ["hook.hub-check.event", "pre-push"], ["hook.hub-check.command", guard.noPush]
+  ];
+  closed.forEach(([key, value], i) => {
+    clean[`GIT_CONFIG_KEY_${i}`] = key;
+    clean[`GIT_CONFIG_VALUE_${i}`] = value;
   });
   clean.GIT_CONFIG_COUNT = String(closed.length);
   return {
@@ -197,12 +210,14 @@ export class CommandRunner {
    */
   start(input: { threadId: string; source: string; command: string; cwd: string; folder: string; branch: string | null;
     /** The hub runs this one as a project's check: every push is closed. */
-    check?: RemoteUrls;
+    check?: CheckGuard;
     wait?: (signal: AbortSignal, note: (text: string) => void) => Promise<void> }): CommandRunView {
     const now = this.opts.now ?? (() => new Date());
     const base = this.opts.baseEnv ?? process.env;
     const env = input.check ? checkEnv(base, input.check, this.opts) : commandEnv(base, input.command, this.opts);
-    const line = input.check ? `${NO_SIGN_IN}; export GH_CONFIG_DIR='${blockedGhConfigDir()}'\n${input.command}` : input.command;
+    // A shell that a script starts would read his profiles again, so from here on it finds none.
+    const line = input.check
+      ? `${NO_SIGN_IN} BASH_ENV ENV; export GH_CONFIG_DIR='${blockedGhConfigDir()}' ZDOTDIR='${input.check.empty}'\n${input.command}` : input.command;
     const view: CommandRunView = {
       id: crypto.randomUUID(),
       threadId: input.threadId,

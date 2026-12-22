@@ -7,7 +7,9 @@ const FAILURE_CHARS = 2_000;
 /** How test runners, compilers and shells start a line that says what went wrong. */
 const BAD = /^\s*(?:FAIL(?:ED|URE)?\b|not ok\b|[✗✘×✖❌]|error(?:\[\w+\])?[ :]|(?:\w+)?(?:Error|Exception)\b:?|Assertion|Traceback|fatal:)|(?::\d+(?::\d+)?:?\s+(?:-\s+)?error\b)|(?:: (?:command not found|No such file or directory))/i;
 
-export const plain = (text: string) => stripVTControlCharacters(text).replace(/\r(?!\n)/g, "\n").replaceAll("\0", "").replaceAll("\b", "");
+/** What a person or an engine reads: no control characters, and no sign-in inside an address. */
+export const plain = (text: string) => stripVTControlCharacters(text).replace(/\r(?!\n)/g, "\n").replaceAll("\0", "").replaceAll("\b", "")
+  .replace(/\b([a-z][a-z0-9+.-]{0,20}:\/\/)[^\s/@:]{1,200}:[^\s/@]{1,500}@/gi, "$1***@");
 
 /** The newest part of a text, from a whole line. */
 export function tail(text: string, max = LOG_CHARS): string {

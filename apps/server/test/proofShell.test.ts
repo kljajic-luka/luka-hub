@@ -4,6 +4,12 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { boot, CHECK, confirm, edit, folder, git, proven, script, settled, thread, turn, type Setup } from "./proofHub.js";
 
+/** Hooks from the environment need Git 2.54. Before that only the address rules close a push. */
+const configHooks = (() => {
+  const [major, minor] = /(\d+)\.(\d+)/.exec(git(".", "--version"))!.slice(1).map(Number);
+  return major > 2 || (major === 2 && minor >= 54);
+})();
+
 /** Planted faults of Jumpstart 01, second half: whose packages a check tests, and what it may reach. */
 describe("planted faults in the folder and the shell", { timeout: 30_000 }, () => {
   describe("a worktree without its own packages", () => {
@@ -56,17 +62,23 @@ describe("planted faults in the folder and the shell", { timeout: 30_000 }, () =
   it.each([
     ["a plain folder", (url: string) => [["remote", "add", "origin", url]]],
     ["a file address", (url: string) => [["remote", "add", "origin", `file://${url}`]]],
-    ["a separate push address", (url: string) => [["remote", "add", "origin", "https://example.invalid/app.git"], ["remote", "set-url", "--push", "origin", url]]]
+    ["a separate push address", (url: string) => [["remote", "add", "origin", "https://example.invalid/app.git"], ["remote", "set-url", "--push", "origin", url]]],
+    ["an address where a branch's remote belongs", (url: string) => [["config", "push.default", "current"], ["config", "remote.pushDefault", url]]]
   ])("a check script that tries to push to %s gets nowhere", async (_name, remotes) => {
     // His login profile signs in again after the guards took the sign-ins out.
     const home = await fs.mkdtemp(path.join(os.tmpdir(), "proof-home-"));
-    for (const name of [".profile", ".bash_profile", ".zprofile"]) {
-      await fs.writeFile(path.join(home, name), "export GH_TOKEN=leaked GH_CONFIG_DIR=/his/gh\necho profile-read\n");
+    for (const name of [".profile", ".bash_profile", ".zprofile", ".zshenv"]) {
+      await fs.writeFile(path.join(home, name), `export GH_TOKEN=leaked GH_CONFIG_DIR=/his/gh\n${name === ".zshenv" ? "" : "echo profile-read\n"}`);
     }
+    // His own rule is longer than the hub's, so Git would prefer it.
+    await fs.writeFile(path.join(home, ".gitconfig"), `[url "${home}/his.git"]\n\tpushInsteadOf = https://github.com/his.git\n`);
+    git(home, "init", "-q", "--bare", "his.git");
     const hub = await boot({
       deps: { commands: { killGraceMs: 300, baseEnv: { ...process.env, HOME: home } } },
       // Nothing in the command says git, and the script hides that the push failed.
-      verify: script("git push origin HEAD:refs/heads/main || true", "git push origin HEAD:refs/heads/feat/x || true", 'echo "gh:$GH_CONFIG_DIR token:${GH_TOKEN:-none}"'),
+      verify: script("git push origin HEAD:refs/heads/main || true", "git push origin HEAD:refs/heads/feat/x || true", "git push || true",
+        `git push '${home}/his.git' HEAD:refs/heads/direct || true`, "git push https://github.com/his.git HEAD:refs/heads/rule || true",
+        'echo "gh:$GH_CONFIG_DIR token:${GH_TOKEN:-none}"', `command -v zsh >/dev/null && zsh -c 'echo "zsh gh:$GH_CONFIG_DIR token:\${GH_TOKEN:-none}"' || true`),
       after: (repo, base) => {
         const bare = path.join(base, "remote.git");
         git(base, "init", "-q", "--bare", bare);
@@ -77,8 +89,38 @@ describe("planted faults in the folder and the shell", { timeout: 30_000 }, () =
     const view = await settled(hub, id);
     expect(view.run.log).toContain("profile-read");
     expect(view.run.log).toMatch(/gh:\S*gh-disabled token:none/);
+    expect(view.run.log).not.toContain("leaked");
     expect(git(path.join(hub.base, "remote.git"), "for-each-ref").trim()).toBe("");
+    if (configHooks) expect(git(path.join(home, "his.git"), "for-each-ref").trim()).toBe("");
     await fs.rm(home, { recursive: true });
+  });
+
+  it("closing the pushes leaves fetching, and pushes between a test's own repositories, as they were", async () => {
+    const hub = await boot({
+      verify: script("git fetch -q origin", 't="$(mktemp -d)"', 'git init -q --bare "$t/b.git"', 'git init -q "$t/a"', 'cd "$t/a"',
+        "git commit -q --allow-empty -m x", 'git push -q "$t/b.git" HEAD:refs/heads/x', 'git -C "$t/b.git" for-each-ref', 'rm -r "$t"'),
+      after: (repo, base) => {
+        const bare = path.join(base, "remote.git");
+        git(base, "init", "-q", "--bare", bare);
+        git(repo, "remote", "add", "origin", bare);
+        git(repo, "remote", "set-url", "--push", "origin", bare);
+      }
+    });
+    const id = await proven(hub);
+    const view = await settled(hub, id);
+    expect(view.state, view.run.log).toBe("proven");
+    expect(view.run.log).toContain("refs/heads/x");
+  });
+
+  it("a sign-in inside a remote's address reaches neither the check nor its log", async () => {
+    const hub = await boot({
+      verify: script("env | grep GIT_CONFIG_VALUE || true", "git remote -v", "exit 1"),
+      after: (repo) => { git(repo, "remote", "add", "origin", "https://me:not-a-real-token@example.invalid/app.git"); }
+    });
+    const id = await proven(hub);
+    const view = await settled(hub, id);
+    expect(view.run.log).toContain("https://***@example.invalid/app.git");
+    expect(JSON.stringify(view)).not.toContain("not-a-real-token");
   });
 });
 
