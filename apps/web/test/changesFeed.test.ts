@@ -143,7 +143,7 @@ describe("asking", () => {
     feed.dirty("e:2");
     for (const n of [1, 2]) {
       await asked[n]!.answer({ changes: raced, mark: "e:2" });
-      expect(feed.state()).toEqual({ changes: expect.objectContaining({ revision: 1 }), newest: expect.objectContaining({ revision: 1 }), pending: false });
+      expect(feed.state()).toEqual({ changes: expect.objectContaining({ revision: 1 }), newest: expect.objectContaining({ revision: 1 }), moving: true, pending: false });
       await vi.advanceTimersByTimeAsync(400);
     }
     await asked[3]!.answer({ changes: raced, mark: "e:2" });
@@ -156,6 +156,24 @@ describe("asking", () => {
     expect(asked).toHaveLength(5);
   });
 
+  it("says that the folder moves from the first word of it until its content is here", async () => {
+    const { feed, asked } = setup();
+    feed.wake();
+    await asked[0]!.answer({ changes: pub(1, ["a"]), mark: "e:1" });
+    expect(feed.state().moving).toBe(false);
+    feed.dirty("e:1");
+    expect(feed.state().moving).toBe(false);
+    feed.dirty("e:2");
+    expect(feed.state()).toMatchObject({ moving: true, changes: { revision: 1 } });
+    // It moves again before the first answer is here.
+    feed.dirty("e:3");
+    await asked[1]!.answer({ changes: pub(2, ["b"]), mark: "e:2" });
+    expect(feed.state().moving).toBe(true);
+    // Nothing changed after all.
+    await asked[2]!.answer({ changes: null, mark: "e:3" });
+    expect(feed.state()).toMatchObject({ moving: false, newest: { revision: 2 } });
+  });
+
   it("asks for readable captures when the hub dropped the newest, not when it dropped an old one", async () => {
     const { feed, asked } = setup();
     feed.wake();
@@ -165,7 +183,7 @@ describe("asking", () => {
     await asked[1]!.answer({ changes: pub(2, ["b"]), mark: "e:2" });
     expect(feed.ids()).toEqual(["cap-1", "cap-2"]);
     // What is shown stays for the reader. Who judges the code by it gets the newest (ADR 0081).
-    expect(feed.state()).toMatchObject({ changes: { revision: 1 }, newest: { revision: 2 }, pending: true });
+    expect(feed.state()).toMatchObject({ changes: { revision: 1 }, newest: { revision: 2 }, pending: true, moving: false });
     feed.gone(["cap-1"]);
     expect(asked).toHaveLength(2);
     feed.gone(["cap-2"]);

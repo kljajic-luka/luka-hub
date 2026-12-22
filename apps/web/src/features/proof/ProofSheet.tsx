@@ -1,6 +1,6 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { SheetGrabber } from "../../components/SheetGrabber.tsx";
 import { useNativeSheet } from "../../hooks/useNativeSheet.ts";
 import type { ProofView } from "../../shared/types/proof.ts";
@@ -9,6 +9,8 @@ import { noteFor, proofLabel, proofSummary, type ProofNote } from "./proofText.t
 const TITLES: Partial<Record<ProofView["state"], string>> = { failed: "The check failed", checking: "Checking" };
 const BUTTON = "btn btn-sm min-h-[44px] sm:pointer-fine:min-h-0";
 const MONO = "font-mono text-meta leading-relaxed";
+/** One button takes another one's place here. A second click this soon was meant for the first. */
+const SETTLE_MS = 500;
 
 export interface ProofSheetProps {
   view: ProofView;
@@ -33,6 +35,11 @@ export function ProofSheet({ view, busy, note, onRun, onStop, onConfirm, onFix, 
   // The command stays in view until the hub took it: what it asks about has to be readable.
   const start = async (text?: string, confirmed?: boolean) => { if (await onRun(text, confirmed)) setChoosing(false); };
   const asked = noteFor(note, picking ? command : null);
+  // He tried another command than the project's check, and may want either one again.
+  const other = Boolean(check && run && run.command !== check.command);
+  const actions = [asked?.risky, state === "checking", picking, state === "failed", run?.confirmable, other].join();
+  const settledAt = useRef(0);
+  useLayoutEffect(() => { settledAt.current = performance.now() + SETTLE_MS; }, [actions]);
 
   return (
     <Dialog.Root open onOpenChange={(open) => !open && onClose()} modal={!sheetRoot}>
@@ -88,7 +95,8 @@ export function ProofSheet({ view, busy, note, onRun, onStop, onConfirm, onFix, 
             )}
           </div>
 
-          <footer className="flex flex-wrap items-center gap-2 border-t border-hairline px-3.5 py-2.5 pb-[max(10px,env(safe-area-inset-bottom))] md:px-5">
+          <footer onClickCapture={(e) => { if (performance.now() < settledAt.current) { e.preventDefault(); e.stopPropagation(); } }}
+            className="flex flex-wrap items-center gap-2 border-t border-hairline px-3.5 py-2.5 pb-[max(10px,env(safe-area-inset-bottom))] md:px-5">
             {asked && <p role="alert" className="w-full text-ui text-fg-2">{asked.text}</p>}
             {asked?.risky && !picking && <p className={`w-full break-words ${MONO} text-fg`}>{asked.about}</p>}
             {asked?.risky ? (
@@ -108,7 +116,10 @@ export function ProofSheet({ view, busy, note, onRun, onStop, onConfirm, onFix, 
                   <button type="button" disabled={busy} className={`${BUTTON} ${run?.confirmable ? "hairline" : "btn-primary"}`} onClick={onFix}>Fix it</button>
                 )}
                 <button type="button" disabled={busy} className={`${BUTTON} ${run?.confirmable || state === "failed" || state === "proven" ? "hairline" : "btn-primary"}`}
-                  onClick={() => void start(check ? undefined : run?.command)}>{run ? "Run again" : "Run the check"}</button>
+                  onClick={() => void start(other || !check ? run?.command : undefined)}>{run ? "Run again" : "Run the check"}</button>
+                {other && (
+                  <button type="button" disabled={busy} className={`${BUTTON} hairline`} onClick={() => void start()}>Run the project&apos;s check</button>
+                )}
                 <button type="button" disabled={busy} className={`${BUTTON} btn-ghost ml-auto`} onClick={() => { setTyped(check?.command ?? run?.command ?? null); setChoosing(true); }}>
                   Other command
                 </button>

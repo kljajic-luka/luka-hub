@@ -13,6 +13,10 @@ interface ThreadProofInputs {
   changes: unknown;
   /** Why they could not be read. */
   trouble?: string;
+  /** The hub said the folder moved, and what it holds now is still being read. */
+  moving: boolean;
+  /** The newest moment of the hub's own runs in this thread. */
+  mark: string | null;
   /** A turn is running: its own end asks again. */
   busy: boolean;
   /** Sends the failing lines to the engine that wrote the code, when the hub knows it. */
@@ -20,11 +24,16 @@ interface ThreadProofInputs {
 }
 
 /** The state of the thread's code: one quiet part for the finished line, and the sheet behind it. */
-export function useThreadProof({ threadId, changes, trouble, busy, onFix }: ThreadProofInputs): { proofPart: ReactNode; proofSheet: ReactNode } {
-  const [shown, setShown] = useState<ProofShown>({ threadId: null, view: null, fresh: false });
+export function useThreadProof({ threadId, changes, trouble, moving, mark, busy, onFix }: ThreadProofInputs): { proofPart: ReactNode; proofSheet: ReactNode } {
+  const [shown, setShown] = useState<ProofShown>({ threadId: null, view: null, trust: "old" });
   const [openFor, setOpenFor] = useState<string | null>(null);
   const [acting, setActing] = useState(false);
   const [note, setNote] = useState<(ProofNote & { threadId: string }) | null>(null);
+  // A sheet left open in another thread is closed, or it would open by itself on the way back.
+  if (openFor !== null && openFor !== threadId) {
+    setOpenFor(null);
+    setNote(null);
+  }
   const open = Boolean(threadId && openFor === threadId);
   const opened = useRef<string | null>(null);
   useEffect(() => { opened.current = open ? threadId : null; }, [open, threadId]);
@@ -32,15 +41,20 @@ export function useThreadProof({ threadId, changes, trouble, busy, onFix }: Thre
     ask: (id) => fetchProof(id, opened.current === id), onChange: setShown, visible: () => !document.hidden
   }));
 
-  // Before the page is drawn, so the old answer is not there for one frame either.
+  // Before the page is drawn, so an old "Proven" is not there for one frame either.
+  useLayoutEffect(() => { watch.moved(threadId); }, [watch, threadId, busy]);
+  const known = Boolean(changes || trouble);
   useLayoutEffect(() => {
-    watch.moved(threadId);
-    if (!busy) watch.look();
-  }, [watch, threadId, changes, trouble, busy]);
+    watch.doubt();
+    // The first reading of the folder comes right after a thread opens. Asking before it means asking twice.
+    if (threadId && !busy && known) watch.look();
+  }, [watch, threadId, changes, trouble, known, busy]);
+  useLayoutEffect(() => { if (mark) watch.heard(mark); }, [watch, mark]);
   // The log travels only for an open sheet.
   useEffect(() => { if (open) watch.look(); }, [watch, open]);
   useEffect(() => {
-    const look = () => watch.look();
+    // Nobody tells a hidden page anything, so it lets go of "Proven" when it hides, not when it is back.
+    const look = () => { if (document.hidden) watch.doubt(); else watch.wake(); };
     const events = [[document, "visibilitychange"], [window, "focus"], [window, "online"]] as const;
     for (const [target, name] of events) target.addEventListener(name, look);
     return () => {
@@ -50,6 +64,8 @@ export function useThreadProof({ threadId, changes, trouble, busy, onFix }: Thre
   }, [watch]);
 
   const view = shown.threadId === threadId ? shown.view : null;
+  const sure = shown.trust === "sure" && !moving && !busy;
+  const drawn = view && !busy && (sure || (shown.trust !== "old" && view.state !== "proven")) ? view : null;
   const act = async (work: (id: string) => Promise<ProofView | ProofNeeds>, about?: string): Promise<boolean> => {
     if (!threadId || acting) return false;
     const say = (next: ProofNote) => { if (opened.current === threadId) setNote({ ...next, threadId }); };
@@ -69,12 +85,12 @@ export function useThreadProof({ threadId, changes, trouble, busy, onFix }: Thre
   const close = () => { setOpenFor(null); setNote(null); };
 
   const proofPart = useMemo(
-    () => (view && shown.fresh && !busy ? <ProofPart view={view} onOpen={() => setOpenFor(threadId)} /> : null),
-    [view, shown.fresh, busy, threadId]
+    () => (drawn ? <ProofPart view={drawn} onOpen={() => setOpenFor(threadId)} /> : null),
+    [drawn, threadId]
   );
   const proofSheet = open && view ? (
     <ProofSheet
-      key={threadId} view={sheetView(view, shown.fresh && !busy)} busy={acting} note={note?.threadId === threadId ? note : null} onClose={close}
+      key={threadId} view={sheetView(view, sure)} busy={acting} note={note?.threadId === threadId ? note : null} onClose={close}
       onRun={(command, confirmed) => act((id) => runProof(id, { ...(command ? { command } : {}), ...(confirmed ? { confirmed } : {}) }), command)}
       onStop={() => void act(stopProof)}
       onConfirm={(runId) => void act((id) => confirmProof(id, runId))}

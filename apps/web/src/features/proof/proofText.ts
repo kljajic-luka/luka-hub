@@ -39,8 +39,8 @@ export function fixPrompt(run: NonNullable<ProofView["run"]>): string {
 }
 
 /** What an open sheet shows of an answer that is old by now: everything but its "Proven". */
-export function sheetView(view: ProofView, fresh: boolean): ProofView {
-  return fresh || view.state !== "proven" ? view : { ...view, state: "recheck", reason: "The code may have changed since this answer." };
+export function sheetView(view: ProofView, sure: boolean): ProofView {
+  return sure || view.state !== "proven" ? view : { ...view, state: "recheck", reason: "Something changed since this answer. Asking again." };
 }
 
 /** Something did not work, or the hub asks before it runs exactly this command. */

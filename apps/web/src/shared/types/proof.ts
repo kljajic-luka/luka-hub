@@ -12,6 +12,8 @@ export interface ProofView {
   suggestions: { command: string; detail: string }[];
   /** The check takes long, so it starts on a tap only. */
   waits: boolean;
+  /** Which moment this is about: `start of the hub:number`. A page that heard a newer one asks again. */
+  mark: string;
   /** The engine that last changed this code, if the hub saw it. */
   writer: string | null;
   run: {

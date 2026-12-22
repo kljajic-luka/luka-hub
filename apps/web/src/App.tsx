@@ -6337,11 +6337,15 @@ export function App() {
   // The Session overview's headlines (ADR 0048 D2): computed from data the app already polls.
   // The hub's own check of this thread's code (ADR 0081). "Fix it" goes to the engine that wrote the code, and at once.
   const { proofPart, proofSheet } = useThreadProof({
-    threadId: activeThread?.worktreePath && !activeThread.autoRunId ? activeThread.id : null, changes: threadChanges.newest, trouble: threadChanges.behind ?? threadChanges.error, busy,
+    threadId: activeThread?.worktreePath && !activeThread.autoRunId ? activeThread.id : null, changes: threadChanges.newest, trouble: threadChanges.behind ?? threadChanges.error,
+    moving: threadChanges.moving, mark: threadChanges.proofMark, busy,
     onFix: (text, writer) => {
-      if (!activeThread || queuedPromptsRef.current.some((q) => q.threadId === activeThread.id && q.text === text)) return;
-      const item = { id: `q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, text, agent: isAccountAgent(writer) ? writer : getAgentForThread(activeThread), threadId: activeThread.id };
-      updateQueuedPrompts((prev) => [...prev, item]);
+      if (!activeThread) return;
+      // One that was refused or stopped waits in the queue. Tapping again sends that one.
+      const waiting = queuedPromptsRef.current.find((q) => q.threadId === activeThread.id && q.text === text);
+      const item = waiting ? { ...waiting, paused: false } : { id: `q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, text, agent: isAccountAgent(writer) ? writer : getAgentForThread(activeThread), threadId: activeThread.id };
+      updateQueuedPrompts((prev) => (waiting ? prev.map((q) => (q.id === item.id ? item : q)) : [...prev, item]));
+      if (busy) showToast("Follow-up queued", "quiet");
       void sendQueuedPrompt(item);
       hapticFor("send");
     }

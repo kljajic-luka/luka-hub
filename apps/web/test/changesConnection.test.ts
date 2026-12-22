@@ -37,7 +37,7 @@ function follow() {
   const seen: string[] = [];
   const stop = new AbortController();
   const done = followChanges({ workspaceId: "w", threadId: "t" }, {
-    hello: (m) => seen.push(`hello ${m}`), dirty: (m) => seen.push(`dirty ${m}`), live: (on) => seen.push(`live ${on}`)
+    hello: (m) => seen.push(`hello ${m}`), dirty: (m) => seen.push(`dirty ${m}`), proof: (m) => seen.push(`proof ${m}`), live: (on) => seen.push(`live ${on}`)
   }, stop.signal);
   return { seen, stop, done };
 }

@@ -62,6 +62,8 @@ export interface ChangesEvents {
   /** The stream is up. Anything that happened before it is in the mark. */
   hello: (mark: ChangesMark) => void;
   dirty: (mark: ChangesMark) => void;
+  /** The newest moment of the thread's proof state (ADR 0081), said again with every heartbeat. */
+  proof: (mark: string) => void;
   /** Whether events are arriving right now. While they are not, the page has to ask. */
   live: (on: boolean) => void;
 }
@@ -89,6 +91,7 @@ export async function followChanges(
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       for await (const frame of readSseFrames(res, visit.signal, CHANGES_STALL_MS)) {
         const type = frame.type as string;
+        if (typeof frame.data.proof === "string") on.proof(frame.data.proof);
         if (type === "hello") {
           failures = 0;
           on.live(true);

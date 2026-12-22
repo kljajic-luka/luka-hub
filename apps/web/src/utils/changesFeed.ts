@@ -15,6 +15,8 @@ export interface FeedState extends Shown {
   pending: boolean;
   /** The newest publication, shown or held back: it moves whenever the folder did. */
   newest: ChangesPublication | null;
+  /** The hub said that the folder moved, and what it holds now is not here yet. */
+  moving: boolean;
   /** Why the newest state is not known, while an older one stays on screen for the reader. */
   behind?: string;
 }
@@ -80,6 +82,7 @@ export class ChangesFeed {
   private races = 0;
   private reading = false;
   private pending = false;
+  private moving = false;
   private stopped = false;
   private branch = false;
   private adopting = 0;
@@ -93,7 +96,7 @@ export class ChangesFeed {
   state(): FeedState {
     const error = this.pending || this.reading ? this.shown.error : this.newest.error;
     return {
-      changes: this.shown.changes, ...(error ? { error } : {}), pending: this.pending, newest: this.newest.changes,
+      changes: this.shown.changes, ...(error ? { error } : {}), pending: this.pending, newest: this.newest.changes, moving: this.moving,
       ...(this.newest.error && this.newest.error !== error ? { behind: this.newest.error } : {})
     };
   }
@@ -127,6 +130,10 @@ export class ChangesFeed {
   /** The folder moved to this mark. A null mark means the hub is polling, so always look. */
   dirty(mark: ChangesMark) {
     if (this.stopped) return;
+    if (behindMark(this.mark, mark) && !this.moving) {
+      this.moving = true;
+      this.emit();
+    }
     if (this.current) this.wanted = mark;
     else if (behindMark(this.mark, mark)) void this.request();
   }
@@ -188,6 +195,7 @@ export class ChangesFeed {
         clearTimeout(this.retry);
       }
       this.end();
+      this.moving = this.wanted !== undefined && behindMark(this.mark, this.wanted);
       await this.arrive({ changes }, inherited);
       // A capture that lost a race with a writer says so. Nothing else may come to correct it.
       if (changes.error) this.again();

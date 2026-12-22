@@ -27,6 +27,7 @@ const ASK_MS = 5000;
 export function useChanges(workspaceId: string, threadId: string | null, checkout: string | null, enabled: boolean, branch = false) {
   const selection = JSON.stringify([workspaceId, threadId, checkout, enabled]);
   const [view, setView] = useState<{ selection: string; state: FeedState }>();
+  const [proof, setProof] = useState<{ selection: string; mark: string }>();
   const feedRef = useRef<ChangesFeed | null>(null);
   const branchRef = useRef(branch);
   branchRef.current = branch;
@@ -66,7 +67,7 @@ export function useChanges(workspaceId: string, threadId: string | null, checkou
     feedRef.current = feed;
     feed.setReading(reading.current);
     feed.prepare = (next) => prepare.current?.(next);
-    setView({ selection, state: { changes: null, pending: false, newest: null } });
+    setView({ selection, state: { changes: null, pending: false, newest: null, moving: false } });
     feed.setBranch(branchRef.current);
     feed.wake();
 
@@ -75,6 +76,7 @@ export function useChanges(workspaceId: string, threadId: string | null, checkou
     void followChanges({ workspaceId, threadId }, {
       hello: (mark) => feed.hello(mark),
       dirty: (mark) => feed.dirty(mark),
+      proof: (mark) => setProof({ selection, mark }),
       live: (on) => { live = on; }
     }, stop.signal);
     // Every way back to the page asks by itself, whatever the stream does. The feed joins them.
@@ -127,7 +129,8 @@ export function useChanges(workspaceId: string, threadId: string | null, checkou
     : null, [changes]);
   return {
     changes, gitStatus, error: active?.error, gitError: active?.error ?? changes?.error ?? undefined,
-    pending: active?.pending ?? false, newest: active?.newest ?? null, behind: active?.behind, ...controls
+    pending: active?.pending ?? false, newest: active?.newest ?? null, moving: active?.moving ?? false,
+    proofMark: proof?.selection === selection ? proof.mark : null, behind: active?.behind, ...controls
   };
 }
 export type ChangesControls = Pick<ReturnType<typeof useChanges>, "pending" | "behind" | "accept" | "setReading" | "setPrepare" | "release">;
