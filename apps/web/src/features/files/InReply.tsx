@@ -11,6 +11,9 @@ import { END, placeFiles, type Placement } from "./placement.ts";
 import { Queue } from "./Queue.tsx";
 import { LastLine } from "./Wall.tsx";
 
+/** Always the same list, so the names of a streaming reply are not drawn again for every word. */
+const NONE: Placement[] = [];
+
 /** What is drawn at one place, after the words there. */
 function Drawn({ placed, at }: { placed: Placement[]; at: number }) {
   return placed.map((p) => {
@@ -46,7 +49,7 @@ export function FilesInReply({ on, text, outputs, totals, live, open, openPath, 
   open: InReply["open"]; openPath?: (relPath: string, absPath: string) => void; children: ReactNode;
 }) {
   const files = useMemo(() => (on ? outputRuns(outputs, live).flatMap((run) => run.outputs) : []), [on, outputs, live]);
-  const placed = useMemo(() => (on && !live ? placeFiles({ text, files, totals }) : []), [on, live, text, files, totals]);
+  const placed = useMemo(() => (on && !live ? placeFiles({ text, files, totals }) : NONE), [on, live, text, files, totals]);
   const value = useMemo<InReply | null>(
     () => (on ? { files, totals, live, placed, open, openPath: (path) => openPath?.(path, path) } : null),
     [on, files, totals, live, placed, open, openPath]

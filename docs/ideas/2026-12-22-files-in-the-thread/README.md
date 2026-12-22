@@ -1,6 +1,6 @@
 # Files in the thread
 
-2026-12-22 · Claude Opus 5.6 with Luka · Decided in [ADR 0082](../../adr/0082-files-in-the-reply.md) · Slices 01 to 03 are built, 02 and 03 behind the switch, the design is not
+2026-12-22 · Claude Opus 5.6 with Luka · Decided in [ADR 0082](../../adr/0082-files-in-the-reply.md) · Slices 01 to 04 are built, 02 to 04 behind the switch
 
 Open [mock.html](mock.html) in a browser. The first tab is the chosen design, the other three are the studies. "Play the turn" shows files arriving while the agent works. All files, names and numbers inside the mock are samples.
 
@@ -86,7 +86,9 @@ The older `WebView` is chosen: nothing to install, one process with hard limits,
 
 In a run of 100 pictures of 3 MB the files are ready as fast as without small copies (median 2.1 s), the last copy is there 3.6 s after the last file, and a tile loads 132 KB instead of 3.1 MB.
 
-**Web.** A new `apps/web/src/features/files/`. One pure function turns the reply's text and the run's files into a list of placements, with tests for every rule above. The figure, the file name, the queue, the wall and the stage only draw that list. `OutputCard`, `RunOutputs` and `OutputPreviewModal` go in the last slice.
+**Web.** Slice 04 built `apps/web/src/features/files/`. One pure function (`placement.ts`) turns the reply's text and the run's files into a list of placements, with tests for every rule above. The figure, the file name, the queue, the wall and the stage only draw that list. `OutputCard`, `RunOutputs` and `OutputPreviewModal` go in the last slice.
+
+What slice 04 settled where the rules left room: a figure never splits a list, a table or a quote, it goes under the whole block. A file named in a heading is drawn under the words after it. A file of an earlier run is a name and is not drawn again. A bare name in code counts only when one file of the run has it. A queue needs two items and is one of the four drawn blocks. While the reply streams there are only names, and the figures come at its end.
 
 **Agents.** `buildTurnAugmentation` (`apps/server/src/distill.ts`) adds: link a file in the sentence about it, keep the same name for a new version, don't list files again at the end.
 
@@ -99,7 +101,7 @@ One pull request each. Slices 02 to 08 sit behind one switch, `filesInReply`, of
 | 01 | **Every file opens.** Links in a reply open the run's own files. No silent cap, root files first, real totals | Built 2026-12-22. The 106-file run shows 106, and all six links open. No switch: this is a fix | |
 | 02 | **Ready during the run.** Ready check, versions in place, streaming content route | Built 2026-12-22, switch off. A picture reaches the browser within 2 s of being written, and a half-written file never does | |
 | 03 | **Still pictures.** Small copies, HTML posters, size and tint | Built 2026-12-22, switch off. A 22 MB design has a poster, a 3 MB picture loads as under 150 KB | No renderer passes offline: designs show their title instead |
-| 04 | **In the words.** Placement rules, file names, figures, queue, the last line and the wall | Every rule has a test, and nothing moves when a picture loads | |
+| 04 | **In the words.** Placement rules, file names, figures, queue, the last line and the wall | Built 2026-12-22, switch off. Every rule has a test, and nothing moves when a picture loads ([before and after](slice-04-before-after.png)) | |
 | 05 | **While it works.** The growing row, and the move into the reply | No layout shift, no duplicate, correct after a reconnect | |
 | 06 | **The stage.** Right slot, kept place, versions, before and after | The clicked picture stays within 2 px, the draft is untouched | |
 | 07 | **iPhone.** Full size, swipe, pinch, the native message bar | Checked in the Simulator, then by Luka on his phone. Switch on | |

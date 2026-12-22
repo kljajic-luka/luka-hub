@@ -1,27 +1,26 @@
-Files 04 (ADR 0082): in the words. A file name in a reply is the file, and each file is drawn once under the first paragraph about it. Queue, last line and wall, behind the switch that is off. Every rule has a test, nothing moves on load. Opus 5.6 high. Kickoff below.
+Files 05 (ADR 0082): while it works. A growing row shows the files of a running turn, and at the end each one moves into its place in the reply. Done when there is no layout shift, no duplicate, and it is correct after a reconnect. Switch still off. Opus 5.6 high. Kickoff below.
 
-Session title: Files 04 · In the words
+Session title: Files 05 · While it works
 Section: 9 · Files
 
-Start from fresh `origin/main` in a worktree. Read ADR 0082, "Where it appears" and "How it is built" (Web) in `docs/ideas/2026-12-22-files-in-the-thread/README.md`, open `mock.html` there (first tab), then `packages/core/src/runOutputs.ts`, `apps/web/src/utils/outputLinks.ts`, `apps/web/src/utils/outputCollections.ts`, `apps/web/src/components/RunOutputs.tsx`, `apps/web/src/components/Markdown.tsx`, `apps/web/src/features/files/Still.tsx` and their tests.
+Start from fresh `origin/main` in a worktree, on a branch named `feat/files-while-it-works`. Read ADR 0082, "Where it appears" and "How it is built" (Live, Web) in `docs/ideas/2026-12-22-files-in-the-thread/README.md`, look at `chosen-running.png` and play the first tab of `mock.html` there. Then read `apps/web/src/features/files/` (start with `placement.ts` and `InReply.tsx`), `apps/web/src/hooks/useThreadScrollLock.ts`, `apps/web/src/utils/outputCollections.ts`, `apps/server/src/runFiles/service.ts` and their tests.
 
-1. Failing tests first, one for each of the eight rules, on one pure function in `apps/web/src/features/files/`: the reply's text and the run's files in, a list of placements out. Cover the same name in two folders, a file named twice, a link in a list, table, quote and code block, a file that is missing, one that is not ready, and a reply of 106 files that keeps only some of them.
-2. The file name: a tiny picture and the name, in the line. A full stop after it never wraps alone. A missing file is struck through with "File unavailable".
-3. The figure: one large, two or three in a row, four or more in a strip that scrolls sideways. At most four drawn blocks. Its box has its final size before anything loads.
-4. The queue: a list where every item is a Markdown file of the run. Number, title, Copy, and the next one is marked.
-5. The last line, "All 106 files" with counts by kind, and the wall behind it, grouped by folder and kind. It asks `GET /api/outputs?runId=…`.
-6. With the switch on these replace the cards of a finished reply. Off is as after Files 01, and a test proves it. `policy.filesInReply` in `/api/me` tells the page.
-7. While the reply still streams, a name turns into its file only when its text is complete, and nothing above the reading position moves.
-8. The turn instructions (`buildTurnAugmentation` in `apps/server/src/distill.ts`) ask agents to link a file in the sentence about it, keep its name for a new version, and not to list files again at the end. Only with the switch on.
-9. Check at 390, 1024 and 1440 px in light and dark, with the keyboard and VoiceOver names. One compact before and after.
+1. Failing tests first, on pure functions: the run's live files and the streamed text in, the row out. Cover a file that is being made, one that becomes ready, a new version of one, more files than the row shows, a file the text has already named, and the same snapshot sent twice.
+2. The row under a running reply: one box for each picture or design, in the order they started, a quiet empty box while a file is made, then its small picture in the same box. Documents and other files are only counted. It has one height from the first file on, so a file that arrives never moves the page. It replaces the live card (`RunOutputs` with `live`) when the switch is on.
+3. A new version swaps the picture in its box. Nothing jumps and nothing is added.
+4. The end of the run: a picture moves from the row to its place in the reply, with the hub's motion tokens, and none with Reduce Motion or from the keyboard. No file is in both places in any frame.
+5. The line being read stays where it is, for a reader who scrolled up and for one who follows the end, on the Mac and on the phone.
+6. A reconnect, a reload in the middle of a run, a second device and a stopped or failed run each end with the same page as a run that was watched from start to end.
+7. Off is as after Files 01: `apps/web/test/filesOff.test.ts` passes with its fixture unchanged.
+8. Check at 390, 1024 and 1440 px in light and dark, with the keyboard and VoiceOver names. The row says how many files are ready without reading out each one. Motion needs a recording in the pull request.
 
-What Files 03 left to build on:
+What Files 04 left to build on:
 
-- `Still` (`apps/web/src/features/files/Still.tsx`) draws a file on a tile: the small copy of a picture, the poster of a design, or what stands in for it. It asks again for a poster that is not there yet. Use it for every tile; the viewer keeps the original.
-- `getOutputStillUrl(output)` decides the URL. `/api/outputs/:id/still?v=` is cached for good once the copy is there. Before that a picture answers with its original and a design with 404.
-- A record has `still` (`true`, `false` for never, not set for not yet) and `tint` (#rrggbb, not set for a see-through picture). Both can arrive after the reply was saved; reading the thread again fills them in.
-- `width` and `height` are the upright size of a picture. A JPEG saved only at the end gets them with its small copy, so a figure can meet one without a size. A poster is always 1280 x 800 and has no size in its record.
-- The old card shows a poster only with the switch on. Slice 09 removes that card.
-- `HUB_FILES_IN_REPLY=on CLAUDE_QA_REAL_IMAGES=on node ops/qa/shots.mjs --claude-fake --script ops/qa/scripts/live-pictures.mjs --widths 1440 --themes dark` writes nine pictures and a design of 22 MB, and measures each from the write to the browser.
+- `placeFiles` decides everything for a finished reply. `InReplyContext` has `live` and `placed`; while the run works `placed` is empty and only names are drawn.
+- A name without a record says "not ready yet" while the run works, and "File unavailable" only at its end.
+- `Tile` with `boxesOf` gives a picture its box from the record alone. `Figure` keeps the boxes it started with, so a size that arrives later moves nothing.
+- With the switch on the live card still stands under a running reply, and at the end the figures are drawn new. That is the duplicate this slice removes.
+- The thread keeps the line at the top edge still. It cannot when that line itself is replaced: a list that becomes a queue at the end, or a name whose words get longer.
+- `HUB_FILES_IN_REPLY=on CLAUDE_QA_REAL_IMAGES=on node ops/qa/shots.mjs --claude-fake --script ops/qa/scripts/files-in-words.mjs --widths 1440 --themes dark` streams a reply with 27 files and checks names, reading position, loading pictures, keyboard, queue and wall. One process for each width can run at the same time. `live-pictures.mjs` beside it writes pictures over and over while the run works.
 
-Done when every rule has a test and nothing moves when a picture loads. Next step after merge: Files 05, while it works.
+Done when there is no layout shift, no duplicate, and it is correct after a reconnect. Next step after merge: use it for a few days, then Files 06, the stage.
