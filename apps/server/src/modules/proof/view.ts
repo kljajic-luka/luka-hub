@@ -3,7 +3,8 @@ import type { HubDatabase } from "../../db.js";
 import type { ChangeHistory } from "../../changeHistory.js";
 import { scanCheckSurfaces } from "../../checkSurfaces.js";
 import type { AgentId } from "@luka-ai-hub/core";
-import { builtParts, changedFiles, checkFiles } from "./checkFiles.js";
+import { changedFiles, checkFiles } from "./checkFiles.js";
+import { spoken } from "./kinds.js";
 import { isAbout, present, type ProofService } from "./service.js";
 
 /** `none`: there is nothing to prove here, so nothing is shown. */
@@ -88,7 +89,7 @@ export function createProofViews({ service, db, history }: { service: ProofServi
       }) : null;
       // "Another command" can be made of other files than the one he confirmed.
       const last = db.proofs.latest(threadId);
-      const lastFiles = now && last && last.command !== command ? await checkFiles(s.cwd, last.command).catch(() => null) : now?.files;
+      const lastFiles = now && last && last.command !== command ? await checkFiles(s.cwd, last.command).then((parts) => parts.files, () => null) : now?.files;
 
       // From here on nothing waits, so check, result, code and running work belong to one moment.
       const { check, view } = checkOf(s.workspaceId);
@@ -108,8 +109,7 @@ export function createProofViews({ service, db, history }: { service: ProofServi
         return { ...base, reason: !run ? "This project has no check yet." : run.reason ??
           (same ? "Look at the result, then say whether this is the project's check." : "The code changed since this run.") };
       }
-      // What the last run built follows from the code, also where he confirmed the check before it was there.
-      base.checkChanged = changedFiles({ ...check.files, ...(run?.command === check.command ? builtParts(run.files) : {}) }, now.files);
+      base.checkChanged = changedFiles(check.files, now.files);
       const long = check.durationMs > service.longMs;
       if (!run) {
         return { ...base, waits: long, reason: long
@@ -122,8 +122,12 @@ export function createProofViews({ service, db, history }: { service: ProofServi
           : run.code !== now.manifest ? "The code changed since the last check." : "The check itself changed since its last run." };
       }
       if (history.state(threadId)?.turn) return { ...base, state: "recheck", reason: "An agent is working on this code." };
-      return run.outcome === "passed" ? { ...base, state: "proven", reason: null }
-        : { ...base, state: "failed", reason: `The check ended with exit code ${run.exitCode}.` };
+      const unsure = now.kinds.length ? spoken(now.kinds) : null;
+      if (run.outcome === "failed") {
+        return { ...base, state: "failed", reason: `The check ended with exit code ${run.exitCode}.${
+          unsure ? ` It uses ${unsure}, which the hub was not tried with yet, so the cause can also be the hub's copy.` : ""}` };
+      }
+      return unsure ? { ...base, reason: `Passed, but the hub cannot vouch for ${unsure} yet.` } : { ...base, state: "proven", reason: null };
     }
   }
 

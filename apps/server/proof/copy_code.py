@@ -19,8 +19,6 @@ import subprocess
 import sys
 
 LINKS = 5
-# A build folder with one of these holds the absolute path it was made for.
-BOUND = {"CMakeCache.txt", "meson-private"}
 # The caller's Git settings must not run anything while this only lists names.
 QUIET = ["-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false"]
 
@@ -74,59 +72,33 @@ def own_git(src, dst):
     return common
 
 
-def inside(parent, child):
-    return child == parent or child.startswith(parent + os.sep)
-
-
-def environment(place, src, dst):
-    """A Python environment has its own path written into its commands. They must stay in the copy."""
-    files = [os.path.join(place, "bin", name) for name in listed(os.path.join(place, "bin"))]
-    for version in listed(os.path.join(place, "lib")):
-        packages = os.path.join(place, "lib", version, "site-packages")
-        files += [os.path.join(packages, name) for name in listed(packages)
-                  if name.endswith(".pth") or (name.startswith("__editable__") and name.endswith(".py"))]
-    old = re.compile(re.escape(os.fsencode(src)) + rb"(?![\w.-])")
-    for file in files:
-        s = os.lstat(file)
-        if not stat.S_ISREG(s.st_mode) or s.st_size > 1024 * 1024:
-            continue
-        with open(file, "rb") as stream:
-            text = stream.read()
-        moved = old.sub(lambda _: os.fsencode(dst), text)
-        if b"\0" not in text and moved != text:
-            with open(file, "wb") as stream:
-                stream.write(moved)
-
-
-def listed(place):
-    try:
-        return sorted(os.listdir(place))
-    except OSError:
-        return []
+def whose(path, tops, known):
+    """Which of these folders a path lies in, and the rest of it. A folder can have many names: a
+    link, or other upper and lower case. So this compares the folders themselves, not their names."""
+    if path not in known:
+        try:
+            s = os.stat(path)
+            top, rest = tops.get((s.st_dev, s.st_ino)), ""
+        except OSError:
+            top, rest = None, ""
+        parent, name = os.path.split(path)
+        if not top and parent != path:
+            top, rest = whose(parent, tops, known)
+            rest = os.path.join(rest, name)
+        known[path] = top, rest
+    return known[path]
 
 
 def settle(src, dst, home, unread):
-    """Everything in the copy that still leads to the thread's own folder leads to the copy instead.
+    """Every link in the copy that leads to the thread's own folder leads to the copy instead.
 
-    Returns the links that lead to the project's other folders, and the build folders that work in
-    one place only and cannot be left out.
+    Returns the links that lead to the project's other folders.
     """
-    out, bound, stack = [], [], [dst]
+    out, stack, known = [], [dst], {}
+    tops = {(s.st_dev, s.st_ino): top for top, s in ((home, os.stat(home)), (src, os.stat(src)))}
     while stack:
-        place = stack.pop()
-        with os.scandir(place) as found:
+        with os.scandir(stack.pop()) as found:
             entries = list(found)
-        names = {entry.name for entry in entries}
-        # A package's own build stays: it was made to be used from where it is.
-        if names & BOUND and "node_modules" not in os.path.relpath(place, dst).split(os.sep):
-            # It would build this code and then test what it built before, in the thread's folder.
-            if place == dst or git(dst, "ls-files", "-z", "--", place):
-                bound.append(os.path.relpath(place, dst))
-            else:
-                shutil.rmtree(place)
-                continue
-        if "pyvenv.cfg" in names:
-            environment(place, src, dst)
         for entry in entries:
             if entry.is_dir(follow_symlinks=False):
                 if entry.path != os.path.join(dst, ".git"):
@@ -137,20 +109,24 @@ def settle(src, dst, home, unread):
             name = os.path.relpath(entry.path, dst)
             text = os.readlink(entry.path)
             target = os.path.realpath(os.path.join(src, name))
-            if os.path.isabs(text) and inside(src, os.path.normpath(text)):
-                relink(entry.path, dst + os.path.normpath(text)[len(src):])
-            elif inside(src, target):
+            leaves = os.path.isabs(text) or os.path.normpath(os.path.join(os.path.dirname(name), text)).startswith("..")
+            top, rest = whose(target, tops, known)
+            if top == src:
+                if leaves:
+                    relink(entry.path, os.path.join(dst, rest))
+            # One that leads nowhere leads to no code either.
+            elif not os.path.lexists(target):
                 continue
-            elif inside(home, target) and not private(home, name, target, unread):
+            elif top == home and not private(home, name, rest, unread):
                 out.append(name)
             elif not os.path.isabs(text):
                 relink(entry.path, target)
-    return sorted(out)[:LINKS], sorted(bound)[:LINKS]
+    return sorted(out)[:LINKS]
 
 
-def private(home, name, target, unread):
+def private(home, name, rest, unread):
     """A link like `.env`, which leads to a file outside Git on purpose. Never the project's code."""
-    return bool(unread.search(name)) and "node_modules" not in name.split(os.sep) and not git(home, "ls-files", "-z", "--", target)
+    return bool(unread.search(name)) and "node_modules" not in name.split(os.sep) and not git(home, "ls-files", "-z", "--", rest)
 
 
 def relink(path, target):
@@ -193,8 +169,8 @@ def main():
         common = own_git(job["src"], dst)
         # What arrived, before anything in it is turned towards the copy.
         came = look(dst)["look"]
-        out, bound = settle(job["src"], dst, job["home"], re.compile(job["unread"], re.I))
-        return {"common": common, "links": out, "bound": bound, **look(dst), "look": came}
+        out = settle(job["src"], dst, job["home"], re.compile(job["unread"], re.I))
+        return {"common": common, "links": out, **look(dst), "look": came}
     return look(dst)
 
 

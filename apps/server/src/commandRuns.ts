@@ -97,10 +97,11 @@ export interface CommandEnvOptions {
 
 /** What closes every push of a project's check. */
 export interface CheckGuard {
-  /** The names of the repository's remotes. */
-  remotes: string[];
   /** Every address its Git config could push to. */
   addresses: string[];
+  /** Git settings that close this repository's own remotes, the Git folders they hold for, and its
+   *  folders, which nothing pushes into either. */
+  closed: { rules: string; repositories: string[]; folders: string[] };
   /** A pre-push hook that refuses this project's own pushes. */
   noPush: string;
   /** An empty folder, where a shell finds no profile. */
@@ -120,7 +121,8 @@ const NO_SIGN_IN = "unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTER
  * What a project's check runs with (ADR 0081). An agent can edit what the check script does, so
  * every push is closed whatever the command says: the strict agent guard, plus this repository's
  * own remotes, which may be a plain folder, an SSH alias or a separate push address, and a
- * pre-push hook for any other address (Git 2.54 and later). Fetching keeps working. It stops
+ * pre-push hook for any other address (Git 2.54 and later). Fetching keeps working, and so do
+ * pushes between repositories a test just made, with the author it gave them. It stops
  * mistakes and shortcuts, not a script that wants out. The tools of whoever started the hub are
  * not on the path. `CI` is what tools ask to be strict: no server that is already open is reused
  * and no test is left out. Nothing asks for colour, because tests read output.
@@ -129,10 +131,10 @@ function checkEnv(base: NodeJS.ProcessEnv, guard: CheckGuard, opts: CommandEnvOp
   const clean = keep(base);
   clean.PATH = clean.PATH?.split(path.delimiter).filter((dir) => !/[\\/]node_modules[\\/]\.bin[\\/]?$/.test(dir)).join(path.delimiter);
   const closed = [
-    // The empty value drops the addresses this repository set itself.
-    ...guard.remotes.flatMap((name) => [[`remote.${name}.pushurl`, ""], [`remote.${name}.pushurl`, `${BLOCKED_PUSH_SCHEME}${name}`]]),
+    // Git reads the names in these conditions as patterns.
+    ...guard.closed.repositories.map((dir) => [`includeIf.gitdir:${dir.replace(/[\\*?[\]]/g, "\\$&")}.path`, guard.closed.rules]),
     // One with a sign-in inside stays out of the environment. The strict guard closes all of https.
-    ...guard.addresses.filter((url) => !/^https?:\/\/[^/]*@/i.test(url)).map((url) => [`url.${BLOCKED_PUSH_SCHEME}.pushInsteadOf`, url]),
+    ...[...guard.closed.folders, ...guard.addresses].filter((url) => !/^https?:\/\/[^/]*@/i.test(url)).map((url) => [`url.${BLOCKED_PUSH_SCHEME}.pushInsteadOf`, url]),
     ["hook.hub-check.event", "pre-push"], ["hook.hub-check.command", guard.noPush]
   ];
   closed.forEach(([key, value], i) => {
@@ -141,7 +143,7 @@ function checkEnv(base: NodeJS.ProcessEnv, guard: CheckGuard, opts: CommandEnvOp
   });
   clean.GIT_CONFIG_COUNT = String(closed.length);
   return {
-    ...applyAgentGuards(clean, { gitIdentity: opts.gitIdentity }),
+    ...applyAgentGuards(clean),
     ...(opts.claudeConfigDir ? { CLAUDE_CONFIG_DIR: opts.claudeConfigDir } : {}),
     TERM: "dumb", CI: "true", NO_COLOR: "1",
     ...PLAIN,

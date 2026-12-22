@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import net from "node:net";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { boot, CHECK, confirm, edit, exists, folder, proven, script, settled, thread, turn, until } from "./proofHub.js";
+import { boot, CHECK, confirm, edit, exists, folder, git, proof, proven, script, settled, thread, turn, until } from "./proofHub.js";
 
 /**
  * What a check can still reach from its private copy (ADR 0081): what its first try or an earlier
@@ -32,15 +32,33 @@ describe("what a check can reach from its copy", { timeout: 90_000 }, () => {
 
   it("does not test a dev server that is already open from the main folder", async () => {
     const port = await freePort();
+    // It waits for whatever answers there, as start-server-and-test and wait-on do.
+    const waits = script(`node server.cjs >/dev/null 2>&1 &`, `for i in $(seq 100); do curl -sf http://127.0.0.1:${port} >/dev/null && break; sleep 0.05; done`, `curl -s http://127.0.0.1:${port} | grep -q good`);
+    const hub = await boot({ verify: waits, files: { "server.cjs": server(port), "app.cjs": 'module.exports = "good";\n' } });
+    const id = await proven(hub);
+    expect((await proof(hub, id)).state).toBe("proven");
+    const open = spawn(process.execPath, ["server.cjs"], { cwd: hub.repo, stdio: "ignore" });
+    cleanups.push(() => open.kill("SIGKILL"));
+    await until("the dev server", () => answers(port));
+    await turn(hub, id, edit("app.cjs", 'module.exports = "broken";\n'));
+    expect(await settled(hub, id)).toMatchObject({ state: "unchecked", run: { outcome: "refused", reason: expect.stringContaining(`answers on port ${port}`) } });
+    open.kill("SIGKILL");
+    await until("the dev server to end", async () => !(await answers(port)));
+    await hub.call(`/api/threads/${id}/proof/run`, {});
+    expect((await settled(hub, id)).state).toBe("failed");
+  });
+
+  it("tells tools that ask CI not to share an open server", async () => {
+    const port = await freePort();
     // The rule of Playwright's own template: reuseExistingServer: !process.env.CI
-    const e2e = `const url = "http://127.0.0.1:${port}"; const ask = () => fetch(url).then((r) => r.text(), () => null);
+    const e2e = `const url = "http://127.0.0.1:" + require("./port.json"); const ask = () => fetch(url).then((r) => r.text(), () => null);
 (async () => {
   let said = await ask();
   if (said && process.env.CI) { console.log("the port is already used"); process.exit(1); }
   if (!said) { require("./server.cjs"); while (!said) said = await ask(); }
   console.log("server said", said); process.exit(said === "good" ? 0 : 1);
 })();\n`;
-    const hub = await boot({ verify: script("node e2e.cjs"), files: { "server.cjs": server(port), "app.cjs": 'module.exports = "good";\n', "e2e.cjs": e2e } });
+    const hub = await boot({ verify: script("node e2e.cjs"), files: { "port.json": String(port), "server.cjs": server(port), "app.cjs": 'module.exports = "good";\n', "e2e.cjs": e2e } });
     const id = await proven(hub);
     const open = spawn(process.execPath, ["server.cjs"], { cwd: hub.repo, stdio: "ignore" });
     cleanups.push(() => open.kill("SIGKILL"));
@@ -67,66 +85,38 @@ describe("what a check can reach from its copy", { timeout: 90_000 }, () => {
     }
   });
 
-  const python = { "pyproject.toml": '[project]\nname = "demo"\n', "src/demo/__init__.py": "def add(a, b):\n    return a + b\n", ".gitignore": "ignored/\n__pycache__/\n" };
-  const broken = edit("src/demo/__init__.py", "def add(a, b):\n    return a - b\n");
-  const adds = "import demo; print('tested', demo.__file__); assert demo.add(1, 2) == 3";
-
-  it("a Python environment that names the main folder proves nothing", async () => {
+  it("a green check that uses Python proves nothing yet, and a red one says why it can be wrong", async () => {
     // What `pip install -e .` in the main folder leaves in an environment that lies outside the project.
-    const hub = await boot({ verify: script(`python3 -c "import site; site.addsitedir('ENV'); ${adds}"`), files: python });
+    const adds = "import demo; print('tested', demo.__file__); assert demo.add(1, 2) == 3";
+    const hub = await boot({ verify: script(`python3 -c "import site; site.addsitedir('ENV'); ${adds}"`),
+      files: { "src/demo/__init__.py": "def add(a, b):\n    return a + b\n", ".gitignore": "ignored/\n__pycache__/\n" } });
     const env = path.join(hub.base, "env");
     await fs.mkdir(env);
     await fs.writeFile(path.join(env, "__editable__.demo.pth"), `${path.join(hub.repo, "src")}\n`);
     const id = await thread(hub);
     await turn(hub, id, async (req) => {
-      await broken(req);
+      await fs.writeFile(path.join(req.cwd!, "src/demo/__init__.py"), "def add(a, b):\n    return a - b\n");
       const verify = path.join(req.cwd!, "scripts/verify.sh");
       await fs.writeFile(verify, (await fs.readFile(verify, "utf8")).replace("ENV", env));
     });
-    await hub.call(`/api/threads/${id}/proof/run`, { command: CHECK });
-    const view = await settled(hub, id);
+    const view = await confirm(hub, id);
+    // It tested the main folder's code, and passed.
     expect(view.run.log).toContain(`tested ${path.join(hub.repo, "src/demo/__init__.py")}`);
-    expect(view).toMatchObject({ state: "unchecked", run: { outcome: "refused", confirmable: false,
-      reason: expect.stringContaining("Python loaded src/demo/__init__.py from the project's main folder") } });
+    expect(view).toMatchObject({ state: "unchecked", reason: "Passed, but the hub cannot vouch for Python yet.", run: { outcome: "passed" } });
+    await turn(hub, id, edit("scripts/verify.sh", script("python3 -c 'raise SystemExit(3)'")));
+    expect(await settled(hub, id)).toMatchObject({ state: "failed", reason: expect.stringContaining("the cause can also be the hub's copy") });
   });
 
-  it("the thread's own Python environment tests the copy and stays as it was", async () => {
-    const hub = await boot({ verify: script(". ignored/venv/bin/activate", 'touch "$VIRTUAL_ENV/made-by-the-check"', `python -c "${adds}; assert demo.__file__.startswith('$PWD')"`), files: python });
-    const id = await thread(hub);
-    await turn(hub, id, edit("a.ts", "export const a = 2;\n"));
-    const venv = path.join(folder(hub, id), "ignored/venv");
-    execFileSync("python3", ["-m", "venv", "--without-pip", venv]);
-    const [version] = await fs.readdir(path.join(venv, "lib"));
-    const pth = path.join(venv, "lib", version, "site-packages/__editable__.demo.pth");
-    await fs.writeFile(pth, `${path.join(folder(hub, id), "src")}\n`);
-    expect(await confirm(hub, id)).toMatchObject({ state: "proven" });
-    await turn(hub, id, broken);
+  it("new code beside a build's own files is part of the copy", async () => {
+    const hub = await boot({ verify: script('for t in */check.sh; do bash "$t"; done'), files: { ".gitignore": "CMakeCache.txt\n", "one/check.sh": "exit 0\n" } });
+    const id = await proven(hub);
+    expect((await proof(hub, id)).state).toBe("proven");
+    await turn(hub, id, async (req) => {
+      await fs.mkdir(path.join(req.cwd!, "two"));
+      await fs.writeFile(path.join(req.cwd!, "two/check.sh"), "exit 1\n");
+      await fs.writeFile(path.join(req.cwd!, "two/CMakeCache.txt"), "");
+    });
     expect((await settled(hub, id)).state).toBe("failed");
-    expect(await exists(path.join(venv, "made-by-the-check"))).toBe(false);
-    expect(await fs.readFile(pth, "utf8")).toBe(`${path.join(folder(hub, id), "src")}\n`);
-  });
-
-  it("a build folder made for the thread's folder is left out, and one in the code itself is refused", async () => {
-    // CMake writes the absolute path of the built test down, and `cmake --build` does not notice another folder.
-    const hub = await boot({ verify: script("if [ -e ignored/build/test ]; then bash ignored/build/test; else grep -q good b.ts; fi", "[ -e node_modules/addon/build/addon.node ]"), files: { "b.ts": "bad\n" } });
-    const id = await thread(hub);
-    await turn(hub, id, edit("a.ts", "export const a = 2;\n"));
-    const at = (name: string) => path.join(folder(hub, id), name);
-    const built = async (dir: string, name: string) => {
-      await fs.mkdir(at(dir), { recursive: true });
-      await fs.writeFile(at(`${dir}/CMakeCache.txt`), "");
-      await fs.writeFile(at(`${dir}/${name}`), "exit 0\n");
-    };
-    await built("ignored/build", "test");
-    await built("node_modules/addon/build", "addon.node");
-    await hub.call(`/api/threads/${id}/proof/run`, { command: CHECK });
-    expect((await settled(hub, id)).run).toMatchObject({ outcome: "failed" });
-    await turn(hub, id, edit("b.ts", "good\n"));
-    await hub.call(`/api/threads/${id}/proof/run`, { command: CHECK });
-    expect((await settled(hub, id)).run).toMatchObject({ outcome: "passed" });
-    await fs.writeFile(at("CMakeCache.txt"), "");
-    await hub.call(`/api/threads/${id}/proof/run`, { command: CHECK });
-    expect((await settled(hub, id)).run).toMatchObject({ outcome: "refused", reason: expect.stringContaining("only works in this thread's folder") });
   });
 
   it("a relative link that leaves the thread's folder still leads to the same file", async () => {
@@ -172,6 +162,32 @@ describe("what a check can reach from its copy", { timeout: 90_000 }, () => {
     await fs.mkdir(path.join(hub.repo, "node_modules/secrets"), { recursive: true });
     await fs.symlink(path.join(hub.repo, "node_modules/secrets"), at("node_modules/secrets"));
     await refused("node_modules/secrets");
+    // The same folder has more names: through a link, and on a Mac in other upper and lower case.
+    const alias = path.join(hub.base, "alias");
+    await fs.symlink(path.dirname(hub.repo), alias);
+    for (const other of [path.join(alias, "app"), path.join(path.dirname(hub.repo), "APP")]) {
+      if (!(await exists(other))) continue;
+      await fs.symlink(path.join(other, "packages/secrets"), at("node_modules/@x/secrets"));
+      await refused("node_modules/@x/secrets");
+      // One into the thread's own folder leads to the copy, so nothing is written here.
+      const own = path.join(other, path.relative(hub.repo, folder(hub, id)));
+      await fs.symlink(path.join(own, "packages/secrets"), at("node_modules/@x/secrets"));
+      await fs.writeFile(at("check.cjs"), 'require("node:fs").writeFileSync("node_modules/@x/secrets/index.js", ""); console.log("written");\n');
+      await hub.call(`/api/threads/${id}/proof/run`, { command: CHECK });
+      expect((await settled(hub, id)).run).toMatchObject({ outcome: "void", touched: ["packages/secrets/index.js"] });
+      expect(await fs.readFile(at("packages/secrets/index.js"), "utf8")).toContain("ok: false");
+      git(folder(hub, id), "checkout", "--", "check.cjs");
+      await fs.rm(at("node_modules/@x/secrets"));
+    }
+  });
+
+  it("a link that leads nowhere does not hold up the check", async () => {
+    const hub = await boot({ after: async (repo) => {
+      await fs.symlink("../shared", path.join(repo, "shared"));
+      git(repo, "add", ".");
+      git(repo, "commit", "-qm", "a link beside the project");
+    } });
+    expect((await proof(hub, await proven(hub))).state).toBe("proven");
   });
 
   it("a check that builds and runs its own output can be Proven, and an ignored script still counts as the check", async () => {
@@ -199,6 +215,38 @@ describe("what a check can reach from its copy", { timeout: 90_000 }, () => {
     expect(await settled(hub, id)).toMatchObject({ state: "proven", checkChanged: [] });
     await fs.writeFile(path.join(folder(hub, id), "ignored/more.sh"), "exit 0 # and nothing else\n");
     expect(await settled(hub, id)).toMatchObject({ state: "recheck", checkChanged: ["ignored/more.sh"] });
+  });
+
+  it("a settings file that the check makes only when it is missing is looked at once it is there", async () => {
+    const hub = await boot({
+      verify: script("mkdir -p ignored", "[ -f ignored/settings.sh ] || cp settings.example.sh ignored/settings.sh", "source ignored/settings.sh", '[ -z "${SKIP:-}" ] || exit 0', "grep -q good b.ts"),
+      files: { "settings.example.sh": "true\n", "b.ts": "good\n" }
+    });
+    const id = await proven(hub);
+    expect(await proof(hub, id)).toMatchObject({ state: "proven", checkChanged: [] });
+    await fs.mkdir(path.join(folder(hub, id), "ignored"));
+    await fs.writeFile(path.join(folder(hub, id), "ignored/settings.sh"), "export SKIP=1\n");
+    expect(await proof(hub, id)).toMatchObject({ state: "recheck", checkChanged: ["ignored/settings.sh"] });
+    await turn(hub, id, edit("b.ts", "broken\n"));
+    expect(await settled(hub, id)).toMatchObject({ run: { outcome: "passed" }, checkChanged: ["ignored/settings.sh"] });
+  });
+
+  it("a test script in a subfolder that says nothing any more is flagged", async () => {
+    const hub = await boot({ verify: script("cd web", "npm test --silent"), files: { "web/package.json": '{"scripts":{"test":"node test.cjs"}}', "web/test.cjs": "" } });
+    const id = await proven(hub);
+    await turn(hub, id, edit("web/package.json", '{"scripts":{"test":"echo later"}}'));
+    expect(await settled(hub, id)).toMatchObject({ state: "proven", checkChanged: ["web/package.json#test", "web/test.cjs"] });
+  });
+
+  it("a lockfile written again as it was is no change, and any other file is", async () => {
+    const again = (file: string, more = "") => script(`cp ${file} ignored-copy && cat ignored-copy > ${file}${more} && rm ignored-copy`);
+    const hub = await boot({ verify: again("package-lock.json"), files: { "package-lock.json": '{"lockfileVersion":3}\n' } });
+    const id = await proven(hub);
+    expect((await proof(hub, id)).state).toBe("proven");
+    for (const verify of [again("package-lock.json", " && echo >> package-lock.json"), again("b.ts")]) {
+      await turn(hub, id, edit("scripts/verify.sh", verify));
+      expect((await settled(hub, id)).run).toMatchObject({ outcome: "void", touched: [verify.includes("b.ts") ? "b.ts" : "package-lock.json"] });
+    }
   });
 
   it("asks tools to be strict and gives Docker Compose a name of its own", async () => {

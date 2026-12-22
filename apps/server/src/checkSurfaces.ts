@@ -29,7 +29,7 @@ const TEST_CONFIGS = [
   "jest.config.js", "jest.config.ts", "jest.config.mjs", "playwright.config.ts", "playwright.config.js"
 ];
 /** Settings that decide how strict a lint, test or type check is, wherever a package keeps them. */
-const OTHER_CONFIG = /^(?:tsconfig[\w.-]*\.json|vite\.config\.\w+|\.eslintignore|pytest\.ini|tox\.ini|conftest\.py|\.mocharc\.\w+)$/;
+const OTHER_CONFIG = /^(?:tsconfig[\w.-]*\.json|vite\.config\.\w+|\.eslintignore|\.mocharc\.\w+|pytest\.ini|tox\.ini|conftest\.py|noxfile\.py|mypy\.ini|\.flake8|\.coveragerc|\.swift-format|\.swiftlint[\w.-]*\.ya?ml)$/;
 export const isCheckConfig = (name: string) => LINT_CONFIGS.includes(name) || TEST_CONFIGS.includes(name) || OTHER_CONFIG.test(name);
 const TEST_DIRS = new Set(["test", "tests", "__tests__", "spec"]);
 const CHECK_FILE = /^(preflight|checks?|verify|lint)(?:[-._][\w.-]*)?\.(mjs|cjs|js|ts|sh|py)$/i;

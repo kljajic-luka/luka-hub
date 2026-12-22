@@ -63,6 +63,9 @@ function run(cmd: string, args: string[]): Promise<string> {
   });
 }
 
+/** What lsof prints for these arguments. */
+export const lsof = (args: string[]) => run(fs.existsSync("/usr/sbin/lsof") ? "/usr/sbin/lsof" : "lsof", ["-w", ...args]);
+
 function realDir(dir: string): string {
   try {
     return fs.realpathSync(dir);
@@ -85,10 +88,9 @@ function signal(pid: number, sig: NodeJS.Signals | 0): boolean {
  * stopped. Best effort: without `ps` or `lsof` it finds nothing.
  */
 export async function killStrays(roots: string[], graceMs = 2_000): Promise<number[]> {
-  const lsof = fs.existsSync("/usr/sbin/lsof") ? "/usr/sbin/lsof" : "lsof";
   const [ps, cwds] = await Promise.all([
     run("ps", ["-axo", "pid=,ppid="]),
-    run(lsof, ["-w", "-a", "-d", "cwd", "-u", String(process.getuid?.() ?? 0), "-Fpn"])
+    lsof(["-a", "-d", "cwd", "-u", String(process.getuid?.() ?? 0), "-Fpn"])
   ]);
   const strays = pickStrays(parsePsRows(ps), parseLsofCwds(cwds), roots.map(realDir));
   const alive = () => strays.filter((pid) => signal(pid, 0));

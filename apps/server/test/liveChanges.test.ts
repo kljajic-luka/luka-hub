@@ -160,9 +160,9 @@ describe("the checkout watch, on a clock the test moves", () => {
   afterEach(() => { vi.useRealTimers(); });
 
   /** Opening a folder runs Git and writes files, so let real work finish while the clock ticks. */
-  const opened = async (w: CheckoutWatches) => {
+  const opened = async (w: CheckoutWatches, dir = linked) => {
     let done = false;
-    const result = w.get(linked).finally(() => { done = true; });
+    const result = w.get(dir).finally(() => { done = true; });
     while (!done) await vi.advanceTimersByTimeAsync(1);
     return (await result)!;
   };
@@ -190,6 +190,27 @@ describe("the checkout watch, on a clock the test moves", () => {
     expect(told).toEqual([20]);
     expect(it.mark()).not.toBe(mark);
     expect(it.busy).toBe(false);
+  });
+
+  it("says when it only looks again to be sure, and not when something happened as well", async () => {
+    const { w, it } = await listen({ auditMs: 60_000 });
+    const said: boolean[] = [];
+    it.subscribe((reread) => { said.push(reread); });
+    const mark = it.mark();
+    await opened(w, root);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(said).toEqual([true]);
+    // Readers are behind all the same, so they do ask.
+    expect(it.mark()).not.toBe(mark);
+    // The first goes out at once. The others share the next notification, and one of them was a change.
+    it.reread();
+    it.reread();
+    it.touch();
+    it.reread();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(said).toEqual([true, true, false]);
+    it.reread();
+    expect(said).toEqual([true, true, false, true]);
   });
 
   it("coalesces a steady writer instead of postponing it", async () => {

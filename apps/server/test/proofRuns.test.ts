@@ -18,6 +18,13 @@ describe("what else is never Proven", { timeout: 90_000 }, () => {
     expect(await hub.call(`/api/threads/${id}/proof/stop`, {})).toMatchObject({ state: "unchecked", run: { outcome: "stopped" } });
   });
 
+  it("a slow red check keeps its result, because each try has its own time", async () => {
+    const hub = await boot({ verify: script("sleep 1.5", "echo FAIL the test", "exit 1"), deps: { proof: { timeoutMs: 2_600 } } });
+    const id = await proven(hub);
+    expect(await settled(hub, id)).toMatchObject({ state: "failed", run: { outcome: "failed", attempts: 2, failure: expect.stringContaining("FAIL the test") } });
+    expect((await proof(hub, id)).check.durationMs).toBeGreaterThan(1_400);
+  });
+
   it("a check that changes the code itself, which is named", async () => {
     const hub = await boot({ verify: script("echo '// formatted' >> b.ts") });
     const id = await thread(hub);

@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import type { AgentId } from "@luka-ai-hub/core";
 import type { AppServerDeps } from "../../appServerDeps.js";
 import type { ChangeHistory } from "../../changeHistory.js";
-import type { CheckGuard, CommandRunner, CommandRunView } from "../../commandRuns.js";
+import type { CommandRunner, CommandRunView } from "../../commandRuns.js";
 import type { HubDatabase, WorkspaceRecord } from "../../db.js";
 import type { EditingTurns } from "../../editingTurns.js";
 import { runGit } from "../../git.js";
@@ -11,10 +11,11 @@ import { HttpError } from "../../infra/http.js";
 import type { CheckFiles, ProofOutcome, ProofRun, ProofTrigger } from "../../infra/db/proofs.js";
 import type { CodeState, Reviews, Selection } from "../../uncommitted.js";
 import type { WriterQueue } from "../../writers.js";
-import { changedFiles, checkFiles, stamps, withBuilt } from "./checkFiles.js";
+import { changedFiles, checkFiles, type CheckParts } from "./checkFiles.js";
 import type { CodeCopies, CodeCopy } from "./copy.js";
 import { firstFailure, plain, tail } from "./output.js";
 import { packagesIssue } from "./packages.js";
+import { openPort } from "./servers.js";
 
 /**
  * The hub runs a project's own check after an editing turn and ties the result to the exact code
@@ -54,9 +55,7 @@ interface Job {
   abort: AbortController;
   done: Promise<void>;
 }
-interface Snapshot extends CodeState {
-  files: CheckFiles;
-}
+type Snapshot = CodeState & CheckParts;
 type RunEnd = Parameters<HubDatabase["proofs"]["finish"]>[1];
 
 const ENDED: Record<Ended, { outcome: ProofOutcome; reason: string }> = {
@@ -103,7 +102,7 @@ export class ProofService {
   /** The code and the check in this folder, as they are now. Throws when the hub will not read it. */
   async read(s: Selection, command: string): Promise<Snapshot> {
     const code = await this.deps.reviews.code(s);
-    return { ...code, files: await checkFiles(s.cwd, command) };
+    return { ...code, ...await checkFiles(s.cwd, command) };
   }
 
   job(threadId: string): Job | undefined { return this.jobs.get(threadId); }
@@ -238,32 +237,31 @@ export class ProofService {
     let copy: CodeCopy | undefined;
     try {
       let before: Snapshot;
+      const targets = await pushTargets(s.cwd);
       try {
         const issue = await packagesIssue(s.cwd);
         if (issue) throw new Error(issue);
         before = await this.read(s, job.command);
-        copy = job.copy = await faithful(copies, s, job.threadId, before);
+        copy = job.copy = await faithful(copies, s, job.threadId, before, targets.remotes);
       } catch (err) {
         if (job.ended) return true;
         db.proofs.start({ ...row, code: null, files: {} });
         db.proofs.finish(id, { ...nothing, outcome: "refused", reason: why(err, "The hub could not read this code.") });
         return true;
       }
-      const targets = await pushTargets(s.cwd);
       if (job.ended) return true;
       db.proofs.start({ ...row, code: before.manifest, files: before.files });
       job.runId = id;
       this.moved(job.threadId);
-      const until = Date.now() + this.timeoutMs;
-      let end = await this.attempt(job, s, before, copy, version, targets, until, 1);
+      let end = await this.attempt(job, s, before, copy, version, targets.addresses, 1);
       if (!end) {
         // What the first try left behind, like a stamp or a cache, must not make the second one pass.
         try {
-          copy = job.copy = await faithful(copies, s, job.threadId, before);
+          copy = job.copy = await faithful(copies, s, job.threadId, before, targets.remotes);
         } catch (err) {
           end = { ...nothing, attempts: 1, outcome: "void", reason: why(err, "The hub could not copy this code again.") };
         }
-        end ??= await this.attempt(job, s, before, copy, version, targets, until, 2);
+        end ??= await this.attempt(job, s, before, copy, version, targets.addresses, 2);
       }
       db.proofs.finish(id, end ?? nothing);
       return true;
@@ -275,14 +273,13 @@ export class ProofService {
 
   /** One run of the command. Null when it failed on untouched code and gets its second try. */
   private async attempt(job: Job, s: Selection, before: Snapshot, copy: CodeCopy, version: number,
-    targets: Pick<CheckGuard, "remotes" | "addresses">, until: number, attempts: number): Promise<RunEnd | null> {
+    addresses: string[], attempts: number): Promise<RunEnd | null> {
     const { runner, history } = this.deps;
-    const marks = await stamps(copy.dir, before.files);
     const began = Date.now();
     let view: CommandRunView | null = null;
     if (!job.ended) {
-      job.shell = runner.start({ threadId: job.threadId, source: job.command, command: job.command, cwd: copy.dir, folder: "", branch: s.branch, check: { ...targets, ...copy.guard } }).id;
-      const timer = setTimeout(() => { job.ended ??= "timeout"; void runner.stop(job.shell!); }, Math.max(0, until - began));
+      job.shell = runner.start({ threadId: job.threadId, source: job.command, command: job.command, cwd: copy.dir, folder: "", branch: s.branch, check: { addresses, ...copy.guard } }).id;
+      const timer = setTimeout(() => { job.ended ??= "timeout"; void runner.stop(job.shell!); }, this.timeoutMs);
       view = await runner.finished(job.shell);
       clearTimeout(timer);
     }
@@ -298,13 +295,8 @@ export class ProofService {
 
     let after: Snapshot;
     let own: string[];
-    let files: CheckFiles;
-    let strayed: string | null;
     try {
-      const wrote = await copy.written();
-      own = wrote.files;
-      files = await withBuilt(copy.dir, before.files, marks, await checkFiles(copy.dir, job.command), wrote.code);
-      strayed = await copy.strayed();
+      own = await copy.written();
       after = await this.read(s, job.command);
     } catch (err) {
       return { ...end, outcome: "void", reason: `The hub could not read the code after the check. ${err instanceof Error ? err.message : ""}`.trim() };
@@ -312,24 +304,20 @@ export class ProofService {
     // Both can also happen while the files were read again.
     const late = endOf(job) ?? (history.version(job.threadId) === version ? null : ENDED.turn);
     if (late) return { ...end, ...late };
-    if (strayed) {
-      return { ...end, outcome: "refused",
-        reason: `Python loaded ${strayed} from the project's main folder, so the check did not test this code. Give this thread an environment of its own, then run it.` };
-    }
     if (own.length) {
       return { ...end, outcome: "void", touched: own,
         reason: `The check itself wrote ${names(own)} in the hub's copy, so this result counts for no code. Your files are as they were.` };
     }
-    const touched = [...new Set([...changedFiles(before.touch, after.touch), ...parts(files, after.files)])].sort();
+    const touched = [...new Set([...changedFiles(before.touch, after.touch), ...parts(before.files, after.files)])].sort();
     if (touched.length || after.manifest !== before.manifest) {
       return { ...end, outcome: "void", touched, reason: touched.length
         ? `${names(touched)} ${touched.length === 1 ? "was" : "were"} written while the check was running, so this result counts for no code.`
         : "The code changed while the check was running, so this result counts for no code." };
     }
     if (view?.status !== "exited" || view.exitCode === null) return { ...end, outcome: "died", reason: view?.error ?? "The check ended without a result." };
-    if (view.exitCode === 0) return { ...end, outcome: "passed", failure: job.firstTry ?? "", files };
+    if (view.exitCode === 0) return { ...end, outcome: "passed", failure: job.firstTry ?? "" };
     const failure = firstFailure(output);
-    if (attempts > 1) return { ...end, outcome: "failed", failure, files };
+    if (attempts > 1) return { ...end, outcome: "failed", failure };
     job.firstTry = failure;
     return null;
   }
@@ -340,11 +328,12 @@ const nothing: RunEnd = { outcome: "died", reason: null, exitCode: null, attempt
 const why = (err: unknown, otherwise: string) => (err instanceof Error ? err.message : otherwise);
 
 /** A copy that holds exactly the code in `before`. */
-async function faithful(copies: CodeCopies, s: Selection, threadId: string, before: Snapshot): Promise<CodeCopy> {
-  const copy = await copies.make(s, threadId);
+async function faithful(copies: CodeCopies, s: Selection, threadId: string, before: Snapshot, remotes: string[]): Promise<CodeCopy> {
+  const port = await openPort(before.ports, s.root);
+  if (port) throw new Error(`Something in this project's folder already answers on port ${port}, so the check could test that instead of this code. Stop it, then run the check.`);
+  const copy = await copies.make(s, threadId, remotes);
   const lead = (what: string[]) => `${names(what)} ${what.length === 1 ? "leads" : "lead"}`;
   const issue = copy.links.length ? `${lead(copy.links)} out of this thread's folder, so the check would not test this code. Install the packages there, then run it.`
-    : copy.bound.length ? `${names(copy.bound)} holds a build that only works in this thread's folder. Build in a folder that Git ignores, then run it.`
     : changedFiles(before.look, copy.look).length ? "The files changed while the hub copied them to check them. Run it again." : null;
   if (!issue) return copy;
   await copy.remove();
@@ -363,7 +352,7 @@ export const present = (dir: string) => fs.lstat(dir).then((s) => s.isDirectory(
 const parts = (before: CheckFiles, now: CheckFiles) => changedFiles(before, now).map((name) => name.split("#")[0]);
 
 /** Everything this repository's Git config could push to. */
-async function pushTargets(cwd: string): Promise<Pick<CheckGuard, "remotes" | "addresses">> {
+async function pushTargets(cwd: string): Promise<{ remotes: string[]; addresses: string[] }> {
   const { stdout } = await runGit(["config", "-z", "--get-regexp", String.raw`^(remote\..*\.(url|pushurl)|branch\..*\.(remote|pushremote)|remote\.pushdefault)$`], { cwd, allowFailure: true });
   const found = stdout.split("\0").filter(Boolean).map((entry) => entry.split("\n") as [string, string]);
   const remotes = [...new Set(found.flatMap(([key]) => /^remote\.(.*)\.(?:url|pushurl)$/i.exec(key)?.[1] ?? []))];

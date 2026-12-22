@@ -82,7 +82,9 @@ export class CheckoutWatch {
   readonly epoch = randomUUID().slice(0, 8);
   private seq = 0;
   private state: "starting" | "watching" | "polling" | "stopped" = "starting";
-  private readonly listeners = new Set<() => void>();
+  private readonly listeners = new Set<(reread: boolean) => void>();
+  /** Something happened here since the last notification, as far as this watch knows. */
+  private happened = false;
   private handles: FSWatcher[] = [];
   private canary = "";
   private heard: (() => void) | undefined;
@@ -175,7 +177,7 @@ export class CheckoutWatch {
     try {
       if (await checkoutKey(this.cwd) !== this.key) throw new Error("replaced");
       await this.prove();
-      this.touch();
+      this.reread();
     } catch {
       this.fail();
     }
@@ -289,6 +291,12 @@ export class CheckoutWatch {
 
   /** Readers are behind from this moment. `now` skips the gap, for the hub's own turn ends and actions. */
   touch(now = false) {
+    this.happened = true;
+    this.reread(now);
+  }
+
+  /** Readers look again, only to be sure. */
+  reread(now = false) {
     if (this.state === "stopped") return;
     this.seq++;
     const wait = now ? 0 : this.notifiedAt + this.opts.gapMs - Date.now();
@@ -302,10 +310,13 @@ export class CheckoutWatch {
     clearTimeout(this.notifyTimer);
     this.notifyTimer = undefined;
     this.notifiedAt = Date.now();
-    for (const fn of [...this.listeners]) fn();
+    const reread = !this.happened;
+    this.happened = false;
+    for (const fn of [...this.listeners]) fn(reread);
   }
 
-  subscribe(fn: () => void): () => void {
+  /** `reread`: nothing is known to have happened, the reader only looks to be sure. */
+  subscribe(fn: (reread: boolean) => void): () => void {
     this.listeners.add(fn);
     clearTimeout(this.linger);
     return () => {
@@ -361,7 +372,7 @@ export class CheckoutWatches {
         stopped: () => { if (this.open.get(key) === created) this.open.delete(key); },
         disturbed: () => {
           // The shared event stream just restarted: what happened meanwhile elsewhere is unknown.
-          setTimeout(() => { for (const w of this.open.values()) if (w !== created) w.touch(); }, 60).unref();
+          setTimeout(() => { for (const w of this.open.values()) if (w !== created) w.reread(); }, 60).unref();
         }
       });
       const room = this.open.size < this.opts.limit;

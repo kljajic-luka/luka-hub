@@ -135,7 +135,7 @@ describe("the copy", { timeout: 90_000 }, () => {
     expect(git(folder(hub, id), "rev-parse", "HEAD")).toBe(head);
     expect(git(folder(hub, id), "status", "--short").trim()).toBe("M a.ts");
     expect(await exists(path.join(folder(hub, id), "ignored"))).toBe(false);
-    await until("the copy to go", async () => (await fs.readdir(path.join(copies, (await fs.readdir(copies))[0]))).length === 0);
+    await until("the copy to go", async () => (await fs.readdir(copies)).length === 0);
     await fs.rm(copies, { recursive: true });
   });
 
@@ -209,14 +209,14 @@ describe("the copy", { timeout: 90_000 }, () => {
       for (let j = 0; j < 40; j++) await fs.writeFile(path.join(many, `p${i}`, `${j}.js`), "");
     }
     const { copies } = hub.proof["deps"];
-    const gone = await copies.make(hub.proof.place(id)!, id);
+    const gone = await copies.make(hub.proof.place(id)!, id, []);
     await gone.remove();
     // The deletion takes a while. What is still being deleted no longer lies where the next copy goes.
     expect(await exists(path.dirname(path.dirname(gone.dir)))).toBe(false);
     for (let i = 0; i < 12; i++) {
-      const copy = await copies.make(hub.proof.place(id)!, id);
+      const copy = await copies.make(hub.proof.place(id)!, id, []);
       const last = copy.remove();
-      const next = await copies.make(hub.proof.place(id)!, id);
+      const next = await copies.make(hub.proof.place(id)!, id, []);
       await last;
       await new Promise((r) => setTimeout(r, i * 10));
       expect((await fs.readdir(path.join(next.dir, "node_modules"))).length).toBe(40);
@@ -240,9 +240,14 @@ describe("the copy", { timeout: 90_000 }, () => {
 
     await fs.mkdir(old, { recursive: true, mode: 0o700 });
     const pid = Number(execFileSync("sh", ["-c", "sleep 60 >/dev/null 2>&1 & echo $!"], { cwd: old, encoding: "utf8" }));
-    new CodeCopies(path.join(base, "real"));
-    await until("the old copy to go", async () => !(await exists(old)));
+    // The first copy waits until nothing of the earlier hub runs there any more, and lies in the same place.
+    const copy = await new CodeCopies(path.join(base, "real")).make(hub.proof.place(id)!, id, []);
     expect(() => process.kill(pid, 0)).toThrow();
+    expect(await exists(old)).toBe(false);
+    const next = await new CodeCopies(path.join(base, "real")).make(hub.proof.place(id)!, id, []);
+    expect(next.dir).toBe(copy.dir);
+    await next.remove();
+    await until("the old copies to go", async () => (await fs.readdir(path.join(base, "real"))).length === 0);
     await fs.rm(base, { recursive: true });
   });
 

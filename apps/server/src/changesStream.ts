@@ -5,7 +5,8 @@ import type { CheckoutWatch, CheckoutWatches } from "./checkoutWatch.js";
 /**
  * The idle half of `git_dirty` (ADR 0058, slice 4). A run already reports its edits on its own
  * stream. This one covers everything else that changes a visible folder, in the same format:
- * `hello` once with the current mark, then `git_dirty` with each new one. It also says when the
+ * `hello` once with the current mark, then `git_dirty` with each new one, and `reread` in it when
+ * the watch only looks again to be sure, as it does once a minute. It also says when the
  * hub's own check of the thread moved, because that can start on another device.
  */
 export interface ChangesStreamOptions {
@@ -39,7 +40,7 @@ export function streamChanges(c: Context, opts: ChangesStreamOptions) {
       if (closed || next === watch) return false;
       stop();
       watch = next;
-      stop = next?.subscribe(() => write("git_dirty", { mark: next.mark() })) ?? (() => {});
+      stop = next?.subscribe((reread) => write("git_dirty", { mark: next.mark(), ...(reread ? { reread } : {}) })) ?? (() => {});
       return true;
     };
     let looking: Promise<unknown> = Promise.resolve();
