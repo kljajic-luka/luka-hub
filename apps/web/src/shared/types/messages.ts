@@ -1,4 +1,5 @@
 import type { ReplyProgress } from "@luka-ai-hub/core/activity";
+import type { OutputTotals } from "@luka-ai-hub/core/runOutputs";
 import type { CiEvidence } from "@luka-ai-hub/core/ciEvidence";
 import type { ProjectStart } from "@luka-ai-hub/core/tidyFrame";
 import type { MessageAttachmentReceipt, MessageFileRequest } from "@luka-ai-hub/core/attachments";
@@ -171,6 +172,8 @@ export interface MessageMetadata extends ReplyProgress {
   bridge?: string;
   chainStep?: string;
   outputs?: RunOutputRecord[];
+  /** Set when the run has more files than `outputs`: the reply keeps only those it draws (ADR 0082). */
+  outputTotals?: OutputTotals;
   proposedLessonsCount?: number;
   questions?: InteractiveQuestion[];
   narrations?: RunNarrationEntry[];

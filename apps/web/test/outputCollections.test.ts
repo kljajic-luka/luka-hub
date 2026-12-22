@@ -47,6 +47,20 @@ describe("run output collections", () => {
     expect(render(files)).not.toContain("<iframe");
   });
 
+  it("counts the whole run when the reply keeps only the files it draws", () => {
+    const drawn = [mock(1), file("a.png"), file("b.png"), file("c.png")];
+    const totals = { runId: "run", saved: 106, found: 106, direct: [drawn[0]!.id], view: "files" as const };
+    const html = (outputs: Output[], changes = {}) =>
+      renderToStaticMarkup(createElement(RunOutputs, { outputs, totals: { ...totals, ...changes }, live: false, onOpen: () => {} }));
+    expect(html(drawn)).toContain("106 files");
+    expect(presentRun(drawn, [], totals)).toMatchObject({ direct: [drawn[0]], collection: drawn.slice(1) });
+    expect(html(drawn).match(/<img/g)).toHaveLength(3);
+    expect(html(drawn, { saved: 500, found: 2310 })).toContain("500 of 2,310 files");
+    // Its drawn files were deleted: the rest of the run is still one tap away.
+    expect(html([], { saved: 102, found: 102 })).toContain("102 files");
+    expect(html([], { saved: 0, found: 0 })).toBe("");
+  });
+
   it("shows explicit deliverables before evidence while keeping even a small check together", () => {
     const proof = [log("qa"), file("qa/cancelled-815-light.png")];
     const pair = [mock(1), mock(2)];
@@ -79,7 +93,11 @@ describe("run output collections", () => {
       content: "", metadata: { outputs: pending }, createdAt: "2026-12-01" };
     const finish = (message: ThreadMessage) => applyStreamEventToMessage(message, { type, data: { cancelled: true } }).msg;
     expect(outputRuns(finish(msg).metadata!.outputs!, false)).toEqual([]);
-    const saved = applyStreamEventToMessage(msg, { type: "outputs", data: { outputs: captures } }).msg;
+    const outputTotals = { runId: "run", saved: 0, found: 106, direct: [], view: "files" };
+    const large = applyStreamEventToMessage(msg, { type: "outputs", data: { outputs: pending, outputTotals } }).msg;
+    expect(large.metadata!.outputTotals).toEqual(outputTotals);
+    const saved = applyStreamEventToMessage(large, { type: "outputs", data: { outputs: captures } }).msg;
+    expect(saved.metadata!.outputTotals).toBeUndefined();
     expect(finish(saved).metadata!.outputs).toEqual(captures);
     expect(applyStreamEventToMessage(msg, { type: "done", data: { outputs: [] } }).msg.metadata!.outputs).toEqual([]);
   });

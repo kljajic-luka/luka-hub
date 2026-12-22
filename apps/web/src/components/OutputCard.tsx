@@ -1,8 +1,8 @@
+import { raster } from "@luka-ai-hub/core/runOutputs";
 import { Check, Copy, FileCode2, FileText, Image as ImageIcon, Paperclip } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { fetchOutputText, getOutputContentUrl, outputAvailable } from "../api.ts";
 import type { RunOutputRecord } from "../types.ts";
-import { raster } from "../utils/outputCollections.ts";
 import { copyToClipboard } from "../utils/format.ts";
 import { copyOutputToClipboard, isTextCopyableOutput } from "../utils/outputCopy.ts";
 

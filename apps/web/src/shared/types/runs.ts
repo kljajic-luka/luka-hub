@@ -1,3 +1,4 @@
+import type { OutputTotals } from "@luka-ai-hub/core/runOutputs";
 import type { ReplyProgress } from "@luka-ai-hub/core/activity";
 import type { CiEvidence } from "@luka-ai-hub/core/ciEvidence";
 import type { AgentActivityItem, ContextWindowUsage, InteractiveQuestion, PlanTodoItem, RunNarrationEntry, RunOutputRecord } from "./messages.ts";
@@ -44,6 +45,7 @@ export interface RunAccumulatedState {
   done?: boolean;
   messageId?: string;
   outputs?: RunOutputRecord[];
+  outputTotals?: OutputTotals;
   questions?: InteractiveQuestion[];
   narrations?: RunNarrationEntry[];
   todos?: PlanTodoItem[];
