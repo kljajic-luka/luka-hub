@@ -672,10 +672,14 @@ def capture():
     job = json.loads(sys.stdin.buffer.read(2*MIB))
     hint, loose = job.get("hint"), bool(job.get("history"))
     info, names, disk, flags, status, hint, blocked, stats = version(hint, loose)
+    extra, scopes = {}, {}
+    if job.get("touch"):
+        # Every write moves a change time, also one that is undone later, and nothing sets it back.
+        now = {**stats, **{name: meta for name, (meta, _) in disk.items()}, **blocked}
+        extra["touch"] = {name: digest(meta)[:16] for name, meta in now.items() if meta}
     # After copying all live inputs the two sides are immutable. Revalidate
     # while Git reduces them, without overlapping any read of live blobs.
     (a, b, c), (base, index, work_side), labels, sizes, committed, current = freeze(info, names, disk, flags, status, blocked)
-    extra, scopes = {}, {}
     if loose:
         CEILING = EXTENDED
         try:
