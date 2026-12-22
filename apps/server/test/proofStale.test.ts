@@ -120,21 +120,40 @@ describe("what is not this code", { timeout: 90_000 }, () => {
     expect((await settled(hub, id)).state).toBe("proven");
     await turn(hub, id, files({ "a.ts": "export const a = 4;\n", "core/node_modules/hono/package.json": hono("3.0.1") }));
     expect(await settled(hub, id)).toMatchObject(stale);
+    // `npm link` puts somebody's own copy there. A workspace is a link too, and the lockfile says so.
+    const local = await outside();
+    await write(local, { "package.json": hono("3.0.0"), "index.js": "" });
+    await turn(hub, id, async (req) => {
+      const at = (name: string) => path.join(req.cwd!, name);
+      await fs.rm(at("core/node_modules/hono"), { recursive: true });
+      await fs.mkdir(at("node_modules/@x"), { recursive: true });
+      await fs.symlink("../../core", at("node_modules/@x/core"));
+      await fs.writeFile(at("a.ts"), "export const a = 5;\n");
+    });
+    expect((await settled(hub, id)).state).toBe("proven");
+    await turn(hub, id, async (req) => {
+      await fs.mkdir(path.join(req.cwd!, "core/node_modules"), { recursive: true });
+      await fs.symlink(local, path.join(req.cwd!, "core/node_modules/hono"));
+      await fs.writeFile(path.join(req.cwd!, "a.ts"), "export const a = 6;\n");
+    });
+    expect(await settled(hub, id)).toMatchObject(stale);
   });
 
   it("reads the lockfile that npm uses, for every workspace and both lists a library keeps", async () => {
     const [name, version] = ["tiny", "1.0.0"];
     const library = (dev: string) => ({ devDependencies: { [name]: dev }, peerDependencies: { [name]: ">=1" } });
-    const lock = (dev: string) => JSON.stringify({ lockfileVersion: 3, packages: { "": { name: "app", workspaces: ["packages/*"], ...library(dev) }, "packages/one": { version }, "node_modules/tiny": { version } } });
+    const lock = (dev: string) => JSON.stringify({ lockfileVersion: 3, packages: { "": { name: "app", workspaces: ["packages/*"], ...library(dev) }, "packages/one": { version }, "packages/one/node_modules/own": { version }, "node_modules/tiny": { version } } });
     const pkg = (dev: string) => JSON.stringify({ name: "app", workspaces: ["packages/*"], ...library(dev) });
     const hub = await boot({ verify: script("true"), files: { "package.json": pkg("1.0.0"), "package-lock.json": lock("1.0.0"), "packages/one/package.json": JSON.stringify({ version }),
       // From before this package was a workspace. npm does not read it any more.
-      "packages/one/package-lock.json": JSON.stringify({ lockfileVersion: 3, packages: { "": {}, "node_modules/tiny": { version: "0.1.0" } } }) } });
+      "packages/one/package-lock.json": JSON.stringify({ lockfileVersion: 3, packages: { "": {}, "node_modules/tiny": { version: "0.1.0" } } }),
+      // A project of its own beside it. Its star names what is below it, not the folder above.
+      "web/package.json": JSON.stringify({ workspaces: ["*"] }), "web/package-lock.json": JSON.stringify({ lockfileVersion: 3, packages: { "": {}, "node_modules/tiny": { version } } }) } });
     const id = await thread(hub);
-    await turn(hub, id, files({ "a.ts": "export const a = 2;\n", "node_modules/tiny/package.json": JSON.stringify({ name, version }), "packages/one/node_modules/tiny/package.json": JSON.stringify({ name, version: "0.2.0" }) }));
+    await turn(hub, id, files({ "a.ts": "export const a = 2;\n", "node_modules/tiny/package.json": JSON.stringify({ name, version }), "web/node_modules/tiny/package.json": JSON.stringify({ name, version }), "packages/one/node_modules/own/package.json": JSON.stringify({ version }), "packages/one/node_modules/tiny/package.json": JSON.stringify({ name, version: "0.2.0" }) }));
     const stale = { state: "unchecked", reason: expect.stringContaining("package.json and package-lock.json name"), run: { outcome: "stale" } };
     expect(await run(hub, id)).toMatchObject(stale);
-    await turn(hub, id, async (req) => { await fs.rm(path.join(req.cwd!, "packages/one/node_modules"), { recursive: true }); });
+    await turn(hub, id, async (req) => { await fs.rm(path.join(req.cwd!, "packages/one/node_modules/tiny"), { recursive: true }); });
     expect((await confirm(hub, id)).state).toBe("proven");
     // The range for others stays wide, and hides nothing.
     await turn(hub, id, edit("package.json", pkg("2.0.0")));

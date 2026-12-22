@@ -86,9 +86,11 @@ function workspacesOf(root: Manifest | null): (at: string) => boolean {
 async function sameBelow(dir: string, at: string, named: Record<string, Manifest>): Promise<boolean> {
   const folder = path.posix.join(at, "node_modules");
   const names = async (rel: string) => (await fs.readdir(path.join(dir, rel), { withFileTypes: true }).catch(() => []))
-    .filter((entry) => entry.isDirectory() && !entry.name.startsWith(".")).map((entry) => path.posix.join(rel, entry.name));
-  const found = (await Promise.all((await names(folder)).map((rel) => (path.basename(rel).startsWith("@") ? names(rel) : [rel])))).flat();
-  return (await Promise.all(found.map(async (rel) => {
+    .filter((entry) => !entry.isFile() && !entry.name.startsWith(".")).map((entry) => ({ rel: path.posix.join(rel, entry.name), link: entry.isSymbolicLink() }));
+  const found = (await Promise.all((await names(folder)).map((one) => (path.basename(one.rel).startsWith("@") ? names(one.rel) : [one])))).flat();
+  return (await Promise.all(found.map(async ({ rel, link }) => {
+    // A workspace, or somebody's own copy that `npm link` put in place of the package.
+    if (link) return Boolean(named[rel]?.link);
     const own = await readJson<Manifest>(path.join(dir, rel, "package.json"));
     return !own || (named[rel] !== undefined && named[rel].version === own.version && await sameBelow(dir, rel, named));
   }))).every(Boolean);
