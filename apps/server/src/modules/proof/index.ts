@@ -7,6 +7,7 @@ import { createProofViews } from "./view.js";
 
 /** The hub runs each project's own check and says what it proves (ADR 0081). */
 export { registerProofRoutes } from "./routes.js";
+export type { ProofService } from "./service.js";
 
 export function createProofServices(
   deps: AppServerDeps, hub: Omit<ProofServiceDeps, "runner" | "times" | "workspace" | "copies"> & { workspaces: WorkspaceRegistry; hubDir: string }

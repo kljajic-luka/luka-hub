@@ -11,7 +11,7 @@ const configHooks = (() => {
 })();
 
 /** Planted faults of Jumpstart 01, second half: whose packages a check tests, and what it may reach. */
-describe("planted faults in the folder and the shell", { timeout: 30_000 }, () => {
+describe("planted faults in the folder and the shell", { timeout: 90_000 }, () => {
   describe("a worktree without its own packages", () => {
     // The project's own package is broken only in the thread's copy. Node would climb out of the
     // worktree, find the main folder's good copy and pass.

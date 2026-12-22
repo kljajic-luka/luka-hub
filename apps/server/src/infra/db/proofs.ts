@@ -119,13 +119,14 @@ export class ProofStore {
   }
 
   /** The end of a run. Only a run that is still open can end, so a restart's verdict stands. */
-  finish(id: string, end: Pick<ProofRun, "outcome" | "reason" | "exitCode" | "attempts" | "touched" | "failure" | "log" | "durationMs">): void {
+  finish(id: string, end: Pick<ProofRun, "outcome" | "reason" | "exitCode" | "attempts" | "touched" | "failure" | "log" | "durationMs"> & { files?: CheckFiles }): void {
     const counts = end.outcome === "passed" || end.outcome === "failed";
     this.write(() => {
       this.db.prepare(`
         UPDATE proof_runs SET outcome = ?, reason = ?, exit_code = ?, attempts = ?, touched_json = ?, failure = ?, log = ?, duration_ms = ?,
-          ended_at = ?${counts ? "" : ", code = NULL"} WHERE id = ? AND outcome = 'running'
-      `).run(end.outcome, end.reason, end.exitCode, end.attempts, JSON.stringify(end.touched), end.failure, end.log, end.durationMs, new Date().toISOString(), id);
+          files_json = COALESCE(?, files_json), ended_at = ?${counts ? "" : ", code = NULL"} WHERE id = ? AND outcome = 'running'
+      `).run(end.outcome, end.reason, end.exitCode, end.attempts, JSON.stringify(end.touched), end.failure, end.log, end.durationMs,
+        end.files ? JSON.stringify(end.files) : null, new Date().toISOString(), id);
       if (counts || end.outcome === "timeout") {
         this.db.prepare(`
           UPDATE project_checks SET duration_ms = ? WHERE (workspace_id, command) = (SELECT workspace_id, command FROM proof_runs WHERE id = ?)

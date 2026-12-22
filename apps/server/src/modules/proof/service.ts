@@ -11,7 +11,7 @@ import { HttpError } from "../../infra/http.js";
 import type { CheckFiles, ProofOutcome, ProofRun, ProofTrigger } from "../../infra/db/proofs.js";
 import type { CodeState, Reviews, Selection } from "../../uncommitted.js";
 import type { WriterQueue } from "../../writers.js";
-import { changedFiles, checkFiles } from "./checkFiles.js";
+import { changedFiles, checkFiles, stamps, withBuilt } from "./checkFiles.js";
 import type { CodeCopies, CodeCopy } from "./copy.js";
 import { firstFailure, plain, tail } from "./output.js";
 import { packagesIssue } from "./packages.js";
@@ -75,6 +75,10 @@ export class ProofService {
   private readonly writers = new Map<string, AgentId>();
   private line: Promise<unknown> = Promise.resolve();
   private closed = false;
+  /** Pages that show a state. They ask again when its mark moved. */
+  readonly listeners = new Set<() => void>();
+  private readonly epoch = randomUUID().slice(0, 8);
+  private readonly moves = new Map<string, number>();
   readonly longMs: number;
   private readonly timeoutMs: number;
 
@@ -103,6 +107,24 @@ export class ProofService {
   }
 
   job(threadId: string): Job | undefined { return this.jobs.get(threadId); }
+
+  /** `start of this hub:number`. It grows with every run of the thread and every new check of its project. */
+  mark(threadId: string): string {
+    const project = this.deps.db.getThread(threadId)?.workspaceId ?? "";
+    return `${this.epoch}:${(this.moves.get(threadId) ?? 0) + (this.moves.get(project) ?? 0)}`;
+  }
+
+  private moved(id: string): void {
+    if (this.closed) return;
+    this.moves.set(id, (this.moves.get(id) ?? 0) + 1);
+    for (const heard of this.listeners) heard();
+  }
+
+  /** From now on this run's command, with the files it had, is the project's check. */
+  confirm(run: ProofRun): void {
+    this.deps.db.proofs.confirm(run);
+    this.moved(run.workspaceId);
+  }
 
   /** Settles once it is known whether a turn that just ended starts a check. */
   async decided(threadId: string): Promise<void> { await this.deciding.get(threadId); }
@@ -148,11 +170,18 @@ export class ProofService {
     if (this.closed) throw new HttpError(503, "The hub is restarting.");
     const job: Job = { threadId, command, trigger, abort: new AbortController(), done: Promise.resolve() };
     this.jobs.set(threadId, job);
+    this.moved(threadId);
     job.done = this.run(job).catch((err: unknown) => {
       if (!this.closed) console.warn("[proof] the check could not run:", err instanceof Error ? err.message : err);
     }).finally(() => {
-      if (this.jobs.get(threadId) === job) this.jobs.delete(threadId);
+      this.leave(job);
     });
+  }
+
+  private leave(job: Job): void {
+    if (this.jobs.get(job.threadId) !== job) return;
+    this.jobs.delete(job.threadId);
+    this.moved(job.threadId);
   }
 
   /** End a queued or running check and wait until nothing of it runs any more. */
@@ -166,7 +195,7 @@ export class ProofService {
     job.abort.abort(new Error("The check was ended."));
     if (!job.reading) {
       // Still in the queue, maybe behind another project's long check: nothing of it runs.
-      if (this.jobs.get(job.threadId) === job) this.jobs.delete(job.threadId);
+      this.leave(job);
       return;
     }
     if (job.shell) await this.deps.runner.stop(job.shell);
@@ -213,39 +242,46 @@ export class ProofService {
         const issue = await packagesIssue(s.cwd);
         if (issue) throw new Error(issue);
         before = await this.read(s, job.command);
-        copy = job.copy = await copies.make(s, job.threadId);
-        if (copy.links.length) throw new Error(`${names(copy.links)} ${copy.links.length === 1 ? "leads" : "lead"} out of this thread's folder, so the check would not test this code. Install the packages there, then run it.`);
-        if (changedFiles(before.look, copy.look).length) throw new Error("The files changed while the hub copied them to check them. Run it again.");
+        copy = job.copy = await faithful(copies, s, job.threadId, before);
       } catch (err) {
         if (job.ended) return true;
         db.proofs.start({ ...row, code: null, files: {} });
-        db.proofs.finish(id, { ...nothing, outcome: "refused", reason: err instanceof Error ? err.message : "The hub could not read this code." });
+        db.proofs.finish(id, { ...nothing, outcome: "refused", reason: why(err, "The hub could not read this code.") });
         return true;
       }
-      const guard = { ...await pushTargets(s.cwd), noPush: copy.noPush, empty: copy.empty };
+      const targets = await pushTargets(s.cwd);
       if (job.ended) return true;
       db.proofs.start({ ...row, code: before.manifest, files: before.files });
       job.runId = id;
+      this.moved(job.threadId);
       const until = Date.now() + this.timeoutMs;
-      let end: RunEnd | null = null;
-      for (let attempt = 1; !end; attempt++) end = await this.attempt(job, s, before, copy, version, guard, until, attempt);
-      db.proofs.finish(id, end);
+      let end = await this.attempt(job, s, before, copy, version, targets, until, 1);
+      if (!end) {
+        // What the first try left behind, like a stamp or a cache, must not make the second one pass.
+        try {
+          copy = job.copy = await faithful(copies, s, job.threadId, before);
+        } catch (err) {
+          end = { ...nothing, attempts: 1, outcome: "void", reason: why(err, "The hub could not copy this code again.") };
+        }
+        end ??= await this.attempt(job, s, before, copy, version, targets, until, 2);
+      }
+      db.proofs.finish(id, end ?? nothing);
       return true;
     } finally {
       job.copy = undefined;
-      // Nobody waits for the clean-up, and the next run of this thread clears the place again.
-      void copy?.remove();
+      await copy?.remove();
     }
   }
 
   /** One run of the command. Null when it failed on untouched code and gets its second try. */
   private async attempt(job: Job, s: Selection, before: Snapshot, copy: CodeCopy, version: number,
-    guard: CheckGuard, until: number, attempts: number): Promise<RunEnd | null> {
+    targets: Pick<CheckGuard, "remotes" | "addresses">, until: number, attempts: number): Promise<RunEnd | null> {
     const { runner, history } = this.deps;
+    const marks = await stamps(copy.dir, before.files);
     const began = Date.now();
     let view: CommandRunView | null = null;
     if (!job.ended) {
-      job.shell = runner.start({ threadId: job.threadId, source: job.command, command: job.command, cwd: copy.dir, folder: "", branch: s.branch, check: guard }).id;
+      job.shell = runner.start({ threadId: job.threadId, source: job.command, command: job.command, cwd: copy.dir, folder: "", branch: s.branch, check: { ...targets, ...copy.guard } }).id;
       const timer = setTimeout(() => { job.ended ??= "timeout"; void runner.stop(job.shell!); }, Math.max(0, until - began));
       view = await runner.finished(job.shell);
       clearTimeout(timer);
@@ -254,15 +290,21 @@ export class ProofService {
     const output = this.said(job);
     // Its text goes to the row, so a long log does not stay in memory.
     await runner.stopThread(job.threadId);
+    // A server it started in a group of its own would answer the next check with this code.
+    await copy.quiet();
     const end: RunEnd = { ...nothing, exitCode: view?.exitCode ?? null, attempts, log: tail(output), durationMs };
     const early = endOf(job);
     if (early) return { ...end, ...early };
 
     let after: Snapshot;
     let own: string[];
+    let files: CheckFiles;
+    let strayed: string | null;
     try {
-      const [wrote, files] = [await copy.written(), await checkFiles(copy.dir, job.command)];
-      own = [...new Set([...wrote, ...parts(before.files, files)])].sort();
+      const wrote = await copy.written();
+      own = wrote.files;
+      files = await withBuilt(copy.dir, before.files, marks, await checkFiles(copy.dir, job.command), wrote.code);
+      strayed = await copy.strayed();
       after = await this.read(s, job.command);
     } catch (err) {
       return { ...end, outcome: "void", reason: `The hub could not read the code after the check. ${err instanceof Error ? err.message : ""}`.trim() };
@@ -270,26 +312,44 @@ export class ProofService {
     // Both can also happen while the files were read again.
     const late = endOf(job) ?? (history.version(job.threadId) === version ? null : ENDED.turn);
     if (late) return { ...end, ...late };
+    if (strayed) {
+      return { ...end, outcome: "refused",
+        reason: `Python loaded ${strayed} from the project's main folder, so the check did not test this code. Give this thread an environment of its own, then run it.` };
+    }
     if (own.length) {
       return { ...end, outcome: "void", touched: own,
         reason: `The check itself wrote ${names(own)} in the hub's copy, so this result counts for no code. Your files are as they were.` };
     }
-    const touched = [...new Set([...changedFiles(before.touch, after.touch), ...parts(before.files, after.files)])].sort();
+    const touched = [...new Set([...changedFiles(before.touch, after.touch), ...parts(files, after.files)])].sort();
     if (touched.length || after.manifest !== before.manifest) {
       return { ...end, outcome: "void", touched, reason: touched.length
         ? `${names(touched)} ${touched.length === 1 ? "was" : "were"} written while the check was running, so this result counts for no code.`
         : "The code changed while the check was running, so this result counts for no code." };
     }
     if (view?.status !== "exited" || view.exitCode === null) return { ...end, outcome: "died", reason: view?.error ?? "The check ended without a result." };
-    if (view.exitCode === 0) return { ...end, outcome: "passed", failure: job.firstTry ?? "" };
+    if (view.exitCode === 0) return { ...end, outcome: "passed", failure: job.firstTry ?? "", files };
     const failure = firstFailure(output);
-    if (attempts > 1) return { ...end, outcome: "failed", failure };
+    if (attempts > 1) return { ...end, outcome: "failed", failure, files };
     job.firstTry = failure;
     return null;
   }
 }
 
 const nothing: RunEnd = { outcome: "died", reason: null, exitCode: null, attempts: 0, touched: [], failure: "", log: "", durationMs: null };
+
+const why = (err: unknown, otherwise: string) => (err instanceof Error ? err.message : otherwise);
+
+/** A copy that holds exactly the code in `before`. */
+async function faithful(copies: CodeCopies, s: Selection, threadId: string, before: Snapshot): Promise<CodeCopy> {
+  const copy = await copies.make(s, threadId);
+  const lead = (what: string[]) => `${names(what)} ${what.length === 1 ? "leads" : "lead"}`;
+  const issue = copy.links.length ? `${lead(copy.links)} out of this thread's folder, so the check would not test this code. Install the packages there, then run it.`
+    : copy.bound.length ? `${names(copy.bound)} holds a build that only works in this thread's folder. Build in a folder that Git ignores, then run it.`
+    : changedFiles(before.look, copy.look).length ? "The files changed while the hub copied them to check them. Run it again." : null;
+  if (!issue) return copy;
+  await copy.remove();
+  throw new Error(issue);
+}
 
 /** Whether a result is about exactly this check on exactly this code. */
 export function isAbout(run: ProofRun, command: string, now: Snapshot): boolean {

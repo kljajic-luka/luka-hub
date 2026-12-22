@@ -3,7 +3,7 @@ import type { HubDatabase } from "../../db.js";
 import type { ChangeHistory } from "../../changeHistory.js";
 import { scanCheckSurfaces } from "../../checkSurfaces.js";
 import type { AgentId } from "@luka-ai-hub/core";
-import { changedFiles, checkFiles } from "./checkFiles.js";
+import { builtParts, changedFiles, checkFiles } from "./checkFiles.js";
 import { isAbout, present, type ProofService } from "./service.js";
 
 /** `none`: there is nothing to prove here, so nothing is shown. */
@@ -20,6 +20,8 @@ export interface ProofView {
   suggestions: { command: string; detail: string }[];
   /** The check takes long, so it starts on a tap only. */
   waits: boolean;
+  /** Which moment this answer is about (`ProofService.mark`). A page that hears a newer one asks again. */
+  mark: string;
   /** The engine that last worked on this code, if the hub saw it. "Fix it" goes there. */
   writer: AgentId | null;
   run: (Omit<ProofRun, "threadId" | "workspaceId" | "code" | "files" | "outcome"> & {
@@ -50,8 +52,8 @@ async function suggest(root: string): Promise<ProofView["suggestions"]> {
  * code as it is now, so an edit made anywhere counts. Nothing about "Proven" is ever remembered.
  */
 export function createProofViews({ service, db, history }: { service: ProofService; db: HubDatabase; history: ChangeHistory }) {
-  const blank = (state: ProofState, reason: string | null): ProofView =>
-    ({ state, reason, check: null, checkChanged: [], suggestions: [], waits: false, writer: null, run: null });
+  const blank = (threadId: string, state: ProofState, reason: string | null): ProofView =>
+    ({ state, reason, check: null, checkChanged: [], suggestions: [], waits: false, mark: service.mark(threadId), writer: null, run: null });
   const shown = ({ threadId: _thread, workspaceId: _workspace, code: _code, files: _files, ...run }: ProofRun, confirmable = false) => ({ ...run, confirmable });
   const checkOf = (workspaceId: string) => {
     const check = db.proofs.check(workspaceId);
@@ -63,7 +65,7 @@ export function createProofViews({ service, db, history }: { service: ProofServi
     if (!job) return null;
     const run = job.runId ? db.proofs.get(job.runId) : null;
     return {
-      ...blank("checking", run ? null : "Waiting for its turn."), check: checkOf(workspaceId).view, writer: service.writer(threadId),
+      ...blank(threadId, "checking", run ? null : "Waiting for its turn."), check: checkOf(workspaceId).view, writer: service.writer(threadId),
       run: run && { ...shown(run), log: service.output(job) }
     };
   }
@@ -71,7 +73,7 @@ export function createProofViews({ service, db, history }: { service: ProofServi
   async function compute(threadId: string): Promise<ProofView> {
     for (;;) {
       const s = service.place(threadId);
-      if (!s) return blank("none", null);
+      if (!s) return blank(threadId, "none", null);
       const busy = checking(threadId, s.workspaceId);
       if (busy) return busy;
       await service.decided(threadId);
@@ -92,7 +94,7 @@ export function createProofViews({ service, db, history }: { service: ProofServi
       const { check, view } = checkOf(s.workspaceId);
       const run = db.proofs.latest(threadId);
       if (service.job(threadId) || (check?.command ?? run?.command ?? "") !== command) continue;
-      const base = { ...blank("unchecked", unread), check: view, suggestions, writer: service.writer(threadId), run: run && shown(run) };
+      const base = { ...blank(threadId, "unchecked", unread), check: view, suggestions, writer: service.writer(threadId), run: run && shown(run) };
       if (!now) return { ...base, reason: (run?.outcome === "refused" && run.reason) || unread };
       const same = run && isAbout(run, run.command, now);
       const said = run?.outcome === "passed" || run?.outcome === "failed";
@@ -106,7 +108,8 @@ export function createProofViews({ service, db, history }: { service: ProofServi
         return { ...base, reason: !run ? "This project has no check yet." : run.reason ??
           (same ? "Look at the result, then say whether this is the project's check." : "The code changed since this run.") };
       }
-      base.checkChanged = changedFiles(check.files, now.files);
+      // What the last run built follows from the code, also where he confirmed the check before it was there.
+      base.checkChanged = changedFiles({ ...check.files, ...(run?.command === check.command ? builtParts(run.files) : {}) }, now.files);
       const long = check.durationMs > service.longMs;
       if (!run) {
         return { ...base, waits: long, reason: long

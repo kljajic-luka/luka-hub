@@ -59,7 +59,7 @@ export function registerProofRoutes(
     if (!run || run.threadId !== threadId) throw new HttpError(404, "That run is gone. Run the check again.");
     if (run.outcome !== "passed" && run.outcome !== "failed") throw new HttpError(409, "This run has no result to confirm. Run the check again.");
     if (changedFiles(run.files, (await proof.read(s, run.command)).files).length) throw new HttpError(409, "The check changed since this run. Run it again first.");
-    db.proofs.confirm(run);
+    proof.confirm(run);
     return c.json(await answer(threadId, true));
   });
 }

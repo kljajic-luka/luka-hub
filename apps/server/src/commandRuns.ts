@@ -105,6 +105,8 @@ export interface CheckGuard {
   noPush: string;
   /** An empty folder, where a shell finds no profile. */
   empty: string;
+  /** What else its copy needs. */
+  env: Record<string, string>;
 }
 
 const KEEP_ENV = /^(?:HOME|USER|LOGNAME|PATH|SHELL|TMPDIR|LANG|LC_\w+|SSH_AUTH_SOCK|DEVELOPER_DIR)$/;
@@ -120,7 +122,8 @@ const NO_SIGN_IN = "unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTER
  * own remotes, which may be a plain folder, an SSH alias or a separate push address, and a
  * pre-push hook for any other address (Git 2.54 and later). Fetching keeps working. It stops
  * mistakes and shortcuts, not a script that wants out. The tools of whoever started the hub are
- * not on the path, and nothing asks for colour, because tests read output.
+ * not on the path. `CI` is what tools ask to be strict: no server that is already open is reused
+ * and no test is left out. Nothing asks for colour, because tests read output.
  */
 function checkEnv(base: NodeJS.ProcessEnv, guard: CheckGuard, opts: CommandEnvOptions = {}): NodeJS.ProcessEnv {
   const clean = keep(base);
@@ -140,8 +143,9 @@ function checkEnv(base: NodeJS.ProcessEnv, guard: CheckGuard, opts: CommandEnvOp
   return {
     ...applyAgentGuards(clean, { gitIdentity: opts.gitIdentity }),
     ...(opts.claudeConfigDir ? { CLAUDE_CONFIG_DIR: opts.claudeConfigDir } : {}),
-    TERM: "dumb",
-    ...PLAIN
+    TERM: "dumb", CI: "true", NO_COLOR: "1",
+    ...PLAIN,
+    ...guard.env
   };
 }
 
@@ -241,7 +245,8 @@ export class CommandRunner {
       const settle = async (patch: Partial<CommandRunView>) => {
         if (settled) return;
         settled = true;
-        // Whatever the command left in the background goes with it: nothing runs unseen.
+        // Whatever the command left in the background goes with it. For a project's check, one that
+        // left this group is ended too (`copy.ts`).
         if (entry.pgid) await killProcessGroup(entry.pgid, this.opts.killGraceMs);
         entry.pgid = null;
         Object.assign(view, patch, { endedAt: now().toISOString() });

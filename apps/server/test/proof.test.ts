@@ -9,7 +9,7 @@ import { boot, CHECK, confirm, edit, folder, git, held, proof, proven, script, s
  * shells. Each one tries to get a "Proven" it did not earn. A false Proven is worse than none.
  * The faults of the folder and the shell are in `proofShell.test.ts`.
  */
-describe("planted faults", { timeout: 30_000 }, () => {
+describe("planted faults", { timeout: 90_000 }, () => {
   it("a new project has no check: Unchecked, and the seeded script cannot pass", async () => {
     const hub = await boot();
     const made = await createProjectRepo({

@@ -158,7 +158,33 @@ export async function checkFiles(root: string, command: string): Promise<CheckFi
   return out;
 }
 
+/**
+ * A part of the check that Git ignores and that the run made itself, like `dist/`. It follows from
+ * the code, so what lies there before or after a run says nothing.
+ */
+const BUILT = "built";
+
+export const builtParts = (files: CheckFiles): CheckFiles => Object.fromEntries(Object.entries(files).filter(([, value]) => value === BUILT));
+
 /** The parts of a check that are not the same in both, by name. */
 export function changedFiles(before: CheckFiles, now: CheckFiles): string[] {
-  return [...new Set([...Object.keys(before), ...Object.keys(now)])].filter((name) => before[name] !== now[name]).sort();
+  return [...new Set([...Object.keys(before), ...Object.keys(now)])]
+    .filter((name) => before[name] !== now[name] && before[name] !== BUILT && now[name] !== BUILT).sort();
+}
+
+/** When each part was last written. A part that is not there has no mark. */
+export async function stamps(root: string, files: CheckFiles): Promise<Record<string, string>> {
+  const out: Record<string, string> = {};
+  for (const name of Object.keys(files)) {
+    const s = await fs.stat(path.join(root, name), { bigint: true }).catch(() => null);
+    if (s) out[name] = `${s.ino}.${s.ctimeNs}`;
+  }
+  return out;
+}
+
+/** The check as it was, with what this run built marked as such. `code`: every file Git does not ignore. */
+export async function withBuilt(root: string, before: CheckFiles, marks: Record<string, string>, after: CheckFiles, code: Set<string>): Promise<CheckFiles> {
+  const now = await stamps(root, { ...before, ...after });
+  const built = Object.keys(now).filter((name) => now[name] !== marks[name] && !code.has(name));
+  return { ...before, ...Object.fromEntries(built.map((name) => [name, BUILT])) };
 }

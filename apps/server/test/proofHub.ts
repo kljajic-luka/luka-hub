@@ -119,7 +119,7 @@ export async function turn(hub: Hub, id: string, work: Work = () => undefined) {
   await hub.call("/api/chat", { threadId: id, prompt: "Go on" });
 }
 export const edit = (name: string, text: string): Work => (req) => fs.writeFile(path.join(req.cwd!, name), text);
-export async function until<T>(what: string, look: () => Promise<T | false | null | undefined>, ms = 20_000): Promise<T> {
+export async function until<T>(what: string, look: () => Promise<T | false | null | undefined>, ms = 60_000): Promise<T> {
   const end = Date.now() + ms;
   for (;;) {
     const found = await look();

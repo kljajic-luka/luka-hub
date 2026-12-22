@@ -13,6 +13,7 @@ import type { LiveChanges } from "../../liveChanges.js";
 import type { RunManager } from "../../runs.js";
 import type { Reviews, Selection } from "../../uncommitted.js";
 import type { WriterQueue } from "../../writers.js";
+import type { ProofService } from "../proof/index.js";
 import type { WorktreeCheckout } from "../worktrees/index.js";
 
 interface ChangesRouteDeps {
@@ -22,6 +23,7 @@ interface ChangesRouteDeps {
   history: ChangeHistory;
   historyListeners: Set<(threadId: string) => void>;
   live: LiveChanges;
+  proof: Pick<ProofService, "mark" | "listeners">;
   resolveWorkspaceContext: (workspaceId?: string) => ResolvedWorkspaceContext;
   reviews: Reviews;
   runs: RunManager;
@@ -31,7 +33,7 @@ interface ChangesRouteDeps {
 
 export function createChangesModule(
   { app, heartbeatMs }: Pick<SharedRouteDeps, "app" | "heartbeatMs">,
-  { checkout, db, editing, history, historyListeners, live, resolveWorkspaceContext, reviews, runs, watches, writers }: ChangesRouteDeps
+  { checkout, db, editing, history, historyListeners, live, proof, resolveWorkspaceContext, reviews, runs, watches, writers }: ChangesRouteDeps
 ) {
   const { resolveRepoGitDir, selection, gitAction, checkWrite } = checkout;
 
@@ -108,6 +110,13 @@ export function createChangesModule(
           const listener = (id: string) => { if (id === q.threadId) fn(); };
           historyListeners.add(listener);
           return () => historyListeners.delete(listener);
+        },
+        proof: {
+          mark: () => (q.threadId ? proof.mark(q.threadId) : null),
+          onMove: (fn) => {
+            proof.listeners.add(fn);
+            return () => proof.listeners.delete(fn);
+          }
         }
       });
     });

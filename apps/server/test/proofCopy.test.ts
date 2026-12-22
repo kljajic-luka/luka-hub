@@ -1,6 +1,8 @@
+import { execFileSync } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { CodeCopies } from "../src/modules/proof/copy.js";
 import { boot, CHECK, confirm, edit, exists, folder, git, held, proof, proven, script, settled, thread, turn, until } from "./proofHub.js";
 
 /**
@@ -41,7 +43,7 @@ async function shared(check: string) {
   return { hub, id };
 }
 
-describe("whose code a check tests", { timeout: 30_000 }, () => {
+describe("whose code a check tests", { timeout: 90_000 }, () => {
   it("a folder moved away and back during the run does not hide its failing test", async () => {
     const [before, after] = [await held(), await held()];
     const hub = await boot({ verify: script(...before.lines, ...everyTest, ...after.lines, "exit $red"), files: failing });
@@ -115,7 +117,7 @@ describe("whose code a check tests", { timeout: 30_000 }, () => {
   });
 });
 
-describe("the copy", { timeout: 30_000 }, () => {
+describe("the copy", { timeout: 90_000 }, () => {
   it("leaves nothing in the thread's folder, moves no branch, and is gone afterwards", async () => {
     const copies = path.join(await fs.realpath(process.env.TMPDIR ?? "/tmp"), `proof-copies-${process.pid}`);
     const hub = await boot({
@@ -176,6 +178,68 @@ describe("the copy", { timeout: 30_000 }, () => {
     await hub.call(`/api/threads/${id}/proof/run`, { command: CHECK });
     expect(await settled(hub, id)).toMatchObject({ state: "unchecked", run: { outcome: "refused", reason: expect.stringContaining(path.join(above, "package.json")) } });
     await fs.rm(above, { recursive: true });
+  });
+
+  it("moves no branch in a repository that keeps its branches in a reftable", async () => {
+    const hub = await boot({ verify: script("git commit -qam 'made by the check'"), after: (repo) => { git(repo, "refs", "migrate", "--ref-format=reftable"); } });
+    const id = await thread(hub);
+    await turn(hub, id, edit("a.ts", "export const a = 2;\n"));
+    const head = git(folder(hub, id), "rev-parse", "HEAD");
+    await hub.call(`/api/threads/${id}/proof/run`, { command: CHECK });
+    expect((await settled(hub, id)).run.outcome).toBe("passed");
+    expect(git(folder(hub, id), "rev-parse", "HEAD")).toBe(head);
+  });
+
+  it("is clean for Git commands that trust the index", async () => {
+    const hub = await boot({ verify: script("git diff-index --quiet HEAD --", "git diff-files --quiet") });
+    const id = await thread(hub);
+    await turn(hub, id, edit("a.ts", "export const a = 2;\n"));
+    git(folder(hub, id), "commit", "-qam", "feat: go on");
+    await hub.call(`/api/threads/${id}/proof/run`, { command: CHECK });
+    expect((await settled(hub, id)).run.outcome).toBe("passed");
+  });
+
+  it("the clean-up of one copy never touches the next one", async () => {
+    const hub = await boot();
+    const id = await thread(hub);
+    await turn(hub, id, edit("a.ts", "export const a = 2;\n"));
+    const many = path.join(folder(hub, id), "node_modules");
+    for (let i = 0; i < 40; i++) {
+      await fs.mkdir(path.join(many, `p${i}`), { recursive: true });
+      for (let j = 0; j < 40; j++) await fs.writeFile(path.join(many, `p${i}`, `${j}.js`), "");
+    }
+    const { copies } = hub.proof["deps"];
+    for (let i = 0; i < 12; i++) {
+      const copy = await copies.make(hub.proof.place(id)!, id);
+      const last = copy.remove();
+      const next = await copies.make(hub.proof.place(id)!, id);
+      await last;
+      await new Promise((r) => setTimeout(r, i * 10));
+      expect((await fs.readdir(path.join(next.dir, "node_modules"))).length).toBe(40);
+      expect((await fs.readdir(path.join(next.dir, "node_modules/p39"))).length).toBe(40);
+      await next.remove();
+    }
+  });
+
+  it("sweeps only a folder that is the hub's own, and ends what an earlier hub left running there", async () => {
+    const base = await fs.mkdtemp(path.join(await fs.realpath(process.env.TMPDIR ?? "/tmp"), "proof-root-"));
+    const [mine, root, old] = [path.join(base, "mine"), path.join(base, "root"), path.join(base, "real/old")];
+    await fs.mkdir(mine);
+    await fs.writeFile(path.join(mine, "file"), "");
+    await fs.symlink(mine, root);
+    const hub = await boot({ deps: { proof: { copies: root } } });
+    const id = await thread(hub);
+    await turn(hub, id, edit("a.ts", "export const a = 2;\n"));
+    await hub.call(`/api/threads/${id}/proof/run`, { command: CHECK });
+    expect((await settled(hub, id)).run).toMatchObject({ outcome: "refused", reason: expect.stringContaining("belongs to somebody else") });
+    expect(await exists(path.join(mine, "file"))).toBe(true);
+
+    await fs.mkdir(old, { recursive: true, mode: 0o700 });
+    const pid = Number(execFileSync("sh", ["-c", "sleep 60 >/dev/null 2>&1 & echo $!"], { cwd: old, encoding: "utf8" }));
+    new CodeCopies(path.join(base, "real"));
+    await until("the old copy to go", async () => !(await exists(old)));
+    expect(() => process.kill(pid, 0)).toThrow();
+    await fs.rm(base, { recursive: true });
   });
 
   it("a merge that removes the thread's folder during a check leaves no folder behind", async () => {

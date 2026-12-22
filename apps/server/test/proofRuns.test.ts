@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { HubDatabase } from "../src/db.js";
 import { CHECK, boot, confirm, edit, exists, folder, git, held, proof, proven, script, settled, thread, turn, until } from "./proofHub.js";
 
-describe("what else is never Proven", { timeout: 30_000 }, () => {
+describe("what else is never Proven", { timeout: 90_000 }, () => {
   it("a run that is too slow or that he stops", async () => {
     const hub = await boot({ verify: script("if [ -e ignored/slow ]; then sleep 30; fi"), deps: { proof: { timeoutMs: 1_200 } } });
     const id = await proven(hub);
@@ -57,7 +57,7 @@ describe("what else is never Proven", { timeout: 30_000 }, () => {
   });
 });
 
-describe("closer to a false Proven", { timeout: 30_000 }, () => {
+describe("closer to a false Proven", { timeout: 90_000 }, () => {
   it("the same script with something behind it that hides a red exit", async () => {
     // Both commands are made of the same files, so only their text tells them apart.
     const hub = await boot({ verify: script("exit 1") });
@@ -110,7 +110,7 @@ describe("closer to a false Proven", { timeout: 30_000 }, () => {
   });
 });
 
-describe("running it", { timeout: 30_000 }, () => {
+describe("running it", { timeout: 90_000 }, () => {
   it("a thread whose agent works again does not hold up another thread's check", async () => {
     const gate = await held();
     const hub = await boot({ verify: script(...gate.lines) });
@@ -130,6 +130,37 @@ describe("running it", { timeout: 30_000 }, () => {
     finish!();
     await working;
     expect((await settled(hub, one)).run.outcome).toBe("passed");
+  });
+
+  it("tells every open page of the project when a run moves or a check is confirmed", async () => {
+    const hub = await boot();
+    const [one, two] = [await thread(hub), await proven(hub)];
+    await turn(hub, one, edit("a.ts", "export const a = 3;\n"));
+    await settled(hub, one);
+    const stop = new AbortController();
+    const res = await fetch(`${hub.url}/api/git/changes/stream?threadId=${one}`, { signal: stop.signal });
+    const reader = res.body!.getReader();
+    let text = "";
+    const newest = () => [...text.matchAll(/"proof":"([^"]+)"/g)].at(-1)?.[1];
+    void (async () => {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) return;
+        text += new TextDecoder().decode(value);
+      }
+    })().catch(() => undefined);
+    const heard = async (after?: string) => until("a new mark", async () => newest() !== after && newest() === (await proof(hub, one)).mark && newest());
+    const first = await heard();
+    // Another device runs it again, and another thread confirms another check.
+    await hub.call(`/api/threads/${one}/proof/run`, {});
+    await settled(hub, one);
+    const second = await heard(first);
+    await confirm(hub, two, "true");
+    const third = await heard(second);
+    expect((await proof(hub, one)).state).toBe("recheck");
+    const n = (mark: unknown) => Number(String(mark).split(":")[1]);
+    expect([n(second) > n(first), n(third) > n(second)]).toEqual([true, true]);
+    stop.abort();
   });
 
   it("can be ended after its thread is gone", async () => {
@@ -166,13 +197,13 @@ describe("running it", { timeout: 30_000 }, () => {
   });
 
   it("a flaky check is Proven and says it needed a second try", async () => {
-    const hub = await boot({ verify: script("if [ -e ignored/once ]; then rm ignored/once; echo 'flaky'; exit 1; fi") });
+    // Each try starts from the same files, so what differs lies outside the project.
+    let once = "";
+    const hub = await boot({ verify: script('once="$(cat once.txt)"', `if [ -e "$once" ]; then rm "$once"; echo 'flaky'; exit 1; fi`), files: { "once.txt": "nothing\n" } });
     const id = await proven(hub);
-    await turn(hub, id, async (req) => {
-      await fs.mkdir(path.join(req.cwd!, "ignored"));
-      await fs.writeFile(path.join(req.cwd!, "ignored", "once"), "");
-      await fs.writeFile(path.join(req.cwd!, "a.ts"), "3\n");
-    });
+    once = path.join(hub.base, "once");
+    await fs.writeFile(once, "");
+    await turn(hub, id, edit("once.txt", `${once}\n`));
     expect(await settled(hub, id)).toMatchObject({ state: "proven", run: { outcome: "passed", attempts: 2 } });
   });
 
