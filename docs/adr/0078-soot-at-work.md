@@ -18,7 +18,7 @@ The one confirmed action under the prose becomes a small scene: Soot doing it, w
 | CI observations tied to the waiting command | Sits at the first open checkpoint and steps on only when it really passes |
 | An engine that says jobs are still open after its answer, or a tool that waits for one | Rests on a spa lounger and lifts one cucumber slice on news |
 | A question or plan that waits for Luka | Raised hand, amber eyes, above the card |
-| Checks that passed, with nothing failed or open | One hop and one flag |
+| Checks that passed, with nothing failed or open. In a thread with its own folder only CI counts, because the hub's check has its own place on the finished line ([0081](0081-proof-and-lessons-in-every-project.md)) | One hop and one flag |
 
 Thinking, plans and unknown tools keep a plain pose. A lost connection and a minute without an update each have their own still picture. Prose, thoughts and silence never choose a scene. With several at once, the foreground action wins, then background jobs. A failed CI stays named beside other work.
 
