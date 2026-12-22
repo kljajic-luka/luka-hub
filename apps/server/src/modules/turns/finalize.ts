@@ -371,6 +371,8 @@ export function createFinalize(t: TurnEngine): Pick<TurnEngine, "finalizeComplet
       }
     }
 
+    // The turn is over and its files are written. The project's check runs off this path (ADR 0081).
+    if (threadId && opts.worktreePath && !opts.cancelled && !opts.adapterIsStub) t.proof.afterTurn(threadId, opts.errorMsg ? "turn-error" : "turn");
     return {
       messageId: savedMessageId,
       cleanedText,

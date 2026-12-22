@@ -21,6 +21,7 @@ import { registerHandoffBriefRoutes, registerHandoffRoute } from "./modules/hand
 import { createHomeActionDeps, registerHomeActionRoutes } from "./modules/homeActions/index.js";
 import { createHubServices } from "./modules/hub/index.js";
 import { registerNeedsYouRoutes, registerNotificationRoutes, startStallWatch } from "./modules/notifications/index.js";
+import { registerProofRoutes } from "./modules/proof/index.js";
 import { registerPrRoutes, registerRepoGuardRoute, registerWorkspaceRoutes } from "./modules/repos/index.js";
 import { registerResearchRoutes } from "./modules/research/index.js";
 import {
@@ -124,14 +125,14 @@ export function createAppServer(deps: AppServerDeps) {
   registerCompanyRoutes(app, companyRoutes);
   registerAutoRunRoutes(app, autoRun, { heartbeatMs });
   registerCommandRoutes(app, hub.commands, commandTargets({ ...hub, refuseAutoRunThread: t.refuseAutoRunThread }));
+  registerProofRoutes(routeInfra, hub);
   registerFindingRoutes(app, db, autoRun, undefined, { nameJob: (id, note) => void hub.jobNamer.name(id, note) });
   const updater = createUpdater(deps, { autoRun, runs, db, sweeps: () => [...(company?.busy() ?? []), ...(builder?.busy() ?? [])] });
   registerUpdateRoutes(app, updater);
   registerAttachmentRoutes(routeInfra, { ...t, config: deps });
   registerFallbackRoutes(app, deps.webDistDir);
   registerHttpErrorHandler(app, {
-    structuredErrors: [AttachmentStorageError],
-    statusErrors: [QuestionConflict, CaptureHttpError, GitError, WriterBusy, WorkspaceSecurityError, RolePathError]
+    structuredErrors: [AttachmentStorageError], statusErrors: [QuestionConflict, CaptureHttpError, GitError, WriterBusy, WorkspaceSecurityError, RolePathError]
   });
   const stopStallWatch = startStallWatch(deps, hub);
   const server = createManagedHttpServer(app, () => {
@@ -140,9 +141,8 @@ export function createAppServer(deps: AppServerDeps) {
   });
 
   return {
-    app, server, db, workspaces, orchestrator: hub.orchestrator, adapterMap, runs, autoRun, updater, commands: hub.commands,
+    app, server, db, workspaces, orchestrator: hub.orchestrator, adapterMap, runs, autoRun, updater, commands: hub.commands, proof: hub.proof,
     company, builder, stopRetroScheduler, grokDropPoller: t.grokDropPoller, researchService: t.researchService,
-    resumeAfterReset: t.resumeAfterReset, pictures: hub.pictures, historyRecovery: hub.historyRecovery,
-    cancelHistoryRecovery: hub.cancelHistoryRecovery
+    resumeAfterReset: t.resumeAfterReset, pictures: hub.pictures, historyRecovery: hub.historyRecovery, cancelHistoryRecovery: hub.cancelHistoryRecovery
   };
 }

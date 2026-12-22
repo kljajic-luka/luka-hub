@@ -171,9 +171,9 @@ export function registerThreadStateRoutes(
 export function registerThreadEditRoutes(
   { app }: Pick<SharedRouteDeps, "app">,
   {
-    attachmentDrafts, attachments, autoRun, commands, db, deps, history, readPersonaEngine,
+    attachmentDrafts, attachments, autoRun, commands, db, deps, history, proof, readPersonaEngine,
     refuseAutoRunThread, runs, workspaces
-  }: TurnRouteDeps
+  }: TurnRouteDeps & { proof: { stop: (threadId: string) => Promise<void> } }
 ) {
   /** Thread status events from the client (ADR 0048 A5): the run footer was seen, or Luka dismissed it. */
   app.post("/api/threads/:id/status", async (c) => {
@@ -278,6 +278,7 @@ export function registerThreadEditRoutes(
     attachmentDrafts?.deleteThreadDrafts(id);
     attachments?.releaseThreadRefs(id);
     void commands.stopThread(id);
+    void proof.stop(id);
     void history.forget(id, saved);
     return c.json({ ok: true });
   });

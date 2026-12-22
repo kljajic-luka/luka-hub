@@ -1,0 +1,120 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import { boot, CHECK, confirm, edit, exists, folder, git, proof, proven, script, settled, thread, turn, until } from "./proofHub.js";
+
+describe("what else is never Proven", { timeout: 30_000 }, () => {
+  it("a run that is too slow or that he stops", async () => {
+    const hub = await boot({ verify: script("if [ -e ignored/slow ]; then sleep 30; fi"), deps: { proof: { timeoutMs: 1_200 } } });
+    const id = await proven(hub);
+    await fs.mkdir(path.join(folder(hub, id), "ignored"));
+    await fs.writeFile(path.join(folder(hub, id), "ignored", "slow"), "");
+    await hub.call(`/api/threads/${id}/proof/run`, {});
+    expect(await settled(hub, id)).toMatchObject({ state: "unchecked", run: { outcome: "timeout" } });
+    await hub.call(`/api/threads/${id}/proof/run`, {});
+    await until("the run", async () => (await proof(hub, id)).run?.outcome === "running");
+    expect(await hub.call(`/api/threads/${id}/proof/stop`, {})).toMatchObject({ state: "unchecked", run: { outcome: "stopped" } });
+  });
+
+  it("a check that changes the code itself, which is named", async () => {
+    const hub = await boot({ verify: script("echo '// formatted' >> b.ts") });
+    const id = await thread(hub);
+    await turn(hub, id, edit("a.ts", "export const a = 2;\n"));
+    await hub.call(`/api/threads/${id}/proof/run`, { command: CHECK });
+    const view = await settled(hub, id);
+    expect(view.run).toMatchObject({ outcome: "void", touched: ["b.ts"] });
+    expect(view.run.reason).toContain("b.ts");
+  });
+
+  it("code the hub refuses to read, and a folder that is gone", async () => {
+    const hub = await boot();
+    const id = await proven(hub);
+    git(hub.repo, "config", "filter.x.clean", "cat");
+    expect(await proof(hub, id)).toMatchObject({ state: "unchecked", reason: expect.stringMatching(/could not read/i) });
+    git(hub.repo, "config", "--unset", "filter.x.clean");
+    expect((await proof(hub, id)).state).toBe("proven");
+    await fs.rm(folder(hub, id), { recursive: true });
+    expect(await proof(hub, id)).toMatchObject({ state: "unchecked", reason: expect.stringMatching(/folder is gone/i) });
+    await expect(hub.call(`/api/threads/${id}/proof/run`, {})).rejects.toMatchObject({ status: 409 });
+    expect(await exists(folder(hub, id))).toBe(false);
+  });
+
+  it("another command than the one he confirmed", async () => {
+    const hub = await boot({ files: { "scripts/check.sh": script("exit 0") }, verify: script("exit 1") });
+    const id = await thread(hub);
+    await turn(hub, id, edit("a.ts", "export const a = 2;\n"));
+    expect((await proof(hub, id)).suggestions.map((s: { command: string }) => s.command)).toEqual([CHECK, "bash scripts/check.sh"]);
+    expect((await confirm(hub, id)).state).toBe("failed");
+    // A green run of something else changes nothing until he says it is the check now.
+    await hub.call(`/api/threads/${id}/proof/run`, { command: "bash scripts/check.sh" });
+    const view = await settled(hub, id);
+    expect(view).toMatchObject({ state: "recheck", check: { command: CHECK }, run: { outcome: "passed", command: "bash scripts/check.sh" } });
+    expect((await hub.call(`/api/threads/${id}/proof/confirm`, { runId: view.run.id })).state).toBe("proven");
+  });
+});
+
+describe("running it", () => {
+  it("runs by itself after a turn that changed the code, and not after one that did not", async () => {
+    const hub = await boot({ verify: script("echo run >> \"$(git rev-parse --show-toplevel)/ignored/runs\""), after: undefined });
+    const id = await thread(hub);
+    await turn(hub, id, async (req) => { await fs.mkdir(path.join(req.cwd!, "ignored")); await fs.writeFile(path.join(req.cwd!, "a.ts"), "2\n"); });
+    // No confirmed check yet: nothing runs by itself.
+    expect((await settled(hub, id)).run).toBeNull();
+    await confirm(hub, id);
+    const runs = async () => (await fs.readFile(path.join(folder(hub, id), "ignored", "runs"), "utf8")).trim().split("\n").length;
+    expect(await runs()).toBe(1);
+    await turn(hub, id, edit("a.ts", "3\n"));
+    expect((await settled(hub, id)).state).toBe("proven");
+    expect(await runs()).toBe(2);
+    await turn(hub, id);
+    expect((await settled(hub, id)).state).toBe("proven");
+    expect(await runs()).toBe(2);
+    // A thread that only talked has nothing to prove.
+    const quiet = await thread(hub);
+    await turn(hub, quiet);
+    expect(await settled(hub, quiet)).toMatchObject({ state: "none", run: null });
+  });
+
+  it("a flaky check is Proven and says it needed a second try", async () => {
+    const hub = await boot({ verify: script("if [ -e ignored/once ]; then rm ignored/once; echo 'flaky'; exit 1; fi") });
+    const id = await proven(hub);
+    await turn(hub, id, async (req) => {
+      await fs.mkdir(path.join(req.cwd!, "ignored"));
+      await fs.writeFile(path.join(req.cwd!, "ignored", "once"), "");
+      await fs.writeFile(path.join(req.cwd!, "a.ts"), "3\n");
+    });
+    expect(await settled(hub, id)).toMatchObject({ state: "proven", run: { outcome: "passed", attempts: 2 } });
+  });
+
+  it("a check that took long waits for his tap", async () => {
+    const hub = await boot({ verify: script("sleep 0.6"), deps: { proof: { longMs: 300 } } });
+    const id = await proven(hub);
+    await turn(hub, id, edit("a.ts", "3\n"));
+    expect(await settled(hub, id)).toMatchObject({ state: "recheck", waits: true });
+    await hub.call(`/api/threads/${id}/proof/run`, {});
+    expect(await settled(hub, id)).toMatchObject({ state: "proven", waits: false });
+  });
+
+  it("runs one check at a time on the Mac", async () => {
+    const hub = await boot({ verify: script('log="$(git rev-parse --git-common-dir)/order"', 'echo start >> "$log"', "sleep 0.5", 'echo end >> "$log"') });
+    const ids = [await thread(hub), await thread(hub)];
+    for (const id of ids) await turn(hub, id, edit("a.ts", "2\n"));
+    await Promise.all(ids.map((id) => hub.call(`/api/threads/${id}/proof/run`, { command: CHECK })));
+    for (const id of ids) expect((await settled(hub, id)).run.outcome).toBe("passed");
+    expect((await fs.readFile(path.join(hub.repo, ".git", "order"), "utf8")).trim().split("\n")).toEqual(["start", "end", "start", "end"]);
+  });
+
+  it("asks before a risky command and refuses one that needs a terminal", async () => {
+    const hub = await boot();
+    const id = await thread(hub);
+    await turn(hub, id, edit("a.ts", "2\n"));
+    const url = `/api/threads/${id}/proof/run`;
+    expect(await hub.call(url, { command: "rm -rf dist && npm test" })).toMatchObject({ needs: { kind: "risky" } });
+    expect(await hub.call(url, { command: "sudo make check", confirmed: true })).toMatchObject({ needs: { kind: "terminal" } });
+    expect((await proof(hub, id)).run).toBeNull();
+    await expect(hub.call("/api/threads/nope/proof")).rejects.toMatchObject({ status: 404 });
+    const auto = hub.db.createThread({ workspaceId: "app", title: "A", autoRunId: "a1-x" } as never);
+    expect(await proof(hub, auto.id)).toMatchObject({ state: "none" });
+    await expect(hub.call(`/api/threads/${auto.id}/proof/run`, { command: CHECK })).rejects.toMatchObject({ status: 409 });
+  });
+});
