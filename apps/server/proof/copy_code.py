@@ -19,6 +19,10 @@ import subprocess
 import sys
 
 LINKS = 5
+# What a repository shares between its worktrees and a check may need: settings, names of commits, and what Git ignores.
+SHARED = ("config", "packed-refs", "refs", "reftable", "info", "shallow")
+# Caches that tools keep beside the installed packages. They say "nothing changed" about older code.
+CACHES = (".tmp", ".cache")
 # The caller's Git settings must not run anything while this only lists names.
 QUIET = ["-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false"]
 
@@ -50,7 +54,8 @@ def clone(src, dst):
 
 
 def own_git(src, dst):
-    """A Git folder of its own: same history, staged files and commit, but no branch to move."""
+    """A Git folder of its own: same history, names, staged files and commit, but no branch to move,
+    and nothing in it is the project's. Only the content of the history is read from there."""
     directory, common, head = git(src, "rev-parse", "--path-format=absolute", "--absolute-git-dir",
                                   "--git-common-dir", "HEAD").decode().splitlines()
     place = os.path.join(dst, ".git")
@@ -58,18 +63,38 @@ def own_git(src, dst):
         raise ValueError("not a linked worktree")
     os.unlink(place)
     clone(directory, place)
-    for name in ("gitdir", "index.lock", "HEAD.lock"):
+    for name in ("gitdir", "commondir", "index.lock", "HEAD.lock"):
         if os.path.lexists(os.path.join(place, name)):
             os.unlink(os.path.join(place, name))
-    with open(os.path.join(place, "commondir"), "w") as stream:
-        stream.write(common + "\n")
+    # In this format the worktree's own names are kept apart, and all it has is HEAD.
+    shutil.rmtree(os.path.join(place, "reftable"), ignore_errors=True)
+    for name in SHARED:
+        bring(os.path.join(common, name), os.path.join(place, name))
+    os.makedirs(os.path.join(place, "objects", "info"), exist_ok=True)
+    with open(os.path.join(place, "objects", "info", "alternates"), "w") as stream:
+        stream.write(os.path.join(common, "objects") + "\n")
+    # These two are about the main folder. Git reads them here now, where it did not in a worktree.
+    config = os.path.join(place, "config")
+    call(dst, "config", "--file", config, "--unset-all", "core.worktree")
+    call(dst, "config", "--file", config, "core.bare", "false")
     # Git writes it, because where HEAD is kept depends on the repository's format.
     git(dst, "update-ref", "--no-deref", "HEAD", head)
     if call(dst, "symbolic-ref", "-q", "HEAD").returncode == 0:
         raise ValueError("the copy is still on a branch")
     # The index names the original files, so commands that trust it would call every file changed.
     call(dst, "update-index", "-q", "--refresh")
-    return common
+    return place
+
+
+def bring(src, dst):
+    """What is there already belongs to the worktree itself, like its sparse checkout."""
+    if not os.path.lexists(src):
+        return
+    if not os.path.lexists(dst):
+        clone(src, dst)
+    elif os.path.isdir(src) and os.path.isdir(dst):
+        for name in os.listdir(src):
+            bring(os.path.join(src, name), os.path.join(dst, name))
 
 
 def whose(path, tops, known):
@@ -89,13 +114,13 @@ def whose(path, tops, known):
     return known[path]
 
 
-def settle(src, dst, home, unread):
+def settle(src, dst, others, unread):
     """Every link in the copy that leads to the thread's own folder leads to the copy instead.
 
     Returns the links that lead to the project's other folders.
     """
     out, stack, known = [], [dst], {}
-    tops = {(s.st_dev, s.st_ino): top for top, s in ((home, os.stat(home)), (src, os.stat(src)))}
+    tops = {(s.st_dev, s.st_ino): top for top, s in ((top, os.stat(top)) for top in (*others, src))}
     while stack:
         with os.scandir(stack.pop()) as found:
             entries = list(found)
@@ -117,21 +142,55 @@ def settle(src, dst, home, unread):
             # One that leads nowhere leads to no code either.
             elif not os.path.lexists(target):
                 continue
-            elif top == home and not private(home, name, rest, unread):
+            elif top and not private(top, name, rest, unread):
                 out.append(name)
             elif not os.path.isabs(text):
                 relink(entry.path, target)
     return sorted(out)[:LINKS]
 
 
-def private(home, name, rest, unread):
+def private(top, name, rest, unread):
     """A link like `.env`, which leads to a file outside Git on purpose. Never the project's code."""
-    return bool(unread.search(name)) and "node_modules" not in name.split(os.sep) and not git(home, "ls-files", "-z", "--", rest)
+    return bool(unread.search(name)) and "node_modules" not in name.split(os.sep) and not git(top, "ls-files", "-z", "--", rest)
 
 
 def relink(path, target):
     os.unlink(path)
     os.symlink(target, path)
+
+
+def leave_out(dst, keep, unread):
+    """Takes out what Git ignores: old build output and caches, which a clean clone would not have.
+
+    Installed packages stay, and so do files the hub never reads (`.env`) and those the check is
+    made of. Returns the names of what went, folders first.
+    """
+    went, keep = [], set(keep)
+
+    def drop(name):
+        path = os.path.join(dst, name)
+        if name in keep or unread.search(name):
+            return False
+        if os.path.islink(path) or not os.path.isdir(path):
+            os.unlink(path)
+            return True
+        if os.path.basename(name) == "node_modules":
+            for cache in CACHES:
+                if os.path.isdir(os.path.join(path, cache)) and not os.path.islink(os.path.join(path, cache)):
+                    shutil.rmtree(os.path.join(path, cache))
+                    went.append(os.path.join(name, cache, ""))
+            return False
+        some = [drop(os.path.join(name, entry)) for entry in os.listdir(path)]
+        if not os.listdir(path):
+            os.rmdir(path)
+        return any(some)
+
+    listed = git(dst, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory")
+    for name in listed.decode("utf8", "surrogateescape").split("\0"):
+        # What a Finder window leaves behind is no reason for anything.
+        if name and os.path.basename(name) != ".DS_Store" and drop(name.rstrip("/")):
+            went.append(name)
+    return sorted(went, key=lambda name: (not name.endswith("/"), name))
 
 
 def look(dst):
@@ -166,11 +225,13 @@ def main():
     dst = job["dst"]
     if job["action"] == "copy":
         clone(job["src"], dst)
-        common = own_git(job["src"], dst)
+        repository = own_git(job["src"], dst)
         # What arrived, before anything in it is turned towards the copy.
         came = look(dst)["look"]
-        out = settle(job["src"], dst, job["home"], re.compile(job["unread"], re.I))
-        return {"common": common, "links": out, **look(dst), "look": came}
+        unread = re.compile(job["unread"], re.I)
+        out = settle(job["src"], dst, job["others"], unread)
+        left = leave_out(dst, job["keep"], unread) if job["bare"] else []
+        return {"repository": repository, "links": out, "left": left, **look(dst), "look": came}
     return look(dst)
 
 

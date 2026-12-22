@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import net from "node:net";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { boot, CHECK, confirm, edit, exists, folder, git, proof, proven, script, settled, thread, turn, until } from "./proofHub.js";
+import { boot, CHECK, confirm, edit, exists, folder, git, outside, proof, proven, script, settled, thread, turn, until } from "./proofHub.js";
 
 /**
  * What a check can still reach from its private copy (ADR 0081): what its first try or an earlier
@@ -20,6 +20,13 @@ const freePort = () => new Promise<number>((resolve) => {
 });
 /** Answers with what `app.cjs` beside it says. */
 const server = (port: number) => `require("node:http").createServer((_, res) => res.end(require("./app.cjs"))).listen(${port}, "127.0.0.1");\n`;
+/** A program that works in `dir` and says "good" on this port. */
+async function listening(port: number, dir: string) {
+  const open = spawn(process.execPath, ["-e", `require("node:http").createServer((_, res) => res.end("good")).listen(${port}, "127.0.0.1")`], { cwd: dir, stdio: "ignore" });
+  cleanups.push(() => open.kill("SIGKILL"));
+  await until("the server", () => answers(port));
+  return open;
+}
 const answers = (port: number) => fetch(`http://127.0.0.1:${port}`).then(() => true, () => false);
 
 describe("what a check can reach from its copy", { timeout: 90_000 }, () => {
@@ -32,22 +39,28 @@ describe("what a check can reach from its copy", { timeout: 90_000 }, () => {
 
   it("does not test a dev server that is already open from the main folder", async () => {
     const port = await freePort();
+    // The other port is open too, but by a program that belongs to no project, like a database.
+    const other = await freePort();
+    await listening(other, await outside());
     // It waits for whatever answers there, as start-server-and-test and wait-on do.
-    // The other port is open too, but not by a program of this project.
-    const other = net.createServer().listen(0, "127.0.0.1");
-    cleanups.push(() => other.close());
-    await new Promise((r) => other.once("listening", r));
-    const waits = script(`export OTHER_PORT=${(other.address() as net.AddressInfo).port}`, `node server.cjs >/dev/null 2>&1 &`, `for i in $(seq 100); do curl -sf http://127.0.0.1:${port} >/dev/null && break; sleep 0.05; done`, `curl -s http://127.0.0.1:${port} | grep -q good`);
+    const waits = script(`export OTHER_PORT=${other}`, `node server.cjs >/dev/null 2>&1 &`, `for i in $(seq 100); do curl -sf http://127.0.0.1:${port} >/dev/null && break; sleep 0.05; done`, `curl -s http://127.0.0.1:${port} | grep -q good`);
     const hub = await boot({ verify: waits, files: { "server.cjs": server(port), "app.cjs": 'module.exports = "good";\n' } });
     const id = await proven(hub);
     expect((await proof(hub, id)).state).toBe("proven");
-    const open = spawn(process.execPath, ["server.cjs"], { cwd: hub.repo, stdio: "ignore" });
-    cleanups.push(() => open.kill("SIGKILL"));
-    await until("the dev server", () => answers(port));
+    // The main folder, a worktree somewhere else, and another project that happens to use the same port.
+    const [tree, stranger] = [path.join(await outside(), "tree"), await outside()];
+    git(hub.repo, "worktree", "add", "-q", "--detach", tree);
+    await fs.writeFile(path.join(stranger, "package.json"), "{}");
+    await fs.mkdir(path.join(stranger, "server"));
     await turn(hub, id, edit("app.cjs", 'module.exports = "broken";\n'));
-    expect(await settled(hub, id)).toMatchObject({ state: "unchecked", run: { outcome: "refused", reason: expect.stringContaining(`answers on port ${port}`) } });
-    open.kill("SIGKILL");
-    await until("the dev server to end", async () => !(await answers(port)));
+    expect((await settled(hub, id)).state).toBe("failed");
+    for (const dir of [hub.repo, tree, path.join(stranger, "server")]) {
+      const open = await listening(port, dir);
+      await hub.call(`/api/threads/${id}/proof/run`, {});
+      expect(await settled(hub, id)).toMatchObject({ state: "unchecked", run: { outcome: "refused", reason: expect.stringContaining(`answers on port ${port}`) } });
+      open.kill("SIGKILL");
+      await until("the dev server to end", async () => !(await answers(port)));
+    }
     await hub.call(`/api/threads/${id}/proof/run`, {});
     expect((await settled(hub, id)).state).toBe("failed");
   });
@@ -159,6 +172,11 @@ describe("what a check can reach from its copy", { timeout: 90_000 }, () => {
       await fs.rm(at(link));
     };
     await refused("node_modules/@x/secrets");
+    // A worktree somewhere else holds other code of this project too.
+    const tree = path.join(await outside(), "tree");
+    git(hub.repo, "worktree", "add", "-q", "--detach", tree);
+    await fs.symlink(path.join(tree, "packages/secrets"), at("node_modules/@x/secrets"));
+    await refused("node_modules/@x/secrets");
     // Its code is in Git, so the name alone does not make it a private file.
     await fs.symlink(path.join(hub.repo, "packages/secrets"), at("ignored/secrets"));
     await refused("ignored/secrets");
@@ -232,7 +250,7 @@ describe("what a check can reach from its copy", { timeout: 90_000 }, () => {
     await fs.writeFile(path.join(folder(hub, id), "ignored/settings.sh"), "export SKIP=1\n");
     expect(await proof(hub, id)).toMatchObject({ state: "recheck", checkChanged: ["ignored/settings.sh"] });
     await turn(hub, id, edit("b.ts", "broken\n"));
-    expect(await settled(hub, id)).toMatchObject({ run: { outcome: "passed" }, checkChanged: ["ignored/settings.sh"] });
+    expect(await settled(hub, id)).toMatchObject({ state: "unchecked", reason: expect.stringContaining("only with ignored/, which Git"), run: { outcome: "stale" }, checkChanged: ["ignored/settings.sh"] });
   });
 
   it("a test script in a subfolder that says nothing any more is flagged", async () => {

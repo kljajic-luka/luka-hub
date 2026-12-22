@@ -20,6 +20,7 @@ describe("the hub's check on the finished line (ADR 0081)", () => {
     expect(part(view("none"))).toBe("");
     expect(text(part(view("proven")))).toBe("Proven");
     expect(text(part(view("proven", { run: { ...run, attempts: 2 } })))).toBe("Proven on the 2nd try");
+    expect(text(part(view("proven", { run: { ...run, attempts: 3 } })))).toBe("Proven on the 3rd try");
     expect(text(part(view("failed")))).toBe("Failed");
     expect(text(part(view("unchecked", { run: null })))).toBe("Unchecked");
     expect(text(part(view("recheck")))).toBe("Needs recheck");

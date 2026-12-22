@@ -36,11 +36,11 @@ export function parseLsofCwds(out: string): Map<number, string> {
 
 const inside = (dir: string, root: string) => dir === root || dir.startsWith(`${root}${path.sep}`);
 
-/** Orphans working inside one of `roots`, and everything they started. */
-export function pickStrays(rows: ProcessRow[], cwds: Map<number, string>, roots: string[]): number[] {
+/** Orphans working inside one of `roots`, and everything they started. `all`: whoever works there. */
+export function pickStrays(rows: ProcessRow[], cwds: Map<number, string>, roots: string[], all = false): number[] {
   const picked = new Set(
     rows
-      .filter((r) => r.ppid === 1 && roots.some((root) => inside(cwds.get(r.pid) ?? "", root)))
+      .filter((r) => (all || r.ppid === 1) && roots.some((root) => inside(cwds.get(r.pid) ?? "", root)))
       .map((r) => r.pid)
   );
   for (let grew = picked.size > 0; grew; ) {
@@ -85,14 +85,15 @@ function signal(pid: number, sig: NodeJS.Signals | 0): boolean {
 
 /**
  * SIGTERM, then SIGKILL for what is still there after the grace. Returns the pids it
- * stopped. Best effort: without `ps` or `lsof` it finds nothing.
+ * stopped. Best effort: without `ps` or `lsof` it finds nothing. `all` is for folders where nobody
+ * but the hub's own commands ever works, so a parent that is still there proves nothing.
  */
-export async function killStrays(roots: string[], graceMs = 2_000): Promise<number[]> {
+export async function killStrays(roots: string[], { graceMs = 2_000, all = false } = {}): Promise<number[]> {
   const [ps, cwds] = await Promise.all([
     run("ps", ["-axo", "pid=,ppid="]),
     lsof(["-a", "-d", "cwd", "-u", String(process.getuid?.() ?? 0), "-Fpn"])
   ]);
-  const strays = pickStrays(parsePsRows(ps), parseLsofCwds(cwds), roots.map(realDir));
+  const strays = pickStrays(parsePsRows(ps), parseLsofCwds(cwds), roots.map(realDir), all);
   const alive = () => strays.filter((pid) => signal(pid, 0));
   for (const pid of strays) signal(pid, "SIGTERM");
   const deadline = Date.now() + graceMs;

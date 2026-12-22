@@ -12,9 +12,9 @@ import type { CheckFiles, ProofOutcome, ProofRun, ProofTrigger } from "../../inf
 import type { CodeState, Reviews, Selection } from "../../uncommitted.js";
 import type { WriterQueue } from "../../writers.js";
 import { changedFiles, checkFiles, type CheckParts } from "./checkFiles.js";
-import type { CodeCopies, CodeCopy } from "./copy.js";
+import { checkouts, type CodeCopies, type CodeCopy, type CopyPlan } from "./copy.js";
 import { firstFailure, plain, tail } from "./output.js";
-import { packagesIssue } from "./packages.js";
+import { otherPackages, packagesIssue } from "./packages.js";
 import { openPort } from "./servers.js";
 
 /**
@@ -49,8 +49,6 @@ interface Job {
   /** The command that is running now, and where. */
   shell?: string;
   copy?: CodeCopy;
-  /** What a first try that failed said. */
-  firstTry?: string;
   ended?: Ended;
   abort: AbortController;
   done: Promise<void>;
@@ -204,6 +202,7 @@ export class ProofService {
   async shutdown(): Promise<void> {
     this.closed = true;
     await Promise.all([...this.jobs.values()].map((job) => this.end(job, "interrupted")));
+    await this.deps.copies.close();
   }
 
   /** Whoever edits this folder goes first, and nobody else's check waits for them meanwhile. */
@@ -237,12 +236,19 @@ export class ProofService {
     let copy: CodeCopy | undefined;
     try {
       let before: Snapshot;
-      const targets = await pushTargets(s.cwd);
+      const [targets, others] = await Promise.all([pushTargets(s.cwd), checkouts(s.cwd, s.root)]);
+      const check = db.proofs.check(s.workspaceId);
+      const fresh = async (bare: boolean) => {
+        // An ignored file belongs to the check when he confirmed it with it. A newer one can be code that no commit will have.
+        const keep = Object.keys(check?.command === job.command ? check.files : before.files);
+        copy = job.copy = await faithful(copies, s, job.threadId, before, { remotes: targets.remotes, others, bare, keep });
+        return copy;
+      };
       try {
         const issue = await packagesIssue(s.cwd);
         if (issue) throw new Error(issue);
         before = await this.read(s, job.command);
-        copy = job.copy = await faithful(copies, s, job.threadId, before, targets.remotes);
+        copy = await fresh(true);
       } catch (err) {
         if (job.ended) return true;
         db.proofs.start({ ...row, code: null, files: {} });
@@ -253,17 +259,29 @@ export class ProofService {
       db.proofs.start({ ...row, code: before.manifest, files: before.files });
       job.runId = id;
       this.moved(job.threadId);
-      let end = await this.attempt(job, s, before, copy, version, targets.addresses, 1);
-      if (!end) {
-        // What the first try left behind, like a stamp or a cache, must not make the second one pass.
+      // Each try gets a copy of its own: what one left behind, like a stamp or a cache, must not make the next one pass.
+      const attempt = async (attempts: number, bare: boolean): Promise<RunEnd> => {
         try {
-          copy = job.copy = await faithful(copies, s, job.threadId, before, targets.remotes);
+          return { ...await this.attempt(job, s, before, attempts === 1 ? copy! : await fresh(bare), version, targets.addresses), attempts };
         } catch (err) {
-          end = { ...nothing, attempts: 1, outcome: "void", reason: why(err, "The hub could not copy this code again.") };
+          return { ...nothing, attempts: attempts - 1, outcome: "void", reason: why(err, "The hub could not copy this code again.") };
         }
-        end ??= await this.attempt(job, s, before, copy, version, targets.addresses, 2);
+      };
+      let end = await attempt(1, true);
+      const { left } = copy;
+      const { failure } = end;
+      if (end.outcome === "failed") {
+        // It may only have been unlucky, or it may need what Git ignores, like a database for its tests.
+        end = await attempt(2, !left.length);
+        if (left.length && end.outcome === "passed") {
+          end = await attempt(3, true);
+          if (end.outcome === "failed") {
+            end = { ...end, outcome: "stale", reason: `It passes only with ${names(left)}, which Git ignores, so a fresh copy of this code would fail. Add what is missing to Git, or let the check make it.` };
+          }
+        }
+        if (end.outcome === "passed") end.failure = failure;
       }
-      db.proofs.finish(id, end ?? nothing);
+      db.proofs.finish(id, end);
       return true;
     } finally {
       job.copy = undefined;
@@ -271,9 +289,8 @@ export class ProofService {
     }
   }
 
-  /** One run of the command. Null when it failed on untouched code and gets its second try. */
-  private async attempt(job: Job, s: Selection, before: Snapshot, copy: CodeCopy, version: number,
-    addresses: string[], attempts: number): Promise<RunEnd | null> {
+  /** One run of the command. */
+  private async attempt(job: Job, s: Selection, before: Snapshot, copy: CodeCopy, version: number, addresses: string[]): Promise<RunEnd> {
     const { runner, history } = this.deps;
     const began = Date.now();
     let view: CommandRunView | null = null;
@@ -289,13 +306,15 @@ export class ProofService {
     await runner.stopThread(job.threadId);
     // A server it started in a group of its own would answer the next check with this code.
     await copy.quiet();
-    const end: RunEnd = { ...nothing, exitCode: view?.exitCode ?? null, attempts, log: tail(output), durationMs };
+    const end: RunEnd = { ...nothing, exitCode: view?.exitCode ?? null, log: tail(output), durationMs };
     const early = endOf(job);
     if (early) return { ...end, ...early };
 
     let after: Snapshot;
     let own: string[];
+    let packages: string | null;
     try {
+      packages = await otherPackages(copy.dir, output, view?.exitCode === 0);
       own = await copy.written();
       after = await this.read(s, job.command);
     } catch (err) {
@@ -315,11 +334,8 @@ export class ProofService {
         : "The code changed while the check was running, so this result counts for no code." };
     }
     if (view?.status !== "exited" || view.exitCode === null) return { ...end, outcome: "died", reason: view?.error ?? "The check ended without a result." };
-    if (view.exitCode === 0) return { ...end, outcome: "passed", failure: job.firstTry ?? "" };
-    const failure = firstFailure(output);
-    if (attempts > 1) return { ...end, outcome: "failed", failure };
-    job.firstTry = failure;
-    return null;
+    if (packages) return { ...end, outcome: "stale", reason: packages };
+    return view.exitCode === 0 ? { ...end, outcome: "passed" } : { ...end, outcome: "failed", failure: firstFailure(output) };
   }
 }
 
@@ -328,10 +344,10 @@ const nothing: RunEnd = { outcome: "died", reason: null, exitCode: null, attempt
 const why = (err: unknown, otherwise: string) => (err instanceof Error ? err.message : otherwise);
 
 /** A copy that holds exactly the code in `before`. */
-async function faithful(copies: CodeCopies, s: Selection, threadId: string, before: Snapshot, remotes: string[]): Promise<CodeCopy> {
-  const port = await openPort(before.ports, s.root);
-  if (port) throw new Error(`Something in this project's folder already answers on port ${port}, so the check could test that instead of this code. Stop it, then run the check.`);
-  const copy = await copies.make(s, threadId, remotes);
+async function faithful(copies: CodeCopies, s: Selection, threadId: string, before: Snapshot, plan: CopyPlan): Promise<CodeCopy> {
+  const port = await openPort(before.ports, plan.others);
+  if (port) throw new Error(`Another program already answers on port ${port}, so the check could test that instead of this code. Stop it, then run the check.`);
+  const copy = await copies.make(s, threadId, plan);
   const lead = (what: string[]) => `${names(what)} ${what.length === 1 ? "leads" : "lead"}`;
   const issue = copy.links.length ? `${lead(copy.links)} out of this thread's folder, so the check would not test this code. Install the packages there, then run it.`
     : changedFiles(before.look, copy.look).length ? "The files changed while the hub copied them to check them. Run it again." : null;

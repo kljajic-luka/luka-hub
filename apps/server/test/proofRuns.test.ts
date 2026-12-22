@@ -3,14 +3,14 @@ import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { HubDatabase } from "../src/db.js";
-import { CHECK, boot, confirm, edit, exists, folder, git, held, proof, proven, script, settled, thread, turn, until } from "./proofHub.js";
+import { CHECK, boot, confirm, edit, exists, folder, git, held, outside, proof, proven, script, settled, thread, turn, until } from "./proofHub.js";
 
 describe("what else is never Proven", { timeout: 90_000 }, () => {
   it("a run that is too slow or that he stops", async () => {
-    const hub = await boot({ verify: script("if [ -e ignored/slow ]; then sleep 30; fi"), deps: { proof: { timeoutMs: 1_200 } } });
+    const slow = path.join(await outside(), "slow");
+    const hub = await boot({ verify: script(`if [ -e '${slow}' ]; then sleep 30; fi`), deps: { proof: { timeoutMs: 1_200 } } });
     const id = await proven(hub);
-    await fs.mkdir(path.join(folder(hub, id), "ignored"));
-    await fs.writeFile(path.join(folder(hub, id), "ignored", "slow"), "");
+    await fs.writeFile(slow, "");
     await hub.call(`/api/threads/${id}/proof/run`, {});
     expect(await settled(hub, id)).toMatchObject({ state: "unchecked", run: { outcome: "timeout" } });
     await hub.call(`/api/threads/${id}/proof/run`, {});
@@ -188,13 +188,14 @@ describe("running it", { timeout: 90_000 }, () => {
   });
 
   it("runs by itself after a turn that changed the code, and not after one that did not", async () => {
-    const hub = await boot({ verify: script('echo run >> "$(git rev-parse --git-common-dir)/runs"') });
+    const log = path.join(await outside(), "runs");
+    const hub = await boot({ verify: script(`echo run >> '${log}'`) });
     const id = await thread(hub);
     await turn(hub, id, edit("a.ts", "2\n"));
     // No confirmed check yet: nothing runs by itself.
     expect((await settled(hub, id)).run).toBeNull();
     await confirm(hub, id);
-    const runs = async () => (await fs.readFile(path.join(hub.repo, ".git", "runs"), "utf8")).trim().split("\n").length;
+    const runs = async () => (await fs.readFile(log, "utf8")).trim().split("\n").length;
     expect(await runs()).toBe(1);
     await turn(hub, id, edit("a.ts", "3\n"));
     expect((await settled(hub, id)).state).toBe("proven");
@@ -229,12 +230,13 @@ describe("running it", { timeout: 90_000 }, () => {
   });
 
   it("runs one check at a time on the Mac", async () => {
-    const hub = await boot({ verify: script('log="$(git rev-parse --git-common-dir)/order"', 'echo start >> "$log"', "sleep 0.5", 'echo end >> "$log"') });
+    const log = path.join(await outside(), "order");
+    const hub = await boot({ verify: script(`echo start >> '${log}'`, "sleep 0.5", `echo end >> '${log}'`) });
     const ids = [await thread(hub), await thread(hub)];
     for (const id of ids) await turn(hub, id, edit("a.ts", "2\n"));
     await Promise.all(ids.map((id) => hub.call(`/api/threads/${id}/proof/run`, { command: CHECK })));
     for (const id of ids) expect((await settled(hub, id)).run.outcome).toBe("passed");
-    expect((await fs.readFile(path.join(hub.repo, ".git", "order"), "utf8")).trim().split("\n")).toEqual(["start", "end", "start", "end"]);
+    expect((await fs.readFile(log, "utf8")).trim().split("\n")).toEqual(["start", "end", "start", "end"]);
   });
 
   it("asks before a risky command and refuses one that needs a terminal", async () => {

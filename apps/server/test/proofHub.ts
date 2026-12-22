@@ -82,7 +82,7 @@ export async function boot({ root, verify = script("echo ok"), files = {}, after
   const made = createAppServer({
     adapters: [claude], contextStore: new RepoHubStore(hubDir), hubDir, dbPath: path.join(hubDir, "hub.db"),
     brainDir: path.join(base, "brain"), projectsRoot, personalGitName: "Test Person", personalGitEmail: "test@example.com",
-    commands: { killGraceMs: 300 }, ...deps
+    commands: { killGraceMs: 300 }, ...deps, proof: { copies: path.join(base, "copies"), ...deps.proof }
   });
   const { server, db } = made;
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
@@ -145,10 +145,15 @@ export async function proven(hub: Hub) {
   await confirm(hub, id);
   return id;
 }
+/** A folder of no project, for what a check does that has to outlive its copy. */
+export async function outside() {
+  const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "proof-gate-")));
+  cleanups.push(() => fs.rm(dir, { recursive: true, force: true }));
+  return dir;
+}
 /** A check that says it started, then waits until the test lets it end. */
 export async function held() {
-  const base = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "proof-gate-")));
-  cleanups.push(() => fs.rm(base, { recursive: true, force: true }));
+  const base = await outside();
   const started = path.join(base, "started");
   const go = path.join(base, "go");
   const starts = async () => (await fs.readFile(started, "utf8").catch(() => "")).split("x").length - 1;

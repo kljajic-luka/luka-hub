@@ -19,7 +19,7 @@ export interface ProofView {
   run: {
     id: string;
     command: string;
-    outcome: "running" | "passed" | "failed" | "void" | "refused" | "timeout" | "stopped" | "interrupted" | "died";
+    outcome: "running" | "passed" | "failed" | "void" | "refused" | "timeout" | "stopped" | "interrupted" | "died" | "stale";
     exitCode: number | null;
     attempts: number;
     /** The first failing lines. */

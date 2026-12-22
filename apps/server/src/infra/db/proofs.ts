@@ -39,8 +39,9 @@ const PROOF_SCHEMA = `
   CREATE INDEX IF NOT EXISTS idx_proof_runs_thread ON proof_runs(thread_id);
 `;
 
-/** Only `passed` and `failed` say something about the code. Everything else is Unchecked or void. */
-export type ProofOutcome = "running" | "passed" | "failed" | "void" | "refused" | "timeout" | "stopped" | "interrupted" | "died";
+/** Only `passed` and `failed` say something about the code. Everything else is Unchecked or void. `stale`: it ran, but on
+ *  old build output or on other packages than the code names. */
+export type ProofOutcome = "running" | "passed" | "failed" | "void" | "refused" | "timeout" | "stopped" | "interrupted" | "died" | "stale";
 /** Who started it: a turn that ended well, a turn that ended in an error, or Luka. */
 export type ProofTrigger = "turn" | "turn-error" | "tap";
 /** Every file the check itself is made of, by its content (`checkFiles.ts`). */

@@ -8,7 +8,7 @@ export function proofLabel(view: ProofView): { text: string; spoken: string; ton
   switch (view.state) {
     case "none": return null;
     case "proven": return view.run && view.run.attempts > 1
-      ? { text: "Proven on the 2nd try", spoken: "Proven: the project's check passed on this code on its second try", tone: "good" }
+      ? { text: `Proven on the ${view.run.attempts === 2 ? "2nd" : "3rd"} try`, spoken: `Proven: the project's check passed on this code on try ${view.run.attempts}`, tone: "good" }
       : { text: "Proven", spoken: "Proven: the project's check passed on this code", tone: "good" };
     case "failed": return { text: "Failed", spoken: "Failed: the project's check fails on this code", tone: "bad" };
     case "recheck": return { text: "Needs recheck", spoken: "Needs recheck: the last result is not about this code", tone: "quiet" };
