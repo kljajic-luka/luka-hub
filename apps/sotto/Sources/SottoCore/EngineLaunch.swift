@@ -92,6 +92,16 @@ public enum EngineLaunch {
 
   /// The CLI's arguments for one run. The take's text is not among them: it goes in on standard
   /// input, so it never shows in a process list. Checked against CLI 2.1.340.
+  /// Why a run must be stopped at its first line, or nil when it may go on. The CLI says there
+  /// which tools it really loaded and how it signed in, so this is checked against the truth
+  /// and not against the flags.
+  public static func refusal(of start: EngineStart, given tools: EngineTools) -> CardFailure? {
+    if !tools.covers(start.tools) || start.mcpServers > 0 { return .wrongTools }
+    // "none" is what a run on the Claude login reports. Anything else is a key billed by the token.
+    if start.apiKeySource != "none" { return .paidKey }
+    return nil
+  }
+
   public static func arguments(settings: EngineSettings, systemPrompt: String, tools: EngineTools) -> [String] {
     // With "dontAsk" a tool runs only when it is named here. No other tool is ever named.
     let allowed = tools.names.isEmpty ? [] : ["--allowedTools"] + tools.names

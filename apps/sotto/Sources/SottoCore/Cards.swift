@@ -40,12 +40,19 @@ public enum CardFailure: Equatable {
   case noProfile
   case noCLI
   case badSetting
+  /// The run reported tools it was not given, so it was stopped at its first line.
+  case wrongTools
+  /// The run reported an API key as its sign-in. Sotto runs on the Claude login only, so
+  /// nothing is ever billed by the token.
+  case paidKey
 
   public var title: String {
     switch self {
     case .noProfile: return "Choose a Claude profile"
     case .noCLI: return "Claude Code was not found"
     case .badSetting: return "Check Sotto's engine settings"
+    case .wrongTools: return "The run had tools it should not have"
+    case .paidKey: return "This Claude profile uses an API key"
     case .engine(.notSignedIn): return "Claude is not signed in"
     case .engine(.rateLimited): return "Claude is at its limit"
     case .engine(.api): return "Claude answered with an error"
@@ -447,15 +454,9 @@ public struct CardDeck {
     }
   }
 
-  /// The run reported tools it was not given, so the app stopped it before it did anything.
-  public mutating func wrongTools(card id: Int, at now: TimeInterval) -> [DeckEffect] {
-    settle(id, at: now) { card in
-      card.state = .failed
-      card.failure = .engine(.toolDenied)
-    }
-  }
+  /// The run could not be let go on: it could not start, or its first line showed tools or a
+  /// sign-in Sotto does not allow and the app stopped it.
 
-  /// The run could not start at all.
   public mutating func startFailed(card id: Int, _ failure: CardFailure, at now: TimeInterval) -> [DeckEffect] {
     settle(id, at: now) { card in
       card.state = .failed

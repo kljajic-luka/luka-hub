@@ -56,6 +56,16 @@ public struct TakeRecord: Codable, Equatable, Sendable {
   public var runFailure: String?
   /// Milliseconds from the end of the take to the card being ready.
   public var readyMs: Int?
+  /// Engine runs for this take. Two when a run without tools said it needs the web.
+  public var runs: Int?
+  /// The run had the two reading tools (a look-up or research).
+  public var web: Bool?
+  public var searches: Int?
+  public var pagesRead: Int?
+  /// Blocks a look-up or research added under his words.
+  public var extras: Int?
+  /// Links the source guard removed because the run never saw those pages.
+  public var linksRemoved: Int?
 
   public init(id: String, createdAt: Date, seconds: Double, mode: TakeMode, outcome: TakeOutcome = .recorded) {
     self.id = id

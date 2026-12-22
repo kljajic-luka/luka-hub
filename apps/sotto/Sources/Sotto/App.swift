@@ -366,6 +366,10 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
       self?.deck.toggleOpen(card: card)
       self?.syncCards()
     }
+    cards.model.toggleExtra = { [weak self] card, direction in
+      self?.deck.toggleExtra(card: card, direction: direction)
+      self?.syncCards()
+    }
     cards.model.toggleOriginal = { [weak self] card in
       self?.deck.toggleOriginal(card: card)
       self?.syncCards()
@@ -402,26 +406,50 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   /// Asks once where the text is being written. The answer is kept until the app in front changes.
-  /// `Sotto --try-card <folder>`: the live card path on a made-up take, to check a build or a
-  /// new Claude profile without speaking. One card opens, waits out its undo window, runs and
-  /// gets ready. The folder gets a picture of the card at each step and a line of state per
-  /// picture. Nothing is typed anywhere, and the app quits when it is done.
+  /// `Sotto --try-card <folder> [--web]`: the live card path on a made-up take, to check a
+  /// build or a new Claude profile without speaking. One card opens, waits out its undo window,
+  /// runs and gets ready. With `--web` the take asks a question, so the run searches and reads.
+  /// The folder gets a picture of the card at each step and a line of state per picture
+  /// (counts and states, no text). Nothing is typed anywhere, and the app quits when it is done.
   private func tryCard(into folder: String) {
     let out = URL(fileURLWithPath: folder, isDirectory: true)
     try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+    let web = CommandLine.arguments.contains("--web")
+    let sample = web ? CardPreview.webSample : CardPreview.sample
     var lines: [String] = []
+    var index = 0
+    var lastState = ""
+    func note() {
+      let card = deck.cards.first
+      let face = card.map { CardFace($0, at: now) }
+      lines.append("\(index) state=\(card?.state.rawValue ?? "none") title=\(face?.title ?? "") visible=\(cards.isVisible) size=\(Int(cards.frame.width))x\(Int(cards.frame.height)) runMs=\(card?.runMs ?? 0) runs=\(card?.runs ?? 0) searches=\(card?.searches ?? 0) pages=\(card?.pages ?? 0) blocks=\(card?.extras.count ?? 0) sources=\(card?.extras.map(\.sources).reduce(0, +) ?? 0) linksRemoved=\(card?.linksRemoved ?? 0) failed=\(card?.failedDirections ?? 0) failure=\(card?.failure?.title ?? "")")
+      try? cards.snapshot()?.write(to: out.appendingPathComponent("try-\(index).png"))
+      try? lines.joined(separator: "\n").write(to: out.appendingPathComponent("try.txt"), atomically: true, encoding: .utf8)
+      index += 1
+    }
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [self] in
-      openCard(take: "try-card", transcript: CardPreview.sample, split: Directions.split(CardPreview.sample), released: now)
-      for (index, after) in [0.6, 1.2, 2.0, 3.0, 4.5, 7.0].enumerated() {
-        DispatchQueue.main.asyncAfter(deadline: .now() + after) { [self] in
-          let card = deck.cards.first
-          let face = card.map { CardFace($0, at: now) }
-          lines.append("\(index) t=\(after) state=\(card?.state.rawValue ?? "none") title=\(face?.title ?? "") visible=\(cards.isVisible) size=\(Int(cards.frame.width))x\(Int(cards.frame.height)) runMs=\(card?.finish?.durationMs ?? 0) failure=\(card?.failure?.title ?? "")")
-          try? cards.snapshot()?.write(to: out.appendingPathComponent("try-\(index).png"))
-          try? lines.joined(separator: "\n").write(to: out.appendingPathComponent("try.txt"), atomically: true, encoding: .utf8)
+      let began = now
+      openCard(take: "try-card", transcript: sample, split: Directions.split(sample), released: now)
+      // A picture whenever the title changes, and one of the open block at the end.
+      Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [self] timer in
+        let card = deck.cards.first
+        let title = card.map { CardFace($0, at: now).title.components(separatedBy: " · ")[0] } ?? "none"
+        if title != lastState {
+          lastState = title
+          note()
+        }
+        let settled = card.map { $0.state == .ready || $0.state == .failed } ?? true
+        guard settled || now - began > 320 else { return }
+        timer.invalidate()
+        if let card, let extra = card.extras.first {
+          deck.toggleExtra(card: card.id, direction: extra.direction)
+          syncCards()
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+          note()
+          NSApp.terminate(nil)
         }
       }
-      DispatchQueue.main.asyncAfter(deadline: .now() + 7.5) { NSApp.terminate(nil) }
     }
   }
 
@@ -491,9 +519,15 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private func logRun(_ card: Card) {
     let ready = cardReleased[card.id].map { Int((now - $0) * 1000) }
     store.change(card.take) {
-      $0.runMs = card.finish?.durationMs
-      $0.inputTokens = card.finish.map { $0.usage.inputTokens + $0.usage.cacheReadTokens + $0.usage.cacheCreationTokens }
-      $0.outputTokens = card.finish?.usage.outputTokens
+      $0.runMs = card.runMs
+      $0.inputTokens = card.inputTokens
+      $0.outputTokens = card.outputTokens
+      $0.runs = card.runs
+      $0.web = card.tools == .web
+      $0.searches = card.searches
+      $0.pagesRead = card.pages
+      $0.extras = card.extras.count
+      $0.linksRemoved = card.linksRemoved
       $0.failedDirections = card.failedDirections
       $0.guardLosses = card.lostCount
       $0.readyMs = ready
@@ -522,7 +556,7 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
       run(deck.nowhereToType(card: id))
       return
     }
-    let fromEngine = card.hasRewrite && !card.useOriginal
+    let fromEngine = card.landsFromEngine
     let landMs = cardReleased[id].map { Int((now - $0) * 1000) }
     store.change(card.take) {
       $0.outcome = .landed

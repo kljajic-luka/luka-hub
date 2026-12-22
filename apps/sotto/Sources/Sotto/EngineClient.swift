@@ -9,8 +9,11 @@ import SottoCore
 /// Sotto reads no token and passes no key: the CLI signs in by itself from the settings folder
 /// Luka chose, and its environment is the short allow-list of `EngineLaunch`.
 final class EngineClient {
-  /// A rewrite is short work. A run that takes longer than this is stopped.
-  static let limit: TimeInterval = 90
+  /// A rewrite is short work, and research reads a few pages. A run that takes longer than
+  /// this is stopped.
+  static func limit(for tools: EngineTools) -> TimeInterval {
+    tools == .none ? 90 : 300
+  }
 
   var onEvent: ((Int, EngineEvent) -> Void)?
   var onDone: ((Int, EngineOutcome) -> Void)?
@@ -21,6 +24,8 @@ final class EngineClient {
     var parser = ClaudeStreamParser()
     var events: [EngineEvent] = []
     var timeout: DispatchWorkItem?
+    /// Why Sotto stopped the run at its first line. Only the reader thread touches it.
+    var refusal: CardFailure?
     private let lock = NSLock()
     private var stopped = false
 
@@ -106,6 +111,14 @@ final class EngineClient {
         if data.isEmpty { break }
         let events = run.parser.feed(data)
         run.events += events
+        // The first line says which tools the run has and how it signed in. Wrong tools or a
+        // key billed by the token end it here, before it has asked for anything.
+        for case .started(let start) in events where run.refusal == nil {
+          if let refusal = EngineLaunch.refusal(of: start, given: ticket.tools) {
+            run.refusal = refusal
+            run.stop()
+          }
+        }
         if !events.isEmpty {
           DispatchQueue.main.async { events.forEach { self?.onEvent?(card, $0) } }
         }
@@ -118,11 +131,12 @@ final class EngineClient {
       run.events += run.parser.finish()
       let exit: Int32? = run.wasStopped || !gone || run.process.isRunning ? nil : run.process.terminationStatus
       let outcome = ClaudeStream.outcome(events: run.events, exitCode: exit)
+      let refusal = run.refusal
       DispatchQueue.main.async {
         run.timeout?.cancel()
         guard let self, self.runs[card] === run else { return }
         self.runs[card] = nil
-        self.onDone?(card, outcome)
+        if let refusal { self.onStartFailed?(card, refusal) } else { self.onDone?(card, outcome) }
       }
     }
     // The text is written and the pipe closed: the CLI gets this message and nothing after it.
@@ -136,7 +150,7 @@ final class EngineClient {
       run.stop()
     }
     run.timeout = timeout
-    DispatchQueue.main.asyncAfter(deadline: .now() + Self.limit, execute: timeout)
+    DispatchQueue.main.asyncAfter(deadline: .now() + Self.limit(for: ticket.tools), execute: timeout)
     return true
   }
 

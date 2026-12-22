@@ -109,6 +109,20 @@ final class EngineLaunchTests: XCTestCase {
     XCTAssertFalse(EngineTools.web.covers(["mcp__files__read"]))
   }
 
+  func testARunIsRefusedAtItsFirstLineForWrongToolsOrAPaidKey() {
+    func start(_ tools: [String], servers: Int = 0, key: String = "none") -> EngineStart {
+      EngineStart(model: "claude-sonnet-5-6", tools: tools, mcpServers: servers, apiKeySource: key)
+    }
+    XCTAssertNil(EngineLaunch.refusal(of: start([]), given: .none))
+    XCTAssertNil(EngineLaunch.refusal(of: start(["WebFetch", "WebSearch"]), given: .web))
+    XCTAssertEqual(EngineLaunch.refusal(of: start(["WebSearch"]), given: .none), .wrongTools)
+    XCTAssertEqual(EngineLaunch.refusal(of: start(["WebSearch", "Bash"]), given: .web), .wrongTools)
+    XCTAssertEqual(EngineLaunch.refusal(of: start([], servers: 1), given: .none), .wrongTools)
+    for key in ["ANTHROPIC_API_KEY", "apiKeyHelper", "user", ""] {
+      XCTAssertEqual(EngineLaunch.refusal(of: start([], key: key), given: .none), .paidKey, key)
+    }
+  }
+
   func testTheArgumentsShutOutSettingsServersAndSessions() {
     let args = EngineLaunch.arguments(settings: EngineSettings(configFolder: "/p"), systemPrompt: "the prompt", tools: .none)
     XCTAssertEqual(args.first, "-p")

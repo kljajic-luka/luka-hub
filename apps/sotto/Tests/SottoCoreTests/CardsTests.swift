@@ -618,8 +618,8 @@ final class CardsTests: XCTestCase {
 
   func testWrongToolsAtTheStartFailTheCard() {
     var (deck, ticket) = sent("Ship it on Friday. Sotto, make this tighter.")
-    let effects = deck.wrongTools(card: ticket.card, at: 2)
-    XCTAssertEqual(deck.card(ticket.card)?.failure, .engine(.toolDenied))
+    let effects = deck.startFailed(card: ticket.card, .wrongTools, at: 2)
+    XCTAssertEqual(deck.card(ticket.card)?.failure, .wrongTools)
     XCTAssertEqual(deck.card(ticket.card)?.landingText, "Ship it on Friday.")
     XCTAssertFalse(effects.isEmpty)
   }
