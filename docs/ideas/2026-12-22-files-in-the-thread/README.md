@@ -1,0 +1,95 @@
+# Files in the thread
+
+2026-12-22 · Claude Opus 5.6 with Luka · Decided in [ADR 0082](../../adr/0082-files-in-the-reply.md) · Nothing is built yet
+
+Open [mock.html](mock.html) in a browser. The first tab is the chosen design, the other three are the studies. "Play the turn" shows files arriving while the agent works. All files, names and numbers inside the mock are samples.
+
+| Reply | While it works | Open on the Mac | Open on the iPhone |
+|---|---|---|---|
+| ![Reply with three pictures](chosen-mac.png) | ![Pictures during the run](chosen-running.png) | ![Stage beside the thread](chosen-stage.png) | ![Full screen with the message box](chosen-phone.png) |
+
+## What is wrong today
+
+Checked on 2026-12-22 in the code and on the run from Luka's screenshot. The link behaviour is read from the code, not yet reproduced in the app.
+
+| What Luka sees | Why |
+|---|---|
+| "50 files" for a handoff of 106 | `apps/server/src/outputs.ts` stops at `MAX_OUTPUT_FILES_PER_RUN` = 50, in alphabetical order, and says nothing |
+| The page the reply opens with is missing | `Start-Here.html` sorts after the first 50. Four of the six files that reply links to are not indexed |
+| File names in the reply do not open | An HTML link copies its path. A Markdown link goes to `/api/git/file`, which refuses every path with `.hub` in it, and all outputs live there |
+| Nothing to look at during a long run | ADR 0076 allows previews only after the final index |
+| Large pictures load at full size as small tiles | The tile uses the original file. There are no smaller copies |
+| Clips are not playable | `.mp4` is an unknown type, and the content route reads the whole file and does not answer range requests, which Safari needs for video |
+
+How many files a run makes, from the 62 runs so far that made any: one in 31 runs, two or three in 18, four to nine in 8, ten or more in 5. The small case is the normal case.
+
+## When a file appears
+
+| Moment | In the thread |
+|---|---|
+| The agent starts writing a file | A still outline in the right shape, its name, "Drawing" or "Writing" |
+| The file is ready | The picture takes the outline's place. The newest one is the largest |
+| The same file is written again | The picture changes in place. A dot is added for the earlier version |
+| The run ends | The pictures move into the reply, under the words about them |
+| The run is stopped or fails | Ready files stay. Outlines disappear |
+
+**Ready** means: a regular file inside the run's own folder, the same size and time in two looks half a second apart, and it opens. A picture must decode. Until then the hub shows no content from it.
+
+## Where it appears
+
+The rules run in this order, always with the same result for the same reply:
+
+1. A link or a path in the reply that points to a file of this thread's runs becomes a file name with a tiny picture.
+2. The file is drawn once, under the first paragraph that names it. One is large, two or three share the row, four or more become a strip that scrolls sideways.
+3. A list where every item is a Markdown file of the run becomes a queue: number, title, Copy. After Copy the next one is marked.
+4. A report that is alone shows its title and first lines. Otherwise a document is only its name.
+5. Up to three pictures or designs that the reply never names are drawn at the end.
+6. Everything else is in the last line: "All 106 files" with the counts by kind. It opens a wall grouped by folder and kind.
+7. Visual evidence (`shots.json` and its captures, ADR 0076) is drawn only when the reply names it.
+8. At most four drawn blocks per reply. After that, names only.
+
+A full stop after a file name never wraps to the next line alone. A missing file keeps its name, struck through, with "File unavailable".
+
+## Open, pick, point
+
+- **Mac, 1100 px or wider:** the stage takes the right slot, at 58% of the thread area to start, resizable, its own saved width. If the inspector was open it comes back on close. The thread narrows and the clicked picture stays at the same height on screen.
+- **Narrower, and the iPhone:** full size over the thread. Swipe or arrow keys go to the next file, pinch zooms, swipe down or Esc closes, back to the same place in the text.
+- **The message box stays** in every case, with its draft.
+- **Pick** (designs) puts "Go with Lagoon" on the next message. One pick at a time.
+- **Point** puts a numbered pin on the picture. The message carries the file, its version, the spot in percent and a small crop around it, so every engine can use it.
+- **Before and after:** when a picture has versions, dragging across it compares the first with the latest.
+- Motion uses the hub's tokens (`--dur-slide`, sheets `--dur-sheet`), and none with Reduce Motion or from the keyboard. The mock's 420 ms is longer than the hub allows.
+
+## How it is built
+
+**Server.** `run_outputs` gets nullable columns for version, content hash, width, height and tint, and a unique index on run and path. `kind` has a CHECK in the table, so clips keep `kind = 'file'` and are recognised by their type. That avoids rebuilding the table. A small `run_output_versions` table and copy-on-write copies in the run's folder keep up to five earlier versions.
+
+**Live.** The `outputs` event stays a full snapshot per run, so a reconnect needs nothing new. Each record says `making` or `ready` and its version. A ready file already has its final id.
+
+**Large replies.** The message stores the files it draws and the total, not 106 records with preview text. The wall asks `GET /api/outputs?runId=…`.
+
+**Content route.** Streams, answers range requests, and every URL carries the version. Today a picture is cached for an hour by id, so an update in place would keep showing the old one.
+
+**Still pictures.** Pictures go through the reader that attachments already use (`apps/server/src/attachments/images.ts`), which runs isolated with limits. HTML needs a page renderer: slice 03 measures the Mac's own WebKit against the installed Chrome on a 22 MB file. Offline, one at a time, 10 seconds at most. When it fails, the tile shows the title.
+
+**Web.** A new `apps/web/src/features/files/`. One pure function turns the reply's text and the run's files into a list of placements, with tests for every rule above. The figure, the file name, the queue, the wall and the stage only draw that list. `OutputCard`, `RunOutputs` and `OutputPreviewModal` go in the last slice.
+
+**Agents.** `buildTurnAugmentation` (`apps/server/src/distill.ts`) adds: link a file in the sentence about it, keep the same name for a new version, don't list files again at the end.
+
+## Slices
+
+One pull request each. Slices 02 to 08 sit behind one switch, `filesInReply`, off until slice 07 is merged. Suggested for all: Opus 5.6, high effort (storage, live data and native interactions).
+
+| # | Slice | Done when | Stop here if |
+|---|---|---|---|
+| 01 | **Every file opens.** Links in a reply open the run's own files. No silent cap, root files first, real totals | The 106-file run shows 106, and all six links open. No switch: this is a fix | |
+| 02 | **Ready during the run.** Ready check, versions in place, streaming content route | A picture reaches the browser within 2 s of being written, and a half-written file never does | The ready check shows even one broken picture |
+| 03 | **Still pictures.** Small copies, HTML posters, size and tint | A 22 MB design has a poster, a 3 MB picture loads as under 150 KB | No renderer passes offline: designs show their title instead |
+| 04 | **In the words.** Placement rules, file names, figures, queue, the last line and the wall | Every rule has a test, and nothing moves when a picture loads | |
+| 05 | **While it works.** The growing row, and the move into the reply | No layout shift, no duplicate, correct after a reconnect | |
+| 06 | **The stage.** Right slot, kept place, versions, before and after | The clicked picture stays within 2 px, the draft is untouched | |
+| 07 | **iPhone.** Full size, swipe, pinch, the native message bar | Checked in the Simulator, then by Luka on his phone. Switch on | |
+| 08 | **Pick and point.** Chips and pins on the next message | One real message with a pin is understood on Claude, Codex and Antigravity | |
+| 09 | **Remove the old cards.** Old components, the switch, and the old rows in `docs/ui-spec.md` | The three old components are gone | Luka went back to the old cards in the first week |
+
+After slice 05, use it for a few days before 06. If Luka rarely opens a file any more because the reply already shows enough, make the stage smaller.
