@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -235,10 +235,13 @@ describe("the copy", { timeout: 90_000 }, () => {
     await fs.rm(at.root);
 
     await fs.mkdir(old, { recursive: true, mode: 0o700 });
-    const pid = Number(execFileSync("sh", ["-c", "sleep 60 >/dev/null 2>&1 & echo $!"], { cwd: old, encoding: "utf8" }));
+    // It does not go when it is asked to, so a copy that does not wait for it is done first.
+    const stays = `process.on("SIGTERM", () => {}); require("node:fs").writeFileSync("ready", ""); setTimeout(() => {}, 60_000);`;
+    const { pid } = spawn(process.execPath, ["-e", stays], { cwd: old, stdio: "ignore", detached: true });
+    await until("the leftover", () => exists(path.join(old, "ready")));
     // The first copy waits until nothing of the earlier hub runs there any more, and lies in the same place.
     const copy = await at.make({}, true);
-    expect(() => process.kill(pid, 0)).toThrow();
+    expect(() => process.kill(pid!, 0)).toThrow();
     expect(await exists(old)).toBe(false);
     const next = await at.make({}, true);
     expect(next.dir).toBe(copy.dir);
