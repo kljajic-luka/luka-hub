@@ -1,6 +1,6 @@
 # Files in the thread
 
-2026-12-22 · Claude Opus 5.6 with Luka · Decided in [ADR 0082](../../adr/0082-files-in-the-reply.md) · Nothing is built yet
+2026-12-22 · Claude Opus 5.6 with Luka · Decided in [ADR 0082](../../adr/0082-files-in-the-reply.md) · Slice 01 is built, the design is not
 
 Open [mock.html](mock.html) in a browser. The first tab is the chosen design, the other three are the studies. "Play the turn" shows files arriving while the agent works. All files, names and numbers inside the mock are samples.
 
@@ -8,9 +8,9 @@ Open [mock.html](mock.html) in a browser. The first tab is the chosen design, th
 |---|---|---|---|
 | ![Reply with three pictures](chosen-mac.png) | ![Pictures during the run](chosen-running.png) | ![Stage beside the thread](chosen-stage.png) | ![Full screen with the message box](chosen-phone.png) |
 
-## What is wrong today
+## What was wrong before slice 01
 
-Checked on 2026-12-22 in the code and on the run from Luka's screenshot. The link behaviour is read from the code, not yet reproduced in the app.
+Checked on 2026-12-22 in the code and on the run from Luka's screenshot, then reproduced in a scratch hub: none of nine kinds of link opened. Slice 01 fixed the first three rows. The rest is still open.
 
 | What Luka sees | Why |
 |---|---|
@@ -66,7 +66,7 @@ A full stop after a file name never wraps to the next line alone. A missing file
 
 **Live.** The `outputs` event stays a full snapshot per run, so a reconnect needs nothing new. Each record says `making` or `ready` and its version. A ready file already has its final id.
 
-**Large replies.** The message stores the files it draws and the total, not 106 records with preview text. The wall asks `GET /api/outputs?runId=…`.
+**Large replies.** Built in slice 01 (`packages/core/src/runOutputs.ts`): above 50 files the message stores the files it draws and the total, not 106 records with preview text. The wall asks `GET /api/outputs?runId=…`.
 
 **Content route.** Streams, answers range requests, and every URL carries the version. Today a picture is cached for an hour by id, so an update in place would keep showing the old one.
 
@@ -82,7 +82,7 @@ One pull request each. Slices 02 to 08 sit behind one switch, `filesInReply`, of
 
 | # | Slice | Done when | Stop here if |
 |---|---|---|---|
-| 01 | **Every file opens.** Links in a reply open the run's own files. No silent cap, root files first, real totals | The 106-file run shows 106, and all six links open. No switch: this is a fix | |
+| 01 | **Every file opens.** Links in a reply open the run's own files. No silent cap, root files first, real totals | Built 2026-12-22. The 106-file run shows 106, and all six links open. No switch: this is a fix | |
 | 02 | **Ready during the run.** Ready check, versions in place, streaming content route | A picture reaches the browser within 2 s of being written, and a half-written file never does | The ready check shows even one broken picture |
 | 03 | **Still pictures.** Small copies, HTML posters, size and tint | A 22 MB design has a poster, a 3 MB picture loads as under 150 KB | No renderer passes offline: designs show their title instead |
 | 04 | **In the words.** Placement rules, file names, figures, queue, the last line and the wall | Every rule has a test, and nothing moves when a picture loads | |
