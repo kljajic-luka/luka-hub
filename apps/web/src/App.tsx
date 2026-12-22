@@ -76,8 +76,7 @@ import { emptyDraftOrigin, notePaste, turnProvenance, type DraftOrigin, type Tur
 import { LineTotals } from "./components/LineTotals.tsx";
 import { HomeSoot } from "./mascot/homeSoot.ts";
 import { LivingBuddy } from "./components/LivingBuddy.tsx";
-import { OutputDelete } from "./components/RunOutputs.tsx";
-import { withRunOutputs } from "./utils/outputCollections.ts";
+import { OutputDelete, withRunOutputs } from "./utils/outputCollections.ts";
 import { MessageList } from "./components/MessageList.tsx";
 import { useAutoRunPage } from "./hooks/useAutoRunPage.ts";
 import { useDraftReturn } from "./hooks/useDraftReturn.ts";
@@ -598,6 +597,7 @@ export function App() {
   const selectThreadRef = useRef<(thread: ThreadRecord) => Promise<void>>(async () => undefined);
   const [alwaysEdit, setAlwaysEdit] = useState(false);
   const [attachmentsEnabled, setAttachmentsEnabled] = useState(false);
+  const [filesInReply, setFilesInReply] = useState(false);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const sendingKeysRef = useRef(new Set<string>());
   // iPhone app: a selection tick when a menu item or option is picked (ADR 0023).
@@ -1121,6 +1121,7 @@ export function App() {
         setIdentity(me);
         setAlwaysEdit(policy.alwaysEdit);
         setAttachmentsEnabled(policy.attachments);
+        setFilesInReply(policy.filesInReply);
         setAuthBlocked(false);
 
         if (opts?.initialBoot) {
@@ -5300,7 +5301,7 @@ export function App() {
 
   // Files follow the thread on screen, not one left open behind Home or the Inbox (ADR 0075 F40).
   const filesThreadId = viewMode === "thread" && !(workspaceHome && workspaceRoute) ? activeThreadId : null;
-  const { inspectorFiles, pendingTotals, openOutputPreview, handleOpenWorkspaceFile } = useWorkspaceFiles({
+  const { inspectorFiles, pendingTotals, openOutputPreview, previewOpener, handleOpenWorkspaceFile } = useWorkspaceFiles({
     setMarkdownFile, changesRef, openChanges, showToast, activeThreadId, filesThreadId, activeWorkspaceId,
     setPreviewOutput, setOutputs, messagesByThreadRef, updateThreadMessages, runsByThread, messagesByThread, outputs,
     inspectorLayoutMode, inspectorOpen: inspector.open, inspectorView: inspector.view,
@@ -6997,6 +6998,7 @@ export function App() {
                       researchRuns={activeResearchRuns}
                       researchWeeklyRuns={activeResearchWeeklyRuns}
                       threadOutputs={outputs}
+                      filesInReply={filesInReply}
                       collectingResearchId={collectingResearchId}
                       onCollectResearchAgain={handleCollectResearchAgain}
                     />
@@ -7705,6 +7707,7 @@ export function App() {
               else setInspectorItemExpanded(false);
             }}
             onDelete={removeOutput}
+            onReturnFocus={filesInReply && previewOutput ? () => previewOpener.current?.focus({ preventScroll: true }) : undefined}
           />
         )}
       </Suspense>

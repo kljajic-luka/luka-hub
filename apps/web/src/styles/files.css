@@ -1,0 +1,289 @@
+/* ---------- Files in the words (ADR 0082) ---------- */
+
+/* A name is the file: a tiny picture and the name, in the line. The full stop after it stays with it. */
+.file-name-line {
+  white-space: nowrap;
+}
+.file-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: min(100% - 1ch, 36ch);
+  padding: 1px 6px 1px 4px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in oklab, var(--color-fg) 7%, transparent);
+  font-weight: 600;
+  line-height: calc(var(--leading-reading) - 4px);
+  text-align: start;
+  transition: background-color var(--dur-hover) ease;
+}
+@media (hover: hover) {
+  button.file-name:hover {
+    background: color-mix(in oklab, var(--color-fg) 14%, transparent);
+  }
+}
+.file-name-still {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  overflow: hidden;
+  border-radius: var(--radius-xs);
+}
+.file-name-picture {
+  width: 18px;
+  height: 18px;
+  object-fit: cover;
+}
+.file-name-icon {
+  width: 14px;
+  height: 14px;
+  color: var(--color-fg-2);
+}
+/* The line's baseline is the name's, not the picture's. */
+.file-name-text {
+  align-self: baseline;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.file-name[data-file-name="making"],
+.file-name[data-file-name="missing"] {
+  color: var(--color-fg-2);
+  font-weight: 500;
+}
+.file-name-note {
+  flex: none;
+  font-size: var(--text-meta);
+  font-weight: 400;
+  color: var(--color-fg-3);
+}
+
+/* The figure. Every box has its size from the file's record, before a picture loads. */
+.file-figure {
+  container-type: inline-size;
+  margin: 14px 0 18px;
+}
+.file-figure-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.file-figure-item {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.file-tile {
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  place-items: center;
+  width: 100%;
+  aspect-ratio: var(--ratio);
+  padding: 20px;
+  overflow: hidden;
+  border-radius: var(--radius-lg);
+  background: color-mix(in oklab, var(--tint, var(--color-fg-3)) 26%, var(--color-surface-canvas));
+}
+[data-file-figure="one"] .file-tile {
+  max-height: min(430px, var(--own-height, 430px) + 40px);
+}
+[data-file-figure="row"] .file-tile {
+  max-height: 350px;
+}
+/* Never larger than it is, and never cut. */
+.file-tile-picture {
+  max-width: 100%;
+  max-height: 100%;
+  border-radius: var(--radius-sm);
+}
+.file-tile-title {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  max-width: 100%;
+  overflow: hidden;
+  font-size: var(--text-meta);
+  color: var(--color-fg-2);
+  text-align: center;
+}
+.file-caption {
+  overflow: hidden;
+  padding: 6px 2px 0;
+  font-size: var(--text-ui);
+  line-height: var(--leading-ui);
+  color: var(--color-fg-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The strip scrolls sideways. Its padding leaves room for the focus ring of the first and last. */
+[data-file-figure="strip"] .file-figure-row {
+  margin: -4px;
+  padding: 4px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-padding: 4px;
+  scroll-snap-type: x proximity;
+}
+[data-file-figure="strip"] .file-figure-item {
+  flex: none;
+  width: min(262px * var(--ratio), 100cqi - 32px);
+  scroll-snap-align: start;
+}
+[data-file-figure="strip"] .file-tile {
+  height: 262px;
+  aspect-ratio: auto;
+  padding: 14px;
+}
+/* Two or three beside each other are too small on a phone, so there they are a strip too. */
+@container (max-width: 520px) {
+  [data-file-figure="row"] .file-figure-row {
+    margin: -4px;
+    padding: 4px;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scroll-padding: 4px;
+    scroll-snap-type: x proximity;
+  }
+  [data-file-figure="row"] .file-figure-item {
+    flex: none;
+    width: min(232px, 100cqi - 32px);
+    scroll-snap-align: start;
+  }
+}
+
+/* A report that is alone: its title and first lines. */
+.file-report {
+  display: flex;
+  gap: 10px;
+  width: 100%;
+  margin: 14px 0 18px;
+  padding: 14px 16px;
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-raised);
+  box-shadow: inset 0 0 0 1px var(--color-hairline);
+  text-align: start;
+  transition: background-color var(--dur-hover) ease;
+}
+
+/* The queue: a list of prompts to copy one after the other. */
+.md .file-queue {
+  max-width: none;
+  padding: 4px;
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-raised);
+  box-shadow: inset 0 0 0 1px var(--color-hairline);
+  list-style: none;
+}
+.md .file-queue-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  margin: 0;
+  padding: 4px 8px;
+  border-radius: var(--radius-md);
+  font-size: var(--text-ui);
+  line-height: var(--leading-ui);
+}
+.md .file-queue-item[aria-current] {
+  background: color-mix(in oklab, var(--color-fg) 6%, transparent);
+}
+.file-queue-number {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 22px;
+  color: var(--color-fg-3);
+  font-variant-numeric: tabular-nums;
+}
+.file-queue-open {
+  flex: 1;
+  min-width: 0;
+  min-height: 36px;
+  border-radius: var(--radius-sm);
+  text-align: start;
+}
+.file-queue-item[data-copied] .file-queue-open {
+  color: var(--color-fg-2);
+}
+
+/* The last line, and the wall behind it. */
+.file-last-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  margin-top: 14px;
+  padding: 0 12px 0 14px;
+  border-radius: var(--radius-lg);
+  box-shadow: inset 0 0 0 1px var(--color-hairline);
+  font-size: var(--text-ui);
+  text-align: start;
+  transition: background-color var(--dur-hover) ease;
+}
+@media (hover: hover) {
+  .file-report:hover,
+  .file-last-line:hover,
+  .file-wall-row:hover:not(:disabled) {
+    background: var(--color-surface-hover);
+  }
+}
+.file-wall-kinds {
+  display: flex;
+  gap: 6px;
+  margin: -4px;
+  padding: 4px;
+  overflow-x: auto;
+}
+.file-wall-kind {
+  flex: none;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: var(--radius-md);
+  font-size: var(--text-ui);
+  color: var(--color-fg-2);
+}
+.file-wall-kind[aria-pressed="true"] {
+  background: var(--color-surface-selected);
+  color: var(--color-fg);
+}
+.file-wall-tiles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px 8px;
+  padding-bottom: 8px;
+}
+.file-wall-tile {
+  width: min-content;
+}
+.file-wall-tile .file-tile {
+  width: calc(150px * var(--ratio));
+  height: 150px;
+  aspect-ratio: auto;
+  padding: 10px;
+}
+.file-wall-tile .file-caption {
+  display: block;
+  width: 0;
+  min-width: 100%;
+  font-size: var(--text-meta);
+}
+.file-wall-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 36px;
+  padding: 0 8px;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-ui);
+  text-align: start;
+}
+@media (pointer: coarse) {
+  .file-wall-row {
+    min-height: 44px;
+  }
+}

@@ -145,8 +145,11 @@ export function useWorkspaceFiles({
     clearInspectorSource?.();
   }, [scope]);
 
+  // What opened the phone's viewer gets the focus back when it closes.
+  const previewOpener = useRef<HTMLButtonElement | null>(null);
   const openOutputPreview = useCallback(async (out: RunOutputRecord, button?: HTMLButtonElement) => {
     if (out.missing || out.generating) return;
+    previewOpener.current = button ?? null;
     const replyClick = consumeReplyClick();
     const stillHere = gate.begin(scopeRef.current);
     if (await outputAvailable(out.id) && stillHere(scopeRef.current)) showOutput(out, replyClick, button);
@@ -175,5 +178,5 @@ export function useWorkspaceFiles({
     const inScope = { workspaceId: activeWorkspaceId, threadId: filesThreadId };
     return withPendingOutputs(filesInScope(outputs, inScope), filesInScope(reply?.metadata?.outputs ?? [], inScope));
   }, [activeWorkspaceId, filesThreadId, reply, outputs]);
-  return { inspectorFiles, pendingTotals: reply?.metadata?.outputTotals, openOutputPreview, handleOpenWorkspaceFile };
+  return { inspectorFiles, pendingTotals: reply?.metadata?.outputTotals, openOutputPreview, previewOpener, handleOpenWorkspaceFile };
 }
