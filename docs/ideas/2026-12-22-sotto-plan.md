@@ -107,12 +107,14 @@ One engine run per take. The run gets the text, the list of directions and the r
 Guards in code, not in the prompt:
 
 - **Sources are real.** A link in a block must be a page the run opened or a search result it received. Code removes any other link and the card says how many were removed.
-- **Nothing lost in a rewrite.** `apps/server/src/tidy/guard.ts#guardTidy` checks numbers, code, links, paths and negations. A loss shows as a chip with restore.
-- **Secrets masked.** `apps/server/src/tidy/mask.ts#maskSecrets` runs before any text leaves the Mac.
+- **Nothing lost in a rewrite.** Sotto's own guard in `SottoCore` checks numbers, code, links, paths and negations, with the test cases of the hub's `apps/server/src/tidy/guard.ts#guardTidy`. A loss shows as a chip with restore.
+- **Secrets masked.** Sotto's own mask in `SottoCore`, with the test cases of the hub's `apps/server/src/tidy/mask.ts#maskSecrets`, runs before any text leaves the Mac.
 - **Only reading tools.** The run may search and read the web. It cannot edit files, run commands or send anything.
 - **Prompt changes are gated.** A small golden set of takes is scored before Sotto's prompt, model or effort changes, as Tidy up does (`npm run eval:tidy`).
 
 Not in the first version: directions that act outside the text field, such as "send this to a hub thread". Sotto types text and nothing else. This is reopened after the gate.
+
+**Where this is going (Luka, 2026-12-22).** The ambition stays: one tap, then a voice agent that uses what is on screen, reaches plugins and connectors, acts beyond the text field, and works on the iPhone as well as the Mac. It is kept for after directions on a card work. Each step needs its own decision on what leaves the Mac and on a confirm step for actions.
 
 ## Landing at the cursor
 
@@ -157,7 +159,7 @@ Luka names both models. Both are settings.
 - Live words are needed for "the name is heard while still talking". Streaming paths ignore custom vocabulary, so the name has to pass the hearing test on live words separately.
 - The speech model shares a lock with the local capture model (`apps/server/src/localModel.ts#LocalComputeLock`). Dictation must not wait behind a capture run. Slice 02 gives it priority.
 
-**Sotto's engine and model.** Claude through the unmodified CLI is the default. The effort stays low for rewrites, as in Tidy up, unless Luka names another. Runs are recorded under their own usage kind, so the usage view shows what Sotto costs the five-hour window.
+**Sotto's engine and model.** Decided on 2026-12-22 ([ADR 0084](../adr/0084-sotto-speech-in-its-own-app.md), decisions 6 and 7): Sotto starts the unmodified `claude` CLI itself, on the personal login, with Sonnet 5.6 for every direction. No hub server on the path. The effort stays low for rewrites unless Luka names another. Every run's time and token count go into Sotto's own log, so the report shows what Sotto costs the five-hour window.
 
 ## Settings
 
@@ -177,10 +179,9 @@ Below them: Recent takes with Copy, and a line that says how many takes stayed o
 | The key, the recorder, the floating panel, landing | Sotto's own menu bar app ([ADR 0084](../adr/0084-sotto-speech-in-its-own-app.md)): the Swift package `apps/sotto`, built by `ops/build-sotto-app.mjs`. Rules without a screen or a microphone are in `apps/sotto/Sources/SottoCore` with tests. It is signed with the hub app's identity (`ops/mac-compile.mjs#pickSigningIdentity`), which keeps Accessibility and Microphone grants across rebuilds. |
 | Speech | Inside the app: `apps/sotto/Sources/Sotto/Speech.swift`. The hub's own mic keeps `apps/server/src/transcribe.ts` until slice 07. |
 | Takes and the vault | For the trial, Sotto's own folder on the Mac: `apps/sotto/Sources/SottoCore/TakeStore.swift`, one record per take with its outcome. The hub's `apps/server/src/voiceStore.ts#VoiceRecordingStore` is open (ADR 0084). |
-| Name spotting, the split into text and directions | New `apps/server/src/sotto/`, pure functions with table tests. |
-| The engine run | The pattern of `apps/server/src/tidy/stream.ts#runTidyClean`: one streamed run with its own short system prompt. |
-| The log | A local table beside `apps/server/src/tidy/runsStore.ts#TidyRunsStore`. |
-| Routes | A `sotto` module beside `apps/server/src/modules/voice/routes.ts#createVoiceModule`. |
+| Name spotting, the split into text and directions, the mask, the rewrite guard, the source guard | `apps/sotto/Sources/SottoCore`, pure functions with table tests. |
+| The engine run | Inside the app ([ADR 0084](../adr/0084-sotto-speech-in-its-own-app.md) decision 6): one streamed run of the local `claude` CLI with its own short system prompt and reading tools only. The parser of its event stream is in `SottoCore` with recorded fixtures. The hub's `apps/server/src/tidy/stream.ts#runTidyClean` is the pattern. |
+| The log | The take record of `apps/sotto/Sources/SottoCore/TakeStore.swift`, with the direction fields added. |
 
 Permissions on the Mac, asked by Sotto's own app: Accessibility (to read the key, find the cursor and insert) and Microphone. Input Monitoring is not needed.
 
@@ -219,7 +220,6 @@ Slice 02 needs the picked design concept. Slices 03 and 04 need the card part of
 - **The trial.** Three days with Sotto instead of the old dictation app. Quit Sotto from its menu to go back.
 - **The name.** About three minutes of reading the sheet aloud: `npm run sotto:bakeoff -- record`.
 - **Custom words.** Whether to download the small model that boosts "Sotto" and technical names (ADR 0084, open).
-- **The model and effort Sotto works with**, before slice 03.
 
 ## Risks
 
@@ -242,27 +242,83 @@ Checked on 2026-12-22. Vendor pages and reviews, several written by competitors.
 
 Sources: [Wispr Flow review](https://www.eesel.ai/blog/wispr-flow-review), [Wispr Flow what's new](https://wisprflow.ai/whats-new), [Superwhisper modes](https://superwhisper.com/docs/modes/custom), [VoiceOS](https://www.voiceos.com/use-cases/voice-coding-for-developers), [Claude voice, TechCrunch](https://techcrunch.com/2026/12/17/claude-will-now-let-you-trigger-tasks-and-write-emails-by-voice/), [Quick Write changelog](https://claude.com/changelog/dictate-with-quick-write), [dictation apps for coding agents](https://agentpedia.codes/blog/best-ai-dictation-apps-wispr-flow-alternatives-2026), [nine ways compared](https://enjoy.dev/blog/voice-dictation-claude-code-codex/), [Handy](https://github.com/cjpais/Handy), [FluidAudio](https://github.com/FluidInference/FluidAudio), [streaming speech models compared](https://arxiv.org/abs/2604.14493), [Monologue changelog](https://www.monologue.to/changelog), [FluidVoice overlays](https://www.greptile.com/grepository/altic-dev/fluidvoice/docs/recording-overlays-and-modes), [macOS Dictation guide](https://support.apple.com/guide/mac-help/mh40584/mac), [response time limits](https://www.nngroup.com/articles/response-times-3-important-limits/), [Wispr iPhone keyboard](https://docs.wisprflow.ai/articles/7453988911-set-up-the-flow-keyboard-on-iphone).
 
+## Kickoff: slices 03 and 04, directions on a card
+
+Decided with Luka on 2026-12-22: this comes next, before the rest of slice 02. One session, two pull requests.
+
+```text
+Session title: Sotto 03-04 · Directions on a card
+Section: 10 · Sotto · 1/7
+
+Slices 03 and 04 of Sotto (ADR 0083, ADR 0084, plan: docs/ideas/2026-12-22-sotto-plan.md).
+
+Goal: Luka says "Sotto, make this tighter" or "Sotto, research Wispr Flow" inside a take. His own words are safe at once, Claude's result arrives on a small card, and Shift plus Left Control lands it at the cursor. Plain dictation stays exactly as fast and as local as it is today.
+
+Settled, do not reopen:
+- Sotto starts the unmodified local `claude` CLI itself. No hub server on the path (ADR 0084 decision 6).
+- Sonnet 5.6 for every direction, low effort for rewrites. Model and effort are a setting (decision 7).
+- Luka's personal Claude login only. Never read a token file, never pass an API key: scrub ANTHROPIC_API_KEY and its relatives from the child's environment in code, with a test. The config folder is a setting; on this Mac it is the personal profile.
+- The card's look is approved: frames 09 to 15, DECISIONS.md and Sotto.html in ~/Documents/Codex/2026-12-22/and-you-can-also-look-into/outputs/Sotto-Handoff/. The art is already in apps/sotto/Resources/art (addressed, working, ready, attention).
+- Sotto types text and nothing else. It never presses Return. Actions, plugins, screen context and the iPhone come later.
+
+Read first: ADR 0084, the plan's sections "A take with a direction", "The name", "The card", "Directions" and "Privacy, enforced in code", apps/sotto/Sources (SottoCore holds the rules and their tests), apps/server/test/sottoApp.test.ts, and for the patterns to port: apps/server/src/tidy/guard.ts, mask.ts and stream.ts with their tests. Check the CLI's real flags and event stream with `claude --help` and the docs before writing the client. Do not trust memory for them.
+
+Step 0, with Luka, before any code (about three minutes of his time):
+- The hearing test. Give him `npm run sotto:bakeoff -- record` for the Terminal tab, then run `npm run sotto:bakeoff -- run --models sotto-parakeet-ultra` and `table`. Pass is 10 of 10 directions found and 0 of 15 other lines.
+- Show him the numbers on a question card: the name stays with the measured spellings, or the custom-word model is downloaded (about 100 MB, needs his yes, source and size on the card), or the name becomes Tangent and the test runs once more.
+- Never accept "so to". Spellings stay in the local detail file, not in the repo, a commit or the chat.
+
+Pull request 1, slice 03, rewrites on a card:
+1. SottoCore, pure and table-tested: name spotting at sentence start only (planted cases: "the Sotto card", "Soot"), the split into text and directions, the secrets mask and the rewrite guard (port the hub's test cases), the parser of the CLI's event stream from recorded fixtures.
+2. The engine client in the app: one streamed run per take, text in, no tools for rewrite, shape and translate. The plain path must never start it: a test plants the call and has to fail.
+3. The undo window: the card opens with his text and "Sotto heard". For 1.5 seconds Esc lands the take as plain text and nothing is sent. A test sends Esc at 1.4 seconds and asserts no process started.
+4. The card: non-activating, never over the text being written, his text, one line per direction, one status line from real events, nothing new under 400 ms, elapsed time from 10 seconds. It gets small and follows him. Up to three cards, the rest in the menu's list. Ready cards fold into the list after 10 minutes.
+5. Shift plus Left Control lands the oldest ready card: his words, or the rewrite with the original one key away. A guard loss shows as a chip with restore. A failure says which direction failed and why, and the rest still lands.
+6. The log: per take the number of directions, engine, model, run time, tokens, undo used, outcome. Counts and times only.
+7. A small golden set of synthetic takes and a scoring script, run before the prompt, model or effort changes.
+Done when: "Sotto, make this tighter" lands a guarded rewrite on Luka's own voice, and the six privacy checks pass.
+Stop here if: false triggers stay above 1 in 10 takes after the spelling list is tuned.
+
+Pull request 2, slice 04, research on a card:
+1. Look up and research directions with web search and reading as the only tools. The allow-list is in code with a test: no file, shell or sending tool can be passed.
+2. The source guard: a link in a result must be a page the run opened or a search result it received. Code removes any other and the card says how many.
+3. Extras land as a marked block under his words, folded on the card to a title and the number of sources.
+4. A research run keeps going while he dictates the next plain take.
+5. `npm run sotto:report`: takes with a direction per day and the share that landed, false triggers, median and slowest land time, run time and tokens per day.
+Done when: a research direction lands with real sources while he dictates another take. The 14 days of the gate start here.
+Stop here if: research uses so much of the Claude window that agent turns suffer.
+
+How to work: this is a large session. Fan the pure SottoCore parts and their tests out in parallel (name spotting, mask, guard, stream parser, source guard), keep the card, the key and the engine client in one hand, and run one full checks pass at a time. Let Luka try a real direction as soon as the first rewrite lands, before polishing the card. Every question to him is a clickable card with the recommended option first.
+
+Privacy while working: never print, commit or send a take's text, a spelling or an app name. Read the local log as counts and times. Test with synthetic text.
+
+Checks: `swift test --package-path apps/sotto`, then `node ops/qa/checks.mjs`. Rebuild with `node ops/build-sotto-app.mjs` and tell Luka when the running app restarts. Each pull request says what ran, what was measured, how to try it and what was not verified.
+
+Effort: high (private text leaving the Mac, a child process on the personal login, native input). Model: Luka's pick, the strongest.
+```
+
 ## Kickoff: slice 02, the rest
+
+After three days of the trial.
 
 ```text
 Session title: Sotto 02 · Trial and settings
-Section: 10 · Sotto · 1/7
+Section: 10 · Sotto · <merged>/7
 
 Slice 02 of Sotto, the rest (ADR 0083, ADR 0084, plan: docs/ideas/2026-12-22-sotto-plan.md).
 
-Goal: Sotto is Luka's only dictation for three days and nothing about it needs a terminal.
+Goal: Sotto is Luka's only dictation and nothing about it needs a terminal.
 
 Read first: ADR 0084, apps/sotto/Sources (SottoCore holds the rules and their tests), ops/build-sotto-app.mjs, apps/server/test/sottoApp.test.ts.
 
 Do:
 1. Ask Luka how the trial went, then read the local log as counts and times only (~/Library/Application Support/Sotto/takes/*.json: outcome, insertedBy, landMs, mode). Never print a take's text or the app names.
 2. Fix what the trial showed first: apps where the text did not land, a lost first word, a wrong cue.
-3. Add `npm run sotto:report` with a test for its counting: takes per day, median and slowest time to land, insert methods, accidental takes, takes with nowhere to type.
-4. Add the settings rows in the menu: the key, the speech model, sounds (off by default), and start at login.
-5. Run the hearing test for the name on Luka's voice: `npm run sotto:bakeoff -- record`, then `run --models sotto-parakeet-ultra` and `table`. Ask Luka on a question card whether the name stays. Custom words need his yes for a 100 MB download (ADR 0084, open).
-6. Ask Luka whether takes should also go to the hub's vault.
+3. Add to the report what the trial needs: insert methods by app, accidental takes, takes with nowhere to type.
+4. Add the settings rows in the menu: the key, the speech model, Sotto's model, sounds (off by default), and start at login.
+5. Ask Luka whether takes should also go to the hub's vault.
 
-Done when: three days of use, median time to land under one second, no lost take, the old dictation app closed, and the plan's "The name" says what was decided.
+Done when: three days of use, median time to land under one second, no lost take, the old dictation app closed.
 
 Stop here if: landing fails in the apps he uses most and no method fixes it.
 
