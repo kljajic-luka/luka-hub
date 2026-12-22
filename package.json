@@ -38,6 +38,7 @@
     "brain": "node ops/brain/brain.mjs",
     "eval:handoff": "node ops/eval-handoff.mjs",
     "eval:tidy": "node ops/eval-tidy.mjs",
+    "sotto:bakeoff": "node ops/sotto-bakeoff.mjs",
     "integration:observe": "npm run build -w @luka-ai-hub/core && npm run build -w @luka-ai-hub/server && node apps/server/dist/integration/cli.js"
   },
   "devDependencies": {
