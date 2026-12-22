@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -95,6 +96,10 @@ describe("createProjectRepo", () => {
     expect(await fs.readFile(path.join(project.path, "docs", "LESSONS.md"), "utf8")).toContain("# Lessons");
     expect(await fs.readFile(path.join(project.path, "docs", "decisions", "000-template.md"), "utf8")).toContain("## Decision");
     expect((await fs.stat(path.join(project.path, "scripts", "verify.sh"))).mode & 0o111).toBeGreaterThan(0);
+    // A project without a real check must not look checked (ADR 0081): the seed fails and says what to add.
+    const seeded = spawnSync("bash", ["scripts/verify.sh"], { cwd: project.path, encoding: "utf8" });
+    expect(seeded.status).toBe(1);
+    expect(seeded.stderr).toMatch(/no checks yet\. Add the first one to scripts\/verify\.sh/);
     // Run outputs live in .hub/: creating one must not dirty the fresh project.
     await fs.mkdir(path.join(project.path, ".hub", "runs"), { recursive: true });
     await fs.writeFile(path.join(project.path, ".hub", "runs", "x.txt"), "x");

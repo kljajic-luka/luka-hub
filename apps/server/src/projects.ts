@@ -143,6 +143,17 @@ export function buildKickoffPrompt(opts: { name: string; intention: string }): s
   ].join("\n");
 }
 
+/** Fails until somebody adds a real check: a script that checks nothing must never look green (ADR 0081). */
+const SEED_VERIFY = `#!/usr/bin/env bash
+# The one command that says whether this project works. The hub runs it after each turn.
+# Replace the last two lines with real checks, for example:
+#   npm run typecheck
+#   npm test
+set -euo pipefail
+echo "verify: no checks yet. Add the first one to scripts/verify.sh: a test of the main thing this project does." >&2
+exit 1
+`;
+
 export interface CreatedProject {
   name: string;
   slug: string;
@@ -194,7 +205,7 @@ export async function createProjectRepo(opts: {
     await fs.mkdir(path.join(dir, "scripts"), { recursive: true });
     await fs.writeFile(
       path.join(dir, "scripts", "verify.sh"),
-      '#!/usr/bin/env bash\nset -euo pipefail\necho "verify: no checks configured yet; add typecheck/lint/test commands here."\n',
+      SEED_VERIFY,
       { mode: 0o755 }
     );
     await fs.mkdir(path.join(dir, "docs", "decisions"), { recursive: true });
