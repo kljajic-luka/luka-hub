@@ -63,6 +63,8 @@ export default async function filesInWords({ page, base, width, theme, assert, c
       await page.sleep(60);
     }
   };
+  /** Clicks in the last reply: the thread keeps the one of an earlier theme. */
+  const press = (selector) => page.evaluate(`(() => { const el = ${REPLY}.querySelector(${JSON.stringify(selector)}); el.scrollIntoView({ block: "center" }); el.focus(); el.click(); return true; })()`);
   const focused = () => page.evaluate(`document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.textContent ?? ""`);
 
   await openThread();
@@ -178,14 +180,14 @@ export default async function filesInWords({ page, base, width, theme, assert, c
     await page.cdp("Browser.grantPermissions", { permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"] }).catch(() => undefined);
     const next = () => page.evaluate(`${REPLY}.querySelector('[data-file-queue] [aria-current="step"]')?.innerText.replace(/\\s+/g, " ")`);
     assert.match(await next(), /^1 Build the names/);
-    await page.click('[data-file-queue] button[aria-label="Copy Build the names"]');
+    await press('[data-file-queue] button[aria-label="Copy Build the names"]');
     await until(`${REPLY}.querySelector('button[aria-label="Copied Build the names"]')`, "it says Copied");
     assert.match(await next(), /^2 Build the wall/);
     await shot("queue");
   });
 
   await control(`${at}: the wall has every file, by folder and by kind`, async () => {
-    await page.click("[data-files-line]");
+    await press("[data-files-line]");
     await until(`document.querySelectorAll("[data-file-folder] [data-output-path]").length === 27`, "27 files on the wall");
     await page.sleep(700);
     await shot("wall");
