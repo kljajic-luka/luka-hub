@@ -67,6 +67,7 @@ describe("opening it", () => {
     expect(await findOutput(target, "mine", null)).toEqual(unavailable);
     answer([]);
     expect(await findOutput(target, "mine", "done")).toEqual({ message: "This file opens when the run is done." });
+    answer([]);
     expect(await findOutput(target, "mine", "ready")).toEqual({ message: "This file isn't ready yet. Try again in a moment." });
     answer([{ id: "o1", missing: true }]);
     expect(await findOutput(target, "mine", "done")).toEqual(unavailable);

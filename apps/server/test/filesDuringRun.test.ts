@@ -9,7 +9,10 @@ import { filesHub, png, sleep, type LiveOutput } from "./helpers/filesRun.js";
  * picture reader is no proof: it opens half a PNG and says it is fine, and so does the fake one here.
  */
 type Hub = Awaited<ReturnType<typeof filesHub>>;
-/** Each test has its own hub, so they run side by side: most of their time is waiting. */
+/**
+ * Each test has its own hub, so they run side by side: most of their time is waiting. That is also
+ * why each takes `expect` from its own context: the shared one does not know which test polls.
+ */
 const hub = async (t: TestContext, opts?: Parameters<typeof filesHub>[0]) => {
   const made = await filesHub(opts);
   t.onTestFinished(made.close);
@@ -44,6 +47,7 @@ function browse(h: Hub, live: () => Promise<LiveOutput[]>, whole: Buffer[]) {
 
 describe("a picture during the run", () => {
   it.concurrent("written in two halves with a pause: only its name goes out until it is whole", async (t) => {
+    const { expect } = t;
     const h = await hub(t);
     const whole = png(1);
     const second = gate();
@@ -73,6 +77,7 @@ describe("a picture during the run", () => {
   }, 30_000);
 
   it.concurrent("that keeps growing, or has a hole the writer fills last, is not ready", async (t) => {
+    const { expect } = t;
     const h = await hub(t);
     const grown = png(2, 400, 300);
     const holed = png(3, 400, 300);
@@ -102,6 +107,7 @@ describe("a picture during the run", () => {
   }, 30_000);
 
   it.concurrent("replaced under the same name keeps its id, and the old one stays whole while the new one is written", async (t) => {
+    const { expect } = t;
     const h = await hub(t);
     const [one, two, three] = [png(4), png(5), png(6)];
     const steps = [gate(), gate(), gate(), gate()];
@@ -139,6 +145,7 @@ describe("a picture during the run", () => {
   }, 40_000);
 
   it.concurrent("written again with the same content is not a new version", async (t) => {
+    const { expect } = t;
     const h = await hub(t);
     const again = gate();
     const finish = gate();
@@ -157,6 +164,7 @@ describe("a picture during the run", () => {
   }, 20_000);
 
   it.concurrent("shows nothing of a link, or of a folder swapped for one", async (t) => {
+    const { expect } = t;
     const h = await hub(t);
     const secret = png(8);
     await fs.writeFile(path.join(h.outside, "home.png"), secret);
@@ -188,6 +196,7 @@ describe("a picture during the run", () => {
   }, 30_000);
 
   it.concurrent("is not ready where nobody can open pictures, and is saved when the run ends", async (t) => {
+    const { expect } = t;
     const h = await hub(t, { imageTools: null });
     const run = await h.start(async (dir) => {
       await fs.writeFile(path.join(dir, "home.png"), png(10));
@@ -235,6 +244,7 @@ describe("how a run ends", () => {
   }, 30_000);
 
   it.concurrent("drops a file the agent removed again, and its copies", async (t) => {
+    const { expect } = t;
     const h = await hub(t);
     const remove = gate();
     const run = await h.start(async (dir) => {
@@ -252,6 +262,7 @@ describe("how a run ends", () => {
 
 describe("versions", () => {
   it.concurrent("keeps five earlier ones, never lists them, and deletes them with the file", async (t) => {
+    const { expect } = t;
     const h = await hub(t);
     const pictures = Array.from({ length: 8 }, (_, i) => png(20 + i, 60, 40));
     const next = pictures.map(gate);
@@ -283,6 +294,7 @@ describe("versions", () => {
 
 describe("a large run", () => {
   it.concurrent("says nothing about files in a run that makes none", async (t) => {
+    const { expect } = t;
     const h = await hub(t);
     const run = await h.start(() => sleep(1200));
     const { events, message } = await run.end();
@@ -291,6 +303,7 @@ describe("a large run", () => {
   });
 
   it.concurrent("names the newest 50 of 120 files, counts them all, and still shows the next picture", async (t) => {
+    const { expect } = t;
     const h = await hub(t);
     const late = gate();
     const finish = gate();
@@ -317,6 +330,7 @@ describe("a large run", () => {
 
 describe("with filesInReply off", () => {
   it.concurrent("behaves as after Files 01: names during the run, plain records after it, no copies", async (t) => {
+    const { expect } = t;
     const h = await hub(t, { filesInReply: false });
     let runDir = "";
     const run = await h.start(async (dir, { tool }) => {
@@ -345,6 +359,7 @@ describe("with filesInReply off", () => {
 
 describe.skipIf(!macImageTools())("with this Mac's own picture reader (needs ImageIO)", () => {
   it.concurrent("a whole picture is ready within 2 s of being written, and half of one never", async (t) => {
+    const { expect } = t;
     const h = await hub(t, { imageTools: macImageTools() });
     const whole = png(50, 1440, 900);
     const finish = gate();
