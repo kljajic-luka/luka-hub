@@ -2,6 +2,8 @@
 
 2026-12-21 · Codex · Design for review · [Product decisions in ADR 0080](../adr/0080-first-web-journey.md)
 
+**The order of work here is replaced by the [Jumpstart plan](2026-12-22-jumpstart-plan.md) (ADR 0081).** The walkthrough and the decisions to test still inform its slices 05 to 08.
+
 The example, interaction details, technical approach and build order below are proposals. No implementation has started.
 
 ## First milestone
