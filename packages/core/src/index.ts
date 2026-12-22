@@ -38,6 +38,7 @@ export * from "./brain/health.js";
 export * from "./tidyFrame.js";
 export * from "./ciEvidence.js";
 export * from "./questionAnswers.js";
+export * from "./runOutputs.js";
 export * from "./attachments.js";
 export * from "./attachments/fixtures.js";
 export * from "./attachments/fakeTransports.js";

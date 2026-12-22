@@ -1,3 +1,4 @@
+import type { OutputTotals } from "@luka-ai-hub/core/runOutputs";
 import { Bell, ChevronLeft, ChevronRight, Moon, Plus, RefreshCw, Sparkles, Sun, UploadCloud, X, Zap } from "lucide-react";
 import { engineName, plainEngineReason, sanitizeDetail } from "../utils/plainReason.ts";
 import { useEffect, useState, type ReactNode } from "react";
@@ -84,6 +85,8 @@ interface InspectorPanelProps {
   decisionsSource?: RoleSourceView | null;
   lessonsSource?: RoleSourceView | null;
   outputs: RunOutputRecord[];
+  /** How many files the running turn has made, when `outputs` names only the first ones. */
+  pendingTotals?: OutputTotals;
   /** No thread is open (Home): Files has nothing of its own to list (ADR 0075 F40). */
   noThread?: boolean;
   pendingReviewCount: number;
@@ -169,6 +172,7 @@ export function InspectorPanel({
   decisionsSource = null,
   lessonsSource = null,
   outputs,
+  pendingTotals,
   noThread = false,
   pendingReviewCount,
   telemetry,
@@ -665,7 +669,7 @@ export function InspectorPanel({
                       </span>
                     </div>
                     <div className="space-y-2.5">
-                      {group.outputs.some(o => o.generating) ? <Collection group={presentRun(group.outputs)} /> : group.outputs.map((out) => (
+                      {group.outputs.some(o => o.generating) ? <Collection group={presentRun(group.outputs, [], pendingTotals)} /> : group.outputs.map((out) => (
                         <div key={out.relPath}>
                           <OutputCard compact={group.outputs.length > 3} output={out} onOpen={onOpenOutput} />
                           {onSendFeedback && (

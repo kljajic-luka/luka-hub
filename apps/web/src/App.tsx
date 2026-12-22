@@ -1,3 +1,4 @@
+import type { OutputTotals } from "@luka-ai-hub/core/runOutputs";
 import { LazyDiffDrawer, LazyMarkdownFileSheet, LazyOutputPreviewModal, useChangesReview, useChangesState, useInspectorPanel, useInspectorShellState, useWorkspaceFiles } from "./features/changes-inspector/index.ts";
 import { LazyCraftLabPanel, LazyMascotLabModal, useCapacity, useSettings } from "./features/settings/index.ts";
 import { AttachmentInputs, newTileId, updateStripMapForKey, useAttachmentComposer, useAttachmentDraft, useAttachmentQueue, useAttachmentStrip, useWorkspaceCopyApprovals, type FlushedDraft, type SendDraft } from "./features/attachments/index.ts";
@@ -2692,6 +2693,14 @@ export function App() {
               activeWorkspaceIdRef.current === opts.workspaceId) {
             const saved = (ev.data.outputs as RunOutputRecord[]).filter(o => !o.generating);
             if (saved.length) setOutputs(prev => [...saved, ...prev.filter(o => o.runId !== saved[0]!.runId)]);
+            // The reply names only the files it draws. The Files list wants all of them.
+            const totals = ev.data.outputTotals as OutputTotals | undefined;
+            if (totals?.saved) {
+              const { runId } = totals;
+              void fetchOutputs({ runId }).then(all => {
+                if (activeWorkspaceIdRef.current === opts.workspaceId) setOutputs(prev => [...all, ...prev.filter(o => o.runId !== runId)]);
+              }).catch(() => undefined);
+            }
           }
           const prevId = currentMsg.id;
           const res = applyStreamEventToMessage(currentMsg, ev);
@@ -3103,7 +3112,7 @@ export function App() {
             : {}),
           ...(run.state?.pending ? { pending: true } : {}),
           ...(run.state?.error ? { error: run.state.error } : {}),
-          ...(run.state?.outputs ? { outputs: run.state.outputs } : {}),
+          ...(run.state?.outputs ? { outputs: run.state.outputs, outputTotals: run.state.outputTotals } : {}),
           ...(run.state?.questions ? { questions: run.state.questions } : {}),
           ...(run.state?.narrations ? { narrations: run.state.narrations } : {}),
           ...(run.state?.todos && run.state.todos.length > 0 ? { todos: run.state.todos } : {}),
@@ -5289,7 +5298,7 @@ export function App() {
 
   // Files follow the thread on screen, not one left open behind Home or the Inbox (ADR 0075 F40).
   const filesThreadId = viewMode === "thread" && !(workspaceHome && workspaceRoute) ? activeThreadId : null;
-  const { inspectorFiles, openOutputPreview, handleOpenWorkspaceFile } = useWorkspaceFiles({
+  const { inspectorFiles, pendingTotals, openOutputPreview, handleOpenWorkspaceFile } = useWorkspaceFiles({
     setMarkdownFile, changesRef, openChanges, showToast, activeThreadId, filesThreadId, activeWorkspaceId,
     setPreviewOutput, setOutputs, messagesByThreadRef, updateThreadMessages, runsByThread, messagesByThread, outputs,
     inspectorLayoutMode, inspectorOpen: inspector.open, inspectorView: inspector.view,
@@ -6324,7 +6333,7 @@ export function App() {
   );
 
   // The Session overview's headlines (ADR 0048 D2): computed from data the app already polls.
-  const { renderInspector } = useInspectorPanel({ activeWorkspace, activeThread, selectedAgent, activeAccountModel, telemetry, activeRuns, activeWorkspaceId, activeThreadId, threadStatuses, selectedChanges, threadChangesData: threadChanges.changes, shownChanges, threads, runsByThreadRef, updateQueuedPrompts, selectedPersona, showToast, mainFolder, chooseMainFolder, changesScope, chooseScope, reviewFocus, inspectorLayoutMode, reloadChanges, busy, gitError, openDiffDrawer, gitStatus, contextData, messages, refreshAll, inspector, openChanges, draftsByThreadRef, draftKeyRef, handleEditResend, closeMobileInspector, decisions, lessons, decisionsSource, lessonsSource, inspectorFiles, filesNoThread: !filesThreadId, reviewItems, brainSyncStatus, brainSyncBusy, lastBrainSyncResult, identity, theme, alwaysEdit, handleSyncBrain, setCaptureDraft, setCaptureModalOpen, setDecisionModalTopic, setDecisionModalOpen, setDistillSheetOpen, openOutputPreview, onOpenCurrentMarkdown: (relPath) => setMarkdownFile({ relPath, absPath: relPath }), inspectorItem, inspectorItemExpanded, setInspectorItem, setInspectorItemExpanded, setTransientInspectorOpen, fromReply, setFromReply, returnPointRef, toggleTheme, setTelemetry, hubHost: phone || isIphoneApp() ? "Mac" : "Hub", reviewDiff: { with: reviewEngine ? engineName(reviewEngine) : undefined, run: activeThread && !activeThread.autoRunId && !busy && reviewEngine ? () => reviewDiffWith(reviewEngine) : undefined, note: reviewNote ?? (activeThread && !activeThread.autoRunId && !busy && !reviewEngine ? "No engine can review this right now." : undefined) } });
+  const { renderInspector } = useInspectorPanel({ activeWorkspace, activeThread, selectedAgent, activeAccountModel, telemetry, activeRuns, activeWorkspaceId, activeThreadId, threadStatuses, selectedChanges, threadChangesData: threadChanges.changes, shownChanges, threads, runsByThreadRef, updateQueuedPrompts, selectedPersona, showToast, mainFolder, chooseMainFolder, changesScope, chooseScope, reviewFocus, inspectorLayoutMode, reloadChanges, busy, gitError, openDiffDrawer, gitStatus, contextData, messages, refreshAll, inspector, openChanges, draftsByThreadRef, draftKeyRef, handleEditResend, closeMobileInspector, decisions, lessons, decisionsSource, lessonsSource, inspectorFiles, pendingTotals, filesNoThread: !filesThreadId, reviewItems, brainSyncStatus, brainSyncBusy, lastBrainSyncResult, identity, theme, alwaysEdit, handleSyncBrain, setCaptureDraft, setCaptureModalOpen, setDecisionModalTopic, setDecisionModalOpen, setDistillSheetOpen, openOutputPreview, onOpenCurrentMarkdown: (relPath) => setMarkdownFile({ relPath, absPath: relPath }), inspectorItem, inspectorItemExpanded, setInspectorItem, setInspectorItemExpanded, setTransientInspectorOpen, fromReply, setFromReply, returnPointRef, toggleTheme, setTelemetry, hubHost: phone || isIphoneApp() ? "Mac" : "Hub", reviewDiff: { with: reviewEngine ? engineName(reviewEngine) : undefined, run: activeThread && !activeThread.autoRunId && !busy && reviewEngine ? () => reviewDiffWith(reviewEngine) : undefined, note: reviewNote ?? (activeThread && !activeThread.autoRunId && !busy && !reviewEngine ? "No engine can review this right now." : undefined) } });
 
   async function removeOutput(id: string) {
     await deleteOutput(id);

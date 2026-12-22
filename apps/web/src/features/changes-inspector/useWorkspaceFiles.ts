@@ -5,11 +5,14 @@ import { findFileInScope, type ChangesScope } from "../../utils/changesReview.ts
 import { copyToClipboard } from "../../utils/format.ts";
 import type { RunOutputRecord, ThreadMessage } from "../../types.ts";
 import { outputAvailable } from "../../api.ts";
+import { findOutput, outputTarget, type OutputTarget } from "../../utils/outputLinks.ts";
 import type { ActiveThreadRun } from "../../utils/threadSessions.ts";
 import { createOpenGate, filesInScope, scopeKey } from "../../utils/fileScope.ts";
 import type { InspectorView } from "../../utils/inspectorPrefs.ts";
 import { captureReturnPoint, consumeReplyClick, type InspectorItemTarget, type InspectorReturnPoint } from "../../utils/inspectorSource.ts";
 import type { ReplyOpenOrigin } from "./useChangesReview.ts";
+
+type ReplyClick = ReturnType<typeof consumeReplyClick>;
 
 export interface UseWorkspaceFilesInputs {
   setMarkdownFile: (value: SetStateAction<{ relPath: string; absPath: string; } | null>) => void;
@@ -72,9 +75,39 @@ export function useWorkspaceFiles({
     return true;
   }, [setInspectorItem, setInspectorItemExpanded, setTransientInspectorOpen, setFromReply, returnPointRef, inspectorScope, inspectorOpen, inspectorView]);
 
+  const [gate] = useState(createOpenGate);
+
+  /** The one viewer for a saved file: beside the thread on the Mac, over it on a phone. */
+  const showOutput = useCallback((out: RunOutputRecord, replyClick: ReplyClick, button?: HTMLElement) => {
+    if (inspectorLayoutMode !== "sheet" && replyClick && setInspectorItem) {
+      openReplyItem(
+        { kind: "report", output: out, workspaceId: activeWorkspaceId, threadId: activeThreadId, mode: "rendered", scrollTop: 0 },
+        button ?? replyClick.element,
+        replyClick.messageId
+      );
+      return;
+    }
+    setPreviewOutput(out);
+  }, [inspectorLayoutMode, activeWorkspaceId, activeThreadId, openReplyItem, setInspectorItem, setPreviewOutput]);
+
+  /** A path into a run's outputs opens only what the hub saved for this thread (ADR 0082). */
+  const openOutputTarget = useCallback(async (target: OutputTarget, replyClick: ReplyClick) => {
+    if (!activeThreadId) return;
+    const stillHere = gate.begin(scopeRef.current);
+    const found = await findOutput(target, activeThreadId, Boolean(runsByThread[activeThreadId]));
+    if (!stillHere(scopeRef.current)) return;
+    if ("output" in found) showOutput(found.output, replyClick);
+    else showToast(found.message, "info");
+  }, [activeThreadId, gate, runsByThread, showOutput, showToast]);
+
   const handleOpenWorkspaceFile = useCallback(
     (relPath: string, absPath?: string) => {
       const replyClick = consumeReplyClick();
+      const target = outputTarget(absPath ?? relPath);
+      if (target) {
+        void openOutputTarget(target, replyClick);
+        return;
+      }
       if (isMarkdownPath(relPath)) {
         if (inspectorLayoutMode !== "sheet" && replyClick && setInspectorItem) {
           openReplyItem(
@@ -99,10 +132,9 @@ export function useWorkspaceFiles({
         showToast(ok ? `Copied path: ${relPath}` : relPath, ok ? "success" : "info");
       });
     },
-    [openChanges, showToast, inspectorLayoutMode, activeWorkspaceId, activeThreadId, openReplyItem, setInspectorItem, setMarkdownFile]
+    [openChanges, showToast, inspectorLayoutMode, activeWorkspaceId, activeThreadId, openReplyItem, openOutputTarget, setInspectorItem, setMarkdownFile]
   );
 
-  const [gate] = useState(createOpenGate);
   useEffect(() => {
     gate.cancel();
     setMarkdownFile(null);
@@ -114,18 +146,8 @@ export function useWorkspaceFiles({
     if (out.missing || out.generating) return;
     const replyClick = consumeReplyClick();
     const stillHere = gate.begin(scopeRef.current);
-    if (await outputAvailable(out.id) && stillHere(scopeRef.current)) {
-      if (inspectorLayoutMode !== "sheet" && replyClick && setInspectorItem) {
-        openReplyItem(
-          { kind: "report", output: out, workspaceId: activeWorkspaceId, threadId: activeThreadId, mode: "rendered", scrollTop: 0 },
-          button ?? replyClick.element,
-          replyClick.messageId
-        );
-        return;
-      }
-      setPreviewOutput(out);
-    }
-  }, [inspectorLayoutMode, activeWorkspaceId, activeThreadId, openReplyItem, setInspectorItem, setPreviewOutput]);
+    if (await outputAvailable(out.id) && stillHere(scopeRef.current)) showOutput(out, replyClick, button);
+  }, [gate, showOutput]);
   useEffect(() => {
     const missing = (event: Event) => {
       const id = (event as CustomEvent<string>).detail;
@@ -144,15 +166,15 @@ export function useWorkspaceFiles({
 
   // The inspector shows the open thread's files only, including ones its run is still making.
   // Home has no thread, so it shows none (ADR 0075 F40).
+  const run = filesThreadId ? runsByThread[filesThreadId] : undefined;
+  const reply = run?.workspaceId === activeWorkspaceId ? messagesByThread[run.threadId]?.findLast(m => m.id === run.streamingMessageId) : undefined;
   const inspectorFiles = useMemo(() => {
     const inScope = { workspaceId: activeWorkspaceId, threadId: filesThreadId };
-    const run = filesThreadId ? runsByThread[filesThreadId] : undefined;
-    const reply = run?.workspaceId === activeWorkspaceId ? messagesByThread[run.threadId]?.findLast(m => m.id === run.streamingMessageId) : undefined;
     const pending = filesInScope(reply?.metadata?.outputs?.filter(o => o.generating) ?? [], inScope);
     const saved = filesInScope(outputs, inScope);
     if (!pending.length) return saved;
     const liveIds = new Set(pending.map(o => o.runId));
     return [...pending, ...saved.filter(o => !liveIds.has(o.runId))];
-  }, [activeWorkspaceId, filesThreadId, messagesByThread, outputs, runsByThread]);
-  return { inspectorFiles, openOutputPreview, handleOpenWorkspaceFile };
+  }, [activeWorkspaceId, filesThreadId, reply, outputs]);
+  return { inspectorFiles, pendingTotals: reply?.metadata?.outputTotals, openOutputPreview, handleOpenWorkspaceFile };
 }

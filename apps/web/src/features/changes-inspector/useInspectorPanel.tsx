@@ -1,3 +1,4 @@
+import type { OutputTotals } from "@luka-ai-hub/core/runOutputs";
 import type { ChangesScope, ScopeSelection } from "../../utils/changesReview.ts";
 import type { ChangesPublication, Uncommitted } from "../../shared/types/changes.ts";
 import type { InspectorToggleSource } from "../../components/inspector/useInspectorShell.ts";
@@ -70,6 +71,7 @@ interface UseInspectorPanelInputs {
   decisionsSource: RoleSourceView | null;
   lessonsSource: RoleSourceView | null;
   inspectorFiles: RunOutputRecord[];
+  pendingTotals?: OutputTotals;
   /** No thread on screen (Home, the Inbox): Files lists none (ADR 0075 F40). */
   filesNoThread: boolean;
   reviewItems: ReviewItemRecord[];
@@ -101,7 +103,7 @@ interface UseInspectorPanelInputs {
   hubHost: "Mac" | "Hub";
 }
 
-export function useInspectorPanel({ activeWorkspace, activeThread, selectedAgent, activeAccountModel, telemetry, activeRuns, activeWorkspaceId, activeThreadId, threadStatuses, selectedChanges, threadChangesData, shownChanges, threads, runsByThreadRef, updateQueuedPrompts, selectedPersona, showToast, mainFolder, chooseMainFolder, changesScope, chooseScope, reviewFocus, inspectorLayoutMode, reloadChanges, busy, gitError, openDiffDrawer, gitStatus, contextData, messages, refreshAll, inspector, openChanges, draftsByThreadRef, draftKeyRef, handleEditResend, closeMobileInspector, decisions, lessons, decisionsSource, lessonsSource, inspectorFiles, filesNoThread, reviewItems, brainSyncStatus, brainSyncBusy, lastBrainSyncResult, identity, theme, alwaysEdit, handleSyncBrain, setCaptureDraft, setCaptureModalOpen, setDecisionModalTopic, setDecisionModalOpen, setDistillSheetOpen, openOutputPreview, onOpenCurrentMarkdown, inspectorItem, inspectorItemExpanded = false, setInspectorItem, setInspectorItemExpanded, setTransientInspectorOpen, fromReply = false, setFromReply, returnPointRef, toggleTheme, setTelemetry, hubHost, reviewDiff }: UseInspectorPanelInputs) {
+export function useInspectorPanel({ activeWorkspace, activeThread, selectedAgent, activeAccountModel, telemetry, activeRuns, activeWorkspaceId, activeThreadId, threadStatuses, selectedChanges, threadChangesData, shownChanges, threads, runsByThreadRef, updateQueuedPrompts, selectedPersona, showToast, mainFolder, chooseMainFolder, changesScope, chooseScope, reviewFocus, inspectorLayoutMode, reloadChanges, busy, gitError, openDiffDrawer, gitStatus, contextData, messages, refreshAll, inspector, openChanges, draftsByThreadRef, draftKeyRef, handleEditResend, closeMobileInspector, decisions, lessons, decisionsSource, lessonsSource, inspectorFiles, pendingTotals, filesNoThread, reviewItems, brainSyncStatus, brainSyncBusy, lastBrainSyncResult, identity, theme, alwaysEdit, handleSyncBrain, setCaptureDraft, setCaptureModalOpen, setDecisionModalTopic, setDecisionModalOpen, setDistillSheetOpen, openOutputPreview, onOpenCurrentMarkdown, inspectorItem, inspectorItemExpanded = false, setInspectorItem, setInspectorItemExpanded, setTransientInspectorOpen, fromReply = false, setFromReply, returnPointRef, toggleTheme, setTelemetry, hubHost, reviewDiff }: UseInspectorPanelInputs) {
   const reachKind = useHubReach().kind;
   // Before the hub first answers about Claude its status is a placeholder: "checking", not fine.
   const claudeConnection = useClaudeConnection();
@@ -325,6 +327,7 @@ export function useInspectorPanel({ activeWorkspace, activeThread, selectedAgent
         decisionsSource={decisionsSource}
         lessonsSource={lessonsSource}
         outputs={inspectorFiles}
+        pendingTotals={pendingTotals}
         noThread={filesNoThread}
         pendingReviewCount={reviewItems.length}
         telemetry={telemetry}

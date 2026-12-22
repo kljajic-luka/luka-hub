@@ -345,7 +345,7 @@ export function createTurnInputs(
                 data: JSON.stringify({
                   type: "done", agent: reply.agent, text: reply.content, messageId: reply.id,
                   ...(reply.metadata?.questions ? { questions: reply.metadata.questions } : {}),
-                  ...(reply.metadata?.outputs ? { outputs: reply.metadata.outputs } : {})
+                  ...(reply.metadata?.outputs ? { outputs: reply.metadata.outputs, outputTotals: reply.metadata.outputTotals } : {})
                 })
               }
         );

@@ -166,7 +166,7 @@ export function runChatTurn(
     });
   }
 
-  if (!deferredDoneEvent && tracking) emitRaw("outputs", { outputs: finalized.outputs });
+  if (!deferredDoneEvent && tracking) emitRaw("outputs", finalized.files);
   if (deferredDoneEvent) {
     const enrichedDone = {
       ...deferredDoneEvent,
@@ -181,7 +181,7 @@ export function runChatTurn(
       ...(resolvedModel ? { model: resolvedModel } : {}),
       ...(resolvedEffort ? { effort: resolvedEffort } : {}),
       ...(sessionConversationId ? { conversationId: sessionConversationId } : {}),
-      outputs: finalized.outputs,
+      ...finalized.files,
       ...(finalized.questions.length > 0 ? { questions: finalized.questions } : {}),
       ...(latestTodos.length > 0 ? { todos: latestTodos } : {}),
       ...(ci ? { ci } : {}),

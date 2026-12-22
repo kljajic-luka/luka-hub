@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { LayeredContextStore} from "@luka-ai-hub/core";
 import { sanitizeContextUsage, type UsageSignal } from "@luka-ai-hub/core";
+import { replyOutputs } from "@luka-ai-hub/core/runOutputs";
 import { extractHubBaton } from "../../baton.js";
 import type { UsageStatus } from "../../db.js";
 import { extractHubQuestions } from "../../distill.js";
@@ -68,8 +69,8 @@ export function createFinalize(t: TurnEngine): Pick<TurnEngine, "finalizeComplet
         : null;
     let kickoffPlan = kickoffParsed ? toKickoffPlanMeta(kickoffParsed) : null;
 
-    const outputs = opts.adapterIsStub
-      ? []
+    const indexed = opts.adapterIsStub
+      ? { records: [], found: 0 }
       : await indexRunOutputs({
           hubDir,
           db,
@@ -79,6 +80,8 @@ export function createFinalize(t: TurnEngine): Pick<TurnEngine, "finalizeComplet
           messageId,
           agent: opts.agentId
         });
+    const files = replyOutputs(opts.runId, indexed.records, indexed.found, baton?.artifacts);
+    const hasFiles = indexed.records.length > 0;
 
     const safeContextUsage = opts.contextUsage
       ? (sanitizeContextUsage(opts.contextUsage, opts.agentId, opts.contextUsage.model ?? opts.model) ?? undefined)
@@ -97,7 +100,7 @@ export function createFinalize(t: TurnEngine): Pick<TurnEngine, "finalizeComplet
     // A card-only reply (e.g. a turn-card repair, ADR 0041) is still saved so its chip shows.
     const hitLimit = Boolean(opts.errorMsg) && isUsageLimitCode(opts.usageSignal.code) && !opts.personaEngine;
     const stoppedWork = hitLimit ? interruptedWork(opts.toolEvidence, opts.changedFiles) : null;
-    if (threadId && (cleanedText || opts.errorMsg || opts.cancelled || baton || outputs.length)) {
+    if (threadId && (cleanedText || opts.errorMsg || opts.cancelled || baton || hasFiles)) {
       const errorContent =
         opts.errorMsg === "Aborted" && cleanedText.trim()
           ? `${cleanedText}\n\n_(Stopped)_`
@@ -111,7 +114,7 @@ export function createFinalize(t: TurnEngine): Pick<TurnEngine, "finalizeComplet
         metadata: opts.errorMsg
           ? {
               error: opts.errorMsg,
-              ...(outputs.length ? { outputs } : {}),
+              ...(hasFiles ? files : {}),
               ...(opts.errorMsg === "Aborted" && cleanedText.trim()
                 ? { partialText: cleanedText }
                 : {}),
@@ -148,7 +151,7 @@ export function createFinalize(t: TurnEngine): Pick<TurnEngine, "finalizeComplet
                     worktreeBranch: opts.worktreeBranch
                   }
                 : {}),
-              ...(outputs.length > 0 ? { outputs } : {}),
+              ...(hasFiles ? files : {}),
               ...(questions.length > 0 ? { questions } : {}),
               ...(fileRequest ? { fileRequest } : {}),
               ...(opts.activity && opts.activity.length > 0 ? { activity: opts.activity } : {}),
@@ -377,7 +380,7 @@ export function createFinalize(t: TurnEngine): Pick<TurnEngine, "finalizeComplet
       questions,
       baton,
       invalidCard,
-      outputs,
+      files,
       kickoffPlan,
       readmeMarkdown: extractedLanding.readmeMarkdown,
       ledgerRowsMarkdown: extractedLanding.ledgerRowsMarkdown

@@ -13,7 +13,7 @@ mode = "enforce"
 hint = "app.ts only composes the hub; put setup in modules/<x>/setup.ts and routes in modules/<x>/routes.ts (ADR 0070 A8)."
 
 [files."apps/server/src/db.ts"]
-max_lines = 3482
+max_lines = 3473
 mode = "enforce"
 hint = "Place new persistence logic in apps/server/src/infra/db/ or the owning module store (ADR 0070)."
 

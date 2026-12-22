@@ -107,7 +107,7 @@ describe("files by run", () => {
     );
     expect(groups.map((g) => [g.runId, g.title, g.outputs.map((o) => o.id)])).toEqual([
       ["r2", "Draw the practice chart", ["b"]],
-      ["r1", "Report c", ["c", "a"]]
+      ["r1", "Report a", ["a", "c"]]
     ]);
   });
 

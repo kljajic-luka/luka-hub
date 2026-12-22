@@ -917,8 +917,8 @@ const MessageRow = memo(function MessageRow({
       )}
 
       {/* Outputs (screenshots, mockups, reports) */}
-      {outputs.length > 0 && (
-        <RunOutputs outputs={outputs} live={isStreamingThis} artifacts={meta.baton?.artifacts} onOpen={onOpenOutput} />
+      {(outputs.length > 0 || Boolean(meta.outputTotals?.saved)) && (
+        <RunOutputs outputs={outputs} totals={meta.outputTotals} live={isStreamingThis} artifacts={meta.baton?.artifacts} onOpen={onOpenOutput} />
       )}
 
       {proposedLessonsCount > 0 && (

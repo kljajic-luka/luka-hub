@@ -1,3 +1,4 @@
+import type { OutputTotals } from "@luka-ai-hub/core/runOutputs";
 import { classifyStep, replyProgress, trimActivity } from "@luka-ai-hub/core/activity";
 import { acceptCi, parseCi } from "@luka-ai-hub/core/ciEvidence";
 import type {
@@ -234,7 +235,7 @@ export function applyStreamEventToMessage(
   receivedAt = Date.now()
 ): StreamReduceResult {
   if (ev.type === "outputs" && Array.isArray(ev.data.outputs)) {
-    return { msg: { ...msg, metadata: { ...msg.metadata, outputs: ev.data.outputs as RunOutputRecord[] } } };
+    return { msg: { ...msg, metadata: { ...msg.metadata, outputs: ev.data.outputs as RunOutputRecord[], outputTotals: ev.data.outputTotals as OutputTotals | undefined } } };
   }
   if (ev.type === "handoff.seam.prepared") {
     const { syncMode, decisionReason, intent } = ev.data;
@@ -474,7 +475,7 @@ export function applyStreamEventToMessage(
           ...(changedFiles ? { changedFiles } : {}),
           ...(review ? { review } : {}),
           ...(worktreeBranch ? { worktreeBranch } : {}),
-          ...(evOutputs ? { outputs: evOutputs } : {}),
+          ...(evOutputs ? { outputs: evOutputs, outputTotals: ev.data.outputTotals as OutputTotals | undefined } : {}),
           ...(evQuestions ? { questions: evQuestions } : {}),
           ...(evTodos ? { todos: evTodos } : {}),
           ...(evSummary ? { runSummary: evSummary } : {}),

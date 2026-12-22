@@ -1,51 +1,35 @@
+import { partitionOutputs, type OutputTotals, type OutputView } from "@luka-ai-hub/core/runOutputs";
 import type { RunOutputRecord as Output } from "../types.ts";
 import { groupOutputsByRun } from "./contextBreakdown.ts";
-
-export function raster(output: Output) {
-  return output.kind === "image" && /^image\/(png|jpeg|webp)$/i.test(output.mimeType);
-}
-
-export function folder(output: Output) {
-  return output.relPath.slice(0, Math.max(0, output.relPath.lastIndexOf("/")));
-}
 
 function safePath(path: string) {
   return !/[\\\p{Cc}]/u.test(path) && !/^[a-z]:/i.test(path) && path.split("/").every(part => part && !part.startsWith("."));
 }
 
-// The index classifies by extension. Only a manifest AND sibling capture variants
-// establish visual evidence. Never classify every JSON report as a deliverable.
-function evidence(files: Output[]) {
-  const logs = new Set(files.filter(f => f.filename === "shots.json").map(folder));
-  const captures = files.filter(f => logs.has(folder(f)) && raster(f) &&
-    /[-_]\d+[-_](light|dark)(?:[-_]reduced)?\.[^.]+$/i.test(f.filename));
-  const dirs = new Set(captures.map(folder));
-  return new Set([...captures, ...files.filter(f => f.filename === "shots.json" && dirs.has(folder(f)))]);
+/** "2,310 files", "1 image": what a count is of. */
+function counted(n: number, view: OutputView, of = n) {
+  const unit = view === "designs" ? "mockup" : view === "images" ? "image" : "file";
+  return `${n.toLocaleString("en-US")}${of > n ? ` of ${of.toLocaleString("en-US")}` : ""} ${unit}${of === 1 ? "" : "s"}`;
 }
 
-function deliverable(file: Output, artifacts: string[]) {
-  if (artifacts.includes(file.relPath) || artifacts.includes(file.id)) return true;
-  // An indexed HTML mock associated with the reply, or a titled Markdown report.
-  if (file.kind === "mockup") return Boolean(file.messageId) && file.mimeType.startsWith("text/html");
-  return file.kind === "report" && file.mimeType.startsWith("text/markdown") && /^#\s+\S/m.test(file.previewText ?? "");
-}
-
-export function presentRun(files: Output[], artifacts: string[] = []) {
+/**
+ * What a reply draws for one run. With `totals` the reply holds only some of the files, so the
+ * hub's own split and counts apply and the list loads the rest (ADR 0082 decision 6).
+ */
+export function presentRun(files: Output[], artifacts: string[] = [], totals?: OutputTotals) {
   const pending = files.some(f => f.generating);
-  const checks = pending ? new Set<Output>() : evidence(files);
-  const results = files.filter(f => !checks.has(f) && deliverable(f, artifacts));
-  const direct = !pending && results.length <= 3 ? results : [];
-  const collection = files.filter(f => !direct.includes(f));
-  const visual = checks.size > 0 && checks.size === collection.length;
-  const designs = !pending && collection.length > 3 && collection.every(f => f.kind === "mockup" && deliverable(f, artifacts));
-  const count = collection.length;
+  if (pending) return { pending, direct: [], collection: files, totals, label: "Files detected", summary: "Previews after the run" };
+  const split = partitionOutputs(files, artifacts);
+  const { view } = totals ?? split;
+  const direct = totals ? files.filter(f => totals.direct.includes(f.id)) : split.direct;
+  const collection = totals ? files.filter(f => !direct.includes(f)) : split.collection;
   const logs = collection.filter(f => f.filename === "shots.json").length;
-  const label = pending ? "Files detected" : visual ? "Visual checks" : designs ? "Designs" : "Files";
-  const unit = designs ? "mockup" : collection.every(f => f.kind === "image") ? "image" : "file";
-  const summary = pending ? "Previews after the run"
-    : visual ? `${count - logs} screenshot${count - logs === 1 ? "" : "s"} · ${logs} log${logs === 1 ? "" : "s"}`
-    : `${count} ${unit}${count === 1 ? "" : "s"}`;
-  return { pending, direct, collection, label, summary };
+  const label = view === "visual" ? "Visual checks" : view === "designs" ? "Designs" : "Files";
+  const shots = collection.length - logs;
+  const summary = totals ? counted(totals.saved, view, totals.found)
+    : view === "visual" ? `${shots} screenshot${shots === 1 ? "" : "s"} · ${logs} log${logs === 1 ? "" : "s"}`
+    : counted(collection.length, view);
+  return { pending, direct, collection, totals, label, summary };
 }
 
 export function outputRuns(outputs: Output[], live: boolean) {

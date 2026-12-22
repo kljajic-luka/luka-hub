@@ -1,19 +1,23 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { ChevronRight, Files, FileText, FileCode2, X } from "lucide-react";
-import { createContext, lazy, Suspense, useContext, useLayoutEffect, useRef, useState } from "react";
-import { getOutputContentUrl, outputAvailable } from "../api.ts";
+import { folder, raster, type OutputTotals } from "@luka-ai-hub/core/runOutputs";
+import { createContext, lazy, Suspense, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { fetchOutputs, getOutputContentUrl, outputAvailable } from "../api.ts";
 import type { RunOutputRecord as Output } from "../types.ts";
-import { folder, outputRuns, presentRun, raster } from "../utils/outputCollections.ts";
+import { outputRuns, presentRun } from "../utils/outputCollections.ts";
 import { OutputCard } from "./OutputCard.tsx";
 
 const Viewer = lazy(() => import("./OutputPreviewModal.tsx").then(m => ({ default: m.OutputPreviewModal })));
 export const OutputDelete = createContext<((id: string) => Promise<void>) | undefined>(undefined);
 
-export function RunOutputs({ outputs, live, artifacts, onOpen }: {
-  outputs: Output[]; live: boolean; artifacts?: string[]; onOpen: (output: Output) => void;
+export function RunOutputs({ outputs, totals, live, artifacts, onOpen }: {
+  outputs: Output[]; totals?: OutputTotals; live: boolean; artifacts?: string[]; onOpen: (output: Output) => void;
 }) {
-  return outputRuns(outputs, live).map(({ runId, outputs: files }) => {
-    const group = presentRun(files, artifacts);
+  const runs: Array<{ runId: string; outputs: Output[] }> = outputRuns(outputs, live);
+  // The files the reply drew are gone, the rest of the run is still there.
+  if (totals?.saved && !runs.some(r => r.runId === totals.runId)) runs.push({ runId: totals.runId, outputs: [] });
+  return runs.map(({ runId, outputs: files }) => {
+    const group = presentRun(files, artifacts, totals?.runId === runId ? totals : undefined);
     return (
       <div key={runId} className="mt-4 space-y-2.5">
         {group.direct.length > 0 && (
@@ -21,7 +25,7 @@ export function RunOutputs({ outputs, live, artifacts, onOpen }: {
             {group.direct.map(o => <OutputCard key={o.id} output={o} onOpen={onOpen} />)}
           </div>
         )}
-        {group.collection.length > 0 && <Collection group={group} />}
+        {(group.collection.length > 0 || group.totals) && <Collection group={group} />}
       </div>
     );
   });
@@ -37,7 +41,7 @@ function Thumbnail({ file }: { file: Output }) {
 }
 
 export function Collection({ group }: { group: ReturnType<typeof presentRun> }) {
-  const { pending, collection: files, label, summary } = group;
+  const { pending, collection: files, totals, label, summary } = group;
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const photos = pending ? [] : files.filter(f => !f.missing && raster(f)).slice(0, 3);
@@ -58,16 +62,40 @@ export function Collection({ group }: { group: ReturnType<typeof presentRun> }) 
         <ChevronRight aria-hidden className="h-4 w-4 shrink-0 text-fg-3" />
       </button>
       {open && <Suspense fallback={null}>
-        <Panel files={files} label={pending ? "Detected paths" : label} trigger={trigger.current} close={() => setOpen(false)} />
+        <Panel drawn={files} totals={totals} label={pending ? "Detected paths" : label} trigger={trigger.current} close={() => setOpen(false)} />
       </Suspense>}
     </>
   );
 }
 
-function Panel({ files, label, trigger, close }: {
-  files: Output[]; label: string; trigger: HTMLButtonElement | null; close: () => void;
+/** Every saved file of a run whose reply keeps only the ones it draws. */
+function useRunFiles(drawn: Output[], runId: string | undefined) {
+  const [all, setAll] = useState<Output[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    if (!runId) return;
+    let stale = false;
+    setFailed(false);
+    fetchOutputs({ runId }).then(
+      list => { if (!stale) setAll(outputRuns(list, false)[0]?.outputs ?? []); },
+      () => { if (!stale) setFailed(true); }
+    );
+    return () => { stale = true; };
+  }, [runId, attempt]);
+  if (!runId) return { files: drawn };
+  return { files: all ?? [], loading: !all && !failed, retry: failed ? () => setAttempt(n => n + 1) : undefined };
+}
+
+function Panel({ drawn, totals, label, trigger, close }: {
+  drawn: Output[]; totals?: OutputTotals; label: string; trigger: HTMLButtonElement | null; close: () => void;
 }) {
   const remove = useContext(OutputDelete);
+  const pending = Boolean(drawn[0]?.generating);
+  const { files, loading, retry } = useRunFiles(drawn, pending ? undefined : totals?.runId);
+  const shown = pending ? drawn.length : totals?.saved ?? 0;
+  const cut = totals && totals.found > shown
+    ? `The first ${shown.toLocaleString("en-US")} of ${totals.found.toLocaleString("en-US")} files.${pending ? "" : " The rest are in the run's folder."}` : "";
   const [selected, select] = useState<string | null>(null);
   const [error, setError] = useState("");
   const origin = useRef<HTMLElement | null>(null);
@@ -100,7 +128,10 @@ function Panel({ files, label, trigger, close }: {
     </div>
     {error && <p role="alert" className="px-4 pt-2 text-ui text-fg-2">{error}</p>}
     <div ref={list} tabIndex={-1} className="min-h-0 space-y-2 overflow-y-auto overscroll-contain p-4">
-      {files[0]?.generating && <p className="text-ui text-fg-2">Paths may change. Previews appear after the run.</p>}
+      {(pending || cut) && <p className="text-ui text-fg-2">{[pending && "Paths may change. Previews appear after the run.", cut].filter(Boolean).join(" ")}</p>}
+      {loading && <p role="status" className="text-ui text-fg-2">Loading files…</p>}
+      {retry && <div role="alert" className="flex items-center gap-2 text-ui text-fg-2">Couldn’t load the files.
+        <button type="button" className="btn btn-sm hit-44" onClick={retry}>Try again</button></div>}
       {files.map((file, i) => (
         <div key={file.relPath}>
           {(!i || folder(file) !== folder(files[i - 1]!)) && (folder(file) || i > 0) &&

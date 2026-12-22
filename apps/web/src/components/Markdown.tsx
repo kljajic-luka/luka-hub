@@ -21,6 +21,7 @@ import {
   looksLikeMarkdownFilePath,
   stripLineSuffix
 } from "../utils/markdownFile.ts";
+import { isOutputHref, isOutputPathText } from "../utils/outputLinks.ts";
 import { CommandPanel, RunButton, RunCommandContext, useCommandRun } from "./thread/CommandRun.tsx";
 
 /** Set inside fenced code so the inline-code path chip never fires there. */
@@ -80,8 +81,9 @@ function resolveWorkspaceFileLink(
   worktreePath?: string | null,
   workspacePath?: string | null
 ): { absPath: string; relPath: string; lineLabel?: string } | null {
-  if (!href.startsWith("file://")) return null;
-  const raw = href.slice("file://".length);
+  const isFileUrl = href.startsWith("file://");
+  if (!isFileUrl && !isOutputHref(href)) return null;
+  const raw = isFileUrl ? href.slice("file://".length) : href;
   const [pathPart, hashPart] = raw.split("#");
   if (!pathPart) return null;
   let absPath = pathPart;
@@ -166,15 +168,16 @@ function InlineCode({
 }) {
   const inPre = useContext(InPreContext);
   const text = textOf(children);
-  if (!inPre && !className && onOpen && looksLikeMarkdownFilePath(text)) {
-    const clean = stripLineSuffix(text.trim());
+  const outputPath = isOutputPathText(text.trim());
+  if (!inPre && !className && onOpen && (outputPath || looksLikeMarkdownFilePath(text))) {
+    const clean = outputPath ? text.trim().replace(/^file:\/\//, "") : stripLineSuffix(text.trim());
     const resolved = clean.startsWith("/")
       ? resolveWorkspaceFileLink(`file://${clean}`, worktreePath, workspacePath)
       : { absPath: clean, relPath: clean.replace(/^\.\//, "") };
     if (resolved) {
       return (
         <FileChip
-          label={text.trim()}
+          label={outputPath ? resolved.relPath.split("/").pop()! : text.trim()}
           title={`Open ${resolved.relPath}`}
           onClick={() => onOpen(resolved.relPath, resolved.absPath)}
         />

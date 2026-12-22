@@ -6,11 +6,16 @@ import { ApiError, apiJson, buildHeaders, getSavedToken, readErrorText } from ".
 export async function fetchOutputs(opts: {
   workspaceId?: string;
   threadId?: string;
+  runId?: string;
+  /** One file, by its path in the run's folder. */
+  path?: string;
   kind?: RunOutputKind;
 }): Promise<RunOutputRecord[]> {
   const params = new URLSearchParams();
   if (opts.workspaceId) params.set("workspaceId", opts.workspaceId);
   if (opts.threadId) params.set("threadId", opts.threadId);
+  if (opts.runId) params.set("runId", opts.runId);
+  if (opts.path) params.set("path", opts.path);
   if (opts.kind) params.set("kind", opts.kind);
   const data = await apiJson<{ outputs: RunOutputRecord[] }>(`/api/outputs?${params.toString()}`);
   return data.outputs;

@@ -346,7 +346,7 @@ export function registerChatRoute({ app }: Pick<SharedRouteDeps, "app">, d: Turn
           target.worktreeBranch ??
           rawResponse.worktreeBranch,
         persona: personaMeta ?? rawResponse.persona,
-        outputs: finalized.outputs,
+        ...finalized.files,
         ...(finalized.questions.length > 0 ? { questions: finalized.questions } : {})
       };
       return c.json({ route, response, ...(handoff?.payload ? { handoff: handoff.payload } : {}) }, response.error ? 502 : 200);
