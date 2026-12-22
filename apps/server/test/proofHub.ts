@@ -7,6 +7,9 @@ import { RepoHubStore, type AgentAdapter, type AgentEvent, type AgentId, type Ag
 import { CodeCopies, type CopyPlan } from "../src/modules/proof/copy.js";
 import { createAppServer, type AppServerDeps } from "../src/server.js";
 
+// Each check here starts about 40 processes. They let the other test files of a whole run go first.
+os.setPriority(15);
+
 /** A hub with one small project and one fake engine, for the hub-run check (ADR 0081). */
 type Work = (req: AgentRequest) => Promise<void> | void;
 class Agent implements AgentAdapter {

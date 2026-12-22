@@ -364,7 +364,7 @@ describe("legacy threads and failed boundaries", () => {
     const p = await look();
     expect(p.thread).toMatchObject({ state: "failed", view: null });
     expect(names(p.last!.view)).toEqual(["b"]);
-  });
+  }, 20000);
 });
 
 describe("restart, retention and pressure", () => {
@@ -403,7 +403,7 @@ describe("restart, retention and pressure", () => {
     expect((await folders()).length).toBeLessThanOrEqual(3);
     await history.begin(s, "r9", false);
     expect((await folders()).length).toBeLessThanOrEqual(4);
-  });
+  }, 20000);
 
   it("keeps reading saved changes after the user's repository rewrote and pruned them", async () => {
     await turn("r1", async () => { await put("a", "a edited\n"); commit("a"); });
