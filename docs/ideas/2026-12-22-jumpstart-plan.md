@@ -76,16 +76,24 @@ Stopping at B saves only slice 09. So at gate A Luka chooses whether the run wit
 
 **What it cannot see.** For an existing project the hub trusts the command's exit code. If that command skips something quietly, so does the proof. A change to a file Git ignores (`.env`, `node_modules`, a local database) does not change the state.
 
-**Which projects can be Proven.** Node with npm, and plain shell scripts (Luka, 2026-12-22; ADR 0081). A green check that starts another kind of tool is Unchecked and says which one. The hub reads this from the scripts of the check, so a tool or a script that is started in a hidden way is missed: from inside a test, from a package, by a name put together while it runs or kept in another file, through `find -exec` or `$(ls)`, or without a file ending behind a helper function. Such a check can be Proven although it uses another tool, and a change to such a script does not say Check changed.
+**Which projects can be Proven.** Node with npm, and plain shell scripts (Luka, 2026-12-22; ADR 0081). A green check that starts another kind of tool is Unchecked and says which one, and so is every project whose lockfile belongs to pnpm, Yarn or Bun. The hub reads this from the scripts of the check, so a tool or a script that is started in a hidden way is missed: from inside a test, from a package, by a name put together while it runs or kept in another file, through `find -exec` or `$(ls)`, or without a file ending behind a helper function. Such a check can be Proven although it uses another tool, and a change to such a script does not say Check changed.
 
-Four reviews tried to get a false Proven. What they found is closed, except for these known limits:
+Five reviews tried to get a false Proven. What they found is closed, except for these known limits:
 
 - A check that is written to pass: one that swallows its own errors, or that moves its tests away, puts them back and then writes into that folder.
 - A development server that is already open, when neither the check's scripts nor the Playwright or Cypress settings it uses name the port, for example a port that stands only in a test file. If they do name it, the run is refused and says which port. The hub also sets `CI`, so Playwright does not share a server.
 - A command that `npm link` made in the main folder, when the check calls it by its name. It runs the main folder's code.
 - Containers a check leaves running, and a process that changed to another folder and went into the background. Everything else a check leaves running is ended.
 - Code that a tool writes inside an installed package. It stays with the package, so a check that does not write it again tests the older one. The hidden folders beside the packages, like Prisma's client in `node_modules/.prisma`, are left out with the other generated files.
+- A workspace that got another name in its `package.json`, while another one still asks for the old name. The installed links keep the old name.
 - An ignored file that the check already used when Luka confirmed it. It stays, although a fresh copy of the code would not have it. When it changes, the state says Check changed.
+
+Some good code does not get Proven, which is the safe side:
+
+- **Files that `npm install` makes** through the project's own `postinstall`, such as `.nuxt/` or a Prisma client. The hub does not install, so the check is Unchecked until it makes them itself.
+- **A check that writes a committed file again,** also with the same content, such as a generated client or a committed `dist/`. The result is void, because the hub cannot tell this from a check that changes the code. Only npm's lockfiles are compared by content.
+- **A check that asks for a clean `git status`.** New and changed files are staged in the copy, not committed, so a check of what changed still finds them.
+- **Git submodules.** The hub cannot read such code yet and says so.
 
 `CI=true` has a price: with a dev server open on the same port, a Playwright check is Failed or refused and says that the port is used. The starter of slice 05 should pick a free port.
 
