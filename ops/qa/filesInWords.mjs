@@ -9,7 +9,7 @@ import { pngOf } from "./live-pictures.mjs";
  * names its files in the sentences about them, streamed a few letters at a time.
  */
 
-const LOOKS = {
+export const LOOKS = {
   Lagoon: { sky: [196, 232, 234], sea: [38, 120, 142], sun: [250, 236, 200], pad: [224, 242, 243] },
   Dusk: { sky: [27, 17, 33], sea: [54, 28, 56], sun: [242, 176, 111], pad: [84, 58, 78] },
   Meadow: { sky: [244, 238, 214], sea: [118, 158, 84], sun: [243, 200, 92], pad: [238, 243, 220] }
@@ -17,7 +17,7 @@ const LOOKS = {
 const mix = (a, b, t) => a.map((v, i) => Math.round(v + (b[i] - v) * t));
 
 /** A phone screen, or a wide page, with a sun, hills and pads. Plain enough to draw by hand. */
-function screen({ sky, sea, sun, pad }, width, height) {
+export function screen({ sky, sea, sun, pad }, width, height) {
   const phone = height > width;
   const unit = width / (phone ? 10 : 24);
   const pads = phone ? [[0.7, 13, 8.6, 4], [0.7, 17.6, 4, 3], [5.3, 17.6, 4, 3]] : [[1.5, 8.6, 6, 3], [8.2, 8.6, 6, 3], [14.9, 8.6, 7.6, 3]];
