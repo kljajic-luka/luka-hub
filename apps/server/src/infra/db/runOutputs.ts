@@ -7,8 +7,9 @@ import { randomUUID } from "node:crypto";
  *
  * Owner: the hub's database. The copies of each version live in the run's folder and are made and
  * removed by `apps/server/src/runFiles/`. The added columns are nullable: a row without a version
- * was saved with `filesInReply` off and is served from the run's own file. Rollback: an older hub
- * ignores the columns and the second table.
+ * was saved with `filesInReply` off and is served from the run's own file. `still` is 1 when the
+ * current version has a small picture, 0 when it cannot have one. Rollback: an older hub ignores
+ * the columns and the second table.
  */
 export type RunOutputKind = "image" | "mockup" | "report" | "file";
 
@@ -32,6 +33,17 @@ export interface RunOutputRecord {
   /** Counts up from 1 each time the file changes. Not set: the hub keeps no copy of it. */
   version?: number;
   /** Of a picture that was opened, upright. */
+  width?: number;
+  height?: number;
+  /** This version has a small picture, or cannot have one. Not set: nobody knows yet. */
+  still?: boolean;
+  /** The average colour of that picture, #rrggbb. */
+  tint?: string;
+}
+
+/** What is known once a small picture was made. */
+export interface RunOutputStill {
+  tint: string | null;
   width?: number;
   height?: number;
 }
@@ -83,11 +95,13 @@ interface RunOutputRow {
   content_hash: string | null;
   width: number | null;
   height: number | null;
+  still: number | null;
+  tint: string | null;
 }
 
 const MAX_EARLIER_VERSIONS = 5;
 const COLUMNS = `id, run_id, workspace_id, thread_id, message_id, agent, kind, title, filename, rel_path,
-  mime_type, size_bytes, preview_text, created_at, version, content_hash, width, height`;
+  mime_type, size_bytes, preview_text, created_at, version, content_hash, width, height, still, tint`;
 
 const VERSIONS_SCHEMA = `
   CREATE TABLE IF NOT EXISTS run_output_versions (
@@ -119,7 +133,9 @@ function toRecord(row: RunOutputRow): RunOutputRecord {
     previewText: row.preview_text ?? null,
     createdAt: row.created_at,
     ...(row.version ? { version: Number(row.version) } : {}),
-    ...(row.width && row.height ? { width: Number(row.width), height: Number(row.height) } : {})
+    ...(row.width && row.height ? { width: Number(row.width), height: Number(row.height) } : {}),
+    ...(row.still === null ? {} : { still: Boolean(row.still) }),
+    ...(row.tint ? { tint: row.tint } : {})
   };
 }
 
@@ -129,7 +145,7 @@ export function migrateRunOutputs(
   ensureColumn: (table: string, column: string, definition: string) => unknown,
   withWriteTx: <T>(fn: () => T) => T
 ): void {
-  for (const column of ["version", "width", "height"]) ensureColumn("run_outputs", column, "INTEGER");
+  for (const column of ["version", "width", "height", "still"]) ensureColumn("run_outputs", column, "INTEGER");
   for (const column of ["content_hash", "tint"]) ensureColumn("run_outputs", column, "TEXT");
   db.exec(VERSIONS_SCHEMA);
   const unique = db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_outputs_run_path'`).get();
@@ -223,11 +239,27 @@ export class RunOutputStore {
         `DELETE FROM run_output_versions WHERE output_id = ? AND version < ? RETURNING version`
       ).all(id, version - MAX_EARLIER_VERSIONS) as Array<{ version: number }>;
       this.db.prepare(
-        `UPDATE run_outputs SET version = ?, content_hash = ?, size_bytes = ?, width = ?, height = ?, preview_text = ?, kind = ?, tint = NULL
+        `UPDATE run_outputs SET version = ?, content_hash = ?, size_bytes = ?, width = ?, height = ?, preview_text = ?, kind = ?, still = NULL, tint = NULL
          WHERE id = ?`
       ).run(version, input.contentHash, input.sizeBytes, input.width ?? null, input.height ?? null, input.previewText ?? null, input.kind, id);
       place(id, version);
       return { record: this.get(id)!, dropped: dropped.map((d) => Number(d.version)) };
+    });
+  }
+
+  /**
+   * Notes the small picture of a version, or that it cannot have one. `place` puts it where it
+   * belongs, inside the transaction, so a file that went meanwhile leaves none behind. Returns
+   * the file as it is now, or null when the hub no longer keeps that version.
+   */
+  setStill(id: string, version: number, still: RunOutputStill | null, place: () => void): RunOutputRecord | null {
+    return this.withWriteTx(() => {
+      if (!this.version(id, version)) return null;
+      if (still) place();
+      this.db.prepare(
+        `UPDATE run_outputs SET still = ?, tint = ?, width = COALESCE(?, width), height = COALESCE(?, height) WHERE id = ? AND version = ?`
+      ).run(still ? 1 : 0, still?.tint ?? null, still?.width ?? null, still?.height ?? null, id, version);
+      return this.get(id);
     });
   }
 

@@ -1,16 +1,36 @@
 import fs from "node:fs/promises";
-import type { HubDatabase, RunOutputKind } from "../../db.js";
+import type { HubDatabase, RunOutputKind, RunOutputRecord } from "../../db.js";
 import type { SharedRouteDeps } from "../../infra/context.js";
 import { fileBody } from "../../infra/fileBody.js";
 import { HttpError } from "../../infra/http.js";
 import { markMissingOutputs, outputFileState, resolveOutputFilePath } from "../../outputs.js";
 import type { RunFiles } from "../../runFiles/service.js";
 
+/** For what an agent made and a browser runs. */
+const SANDBOX = "sandbox allow-scripts; default-src 'self' 'unsafe-inline' data: blob:;";
+
 export function registerOutputRoutes(
   { app, hubDir }: Pick<SharedRouteDeps, "app" | "hubDir">,
   db: Pick<HubDatabase, "listRunOutputs" | "getRunOutput" | "deleteRunOutput" | "runOutputs">,
-  runFiles: Pick<RunFiles, "copyOf" | "dropCopies">
+  runFiles: Pick<RunFiles, "copyOf" | "dropCopies" | "stillOf">
 ): void {
+  /** The record a URL names, and its path in the run's folder. */
+  async function servable(id: string): Promise<{ record: RunOutputRecord; absPath: string }> {
+    const record = db.getRunOutput(id);
+    if (!record) throw new HttpError(404, `Unknown output: ${id}`);
+    let absPath: string;
+    try {
+      absPath = resolveOutputFilePath(hubDir, record);
+    } catch {
+      throw new HttpError(403, "Output path is outside the run outputs directory");
+    }
+    // Every folder on the way must still be a real one inside the run's outputs, not a link.
+    const state = await outputFileState(hubDir, record);
+    if (state === "protected") throw new HttpError(403, "Output must be a regular file");
+    if (state === "absent") throw new HttpError(404, "Output file not found on disk");
+    return { record, absPath };
+  }
+
   app.get("/api/outputs", async (c) => {
     const workspaceId = c.req.query("workspaceId") || undefined;
     const threadId = c.req.query("threadId") || undefined;
@@ -33,20 +53,7 @@ export function registerOutputRoutes(
 
   app.get("/api/outputs/:id/content", async (c) => {
     const id = c.req.param("id");
-    const record = db.getRunOutput(id);
-    if (!record) {
-      throw new HttpError(404, `Unknown output: ${id}`);
-    }
-    let absPath: string;
-    try {
-      absPath = resolveOutputFilePath(hubDir, record);
-    } catch {
-      throw new HttpError(403, "Output path is outside the run outputs directory");
-    }
-    // Every folder on the way must still be a real one inside the run's outputs, not a link.
-    const state = await outputFileState(hubDir, record);
-    if (state === "protected") throw new HttpError(403, "Output must be a regular file");
-    if (state === "absent") throw new HttpError(404, "Output file not found on disk");
+    const { record, absPath } = await servable(id);
     // `v` names one version, and what it answers never changes. Without it the answer is the file
     // as the hub last saved it, which a page must ask for again.
     const asked = c.req.query("v");
@@ -63,15 +70,29 @@ export function registerOutputRoutes(
       "cache-control": !kept ? "private, max-age=3600" : asked && copy ? "private, max-age=31536000, immutable" : "private, no-cache",
       ...(copy ? { etag: `"${kept!.contentHash}"` } : {})
     };
-    if (record.mimeType.startsWith("text/html") || record.mimeType.startsWith("image/svg+xml")) {
-      headers["content-security-policy"] =
-        "sandbox allow-scripts; default-src 'self' 'unsafe-inline' data: blob:;";
-    }
+    if (record.mimeType.startsWith("text/html") || record.mimeType.startsWith("image/svg+xml")) headers["content-security-policy"] = SANDBOX;
     try {
       return await fileBody(c.req.raw, copy ?? absPath, headers);
     } catch {
       throw new HttpError(404, "Output file not found on disk");
     }
+  });
+
+  // The small picture of one version, for a tile (ADR 0082). Until it is made a picture answers
+  // with itself, and nobody keeps that answer. A design without one is a 404: its tile is a title.
+  app.get("/api/outputs/:id/still", async (c) => {
+    const { record } = await servable(c.req.param("id"));
+    const version = db.runOutputs.version(record.id, Number(c.req.query("v")))?.version;
+    const still = version ? await runFiles.stillOf(record, version) : null;
+    const copy = version && !still && record.kind === "image" ? await runFiles.copyOf(record, version) : null;
+    const answer = still ?? (copy ? { path: copy, mime: record.mimeType } : null);
+    if (!answer) return c.json({ error: "This file has no small picture" }, 404, { "cache-control": "private, no-store" });
+    return fileBody(c.req.raw, answer.path, {
+      "content-type": answer.mime,
+      "x-content-type-options": "nosniff",
+      "content-security-policy": SANDBOX,
+      "cache-control": still ? "private, max-age=31536000, immutable" : "private, no-store"
+    });
   });
 
   app.delete("/api/outputs/:id", async (c) => {

@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import type { RunOutputRecord as Output, ThreadMessage } from "../src/types.ts";
 import { RunOutputs } from "../src/components/RunOutputs.tsx";
-import { fetchOutputText, getOutputContentUrl, outputAvailable } from "../src/shared/api/outputs.ts";
+import { fetchOutputText, getOutputContentUrl, getOutputStillUrl, outputAvailable } from "../src/shared/api/outputs.ts";
 import { outputRuns, presentRun, withPendingOutputs, withRunOutputs } from "../src/utils/outputCollections.ts";
 import { applyStreamEventToMessage } from "../src/utils/streamReducer.ts";
 
@@ -111,6 +111,29 @@ describe("run output collections", () => {
     expect(render([{ ...first, version: 2 }], true)).toContain("/content?v=2");
     // Saved without versions, or with the switch off: the URL is what it always was.
     expect(getOutputContentUrl({ id: "a b" })).toBe("/api/outputs/a%20b/content");
+  });
+
+  it("draws the small copy on a tile, and the picture itself until there is one", () => {
+    const url = (changes: Partial<Output>) => getOutputStillUrl(file("a.png", changes));
+    const [small, whole] = ["/api/outputs/a.png/still?v=2", "/api/outputs/a.png/content?v=2"];
+    expect(url({ version: 2, state: "ready" })).toBe(whole);
+    expect(url({ version: 2, state: "ready", still: true })).toBe(small);
+    expect(url({ version: 2, still: false })).toBe(whole);
+    // A reply that was saved before the copy was made: the hub answers with what it has.
+    expect(url({ version: 2 })).toBe(small);
+    expect(url({ version: 2, mimeType: "image/svg+xml" })).toBe(whole);
+    // The switch is off: nothing changes.
+    expect(url({})).toBe("/api/outputs/a.png/content");
+    const design = { kind: "mockup", mimeType: "text/html; charset=utf-8" } as const;
+    expect([{}, { version: 2, still: false }, { version: 2, state: "ready" as const }].map((o) => url({ ...design, ...o }))).toEqual([null, null, null]);
+    expect(url({ ...design, version: 2 })).toBe(small);
+    expect(url({ kind: "report", mimeType: "text/markdown", version: 2 })).toBeNull();
+  });
+
+  it("gives a design its poster, and leaves one without versions as it was", () => {
+    const poster = render([{ ...mock(1), version: 1, still: true }]);
+    expect(poster).toContain('src="/api/outputs/v1.html/still?v=1"');
+    for (const without of [mock(1), { ...mock(1), version: 1, still: false }]) expect(render([without])).not.toMatch(/<img|h-40/);
   });
 
   it("adds what a live event names, and lets the last event replace the run", () => {

@@ -129,18 +129,24 @@ export async function listOutputPaths(root: string): Promise<string[]> {
   return found.sort(compareOutputPaths);
 }
 
+/** The first bytes of a file that is no link. */
+export async function readStart(absPath: string, length: number): Promise<Buffer> {
+  const file = await fs.open(absPath, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    const { buffer, bytesRead } = await file.read(Buffer.alloc(length), 0, length, 0);
+    return buffer.subarray(0, bytesRead);
+  } finally {
+    await file.close();
+  }
+}
+
 /** The first lines of a report. Reads only its start: a log can be hundreds of megabytes. */
 export async function readPreview(absPath: string): Promise<string | null> {
-  let file;
   try {
-    file = await fs.open(absPath, constants.O_RDONLY | constants.O_NOFOLLOW);
-    const { buffer, bytesRead } = await file.read(Buffer.alloc(PREVIEW_READ_BYTES), 0, PREVIEW_READ_BYTES, 0);
-    const text = buffer.toString("utf8", 0, bytesRead).trim();
+    const text = (await readStart(absPath, PREVIEW_READ_BYTES)).toString("utf8").trim();
     return text.length > MAX_REPORT_PREVIEW_CHARS ? `${text.slice(0, MAX_REPORT_PREVIEW_CHARS - 3)}...` : text;
   } catch {
     return null;
-  } finally {
-    await file?.close();
   }
 }
 

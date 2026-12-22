@@ -1,7 +1,8 @@
 import { raster } from "@luka-ai-hub/core/runOutputs";
 import { Check, Copy, FileCode2, FileText, Image as ImageIcon, Paperclip } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { fetchOutputText, getOutputContentUrl, outputAvailable } from "../api.ts";
+import { fetchOutputText } from "../api.ts";
+import { Still } from "../features/files/index.ts";
 import type { RunOutputRecord } from "../types.ts";
 import { copyToClipboard } from "../utils/format.ts";
 import { copyOutputToClipboard, isTextCopyableOutput } from "../utils/outputCopy.ts";
@@ -28,10 +29,11 @@ export function OutputCard({ output, compact = false, onOpen }: OutputCardProps)
     };
   }, []);
 
-  const url = getOutputContentUrl(output);
   const state = output.generating ? "generating" : output.missing ? "missing" : "done";
   const ready = state === "done";
   const status = output.generating ? "Generating" : output.missing ? "File unavailable" : "Open";
+  // A design saved without versions, or one that cannot be drawn, is its title.
+  const poster = output.kind === "mockup" && Boolean(output.version) && output.still !== false;
   const name = compact ? output.relPath : output.filename;
   const copyable = ready && isTextCopyableOutput(output);
   const Icon =
@@ -83,15 +85,15 @@ export function OutputCard({ output, compact = false, onOpen }: OutputCardProps)
         onClick={event => onOpen(output, event.currentTarget)}
         className="flex w-full flex-col text-left"
       >
-        {output.kind === "image" && !compact && (
+        {(output.kind === "image" || poster) && !compact && (
           <div className="relative flex h-40 w-full items-center justify-center overflow-hidden bg-surface-canvas">
-            {ready && <img
-              onError={() => void outputAvailable(output.id)}
-              src={url}
+            {ready && <Still
+              output={output}
               alt={output.title}
-              loading="lazy"
-              className="h-full w-full object-contain transition-transform duration-[var(--dur-select)] ease-[var(--ease-out)] group-hover:scale-[1.02]"
-            />}
+              className={`h-full w-full ${poster ? "object-cover object-top" : "object-contain"} transition-transform duration-[var(--dur-select)] ease-[var(--ease-out)] group-hover:scale-[1.02]`}
+            >
+              {poster && <Icon aria-hidden className="h-6 w-6 text-fg-3" />}
+            </Still>}
           </div>
         )}
 
@@ -103,13 +105,7 @@ export function OutputCard({ output, compact = false, onOpen }: OutputCardProps)
 
         <div className={`flex w-full items-center gap-2.5 py-2.5 pl-3.5 ${copyable ? "pr-12" : "pr-3.5"}`}>
           {raster(output) && ready && compact ? (
-            <img
-              onError={() => void outputAvailable(output.id)}
-              src={url}
-              alt={output.title}
-              loading="lazy"
-              className="h-9 w-9 shrink-0 rounded-md bg-surface-canvas object-cover"
-            />
+            <Still output={output} alt={output.title} className="h-9 w-9 shrink-0 rounded-md bg-surface-canvas object-cover" />
           ) : (
             <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-surface-raised text-fg-2">
               <Icon className="h-4 w-4" />

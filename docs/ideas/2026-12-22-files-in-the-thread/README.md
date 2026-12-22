@@ -1,6 +1,6 @@
 # Files in the thread
 
-2026-12-22 · Claude Opus 5.6 with Luka · Decided in [ADR 0082](../../adr/0082-files-in-the-reply.md) · Slices 01 and 02 are built, 02 behind the switch, the design is not
+2026-12-22 · Claude Opus 5.6 with Luka · Decided in [ADR 0082](../../adr/0082-files-in-the-reply.md) · Slices 01 to 03 are built, 02 and 03 behind the switch, the design is not
 
 Open [mock.html](mock.html) in a browser. The first tab is the chosen design, the other three are the studies. "Play the turn" shows files arriving while the agent works. All files, names and numbers inside the mock are samples.
 
@@ -10,7 +10,7 @@ Open [mock.html](mock.html) in a browser. The first tab is the chosen design, th
 
 ## What was wrong before slice 01
 
-Checked on 2026-12-22 in the code and on the run from Luka's screenshot, then reproduced in a scratch hub: none of nine kinds of link opened. Slice 01 fixed the first three rows. Slice 02 solved the fourth behind the switch, and the content route now answers range requests. The rest is still open.
+Checked on 2026-12-22 in the code and on the run from Luka's screenshot, then reproduced in a scratch hub: none of nine kinds of link opened. Slice 01 fixed the first three rows. Slice 02 solved the fourth and slice 03 the fifth behind the switch, and the content route now answers range requests. The rest is still open.
 
 | What Luka sees | Why |
 |---|---|
@@ -72,7 +72,19 @@ A full stop after a file name never wraps to the next line alone. A missing file
 
 **Content route.** Streams, answers range requests, and every URL carries the version. A version never changes, so it is cached for good.
 
-**Still pictures.** Pictures go through the reader that attachments already use (`apps/server/src/attachments/images.ts`), which runs isolated with limits. HTML needs a page renderer: slice 03 measures the Mac's own WebKit against the installed Chrome on a 22 MB file. Offline, one at a time, 10 seconds at most. When it fails, the tile shows the title.
+**Still pictures.** Built in slice 03 (`apps/server/src/runFiles/stills.ts`). Each version of a picture gets a copy of at most 150 KB, and each HTML design a poster, both from the hub's own copy and beside the run: two pictures at once, one poster at a time, 10 seconds at most. The original stays the answer until the copy is there. When a poster fails, the tile shows the title.
+
+Measured on 2026-12-22 with a design of 22.8 MB, one renderer at a time:
+
+| Renderer | Time | Memory | Offline |
+|---|---|---|---|
+| Installed Chrome, in the Mac's sandbox | 1.2 s | about 1.1 GB, shared parts counted twice | Yes. Without that sandbox a WebRTC packet left |
+| WebKit's `WKWebView` | 1.0 s | 0.4 GB | No. It draws in helper processes outside the sandbox: a navigation, a connection and a WebRTC packet left |
+| WebKit's older `WebView` | 0.9 s | 0.4 GB | **Yes.** One process, so the sandbox holds for the page too |
+
+The older `WebView` is chosen: nothing to install, one process with hard limits, and it drew grid, `:has`, container queries, filters, canvas and WebGL like Chrome. It flattens perspective a little. Apple calls it deprecated. When a macOS drops it, designs show their title until another renderer is chosen, and Chrome in the sandbox is the measured second choice.
+
+In a run of 100 pictures of 3 MB the files are ready as fast as without small copies (median 2.1 s), the last copy is there 3.6 s after the last file, and a tile loads 132 KB instead of 3.1 MB.
 
 **Web.** A new `apps/web/src/features/files/`. One pure function turns the reply's text and the run's files into a list of placements, with tests for every rule above. The figure, the file name, the queue, the wall and the stage only draw that list. `OutputCard`, `RunOutputs` and `OutputPreviewModal` go in the last slice.
 
@@ -86,7 +98,7 @@ One pull request each. Slices 02 to 08 sit behind one switch, `filesInReply`, of
 |---|---|---|---|
 | 01 | **Every file opens.** Links in a reply open the run's own files. No silent cap, root files first, real totals | Built 2026-12-22. The 106-file run shows 106, and all six links open. No switch: this is a fix | |
 | 02 | **Ready during the run.** Ready check, versions in place, streaming content route | Built 2026-12-22, switch off. A picture reaches the browser within 2 s of being written, and a half-written file never does | |
-| 03 | **Still pictures.** Small copies, HTML posters, size and tint | A 22 MB design has a poster, a 3 MB picture loads as under 150 KB | No renderer passes offline: designs show their title instead |
+| 03 | **Still pictures.** Small copies, HTML posters, size and tint | Built 2026-12-22, switch off. A 22 MB design has a poster, a 3 MB picture loads as under 150 KB | No renderer passes offline: designs show their title instead |
 | 04 | **In the words.** Placement rules, file names, figures, queue, the last line and the wall | Every rule has a test, and nothing moves when a picture loads | |
 | 05 | **While it works.** The growing row, and the move into the reply | No layout shift, no duplicate, correct after a reconnect | |
 | 06 | **The stage.** Right slot, kept place, versions, before and after | The clicked picture stays within 2 px, the draft is untouched | |

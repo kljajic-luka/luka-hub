@@ -36,7 +36,9 @@ export function createHubServices(deps: AppServerDeps) {
   const { tidyFrameContext, tidyIndexFor } = createTidyFrame({ db, hubDir });
   const voice = createVoiceModule({ hubDir, transcriber: deps.transcriber, retentionMs: deps.voiceRetentionMs });
   const files = createAttachmentServices(deps, db, hubDir);
-  const runFiles = createRunFiles({ hubDir, db, filesInReply: Boolean(deps.filesInReply), imageTools: deps.attachmentsStorage?.imageTools });
+  const runFiles = createRunFiles({
+    hubDir, db, filesInReply: Boolean(deps.filesInReply), imageTools: deps.attachmentsStorage?.imageTools, stillTools: deps.stillTools
+  });
   db.walkCaptures.failStaleRuns();
   const changes = createChangeServices(deps, db, hubDir);
   const { writers, watches } = changes;
@@ -164,6 +166,7 @@ export function createHubServices(deps: AppServerDeps) {
   const stop = () => {
     voice.close();
     files.stopAttachments();
+    runFiles.close();
     brainServices.stopBrain();
     changes.stopChanges();
   };

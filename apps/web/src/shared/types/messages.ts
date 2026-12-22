@@ -31,6 +31,10 @@ export interface RunOutputRecord {
   version?: number;
   width?: number;
   height?: number;
+  /** The hub has a small picture of this version, or cannot make one. Not set: not known yet. */
+  still?: boolean;
+  /** The average colour of that picture, #rrggbb. */
+  tint?: string;
 }
 
 export interface FileChangeSummary {

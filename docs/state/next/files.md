@@ -1,26 +1,27 @@
-Files 03 (ADR 0082): still pictures. Small copies, a poster for an HTML design, size and tint, behind the switch that is off. A 22 MB design has a poster, a 3 MB picture loads as under 150 KB. Opus 5.6 high. Kickoff below.
+Files 04 (ADR 0082): in the words. A file name in a reply is the file, and each file is drawn once under the first paragraph about it. Queue, last line and wall, behind the switch that is off. Every rule has a test, nothing moves on load. Opus 5.6 high. Kickoff below.
 
-Session title: Files 03 · Still pictures
+Session title: Files 04 · In the words
 Section: 9 · Files
 
-Start from fresh `origin/main` in a worktree. Read ADR 0082, "How it is built" (Still pictures) in `docs/ideas/2026-12-22-files-in-the-thread/README.md`, `apps/server/src/runFiles/service.ts`, `apps/server/src/runFiles/copies.ts`, `apps/server/src/infra/db/runOutputs.ts`, `apps/server/src/attachments/images.ts`, `apps/server/src/modules/attachments/outputRoutes.ts` and their tests.
+Start from fresh `origin/main` in a worktree. Read ADR 0082, "Where it appears" and "How it is built" (Web) in `docs/ideas/2026-12-22-files-in-the-thread/README.md`, open `mock.html` there (first tab), then `packages/core/src/runOutputs.ts`, `apps/web/src/utils/outputLinks.ts`, `apps/web/src/utils/outputCollections.ts`, `apps/web/src/components/RunOutputs.tsx`, `apps/web/src/components/Markdown.tsx`, `apps/web/src/features/files/Still.tsx` and their tests.
 
-1. Measure first, before any code: the Mac's own WebKit against the installed Chrome as the renderer of an HTML poster, on a 22 MB file, offline, one at a time, 10 seconds at most. Note time, memory and whether anything can reach the network or another file. Stop if neither passes offline: designs then show their title, and the rest of the slice stays.
-2. Failing tests first: a page that asks the network, reads a local file, never finishes loading, or opens a dialog; a picture that is huge, on its side, or see-through; a poster for a version that is replaced while it is made.
-3. Small copies: a picture gets a still copy of at most 150 KB from the isolated reader, made from the hub's copy of the version, never from the run's own file. It must not delay "ready": the original stays the answer until the still copy is there.
-4. Posters: the same for HTML designs, through the renderer of step 1. When it fails, the tile shows the title.
-5. Size and tint: `width` and `height` are filled for pictures that became ready during the run. A JPEG that is saved only at the end has neither yet, because its header does not say which way is up. `tint` is a column that is always null.
-6. Route: the still copy of a version has its own URL with the version in it, cached for good. Tiles use it, the viewer keeps the original.
-7. Still copies go away with their version. Deleting a file deletes them all.
-8. Measure what a tile loads, the time from the write to the tile, and the cost for a run of 100 pictures.
+1. Failing tests first, one for each of the eight rules, on one pure function in `apps/web/src/features/files/`: the reply's text and the run's files in, a list of placements out. Cover the same name in two folders, a file named twice, a link in a list, table, quote and code block, a file that is missing, one that is not ready, and a reply of 106 files that keeps only some of them.
+2. The file name: a tiny picture and the name, in the line. A full stop after it never wraps alone. A missing file is struck through with "File unavailable".
+3. The figure: one large, two or three in a row, four or more in a strip that scrolls sideways. At most four drawn blocks. Its box has its final size before anything loads.
+4. The queue: a list where every item is a Markdown file of the run. Number, title, Copy, and the next one is marked.
+5. The last line, "All 106 files" with counts by kind, and the wall behind it, grouped by folder and kind. It asks `GET /api/outputs?runId=…`.
+6. With the switch on these replace the cards of a finished reply. Off is as after Files 01, and a test proves it. `policy.filesInReply` in `/api/me` tells the page.
+7. While the reply still streams, a name turns into its file only when its text is complete, and nothing above the reading position moves.
+8. The turn instructions (`buildTurnAugmentation` in `apps/server/src/distill.ts`) ask agents to link a file in the sentence about it, keep its name for a new version, and not to list files again at the end. Only with the switch on.
+9. Check at 390, 1024 and 1440 px in light and dark, with the keyboard and VoiceOver names. One compact before and after.
 
-What Files 02 left to build on:
+What Files 03 left to build on:
 
-- The switch `filesInReply` is `HUB_FILES_IN_REPLY=on`, off by default, and `/api/me` tells the page (`policy.filesInReply`). A test proves that off is as after Files 01.
-- `createRunFiles` is the one way in: `track` during the run, `index` at its end, `copyOf` for the content route. Every version is a copy in `.hub/runs/<run>/versions/<output>/<n>`, up to five earlier ones. The browser never gets the run's own file when there is a copy.
-- The system's picture reader is no proof that a file is whole: it accepts half a PNG and one with a hole. `apps/server/src/runFiles/whole.ts` decides that from the format first. Keep that order.
-- Records in the `outputs` event have `state` (`making` or `ready`) and `version`. Totals of a run that still works have `live`. The page builds every URL with `getOutputContentUrl(output)`.
-- The page still draws the old cards. While nothing is ready they say "Previews after the run", which is wrong with the switch on. The row of slice 05 replaces them.
-- `HUB_FILES_IN_REPLY=on CLAUDE_QA_REAL_IMAGES=on node ops/qa/shots.mjs --claude-fake --script ops/qa/scripts/live-pictures.mjs --widths 1440 --themes dark` writes 18 pictures the slow ways and measures each one from the write to the browser.
+- `Still` (`apps/web/src/features/files/Still.tsx`) draws a file on a tile: the small copy of a picture, the poster of a design, or what stands in for it. It asks again for a poster that is not there yet. Use it for every tile; the viewer keeps the original.
+- `getOutputStillUrl(output)` decides the URL. `/api/outputs/:id/still?v=` is cached for good once the copy is there. Before that a picture answers with its original and a design with 404.
+- A record has `still` (`true`, `false` for never, not set for not yet) and `tint` (#rrggbb, not set for a see-through picture). Both can arrive after the reply was saved; reading the thread again fills them in.
+- `width` and `height` are the upright size of a picture. A JPEG saved only at the end gets them with its small copy, so a figure can meet one without a size. A poster is always 1280 x 800 and has no size in its record.
+- The old card shows a poster only with the switch on. Slice 09 removes that card.
+- `HUB_FILES_IN_REPLY=on CLAUDE_QA_REAL_IMAGES=on node ops/qa/shots.mjs --claude-fake --script ops/qa/scripts/live-pictures.mjs --widths 1440 --themes dark` writes nine pictures and a design of 22 MB, and measures each from the write to the browser.
 
-Done when a 22 MB design has a poster and a 3 MB picture loads as under 150 KB. Next step after merge: Files 04, in the words.
+Done when every rule has a test and nothing moves when a picture loads. Next step after merge: Files 05, while it works.
