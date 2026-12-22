@@ -1,4 +1,4 @@
-Lesson checks 08 (ADR 0072): the agent guards (typed-question Stop hook, Bash guard) move to one shared place the hub installs into each registered project, only with Luka's yes per project. Opus 5.5 high. Kickoff below.
+Lesson checks 08 (ADR 0072), built as Jumpstart 03 after Jumpstart 02, not on its own: the agent guards (typed-question Stop hook, Bash guard) move to one shared place the hub installs into each registered project, only with Luka's yes per project. Opus 5.5 high. Kickoff below.
 
 Session title: Lesson checks 08 · Shared agent guards
 Section: 5 · Lesson checks
