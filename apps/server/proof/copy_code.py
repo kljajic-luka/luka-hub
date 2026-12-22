@@ -21,8 +21,11 @@ import sys
 LINKS = 5
 # What a repository shares between its worktrees and a check may need: settings, names of commits, and what Git ignores.
 SHARED = ("config", "packed-refs", "refs", "reftable", "info", "shallow")
-# Caches that tools keep beside the installed packages. They say "nothing changed" about older code.
-CACHES = (".tmp", ".cache")
+# The hidden folders in `node_modules` that belong to the packages. In the others tools keep caches and
+# generated code (`.cache`, `.tmp`, `.vite`, `.prisma`), and those can be about older code.
+PACKED = {".bin", ".pnpm", ".store"}
+# Where package managers put what they installed.
+INSTALLED = {"node_modules", ".yarn", ".pnp.cjs", ".pnp.loader.mjs", ".venv", "venv", "Pods"}
 # The caller's Git settings must not run anything while this only lists names.
 QUIET = ["-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false"]
 
@@ -171,15 +174,16 @@ def leave_out(dst, keep, unread):
         path = os.path.join(dst, name)
         if name in keep or unread.search(name):
             return False
-        if os.path.islink(path) or not os.path.isdir(path):
+        real = os.path.isdir(path) and not os.path.islink(path)
+        if os.path.basename(name) in INSTALLED:
+            for entry in os.scandir(path) if real and os.path.basename(name) == "node_modules" else ():
+                if entry.name.startswith(".") and entry.name not in PACKED and entry.is_dir(follow_symlinks=False):
+                    shutil.rmtree(entry.path)
+                    went.append(os.path.join(name, entry.name, ""))
+            return False
+        if not real:
             os.unlink(path)
             return True
-        if os.path.basename(name) == "node_modules":
-            for cache in CACHES:
-                if os.path.isdir(os.path.join(path, cache)) and not os.path.islink(os.path.join(path, cache)):
-                    shutil.rmtree(os.path.join(path, cache))
-                    went.append(os.path.join(name, cache, ""))
-            return False
         some = [drop(os.path.join(name, entry)) for entry in os.listdir(path)]
         if not os.listdir(path):
             os.rmdir(path)

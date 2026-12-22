@@ -70,12 +70,18 @@ describe("what is not this code", { timeout: 90_000 }, () => {
 
   it("caches beside the packages go too, and packages, private files and scripts of the check stay", async () => {
     const hub = await boot({
-      verify: script("[ -e node_modules/x/index.js ]", "[ -e server/node_modules/y/index.js ]", "[ -e config/.env ]", "bash local/check.sh", "[ ! -e local/notes.txt ]",
-        "[ ! -e node_modules/.tmp ]", "[ ! -e server/node_modules/.cache ]", "[ ! -e app.tsbuildinfo ]"),
-      files: { ".gitignore": "node_modules/\nconfig/\nlocal/\n*.tsbuildinfo\n" }
+      verify: script("[ -e node_modules/x/index.js ]", "[ -e server/node_modules/y/index.js ]", "[ -e config/.env ]", "[ -e tools/node_modules/z/index.js ]", "[ -e .venv/pyvenv.cfg ]", "bash local/check.sh", "[ ! -e local/notes.txt ]",
+        "[ -e node_modules/.bin/x ]", "[ ! -e node_modules/.tmp ]", "[ ! -e node_modules/.prisma ]", "[ ! -e server/node_modules/.cache ]", "[ ! -e app.tsbuildinfo ]"),
+      files: { ".gitignore": "node_modules\nconfig/\nlocal/\n.venv/\n*.tsbuildinfo\n" }
     });
     const id = await thread(hub);
-    await turn(hub, id, files({ "a.ts": "export const a = 2;\n", "node_modules/x/index.js": "", "node_modules/.tmp/app.tsbuildinfo": "{}", "server/node_modules/y/index.js": "",
+    const shared = await outside();
+    await write(shared, { "z/index.js": "" });
+    await turn(hub, id, async (req) => {
+      await fs.mkdir(path.join(req.cwd!, "tools"));
+      await fs.symlink(shared, path.join(req.cwd!, "tools/node_modules"));
+    });
+    await turn(hub, id, files({ "a.ts": "export const a = 2;\n", ".venv/pyvenv.cfg": "", "node_modules/x/index.js": "", "node_modules/.bin/x": "", "node_modules/.prisma/client/index.js": "", "node_modules/.tmp/app.tsbuildinfo": "{}", "server/node_modules/y/index.js": "",
       "server/node_modules/.cache/z": "", "config/.env": "KEY=1\n", "local/check.sh": "exit 0\n", "local/notes.txt": "", "app.tsbuildinfo": "{}" }));
     expect((await run(hub, id)).run).toMatchObject({ outcome: "passed", attempts: 1 });
     expect(await exists(path.join(folder(hub, id), "node_modules/.tmp/app.tsbuildinfo"))).toBe(true);
