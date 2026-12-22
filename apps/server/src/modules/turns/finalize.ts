@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import type { LayeredContextStore} from "@luka-ai-hub/core";
 import { sanitizeContextUsage, type UsageSignal } from "@luka-ai-hub/core";
 import { replyOutputs } from "@luka-ai-hub/core/runOutputs";
 import { extractHubBaton } from "../../baton.js";
@@ -348,7 +347,7 @@ export function createFinalize(t: TurnEngine): Pick<TurnEngine, "finalizeComplet
     }
 
     if (!opts.errorMsg && !opts.cancelled && cleanedText) {
-      await storeRecordTurnSafe(opts.store, {
+      await opts.store.recordTurn({
         timestamp: new Date().toISOString(),
         agent: opts.personaMeta ? opts.personaMeta.id : opts.agentId,
         prompt: opts.promptText,
@@ -389,12 +388,5 @@ export function createFinalize(t: TurnEngine): Pick<TurnEngine, "finalizeComplet
       ledgerRowsMarkdown: extractedLanding.ledgerRowsMarkdown
     };
   };
-
-  async function storeRecordTurnSafe(
-    store: LayeredContextStore,
-    turn: { timestamp: string; agent: string; prompt: string; output: string }
-  ) {
-    await store.recordTurn(turn);
-  }
   return { finalizeCompletedTurn };
 }
