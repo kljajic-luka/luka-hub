@@ -15,6 +15,8 @@
 
 One pull request each, in this order. Slice 03 also opens one in each project. A slice that outgrows one pull request is split, not trimmed. Every slice is useful if the work stops after it.
 
+**Status:** 01 is built. Next: 02.
+
 | # | Slice | Smallest useful change | Done when |
 |---|---|---|---|
 | 01 | The hub runs the check | One confirmed check command per project. The hub runs it after an editing turn, ties the result to the exact code and shows one state on the thread. The seeded `verify.sh` fails until a real check exists. | The planted faults below are all refused, and one real editing turn worked on each engine Luka is signed in to. |
@@ -43,10 +45,10 @@ Stopping at B saves only slice 09. So at gate A Luka chooses whether the run wit
 
 **Where it lives.** A new module `apps/server/src/modules/proof/` with its own store. `db.ts` is at its line limit, so new tables go in `apps/server/src/infra/db/`.
 
-1. **Choosing the check.** `scanCheckSurfaces` finds candidates (`scripts/verify.sh`, `scripts/check.sh`, a `verify` or `check` script). A card shows the suggested command. Luka's tap runs it once in the thread's worktree, and he confirms it on its last lines and its time, also when it is red. No confirmed check means Unchecked.
+1. **Choosing the check.** `scanCheckSurfaces` finds candidates (`scripts/verify.sh`, `scripts/check.sh`, a `verify` or `check` script). A card shows the suggested command. Luka's tap runs it once on the thread's code, and he confirms it on its last lines and its time, also when it is red. No confirmed check means Unchecked.
 2. **The exact code.** Use the manifest of a Changes boundary capture (`Reviews.boundary` in `uncommitted.ts`, ADR 0058): every path, mode and content, with protected files judged by metadata only. A refused capture means Unchecked. Do not use `git add` with a temporary index, because it stores protected files in the repository.
 3. **Running it.** Chat, coding and persona turns all end in `finalizeCompletedTurn`. After an editing turn, queue the check off the chat path when the code differs from the last checked code. `changedFiles` alone is not enough: it is missing when a capture fails.
-   - One check at a time on the Mac, only in the thread's own worktree. If that is gone, the state is Unchecked. `commandTargets` falls back to the project folder, so do not reuse it.
+   - One check at a time on the Mac, in a private copy of the thread's worktree that lies outside the project (Luka, 2026-12-22). A worktree lies inside the project's main folder, so a check that ran there could find the main folder's packages and scripts, and files could move under it. Both gave a false Proven in review. If the worktree is gone, the state is Unchecked. `commandTargets` falls back to the project folder, so do not reuse it.
    - Use `CommandRunner` with the strict guard always on (`applyAgentGuards` without `allowPrWorkflow`). Today it guards pushes only when the command text contains `git` or `gh`, and an agent can edit what the check script does.
    - A Node project with dependencies whose worktree has no `node_modules` of its own is Unchecked, with that reason. Node would silently test the main checkout's packages.
    - If the last run took over 60 seconds, the check waits for a tap. From slice 02 a merge starts it too, and from slice 08 the end of a plan step.

@@ -1,7 +1,7 @@
 # 0081. Every project gets the hub's discipline: proof, a plan that runs, lessons that travel
 
 - Date: 2026-12-22
-- Status: Accepted by Luka (six interactive answers). Nothing is built yet
+- Status: Accepted by Luka (six interactive answers). Slice 01 of the plan is built; the plan has the status of each slice
 - Deciders: Luka, Claude Code
 - Amends: [0080](0080-first-web-journey.md) (order of work and finish line, below) and the Day-1 kit in [0029](0029-deterministic-harness-calm-inbox-and-native-craft.md) decision 1. Extends [0072](0072-lessons-into-checks.md): a check accepted in one project is offered to the others. Builds the first part of [0041](0041-threads-v2-live-personas-protocol.md) decision 6
 - Plan: [docs/ideas/2026-12-22-jumpstart-plan.md](../ideas/2026-12-22-jumpstart-plan.md)
