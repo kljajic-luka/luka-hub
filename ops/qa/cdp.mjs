@@ -106,6 +106,8 @@ export async function launchChrome(bin, profileDir, { onSpawn, startTimeoutMs = 
       child.on("error", reject);
       child.on("exit", (code) => reject(new Error(`Chrome exited (${code}): ${buf.slice(-400)}`)));
     });
+    // Chrome may wake its own updater, which keeps this pipe for minutes and with it the whole script.
+    child.once("exit", () => child.stderr.destroy());
     return { child, wsUrl };
   } catch (err) {
     child.kill("SIGKILL");
