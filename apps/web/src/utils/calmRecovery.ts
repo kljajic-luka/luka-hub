@@ -80,10 +80,11 @@ export function bannerRepeatsCard(
 
 /**
  * A failed turn's footer never says "Failed after": the card does. The line stays only when it
- * still has something to offer: prose to copy, files to review, or steps to open.
+ * still has something to offer: prose to copy, files to review, steps to open, or what the
+ * hub's own check says about the code (ADR 0081), which has no other place.
  */
-export function showCalmFailedFooter(turn: { hasProse: boolean; files: number; steps: number }): boolean {
-  return turn.hasProse || turn.files > 0 || turn.steps > 0;
+export function showCalmFailedFooter(turn: { hasProse: boolean; files: number; steps: number; proof?: boolean }): boolean {
+  return turn.hasProse || turn.files > 0 || turn.steps > 0 || Boolean(turn.proof);
 }
 
 /** What a failed turn's engine can do now, and who else can take the turn (F42, S10). */

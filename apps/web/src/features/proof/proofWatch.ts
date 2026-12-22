@@ -5,7 +5,7 @@ import type { ProofNeeds, ProofView } from "../../shared/types/proof.ts";
  * was asked for. `unsure`: something did, so a "Proven" is taken back and the rest may stay until
  * the next answer. `old`: another turn or thread, so nothing of it stands on the line.
  */
-type Trust = "sure" | "unsure" | "old";
+export type Trust = "sure" | "unsure" | "old";
 export interface ProofShown {
   threadId: string | null;
   /** The last answer about this thread, also when it is old: an open sheet keeps it. */

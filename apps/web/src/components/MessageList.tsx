@@ -516,7 +516,8 @@ const MessageRow = memo(function MessageRow({
   const footerShown = finishedAt !== null && !(calm && finishKind(meta) === "failed" && !showCalmFailedFooter({
     hasProse: Boolean(displayText && !/^Error:\s/i.test(displayText.trim())),
     files: changedFiles.length,
-    steps: activity.length
+    steps: activity.length,
+    proof: Boolean(proof)
   }));
   const riseClass = animateRise ? " anim-rise" : "";
   const rowClass = `thread-message${isSettled ? " thread-message-settled" : ""}${riseClass}`;

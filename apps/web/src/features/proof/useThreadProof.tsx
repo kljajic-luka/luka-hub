@@ -5,7 +5,7 @@ import { confirmProof, fetchProof, runProof, stopProof } from "../../shared/api/
 import type { ProofNeeds, ProofView } from "../../shared/types/proof.ts";
 import { ProofPart } from "./ProofPart.tsx";
 import { ProofSheet } from "./ProofSheet.tsx";
-import { fixPrompt, sheetView, type ProofNote } from "./proofText.ts";
+import { fixPrompt, lineView, sheetView, type ProofNote } from "./proofText.ts";
 import { ProofWatch, type ProofShown } from "./proofWatch.ts";
 
 interface ThreadProofInputs {
@@ -72,7 +72,7 @@ export function useThreadProof({ threadId, files, reads, trouble, moving, lost, 
 
   const view = shown.threadId === threadId ? shown.view : null;
   const sure = shown.trust === "sure" && !moving && !away && !busy;
-  const drawn = view && !busy && (sure || (shown.trust !== "old" && view.state !== "proven")) ? view : null;
+  const drawn = busy ? null : lineView(view, shown.trust, sure);
   const act = async (work: (id: string) => Promise<ProofView | ProofNeeds>, about?: string): Promise<boolean> => {
     if (!threadId || shown.acting) return false;
     const say = (next: ProofNote) => { if (opened.current === threadId) setNote({ ...next, threadId }); };

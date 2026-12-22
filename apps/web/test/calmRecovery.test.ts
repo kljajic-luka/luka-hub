@@ -2,6 +2,8 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { MessageList } from "../src/components/MessageList.tsx";
+import { ProofPart } from "../src/features/proof/ProofPart.tsx";
+import type { ProofState, ProofView } from "../src/shared/types/proof.ts";
 import type { ThreadMessage } from "../src/types.ts";
 import { bannerRepeatsCard, calmRecoveryActions, showCalmFailedFooter } from "../src/utils/calmRecovery.ts";
 import { classifyRunError } from "../src/utils/runErrors.ts";
@@ -77,6 +79,7 @@ describe("one failure, two places", () => {
     expect(showCalmFailedFooter({ hasProse: true, files: 0, steps: 0 })).toBe(true);
     expect(showCalmFailedFooter({ hasProse: false, files: 2, steps: 0 })).toBe(true);
     expect(showCalmFailedFooter({ hasProse: false, files: 0, steps: 3 })).toBe(true);
+    expect(showCalmFailedFooter({ hasProse: false, files: 0, steps: 0, proof: true })).toBe(true);
   });
 });
 
@@ -84,7 +87,7 @@ function render(
   calm: boolean,
   reply: { content: string; metadata: Metadata },
   handoffOpen: boolean | null = false,
-  extra: { onDismissFailure?: () => void; earlier?: { content: string; metadata: Metadata } } = {}
+  extra: { onDismissFailure?: () => void; earlier?: { content: string; metadata: Metadata }; proof?: ProofState } = {}
 ) {
   const messages: ThreadMessage[] = [
     ...(extra.earlier ? [{ id: "a0", threadId: "t1", role: "assistant", agent: "antigravity", createdAt: "2026-12-14T09:00:04.000Z", ...extra.earlier } as ThreadMessage] : []),
@@ -107,6 +110,7 @@ function render(
     onAnswerQuestions: async () => undefined,
     onRunErrorAction: () => undefined,
     onDismissFailure: extra.onDismissFailure,
+    proof: extra.proof && createElement(ProofPart, { view: { state: extra.proof, checkChanged: [], run: null } as unknown as ProofView, onOpen: () => undefined }),
     recoveryHandoff: handoffOpen === null ? null : {
       messageId: "a1",
       open: handoffOpen,
@@ -146,6 +150,15 @@ describe("a failed turn in the thread with Calm UI on", () => {
     expect(html).toContain('data-run-footer=""');
     expect(text(html.slice(html.indexOf('data-run-footer=""')))).not.toMatch(/Failed/);
     expect(html).toContain("Copy reply");
+  });
+
+  it("keeps the state of the hub's check, on the latest turn only (ADR 0081)", () => {
+    const html = render(true, bare, false, { earlier: bare, proof: "failed" });
+    expect(html.split('data-run-footer=""')).toHaveLength(2);
+    expect(html.indexOf('data-run-footer=""')).toBeGreaterThan(html.lastIndexOf("data-recovery-card"));
+    expect(html.slice(html.indexOf('data-run-footer=""'))).toContain('data-proof="failed"');
+    // Nothing to prove is nothing to offer: the card stays alone.
+    expect(render(true, bare, false)).not.toContain('data-run-footer=""');
   });
 
   it("has no Hand off button where nobody can take the turn", () => {

@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { MessageList } from "../src/components/MessageList.tsx";
 import { ProofPart } from "../src/features/proof/ProofPart.tsx";
-import { fixPrompt, noteFor, proofLabel, proofSummary } from "../src/features/proof/proofText.ts";
+import { fixPrompt, lineView, noteFor, proofLabel, proofSummary } from "../src/features/proof/proofText.ts";
 import type { ProofState, ProofView } from "../src/shared/types/proof.ts";
 import type { ThreadMessage } from "../src/types.ts";
 
@@ -27,6 +27,17 @@ describe("the hub's check on the finished line (ADR 0081)", () => {
     expect(text(part(view("checking")))).toBe("Checking…");
     // Only a result that counts is green.
     for (const state of ["unchecked", "recheck", "checking", "failed"] as const) expect(part(view(state))).not.toContain("text-success-fg");
+  });
+
+  it("has a part only while it can say something, and Proven only while it is sure", () => {
+    const [proven, failed] = [view("proven"), view("failed")];
+    expect(lineView(proven, "sure", true)).toBe(proven);
+    expect(lineView(proven, "sure", false)).toBeNull();
+    expect(lineView(failed, "unsure", false)).toBe(failed);
+    expect(lineView(failed, "old", false)).toBeNull();
+    // Under a failed turn a part keeps the whole line, so an empty one must not be there.
+    expect(lineView(view("none"), "sure", true)).toBeNull();
+    expect(lineView(null, "sure", true)).toBeNull();
   });
 
   it("says beside any state that the check itself changed", () => {

@@ -1,5 +1,6 @@
 import type { ProofView } from "../../shared/types/proof.ts";
 import { durationText } from "../../utils/runCommand.ts";
+import type { Trust } from "./proofWatch.ts";
 
 type Tone = "good" | "bad" | "quiet";
 
@@ -15,6 +16,11 @@ export function proofLabel(view: ProofView): { text: string; spoken: string; ton
     case "checking": return { text: "Checking…", spoken: "The project's check is running", tone: "quiet" };
     case "unchecked": return { text: "Unchecked", spoken: "Unchecked: no check result for this code", tone: "quiet" };
   }
+}
+
+/** What the finished line can say now, or null when that is nothing. "Proven" stands only while it is sure. */
+export function lineView(view: ProofView | null, trust: Trust, sure: boolean): ProofView | null {
+  return view && proofLabel(view) && (sure || (trust !== "old" && view.state !== "proven")) ? view : null;
 }
 
 /** The line under the sheet's title: which command, how long it took. */
