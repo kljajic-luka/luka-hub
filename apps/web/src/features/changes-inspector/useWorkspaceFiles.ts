@@ -5,6 +5,7 @@ import { findFileInScope, type ChangesScope } from "../../utils/changesReview.ts
 import { copyToClipboard } from "../../utils/format.ts";
 import type { RunOutputRecord, ThreadMessage } from "../../types.ts";
 import { outputAvailable } from "../../api.ts";
+import { withPendingOutputs } from "../../utils/outputCollections.ts";
 import { findOutput, outputTarget, type OutputTarget } from "../../utils/outputLinks.ts";
 import type { ActiveThreadRun } from "../../utils/threadSessions.ts";
 import { createOpenGate, filesInScope, scopeKey } from "../../utils/fileScope.ts";
@@ -94,7 +95,9 @@ export function useWorkspaceFiles({
   const openOutputTarget = useCallback(async (target: OutputTarget, replyClick: ReplyClick) => {
     if (!activeThreadId) return;
     const stillHere = gate.begin(scopeRef.current);
-    const found = await findOutput(target, activeThreadId, Boolean(runsByThread[activeThreadId]));
+    const running = runsByThread[activeThreadId];
+    const live = messagesByThreadRef.current[activeThreadId]?.find(m => m.id === running?.streamingMessageId)?.metadata?.outputs;
+    const found = await findOutput(target, activeThreadId, !running ? null : live?.some(o => o.state) ? "ready" : "done");
     if (!stillHere(scopeRef.current)) return;
     if ("output" in found) showOutput(found.output, replyClick);
     else showToast(found.message, "info");
@@ -170,11 +173,7 @@ export function useWorkspaceFiles({
   const reply = run?.workspaceId === activeWorkspaceId ? messagesByThread[run.threadId]?.findLast(m => m.id === run.streamingMessageId) : undefined;
   const inspectorFiles = useMemo(() => {
     const inScope = { workspaceId: activeWorkspaceId, threadId: filesThreadId };
-    const pending = filesInScope(reply?.metadata?.outputs?.filter(o => o.generating) ?? [], inScope);
-    const saved = filesInScope(outputs, inScope);
-    if (!pending.length) return saved;
-    const liveIds = new Set(pending.map(o => o.runId));
-    return [...pending, ...saved.filter(o => !liveIds.has(o.runId))];
+    return withPendingOutputs(filesInScope(outputs, inScope), filesInScope(reply?.metadata?.outputs ?? [], inScope));
   }, [activeWorkspaceId, filesThreadId, reply, outputs]);
   return { inspectorFiles, pendingTotals: reply?.metadata?.outputTotals, openOutputPreview, handleOpenWorkspaceFile };
 }

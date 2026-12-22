@@ -160,7 +160,7 @@ function FileChip({ output }: { output: RunOutputRecord }) {
       {output.kind === "image" && !output.missing && !output.generating ? (
         <img
           onError={() => void outputAvailable(output.id)}
-          src={getOutputContentUrl(output.id)}
+          src={getOutputContentUrl(output)}
           alt=""
           loading="lazy"
           className="h-4 w-4 shrink-0 rounded-xs bg-surface-canvas object-cover"

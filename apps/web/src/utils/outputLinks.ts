@@ -35,7 +35,7 @@ export function isOutputPathText(text: string): boolean {
  * out of the folder all have no answer (ADR 0082).
  */
 export async function findOutput(
-  target: OutputTarget, threadId: string, running: boolean
+  target: OutputTarget, threadId: string, opensWhen: "ready" | "done" | null
 ): Promise<{ output: RunOutputRecord } | { message: string }> {
   let found: RunOutputRecord[];
   try {
@@ -45,5 +45,6 @@ export async function findOutput(
   }
   const output = found[0];
   if (output && !output.missing) return { output };
-  return { message: !output && running ? "This file opens when the run is done." : "File unavailable. It isn't saved with this thread." };
+  if (!output && opensWhen) return { message: opensWhen === "ready" ? "This file isn't ready yet. Try again in a moment." : "This file opens when the run is done." };
+  return { message: "File unavailable. It isn't saved with this thread." };
 }

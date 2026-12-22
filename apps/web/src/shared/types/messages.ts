@@ -25,6 +25,12 @@ export interface RunOutputRecord {
   sizeBytes: number;
   previewText: string | null;
   createdAt: string;
+  /** While the run works: only the name is known, or the file opens (ADR 0082). */
+  state?: "making" | "ready";
+  /** Which content of the file this is. Missing for a file saved without versions. */
+  version?: number;
+  width?: number;
+  height?: number;
 }
 
 export interface FileChangeSummary {

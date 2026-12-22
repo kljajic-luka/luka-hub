@@ -28,7 +28,7 @@ export function OutputCard({ output, compact = false, onOpen }: OutputCardProps)
     };
   }, []);
 
-  const url = getOutputContentUrl(output.id);
+  const url = getOutputContentUrl(output);
   const state = output.generating ? "generating" : output.missing ? "missing" : "done";
   const ready = state === "done";
   const status = output.generating ? "Generating" : output.missing ? "File unavailable" : "Open";
@@ -52,7 +52,7 @@ export function OutputCard({ output, compact = false, onOpen }: OutputCardProps)
     setCopyStatus("copying");
     const result = await copyOutputToClipboard({
       outputId: output.id,
-      fetchText: fetchOutputText,
+      fetchText: () => fetchOutputText(output),
       copyText: copyToClipboard
     });
     if (result.ok) {
