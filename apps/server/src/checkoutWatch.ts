@@ -100,10 +100,13 @@ export class CheckoutWatch {
   private skip = new Set<string>();
   private gitDir = "";
   private commonDir = "";
+  /** An event of the folder itself comes under this name, like one of an entry that is called the same. */
+  private readonly own: string;
+  private namesake = false;
   ready: Promise<void> = Promise.resolve();
 
   constructor(readonly key: string, readonly cwd: string, private readonly opts: Settings,
-    private readonly events: { stopped: () => void; disturbed: () => void }) {}
+    private readonly events: { stopped: () => void; disturbed: () => void }) { this.own = path.basename(cwd); }
 
   get mode() { return this.state; }
   /** A getter, because the state can change across an await. */
@@ -147,6 +150,7 @@ export class CheckoutWatch {
     // Added last: the stream that delivers this one already carries every watch above.
     add(canary, false, () => this.heard?.());
     await this.prove();
+    await this.hasNamesake();
     if (this.over) return;
     this.state = "watching";
     this.steady = setInterval(() => void this.audit(), this.opts.auditMs);
@@ -237,6 +241,11 @@ export class CheckoutWatch {
     return this.skip.has(name + "/");
   }
 
+  /** Whether an entry has the folder's own name, or had it since the watch began: its last event is that it went. */
+  private async hasNamesake() {
+    return this.namesake ||= await fs.lstat(path.join(this.cwd, this.own)).then(() => true, () => false);
+  }
+
   private async flush() {
     this.flushTimer = undefined;
     if (this.flushing) {
@@ -251,7 +260,10 @@ export class CheckoutWatch {
     this.overflow = false;
     this.firstEventAt = 0;
     try {
-      if (overflow || await this.matters(names)) this.touch();
+      const itself = names.includes(this.own) && !(await this.hasNamesake());
+      if (overflow || await this.matters(itself ? names.filter((name) => name !== this.own) : names)) this.touch();
+      // macOS reports this of a folder that was cloned, as before each check (ADR 0081). Nothing in it changed.
+      else if (itself) this.reread();
     } catch {
       this.touch();
     } finally {

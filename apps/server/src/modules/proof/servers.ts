@@ -8,7 +8,7 @@ import { lsof, parseLsofCwds } from "../../autoRun/strays.js";
  * then the check tests the code of another folder or another project (ADR 0081). Tools that ask `CI` refuse to share a
  * port. Those that only wait for an address, like start-server-and-test, take whatever is there.
  */
-const PORT = /(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\]|\btcp|\bhttp-get):(?:\/\/[\w.[\]:]{1,40}:)?(\d{2,5})\b|(?:(?<![\w-])--?p(?:ort)?|\bport|(?:\b|_)PORT)["']?[ \t]*[:=]?[ \t]*["']?(\d{2,5})\b/g;
+const PORT = /(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\]|\btcp|\bhttp-get):(?:\/\/[\w.[\]:]{1,40}:)?(\d{2,5})\b|(?:(?<![\w-])--?p(?:ort)?|\bport|(?:\b|_)PORT)["']?[ \t]*(?::-|[:=]|\|\||\?\?)?[ \t]*["']?(\d{2,5})\b/g;
 const WAITS = /\b(?:start-server-and-test|start-test|server-test|wait-on|wait-port)\b([^\n]*)/g;
 
 /** The ports a check names. */
