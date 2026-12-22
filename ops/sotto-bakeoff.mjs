@@ -51,7 +51,7 @@ function record(dir, { only, redo }) {
   fs.mkdirSync(path.join(dir, "takes"), { recursive: true });
   if (!fs.existsSync(bin) || fs.statSync(bin).mtimeMs < fs.statSync(source).mtimeMs) {
     console.log("Building the recorder...");
-    execFileSync("swiftc", ["-O", "-suppress-warnings", "-o", bin, source], { stdio: "inherit" });
+    execFileSync("/usr/bin/swiftc", ["-O", "-suppress-warnings", "-o", bin, source], { stdio: "inherit" });
   }
   const sheet = path.join(dir, "sheet.json");
   fs.writeFileSync(sheet, JSON.stringify(SHEET.map(({ id, title, text }) => ({ id, title, text }))));
