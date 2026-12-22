@@ -1,5 +1,7 @@
 # 0076. Run output collections
 
+**The partition and the preview rule are replaced by [0082](0082-files-in-the-reply.md) (2026-12-22). They stay in force until its slices are merged.**
+
 Accepted 2026-12-17. Amends [0009 §5](0009-one-brain-decisions-distill-outputs.md) and [0048](0048-premium-craft-redesign.md).
 
 Every project and engine uses the same presentation for a reply's outputs, including reloaded history. Attachments, source changes, inline images, tool activity, questions and linked research results keep their own surfaces.
