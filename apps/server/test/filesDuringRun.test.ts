@@ -327,6 +327,76 @@ describe("a large run", () => {
     expect(message.metadata!.outputTotals).toMatchObject({ saved: 120, found: 120 });
     expect(h.db.listRunOutputs()).toHaveLength(120);
   }, 30_000);
+
+  it.concurrent("says in which order the files started, and the same number after a new version", async (t) => {
+    const { expect } = t;
+    const h = await hub(t);
+    const next = gate();
+    const again = gate();
+    const finish = gate();
+    const run = await h.start(async (dir, { tool }) => {
+      await fs.writeFile(path.join(dir, "z.png"), png(1));
+      await next.opened;
+      tool(path.join(dir, "m.html")); // Named before it is there.
+      await sleep(600);
+      await fs.writeFile(path.join(dir, "a.png"), png(2));
+      await sleep(600);
+      await fs.writeFile(path.join(dir, "m.html"), "<h1>Home</h1></html>");
+      await again.opened;
+      await fs.writeFile(path.join(dir, "z.png"), png(3));
+      await finish.opened;
+    });
+    const order = async () => (await run.live()).sort((a, b) => a.started! - b.started!).map((o) => `${o.relPath} ${o.state}`);
+    await expect.poll(order, POLL).toEqual(["z.png ready"]);
+    next.open();
+    await expect.poll(order, POLL).toEqual(["z.png ready", "m.html ready", "a.png ready"]);
+    again.open();
+    await expect.poll(async () => (await run.find("z.png"))?.version, POLL).toBe(2);
+    expect(await order()).toEqual(["z.png ready", "m.html ready", "a.png ready"]);
+    finish.open();
+    const { message } = await run.end();
+    // Only for the page of a running reply: what is saved does not know it.
+    expect(message.metadata!.outputs!.map((o) => [o.started, o.state])).toEqual(Array(3).fill([undefined, undefined]));
+  }, 30_000);
+
+  it.concurrent("orders files that one look finds together by when they were made, not by name", async (t) => {
+    const { expect } = t;
+    const h = await hub(t);
+    const finish = gate();
+    const run = await h.start(async (dir) => {
+      const made = await fs.mkdtemp(path.join(path.dirname(dir), "made-"));
+      for (const name of ["c.png", "a.png", "b.png"]) {
+        await fs.writeFile(path.join(made, name), png(1));
+        await sleep(20);
+      }
+      await fs.rename(made, path.join(dir, "shots")); // All three are there at once.
+      await finish.opened;
+    });
+    const order = async () => (await run.live()).sort((a, b) => a.started! - b.started!).map((o) => o.relPath);
+    await expect.poll(order, POLL).toEqual(["shots/c.png", "shots/a.png", "shots/b.png"]);
+    finish.open();
+    await run.end();
+  }, 30_000);
+
+  it.concurrent("always names the files a running reply has a box for, however many come after them", async (t) => {
+    const { expect } = t;
+    const h = await hub(t);
+    const many = gate();
+    const finish = gate();
+    const run = await h.start(async (dir) => {
+      await fs.writeFile(path.join(dir, "first.png"), png(1));
+      await many.opened;
+      await Promise.all(Array.from({ length: 80 }, (_, i) => fs.writeFile(path.join(dir, `${i}.txt`), `File ${i}`)));
+      await finish.opened;
+    });
+    await expect.poll(async () => (await run.find("first.png"))?.state, POLL).toBe("ready");
+    many.open();
+    await expect.poll(async () => (await h.view()).activeRun?.state.outputTotals, POLL).toMatchObject({ saved: 81, kinds: { picture: 1, document: 80 } });
+    expect(await run.live()).toHaveLength(50);
+    expect(await run.find("first.png")).toMatchObject({ started: 1, state: "ready" });
+    finish.open();
+    await run.end();
+  }, 30_000);
 });
 
 describe("with filesInReply off", () => {

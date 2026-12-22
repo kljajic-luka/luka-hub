@@ -9,7 +9,7 @@ import type { RunOutputRecord } from "../../src/db.js";
 import type { StillTools } from "../../src/runFiles/stillTools.js";
 import { createAppServer } from "../../src/server.js";
 
-export type LiveOutput = RunOutputRecord & { state?: "making" | "ready" };
+export type LiveOutput = RunOutputRecord & { state?: "making" | "ready"; started?: number };
 
 const chunk = (type: string, data: Buffer) => {
   const body = Buffer.concat([Buffer.from(type, "latin1"), data]);
