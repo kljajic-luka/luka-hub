@@ -66,8 +66,54 @@ if (logFile) {
   fs.writeFileSync(logFile, `${JSON.stringify(existing, null, 2)}\n`);
 }
 
-const reply =
-  images.length > 0
+/**
+ * `qa-reply-files` in a message (ADR 0082): writes a 106-file handoff into the run's outputs
+ * folder, 50 names of which sort before the page the reply opens with, and links to it in every
+ * way a reply does. `qa-reply-files 520` writes that many files instead.
+ */
+function writeHandoff(dir, total) {
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", "base64");
+  const zip = Buffer.from("504b0506000000000000000000000000000000000000", "hex");
+  const page = (name) => `<!doctype html><title>${name}</title><h1>${name}</h1>`;
+  const some = (n, name) => Array.from({ length: n }, (_, i) => name(i + 1));
+  const files = [
+    "Start-Here.html", "Handoff.zip", "Overview.md", "Overnight.html",
+    ...["RESET.md", "SESSIONS.md", "RUNBOOK.md", "notes.txt"].map((name) => `Plan/${name}`),
+    ...some(7, (i) => `Plan/decision-${i}.md`), ...some(8, (i) => `Plan/briefs/brief-${i}.md`),
+    ...some(20, (i) => `Plan/sessions/S${i}.md`), ...some(18, (i) => `Plan/studies/study-${i}.html`),
+    ...some(36, (i) => `Plan/captures/home ${i}.png`), ...some(9, (i) => `Plan/clips/clip-${i}.mp4`),
+    ...some(Math.max(0, total - 106), (i) => `Extra/file-${i}.txt`)
+  ];
+  for (const rel of files) {
+    const abs = path.join(dir, rel);
+    const name = path.basename(rel);
+    fs.mkdirSync(path.dirname(abs), { recursive: true });
+    fs.writeFileSync(abs, /\.png$/.test(rel) ? png : /\.zip$/.test(rel) ? zip : /\.html$/.test(rel) ? page(name) : `# ${name}\n\nBody of ${rel}.\n`);
+  }
+  const link = (label, rel) => `[${label}](file://${encodeURI(path.join(dir, rel))})`;
+  return [
+    "**Your handoff is ready.**",
+    `${link("**Open the handoff**", "Start-Here.html")} · ${link("Download the package", "Handoff.zip")}`,
+    [
+      `- ${link("Reset prompt", "Plan/RESET.md")}`,
+      `- ${link("First session", "Plan/sessions/S1.md")}`,
+      `- ${link("Full sequence", "Plan/SESSIONS.md")}`,
+      `- ${link("Merge rules", "Plan/RUNBOOK.md")}`,
+      `- [Home at night](<${path.join(dir, "Plan/captures/home 12.png")}>)`,
+      `- [Clip](.hub/runs/${path.basename(path.dirname(dir))}/outputs/Plan/clips/clip-2.mp4)`,
+      `- \`${path.join(dir, "Plan/studies/study-3.html")}\``
+    ].join("\n")
+  ].join("\n\n");
+}
+
+// A text turn carries its request in the arguments, a picture turn in stdin.
+const asked = [firstText, ...args].join("\n");
+const wantsFiles = [...asked.matchAll(/\bqa-reply-files\b(?: (\d+))?/g)].at(-1);
+const outputsDir = /save them inside: (.+)/.exec(asked)?.[1]?.trim();
+
+const reply = wantsFiles && outputsDir
+  ? writeHandoff(outputsDir, Number(wantsFiles[1] ?? 106))
+  : images.length > 0
     ? `I saw ${images.length} picture${images.length === 1 ? "" : "s"} (${imageTypes.join(", ")}) natively over stdin.`
     : hasResume
       ? `Resumed session ${args[resumeIndex + 1]} with 0 pictures re-sent.`
