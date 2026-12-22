@@ -38,6 +38,7 @@ import { ATTACHMENT_CAPABILITIES_SCHEMA, AttachmentCapabilityStore } from "./att
 import { ATTACHMENT_STORAGE_SCHEMA, AttachmentStorage, type AttachmentStorageOptions } from "./attachments/storage.js";
 import { ThreadCreateRequestStore } from "./infra/db/createReservations.js";
 import { MessageSearchStore } from "./infra/db/messageSearch.js";
+import { withoutDeletedOutputs } from "./infra/db/replyOutputs.js";
 import { CHAT_SEND_IDEMPOTENCY_SCHEMA, isClientSendId, readChatSend, recordChatSend, type ChatSendRecord } from "./infra/db/chatSends.js";
 export { isClientSendId, type ChatSendRecord };
 import {
@@ -1995,7 +1996,7 @@ export class HubDatabase {
          ORDER BY created_at ASC, rowid ASC`
       )
       .all(threadId) as unknown as MessageRow[];
-    const messages = rows.map((row) => this.withoutDeletedOutputs(mapMessage(row)));
+    const messages = rows.map((row) => withoutDeletedOutputs(this.db, mapMessage(row)));
     // Legacy history has no successor link. Derive it on read without manufacturing answers.
     let successor: string | undefined;
     for (let i = messages.length - 1; i >= 0; i--) {
@@ -2007,16 +2008,6 @@ export class HubDatabase {
       successor = message.id;
     }
     return messages;
-  }
-
-  /** A reply keeps its own copy of its output cards; drop the ones deleted since. */
-  private withoutDeletedOutputs(message: MessageRecord): MessageRecord {
-    const outputs = message.metadata?.outputs;
-    if (!Array.isArray(outputs) || outputs.length === 0) return message;
-    const exists = this.db.prepare(`SELECT 1 FROM run_outputs WHERE id = ?`);
-    const kept = (outputs as Array<{ id: string }>).filter((o) => exists.get(o.id) !== undefined);
-    if (kept.length === outputs.length) return message;
-    return { ...message, metadata: { ...message.metadata, outputs: kept } };
   }
 
   listThreadsAwaitingReply(): string[] {
@@ -2118,7 +2109,7 @@ export class HubDatabase {
          FROM messages WHERE id = ?`
       )
       .get(id) as unknown as MessageRow | undefined;
-    return row ? this.withoutDeletedOutputs(mapMessage(row)) : null;
+    return row ? withoutDeletedOutputs(this.db, mapMessage(row)) : null;
   }
 
   getThreadMessageStats(threadId: string): {

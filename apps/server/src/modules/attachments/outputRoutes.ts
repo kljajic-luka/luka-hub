@@ -11,6 +11,9 @@ export function registerOutputRoutes(
   app.get("/api/outputs", async (c) => {
     const workspaceId = c.req.query("workspaceId") || undefined;
     const threadId = c.req.query("threadId") || undefined;
+    const runId = c.req.query("runId") || undefined;
+    // One file of a run, by the path it has in the run's folder: how a link in a reply opens.
+    const relPath = c.req.query("path") || undefined;
     const kindParam = c.req.query("kind");
     const kind: RunOutputKind | undefined =
       kindParam === "image" ||
@@ -19,7 +22,8 @@ export function registerOutputRoutes(
       kindParam === "file"
         ? kindParam
         : undefined;
-    const outputs = db.listRunOutputs({ workspaceId, threadId, kind });
+    const outputs = db.listRunOutputs({ workspaceId, threadId, runId, kind })
+      .filter((o) => relPath === undefined || o.relPath === relPath);
     await markMissingOutputs(hubDir, outputs);
     return c.json({ workspaceId: workspaceId ?? null, outputs });
   });
@@ -50,7 +54,9 @@ export function registerOutputRoutes(
     }
 
     const headers: Record<string, string> = {
-      "content-type": record.mimeType,
+      // Clips, PDFs and packages have no viewer yet, only Download. They go out as plain bytes:
+      // the iPhone app would leave the hub for a type it can show (HubWebView has no downloads).
+      "content-type": record.kind === "file" ? "application/octet-stream" : record.mimeType,
       "content-length": String(content.length),
       "x-content-type-options": "nosniff",
       "cache-control": "private, max-age=3600"

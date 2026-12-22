@@ -1,4 +1,5 @@
 import { replyProgress, trimActivity, type ReplyProgress } from "@luka-ai-hub/core/activity";
+import type { OutputTotals } from "@luka-ai-hub/core/runOutputs";
 import { randomUUID } from "node:crypto";
 import {
   acceptCi,
@@ -60,6 +61,8 @@ export interface RunAccumulatedState {
   done?: boolean;
   messageId?: string;
   outputs?: RunOutputRecord[];
+  /** Set when the run has more files than `outputs` names (ADR 0082). */
+  outputTotals?: OutputTotals;
   questions?: InteractiveQuestion[];
   narrations?: RunNarrationEntry[];
   todos?: PlanTodoItem[];
@@ -333,7 +336,7 @@ class AgentRun {
         break;
       }
       case "outputs": {
-        if (Array.isArray(payload.outputs)) this.state.outputs = payload.outputs as RunOutputRecord[];
+        this.keepOutputs(payload);
         break;
       }
       case "done": {
@@ -343,9 +346,7 @@ class AgentRun {
         if (typeof payload.messageId === "string" && payload.messageId) {
           this.state.messageId = payload.messageId;
         }
-        if (Array.isArray(payload.outputs)) {
-          this.state.outputs = payload.outputs as RunOutputRecord[];
-        }
+        this.keepOutputs(payload);
         if (Array.isArray(payload.questions)) {
           this.state.questions = payload.questions as InteractiveQuestion[];
         }
@@ -358,6 +359,12 @@ class AgentRun {
       default:
         break;
     }
+  }
+
+  private keepOutputs(payload: Record<string, unknown>): void {
+    if (!Array.isArray(payload.outputs)) return;
+    this.state.outputs = payload.outputs as RunOutputRecord[];
+    this.state.outputTotals = payload.outputTotals as OutputTotals | undefined;
   }
 
   finish(status: RunStatus): void {

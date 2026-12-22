@@ -172,13 +172,13 @@ export function createPersonaTurns(t: TurnEngine): Pick<TurnEngine, "startPerson
             questions: finalized.questions,
             ...(errorMsg && !signal.aborted ? { error: errorMsg } : {})
           };
-          if (!doneEvent && tracking) emitRaw("outputs", { outputs: finalized.outputs });
+          if (!doneEvent && tracking) emitRaw("outputs", finalized.files);
           if (doneEvent) {
             emitRaw(
               "done",
               JSON.stringify({
                 ...doneEvent,
-                outputs: finalized.outputs,
+                ...finalized.files,
                 ...(finalized.messageId ? { messageId: finalized.messageId } : {}),
                 ...(finalized.cleanedText ? { text: finalized.cleanedText } : {}),
                 persona: personaMeta,

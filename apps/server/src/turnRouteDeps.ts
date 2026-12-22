@@ -1,3 +1,4 @@
+import type { ReplyOutputs } from "@luka-ai-hub/core/runOutputs";
 import type {
   AgentActivityItem, AgentAdapter, AgentEvent, AgentResponse, AttachmentEngineId, AttachmentSendItemInput, CiEvidence,
   ContextBundleResult, ContextWindowUsage, EffortLevel, ExecutionMode, FileChangeSummary, GrokBotAdapter,
@@ -242,7 +243,8 @@ export interface TurnRouteDeps {
     questions: InteractiveQuestion[];
     baton: ParsedBatonDirective | null;
     invalidCard: InvalidTurnCard | null;
-    outputs: RunOutputRecord[];
+    /** The files the reply draws, and the run's totals when there are more (ADR 0082). */
+    files: ReplyOutputs<RunOutputRecord>;
     kickoffPlan: KickoffPlanMeta | null;
     readmeMarkdown: string | null;
     ledgerRowsMarkdown: string | null;

@@ -426,6 +426,48 @@ describe("Decisions, Distill/Approve, After-Turn Lessons & Outputs", () => {
     expect((await read()).messages.at(-1).metadata.outputs[0].missing).toBeUndefined();
   });
 
+  it("names the first 50 files of a large run while it works, keeps what the reply draws, and counts all 106", async () => {
+    let release!: () => void;
+    const ready = new Promise<void>(resolve => { release = resolve; });
+    const adapter = new ScriptedAdapter("claude", "Claude", async () => ({ agent: "claude", text: "" }), async function* (r) {
+      const dir = extractOutputDirFromContext(r.context)!;
+      await fs.mkdir(path.join(dir, "shots"));
+      await Promise.all(Array.from({ length: 105 }, (_, i) => fs.writeFile(path.join(dir, "shots", `home ${i + 1}.png`), "png")));
+      await fs.writeFile(path.join(dir, "Start-Here.html"), "<h1>Start</h1>");
+      yield { type: "tool", agent: "claude", text: "Bash", toolStatus: "done" };
+      await ready;
+      yield { type: "done", agent: "claude", text: "Saved" };
+    });
+    const { req, db } = await createTestApp(adapter);
+    const thread = db.createThread({ workspaceId: "global", title: "Files", activeAgent: "claude", mode: "ask" });
+    const stream = await req("/api/chat/stream", {
+      method: "POST", body: JSON.stringify({ workspaceId: "global", threadId: thread.id, agent: "claude", prompt: "Write files" })
+    });
+    const read = async () => (await req(`/api/threads/${thread.id}`)).json();
+    try {
+      await expect.poll(async () => (await read()).activeRun?.state.outputTotals?.found).toBe(106);
+      const { state } = (await read()).activeRun;
+      expect(state.outputs).toHaveLength(50);
+      expect(state.outputs[0]).toMatchObject({ relPath: "Start-Here.html", generating: true });
+    } finally {
+      release();
+    }
+    const done = (await stream.text()).split("\n\n").find(f => f.startsWith("event: done"))!;
+    const { metadata } = (await read()).messages.at(-1);
+    expect(metadata.outputs.map((o: { relPath: string }) => o.relPath)).toEqual(["Start-Here.html", "shots/home 1.png", "shots/home 2.png", "shots/home 3.png"]);
+    const [start] = metadata.outputs;
+    expect(metadata.outputTotals).toEqual({ runId: start.runId, saved: 106, found: 106, direct: [start.id], view: "images" });
+    expect(JSON.parse(/^data: (.*)$/m.exec(done)![1]!)).toMatchObject({ outputs: metadata.outputs, outputTotals: metadata.outputTotals });
+    // 50 records were about 30 KB in the message; the rest now loads by run.
+    expect(JSON.stringify([metadata.outputs, metadata.outputTotals]).length).toBeLessThan(3_000);
+    const all = (await (await req(`/api/outputs?runId=${start.runId}`)).json()).outputs as Array<{ id: string; relPath: string }>;
+    expect(all).toHaveLength(106);
+
+    // Deleting one the reply does not draw still counts.
+    await req(`/api/outputs/${all.find(o => o.relPath === "shots/home 90.png")!.id}`, { method: "DELETE" });
+    expect((await read()).messages.at(-1).metadata.outputTotals).toMatchObject({ saved: 105, found: 105 });
+  });
+
   it("creates per-run output dir, skips symlinks, indexes image/mockup/report, serves with safe CSP, and deletes", async () => {
     const secretFile = path.join(os.tmpdir(), `luka-secret-${Date.now()}.txt`);
     await fs.writeFile(secretFile, "DO_NOT_LEAK", "utf8");

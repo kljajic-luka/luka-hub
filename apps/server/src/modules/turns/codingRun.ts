@@ -227,7 +227,7 @@ export function createCodingRun(t: TurnEngine): { runCodingTurn: RunCodingTurn }
         }
       );
 
-      if (!deferredDoneEvent && tracking) emitRaw("outputs", { outputs: finalized.outputs });
+      if (!deferredDoneEvent && tracking) emitRaw("outputs", finalized.files);
       if (deferredDoneEvent) {
         emit({
           event: "done",
@@ -243,7 +243,7 @@ export function createCodingRun(t: TurnEngine): { runCodingTurn: RunCodingTurn }
             ...(resolvedModel ? { model: resolvedModel } : {}),
             ...(resolvedEffort ? { effort: resolvedEffort } : {}),
             ...(sessionConversationId ? { conversationId: sessionConversationId } : {}),
-            outputs: finalized.outputs,
+            ...finalized.files,
             ...(finalized.questions.length > 0 ? { questions: finalized.questions } : {}),
             ...(latestTodos.length > 0 ? { todos: latestTodos } : {}),
             usage: finalUsage

@@ -1,12 +1,15 @@
+import { constants } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { resolveSafePath } from "@luka-ai-hub/core";
+import { compareOutputPaths, MAX_REPLY_OUTPUTS, type OutputTotals } from "@luka-ai-hub/core/runOutputs";
 import type { HubDatabase, RunOutputKind, RunOutputRecord } from "./db.js";
 
 const SAFE_RUN_ID_RE = /^[a-zA-Z0-9_-]{4,100}$/;
-const MAX_OUTPUT_FILES_PER_RUN = 50;
-const MAX_SCAN_DEPTH = 2;
+/** A safety limit, never a silent one: the reply says how many files there were (ADR 0082). */
+const MAX_SAVED_OUTPUTS = 500;
 const MAX_REPORT_PREVIEW_CHARS = 400;
+const PREVIEW_READ_BYTES = 4096;
 
 export function assertSafeRunId(runId: string): string {
   if (!SAFE_RUN_ID_RE.test(runId)) {
@@ -74,6 +77,17 @@ export function classifyOutputFile(filename: string): {
       return { kind: "report", mimeType: "application/json; charset=utf-8" };
     case ".csv":
       return { kind: "report", mimeType: "text/csv; charset=utf-8" };
+    // The table knows four kinds (a CHECK), so clips and packages stay "file" and go by type.
+    case ".mp4":
+      return { kind: "file", mimeType: "video/mp4" };
+    case ".mov":
+      return { kind: "file", mimeType: "video/quicktime" };
+    case ".webm":
+      return { kind: "file", mimeType: "video/webm" };
+    case ".pdf":
+      return { kind: "file", mimeType: "application/pdf" };
+    case ".zip":
+      return { kind: "file", mimeType: "application/zip" };
     default:
       return { kind: "file", mimeType: "application/octet-stream" };
   }
@@ -86,57 +100,54 @@ function formatOutputTitle(filename: string): string {
   return spaced.charAt(0).toUpperCase() + spaced.slice(1);
 }
 
-interface ScannedFile {
-  relPath: string;
-  absPath: string;
-  filename: string;
-  sizeBytes: number;
-}
+/** A path part the hub never lists: hidden files, and a package folder's thousands. */
+const skipped = (name: string) => !name || name.startsWith(".") || name === "node_modules";
 
-async function scanOutputsTree(
-  baseDir: string,
-  currentDir: string,
-  depth: number,
-  out: ScannedFile[]
-): Promise<void> {
-  if (out.length >= MAX_OUTPUT_FILES_PER_RUN || depth > MAX_SCAN_DEPTH) return;
-  let entries;
-  try {
-    if (!(await fs.lstat(currentDir)).isDirectory()) return;
-    entries = await fs.readdir(currentDir, { withFileTypes: true });
-  } catch {
-    return;
-  }
-  entries.sort((a, b) => a.name.localeCompare(b.name));
-
-  for (const entry of entries) {
-    if (out.length >= MAX_OUTPUT_FILES_PER_RUN) break;
-    if (entry.name.startsWith(".")) continue;
-    const absPath = path.join(currentDir, entry.name);
-    let stat;
+/**
+ * Every regular file under the outputs folder, in the order the hub shows them. Links are never
+ * followed or listed, which also means the walk cannot loop.
+ */
+async function listOutputPaths(root: string): Promise<string[]> {
+  const found: string[] = [];
+  const folders = [""];
+  for (let dir = folders.pop(); dir !== undefined; dir = folders.pop()) {
+    const abs = path.join(root, dir);
+    let entries;
     try {
-      stat = await fs.lstat(absPath);
+      if (!(await fs.lstat(abs)).isDirectory()) continue;
+      entries = await fs.readdir(abs, { withFileTypes: true });
     } catch {
       continue;
     }
-    // Never follow symlinks inside outputs to prevent host file disclosure.
-    if (stat.isSymbolicLink()) continue;
-    if (stat.isDirectory()) {
-      await scanOutputsTree(baseDir, absPath, depth + 1, out);
-      continue;
+    for (const entry of entries) {
+      if (skipped(entry.name)) continue;
+      const relPath = dir ? `${dir}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) folders.push(relPath);
+      else if (entry.isFile()) found.push(relPath);
     }
-    if (stat.isFile()) {
-      const relPath = path.relative(baseDir, absPath).split(path.sep).join("/");
-      out.push({
-        relPath,
-        absPath,
-        filename: entry.name,
-        sizeBytes: stat.size
-      });
-    }
+  }
+  return found.sort(compareOutputPaths);
+}
+
+/** The first lines of a report. Reads only its start: a log can be hundreds of megabytes. */
+async function readPreview(absPath: string): Promise<string | null> {
+  let file;
+  try {
+    file = await fs.open(absPath, constants.O_RDONLY | constants.O_NOFOLLOW);
+    const { buffer, bytesRead } = await file.read(Buffer.alloc(PREVIEW_READ_BYTES), 0, PREVIEW_READ_BYTES, 0);
+    const text = buffer.toString("utf8", 0, bytesRead).trim();
+    return text.length > MAX_REPORT_PREVIEW_CHARS ? `${text.slice(0, MAX_REPORT_PREVIEW_CHARS - 3)}...` : text;
+  } catch {
+    return null;
+  } finally {
+    await file?.close();
   }
 }
 
+/**
+ * Saves a record for each file the run left, and counts them all. `found` is larger than the
+ * number of records only when the safety limit applied.
+ */
 export async function indexRunOutputs(opts: {
   hubDir: string;
   db: HubDatabase;
@@ -145,35 +156,30 @@ export async function indexRunOutputs(opts: {
   threadId?: string | null;
   messageId?: string | null;
   agent?: string | null;
-}): Promise<RunOutputRecord[]> {
+}): Promise<{ records: RunOutputRecord[]; found: number }> {
   const outputsDir = getRunOutputsDir(opts.hubDir, opts.runId);
-  const scanned: ScannedFile[] = [];
-  await scanOutputsTree(outputsDir, outputsDir, 0, scanned);
+  const paths = await listOutputPaths(outputsDir);
 
-  if (scanned.length === 0) {
-    // Clean up empty run/outputs folders so .hub/runs doesn't accumulate empty dirs.
-    await fs.rm(outputsDir, { recursive: true, force: true }).catch(() => undefined);
+  if (paths.length === 0) {
+    // Clean up empty run/outputs folders so .hub/runs doesn't accumulate empty dirs. Only empty
+    // ones: a folder that still holds something the hub does not list keeps it.
+    await fs.rmdir(outputsDir).catch(() => undefined);
     await fs.rmdir(path.dirname(outputsDir)).catch(() => undefined);
-    return [];
+    return { records: [], found: 0 };
   }
 
   const records: RunOutputRecord[] = [];
-  for (const item of scanned.sort((a, b) => a.relPath.localeCompare(b.relPath))) {
-    const { kind, mimeType } = classifyOutputFile(item.filename);
-    let previewText: string | null = null;
-    if (kind === "report") {
-      try {
-        const raw = await fs.readFile(item.absPath, "utf8");
-        const trimmed = raw.trim();
-        previewText =
-          trimmed.length > MAX_REPORT_PREVIEW_CHARS
-            ? `${trimmed.slice(0, MAX_REPORT_PREVIEW_CHARS - 3)}...`
-            : trimmed;
-      } catch {
-        previewText = null;
-      }
+  let found = paths.length;
+  for (const relPath of paths.slice(0, MAX_SAVED_OUTPUTS)) {
+    const absPath = path.join(outputsDir, relPath);
+    const filename = path.basename(relPath);
+    const { kind, mimeType } = classifyOutputFile(filename);
+    // Looked at again, folder by folder: it may have gone or become a link since the walk.
+    const stat = (await safeDestination(outputsDir, relPath, false)) && (await fs.lstat(absPath).catch(() => null));
+    if (!stat) {
+      found--;
+      continue;
     }
-
     records.push(
       opts.db.addRunOutput({
         runId: opts.runId,
@@ -182,17 +188,17 @@ export async function indexRunOutputs(opts: {
         messageId: opts.messageId ?? null,
         agent: opts.agent ?? null,
         kind,
-        title: formatOutputTitle(item.filename),
-        filename: item.filename,
-        relPath: item.relPath,
+        title: formatOutputTitle(filename),
+        filename,
+        relPath,
         mimeType,
-        sizeBytes: item.sizeBytes,
-        previewText
+        sizeBytes: stat.size,
+        previewText: kind === "report" ? await readPreview(absPath) : null
       })
     );
   }
 
-  return records;
+  return { records, found };
 }
 
 export function resolveOutputFilePath(hubDir: string, record: RunOutputRecord): string {
@@ -210,30 +216,28 @@ export function trackRunOutputs(
   const createdAt = new Date().toISOString();
   const hints = new Set<string>();
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let lastScan = 0;
+  let nextScan = 0;
   let scanning = false;
   let dirty = false;
   let stopped = false;
-  let previous = "[]";
+  let previous = JSON.stringify([0, []]);
 
   async function refresh() {
     timer = undefined;
     scanning = true;
     dirty = false;
-    lastScan = Date.now();
+    const started = Date.now();
     try {
-      const found: ScannedFile[] = [];
-      await scanOutputsTree(root, root, 0, found);
-      const paths = new Set(found.map(file => file.relPath));
+      const paths = new Set(await listOutputPaths(root));
       for (const hint of hints) {
-        if (paths.size >= MAX_OUTPUT_FILES_PER_RUN) break;
         if (await safeDestination(root, hint)) paths.add(hint);
       }
-      const sorted = [...paths].sort((a, b) => a.localeCompare(b));
-      const signature = JSON.stringify(sorted);
+      // A snapshot goes out with every new file, so a large run's names only its first ones.
+      const shown = [...paths].sort(compareOutputPaths).slice(0, MAX_REPLY_OUTPUTS);
+      const signature = JSON.stringify([paths.size, shown]);
       if (stopped || signature === previous) return;
       previous = signature;
-      const outputs = sorted.map(relPath => {
+      const outputs = shown.map(relPath => {
         const filename = path.basename(relPath);
         return {
           id: `pending:${runId}:${relPath}`, runId, workspaceId, threadId, messageId: null, agent,
@@ -241,23 +245,25 @@ export function trackRunOutputs(
           generating: true, createdAt, sizeBytes: 0, previewText: null
         };
       });
-      emit("outputs", { outputs });
+      const outputTotals: OutputTotals = { runId, saved: 0, found: paths.size, direct: [], view: "files" };
+      emit("outputs", { outputs, ...(paths.size > shown.length ? { outputTotals } : {}) });
     } finally {
       scanning = false;
+      // A folder with thousands of files is looked at less often.
+      nextScan = started + Math.max(250, (Date.now() - started) * 5);
       if (dirty) schedule();
     }
   }
   function schedule() {
     if (stopped || timer || scanning) return;
-    timer = setTimeout(() => void refresh().catch(() => undefined), Math.max(0, lastScan + 250 - Date.now()));
+    timer = setTimeout(() => void refresh().catch(() => undefined), Math.max(0, nextScan - Date.now()));
   }
   return {
     tool(ev: { toolDetail?: string; toolStatus?: string }) {
       const detail = ev.toolDetail?.trim();
-      if (detail?.startsWith(root + path.sep) && hints.size < MAX_OUTPUT_FILES_PER_RUN) {
+      if (detail?.startsWith(root + path.sep) && hints.size < MAX_SAVED_OUTPUTS) {
         const rel = detail.slice(root.length + 1);
-        const parts = rel.split(path.sep);
-        if (parts.length <= MAX_SCAN_DEPTH + 1 && parts.every(p => p && !p.startsWith(".") && !p.includes("\0"))) hints.add(rel);
+        if (!rel.includes("\0") && !rel.split(path.sep).some(skipped)) hints.add(rel);
       } else if (ev.toolStatus === "running") return;
       dirty = true;
       schedule();
