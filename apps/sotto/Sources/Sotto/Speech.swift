@@ -29,6 +29,14 @@ actor Speech {
     self.manager = manager
   }
 
+  /// Wakes the model while the take is still being spoken. macOS lets an idle model go cold,
+  /// and the wait would otherwise land at the end of the take.
+  func warm() async {
+    guard let manager else { return }
+    var state = TdtDecoderState.make()
+    _ = try? await manager.transcribe([Float](repeating: 0, count: Wav.sampleRate), decoderState: &state, language: .english)
+  }
+
   /// The words of a take: 16 kHz mono samples in -1...1.
   func transcribe(_ samples: [Float]) async throws -> String {
     guard let manager else { throw SpeechError.notReady }

@@ -27,6 +27,7 @@ final class Recorder {
   private var capturing = false
   private var samples: [Float] = []
   private var coolDown: DispatchWorkItem?
+  private var warmUntil = Date.distantPast
   private let target = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: Double(Wav.sampleRate), channels: 1, interleaved: false)!
 
   init() {
@@ -43,7 +44,6 @@ final class Recorder {
     capturing = true
     lock.unlock()
     queue.async { [self] in
-      coolDown?.cancel()
       guard !running else { return }
       do {
         try startEngine()
@@ -65,21 +65,27 @@ final class Recorder {
     }
   }
 
-  /// Not a take after all. The audio is thrown away.
+  /// Not a take after all: the key was part of a shortcut. The audio is thrown away, and the
+  /// microphone closes at once unless a real take left it open.
   func discard() {
-    queue.async { [self] in _ = stopCapturing() }
+    queue.async { [self] in _ = stopCapturing(keepWarm: false) }
   }
 
-  private func stopCapturing() -> [Float] {
+  private func stopCapturing(keepWarm: Bool = true) -> [Float] {
     lock.lock()
     capturing = false
     let taken = samples
     samples.removeAll(keepingCapacity: true)
     lock.unlock()
-    let work = DispatchWorkItem { [weak self] in self?.stopEngine() }
-    coolDown?.cancel()
-    coolDown = work
-    queue.asyncAfter(deadline: .now() + Self.warmFor, execute: work)
+    if keepWarm {
+      let work = DispatchWorkItem { [weak self] in self?.stopEngine() }
+      coolDown?.cancel()
+      coolDown = work
+      warmUntil = Date().addingTimeInterval(Self.warmFor)
+      queue.asyncAfter(deadline: .now() + Self.warmFor, execute: work)
+    } else if Date() >= warmUntil {
+      stopEngine()
+    }
     return taken
   }
 

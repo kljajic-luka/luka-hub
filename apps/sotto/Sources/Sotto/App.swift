@@ -1,5 +1,6 @@
 import AVFoundation
 import ApplicationServices
+import Carbon.HIToolbox
 import Cocoa
 import SottoCore
 
@@ -127,6 +128,7 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let focus = Inserter.focus()
         cue.aim(at: focus.caret, on: focus.screen)
         refreshCue()
+        Task { [speech] in await speech.warm() }
         cueTimer?.invalidate()
         cueTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in self?.refreshCue() }
       case .lock:
@@ -321,6 +323,10 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
       }
     }
     if let recorderProblem { line("Microphone: \(recorderProblem)") }
+    if IsSecureEventInputEnabled() {
+      // A password field, or Terminal's Secure Keyboard Entry: macOS hides every key from other apps.
+      line("The key is paused: secure input is on in the app in front")
+    }
     if NSWorkspace.shared.runningApplications.contains(where: { $0.bundleIdentifier == "com.pais.handy" }) {
       menu.addItem(.separator())
       line("Handy is running and may use the same key")
