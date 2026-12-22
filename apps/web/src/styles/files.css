@@ -17,6 +17,10 @@
   text-align: start;
   transition: background-color var(--dur-hover) ease;
 }
+/* In a table it leaves room for the other columns on a phone. */
+.md :is(td, th) .file-name {
+  max-width: 22ch;
+}
 @media (hover: hover) {
   button.file-name:hover {
     background: color-mix(in oklab, var(--color-fg) 14%, transparent);
