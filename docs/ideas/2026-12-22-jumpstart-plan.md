@@ -75,6 +75,16 @@ Stopping at B saves only slice 09. So at gate A Luka chooses whether the run wit
 
 **What it cannot see.** For an existing project the hub trusts the command's exit code. If that command skips something quietly, so does the proof. A change to a file Git ignores (`.env`, `node_modules`, build output, a local database) does not change the state.
 
+Two reviews tried to get a false Proven. What they found is closed, except for these known limits:
+
+- A check that is written to pass: one that swallows its own errors, or that moves its tests away, puts them back and then writes into that folder.
+- A home-made script that uses whatever already answers on a port. Playwright and tools like it look at `CI`, which the hub sets.
+- Python code from the main folder is noticed and makes the run Unchecked. `python -I`, `python -E`, tox and other tools that clear `PYTHONPATH` turn that off.
+- Containers a check leaves running, and a process that changed to another folder and went into the background. Everything else a check leaves running is ended. Docker itself was not tested.
+- Old build output that Git ignores, when the build tool does not notice that its folder moved. CMake and Meson folders are left out of the copy for that reason. Swift's native build system was not tested.
+
+`CI=true` has a price: with a dev server open on the same port, a Playwright check is Failed and says that the port is used. The starter of slice 05 should pick a free port.
+
 **Stop here if** the state is wrong even once in the planted faults. A false Proven is worse than none.
 
 ## Notes for slice 03
