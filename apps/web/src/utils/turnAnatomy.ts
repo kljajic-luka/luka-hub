@@ -284,14 +284,13 @@ export function calmFooterLead(opts: {
   return parts.length || opts.kind === "failed" ? parts : ["Finished"];
 }
 
-/** The run footer: "Worked for 4m 12s · 11:42 · 2 files +52 −11 · tests ✓". */
+/** The run footer: "Worked for 4m 12s · 11:42 · 2 files +52 −11". */
 export function runFooterParts(opts: {
   kind: "finished" | "stopped" | "failed";
   workedMs: number | null | undefined;
   clock: string;
   files: readonly FooterFile[];
-  checks?: ReadonlyArray<{ label: string; status: string }>;
-}): { lead: string; clock: string; files: string | null; add: number; del: number; partial: boolean; checks: string | null; checksOk: boolean } {
+}): { lead: string; clock: string; files: string | null; add: number; del: number; partial: boolean } {
   const { kind, workedMs, clock, files } = opts;
   const span = typeof workedMs === "number" && workedMs >= 1000 ? formatSpan(workedMs) : null;
   const lead = kind === "stopped"
@@ -301,17 +300,12 @@ export function runFooterParts(opts: {
       : span ? `Worked for ${span}` : "Finished";
   const add = files.reduce((n, f) => n + (f.additions || 0), 0);
   const del = files.reduce((n, f) => n + (f.deletions || 0), 0);
-  const checks = opts.kind === "finished" ? opts.checks ?? [] : [];
-  const checksOk = checks.length > 0 && checks.every((c) => c.status === "passed");
-  const failedChecks = checks.filter((c) => c.status !== "passed");
   return {
     lead,
     clock,
     files: files.length ? plural(files.length, "file") : null,
     add,
     del,
-    partial: isPartial(files),
-    checks: checks.length === 0 ? null : checksOk ? `${checks.map((c) => c.label).join(", ")} ✓` : `${failedChecks.map((c) => c.label).join(", ")} failed`,
-    checksOk
+    partial: isPartial(files)
   };
 }

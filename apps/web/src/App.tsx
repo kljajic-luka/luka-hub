@@ -1,4 +1,5 @@
 import type { OutputTotals } from "@luka-ai-hub/core/runOutputs";
+import { useThreadProof } from "./features/proof/index.ts";
 import { LazyDiffDrawer, LazyMarkdownFileSheet, LazyOutputPreviewModal, useChangesReview, useChangesState, useInspectorPanel, useInspectorShellState, useWorkspaceFiles } from "./features/changes-inspector/index.ts";
 import { LazyCraftLabPanel, LazyMascotLabModal, useCapacity, useSettings } from "./features/settings/index.ts";
 import { AttachmentInputs, newTileId, updateStripMapForKey, useAttachmentComposer, useAttachmentDraft, useAttachmentQueue, useAttachmentStrip, useWorkspaceCopyApprovals, type FlushedDraft, type SendDraft } from "./features/attachments/index.ts";
@@ -6334,6 +6335,16 @@ export function App() {
   );
 
   // The Session overview's headlines (ADR 0048 D2): computed from data the app already polls.
+  // The hub's own check of this thread's code (ADR 0081). "Fix it" goes to whoever wrote the last reply.
+  const { proofPart, proofSheet } = useThreadProof({
+    threadId: activeThread?.worktreePath && !activeThread.autoRunId ? activeThread.id : null, changes: threadChanges.changes, busy,
+    onFix: (text) => {
+      if (!activeThread) return;
+      const agent = messages.findLast((m) => m.role === "assistant" && m.agent)?.agent ?? selectedAgent;
+      updateQueuedPrompts((prev) => [...prev, { id: `q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, text, agent, threadId: activeThread.id }]);
+      hapticFor("send");
+    }
+  });
   const { renderInspector } = useInspectorPanel({ activeWorkspace, activeThread, selectedAgent, activeAccountModel, telemetry, activeRuns, activeWorkspaceId, activeThreadId, threadStatuses, selectedChanges, threadChangesData: threadChanges.changes, shownChanges, threads, runsByThreadRef, updateQueuedPrompts, selectedPersona, showToast, mainFolder, chooseMainFolder, changesScope, chooseScope, reviewFocus, inspectorLayoutMode, reloadChanges, busy, gitError, openDiffDrawer, gitStatus, contextData, messages, refreshAll, inspector, openChanges, draftsByThreadRef, draftKeyRef, handleEditResend, closeMobileInspector, decisions, lessons, decisionsSource, lessonsSource, inspectorFiles, pendingTotals, filesNoThread: !filesThreadId, reviewItems, brainSyncStatus, brainSyncBusy, lastBrainSyncResult, identity, theme, alwaysEdit, handleSyncBrain, setCaptureDraft, setCaptureModalOpen, setDecisionModalTopic, setDecisionModalOpen, setDistillSheetOpen, openOutputPreview, onOpenCurrentMarkdown: (relPath) => setMarkdownFile({ relPath, absPath: relPath }), inspectorItem, inspectorItemExpanded, setInspectorItem, setInspectorItemExpanded, setTransientInspectorOpen, fromReply, setFromReply, returnPointRef, toggleTheme, setTelemetry, hubHost: phone || isIphoneApp() ? "Mac" : "Hub", reviewDiff: { with: reviewEngine ? engineName(reviewEngine) : undefined, run: activeThread && !activeThread.autoRunId && !busy && reviewEngine ? () => reviewDiffWith(reviewEngine) : undefined, note: reviewNote ?? (activeThread && !activeThread.autoRunId && !busy && !reviewEngine ? "No engine can review this right now." : undefined) } });
 
   async function removeOutput(id: string) {
@@ -6853,6 +6864,7 @@ export function App() {
                       calmSheet={narrow}
                       touchActions={touchOnly || phoneDevice}
                       onRunFooterSeen={handleRunFooterSeen}
+                      proof={proofPart}
                       onQueueAsAutoRun={openAutoRunInput}
                       pendingGrokRequests={pendingGrokRequests}
                       personas={personas}
@@ -7674,6 +7686,8 @@ export function App() {
             onClose={() => setProjectSheetId(null)}
           />
         )}
+
+        {proofSheet}
 
         {(previewOutput || (inspectorItemExpanded && inspectorItem?.kind === "report" && itemMatchesScope(inspectorItem, activeWorkspaceId, activeThreadId))) && (
           <LazyOutputPreviewModal

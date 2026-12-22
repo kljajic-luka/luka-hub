@@ -19,7 +19,7 @@ import {
   Send,
   Square
 } from "lucide-react";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useSeenFor } from "../utils/seenFor.ts";
 import { useProseReveal } from "../hooks/useProseReveal.ts";
 import { noteTurnRender } from "../craft/renderProbe.ts";
@@ -96,6 +96,8 @@ interface MessageListProps {
   touchActions?: boolean;
   /** The last reply's footer was on screen for a second (ADR 0048 A5: clears Done–unreviewed). */
   onRunFooterSeen?: (threadId: string) => void;
+  /** What the hub's own check says about this thread's code (ADR 0081). */
+  proof?: ReactNode;
   /** "Queue as Auto Run" on a message: opens the Auto-runs card on its input, filled from that message. */
   onQueueAsAutoRun?: (job: { note: string; origin: { threadId: string; messageId: string } }) => void;
   pendingGrokRequests: GrokRequestRecord[];
@@ -214,6 +216,8 @@ interface MessageRowProps {
   isSettled: boolean;
   preserveAnchorDuringToggle: MessageListProps["preserveAnchorDuringToggle"];
   isLastAssistant: boolean;
+  /** The hub's check on the last reply's finished line (ADR 0081). */
+  proof?: ReactNode;
   animateRise: boolean;
   busy: boolean;
   workspaceId?: string | null;
@@ -337,6 +341,7 @@ const MessageRow = memo(function MessageRow({
   isSettled,
   preserveAnchorDuringToggle,
   isLastAssistant,
+  proof,
   animateRise,
   busy,
   workspaceId,
@@ -460,7 +465,7 @@ const MessageRow = memo(function MessageRow({
   if (live && sootScenes && scene && displayText) heldEnd.current = true;
   const asks = questions.length > 0 && !meta.questionSupersededBy && !meta.questionAnswers;
   const verdict = sootScenes && isLastAssistant && !isStreamingThis && msg.role === "assistant"
-    ? turnVerdict(msg.clientKey ?? msg.id, meta, asks ? "question" : kickoffWaiting ? "plan" : null) : null;
+    ? turnVerdict(msg.clientKey ?? msg.id, meta, asks ? "question" : kickoffWaiting ? "plan" : null, Boolean(worktreePath)) : null;
   const article = useProseReveal(displayText, live && msg.role === "assistant");
   const showActions = Boolean(msg.content) && !isPendingGrok && !isStreamingThis;
   // The reply's actions as native Mac menus (ADR 0048 F1): right-click, ⋯ and Hand off.
@@ -1042,7 +1047,7 @@ const MessageRow = memo(function MessageRow({
             workedMs={meta.durationMs ?? meta.activityDurationMs}
             finishedAtMs={finishedAt}
             files={changedFiles}
-            checks={warnings?.length ? meta.runSummary?.checks.filter(c => c.status !== "passed") : meta.runSummary?.checks}
+            proof={proof}
             onReviewChanges={() => onOpenFileDiff(null)}
             onSaveWhatWeLearned={saveWhatWeLearned}
             distilling={distilling}
@@ -1074,7 +1079,7 @@ const MessageRow = memo(function MessageRow({
           workedMs={meta.durationMs ?? meta.activityDurationMs}
           finishedAtMs={finishedAt}
           files={changedFiles}
-          checks={warnings?.length ? meta.runSummary?.checks.filter(c => c.status !== "passed") : meta.runSummary?.checks}
+          proof={proof}
           onReviewChanges={() => onOpenFileDiff(null)}
           onSaveWhatWeLearned={saveWhatWeLearned}
           distilling={distilling}
@@ -1270,6 +1275,7 @@ export function MessageList({
   calmSheet = false,
   touchActions = false,
   onRunFooterSeen,
+  proof,
   onQueueAsAutoRun,
   pendingGrokRequests,
   personas,
@@ -1522,6 +1528,7 @@ export function MessageList({
             isSettled={idx < messages.length - 1 && !isStreamingThis}
             preserveAnchorDuringToggle={stablePreserveAnchor}
             isLastAssistant={msg.id === lastAssistantId}
+            proof={msg.id === lastAssistantId ? proof : undefined}
             animateRise={Boolean(
               isStreamingThis || msg.clientKey?.startsWith("local-") || msg.id.startsWith("local-")
             )}

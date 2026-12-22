@@ -97,6 +97,8 @@ describe("the end of a turn", () => {
 
   it("plants the flag only for checks that passed with nothing open", () => {
     expect(turnVerdict("m", passed, null)).toMatchObject({ scene: { kind: "success" }, label: "Checks passed", note: "Tests" });
+    // Where the hub runs the check itself, an engine's own green run celebrates nothing (ADR 0081).
+    expect(turnVerdict("m", passed, null, true)).toBeNull();
     expect(turnVerdict("m", {}, null)).toBeNull();
     expect(turnVerdict("m", { runSummary: { checks: [{ label: "Tests", status: "failed" }] } } as MessageMetadata, null)).toBeNull();
     expect(turnVerdict("m", { ci: ci({ state: "passed", checks: checks("passed", "skipped") }) }, null)?.scene.kind).toBe("success");
