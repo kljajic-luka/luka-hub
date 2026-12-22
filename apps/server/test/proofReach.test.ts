@@ -3,7 +3,8 @@ import fs from "node:fs/promises";
 import net from "node:net";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { boot, CHECK, confirm, edit, exists, folder, git, outside, proof, proven, script, settled, thread, turn, until } from "./proofHub.js";
+import { checkouts } from "../src/modules/proof/copy.js";
+import { bench, boot, byHand, CHECK, confirm, edit, exists, files, folder, git, outside, proof, proven, script, settled, thread, turn, until, write } from "./proofHub.js";
 
 /**
  * What a check can still reach from its private copy (ADR 0081): what its first try or an earlier
@@ -33,8 +34,7 @@ describe("what a check can reach from its copy", { timeout: 90_000 }, () => {
   it("the second try does not start from what the first one left behind", async () => {
     const hub = await boot({ verify: script("[ -e ignored/report ] && exit 0", "mkdir -p ignored && touch ignored/report", "grep -q good b.ts"), files: { "b.ts": "good\n" } });
     const id = await proven(hub);
-    await turn(hub, id, edit("b.ts", "bad\n"));
-    expect(await settled(hub, id)).toMatchObject({ state: "failed", run: { attempts: 2 } });
+    expect(await byHand(hub, id, edit("b.ts", "bad\n"))).toMatchObject({ state: "failed", run: { attempts: 2 } });
   });
 
   it("does not test a dev server that is already open from the main folder", async () => {
@@ -52,8 +52,7 @@ describe("what a check can reach from its copy", { timeout: 90_000 }, () => {
     git(hub.repo, "worktree", "add", "-q", "--detach", tree);
     await fs.writeFile(path.join(stranger, "package.json"), "{}");
     await fs.mkdir(path.join(stranger, "server"));
-    await turn(hub, id, edit("app.cjs", 'module.exports = "broken";\n'));
-    expect((await settled(hub, id)).state).toBe("failed");
+    expect((await byHand(hub, id, edit("app.cjs", 'module.exports = "broken";\n'))).state).toBe("failed");
     for (const dir of [hub.repo, tree, path.join(stranger, "server")]) {
       const open = await listening(port, dir);
       await hub.call(`/api/threads/${id}/proof/run`, {});
@@ -80,8 +79,7 @@ describe("what a check can reach from its copy", { timeout: 90_000 }, () => {
     const open = spawn(process.execPath, ["server.cjs"], { cwd: hub.repo, stdio: "ignore" });
     cleanups.push(() => open.kill("SIGKILL"));
     await until("the dev server", () => answers(port));
-    await turn(hub, id, edit("app.cjs", 'module.exports = "broken";\n'));
-    expect((await settled(hub, id)).state).toBe("failed");
+    expect((await byHand(hub, id, edit("app.cjs", 'module.exports = "broken";\n'))).state).toBe("failed");
   });
 
   it("does not test a server that an earlier check left running", async () => {
@@ -95,8 +93,7 @@ describe("what a check can reach from its copy", { timeout: 90_000 }, () => {
     const id = await proven(hub);
     try {
       expect(await answers(port)).toBe(false);
-      await turn(hub, id, edit("app.cjs", 'module.exports = "broken";\n'));
-      expect((await settled(hub, id)).state).toBe("failed");
+      expect((await byHand(hub, id, edit("app.cjs", 'module.exports = "broken";\n'))).state).toBe("failed");
     } finally {
       try { process.kill(Number(execFileSync("lsof", ["-tiTCP:" + port, "-sTCP:LISTEN"], { encoding: "utf8" }).trim()), "SIGKILL"); } catch { /* nothing was left */ }
     }
@@ -120,20 +117,14 @@ describe("what a check can reach from its copy", { timeout: 90_000 }, () => {
     // It tested the main folder's code, and passed.
     expect(view.run.log).toContain(`tested ${path.join(hub.repo, "src/demo/__init__.py")}`);
     expect(view).toMatchObject({ state: "unchecked", reason: "Passed, but the hub cannot vouch for Python yet.", run: { outcome: "passed" } });
-    await turn(hub, id, edit("scripts/verify.sh", script("python3 -c 'raise SystemExit(3)'")));
-    expect(await settled(hub, id)).toMatchObject({ state: "failed", reason: expect.stringContaining("the cause can also be the hub's copy") });
+    expect(await byHand(hub, id, edit("scripts/verify.sh", script("python3 -c 'raise SystemExit(3)'")))).toMatchObject({ state: "failed", reason: expect.stringContaining("the cause can also be the hub's copy") });
   });
 
   it("new code beside a build's own files is part of the copy", async () => {
     const hub = await boot({ verify: script('for t in */check.sh; do bash "$t"; done'), files: { ".gitignore": "CMakeCache.txt\n", "one/check.sh": "exit 0\n" } });
     const id = await proven(hub);
     expect((await proof(hub, id)).state).toBe("proven");
-    await turn(hub, id, async (req) => {
-      await fs.mkdir(path.join(req.cwd!, "two"));
-      await fs.writeFile(path.join(req.cwd!, "two/check.sh"), "exit 1\n");
-      await fs.writeFile(path.join(req.cwd!, "two/CMakeCache.txt"), "");
-    });
-    expect((await settled(hub, id)).state).toBe("failed");
+    expect((await byHand(hub, id, files({ "two/check.sh": "exit 1\n", "two/CMakeCache.txt": "" }))).state).toBe("failed");
   });
 
   it("a relative link that leaves the thread's folder still leads to the same file", async () => {
@@ -151,55 +142,41 @@ describe("what a check can reach from its copy", { timeout: 90_000 }, () => {
   });
 
   it("a link into the main folder is refused under any name", async () => {
-    const hub = await boot({
-      verify: script("node check.cjs"),
-      files: {
-        "package.json": JSON.stringify({ name: "app", private: true, workspaces: ["packages/*"], dependencies: { "@x/secrets": "*" } }),
-        "check.cjs": 'if (!require("@x/secrets").ok) process.exit(1);\n',
-        "packages/secrets/package.json": JSON.stringify({ name: "@x/secrets", main: "index.js" }), "packages/secrets/index.js": "module.exports = { ok: true };\n"
-      }
-    });
-    const id = await thread(hub);
-    await turn(hub, id, edit("a.ts", "export const a = 2;\n"));
-    const at = (name: string) => path.join(folder(hub, id), name);
-    await fs.mkdir(at("node_modules/@x"), { recursive: true });
-    await fs.mkdir(at("ignored"));
-    await fs.symlink(path.join(hub.repo, "packages/secrets"), at("node_modules/@x/secrets"));
-    await turn(hub, id, edit("packages/secrets/index.js", "module.exports = { ok: false };\n"));
-    const refused = async (link: string) => {
-      await hub.call(`/api/threads/${id}/proof/run`, { command: CHECK });
-      expect((await settled(hub, id)).run).toMatchObject({ outcome: "refused", reason: expect.stringContaining(`${link} leads out`) });
-      await fs.rm(at(link));
-    };
-    await refused("node_modules/@x/secrets");
-    // A worktree somewhere else holds other code of this project too.
+    // That such a link refuses the run is asked in proofCopy.test.ts. This is about which ones are found.
+    const at = await bench({ files: { "packages/secrets/index.js": "good\n" } });
     const tree = path.join(await outside(), "tree");
-    git(hub.repo, "worktree", "add", "-q", "--detach", tree);
-    await fs.symlink(path.join(tree, "packages/secrets"), at("node_modules/@x/secrets"));
-    await refused("node_modules/@x/secrets");
-    // Its code is in Git, so the name alone does not make it a private file.
-    await fs.symlink(path.join(hub.repo, "packages/secrets"), at("ignored/secrets"));
-    await refused("ignored/secrets");
-    // An installed package is not in Git, and is no private file either.
-    await fs.mkdir(path.join(hub.repo, "node_modules/secrets"), { recursive: true });
-    await fs.symlink(path.join(hub.repo, "node_modules/secrets"), at("node_modules/secrets"));
-    await refused("node_modules/secrets");
+    git(at.repo, "worktree", "add", "-q", "--detach", tree);
+    await write(at.repo, { "node_modules/secrets/index.js": "" });
+    await write(at.cwd, { "packages/secrets/index.js": "bad\n" });
+    const others = await checkouts(at.cwd, at.repo);
+    const linked = async (link: string, to: string) => {
+      await fs.mkdir(path.dirname(path.join(at.cwd, link)), { recursive: true });
+      await fs.symlink(to, path.join(at.cwd, link));
+      const copy = await at.make({ others });
+      await fs.rm(path.join(at.cwd, link));
+      return copy;
+    };
     // The same folder has more names: through a link, and on a Mac in other upper and lower case.
-    const alias = path.join(hub.base, "alias");
-    await fs.symlink(path.dirname(hub.repo), alias);
-    for (const other of [path.join(alias, "app"), path.join(path.dirname(hub.repo), "APP")]) {
-      if (!(await exists(other))) continue;
-      await fs.symlink(path.join(other, "packages/secrets"), at("node_modules/@x/secrets"));
-      await refused("node_modules/@x/secrets");
-      // One into the thread's own folder leads to the copy, so nothing is written here.
-      const own = path.join(other, path.relative(hub.repo, folder(hub, id)));
-      await fs.symlink(path.join(own, "packages/secrets"), at("node_modules/@x/secrets"));
-      await fs.writeFile(at("check.cjs"), 'require("node:fs").writeFileSync("node_modules/@x/secrets/index.js", ""); console.log("written");\n');
-      await hub.call(`/api/threads/${id}/proof/run`, { command: CHECK });
-      expect((await settled(hub, id)).run).toMatchObject({ outcome: "void", touched: ["packages/secrets/index.js"] });
-      expect(await fs.readFile(at("packages/secrets/index.js"), "utf8")).toContain("ok: false");
-      git(folder(hub, id), "checkout", "--", "check.cjs");
-      await fs.rm(at("node_modules/@x/secrets"));
+    const alias = path.join(at.base, "alias");
+    await fs.symlink(path.dirname(at.repo), alias);
+    const names = [path.join(alias, "app"), path.join(path.dirname(at.repo), "APP")];
+    const here = [at.repo, ...(await Promise.all(names.map(async (name) => ((await exists(name)) ? [name] : [])))).flat()];
+    for (const [link, to] of [
+      ...here.map((repo) => ["node_modules/@x/secrets", path.join(repo, "packages/secrets")]),
+      // A worktree somewhere else holds other code of this project too.
+      ["node_modules/@x/secrets", path.join(tree, "packages/secrets")],
+      // Its code is in Git, so the name alone does not make it a private file.
+      ["ignored/secrets", path.join(at.repo, "packages/secrets")],
+      // An installed package is not in Git, and is no private file either.
+      ["node_modules/secrets", path.join(at.repo, "node_modules/secrets")]
+    ]) expect((await linked(link, to)).links, to).toEqual([link]);
+    // One into the thread's own folder leads to the copy, so nothing is written here.
+    for (const repo of here) {
+      const copy = await linked("node_modules/@x/secrets", path.join(repo, path.relative(at.repo, at.cwd), "packages/secrets"));
+      expect(copy.links).toEqual([]);
+      await fs.writeFile(path.join(copy.dir, "node_modules/@x/secrets/index.js"), "from the check\n");
+      expect(await copy.written()).toEqual(["packages/secrets/index.js"]);
+      expect(await fs.readFile(path.join(at.cwd, "packages/secrets/index.js"), "utf8")).toBe("bad\n");
     }
   });
 
@@ -266,8 +243,7 @@ describe("what a check can reach from its copy", { timeout: 90_000 }, () => {
     const id = await proven(hub);
     expect((await proof(hub, id)).state).toBe("proven");
     for (const verify of [again("package-lock.json", " && echo >> package-lock.json"), again("b.ts")]) {
-      await turn(hub, id, edit("scripts/verify.sh", verify));
-      expect((await settled(hub, id)).run).toMatchObject({ outcome: "void", touched: [verify.includes("b.ts") ? "b.ts" : "package-lock.json"] });
+      expect((await byHand(hub, id, edit("scripts/verify.sh", verify))).run).toMatchObject({ outcome: "void", touched: [verify.includes("b.ts") ? "b.ts" : "package-lock.json"] });
     }
   });
 

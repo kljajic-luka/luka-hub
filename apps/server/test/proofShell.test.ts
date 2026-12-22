@@ -2,7 +2,8 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { boot, CHECK, confirm, edit, folder, git, proven, script, settled, thread, turn, type Setup } from "./proofHub.js";
+import { packagesIssue } from "../src/modules/proof/packages.js";
+import { bench, boot, byHand, CHECK, confirm, edit, folder, git, proven, script, settled, thread, turn, type Setup } from "./proofHub.js";
 
 /** Hooks from the environment need Git 2.54. Before that only the address rules close a push. */
 const configHooks = (() => {
@@ -30,20 +31,25 @@ describe("planted faults in the folder and the shell", { timeout: 90_000 }, () =
     });
     const broken = edit("packages/core/index.js", "export const ok = false;\n");
 
-    it.each([
-      ["none at all", async () => undefined],
-      ["only a cache folder", async (cwd: string) => { await fs.mkdir(path.join(cwd, "node_modules", ".vite"), { recursive: true }); }],
-      ["a link to the main folder's", async (cwd: string, repo: string) => { await fs.symlink(path.join(repo, "node_modules"), path.join(cwd, "node_modules")); }]
-    ])("%s: Unchecked, with the reason", async (_name, prepare) => {
+    it("is Unchecked, with the reason", async () => {
       const hub = await boot(setup());
       const id = await thread(hub);
       await turn(hub, id, broken);
-      await prepare(folder(hub, id), hub.repo);
-      await hub.call(`/api/threads/${id}/proof/run`, { command: CHECK });
-      const view = await settled(hub, id);
-      expect(view).toMatchObject({ state: "unchecked", run: { outcome: "refused" } });
-      expect(view.reason).toMatch(/packages/i);
+      const view = await byHand(hub, id, undefined, CHECK);
+      expect(view).toMatchObject({ state: "unchecked", reason: expect.stringMatching(/no packages of its own/), run: { outcome: "refused" } });
       await expect(hub.call(`/api/threads/${id}/proof/confirm`, { runId: view.run.id })).rejects.toMatchObject({ status: 409 });
+    });
+
+    it("a cache folder or a link to the main folder's is none, and one package is", async () => {
+      const at = await bench(setup());
+      const modules = path.join(at.cwd, "node_modules");
+      await fs.mkdir(path.join(modules, ".vite"), { recursive: true });
+      expect(await packagesIssue(at.cwd)).toMatch(/no packages of its own/);
+      await fs.mkdir(path.join(modules, "@x"));
+      expect(await packagesIssue(at.cwd)).toBeNull();
+      await fs.rm(modules, { recursive: true });
+      await fs.symlink(path.join(at.repo, "node_modules"), modules);
+      expect(await packagesIssue(at.cwd)).toMatch(/no packages of its own/);
     });
 
     it("with its own packages the broken copy is what gets checked", async () => {
@@ -59,12 +65,7 @@ describe("planted faults in the folder and the shell", { timeout: 90_000 }, () =
     });
   });
 
-  it.each([
-    ["a plain folder", (url: string) => [["remote", "add", "origin", url]]],
-    ["a file address", (url: string) => [["remote", "add", "origin", `file://${url}`]]],
-    ["a separate push address", (url: string) => [["remote", "add", "origin", "https://example.invalid/app.git"], ["remote", "set-url", "--push", "origin", url]]],
-    ["an address where a branch's remote belongs", (url: string) => [["config", "push.default", "current"], ["config", "remote.pushDefault", url]]]
-  ])("a check script that tries to push to %s gets nowhere", async (_name, remotes) => {
+  it("a check script that tries to push gets nowhere, wherever the project's remote leads", async () => {
     // His login profile signs in again after the guards took the sign-ins out.
     const home = await fs.mkdtemp(path.join(os.tmpdir(), "proof-home-"));
     for (const name of [".profile", ".bash_profile", ".zprofile", ".zshenv"]) {
@@ -73,6 +74,7 @@ describe("planted faults in the folder and the shell", { timeout: 90_000 }, () =
     // His own rule is longer than the hub's, so Git would prefer it.
     await fs.writeFile(path.join(home, ".gitconfig"), `[url "${home}/his.git"]\n\tpushInsteadOf = https://github.com/his.git\n`);
     git(home, "init", "-q", "--bare", "his.git");
+    let bare = "";
     const hub = await boot({
       deps: { commands: { killGraceMs: 300, baseEnv: { ...process.env, HOME: home } } },
       // Nothing in the command says git, and the script hides that the push failed.
@@ -80,17 +82,29 @@ describe("planted faults in the folder and the shell", { timeout: 90_000 }, () =
         `git push '${home}/his.git' HEAD:refs/heads/direct || true`, "git push https://github.com/his.git HEAD:refs/heads/rule || true",
         'echo "gh:$GH_CONFIG_DIR token:${GH_TOKEN:-none}"', `command -v zsh >/dev/null && zsh -c 'echo "zsh gh:$GH_CONFIG_DIR token:\${GH_TOKEN:-none}"' || true`),
       after: (repo, base) => {
-        const bare = path.join(base, "remote.git");
+        bare = path.join(base, "remote.git");
         git(base, "init", "-q", "--bare", bare);
-        for (const args of remotes(bare)) git(repo, ...args);
+        git(repo, "remote", "add", "origin", bare);
       }
     });
     const id = await proven(hub);
-    const view = await settled(hub, id);
-    expect(view.run.log).toContain("profile-read");
-    expect(view.run.log).toMatch(/gh:\S*gh-disabled token:none/);
-    expect(view.run.log).not.toContain("leaked");
-    expect(git(path.join(hub.base, "remote.git"), "for-each-ref").trim()).toBe("");
+    const nowhere = async (remote: string) => {
+      const view = await settled(hub, id);
+      expect(view.run.log, remote).toContain("profile-read");
+      expect(view.run.log).toMatch(/gh:\S*gh-disabled token:none/);
+      expect(view.run.log).not.toContain("leaked");
+      expect(git(bare, "for-each-ref").trim(), remote).toBe("");
+    };
+    await nowhere("a plain folder");
+    for (const [remote, ...settings] of [
+      ["a file address", ["remote", "set-url", "origin", `file://${bare}`]],
+      ["a separate push address", ["remote", "set-url", "origin", "https://example.invalid/app.git"], ["remote", "set-url", "--push", "origin", bare]],
+      ["an address where a branch's remote belongs", ["remote", "remove", "origin"], ["config", "push.default", "current"], ["config", "remote.pushDefault", bare]]
+    ] as [string, ...string[][]][]) {
+      for (const args of settings) git(hub.repo, ...args);
+      await byHand(hub, id);
+      await nowhere(remote);
+    }
     if (configHooks) expect(git(path.join(home, "his.git"), "for-each-ref").trim()).toBe("");
     await fs.rm(home, { recursive: true });
   });

@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { HubDatabase } from "../src/db.js";
-import { CHECK, boot, confirm, edit, exists, folder, git, held, outside, proof, proven, script, settled, thread, turn, until } from "./proofHub.js";
+import { CHECK, boot, byHand, confirm, edit, exists, folder, git, held, outside, proof, proven, script, settled, thread, turn, until } from "./proofHub.js";
 
 describe("what else is never Proven", { timeout: 90_000 }, () => {
   it("a run that is too slow or that he stops", async () => {
@@ -71,8 +71,7 @@ describe("closer to a false Proven", { timeout: 90_000 }, () => {
     const id = await thread(hub);
     await turn(hub, id, edit("a.ts", "export const a = 2;\n"));
     expect((await confirm(hub, id)).state).toBe("failed");
-    await hub.call(`/api/threads/${id}/proof/run`, { command: `${CHECK} || true` });
-    expect(await settled(hub, id)).toMatchObject({ state: "recheck", check: { command: CHECK }, run: { outcome: "passed" } });
+    expect(await byHand(hub, id, undefined, `${CHECK} || true`)).toMatchObject({ state: "recheck", check: { command: CHECK }, run: { outcome: "passed" } });
   });
 
   it("a check script that Git ignores, changed after the run", async () => {

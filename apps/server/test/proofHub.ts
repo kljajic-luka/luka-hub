@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach } from "vitest";
 import { RepoHubStore, type AgentAdapter, type AgentEvent, type AgentId, type AgentRequest, type AgentResponse, type HandoffPayload } from "@luka-ai-hub/core";
+import { CodeCopies, type CopyPlan } from "../src/modules/proof/copy.js";
 import { createAppServer, type AppServerDeps } from "../src/server.js";
 
 /** A hub with one small project and one fake engine, for the hub-run check (ADR 0081). */
@@ -50,28 +51,54 @@ export interface Setup {
   deps?: Partial<AppServerDeps>;
 }
 
-export async function boot({ root, verify = script("echo ok"), files = {}, after, deps = {} }: Setup = {}) {
-  const base = root ?? await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "proof-")));
+export async function write(dir: string, files: Record<string, string>) {
+  for (const [name, text] of Object.entries(files)) {
+    await fs.mkdir(path.dirname(path.join(dir, name)), { recursive: true });
+    await fs.writeFile(path.join(dir, name), text, { mode: name.endsWith(".sh") ? 0o755 : 0o644 });
+  }
+}
+
+async function project({ verify = script("echo ok"), files = {}, after }: Setup) {
+  const base = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "proof-")));
+  const repo = path.join(base, "projects", "app");
+  await fs.mkdir(repo, { recursive: true });
+  git(repo, "init", "-qb", "main");
+  git(repo, "config", "user.name", "Test Person");
+  git(repo, "config", "user.email", "test@example.com");
+  await write(repo, {
+    "a.ts": "export const a = 1;\n", "b.ts": "export const b = 1;\n", ".gitignore": "node_modules/\nignored/\n",
+    ...(verify === null ? {} : { "scripts/verify.sh": verify }), ...files
+  });
+  git(repo, "add", ".");
+  git(repo, "commit", "-qm", "seed");
+  await after?.(repo, base);
+  return base;
+}
+
+/**
+ * The same project and one worktree of it, without a hub. A turn and a check start 40 processes,
+ * so what is only about the copy or the packages is asked here.
+ */
+export async function bench(setup: Omit<Setup, "root" | "deps"> = {}) {
+  const base = await project(setup);
+  const [repo, root] = [path.join(base, "projects", "app"), path.join(base, "copies")];
+  const cwd = path.join(repo, ".hub", "worktrees", "one");
+  git(repo, "worktree", "add", "-q", "--detach", cwd);
+  let own: CodeCopies | undefined;
+  /** A new hub sweeps the folder first, so all copies but the first of a `later` hub come from one. */
+  const make = (plan: Partial<CopyPlan> = {}, later = false) =>
+    (own = later || !own ? new CodeCopies(root) : own).make({ workspaceId: "app", threadId: "one", root: repo, cwd, branch: null }, "one", { remotes: [], others: [], bare: false, keep: [], ...plan });
+  cleanups.push(() => fs.rm(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  return { base, repo, cwd, root, make };
+}
+
+export async function boot({ root, deps = {}, ...setup }: Setup = {}) {
+  const base = root ?? await project(setup);
   const hubDir = path.join(base, "hub");
   const projectsRoot = path.join(base, "projects");
   const repo = path.join(projectsRoot, "app");
   if (!root) {
-    await fs.mkdir(path.join(repo, "scripts"), { recursive: true });
     await fs.mkdir(path.join(base, "brain"), { recursive: true });
-    git(repo, "init", "-qb", "main");
-    git(repo, "config", "user.name", "Test Person");
-    git(repo, "config", "user.email", "test@example.com");
-    const all: Record<string, string> = {
-      "a.ts": "export const a = 1;\n", "b.ts": "export const b = 1;\n", ".gitignore": "node_modules/\nignored/\n",
-      ...(verify === null ? {} : { "scripts/verify.sh": verify }), ...files
-    };
-    for (const [name, text] of Object.entries(all)) {
-      await fs.mkdir(path.dirname(path.join(repo, name)), { recursive: true });
-      await fs.writeFile(path.join(repo, name), text, { mode: name.endsWith(".sh") ? 0o755 : 0o644 });
-    }
-    git(repo, "add", ".");
-    git(repo, "commit", "-qm", "seed");
-    await after?.(repo, base);
     git(path.join(base, "brain"), "init", "-qb", "main");
     await fs.writeFile(path.join(base, "brain", "PROFILE.md"), "# Me\n");
     git(path.join(base, "brain"), "add", ".");
@@ -119,6 +146,13 @@ export async function turn(hub: Hub, id: string, work: Work = () => undefined) {
   await hub.call("/api/chat", { threadId: id, prompt: "Go on" });
 }
 export const edit = (name: string, text: string): Work => (req) => fs.writeFile(path.join(req.cwd!, name), text);
+export const files = (of: Record<string, string>): Work => (req) => write(req.cwd!, of);
+/** The same by hand and with one tap: half the work of a turn, for what is not about turns. */
+export async function byHand(hub: Hub, id: string, work: Work = () => undefined, command?: string) {
+  await work({ cwd: folder(hub, id) } as AgentRequest);
+  await hub.call(`/api/threads/${id}/proof/run`, command ? { command } : {});
+  return settled(hub, id);
+}
 export async function until<T>(what: string, look: () => Promise<T | false | null | undefined>, ms = 60_000): Promise<T> {
   const end = Date.now() + ms;
   for (;;) {
@@ -139,9 +173,9 @@ export async function confirm(hub: Hub, id: string, command = CHECK) {
   return hub.call(`/api/threads/${id}/proof/confirm`, { runId: view.run.id });
 }
 /** A thread that edited once and whose project has a confirmed check. */
-export async function proven(hub: Hub) {
+export async function proven(hub: Hub, work = edit("a.ts", "export const a = 2;\n")) {
   const id = await thread(hub);
-  await turn(hub, id, edit("a.ts", "export const a = 2;\n"));
+  await turn(hub, id, work);
   await confirm(hub, id);
   return id;
 }
