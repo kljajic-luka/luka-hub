@@ -216,6 +216,8 @@ export async function bootHub(scratch, o) {
       : { HUB_MORNING_BRIEF: "false" }),
     // The test-only file attachments gate (ADR 0064), passed on for the attachment scripts.
     ...(process.env.HUB_ATTACHMENTS_TEST_ONLY ? { HUB_ATTACHMENTS_TEST_ONLY: process.env.HUB_ATTACHMENTS_TEST_ONLY } : {}),
+    // Files that open while the run still works (ADR 0082), off until its last slice.
+    ...(process.env.HUB_FILES_IN_REPLY ? { HUB_FILES_IN_REPLY: process.env.HUB_FILES_IN_REPLY } : {}),
     PERSONAL_GIT_NAME: "QA Kit",
     PERSONAL_GIT_EMAIL: "qa@example.invalid",
     ...(o.claudeFake || o.codexFake || o.agyFake
@@ -226,7 +228,7 @@ export async function bootHub(scratch, o) {
           AGY_FAKE_LOG: path.join(scratch, "agy-fake-calls.json"),
           ...(o.codexFake ? { QA_CODEX_PROVEN: "on" } : {}),
           ...(o.agyFake ? { QA_AGY_PROVEN: "on" } : {}),
-          ...(o.realImages ? { CLAUDE_QA_REAL_IMAGES: "on" } : {})
+          ...(o.realImages || process.env.CLAUDE_QA_REAL_IMAGES === "on" ? { CLAUDE_QA_REAL_IMAGES: "on" } : {})
         }
       : {})
   };

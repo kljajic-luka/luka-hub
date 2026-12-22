@@ -9,7 +9,6 @@ import { isHandoffAgent } from "../../handoff/capture.js";
 import { isUsageLimitCode, warmWindowSec } from "../../handoff/router.js";
 import { extractFileRequest } from "../../handoff/sentFiles.js";
 import { captureHandoffLedger, seamMessageMeta } from "../../handoff/service.js";
-import { indexRunOutputs } from "../../outputs.js";
 import { parseKickoffReply, toKickoffPlanMeta } from "../../projects.js";
 import { extractResearchLandingBlocks } from "../../research/decisions.js";
 import { classifyCacheBreak, threadCacheState } from "../../usage/cacheBreak.js";
@@ -71,9 +70,7 @@ export function createFinalize(t: TurnEngine): Pick<TurnEngine, "finalizeComplet
 
     const indexed = opts.adapterIsStub
       ? { records: [], found: 0 }
-      : await indexRunOutputs({
-          hubDir,
-          db,
+      : await t.runFiles.index({
           runId: opts.runId,
           workspaceId: opts.workspace.id,
           threadId,

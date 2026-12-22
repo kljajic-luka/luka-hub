@@ -1,12 +1,15 @@
 import fs from "node:fs/promises";
 import type { HubDatabase, RunOutputKind } from "../../db.js";
 import type { SharedRouteDeps } from "../../infra/context.js";
+import { fileBody } from "../../infra/fileBody.js";
 import { HttpError } from "../../infra/http.js";
 import { markMissingOutputs, outputFileState, resolveOutputFilePath } from "../../outputs.js";
+import type { RunFiles } from "../../runFiles/service.js";
 
 export function registerOutputRoutes(
   { app, hubDir }: Pick<SharedRouteDeps, "app" | "hubDir">,
-  db: Pick<HubDatabase, "listRunOutputs" | "getRunOutput" | "deleteRunOutput">
+  db: Pick<HubDatabase, "listRunOutputs" | "getRunOutput" | "deleteRunOutput" | "runOutputs">,
+  runFiles: Pick<RunFiles, "copyOf" | "dropCopies">
 ): void {
   app.get("/api/outputs", async (c) => {
     const workspaceId = c.req.query("workspaceId") || undefined;
@@ -44,28 +47,31 @@ export function registerOutputRoutes(
     const state = await outputFileState(hubDir, record);
     if (state === "protected") throw new HttpError(403, "Output must be a regular file");
     if (state === "absent") throw new HttpError(404, "Output file not found on disk");
-    let content: Buffer;
-    try {
-      if (c.req.raw.method === "HEAD") return c.body(null, 200);
-      content = await fs.readFile(absPath);
-    } catch (err) {
-      if (err instanceof HttpError) throw err;
-      throw new HttpError(404, "Output file not found on disk");
-    }
+    // `v` names one version, and what it answers never changes. Without it the answer is the file
+    // as the hub last saved it, which a page must ask for again.
+    const asked = c.req.query("v");
+    const kept = asked ? db.runOutputs.version(id, Number(asked)) : record.version ? db.runOutputs.version(id, record.version) : null;
+    if (asked && !kept) throw new HttpError(404, "The hub no longer keeps this version of the file");
+    const copy = kept && (await runFiles.copyOf(record, kept.version));
+    if (kept && !copy && kept.version !== record.version) throw new HttpError(404, "The hub no longer keeps this version of the file");
 
     const headers: Record<string, string> = {
       // Clips, PDFs and packages have no viewer yet, only Download. They go out as plain bytes:
       // the iPhone app would leave the hub for a type it can show (HubWebView has no downloads).
       "content-type": record.kind === "file" ? "application/octet-stream" : record.mimeType,
-      "content-length": String(content.length),
       "x-content-type-options": "nosniff",
-      "cache-control": "private, max-age=3600"
+      "cache-control": !kept ? "private, max-age=3600" : asked && copy ? "private, max-age=31536000, immutable" : "private, no-cache",
+      ...(copy ? { etag: `"${kept!.contentHash}"` } : {})
     };
     if (record.mimeType.startsWith("text/html") || record.mimeType.startsWith("image/svg+xml")) {
       headers["content-security-policy"] =
         "sandbox allow-scripts; default-src 'self' 'unsafe-inline' data: blob:;";
     }
-    return new Response(new Uint8Array(content), { status: 200, headers });
+    try {
+      return await fileBody(c.req.raw, copy ?? absPath, headers);
+    } catch {
+      throw new HttpError(404, "Output file not found on disk");
+    }
   });
 
   app.delete("/api/outputs/:id", async (c) => {
@@ -90,6 +96,7 @@ export function registerOutputRoutes(
       }
     }
     db.deleteRunOutput(id);
+    await runFiles.dropCopies(record);
     return c.json({ ok: true });
   });
 }

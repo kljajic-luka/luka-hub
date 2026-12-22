@@ -32,6 +32,24 @@ export function presentRun(files: Output[], artifacts: string[] = [], totals?: O
   return { pending, direct, collection, totals, label, summary };
 }
 
+/**
+ * The workspace's files after an event of one run. While the run works the event may name only
+ * some of its files, so the others stay. At the end it replaces what the run had.
+ */
+export function withRunOutputs(all: Output[], runId: string, event: Output[]): Output[] {
+  const saved = event.filter(o => !o.generating);
+  if (!saved.length) return all;
+  const live = event.some(o => o.state);
+  const ids = new Set(saved.map(o => o.id));
+  return [...saved, ...all.filter(o => (live ? !ids.has(o.id) : o.runId !== runId))];
+}
+
+/** The saved files, and the names of a run that has none ready yet. */
+export function withPendingOutputs(saved: Output[], pending: Output[]): Output[] {
+  const ready = new Set(saved.map(o => o.runId));
+  return [...pending.filter(o => o.generating && !ready.has(o.runId)), ...saved];
+}
+
 export function outputRuns(outputs: Output[], live: boolean) {
   const unique = new Map<string, Output>();
   const indexed = new Set(outputs.filter(o => !o.generating).map(o => o.runId));

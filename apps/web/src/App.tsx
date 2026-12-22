@@ -76,6 +76,7 @@ import { LineTotals } from "./components/LineTotals.tsx";
 import { HomeSoot } from "./mascot/homeSoot.ts";
 import { LivingBuddy } from "./components/LivingBuddy.tsx";
 import { OutputDelete } from "./components/RunOutputs.tsx";
+import { withRunOutputs } from "./utils/outputCollections.ts";
 import { MessageList } from "./components/MessageList.tsx";
 import { useAutoRunPage } from "./hooks/useAutoRunPage.ts";
 import { useDraftReturn } from "./hooks/useDraftReturn.ts";
@@ -2691,11 +2692,11 @@ export function App() {
 
           if ((ev.type === "outputs" || ev.type === "done") && Array.isArray(ev.data.outputs) &&
               activeWorkspaceIdRef.current === opts.workspaceId) {
-            const saved = (ev.data.outputs as RunOutputRecord[]).filter(o => !o.generating);
-            if (saved.length) setOutputs(prev => [...saved, ...prev.filter(o => o.runId !== saved[0]!.runId)]);
+            const files = ev.data.outputs as RunOutputRecord[];
+            if (files[0]) setOutputs(prev => withRunOutputs(prev, files[0]!.runId, files));
             // The reply names only the files it draws. The Files list wants all of them.
             const totals = ev.data.outputTotals as OutputTotals | undefined;
-            if (totals?.saved) {
+            if (totals?.saved && !totals.live) {
               const { runId } = totals;
               void fetchOutputs({ runId }).then(all => {
                 if (activeWorkspaceIdRef.current === opts.workspaceId) setOutputs(prev => [...all, ...prev.filter(o => o.runId !== runId)]);

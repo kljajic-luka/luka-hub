@@ -8,7 +8,6 @@ import { invalidateGitCache } from "../../git.js";
 import type { SharedRouteDeps } from "../../infra/context.js";
 import { CiObserver } from "../../integration/ciObserver.js";
 import { createRunNarrator } from "../../narrator.js";
-import { trackRunOutputs } from "../../outputs.js";
 import { type RunExecutor, upsertRunActivity } from "../../runs.js";
 import type { PreparedTurn, TurnRouteDeps } from "../../turnRouteDeps.js";
 
@@ -32,8 +31,8 @@ const MUTATING_TOOL_RE = /edit|write|replace|patch|create|delete|command|bash|ru
 
 /** A chat turn's stream: every event relayed, and what the turn said and did kept for its end. */
 export async function streamChatTurn(
-  { hubDir, expectedGithubUser }: Pick<SharedRouteDeps, "hubDir" | "expectedGithubUser">,
-  { adapterMap, db, deps, turnAttachmentFields }: Pick<TurnRouteDeps, "adapterMap" | "db" | "deps" | "turnAttachmentFields">,
+  { expectedGithubUser }: Pick<SharedRouteDeps, "expectedGithubUser">,
+  { adapterMap, db, deps, runFiles, turnAttachmentFields }: Pick<TurnRouteDeps, "adapterMap" | "db" | "deps" | "runFiles" | "turnAttachmentFields">,
   turn: ChatTurn,
   ...[emitRaw, signal]: Parameters<RunExecutor>
 ) {
@@ -42,7 +41,7 @@ export async function streamChatTurn(
     files, context, grokThread, grokBatonContext, savedConversationId, resumeFallbackContext, toolEvidence,
     currentRunId
   } = turn;
-  const tracking = adapter.stub ? null : trackRunOutputs(hubDir, streamRunId, workspace.id, target.activeThread?.id ?? null, adapter.id, emitRaw);
+  const tracking = adapter.stub ? null : runFiles.track({ runId: streamRunId, workspaceId: workspace.id, threadId: target.activeThread?.id ?? null, agent: adapter.id }, emitRaw);
   const emit = async (frame: { event: string; data: string }) => {
     emitRaw(frame.event, frame.data);
   };

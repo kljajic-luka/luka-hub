@@ -1,25 +1,26 @@
-Files 02 (ADR 0082): a file is there as soon as it is ready. A picture reaches the browser within 2 s of being written, a half-written one never does. Storage, live data and the content route, behind a switch that is off. Opus 5.6 high. Kickoff below.
+Files 03 (ADR 0082): still pictures. Small copies, a poster for an HTML design, size and tint, behind the switch that is off. A 22 MB design has a poster, a 3 MB picture loads as under 150 KB. Opus 5.6 high. Kickoff below.
 
-Session title: Files 02 · Ready during the run
+Session title: Files 03 · Still pictures
 Section: 9 · Files
 
-Start from fresh `origin/main` in a worktree. Read ADR 0082, "When a file appears" and "How it is built" in `docs/ideas/2026-12-22-files-in-the-thread/README.md`, `apps/server/src/outputs.ts` (`trackRunOutputs`, `indexRunOutputs`), `apps/server/src/modules/attachments/outputRoutes.ts`, `packages/core/src/runOutputs.ts`, `apps/server/src/modules/turns/finalize.ts`, `apps/server/src/runs.ts` and their tests.
+Start from fresh `origin/main` in a worktree. Read ADR 0082, "How it is built" (Still pictures) in `docs/ideas/2026-12-22-files-in-the-thread/README.md`, `apps/server/src/runFiles/service.ts`, `apps/server/src/runFiles/copies.ts`, `apps/server/src/infra/db/runOutputs.ts`, `apps/server/src/attachments/images.ts`, `apps/server/src/modules/attachments/outputRoutes.ts` and their tests.
 
-1. Switch: `filesInReply`, off until slice 07 is merged. The server needs it as well as the page, because a ready file is saved during the run. With it off, everything behaves as after Files 01. A test proves that.
-2. Failing tests first: a picture written in two halves with a pause, a file that keeps growing, a file replaced under the same name, a link and a folder swapped for a link during the run.
-3. Ready means: a regular file inside the run's own folder, the same size and time in two looks half a second apart, and it opens. A picture must decode, through the isolated reader in `apps/server/src/attachments/images.ts`. Until then only the name goes out, never content.
-4. Storage: nullable columns on `run_outputs` for version, content hash, width, height and tint, and a unique index on run and path. The live database had no duplicate rows on 2026-12-22; the migration still has to survive one. New code goes in `apps/server/src/infra/db/`: `db.ts` is at its line limit.
-5. A ready file gets its final id during the run, and the final index keeps that id instead of adding a second row. A run that is stopped or fails keeps its ready files.
-6. Versions: the same path written again is a new version of the same record. A small `run_output_versions` table and copies in the run's folder keep up to five earlier ones. The copies never show up as outputs. Deleting a file deletes its versions.
-7. Content route: stream instead of reading the whole file, answer range requests, and put the version in every URL. Today a picture is cached for an hour by id, so an update in place would show the old one.
-8. The `outputs` event stays a full snapshot per run. Each record says `making` or `ready` and its version. Measure from the write to the picture in the browser, and the cost of the looks with 500 files.
+1. Measure first, before any code: the Mac's own WebKit against the installed Chrome as the renderer of an HTML poster, on a 22 MB file, offline, one at a time, 10 seconds at most. Note time, memory and whether anything can reach the network or another file. Stop if neither passes offline: designs then show their title, and the rest of the slice stays.
+2. Failing tests first: a page that asks the network, reads a local file, never finishes loading, or opens a dialog; a picture that is huge, on its side, or see-through; a poster for a version that is replaced while it is made.
+3. Small copies: a picture gets a still copy of at most 150 KB from the isolated reader, made from the hub's copy of the version, never from the run's own file. It must not delay "ready": the original stays the answer until the still copy is there.
+4. Posters: the same for HTML designs, through the renderer of step 1. When it fails, the tile shows the title.
+5. Size and tint: `width` and `height` are filled for pictures that became ready during the run. A JPEG that is saved only at the end has neither yet, because its header does not say which way is up. `tint` is a column that is always null.
+6. Route: the still copy of a version has its own URL with the version in it, cached for good. Tiles use it, the viewer keeps the original.
+7. Still copies go away with their version. Deleting a file deletes them all.
+8. Measure what a tile loads, the time from the write to the tile, and the cost for a run of 100 pictures.
 
-What Files 01 left to build on:
+What Files 02 left to build on:
 
-- `replyOutputs` decides what a message stores: up to 50 files as they are, more than that as the drawn ones plus `outputTotals` (saved and found). The page loads the rest with `GET /api/outputs?runId=…`, and one file with `&path=…`.
-- The hub saves at most 500 files per run. During a run the event names only the first 50 and the total.
-- A link in a reply opens a saved record of the same thread, or says why not (`apps/web/src/utils/outputLinks.ts`). With ready files it can open them during the run too: today it says "This file opens when the run is done."
-- Clips, PDFs and packages keep `kind = 'file'` and go out as plain bytes, because the iPhone app would leave the hub for a type it can show and has no downloads. Keep that until a viewer exists.
-- `node ops/qa/shots.mjs --claude-fake --script ops/qa/scripts/reply-files.mjs --widths 1440,390` sends a run of 106 files and opens nine kinds of link. The fake Claude takes `qa-reply-files <number>`.
+- The switch `filesInReply` is `HUB_FILES_IN_REPLY=on`, off by default, and `/api/me` tells the page (`policy.filesInReply`). A test proves that off is as after Files 01.
+- `createRunFiles` is the one way in: `track` during the run, `index` at its end, `copyOf` for the content route. Every version is a copy in `.hub/runs/<run>/versions/<output>/<n>`, up to five earlier ones. The browser never gets the run's own file when there is a copy.
+- The system's picture reader is no proof that a file is whole: it accepts half a PNG and one with a hole. `apps/server/src/runFiles/whole.ts` decides that from the format first. Keep that order.
+- Records in the `outputs` event have `state` (`making` or `ready`) and `version`. Totals of a run that still works have `live`. The page builds every URL with `getOutputContentUrl(output)`.
+- The page still draws the old cards. While nothing is ready they say "Previews after the run", which is wrong with the switch on. The row of slice 05 replaces them.
+- `HUB_FILES_IN_REPLY=on CLAUDE_QA_REAL_IMAGES=on node ops/qa/shots.mjs --claude-fake --script ops/qa/scripts/live-pictures.mjs --widths 1440 --themes dark` writes 18 pictures the slow ways and measures each one from the write to the browser.
 
-Done when a picture reaches the browser within 2 s of being written and a half-written file never does. Stop if the ready check shows even one broken picture. Next step after merge: Files 03, still pictures.
+Done when a 22 MB design has a poster and a 3 MB picture loads as under 150 KB. Next step after merge: Files 04, in the words.

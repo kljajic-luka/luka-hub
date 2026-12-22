@@ -74,7 +74,7 @@ export function InspectorItemPreview({
         });
     } else if (item.output.kind === "report") {
       setLoad({ status: "loading" });
-      void fetchOutputText(item.output.id)
+      void fetchOutputText(item.output)
         .then((text) => {
           if (!cancelled) setLoad({ status: "ready", key: itemKey, text });
         })
@@ -109,7 +109,7 @@ export function InspectorItemPreview({
     : outputSubtitle(item.output);
   const isMarkdown = item.kind === "file" || (item.output.kind === "report" && item.output.filename.toLowerCase().endsWith(".md"));
   const readMode = item.kind === "file" ? "read" : "rendered";
-  const contentUrl = item.kind === "report" ? getOutputContentUrl(item.output.id) : null;
+  const contentUrl = item.kind === "report" ? getOutputContentUrl(item.output) : null;
   const readyText = load.status === "ready" && load.key === itemKey ? load.text : null;
 
   const setAndReportMode = (next: "read" | "rendered" | "raw") => {

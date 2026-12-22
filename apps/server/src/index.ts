@@ -309,6 +309,7 @@ async function main() {
     allowedHosts: config.allowedHosts,
     alwaysEdit: config.alwaysEdit,
     attachmentsEnabled: config.attachmentsEnabled,
+    filesInReply: config.filesInReply,
     resolveAttachmentIdentities: createAttachmentIdentityResolver({
       claudeBin: config.claudeBin,
       claudeEnv: claudeIsolated

@@ -34,7 +34,7 @@ export function RunOutputs({ outputs, totals, live, artifacts, onOpen }: {
 function Thumbnail({ file }: { file: Output }) {
   const [failed, setFailed] = useState(false);
   return failed ? <Files aria-hidden className="h-6 w-6" /> : (
-    <img alt="" loading="lazy" src={getOutputContentUrl(file.id)}
+    <img alt="" loading="lazy" src={getOutputContentUrl(file)}
       onError={() => { setFailed(true); void outputAvailable(file.id); }}
       className="h-11 w-7 rounded-md object-cover object-top hairline sm:h-12 sm:w-8" />
   );

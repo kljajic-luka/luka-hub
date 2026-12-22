@@ -7,7 +7,7 @@ import type { HubDatabase, RunOutputKind, RunOutputRecord } from "./db.js";
 
 const SAFE_RUN_ID_RE = /^[a-zA-Z0-9_-]{4,100}$/;
 /** A safety limit, never a silent one: the reply says how many files there were (ADR 0082). */
-const MAX_SAVED_OUTPUTS = 500;
+export const MAX_SAVED_OUTPUTS = 500;
 const MAX_REPORT_PREVIEW_CHARS = 400;
 const PREVIEW_READ_BYTES = 4096;
 
@@ -107,7 +107,7 @@ const skipped = (name: string) => !name || name.startsWith(".") || name === "nod
  * Every regular file under the outputs folder, in the order the hub shows them. Links are never
  * followed or listed, which also means the walk cannot loop.
  */
-async function listOutputPaths(root: string): Promise<string[]> {
+export async function listOutputPaths(root: string): Promise<string[]> {
   const found: string[] = [];
   const folders = [""];
   for (let dir = folders.pop(); dir !== undefined; dir = folders.pop()) {
@@ -130,7 +130,7 @@ async function listOutputPaths(root: string): Promise<string[]> {
 }
 
 /** The first lines of a report. Reads only its start: a log can be hundreds of megabytes. */
-async function readPreview(absPath: string): Promise<string | null> {
+export async function readPreview(absPath: string): Promise<string | null> {
   let file;
   try {
     file = await fs.open(absPath, constants.O_RDONLY | constants.O_NOFOLLOW);
@@ -144,27 +144,38 @@ async function readPreview(absPath: string): Promise<string | null> {
   }
 }
 
-/**
- * Saves a record for each file the run left, and counts them all. `found` is larger than the
- * number of records only when the safety limit applied.
- */
-export async function indexRunOutputs(opts: {
-  hubDir: string;
-  db: HubDatabase;
+/** Removes the outputs folder of a run that left nothing. A folder that still holds something stays. */
+export async function removeEmptyOutputs(outputsDir: string): Promise<void> {
+  await fs.rmdir(outputsDir).catch(() => undefined);
+  await fs.rmdir(path.dirname(outputsDir)).catch(() => undefined);
+}
+
+/** What a file's name alone says about it. */
+export function describeOutput(relPath: string) {
+  const filename = path.basename(relPath);
+  return { filename, relPath, ...classifyOutputFile(filename), title: formatOutputTitle(filename) };
+}
+
+export interface IndexOutputsInput {
   runId: string;
   workspaceId: string;
   threadId?: string | null;
   messageId?: string | null;
   agent?: string | null;
-}): Promise<{ records: RunOutputRecord[]; found: number }> {
+}
+
+/**
+ * Saves a record for each file the run left, and counts them all. `found` is larger than the
+ * number of records only when the safety limit applied. `only`: these files instead of all.
+ */
+export async function indexRunOutputs(
+  opts: IndexOutputsInput & { hubDir: string; db: HubDatabase }, only?: string[]
+): Promise<{ records: RunOutputRecord[]; found: number }> {
   const outputsDir = getRunOutputsDir(opts.hubDir, opts.runId);
-  const paths = await listOutputPaths(outputsDir);
+  const paths = only ?? (await listOutputPaths(outputsDir));
 
   if (paths.length === 0) {
-    // Clean up empty run/outputs folders so .hub/runs doesn't accumulate empty dirs. Only empty
-    // ones: a folder that still holds something the hub does not list keeps it.
-    await fs.rmdir(outputsDir).catch(() => undefined);
-    await fs.rmdir(path.dirname(outputsDir)).catch(() => undefined);
+    await removeEmptyOutputs(outputsDir);
     return { records: [], found: 0 };
   }
 
@@ -172,8 +183,7 @@ export async function indexRunOutputs(opts: {
   let found = paths.length;
   for (const relPath of paths.slice(0, MAX_SAVED_OUTPUTS)) {
     const absPath = path.join(outputsDir, relPath);
-    const filename = path.basename(relPath);
-    const { kind, mimeType } = classifyOutputFile(filename);
+    const about = describeOutput(relPath);
     // Looked at again, folder by folder: it may have gone or become a link since the walk.
     const stat = (await safeDestination(outputsDir, relPath, false)) && (await fs.lstat(absPath).catch(() => null));
     if (!stat) {
@@ -187,13 +197,9 @@ export async function indexRunOutputs(opts: {
         threadId: opts.threadId ?? null,
         messageId: opts.messageId ?? null,
         agent: opts.agent ?? null,
-        kind,
-        title: formatOutputTitle(filename),
-        filename,
-        relPath,
-        mimeType,
+        ...about,
         sizeBytes: stat.size,
-        previewText: kind === "report" ? await readPreview(absPath) : null
+        previewText: about.kind === "report" ? await readPreview(absPath) : null
       })
     );
   }
@@ -204,6 +210,22 @@ export async function indexRunOutputs(opts: {
 export function resolveOutputFilePath(hubDir: string, record: RunOutputRecord): string {
   const outputsDir = getRunOutputsDir(hubDir, record.runId);
   return resolveSafePath(outputsDir, record.relPath);
+}
+
+/** A file that has no saved record yet: its name, and nothing from it. */
+export function pendingOutput(run: { runId: string; workspaceId: string; threadId: string | null; agent: string }, relPath: string, createdAt: string) {
+  return {
+    id: `pending:${run.runId}:${relPath}`, ...run, messageId: null, ...describeOutput(relPath),
+    generating: true, createdAt, sizeBytes: 0, previewText: null
+  };
+}
+
+/** The path in the outputs folder that a tool names, if it names one. */
+export function namedOutput(root: string, toolDetail: string | undefined): string | null {
+  const detail = toolDetail?.trim();
+  if (!detail?.startsWith(root + path.sep)) return null;
+  const rel = detail.slice(root.length + 1);
+  return rel.includes("\0") || rel.split(path.sep).some(skipped) ? null : rel;
 }
 
 // Pending cards are snapshots only. Never create a database row or read file
@@ -237,14 +259,7 @@ export function trackRunOutputs(
       const signature = JSON.stringify([paths.size, shown]);
       if (stopped || signature === previous) return;
       previous = signature;
-      const outputs = shown.map(relPath => {
-        const filename = path.basename(relPath);
-        return {
-          id: `pending:${runId}:${relPath}`, runId, workspaceId, threadId, messageId: null, agent,
-          filename, relPath, ...classifyOutputFile(filename), title: formatOutputTitle(filename),
-          generating: true, createdAt, sizeBytes: 0, previewText: null
-        };
-      });
+      const outputs = shown.map(relPath => pendingOutput({ runId, workspaceId, threadId, agent }, relPath, createdAt));
       const outputTotals: OutputTotals = { runId, saved: 0, found: paths.size, direct: [], view: "files" };
       emit("outputs", { outputs, ...(paths.size > shown.length ? { outputTotals } : {}) });
     } finally {
@@ -260,11 +275,9 @@ export function trackRunOutputs(
   }
   return {
     tool(ev: { toolDetail?: string; toolStatus?: string }) {
-      const detail = ev.toolDetail?.trim();
-      if (detail?.startsWith(root + path.sep) && hints.size < MAX_SAVED_OUTPUTS) {
-        const rel = detail.slice(root.length + 1);
-        if (!rel.includes("\0") && !rel.split(path.sep).some(skipped)) hints.add(rel);
-      } else if (ev.toolStatus === "running") return;
+      const named = hints.size < MAX_SAVED_OUTPUTS && namedOutput(root, ev.toolDetail);
+      if (named) hints.add(named);
+      else if (ev.toolStatus === "running") return;
       dirty = true;
       schedule();
     },
@@ -276,7 +289,7 @@ export function trackRunOutputs(
 }
 
 // Check every component, including an output folder replaced with a link.
-async function safeDestination(root: string, relPath: string, allowAbsent = true) {
+export async function safeDestination(root: string, relPath: string, allowAbsent = true) {
   let current = root;
   try {
     if (!(await fs.lstat(root)).isDirectory()) return false;

@@ -49,6 +49,8 @@ export interface BaseServerDeps extends Omit<AuthConfig, "allowLocalFixture"> {
   alwaysEdit?: boolean;
   /** Test-only gate for the file attachments feature (`HUB_ATTACHMENTS_TEST_ONLY=on`, default false). */
   attachmentsEnabled?: boolean;
+  /** Files are saved while the run works (ADR 0082). Off unless set. */
+  filesInReply?: boolean;
   /** Optional runner to run a minimal live capability probe when Luka triggers verification. */
   probeAttachmentCapabilities?: (input: {
     agent: AttachmentEngineId;
@@ -97,6 +99,7 @@ export interface SharedRouteDeps {
   heartbeatMs: number;
   alwaysEdit: boolean;
   attachmentsEnabled: boolean;
+  filesInReply: boolean;
   expectedGithubUser: string;
   defaultMaxChars: number;
   adapterMap: ReadonlyMap<string, AgentAdapter>;
@@ -164,6 +167,7 @@ export function createSharedRouteDeps(opts: {
     heartbeatMs,
     alwaysEdit: Boolean(opts.deps.alwaysEdit),
     attachmentsEnabled: Boolean(opts.deps.attachmentsEnabled),
+    filesInReply: Boolean(opts.deps.filesInReply),
     expectedGithubUser: opts.expectedGithubUser,
     defaultMaxChars: opts.defaultMaxChars,
     adapterMap: opts.adapterMap,

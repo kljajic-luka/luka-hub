@@ -3,8 +3,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import type { RunOutputRecord as Output, ThreadMessage } from "../src/types.ts";
 import { RunOutputs } from "../src/components/RunOutputs.tsx";
-import { outputAvailable } from "../src/shared/api/outputs.ts";
-import { outputRuns, presentRun } from "../src/utils/outputCollections.ts";
+import { fetchOutputText, getOutputContentUrl, outputAvailable } from "../src/shared/api/outputs.ts";
+import { outputRuns, presentRun, withPendingOutputs, withRunOutputs } from "../src/utils/outputCollections.ts";
 import { applyStreamEventToMessage } from "../src/utils/streamReducer.ts";
 
 function file(relPath: string, changes: Partial<Output> = {}): Output {
@@ -100,6 +100,44 @@ describe("run output collections", () => {
     expect(saved.metadata!.outputTotals).toBeUndefined();
     expect(finish(saved).metadata!.outputs).toEqual(captures);
     expect(applyStreamEventToMessage(msg, { type: "done", data: { outputs: [] } }).msg.metadata!.outputs).toEqual([]);
+  });
+
+  it("shows a ready file while the run works, and a new version of it from its own URL", () => {
+    const making = file("b.png", { id: "p", generating: true, state: "making" });
+    const first = file("a.png", { state: "ready", version: 1 });
+    const html = render([first, making], true);
+    expect(html).toContain('src="/api/outputs/a.png/content?v=1"');
+    expect(html).not.toContain("b.png");
+    expect(render([{ ...first, version: 2 }], true)).toContain("/content?v=2");
+    // Saved without versions, or with the switch off: the URL is what it always was.
+    expect(getOutputContentUrl({ id: "a b" })).toBe("/api/outputs/a%20b/content");
+  });
+
+  it("adds what a live event names, and lets the last event replace the run", () => {
+    const old = file("old.png", { id: "old", runId: "other" });
+    const [a, b] = [file("a.png", { state: "ready", version: 1 }), file("b.png", { state: "ready", version: 1 })];
+    const making = file("c.png", { id: "p", generating: true, state: "making" });
+    expect(withRunOutputs([old], "run", [making])).toEqual([old]);
+    const both = withRunOutputs(withRunOutputs([old], "run", [a, making]), "run", [b, making]);
+    expect(both).toEqual([b, a, old]);
+    expect(withRunOutputs(both, "run", [{ ...a, version: 2 }])).toEqual([{ ...a, version: 2 }, b, old]);
+    expect(withRunOutputs(both, "run", [file("b.png")])).toEqual([file("b.png"), old]);
+    // The inspector names pending files until one is ready, and never hides a ready one.
+    expect(withPendingOutputs([old], [making])).toEqual([making, old]);
+    expect(withPendingOutputs(both, [a, making])).toEqual(both);
+  });
+
+  it("keeps the file when only an old version of it is gone", async () => {
+    const dispatchEvent = vi.fn();
+    vi.stubGlobal("window", { dispatchEvent, localStorage: { getItem: () => null } });
+    vi.stubGlobal("localStorage", { getItem: () => null });
+    vi.stubGlobal("fetch", vi.fn((url: string) => Promise.resolve(new Response(null, { status: url.includes("?v=") ? 404 : 200 }))));
+    try {
+      await expect(fetchOutputText({ id: "a", version: 1 })).rejects.toMatchObject({ status: 404 });
+      expect(dispatchEvent).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it.each([403, 404])("refuses a %i before opening and invalidates stale cards", async status => {

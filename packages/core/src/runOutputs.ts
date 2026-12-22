@@ -25,6 +25,8 @@ export interface OutputTotals {
   /** Ids of the files drawn on their own, above the collection. */
   direct: string[];
   view: OutputView;
+  /** The run still works: `saved` counts the files that are ready so far. */
+  live?: true;
 }
 
 /** What a turn hands to its message, its events and its answer. */

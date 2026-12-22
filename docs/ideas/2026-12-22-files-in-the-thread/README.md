@@ -1,6 +1,6 @@
 # Files in the thread
 
-2026-12-22 · Claude Opus 5.6 with Luka · Decided in [ADR 0082](../../adr/0082-files-in-the-reply.md) · Slice 01 is built, the design is not
+2026-12-22 · Claude Opus 5.6 with Luka · Decided in [ADR 0082](../../adr/0082-files-in-the-reply.md) · Slices 01 and 02 are built, 02 behind the switch, the design is not
 
 Open [mock.html](mock.html) in a browser. The first tab is the chosen design, the other three are the studies. "Play the turn" shows files arriving while the agent works. All files, names and numbers inside the mock are samples.
 
@@ -10,7 +10,7 @@ Open [mock.html](mock.html) in a browser. The first tab is the chosen design, th
 
 ## What was wrong before slice 01
 
-Checked on 2026-12-22 in the code and on the run from Luka's screenshot, then reproduced in a scratch hub: none of nine kinds of link opened. Slice 01 fixed the first three rows. The rest is still open.
+Checked on 2026-12-22 in the code and on the run from Luka's screenshot, then reproduced in a scratch hub: none of nine kinds of link opened. Slice 01 fixed the first three rows. Slice 02 solved the fourth behind the switch, and the content route now answers range requests. The rest is still open.
 
 | What Luka sees | Why |
 |---|---|
@@ -34,6 +34,8 @@ How many files a run makes, from the 62 runs so far that made any: one in 31 run
 | The run is stopped or fails | Ready files stay. Outlines disappear |
 
 **Ready** means: a regular file inside the run's own folder, the same size and time in two looks half a second apart, and it opens. A picture must decode. Until then the hub shows no content from it.
+
+Slice 02 found that decoding proves nothing: the Mac's own reader fills missing pixels with gray and calls half a PNG fine. So the hub first checks what the format itself says about its end (`apps/server/src/runFiles/whole.ts`), and only then lets the reader open it.
 
 ## Where it appears
 
@@ -62,13 +64,13 @@ A full stop after a file name never wraps to the next line alone. A missing file
 
 ## How it is built
 
-**Server.** `run_outputs` gets nullable columns for version, content hash, width, height and tint, and a unique index on run and path. `kind` has a CHECK in the table, so clips keep `kind = 'file'` and are recognised by their type. That avoids rebuilding the table. A small `run_output_versions` table and copy-on-write copies in the run's folder keep up to five earlier versions.
+**Server.** `run_outputs` gets nullable columns for version, content hash, width, height and tint, and a unique index on run and path. `kind` has a CHECK in the table, so clips keep `kind = 'file'` and are recognised by their type. That avoids rebuilding the table. A small `run_output_versions` table and copy-on-write copies in the run's folder keep up to five earlier versions. The browser is always served such a copy, also for the newest version, so nobody sees a file while it is written again.
 
 **Live.** The `outputs` event stays a full snapshot per run, so a reconnect needs nothing new. Each record says `making` or `ready` and its version. A ready file already has its final id.
 
 **Large replies.** Built in slice 01 (`packages/core/src/runOutputs.ts`): above 50 files the message stores the files it draws and the total, not 106 records with preview text. The wall asks `GET /api/outputs?runId=…`.
 
-**Content route.** Streams, answers range requests, and every URL carries the version. Today a picture is cached for an hour by id, so an update in place would keep showing the old one.
+**Content route.** Streams, answers range requests, and every URL carries the version. A version never changes, so it is cached for good.
 
 **Still pictures.** Pictures go through the reader that attachments already use (`apps/server/src/attachments/images.ts`), which runs isolated with limits. HTML needs a page renderer: slice 03 measures the Mac's own WebKit against the installed Chrome on a 22 MB file. Offline, one at a time, 10 seconds at most. When it fails, the tile shows the title.
 
@@ -83,7 +85,7 @@ One pull request each. Slices 02 to 08 sit behind one switch, `filesInReply`, of
 | # | Slice | Done when | Stop here if |
 |---|---|---|---|
 | 01 | **Every file opens.** Links in a reply open the run's own files. No silent cap, root files first, real totals | Built 2026-12-22. The 106-file run shows 106, and all six links open. No switch: this is a fix | |
-| 02 | **Ready during the run.** Ready check, versions in place, streaming content route | A picture reaches the browser within 2 s of being written, and a half-written file never does | The ready check shows even one broken picture |
+| 02 | **Ready during the run.** Ready check, versions in place, streaming content route | Built 2026-12-22, switch off. A picture reaches the browser within 2 s of being written, and a half-written file never does | |
 | 03 | **Still pictures.** Small copies, HTML posters, size and tint | A 22 MB design has a poster, a 3 MB picture loads as under 150 KB | No renderer passes offline: designs show their title instead |
 | 04 | **In the words.** Placement rules, file names, figures, queue, the last line and the wall | Every rule has a test, and nothing moves when a picture loads | |
 | 05 | **While it works.** The growing row, and the move into the reply | No layout shift, no duplicate, correct after a reconnect | |

@@ -95,7 +95,7 @@ export function OutputPreviewModal({
     if (output.kind === "report") {
       setLoading(true);
       setError(null);
-      void fetchOutputText(output.id)
+      void fetchOutputText(output)
         .then((txt) => {
           if (!cancelled) setText({ id: output.id, text: txt });
         })
@@ -110,7 +110,7 @@ export function OutputPreviewModal({
     } else if (isTextCopyableOutput(output) && output.sizeBytes <= MAX_PREFETCH_OUTPUT_BYTES) {
       setLoading(false);
       setError(null);
-      void fetchOutputText(output.id)
+      void fetchOutputText(output)
         .then((txt) => {
           if (!cancelled) setText({ id: output.id, text: txt });
         })
@@ -152,7 +152,7 @@ export function OutputPreviewModal({
     const result = await copyOutputToClipboard({
       outputId: id,
       cachedText: textContent,
-      fetchText: fetchOutputText,
+      fetchText: () => fetchOutputText(output),
       copyText: copyToClipboard
     });
     if (shownId.current !== id) return;
@@ -242,7 +242,7 @@ export function OutputPreviewModal({
   if (!output) return shell();
   const subtitle = outputSubtitle(output);
   const fullPath = outputPath(output);
-  const contentUrl = getOutputContentUrl(output.id);
+  const contentUrl = getOutputContentUrl(output);
   const isMarkdown = output.filename.toLowerCase().endsWith(".md");
 
   return shell(

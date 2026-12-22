@@ -21,8 +21,11 @@ export async function fetchOutputs(opts: {
   return data.outputs;
 }
 
-export function getOutputContentUrl(id: string): string {
-  return `/api/outputs/${encodeURIComponent(id)}/content`;
+export type OutputContent = Pick<RunOutputRecord, "id" | "version">;
+
+/** A file written again keeps its id, so the version is what makes a browser load it anew. */
+export function getOutputContentUrl({ id, version }: OutputContent): string {
+  return `/api/outputs/${encodeURIComponent(id)}/content${version ? `?v=${version}` : ""}`;
 }
 
 function notifyMissing(id: string) {
@@ -31,9 +34,10 @@ function notifyMissing(id: string) {
 
 // Image errors do not expose the HTTP status. Check before treating a decode
 // failure as deletion. HEAD also guards iframe and download-only previews.
+// Asks for the file, not a version: the hub keeps only the last few of those.
 export async function outputAvailable(id: string): Promise<boolean> {
   try {
-    const res = await fetch(getOutputContentUrl(id), { method: "HEAD", headers: buildHeaders(), cache: "no-store" });
+    const res = await fetch(getOutputContentUrl({ id }), { method: "HEAD", headers: buildHeaders(), cache: "no-store" });
     if (res.status === 404 || res.status === 403) notifyMissing(id);
     return res.ok;
   } catch {
@@ -41,13 +45,13 @@ export async function outputAvailable(id: string): Promise<boolean> {
   }
 }
 
-export async function fetchOutputText(id: string): Promise<string> {
+export async function fetchOutputText(output: OutputContent): Promise<string> {
   const token = getSavedToken();
-  const res = await fetch(getOutputContentUrl(id), {
+  const res = await fetch(getOutputContentUrl(output), {
     cache: "no-store",
     headers: token ? { authorization: `Bearer ${token}` } : undefined
   });
-  if (res.status === 404 || res.status === 403) notifyMissing(id);
+  if (res.status === 404 || res.status === 403) await outputAvailable(output.id);
   if (!res.ok) {
     throw new ApiError(res.status, await readErrorText(res));
   }

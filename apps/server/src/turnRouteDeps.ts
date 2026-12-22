@@ -41,6 +41,7 @@ import type { KickoffPlanMeta } from "./projects.js";
 import type { QuotaClock, QuotaJob } from "./quotaClock.js";
 import type { QuotaKickoff } from "./quotaKickoff.js";
 import type { SessionRetroResult } from "./retro.js";
+import type { RunFiles } from "./runFiles/service.js";
 import type { RunManager, RunSnapshot } from "./runs.js";
 import type { ThreadNameEvent } from "./threadNaming.js";
 import type { ThreadStateView } from "./threadState.js";
@@ -443,6 +444,7 @@ export interface TurnRouteDeps {
   }) => ExecutionMode;
   resolveWorkspaceContext: (workspaceId?: string) => ResolvedWorkspaceContext;
   runRetroForThread: (thread: ThreadRecord, trigger: "idle" | "manual") => Promise<SessionRetroResult>;
+  runFiles: RunFiles;
   runs: RunManager;
   saveThreadSelection: (id: string, agent: AccountAgentId, input: {
     model?: unknown;

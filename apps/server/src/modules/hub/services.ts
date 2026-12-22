@@ -9,6 +9,7 @@ import { HubDatabase, type ThreadMode, type ThreadRecord } from "../../db.js";
 import { createSharedRouteDeps, resolveHubDir, resolveNotificationStateDir } from "../../infra/context.js";
 import { HttpError } from "../../infra/http.js";
 import { HubNotificationService } from "../../notifications.js";
+import { createRunFiles } from "../../runFiles/service.js";
 import { RunManager } from "../../runs.js";
 import { PersonalToolsMonitor } from "../../tools.js";
 import { isFileRolePath, resolveWorkspaceRoles } from "../../workspaceMap.js";
@@ -34,6 +35,7 @@ export function createHubServices(deps: AppServerDeps) {
   const { tidyFrameContext, tidyIndexFor } = createTidyFrame({ db, hubDir });
   const voice = createVoiceModule({ hubDir, transcriber: deps.transcriber, retentionMs: deps.voiceRetentionMs });
   const files = createAttachmentServices(deps, db, hubDir);
+  const runFiles = createRunFiles({ hubDir, db, filesInReply: Boolean(deps.filesInReply), imageTools: deps.attachmentsStorage?.imageTools });
   db.walkCaptures.failStaleRuns();
   const changes = createChangeServices(deps, db, hubDir);
   const { writers, watches } = changes;
@@ -164,7 +166,7 @@ export function createHubServices(deps: AppServerDeps) {
     changes.stopChanges();
   };
   return {
-    deps, hubDir, db, tidyFrameContext, tidyIndexFor, voice, ...files, ...changes, threadWriter, waitNarration, writerLabel,
+    deps, hubDir, db, tidyFrameContext, tidyIndexFor, voice, ...files, runFiles, ...changes, threadWriter, waitNarration, writerLabel,
     ...brainServices, workspaces, defaultMaxChars, defaultAutonomousTurnBudget, expectedGithubUser, notifications,
     accountSelections, requireAccounts, selectionForTurn, pinSelectionForTurn, saveThreadSelection, toolsMonitor,
     resolveWorkspaceContext, defaultMode, globalContextStore, adapterMap, orchestrator, ...naming, runs, routeInfra, autoRun,

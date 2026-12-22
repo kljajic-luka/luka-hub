@@ -56,7 +56,7 @@ describe("opening it", () => {
   it("asks for this thread's own record and opens it", async () => {
     const record = { id: "o1", relPath: "Plan/S1.md" };
     const fetch = answer([record]);
-    expect(await findOutput(target, "mine", false)).toEqual({ output: record });
+    expect(await findOutput(target, "mine", null)).toEqual({ output: record });
     const url = new URL(String(fetch.mock.calls[0]![0]), "http://hub");
     expect([url.pathname, Object.fromEntries(url.searchParams)]).toEqual(["/api/outputs", { threadId: "mine", runId: RUN, path: "Plan/S1.md" }]);
   });
@@ -64,12 +64,14 @@ describe("opening it", () => {
   it("opens nothing without a record or its file, and says why", async () => {
     const unavailable = { message: "File unavailable. It isn't saved with this thread." };
     answer([]);
-    expect(await findOutput(target, "mine", false)).toEqual(unavailable);
+    expect(await findOutput(target, "mine", null)).toEqual(unavailable);
     answer([]);
-    expect(await findOutput(target, "mine", true)).toEqual({ message: "This file opens when the run is done." });
+    expect(await findOutput(target, "mine", "done")).toEqual({ message: "This file opens when the run is done." });
+    answer([]);
+    expect(await findOutput(target, "mine", "ready")).toEqual({ message: "This file isn't ready yet. Try again in a moment." });
     answer([{ id: "o1", missing: true }]);
-    expect(await findOutput(target, "mine", true)).toEqual(unavailable);
+    expect(await findOutput(target, "mine", "done")).toEqual(unavailable);
     answer([], 500);
-    expect(await findOutput(target, "mine", false)).toEqual({ message: "The hub didn't answer. Try again." });
+    expect(await findOutput(target, "mine", null)).toEqual({ message: "The hub didn't answer. Try again." });
   });
 });
