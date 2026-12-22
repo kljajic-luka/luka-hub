@@ -63,18 +63,50 @@ final class EngineLaunchTests: XCTestCase {
 
   func testARunCannotBeGivenAFileShellOrSendingTool() {
     // The command line is built from EngineTools alone, so this list is the whole allow-list.
-    XCTAssertEqual(EngineTools.allCases.map(\.rawValue), [""])
-    let forbidden = ["Bash", "Read", "Write", "Edit", "Glob", "Grep", "Task", "Agent", "NotebookEdit", "SendMessage", "mcp__"]
+    XCTAssertEqual(EngineTools.allCases.map(\.rawValue), ["", "WebSearch,WebFetch"])
+    XCTAssertEqual(EngineTools.allowed, ["WebSearch", "WebFetch"], "reading the web is all a run may ever do")
+    let forbidden = ["Bash", "Read", "Write", "Edit", "Glob", "Grep", "Task", "Agent", "NotebookEdit", "SendMessage", "Skill", "Workflow", "mcp__"]
     for tools in EngineTools.allCases {
+      XCTAssertTrue(Set(tools.names).isSubset(of: EngineTools.allowed), "\(tools) names a tool outside the allow-list")
       let args = EngineLaunch.arguments(settings: EngineSettings(configFolder: "/p"), systemPrompt: "prompt", tools: tools)
       let at = args.firstIndex(of: "--tools")!
+      XCTAssertEqual(args.filter { $0 == "--tools" }.count, 1)
+      XCTAssertEqual(args[at + 1], tools.rawValue)
+      // Every word between a tool flag and the next flag is a tool name from the allow-list.
+      for flag in ["--tools", "--allowedTools", "--allowed-tools"] {
+        guard let start = args.firstIndex(of: flag) else { continue }
+        for word in args[(start + 1)...].prefix(while: { !$0.hasPrefix("--") }) {
+          for name in word.split(separator: ",") where !name.isEmpty {
+            XCTAssertTrue(EngineTools.allowed.contains(String(name)), "\(name) after \(flag)")
+          }
+        }
+      }
       for name in forbidden {
-        XCTAssertFalse(args[at + 1].contains(name), "\(name) in the tool list")
+        XCTAssertFalse(args.contains { $0 != "prompt" && $0.contains(name) }, "\(name) in the arguments")
       }
       XCTAssertFalse(args.contains("--dangerously-skip-permissions"))
       XCTAssertFalse(args.contains("--mcp-config"))
       XCTAssertFalse(args.contains("--add-dir"))
     }
+  }
+
+  func testAWebRunNamesItsTwoToolsAndARewriteNamesNone() {
+    let web = EngineLaunch.arguments(settings: EngineSettings(configFolder: "/p"), systemPrompt: "prompt", tools: .web)
+    let at = web.firstIndex(of: "--allowedTools")!
+    XCTAssertEqual(Array(web[(at + 1)...(at + 2)]), ["WebSearch", "WebFetch"])
+    XCTAssertEqual(web[at + 3], "--strict-mcp-config", "the list of allowed tools ends at the next flag")
+    let plain = EngineLaunch.arguments(settings: EngineSettings(configFolder: "/p"), systemPrompt: "prompt", tools: .none)
+    XCTAssertFalse(plain.contains("--allowedTools"))
+    XCTAssertEqual(plain[plain.firstIndex(of: "--tools")! + 1], "")
+  }
+
+  func testTheToolsARunReportsAreCheckedAgainstWhatItWasGiven() {
+    XCTAssertTrue(EngineTools.none.covers([]))
+    XCTAssertFalse(EngineTools.none.covers(["WebSearch"]), "a rewrite that starts with a tool is stopped")
+    XCTAssertTrue(EngineTools.web.covers(["WebFetch", "WebSearch"]))
+    XCTAssertTrue(EngineTools.web.covers(["WebSearch"]))
+    XCTAssertFalse(EngineTools.web.covers(["WebSearch", "WebFetch", "Bash"]))
+    XCTAssertFalse(EngineTools.web.covers(["mcp__files__read"]))
   }
 
   func testTheArgumentsShutOutSettingsServersAndSessions() {

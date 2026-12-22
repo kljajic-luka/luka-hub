@@ -166,4 +166,27 @@ final class DirectionsTests: XCTestCase {
     XCTAssertEqual(split.text, "")
     XCTAssertEqual(split.directions.map(\.said), ["what does a ticket to Belgrade cost?"])
   }
+
+  func testCodeDecidesWhichDirectionsNeedTheWeb() {
+    for said in [
+      "research Wispr Flow", "back this with research on dictation apps", "what does Wispr Flow cost?", "What's the newest macOS called",
+      "look up the population of Novi Sad", "look it up", "find out when the keynote is", "check what the latest Swift version is",
+      "add sources", "who wrote this library", "how much does it cost", "search for a better word online", "fact check this"
+    ] {
+      XCTAssertTrue(Direction(said: said).needsWeb, said)
+    }
+    for said in [
+      "make this tighter", "fix the grammar", "put this in Serbian", "make this a prompt for Codex", "make this a numbered list",
+      "can you make this shorter", "rewrite this so it sounds calm", "translate this to German", "make it sound less like a search engine wrote it".replacingOccurrences(of: "search engine", with: "robot")
+    ] {
+      XCTAssertFalse(Direction(said: said).needsWeb, said)
+    }
+  }
+
+  func testAResearchBlockAndALookUpBlockAreMarkedApart() {
+    XCTAssertEqual(Direction(said: "research Wispr Flow").webKind, "Research")
+    XCTAssertEqual(Direction(said: "back this with research").webKind, "Research")
+    XCTAssertEqual(Direction(said: "add sources for this").webKind, "Research")
+    XCTAssertEqual(Direction(said: "what does Wispr Flow cost?").webKind, "Look up")
+  }
 }

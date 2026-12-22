@@ -8,6 +8,13 @@ public struct Direction: Equatable {
   public init(said: String) {
     self.said = said
   }
+
+  /// A look-up or research: the run gets web search and reading. Everything else runs with no
+  /// tools at all.
+  public var needsWeb: Bool { Directions.needsWeb(said) }
+
+  /// How the block this direction adds is marked where it lands: "Research" or "Look up".
+  public var webKind: String { Directions.isResearch(said) ? "Research" : "Look up" }
 }
 
 /// A take, split by code into what Luka said and what he asked for.
@@ -89,6 +96,34 @@ public enum Directions {
       }
     }
     return row[b.count]
+  }
+
+  /// A direction that opens with one of these asks a question, and a question to Sotto is a
+  /// look-up ("Sotto, what does Wispr Flow cost?").
+  static let asking: Set<String> = ["what", "what's", "whats", "who", "who's", "whos", "whom", "whose", "when", "where", "where's", "which", "why", "how"]
+  /// Words that ask for the web wherever they stand in a direction.
+  static let webWords: Set<String> = ["research", "search", "google", "lookup", "source", "sources", "cite", "citation", "citations", "online", "web", "internet", "latest", "newest"]
+  static let webPhrases = ["look up", "look it up", "look this up", "look that up", "look into", "find out", "check what", "check if", "check whether", "check how", "check when", "check who", "fact check", "back this", "back it up", "back that"]
+
+  private static func words(of said: String) -> [String] {
+    said.lowercased().replacingOccurrences(of: "’", with: "'").split(whereSeparator: { !$0.isLetter && $0 != "'" }).map(String.init)
+  }
+
+  /// Whether a direction needs the web, from its own words. Code decides this, not the engine,
+  /// because it decides which tools the run is started with. A direction this rule misses
+  /// still works: the engine says it needs the web and the deck runs the take once more.
+  public static func needsWeb(_ said: String) -> Bool {
+    let words = words(of: said)
+    guard let first = words.first else { return false }
+    if asking.contains(first) { return true }
+    if !webWords.isDisjoint(with: words) { return true }
+    let spaced = words.joined(separator: " ")
+    return webPhrases.contains { spaced.contains($0) }
+  }
+
+  static func isResearch(_ said: String) -> Bool {
+    let words = words(of: said)
+    return words.contains("research") || words.contains("sources") || words.joined(separator: " ").contains("back this")
   }
 
   /// The spellings code accepts for the name: the name itself and the one-word spellings the

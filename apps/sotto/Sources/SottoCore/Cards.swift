@@ -59,14 +59,55 @@ public enum CardFailure: Equatable {
 /// The real step of a run, from the engine's own events.
 public enum RunStep: Equatable {
   case sent
+  case searching
+  /// How many pages the run has opened so far, this one included.
+  case reading(Int)
   case writing
 
   public var label: String {
     switch self {
     case .sent: return "Sent to Claude"
+    case .searching: return "Searching"
+    case .reading(let pages): return pages > 1 ? "Reading \(pages) pages" : "Reading a page"
     case .writing: return "Writing"
     }
   }
+
+  /// A step only a look-up or research direction has.
+  public var isWeb: Bool {
+    switch self {
+    case .searching, .reading: return true
+    case .sent, .writing: return false
+    }
+  }
+
+  /// One word, for a direction's row.
+  public var word: String {
+    switch self {
+    case .sent: return "Sent"
+    case .searching: return "Searching"
+    case .reading: return "Reading"
+    case .writing: return "Writing"
+    }
+  }
+}
+
+/// What a look-up or research direction found. It lands as a marked block under his words.
+public struct CardExtra: Equatable {
+  /// The direction it answers, counted from 1.
+  public let direction: Int
+  /// "Research" or "Look up".
+  public let kind: String
+  public let title: String
+  /// The answer with its sources, after the source guard.
+  public let text: String
+  /// Different addresses in it, each one a page the run saw.
+  public let sources: Int
+  /// Folded by default: the card shows the title and the number of sources.
+  public internal(set) var open = false
+
+  /// The block as it lands.
+  public var block: String { "[Sotto · \(kind)]\n\(text)" }
 }
 
 /// How a card left the deck, for the take's log line.
@@ -103,6 +144,17 @@ public struct Card: Equatable, Identifiable {
   public internal(set) var outcomes: [DirectionOutcome] = []
   public internal(set) var failure: CardFailure?
   public internal(set) var finish: EngineFinish?
+  /// The tools of the run: none for a rewrite, the two reading tools for a look-up or research.
+  public internal(set) var tools: EngineTools = .none
+  /// Runs started for this card. Two when a run without tools said it needs the web.
+  public internal(set) var runs = 0
+  /// A run that ended by asking for the web. Its time and tokens still count.
+  public internal(set) var earlier: EngineFinish?
+  public internal(set) var searches = 0
+  public internal(set) var pages = 0
+  public internal(set) var extras: [CardExtra] = []
+  /// Links the source guard took out of the blocks because the run never saw those pages.
+  public internal(set) var linksRemoved = 0
   public internal(set) var useOriginal = false
   /// Open shows the text and the rows. Closed is the small card.
   public internal(set) var open = true
@@ -112,6 +164,16 @@ public struct Card: Equatable, Identifiable {
   public internal(set) var listed = false
   var secrets: [String] = []
   var textPlaceholders: [Int] = []
+  /// The run's searches and page reads, for the source guard.
+  var web: [EngineEvent] = []
+
+  /// Milliseconds and tokens over every run of this card.
+  public var runMs: Int? { finish.map { $0.durationMs + (earlier?.durationMs ?? 0) } }
+  public var inputTokens: Int? { finish.map { Self.input($0) + (earlier.map(Self.input) ?? 0) } }
+  public var outputTokens: Int? { finish.map { $0.usage.outputTokens + (earlier?.usage.outputTokens ?? 0) } }
+  private static func input(_ finish: EngineFinish) -> Int {
+    finish.usage.inputTokens + finish.usage.cacheReadTokens + finish.usage.cacheCreationTokens
+  }
 
   public var failedDirections: Int { outcomes.filter { !$0.done }.count }
 
@@ -130,9 +192,20 @@ public struct Card: Equatable, Identifiable {
 
   /// What Shift plus the key lands: the rewrite, or his own words when he chose them, when
   /// nothing came back, or before an answer exists.
+  ///
+  /// What a look-up or research found follows as marked blocks, a blank line apart. A failed
+  /// direction adds nothing.
   public var landingText: String {
-    if (state == .ready || state == .nowhere), hasRewrite, !useOriginal, let rewrite { return rewrite }
-    return text
+    let settled = state == .ready || state == .nowhere
+    var base = text
+    if settled, hasRewrite, !useOriginal, let rewrite { base = rewrite }
+    guard settled, !extras.isEmpty else { return base }
+    return ([base] + extras.map(\.block)).filter { !$0.isEmpty }.joined(separator: "\n\n")
+  }
+
+  /// Something of the engine's is in what lands.
+  public var landsFromEngine: Bool {
+    (state == .ready || state == .nowhere) && (hasRewrite && !useOriginal || !extras.isEmpty)
   }
 
   /// Ready, failed or kept after "nowhere to type": the key can land it.
@@ -246,9 +319,13 @@ public struct CardDeck {
         card.textPlaceholders = card.secrets.indices.map { $0 + 1 }.filter { parts[0].text.contains(SecretsMask.placeholder($0)) }
         card.state = .working
         card.sentAt = now
+        // Code picks the tools from the directions' own words: reading the web for a look-up
+        // or research, nothing at all for a rewrite.
+        card.tools = card.directions.contains(where: \.needsWeb) ? .web : .none
+        card.runs = 1
         card.listed = cards.filter({ $0.state != .heard && !$0.listed }).count >= Self.shown
         cards[index] = card
-        effects.append(.start(RunTicket(card: card.id, prompt: message, systemPrompt: SottoPrompt.system, tools: .none)))
+        effects.append(.start(RunTicket(card: card.id, prompt: message, systemPrompt: SottoPrompt.system, tools: card.tools)))
         effects.append(.announce("Text sent to Claude"))
         if card.listed { effects.append(.notice("Fourth card · In Recent")) }
       case .working where card.open && !card.heldOpen && now >= (card.sentAt ?? now) + Self.compactAfter:
@@ -305,6 +382,18 @@ public struct CardDeck {
     change(id) { $0.useOriginal.toggle() }
   }
 
+  /// A click on a folded block's title shows it, and the card stays open for reading.
+  public mutating func toggleExtra(card id: Int, direction: Int) {
+    change(id) { card in
+      guard let index = card.extras.firstIndex(where: { $0.direction == direction }) else { return }
+      card.extras[index].open.toggle()
+      if card.extras[index].open {
+        card.open = true
+        card.heldOpen = true
+      }
+    }
+  }
+
   public mutating func toggleOpen(card id: Int) {
     change(id) {
       $0.open.toggle()
@@ -332,10 +421,37 @@ public struct CardDeck {
 
   // MARK: The engine
 
+  /// The step on the card is the engine's own event, never a guess (the plan, "The card").
   public mutating func engine(_ event: EngineEvent, card id: Int) {
     change(id) { card in
       guard card.state == .working else { return }
-      if case .textDelta = event { card.step = .writing }
+      switch event {
+      case .textDelta:
+        card.step = .writing
+      case .toolStarted(_, let name):
+        card.step = name == "WebSearch" ? .searching : name == "WebFetch" ? .reading(card.pages + 1) : card.step
+      case .toolCalled(_, let name, _, _):
+        if name == "WebSearch" {
+          card.searches += 1
+          card.step = .searching
+        } else if name == "WebFetch" {
+          card.pages += 1
+          card.step = .reading(card.pages)
+        }
+        card.web.append(event)
+      case .searchReturned, .pageRead:
+        card.web.append(event)
+      default:
+        break
+      }
+    }
+  }
+
+  /// The run reported tools it was not given, so the app stopped it before it did anything.
+  public mutating func wrongTools(card id: Int, at now: TimeInterval) -> [DeckEffect] {
+    settle(id, at: now) { card in
+      card.state = .failed
+      card.failure = .engine(.toolDenied)
     }
   }
 
@@ -348,7 +464,8 @@ public struct CardDeck {
   }
 
   public mutating func finished(card id: Int, _ outcome: EngineOutcome, at now: TimeInterval) -> [DeckEffect] {
-    settle(id, at: now) { card in
+    if let again = runAgainWithTheWeb(card: id, outcome) { return again }
+    return settle(id, at: now) { card in
       switch outcome {
       case .failed(let failure, let finish):
         card.state = .failed
@@ -363,9 +480,13 @@ public struct CardDeck {
         }
         let reply = EngineReply.parse(answer, directions: card.directions.count)
         card.outcomes = reply.outcomes
-        guard !reply.text.isEmpty, reply.outcomes.contains(where: \.done) else {
-          // Nothing was done: there is no second version, only his words and the reasons.
-          card.state = reply.outcomes.contains(where: { !$0.done }) ? .ready : .failed
+        Self.addExtras(reply.extras, to: &card)
+        // A look-up or research never changes his words: when code started the run for those
+        // alone, whatever came back as "the text" is not used.
+        let onlyAsked = card.runs == 1 && card.directions.allSatisfy(\.needsWeb)
+        guard !onlyAsked, !reply.text.isEmpty, reply.outcomes.contains(where: \.done) else {
+          // No second version of the text: his words, what was found, and the reasons.
+          card.state = !card.extras.isEmpty || reply.outcomes.contains(where: { !$0.done }) ? .ready : .failed
           if card.state == .failed { card.failure = .engine(.emptyAnswer) }
           return
         }
@@ -384,11 +505,45 @@ public struct CardDeck {
     }
   }
 
+  /// A run without tools met a direction that needs the web (code's word list missed it). The
+  /// take runs once more with the two reading tools, and only once.
+  private mutating func runAgainWithTheWeb(card id: Int, _ outcome: EngineOutcome) -> [DeckEffect]? {
+    guard let index = cards.firstIndex(where: { $0.id == id }), cards[index].state == .working, cards[index].tools == .none, cards[index].runs == 1,
+      case .answer(let answer, let finish) = outcome
+    else { return nil }
+    let reply = EngineReply.parse(answer, directions: cards[index].directions.count)
+    guard reply.outcomes.contains(where: { !$0.done && ($0.reason ?? "").lowercased().contains(SottoPrompt.needsTheWeb) }) else { return nil }
+    cards[index].tools = .web
+    cards[index].runs = 2
+    cards[index].earlier = finish
+    cards[index].step = .sent
+    // The same masked message as the first run: the mask numbers its placeholders in order.
+    let masked = SecretsMask.mask(SottoPrompt.user(text: cards[index].text, directions: cards[index].directions))
+    return [.start(RunTicket(card: id, prompt: masked.text, systemPrompt: SottoPrompt.system, tools: .web))]
+  }
+
+  /// Blocks are kept only for directions that were done, with every link checked against what
+  /// the run saw. A run with no tools saw nothing, so no link of its survives.
+  private static func addExtras(_ found: [ReplyExtra], to card: inout Card) {
+    let seen = ClaudeStream.seenAddresses(in: card.web)
+    for extra in found {
+      let at = extra.direction - 1
+      guard card.directions.indices.contains(at), card.outcomes.indices.contains(at), card.outcomes[at].done else { continue }
+      let checked = SourceGuard.check(SecretsMask.unmask(extra.text, secrets: card.secrets), seen: seen, own: card.text)
+      card.linksRemoved += checked.removed
+      guard !checked.text.isEmpty else { continue }
+      let direction = card.directions[at]
+      let title = extra.title.isEmpty ? direction.webKind : extra.title
+      card.extras.append(CardExtra(direction: extra.direction, kind: direction.webKind, title: SecretsMask.unmask(title, secrets: card.secrets), text: checked.text, sources: checked.sources))
+    }
+  }
+
   private mutating func settle(_ id: Int, at now: TimeInterval, _ body: (inout Card) -> Void) -> [DeckEffect] {
     guard let index = cards.firstIndex(where: { $0.id == id }), cards[index].state == .working else { return [] }
     body(&cards[index])
     cards[index].settledAt = now
     cards[index].secrets = []
+    cards[index].web = []
     // A card that needs him opens; a clean one stays the size it has.
     if cards[index].needsAttention { cards[index].open = true }
     let card = cards[index]
@@ -539,9 +694,20 @@ public struct CardFace: Equatable {
     public let warn: Bool
   }
 
+  /// A block on the card: folded to "title · 2 sources", or open with its text.
+  public struct Block: Equatable {
+    public let direction: Int
+    public let line: String
+    public let text: String
+    public let open: Bool
+  }
+
   public let title: String
   public let attention: Bool
   public let rows: [Row]
+  public let blocks: [Block]
+  /// "2 links removed: the run never opened them". Nil when the source guard removed none.
+  public let removed: String?
   public let footer: Footer
   /// The pose of the mascot on the card.
   public let pose: String
@@ -565,7 +731,7 @@ public struct CardFace: Equatable {
       let failed = card.failedDirections
       title = failed > 0 ? "\(failed) direction\(failed == 1 ? "" : "s") failed" : card.lostCount > 0 && !card.useOriginal ? "Check the rewrite" : "Ready"
       pose = card.needsAttention ? "attention" : "ready"
-      footer = card.canLand ? .insert(from: card.hasRewrite && !card.useOriginal ? "Claude" : "Your words") : .kept
+      footer = card.canLand ? .insert(from: card.landsFromEngine ? "Claude" : "Your words") : .kept
     case .failed:
       title = card.failure?.title ?? "The run failed"
       pose = "attention"
@@ -579,7 +745,10 @@ public struct CardFace: Equatable {
       let said = direction.said.prefix(1).uppercased() + direction.said.dropFirst()
       switch card.state {
       case .heard: return Row(said: said, status: "Heard", warn: false)
-      case .working: return Row(said: said, status: card.step == .writing ? "Writing" : "Sent", warn: false)
+      case .working:
+        // Searching and reading belong to the directions that need the web. A rewrite in the
+        // same take waits, and says so.
+        return Row(said: said, status: card.step.isWeb && !direction.needsWeb ? "Sent" : card.step.word, warn: false)
       case .failed: return Row(said: said, status: "Not done", warn: true)
       case .ready, .nowhere:
         // A failed run that then found nowhere to type is still a failed run.
@@ -588,6 +757,17 @@ public struct CardFace: Equatable {
         let outcome = card.outcomes[index]
         return outcome.done ? Row(said: said, status: "Done", warn: false) : Row(said: said, status: outcome.reason.map { $0.prefix(1).uppercased() + $0.dropFirst() } ?? "Failed", warn: true)
       }
+    }
+    blocks = Self.blocks(of: card)
+    let settled = card.state == .ready || card.state == .nowhere
+    removed = settled && card.linksRemoved > 0 ? "\(card.linksRemoved) link\(card.linksRemoved == 1 ? "" : "s") removed: not from this run" : nil
+  }
+
+  private static func blocks(of card: Card) -> [Block] {
+    guard card.state == .ready || card.state == .nowhere else { return [] }
+    return card.extras.map { extra in
+      let sources = extra.sources == 0 ? "no source" : extra.sources == 1 ? "1 source" : "\(extra.sources) sources"
+      return Block(direction: extra.direction, line: "\(extra.title) · \(sources)", text: extra.text, open: extra.open)
     }
   }
 

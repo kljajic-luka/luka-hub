@@ -7,6 +7,22 @@ import Foundation
 public enum EngineTools: String, CaseIterable, Equatable {
   /// Text in, text out. Rewrite, shape and translate.
   case none = ""
+  /// Search the web and read pages. Look up and research.
+  case web = "WebSearch,WebFetch"
+
+  /// Every tool a run may ever be given. Reading the web, and nothing that touches a file,
+  /// runs a command or sends anything (the plan, "Only reading tools").
+  public static let allowed: Set<String> = ["WebSearch", "WebFetch"]
+
+  /// The tools of this set, by the CLI's names.
+  public var names: [String] { rawValue.split(separator: ",").map(String.init) }
+
+  /// Whether the tools a run reports at its start are within this set. The CLI says what it
+  /// really loaded, so a flag that stopped meaning what it meant is caught before the run
+  /// does anything.
+  public func covers(_ reported: [String]) -> Bool {
+    Set(reported).isSubset(of: Set(names))
+  }
 }
 
 /// The engine settings Luka can change. Nothing here is a secret, and nothing is read from a
@@ -77,7 +93,9 @@ public enum EngineLaunch {
   /// The CLI's arguments for one run. The take's text is not among them: it goes in on standard
   /// input, so it never shows in a process list. Checked against CLI 2.1.340.
   public static func arguments(settings: EngineSettings, systemPrompt: String, tools: EngineTools) -> [String] {
-    [
+    // With "dontAsk" a tool runs only when it is named here. No other tool is ever named.
+    let allowed = tools.names.isEmpty ? [] : ["--allowedTools"] + tools.names
+    return [
       "-p",
       "--output-format", "stream-json",
       "--verbose",
@@ -85,7 +103,8 @@ public enum EngineLaunch {
       "--model", settings.model,
       "--effort", settings.effort,
       "--system-prompt", systemPrompt,
-      "--tools", tools.rawValue,
+      "--tools", tools.rawValue
+    ] + allowed + [
       // No servers, no project or user settings, no commands, no saved session: the run sees
       // the text it is given and nothing of the Mac.
       "--strict-mcp-config",

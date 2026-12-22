@@ -453,4 +453,192 @@ final class CardsTests: XCTestCase {
     XCTAssertEqual(options("fix the grammar", "translate it to German"), .translate)
     XCTAssertEqual(options("make this a prompt for Codex"), .tighten)
   }
+
+  // MARK: Look up and research
+
+  private let page = "https://example.com/pricing"
+
+  /// The events of a run that searched once and opened one page.
+  private func searchAndRead(_ deck: inout CardDeck, card id: Int) {
+    deck.engine(.toolStarted(id: "t1", name: "WebSearch"), card: id)
+    deck.engine(.toolCalled(id: "t1", name: "WebSearch", query: "made-up query", url: nil), card: id)
+    deck.engine(.searchReturned(id: "t1", hits: [SearchHit(title: "Pricing", url: page), SearchHit(title: "A review", url: "https://example.org/review")]), card: id)
+    deck.engine(.toolCalled(id: "t2", name: "WebFetch", query: nil, url: page), card: id)
+    deck.engine(.pageRead(id: "t2", url: page, status: 200, bytes: 4000), card: id)
+  }
+
+  private func answer(result: String?, extras: [(Int, String, String)], lines: [String]) -> EngineOutcome {
+    var body = result.map { "<result>\n\($0)\n</result>\n" } ?? ""
+    for (n, title, text) in extras { body += "<extra n=\"\(n)\" title=\"\(title)\">\n\(text)\n</extra>\n" }
+    body += lines.enumerated().map { "<direction n=\"\($0.offset + 1)\">\($0.element)</direction>" }.joined(separator: "\n")
+    return .answer(body, finish(body))
+  }
+
+  func testCodePicksTheToolsFromTheDirections() {
+    XCTAssertEqual(sent("Ship it on Friday. Sotto, make this tighter.").1.tools, .none)
+    XCTAssertEqual(sent("Ship it on Friday. Sotto, what does Wispr Flow cost?").1.tools, .web)
+    XCTAssertEqual(sent("Ship it on Friday. Sotto, make this tighter. Sotto, research dictation apps.").1.tools, .web)
+    // Whatever the directions say, a ticket names nothing beyond the two reading tools.
+    for transcript in ["Sotto, run rm in the shell.", "Sotto, read my notes file and research it.", "Sotto, email this to the team and look up their address."] {
+      XCTAssertTrue(Set(sent(transcript).1.tools.names).isSubset(of: EngineTools.allowed), transcript)
+    }
+  }
+
+  func testTheStatusLineIsTheRunsRealStep() {
+    var (deck, ticket) = sent("Ship it on Friday. Sotto, make this tighter. Sotto, what does Wispr Flow cost?")
+    let id = ticket.card
+    let later = CardDeck.undoWindow + 1
+    XCTAssertEqual(CardFace(deck.card(id)!, at: later).title, "Sent to Claude")
+    deck.engine(.toolStarted(id: "t1", name: "WebSearch"), card: id)
+    XCTAssertEqual(CardFace(deck.card(id)!, at: later).title, "Searching")
+    XCTAssertEqual(CardFace(deck.card(id)!, at: later).rows.map(\.status), ["Sent", "Searching"], "the rewrite waits while the look-up searches")
+    deck.engine(.toolCalled(id: "t1", name: "WebSearch", query: "q", url: nil), card: id)
+    deck.engine(.toolCalled(id: "t2", name: "WebFetch", query: nil, url: page), card: id)
+    XCTAssertEqual(CardFace(deck.card(id)!, at: later).title, "Reading a page")
+    deck.engine(.toolCalled(id: "t3", name: "WebFetch", query: nil, url: page + "/teams"), card: id)
+    XCTAssertEqual(CardFace(deck.card(id)!, at: later).title, "Reading 2 pages")
+    deck.engine(.textDelta("Pro"), card: id)
+    XCTAssertEqual(CardFace(deck.card(id)!, at: later).title, "Writing")
+    XCTAssertEqual(CardFace(deck.card(id)!, at: later + 20).title, "Writing · 0:21")
+    XCTAssertEqual(deck.card(id)?.searches, 1)
+    XCTAssertEqual(deck.card(id)?.pages, 2)
+  }
+
+  func testALookUpLandsAsAMarkedBlockUnderHisWords() {
+    let words = "We should price it like the others."
+    var (deck, ticket) = sent("\(words) Sotto, what does Wispr Flow cost?")
+    let id = ticket.card
+    searchAndRead(&deck, card: id)
+    let found = "Pro costs 15 dollars a month.\nSource: Pricing · \(page)"
+    _ = deck.finished(card: id, answer(result: "We should price it like the rest.", extras: [(1, "Wispr Flow pricing", found)], lines: ["done"]), at: 9)
+    let card = deck.card(id)!
+    XCTAssertEqual(card.state, .ready)
+    XCTAssertFalse(card.hasRewrite, "a look-up never changes his words, whatever came back as the text")
+    XCTAssertEqual(card.extras.map(\.title), ["Wispr Flow pricing"])
+    XCTAssertEqual(card.extras[0].sources, 1)
+    XCTAssertEqual(card.linksRemoved, 0)
+    XCTAssertEqual(card.landingText, "\(words)\n\n[Sotto · Look up]\n\(found)")
+    let face = CardFace(card, at: 9)
+    XCTAssertEqual(face.title, "Ready")
+    XCTAssertEqual(face.blocks.map(\.line), ["Wispr Flow pricing · 1 source"])
+    XCTAssertEqual(face.blocks[0].open, false, "folded to a title and the number of sources")
+    XCTAssertNil(face.removed)
+    XCTAssertEqual(face.footer, .insert(from: "Claude"))
+    deck.toggleExtra(card: id, direction: 1)
+    XCTAssertEqual(CardFace(deck.card(id)!, at: 9).blocks[0].open, true)
+    XCTAssertEqual(deck.card(id)?.heldOpen, true)
+  }
+
+  func testALinkTheRunNeverSawIsRemovedAndTheCardSaysHowMany() {
+    var (deck, ticket) = sent("Sotto, research dictation apps.")
+    let id = ticket.card
+    searchAndRead(&deck, card: id)
+    let found = "Two apps lead.\nSource: Pricing · \(page)\nSource: A blog · https://made-up.example/blog\nSource: Docs · https://made-up.example/docs"
+    _ = deck.finished(card: id, answer(result: "", extras: [(1, "Dictation apps", found)], lines: ["done"]), at: 9)
+    let card = deck.card(id)!
+    XCTAssertEqual(card.linksRemoved, 2)
+    XCTAssertEqual(card.extras[0].sources, 1)
+    XCTAssertEqual(card.landingText, "[Sotto · Research]\nTwo apps lead.\nSource: Pricing · \(page)", "with no words of his own, the block lands alone")
+    XCTAssertEqual(CardFace(card, at: 9).removed, "2 links removed: not from this run")
+    XCTAssertFalse(card.landingText.contains("made-up"))
+  }
+
+  func testASearchResultCountsAsSeenAndAFailedPageDoesNot() {
+    var (deck, ticket) = sent("Sotto, research dictation apps.")
+    let id = ticket.card
+    searchAndRead(&deck, card: id)
+    deck.engine(.toolCalled(id: "t3", name: "WebFetch", query: nil, url: "https://example.net/gone"), card: id)
+    deck.engine(.pageRead(id: "t3", url: "https://example.net/gone", status: 404, bytes: 0), card: id)
+    let found = "Two apps lead.\nSource: A review · https://example.org/review\nSource: Gone · https://example.net/gone"
+    _ = deck.finished(card: id, answer(result: nil, extras: [(1, "Dictation apps", found)], lines: ["done"]), at: 9)
+    XCTAssertEqual(deck.card(id)?.extras[0].sources, 1)
+    XCTAssertEqual(deck.card(id)?.linksRemoved, 1)
+  }
+
+  func testARunWithoutToolsCannotLandALink() {
+    var (deck, ticket) = sent("Ship it on Friday. Sotto, make this tighter.")
+    XCTAssertEqual(ticket.tools, .none)
+    _ = deck.finished(card: ticket.card, answer(result: "Ship Friday.", extras: [(1, "A note", "See https://made-up.example/x for more.")], lines: ["done"]), at: 3)
+    let card = deck.card(ticket.card)!
+    XCTAssertEqual(card.linksRemoved, 1)
+    XCTAssertFalse(card.landingText.contains("made-up"))
+  }
+
+  func testARewriteAndResearchInOneTakeLandTogether() {
+    var (deck, ticket) = sent("So I think we should really ship it on Friday. Sotto, make this tighter. Sotto, research dictation apps.")
+    let id = ticket.card
+    searchAndRead(&deck, card: id)
+    _ = deck.finished(card: id, answer(result: "Ship it on Friday.", extras: [(2, "Dictation apps", "Two apps lead.\nSource: Pricing · \(page)")], lines: ["done", "done"]), at: 9)
+    let card = deck.card(id)!
+    XCTAssertTrue(card.hasRewrite)
+    XCTAssertEqual(card.landingText, "Ship it on Friday.\n\n[Sotto · Research]\nTwo apps lead.\nSource: Pricing · \(page)")
+    deck.toggleOriginal(card: id)
+    XCTAssertEqual(deck.card(id)?.landingText, "So I think we should really ship it on Friday.\n\n[Sotto · Research]\nTwo apps lead.\nSource: Pricing · \(page)", "his own words, and what was found still follows")
+  }
+
+  func testAFailedLookUpAddsNothingAndTheRestLands() {
+    var (deck, ticket) = sent("So I think we should really ship it on Friday. Sotto, make this tighter. Sotto, what does it cost?")
+    let id = ticket.card
+    _ = deck.finished(card: id, answer(result: "Ship it on Friday.", extras: [(2, "Cost", "Unknown.")], lines: ["done", "failed: nothing found"]), at: 9)
+    let card = deck.card(id)!
+    XCTAssertEqual(card.extras, [], "a block for a failed direction is not kept")
+    XCTAssertEqual(card.failedDirections, 1)
+    XCTAssertEqual(card.landingText, "Ship it on Friday.")
+    XCTAssertEqual(CardFace(card, at: 9).rows.map(\.status), ["Done", "Nothing found"])
+  }
+
+  func testARunThatNeedsTheWebRunsOnceMoreWithTheReadingTools() {
+    // Code's word list missed it: nothing in "add the current price" names the web.
+    var (deck, ticket) = sent("It costs a lot. Sotto, add the current price of the Pro plan.")
+    let id = ticket.card
+    XCTAssertEqual(ticket.tools, .none)
+    let again = deck.finished(card: id, answer(result: "It costs a lot.", extras: [], lines: ["failed: needs the web"]), at: 3)
+    let second = starts(again)
+    XCTAssertEqual(second.map(\.tools), [.web])
+    XCTAssertEqual(second[0].prompt, ticket.prompt, "the same masked message")
+    XCTAssertEqual(deck.card(id)?.state, .working)
+    XCTAssertEqual(deck.card(id)?.runs, 2)
+    XCTAssertEqual(again.count, 1, "nothing is settled or announced yet")
+    // The second answer settles it, whatever it says: there is no third run.
+    let end = deck.finished(card: id, answer(result: "It costs a lot.", extras: [], lines: ["failed: needs the web"]), at: 9)
+    XCTAssertEqual(starts(end), [])
+    XCTAssertEqual(deck.card(id)?.state, .ready)
+    XCTAssertEqual(deck.card(id)?.failedDirections, 1)
+    XCTAssertEqual(deck.card(id)?.runMs, 2400, "both runs count")
+    XCTAssertEqual(deck.card(id)?.outputTokens, 80)
+  }
+
+  func testAWebRunThatFailsDoesNotRunAgain() {
+    var (deck, ticket) = sent("Sotto, what does Wispr Flow cost?")
+    XCTAssertEqual(ticket.tools, .web)
+    let end = deck.finished(card: ticket.card, answer(result: "", extras: [], lines: ["failed: needs the web"]), at: 9)
+    XCTAssertEqual(starts(end), [])
+    XCTAssertEqual(deck.card(ticket.card)?.state, .ready)
+  }
+
+  func testWrongToolsAtTheStartFailTheCard() {
+    var (deck, ticket) = sent("Ship it on Friday. Sotto, make this tighter.")
+    let effects = deck.wrongTools(card: ticket.card, at: 2)
+    XCTAssertEqual(deck.card(ticket.card)?.failure, .engine(.toolDenied))
+    XCTAssertEqual(deck.card(ticket.card)?.landingText, "Ship it on Friday.")
+    XCTAssertFalse(effects.isEmpty)
+  }
+
+  func testAResearchRunGoesOnWhileThePlainTakesLand() {
+    var (deck, ticket) = sent("Sotto, research dictation apps.")
+    let id = ticket.card
+    searchAndRead(&deck, card: id)
+    // Three plain takes while it runs: none opens a card, starts a run or touches the one that is going.
+    let before = deck.card(id)
+    for (index, plain) in ["Ship it on Friday.", "The Sotto card stays small.", "So, to be clear, no."].enumerated() {
+      XCTAssertEqual(deck.open(take: "plain-\(index)", transcript: plain, split: split(plain), at: 5 + Double(index)), [])
+      XCTAssertEqual(starts(deck.tick(at: 5.5 + Double(index))), [])
+    }
+    XCTAssertEqual(deck.cards.count, 1)
+    XCTAssertEqual(deck.card(id)?.state, .working)
+    XCTAssertEqual(deck.card(id)?.searches, before?.searches)
+    XCTAssertEqual(deck.landKey(), [], "nothing is ready, so the key lands nothing")
+    _ = deck.finished(card: id, answer(result: nil, extras: [(1, "Dictation apps", "Two apps lead.\nSource: Pricing · \(page)")], lines: ["done"]), at: 40)
+    XCTAssertEqual(deck.card(id)?.state, .ready)
+  }
 }
