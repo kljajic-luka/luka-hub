@@ -5,7 +5,8 @@
  *   node ops/qa/shots.mjs --route / --widths 1440,390 --themes dark --script ops/qa/scripts/project-check.mjs --agy-replay /tmp/replay.jsonl
  *
  * A stale "Proven" is a false one, so most of this is about when it has to go: a run on another
- * device, a page that was hidden, a folder that moved while its new content is still being read.
+ * device, a page that was hidden, a folder that moved while its new content is still being read
+ * or looks the same to Git, a hub that hangs and a reply that never comes.
  * The rest is about taps: a second click that lands on the button that took the first one's
  * place, "Run again" on the command that is on screen, "Fix it" after a send that was refused,
  * and a sheet that must not open by itself. The shot is the question about a risky command.
@@ -19,15 +20,32 @@ import { conversation, writeReplay } from "../craft/calmPage.mjs";
 const SHEET = "[data-proof-sheet]";
 const CHECK = "bash scripts/verify.sh";
 
-/** Counts what the page asks for, can slow or refuse it, and keeps every state the line ever showed. */
+/**
+ * Counts what the page asks for, can slow, refuse, hold back or lose it, and keeps every state the
+ * line ever showed. `hang` leaves /api/health alone, so the page has to notice by itself. `reread`
+ * marks the hub's events as its own second look.
+ */
 const WATCH = `(() => {
-  const w = window.__check = { asked: [], delay: {}, refuse: null, states: [] };
+  const w = window.__check = { asked: [], delay: {}, refuse: null, states: [], hang: false, lose: null, reread: false };
   const real = window.fetch;
+  const free = async () => { while (w.hang) await new Promise((r) => setTimeout(r, 50)); };
+  const ended = (signal) => new Promise((_, no) => signal?.addEventListener("abort", () => no(signal.reason)));
+  const events = () => new TransformStream({ async transform(chunk, out) {
+    await free();
+    const said = new TextDecoder().decode(chunk);
+    out.enqueue(new TextEncoder().encode(w.reread ? said.replace(/(event: git_dirty\\ndata: {)/g, '$1"reread":true,') : said));
+  } });
   window.fetch = async (input, init) => {
     const url = String(input?.url ?? input);
     const kind = url.includes("/proof") ? "proof" : /git\\/changes\\?/.test(url) ? "changes" : url.includes("/api/chat/stream") ? "send" : null;
     if (kind) w.asked.push({ kind, method: init?.method ?? "GET", url, body: String(init?.body ?? "") });
     if (kind && w.delay[kind]) await new Promise((r) => setTimeout(r, w.delay[kind]));
+    if (w.hang && url.includes("/api/") && !url.includes("/api/health")) await Promise.race([free(), ended(init?.signal)]);
+    if (w.lose && url.endsWith(w.lose)) { await real(input, init); await ended(init?.signal); }
+    if (url.includes("/git/changes/stream")) {
+      const res = await real(input, init);
+      return new Response(res.body.pipeThrough(events()), { status: res.status, headers: res.headers });
+    }
     if (kind === "send" && w.refuse) return new Response(JSON.stringify({ error: w.refuse }), { status: 503, headers: { "content-type": "application/json" } });
     return real(input, init);
   };
@@ -73,10 +91,14 @@ export default async function ({ page, width, base, assert, agyReplay, shot }) {
     return r && r.width ? { x: r.x + r.width / 2, y: r.y + r.height / 2 } : null;
   })()`));
   const clickAt = async ({ x, y }) => { await page.mouseDown(x, y); await page.mouseUp(x, y); };
-  /** One tap, once the buttons stand still. */
+  /** One tap, once the buttons stood still for a moment. */
   const press = async (label) => {
-    await at(label);
-    await page.sleep(600);
+    const now = async () => JSON.stringify([await at(label), await buttons()]);
+    let seen = await now();
+    for (let since = Date.now(); Date.now() - since < 600; await page.sleep(50)) {
+      const next = await now();
+      if (next !== seen) [seen, since] = [next, Date.now()];
+    }
     await clickAt(await at(label));
   };
   const twice = async (label) => {
@@ -157,10 +179,10 @@ export default async function ({ page, width, base, assert, agyReplay, shot }) {
 
     fs.writeFileSync(flag, "");
     await api("POST", `/api/threads/${thread.id}/proof/run`, {});
-    await until("the other device's red run", async () => (await state()) === "failed", 5_000);
+    await until("the other device's red run", async () => (await state()) === "failed");
     fs.rmSync(flag);
     await api("POST", `/api/threads/${thread.id}/proof/run`, {});
-    await until("the other device's green run", async () => (await state()) === "proven", 5_000);
+    await until("the other device's green run", async () => (await state()) === "proven");
     step("a run on another device shows by itself");
 
     await openSheet();
@@ -189,6 +211,54 @@ export default async function ({ page, width, base, assert, agyReplay, shot }) {
 
     await api("POST", `/api/threads/${thread.id}/proof/run`, {});
     await until("Proven after the edit", async () => (await state()) === "proven");
+    const seenNow = () => page.evaluate("window.__check.states");
+    const move = (from, to) => execFileSync("mv", [`src/${from}`, `src/${to}`], { cwd: folder });
+
+    await set("delay", { proof: 600 });
+    await forget();
+    move("streaks.ts", "Streaks.ts");
+    await until("a file that Git calls the same to count", async () => ["unchecked", "recheck"].includes(await state()), 8_000);
+    assert.equal((await seenNow()).lastIndexOf("proven"), 0, "the old Proven came back before the answer");
+    await set("delay", {});
+    move("Streaks.ts", "streaks.ts");
+    await until("Proven with the old name", async () => (await state()) === "proven");
+    step("a new name that Git calls the same is asked about");
+
+    await set("reread", true);
+    await forget();
+    fs.utimesSync(path.join(folder, "src/streaks.ts"), new Date(), new Date());
+    await until("the quiet question", async () => (await asked("proof")).length > 0, 6_000);
+    await page.sleep(800);
+    assert.deepEqual(await seenNow(), ["proven"], "the hub's own second look made Proven blink");
+    await set("reread", false);
+    step("the hub's own second look is asked about without a blink");
+
+    await openSheet();
+    fs.writeFileSync(flag, "");
+    await set("lose", "/proof/run");
+    await press("Run again");
+    const tapped = Date.now();
+    await until("the result whose reply was lost", async () => (await state()) === "failed", 15_000);
+    await at("Run again");
+    assert.ok(Date.now() - tapped < 18_000, "the buttons waited for the lost reply");
+    await set("lose", null);
+    fs.rmSync(flag);
+    await press("Run again");
+    await until("Proven after the lost reply", async () => (await state()) === "proven");
+    await closeSheet();
+    step("a lost reply to Run again keeps neither Proven nor the buttons");
+
+    await page.evaluate(`(window.__lukaSetNativeReach("offline"), true)`);
+    await until("Proven to go with the network", async () => (await state()) !== "proven", 1_000);
+    await page.evaluate(`(window.__lukaSetNativeReach("online"), true)`);
+    await until("Proven with the network", async () => (await state()) === "proven");
+    await set("hang", true);
+    const hung = Date.now();
+    await until("Proven to go while the hub hangs", async () => (await state()) !== "proven", 27_000);
+    step(`a hub that hangs: Proven is gone after ${Math.round((Date.now() - hung) / 1000)} s`);
+    await set("hang", false);
+    await until("Proven once the hub answers", async () => (await state()) === "proven", 30_000);
+
     const hide = (on) => page.evaluate(`(() => {
       Object.defineProperty(document, "hidden", { configurable: true, get: () => ${on} });
       Object.defineProperty(document, "visibilityState", { configurable: true, get: () => ${on ? '"hidden"' : '"visible"'} });
