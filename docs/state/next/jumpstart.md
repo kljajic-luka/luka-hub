@@ -8,7 +8,7 @@ Start from fresh `origin/main` in a worktree. Read ADR 0081, then the slice 02 r
 1. Write the planted faults as tests first and show them red. In both routes: a merge that is Failed, Unchecked, Needs recheck or Checking, a merge called without the button, code that changes between the state and the merge, a pull request whose head is not the proven code, and an override that leaves no record.
 2. Hold an unproven merge on the server in both routes, for the exact code that would be merged. A held merge starts the check when the last run took over 60 seconds and so waited for a tap.
 3. **Continue anyway** is there every time, with one tap more. It is recorded and shows in the thread and in the handoff brief. An engine and a plan that runs by itself never get it.
-4. A project without a confirmed check is not held if it exists today. A new project is held from the start.
+4. A project without a confirmed check is not held if it exists today. A new project is held from the start. A check that passed but uses a kind of tool the hub cannot vouch for yet (`kinds.ts`, for example Swift in Mali Ritam until slice 03) is Unchecked too: ask Luka with a card whether that holds a merge.
 5. A change of engine is never held. The brief carries the hub's result, the command and the first failing lines.
 6. Rehearse the faults on a throwaway project and hub, with a local bare repository and a fake `gh`. Merge nothing real.
 7. Bring one compact before and after of the merge step on Mac and phone width.

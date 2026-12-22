@@ -124,7 +124,7 @@ export async function checkFiles(root: string, command: string): Promise<CheckPa
   };
 
   const manifests = new Map<string, PackageFile>();
-  for (const rel of code.filter((name) => path.posix.basename(name) === "package.json").slice(0, MAX_FILES)) {
+  for (const rel of code.filter((name) => path.posix.basename(name) === "package.json")) {
     try {
       manifests.set(path.dirname(path.join(root, rel)), JSON.parse((await readOwn(root, path.join(root, rel)))!.toString("utf8")) as PackageFile);
     } catch { /* one that cannot be read */ }

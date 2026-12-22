@@ -116,19 +116,23 @@ describe("planted faults in the folder and the shell", { timeout: 90_000 }, () =
     const hub = await boot({
       verify: script('t="$(mktemp -d)"', 'git init -q --bare "$t/b.git"', 'git clone -q "$t/b.git" "$t/w" 2>/dev/null', 'git -C "$t/w" config user.name Ada',
         'git -C "$t/w" commit -q --allow-empty -m x', 'git -C "$t/w" push -q origin HEAD:refs/heads/x', '[ "$(git -C "$t/w" log -1 --format=%an)" = Ada ]', 'echo "own push works"',
+        "git remote get-url --push origin",
         // A worktree of the copy, a clone of the copy, and the repository itself by its folder.
-        'git worktree add -q --detach "$t/tree"', 'git -C "$t/tree" push -q origin HEAD:refs/heads/tree || echo "tree closed"',
+        'git worktree add -q --detach "$t/tree"', 'git -C "$t/tree" remote get-url --push origin', 'git -C "$t/tree" push -q origin HEAD:refs/heads/tree || echo "tree closed"',
         'git clone -q . "$t/c"', 'git -C "$t/c" push -q origin HEAD:refs/heads/clone || echo "clone closed"',
         'git -C "$t/w" push -q "$(git rev-parse --path-format=absolute --git-common-dir)" HEAD:refs/heads/folder || echo "folder closed"',
         'git worktree remove --force "$t/tree"', 'rm -rf "$t"'),
       after: (repo, base) => {
         git(base, "init", "-q", "--bare", "remote.git");
+        // Git follows no other rule for an address that was set for pushing only.
         git(repo, "remote", "add", "origin", path.join(base, "remote.git"));
+        git(repo, "remote", "set-url", "--push", "origin", path.join(base, "remote.git"));
       }
     });
     const id = await proven(hub);
     const view = await settled(hub, id);
     expect(view.state, view.run.log).toBe("proven");
+    expect(view.run.log.match(/^hub-push-blocked:\/\/origin$/gm)).toHaveLength(2);
     for (const line of ["own push works", "tree closed", "clone closed", "folder closed"]) expect(view.run.log).toContain(line);
     expect(git(path.join(hub.base, "remote.git"), "for-each-ref").trim()).toBe("");
     expect(git(hub.repo, "for-each-ref", "--format=%(refname:short)")).not.toMatch(/^(?:tree|clone|folder)$/m);

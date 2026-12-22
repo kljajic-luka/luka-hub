@@ -28,6 +28,7 @@ Claude Code's reading of the six answers. Luka can override any of them.
 
 - **The hub is not a general app builder.** It does not compete on hosting, templates or visual editing.
 - **The hub runs the check, not the engine.** This works the same for Claude, Codex and Antigravity and needs no hook file per engine. The result belongs to one exact state of the code, so any later change to a file Git does not ignore means "Needs recheck".
+- **"Proven" only for kinds of project the hub was tried with** (Luka, 2026-12-22, after three reviews of slice 01). The hub runs the check of every project. A green one counts as Proven for Node with npm and for plain shell scripts. With Python, Go, Swift, CMake, Docker and others it is Unchecked and says "Passed, but the hub cannot vouch for this kind yet", because their caches and links lead back to older code or to the main folder. A kind joins when its faults were planted and caught with the real tool: Swift in slice 03. The list is in `apps/server/src/modules/proof/kinds.ts`.
 - **A change of engine is never held.** It carries the state along, so the one-tap switch when a quota runs out (ADR 0057) keeps working.
 - **Luka can always continue anyway.** The override is recorded and shown. A plan that runs by itself never gets it.
 - **Say what proof is worth.** It covers work done through the hub, and only what the project's tests cover. Work done outside the hub, and a merge an engine makes itself during a turn (ADR 0039), is covered only by the project's CI.

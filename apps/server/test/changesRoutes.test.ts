@@ -319,6 +319,17 @@ describe("one writer per folder", () => {
     stop.abort();
     await reader.cancel().catch(() => undefined);
   });
+
+  it("tells an open page when it only looks again to be sure", async () => {
+    const hub = await boot(undefined, { changesWatch: { quietMs: 20, gapMs: 50, lingerMs: 100, auditMs: 300 } });
+    const stop = new AbortController();
+    const res = await fetch(`${hub.url}/api/git/changes/stream?threadId=${await thread(hub)}`, { signal: stop.signal });
+    const reader = res.body!.getReader();
+    let text = "";
+    while (!/event: git_dirty\ndata: \{"mark":"[^"]+","reread":true\}/.test(text)) text += new TextDecoder().decode((await reader.read()).value);
+    stop.abort();
+    await reader.cancel().catch(() => undefined);
+  });
 });
 
 /**

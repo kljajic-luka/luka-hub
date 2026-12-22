@@ -33,7 +33,11 @@ describe("what a check can reach from its copy", { timeout: 90_000 }, () => {
   it("does not test a dev server that is already open from the main folder", async () => {
     const port = await freePort();
     // It waits for whatever answers there, as start-server-and-test and wait-on do.
-    const waits = script(`node server.cjs >/dev/null 2>&1 &`, `for i in $(seq 100); do curl -sf http://127.0.0.1:${port} >/dev/null && break; sleep 0.05; done`, `curl -s http://127.0.0.1:${port} | grep -q good`);
+    // The other port is open too, but not by a program of this project.
+    const other = net.createServer().listen(0, "127.0.0.1");
+    cleanups.push(() => other.close());
+    await new Promise((r) => other.once("listening", r));
+    const waits = script(`export OTHER_PORT=${(other.address() as net.AddressInfo).port}`, `node server.cjs >/dev/null 2>&1 &`, `for i in $(seq 100); do curl -sf http://127.0.0.1:${port} >/dev/null && break; sleep 0.05; done`, `curl -s http://127.0.0.1:${port} | grep -q good`);
     const hub = await boot({ verify: waits, files: { "server.cjs": server(port), "app.cjs": 'module.exports = "good";\n' } });
     const id = await proven(hub);
     expect((await proof(hub, id)).state).toBe("proven");

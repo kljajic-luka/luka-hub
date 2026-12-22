@@ -75,22 +75,25 @@ Stopping at B saves only slice 09. So at gate A Luka chooses whether the run wit
 
 **What it cannot see.** For an existing project the hub trusts the command's exit code. If that command skips something quietly, so does the proof. A change to a file Git ignores (`.env`, `node_modules`, build output, a local database) does not change the state.
 
-Two reviews tried to get a false Proven. What they found is closed, except for these known limits:
+**Which projects can be Proven.** Node with npm, and plain shell scripts (Luka, 2026-12-22; ADR 0081). A green check that starts another kind of tool is Unchecked and says which one. The hub reads this from the scripts of the check, so a tool that is started in a hidden way is missed: from inside a test, from a package, or by a name put together while it runs.
+
+Three reviews tried to get a false Proven. What they found is closed, except for these known limits:
 
 - A check that is written to pass: one that swallows its own errors, or that moves its tests away, puts them back and then writes into that folder.
-- A home-made script that uses whatever already answers on a port. Playwright and tools like it look at `CI`, which the hub sets.
-- Python code from the main folder is noticed and makes the run Unchecked. `python -I`, `python -E`, tox and other tools that clear `PYTHONPATH` turn that off.
-- Containers a check leaves running, and a process that changed to another folder and went into the background. Everything else a check leaves running is ended. Docker itself was not tested.
-- Old build output that Git ignores, when the build tool does not notice that its folder moved. CMake and Meson folders are left out of the copy for that reason. Swift's native build system was not tested.
+- A development server that is open in the project's main folder, when neither the check's scripts nor its Playwright or Cypress settings name the port. If they do, the run is refused and names the port. The hub also sets `CI`, so Playwright does not share a server.
+- A command that `npm link` made in the main folder, when the check calls it by its name. It runs the main folder's code.
+- Containers a check leaves running, and a process that changed to another folder and went into the background. Everything else a check leaves running is ended.
+- Build output that Git ignores (`dist`, `build`, `out` and similar) and that already lies in the thread's folder. It is not part of the check, so a check that runs it without building tests the old build.
 
-`CI=true` has a price: with a dev server open on the same port, a Playwright check is Failed and says that the port is used. The starter of slice 05 should pick a free port.
+`CI=true` has a price: with a dev server open on the same port, a Playwright check is Failed or refused and says that the port is used. The starter of slice 05 should pick a free port.
 
-**Stop here if** the state is wrong even once in the planted faults. A false Proven is worse than none.
+**Stop here if** the state is wrong even once in the planted faults. A false Proven is worse than none. Luka, 2026-12-22: in reviews, a false Proven in ordinary use stops the slice. A rarer one is fixed with a test or goes on the list above.
 
 ## Notes for slice 03
 
 - **This repository:** suggest `node ops/qa/checks.mjs --only typecheck,lint,test`. The full run takes about 10 minutes and fails whenever `main` has moved, which says nothing about the thread's code. CI still runs everything. The hub fills the worktree's packages first, as `prepareDeps` in `autoRun/runner.ts` does.
 - **Mali Ritam:** the hub already sweeps it at night and checks its own fixes there (ADR 0045). Reuse `projectCommandEnv` from `company/targets.ts`, or Xcode commands fail, and wait for a running sweep.
+- **Swift joins the kinds that can be Proven.** Its check runs `swift test`, SwiftLint and a few Python scripts, so today it is Unchecked when green. Plant the faults with the real tools first: a build made in the thread's folder and copied along, a package linked from the main folder, a test that reads a file outside its package. Then take Swift out of `modules/proof/kinds.ts`, and decide the same for the Python scripts it runs.
 
 ## How every slice runs
 

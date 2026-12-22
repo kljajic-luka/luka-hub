@@ -122,7 +122,7 @@ describe("the tools a check starts", () => {
   });
 
   it("knows the ports a check names, and who listens", () => {
-    const ports = ["curl http://localhost:5173/", "wait-on tcp:8080", "start-server-and-test dev 3000 test", "vite --port 5199", "PORT=4000 npm start", "sleep 10; head -n 100; mkdir 2024"].map(portsIn);
+    const ports = ["curl http://localhost:5173/", "wait-on tcp:8080", "start-server-and-test dev 3000 test", "vite --port 5199", "API_PORT=4000 npm start", "sleep 10; head -n 100; mkdir 2024"].map(portsIn);
     expect(ports).toEqual([[5173], [8080], [3000], [5199], [4000], []]);
     expect(parseListeners("p12\nf3\nn127.0.0.1:3000\nn[::1]:3001\np13\nn*:80\n")).toEqual([{ pid: 12, port: 3000 }, { pid: 12, port: 3001 }, { pid: 13, port: 80 }]);
   });
