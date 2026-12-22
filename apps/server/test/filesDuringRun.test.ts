@@ -211,6 +211,7 @@ describe("a picture during the run", () => {
 
 describe("how a run ends", () => {
   it.concurrent.for(["cancelled", "failed", "done"])("a %s run keeps its ready files, their ids and the last whole version", async (outcome, t) => {
+    const { expect } = t;
     const h = await hub(t);
     const [one, two] = [png(11), png(12)];
     const finish = gate();
