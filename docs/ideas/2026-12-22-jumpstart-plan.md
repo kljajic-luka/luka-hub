@@ -76,7 +76,7 @@ Stopping at B saves only slice 09. So at gate A Luka chooses whether the run wit
 
 **What it cannot see.** For an existing project the hub trusts the command's exit code. If that command skips something quietly, so does the proof. A change to a file Git ignores (`.env`, `node_modules`, a local database) does not change the state.
 
-**Which projects can be Proven.** Node with npm, and plain shell scripts (Luka, 2026-12-22; ADR 0081). A green check that starts another kind of tool is Unchecked and says which one. The hub reads this from the scripts of the check, so a tool that is started in a hidden way is missed: from inside a test, from a package, or by a name put together while it runs.
+**Which projects can be Proven.** Node with npm, and plain shell scripts (Luka, 2026-12-22; ADR 0081). A green check that starts another kind of tool is Unchecked and says which one. The hub reads this from the scripts of the check, so a tool or a script that is started in a hidden way is missed: from inside a test, from a package, by a name put together while it runs or kept in another file, through `find -exec` or `$(ls)`, or without a file ending behind a helper function. Such a check can be Proven although it uses another tool, and a change to such a script does not say Check changed.
 
 Four reviews tried to get a false Proven. What they found is closed, except for these known limits:
 
