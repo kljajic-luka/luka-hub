@@ -28,6 +28,9 @@ const TEST_CONFIGS = [
   "vitest.config.ts", "vitest.config.mts", "vitest.config.js", "vitest.config.mjs", "vitest.workspace.ts",
   "jest.config.js", "jest.config.ts", "jest.config.mjs", "playwright.config.ts", "playwright.config.js"
 ];
+/** Settings that decide how strict a lint, test or type check is, wherever a package keeps them. */
+const OTHER_CONFIG = /^(?:tsconfig[\w.-]*\.json|vite\.config\.\w+|\.eslintignore|pytest\.ini|tox\.ini|conftest\.py|\.mocharc\.\w+)$/;
+export const isCheckConfig = (name: string) => LINT_CONFIGS.includes(name) || TEST_CONFIGS.includes(name) || OTHER_CONFIG.test(name);
 const TEST_DIRS = new Set(["test", "tests", "__tests__", "spec"]);
 const CHECK_FILE = /^(preflight|checks?|verify|lint)(?:[-._][\w.-]*)?\.(mjs|cjs|js|ts|sh|py)$/i;
 const SCRIPT_DIRS = ["scripts", "scripts/ci", "ops/qa", "bin", "tools"];
