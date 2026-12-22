@@ -26,8 +26,8 @@ SHARED = ("config", "packed-refs", "refs", "reftable", "info", "shallow")
 PACKED = {".bin", ".pnpm", ".store"}
 # Where package managers put what they installed.
 INSTALLED = {"node_modules", ".yarn", ".pnp.cjs", ".pnp.loader.mjs", ".venv", "venv", "Pods"}
-# The caller's Git settings must not run anything while this only lists names.
-QUIET = ["-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false"]
+# The project's Git settings must not run anything while this makes a copy and lists names.
+QUIET = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false"]
 
 
 def call(cwd, *args):
@@ -84,8 +84,9 @@ def own_git(src, dst):
     git(dst, "update-ref", "--no-deref", "HEAD", head)
     if call(dst, "symbolic-ref", "-q", "HEAD").returncode == 0:
         raise ValueError("the copy is still on a branch")
-    # The index names the original files, so commands that trust it would call every file changed.
-    call(dst, "update-index", "-q", "--refresh")
+    # A check that asks Git for the project's files gets those of this code, as after a commit: new
+    # ones too, and none that is gone. It stays staged, so a check of what changed still finds it.
+    git(dst, "-c", "core.safecrlf=false", "add", "--all", "--sparse")
     return place
 
 
@@ -172,7 +173,8 @@ def leave_out(dst, keep, unread):
 
     def drop(name):
         path = os.path.join(dst, name)
-        if name in keep or unread.search(name):
+        # Git names a folder of only ignored files, and then each of them again.
+        if name in keep or unread.search(name) or not os.path.lexists(path):
             return False
         real = os.path.isdir(path) and not os.path.islink(path)
         if os.path.basename(name) in INSTALLED:
@@ -184,17 +186,25 @@ def leave_out(dst, keep, unread):
         if not real:
             os.unlink(path)
             return True
-        some = [drop(os.path.join(name, entry)) for entry in os.listdir(path)]
-        if not os.listdir(path):
-            os.rmdir(path)
-        return any(some)
+        return any([drop(os.path.join(name, entry)) for entry in os.listdir(path)])
 
     listed = git(dst, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory")
     for name in listed.decode("utf8", "surrogateescape").split("\0"):
         # What a Finder window leaves behind is no reason for anything.
-        if name and os.path.basename(name) != ".DS_Store" and drop(name.rstrip("/")):
+        if name and drop(name.rstrip("/")) and os.path.basename(name) != ".DS_Store":
             went.append(name)
     return sorted(went, key=lambda name: (not name.endswith("/"), name))
+
+
+def prune(folder):
+    """Takes out empty folders. Git does not keep them, so code that needs one works only here."""
+    kept = False
+    for entry in list(os.scandir(folder)):
+        inside = entry.is_dir(follow_symlinks=False) and entry.name != ".git" and entry.name not in INSTALLED
+        kept = not (inside and prune(entry.path)) or kept
+    if not kept:
+        os.rmdir(folder)
+    return not kept
 
 
 def look(dst):
@@ -235,6 +245,7 @@ def main():
         unread = re.compile(job["unread"], re.I)
         out = settle(job["src"], dst, job["others"], unread)
         left = leave_out(dst, job["keep"], unread) if job["bare"] else []
+        prune(dst)
         return {"repository": repository, "links": out, "left": left, **look(dst), "look": came}
     return look(dst)
 

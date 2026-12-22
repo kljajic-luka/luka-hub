@@ -133,7 +133,7 @@ describe("the copy", { timeout: 90_000 }, () => {
     await hub.call(`/api/threads/${id}/proof/run`, { command: CHECK });
     const view = await settled(hub, id);
     expect(view.run.outcome, view.run.log).toBe("passed");
-    expect(view.run.log).toContain(" M a.ts");
+    expect(view.run.log).toContain("M  a.ts");
     expect(view.run.log).toContain("made by the check");
     expect(git(folder(hub, id), "rev-parse", "HEAD")).toBe(head);
     expect(git(folder(hub, id), "status", "--short").trim()).toBe("M a.ts");
@@ -226,6 +226,23 @@ describe("the copy", { timeout: 90_000 }, () => {
       expect((await fs.readdir(path.join(next.dir, "node_modules/p39"))).length).toBe(40);
       await next.remove();
     }
+  });
+
+  it("runs no hook of the project while it makes the copy", async () => {
+    const hub = await boot();
+    const id = await thread(hub);
+    await turn(hub, id, edit("a.ts", "export const a = 2;\n"));
+    const [hooks, ran] = [path.join(hub.base, "hooks"), path.join(hub.base, "ran")];
+    await fs.mkdir(hooks);
+    for (const name of ["post-index-change", "reference-transaction"]) await fs.writeFile(path.join(hooks, name), `#!/bin/sh\necho ${name} >> '${ran}'\n`, { mode: 0o755 });
+    git(hub.repo, "config", "core.hooksPath", hooks);
+    git(folder(hub, id), "add", "a.ts");
+    expect(await exists(ran)).toBe(true);
+    await fs.rm(ran);
+    const copy = await hub.proof["deps"].copies.make(hub.proof.place(id)!, id, plan);
+    expect(git(copy.dir, "-c", "core.hooksPath=/dev/null", "status", "--short").trim()).toBe("M  a.ts");
+    expect(await exists(ran)).toBe(false);
+    await copy.remove();
   });
 
   it("sweeps only a folder that is the hub's own, and ends what an earlier hub left running there", async () => {

@@ -213,6 +213,23 @@ describe("the files a check is made of", () => {
     expect(found).toMatchObject({ kinds: [], ports: [] });
   });
 
+  it.each([["pnpm-lock.yaml", "pnpm"], ["yarn.lock", "Yarn"], ["bun.lock", "Bun"], ["bun.lockb", "Bun"]])("a project with %s is no npm project, also when the check does not name the tool", async (lock, kind) => {
+    const scripts = '{"scripts":{"check":"tsc && vitest run"}}';
+    await put({ "package.json": scripts, [`examples/x/${lock}`]: "", "web/package.json": scripts, "verify.sh": "cd web\nnpm run check\n" });
+    expect((await read(root, "npm run check")).kinds).toEqual([]);
+    await put({ [`web/${lock}`]: "" });
+    expect((await read(root, "npm run check")).kinds).toEqual([]);
+    expect((await read(root, "bash verify.sh")).kinds).toEqual([kind]);
+    await put({ [lock]: "" });
+    expect((await read(root, "npm run check")).kinds).toEqual([kind]);
+    // Both lie there while somebody moves from one to the other, and npm reads its own.
+    for (const own of ["package-lock.json", "npm-shrinkwrap.json"]) {
+      await put({ [own]: "{}" });
+      expect((await read(root, "npm run check")).kinds).toEqual([]);
+      await fs.rm(path.join(root, own));
+    }
+  });
+
   it("does not take a file that is only mentioned", async () => {
     await put({ "verify.sh": "echo see scripts/in.sh\n", "scripts/in.sh": "exit 0\n" });
     expect(Object.keys(await checkFiles(root, "bash verify.sh"))).toEqual(["verify.sh"]);

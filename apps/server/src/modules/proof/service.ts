@@ -276,7 +276,7 @@ export class ProofService {
         if (left.length && end.outcome === "passed") {
           end = await attempt(3, true);
           if (end.outcome === "failed") {
-            end = { ...end, outcome: "stale", reason: `It passes only with ${names(left)}, which Git ignores, so a fresh copy of this code would fail. Add what is missing to Git, or let the check make it.` };
+            end = { ...end, outcome: "stale", reason: `It passes only with ${names(left)}, which Git ignores. Add ${left.length === 1 ? "it" : "them"} to Git, or let the check make ${left.length === 1 ? "it" : "them"}, also when npm install does that today.` };
           }
         }
         if (end.outcome === "passed") end.failure = failure;

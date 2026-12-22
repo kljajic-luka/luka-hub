@@ -29,25 +29,36 @@ export async function packagesIssue(worktree: string): Promise<string | null> {
  */
 export async function otherPackages(copy: string, output: string, green: boolean): Promise<string | null> {
   if (!green && !MISSING.test(output)) return null;
-  for (const lock of await listed(copy, "package-lock.json")) {
-    if (await asLocked(path.dirname(path.join(copy, lock)))) continue;
-    return `The installed packages are not the ones that package.json and ${lock} name, so this result can be about older ones. Install them in this thread's folder, then run it.`;
+  const manifests = (await listed(copy, "package.json")).map((rel) => path.posix.dirname(rel));
+  const locks = new Map<string, { rel: string; packages: Record<string, Manifest> }>();
+  // Where both are, npm reads the second one.
+  for (const rel of [...await listed(copy, "package-lock.json"), ...await listed(copy, "npm-shrinkwrap.json")]) {
+    const packages = (await readJson<{ packages?: Record<string, Manifest> }>(path.join(copy, rel)))?.packages;
+    if (packages) locks.set(path.posix.dirname(rel), { rel, packages });
+  }
+  for (const [at, { rel, packages }] of locks) {
+    // npm does not read a lockfile inside a workspace. The one above it counts.
+    if ([...locks].some(([above, lock]) => above !== at && lock.packages[path.posix.relative(above, at)])) continue;
+    if (await asLocked(copy, at, packages, manifests)) continue;
+    return `The installed packages are not the ones that package.json and ${rel} name, so this result can be about older ones. Install them in this thread's folder, then run it.`;
   }
   if (green) return null;
   for (const rel of await needing(copy)) if (!(await installedAbove(copy, path.dirname(rel)))) return `${path.dirname(rel) === "." ? "This thread's folder" : path.dirname(rel)} has ${OWN}`;
   return null;
 }
 
-type Manifest = Partial<Record<"dependencies" | "devDependencies" | "optionalDependencies" | "peerDependencies", Record<string, string>>> & { version?: string; link?: boolean };
+type Manifest = Partial<Record<"dependencies" | "devDependencies" | "optionalDependencies" | "peerDependencies", Record<string, string>>> & { version?: string; link?: boolean; workspaces?: string[] | { packages?: string[] } };
 
 /**
  * Whether what lies in `node_modules` is what the lockfile names, and the lockfile is of this
  * package.json. It looks at the packages themselves: npm's own list of them
  * (`node_modules/.package-lock.json`) is also written when npm only updates the lockfile.
  */
-async function asLocked(dir: string): Promise<boolean> {
-  const named = (await readJson<{ packages?: Record<string, Manifest> }>(path.join(dir, "package-lock.json")))?.packages;
-  if (!named || !(await isFolder(path.join(dir, "node_modules")))) return true;
+async function asLocked(copy: string, home: string, named: Record<string, Manifest>, manifests: string[]): Promise<boolean> {
+  const dir = path.join(copy, home);
+  if (!(await isFolder(path.join(dir, "node_modules")))) return true;
+  const workspace = workspacesOf(await readJson<Manifest>(path.join(dir, "package.json")));
+  if (manifests.map((at) => path.posix.relative(home, at)).some((at) => !at.startsWith("..") && workspace(at) && !named[at])) return false;
   for (const [at, entry] of Object.entries(named)) {
     // The project itself and its workspaces. Everything else is reached from these.
     if (at.split("/").includes("node_modules")) continue;
@@ -58,8 +69,18 @@ async function asLocked(dir: string): Promise<boolean> {
   return true;
 }
 
+/** A library names a package twice: the one it is tested with, and the range its users may have. */
 const wants = ({ dependencies, devDependencies, optionalDependencies, peerDependencies }: Manifest) =>
-  JSON.stringify(Object.entries({ ...dependencies, ...devDependencies, ...peerDependencies, ...optionalDependencies }).sort(([a], [b]) => (a < b ? -1 : 1)));
+  JSON.stringify([{ ...dependencies, ...devDependencies, ...optionalDependencies }, peerDependencies ?? {}].map((list) => Object.entries(list).sort(([a], [b]) => (a < b ? -1 : 1))));
+
+/** Whether this package.json calls a folder below it a workspace. */
+function workspacesOf(root: Manifest | null): (at: string) => boolean {
+  const lists = root?.workspaces;
+  const globs = (Array.isArray(lists) ? lists : lists?.packages ?? []).filter((glob) => typeof glob === "string").map((glob) => path.posix.normalize(glob).replace(/\/$/, ""));
+  const like = (glob: string) => new RegExp(`^${glob.replace(/[.+^${}()|[\]\\?]/g, "\\$&").replace(/\*{2,}\/?|\*/g, (stars) => (stars === "*" ? "[^/]*" : ".*"))}$`);
+  const [out, some] = [globs.filter((glob) => glob.startsWith("!")).map((glob) => like(glob.slice(1))), globs.filter((glob) => !glob.startsWith("!")).map(like)];
+  return (at) => some.some((glob) => glob.test(at)) && !out.some((glob) => glob.test(at));
+}
 
 /** The packages installed for the one at `at`, and theirs. What is missing is not looked at: npm leaves out those for other systems. */
 async function sameBelow(dir: string, at: string, named: Record<string, Manifest>): Promise<boolean> {

@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import type { AgentRequest } from "@luka-ai-hub/core";
-import { boot, CHECK, confirm, edit, exists, folder, git, outside, proven, script, settled, thread, turn } from "./proofHub.js";
+import { boot, CHECK, confirm, edit, exists, folder, git, outside, proof, proven, script, settled, thread, turn } from "./proofHub.js";
 
 /**
  * What lies in a thread's folder and is not its code (ADR 0081): the output of an older build,
@@ -32,7 +32,7 @@ describe("what is not this code", { timeout: 90_000 }, () => {
     // An install or an earlier turn built it here. This turn changes the package and forgets who uses it.
     await turn(hub, id, files({ "shared/dist/index.cjs": "exports.price = (cents) => cents / 100;\n", "shared/src/index.cjs": "exports.price = ({ cents }) => cents / 100;\n" }));
     const view = await run(hub, id);
-    expect(view).toMatchObject({ state: "unchecked", reason: "It passes only with shared/dist/, which Git ignores, so a fresh copy of this code would fail. Add what is missing to Git, or let the check make it.",
+    expect(view).toMatchObject({ state: "unchecked", reason: "It passes only with shared/dist/, which Git ignores. Add it to Git, or let the check make it, also when npm install does that today.",
       run: { outcome: "stale", exitCode: 1, attempts: 3, confirmable: false } });
     expect(view.run.log).toContain("Cannot find module './shared/dist/index.cjs'");
     expect(await exists(path.join(folder(hub, id), "shared/dist/index.cjs"))).toBe(true);
@@ -122,6 +122,32 @@ describe("what is not this code", { timeout: 90_000 }, () => {
     expect(await settled(hub, id)).toMatchObject(stale);
   });
 
+  it("reads the lockfile that npm uses, for every workspace and both lists a library keeps", async () => {
+    const [name, version] = ["tiny", "1.0.0"];
+    const library = (dev: string) => ({ devDependencies: { [name]: dev }, peerDependencies: { [name]: ">=1" } });
+    const lock = (dev: string) => JSON.stringify({ lockfileVersion: 3, packages: { "": { name: "app", workspaces: ["packages/*"], ...library(dev) }, "packages/one": { version }, "node_modules/tiny": { version } } });
+    const pkg = (dev: string) => JSON.stringify({ name: "app", workspaces: ["packages/*"], ...library(dev) });
+    const hub = await boot({ verify: script("true"), files: { "package.json": pkg("1.0.0"), "package-lock.json": lock("1.0.0"), "packages/one/package.json": JSON.stringify({ version }),
+      // From before this package was a workspace. npm does not read it any more.
+      "packages/one/package-lock.json": JSON.stringify({ lockfileVersion: 3, packages: { "": {}, "node_modules/tiny": { version: "0.1.0" } } }) } });
+    const id = await thread(hub);
+    await turn(hub, id, files({ "a.ts": "export const a = 2;\n", "node_modules/tiny/package.json": JSON.stringify({ name, version }), "packages/one/node_modules/tiny/package.json": JSON.stringify({ name, version: "0.2.0" }) }));
+    const stale = { state: "unchecked", reason: expect.stringContaining("package.json and package-lock.json name"), run: { outcome: "stale" } };
+    expect(await run(hub, id)).toMatchObject(stale);
+    await turn(hub, id, async (req) => { await fs.rm(path.join(req.cwd!, "packages/one/node_modules"), { recursive: true }); });
+    expect((await confirm(hub, id)).state).toBe("proven");
+    // The range for others stays wide, and hides nothing.
+    await turn(hub, id, edit("package.json", pkg("2.0.0")));
+    expect(await settled(hub, id)).toMatchObject(stale);
+    await turn(hub, id, files({ "package.json": pkg("1.0.0"), "packages/two/package.json": "{}", "examples/x/package.json": "{}" }));
+    expect(await settled(hub, id)).toMatchObject(stale);
+    await turn(hub, id, async (req) => { await fs.rm(path.join(req.cwd!, "packages/two"), { recursive: true }); });
+    expect((await settled(hub, id)).state).toBe("proven");
+    // Where both are, npm reads this one.
+    await turn(hub, id, edit("npm-shrinkwrap.json", lock("1.0.0").replaceAll('"version":"1.0.0"', '"version":"1.0.1"')));
+    expect(await settled(hub, id)).toMatchObject({ ...stale, reason: expect.stringContaining("npm-shrinkwrap.json") });
+  });
+
   it("a folder without packages of its own is named, and a file that is missing in the code is a failure", async () => {
     const hub = await boot({ verify: script("cd server && node app.cjs"), files: { "server/package.json": '{"dependencies":{"hono":"^4.0.0"}}', "server/app.cjs": "" } });
     const id = await proven(hub);
@@ -131,6 +157,39 @@ describe("what is not this code", { timeout: 90_000 }, () => {
     expect((await settled(hub, id)).state).toBe("failed");
     await turn(hub, id, files({ "server/node_modules/other/index.js": "", "server/app.cjs": 'require("hono");\n' }));
     expect((await settled(hub, id)).state).toBe("failed");
+  });
+});
+
+describe("what a fresh copy of the code would have", { timeout: 90_000 }, () => {
+  it("lists every file for Git, as after a commit, and nothing that is gone", async () => {
+    const lists = script('for f in $(git ls-files "*.sh"); do bash -n "$f"; done', "git diff --exit-code");
+    const hub = await boot({ verify: lists, files: { "bin/old.sh": "true\n" } });
+    const id = await proven(hub);
+    expect((await proof(hub, id)).state).toBe("proven");
+    await turn(hub, id, edit("bin/new.sh", "if true; then\n"));
+    expect(await settled(hub, id)).toMatchObject({ state: "failed", run: { failure: expect.stringContaining("bin/new.sh") } });
+    await turn(hub, id, async (req) => {
+      await fs.rm(path.join(req.cwd!, "bin/old.sh"));
+      await fs.writeFile(path.join(req.cwd!, "bin/new.sh"), "true\n");
+    });
+    expect((await settled(hub, id)).state).toBe("proven");
+    // All of that happened in the copy. What he staged is his.
+    expect(git(folder(hub, id), "status", "--short").trim().split("\n")).toEqual(["M a.ts", " D bin/old.sh", "?? bin/new.sh"]);
+  });
+
+  it("a folder that holds only ignored files is no trouble, and an empty one is not there", async () => {
+    const hub = await boot({ verify: script("bash src/save.sh"), files: { ".gitignore": "*.db\n*.log\ndist/\nnode_modules/\n.DS_Store\n", "src/save.sh": "mkdir -p data && touch data/app.db\n", "tools/old/index.js": "" } });
+    const id = await proven(hub);
+    await turn(hub, id, files({ "a.ts": "export const a = 3;\n", "data/app.db": "", "data/deep/er.db": "", "logs/app.log": "", "assets/old/.DS_Store": "", "tools/old/dist/index.js": "", "mixed/new.ts": "", "mixed/x.log": "" }));
+    await turn(hub, id, async (req) => { git(req.cwd!, "rm", "-q", "tools/old/index.js"); });
+    expect(await settled(hub, id)).toMatchObject({ state: "proven", run: { attempts: 1 } });
+    // Made by hand and never by the code, so nobody else has it.
+    await turn(hub, id, async (req) => {
+      await fs.writeFile(path.join(req.cwd!, "src/save.sh"), "touch uploads/deep/a.txt && rm uploads/deep/a.txt\n");
+      await fs.mkdir(path.join(req.cwd!, "uploads/deep"), { recursive: true });
+    });
+    expect(await settled(hub, id)).toMatchObject({ state: "failed", run: { attempts: 2, failure: expect.stringContaining("uploads/deep/a.txt") } });
+    expect(await exists(path.join(folder(hub, id), "uploads/deep"))).toBe(true);
   });
 });
 

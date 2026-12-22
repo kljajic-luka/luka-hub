@@ -25,6 +25,8 @@ const BUILT = /(?:^|\/)(?:dist|build|out|output|target|coverage|\.next|\.nuxt|\.
 const RUNNER_CONFIG = /^(?:turbo|nx|lerna)\.json$/;
 /** Settings that can live inside package.json. */
 const PACKAGE_SETTINGS = ["jest", "vitest", "eslintConfig", "mocha", "ava", "xo", "c8", "nyc"];
+/** Whose packages these are, when no lockfile of npm lies beside it. The hub cannot tell whether they are the right ones. */
+const LOCKFILES: readonly [string, string][] = [["pnpm-lock.yaml", "pnpm"], ["yarn.lock", "Yarn"], ["bun.lock", "Bun"], ["bun.lockb", "Bun"]];
 /** Runners whose settings start a server of their own. */
 const BROWSER = /\b(?:playwright|cypress)\b/i;
 /** Tests, by their folder or name. */
@@ -212,6 +214,8 @@ export async function checkFiles(root: string, command: string): Promise<CheckPa
     quiet?: boolean;
   }
   const first: Text = { text: command, rel: "", dirs: [root], code: false };
+  /** Where it runs something. An example with a lockfile of its own is no part of the project. */
+  const visited = new Set([root]);
   const work = [first];
   const follow = async (file: string, from: Text) => {
     const rel = slashed(root, file);
@@ -293,7 +297,10 @@ export async function checkFiles(root: string, command: string): Promise<CheckPa
     for (const name of new Set([...shell.matchAll(GOES)].map(([, folder]) => folder))) {
       for (const dir of [...dirs]) {
         const to = path.resolve(dir, name);
-        if (dirs.length < MAX_FOLDERS && !dirs.includes(to) && !slashed(root, to).startsWith("..") && await isFolder(to)) dirs.push(to);
+        if (dirs.length < MAX_FOLDERS && !dirs.includes(to) && !slashed(root, to).startsWith("..") && await isFolder(to)) {
+          dirs.push(to);
+          visited.add(to);
+        }
       }
     }
     for (const [, words] of shell.matchAll(PROGRAM)) {
@@ -334,6 +341,10 @@ export async function checkFiles(root: string, command: string): Promise<CheckPa
       start(asked.length && asked.every((name) => listed.includes(name)) ? asked : [...listed, ...asked], quiet);
     }
     given.push(shell);
+  }
+  for (const dir of visited) {
+    const has = (name: string) => known.has(alike(slashed(root, path.join(dir, name))));
+    if (!has("package-lock.json") && !has("npm-shrinkwrap.json")) for (const [name, kind] of LOCKFILES) if (has(name)) kinds.add(kind);
   }
   return { files: out, kinds: [...kinds].sort(), ports: [...ports] };
 }
