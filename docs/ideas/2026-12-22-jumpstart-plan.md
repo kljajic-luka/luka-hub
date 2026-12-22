@@ -74,17 +74,18 @@ Stopping at B saves only slice 09. So at gate A Luka chooses whether the run wit
 - A check script that tries to push.
 - Later, in slice 05: a run with zero tests.
 
-**What it cannot see.** For an existing project the hub trusts the command's exit code. If that command skips something quietly, so does the proof. A change to a file Git ignores (`.env`, `node_modules`, build output, a local database) does not change the state.
+**What it cannot see.** For an existing project the hub trusts the command's exit code. If that command skips something quietly, so does the proof. A change to a file Git ignores (`.env`, `node_modules`, a local database) does not change the state.
 
 **Which projects can be Proven.** Node with npm, and plain shell scripts (Luka, 2026-12-22; ADR 0081). A green check that starts another kind of tool is Unchecked and says which one. The hub reads this from the scripts of the check, so a tool that is started in a hidden way is missed: from inside a test, from a package, or by a name put together while it runs.
 
-Three reviews tried to get a false Proven. What they found is closed, except for these known limits:
+Four reviews tried to get a false Proven. What they found is closed, except for these known limits:
 
 - A check that is written to pass: one that swallows its own errors, or that moves its tests away, puts them back and then writes into that folder.
-- A development server that is open in the project's main folder, when neither the check's scripts nor its Playwright or Cypress settings name the port. If they do, the run is refused and names the port. The hub also sets `CI`, so Playwright does not share a server.
+- A development server that is already open, when neither the check's scripts nor the Playwright or Cypress settings it uses name the port, for example a port that stands only in a test file. If they do name it, the run is refused and says which port. The hub also sets `CI`, so Playwright does not share a server.
 - A command that `npm link` made in the main folder, when the check calls it by its name. It runs the main folder's code.
 - Containers a check leaves running, and a process that changed to another folder and went into the background. Everything else a check leaves running is ended.
-- Build output that Git ignores (`dist`, `build`, `out` and similar) and that already lies in the thread's folder. It is not part of the check, so a check that runs it without building tests the old build.
+- Code that a tool writes inside an installed package. It stays with the package, so a check that does not write it again tests the older one. The hidden folders beside the packages, like Prisma's client in `node_modules/.prisma`, are left out with the other generated files.
+- An ignored file that the check already used when Luka confirmed it. It stays, although a fresh copy of the code would not have it. When it changes, the state says Check changed.
 
 `CI=true` has a price: with a dev server open on the same port, a Playwright check is Failed or refused and says that the port is used. The starter of slice 05 should pick a free port.
 
