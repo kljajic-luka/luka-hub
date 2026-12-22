@@ -27,6 +27,32 @@ export interface OutputTotals {
   view: OutputView;
   /** The run still works: `saved` counts the files that are ready so far. */
   live?: true;
+  /** Set with the switch `filesInReply`: the unnamed pictures the reply draws at its end. */
+  atEnd?: string[];
+  /** The same: all saved files by family. */
+  kinds?: FamilyCounts;
+  /** The words name more files than a reply keeps, so one that is not here may still exist. */
+  cut?: true;
+}
+
+/** What a file is to the reader, by the order the last line counts them in. */
+export type OutputFamily = "design" | "picture" | "clip" | "document" | "other";
+export type FamilyCounts = Partial<Record<OutputFamily, number>>;
+
+export function outputFamily({ kind, mimeType }: Pick<OutputFile, "kind" | "mimeType">): OutputFamily {
+  if (kind === "mockup") return "design";
+  if (kind === "image") return "picture";
+  if (kind === "report" || mimeType === "application/pdf") return "document";
+  return mimeType.startsWith("video/") ? "clip" : "other";
+}
+
+export function countFamilies(files: Array<Pick<OutputFile, "kind" | "mimeType">>): FamilyCounts {
+  const counts: FamilyCounts = {};
+  for (const file of files) {
+    const family = outputFamily(file);
+    counts[family] = (counts[family] ?? 0) + 1;
+  }
+  return counts;
 }
 
 /** What a turn hands to its message, its events and its answer. */
@@ -94,15 +120,54 @@ export function partitionOutputs<T extends OutputFile>(files: T[], artifacts: st
   return { direct, collection, view };
 }
 
+/** Up to three pictures and designs a reply never names. Visual evidence is not among them. */
+export function unnamedPictures<T extends OutputFile>(files: T[], named: Set<T>): T[] {
+  const checks = evidence(files);
+  return files.filter(f => (f.kind === "image" || f.kind === "mockup") && !named.has(f) && !checks.has(f)).slice(0, STRIP_PICTURES);
+}
+
+/** The words as a file's name is written in them: without escapes, `%20` as a space. */
+function plainWords(words: string): string {
+  return words.replace(/\\(?=[!-/:-@[-`{-~])/g, "").replace(/(?:%[0-9a-f]{2})+/gi, (hex) => {
+    try {
+      return decodeURIComponent(hex);
+    } catch {
+      return hex;
+    }
+  });
+}
+
+/**
+ * The files whose name stands in the words. It may take one too many, never one too few: the
+ * page reads the links themselves and decides. When they do not all fit, those with a link by
+ * path are kept first.
+ */
+function inWords<T extends OutputFile>(files: T[], words: string): { all: Set<T>; kept: T[]; cut: boolean } {
+  const text = plainWords(words);
+  const all = files.filter(f => text.includes(f.filename));
+  const cut = all.length > MAX_REPLY_OUTPUTS;
+  const kept = cut ? all.filter(f => text.includes(`outputs/${f.relPath}`)).slice(0, MAX_REPLY_OUTPUTS) : all;
+  return { all: new Set(all), kept, cut };
+}
+
 /**
  * What a reply keeps of its run's files (ADR 0082 decision 6): all of a small run, or the ones
- * it draws and the real totals. `found` counts every file the run left, saved or not.
+ * it draws and the real totals. `found` counts every file the run left, saved or not. `words` is
+ * the reply's text, given with the switch `filesInReply`: then the files it names are kept too.
  */
-export function replyOutputs<T extends OutputFile>(runId: string, records: T[], found: number, artifacts: string[] = []): ReplyOutputs<T> {
+export function replyOutputs<T extends OutputFile>(
+  runId: string, records: T[], found: number, artifacts: string[] = [], words?: string
+): ReplyOutputs<T> {
   if (records.length <= MAX_REPLY_OUTPUTS && found <= records.length) return { outputs: records };
   const { direct, collection, view } = partitionOutputs(records, artifacts);
+  const card = [...direct, ...collection.filter(raster).slice(0, STRIP_PICTURES)];
+  const outputTotals: OutputTotals = { runId, saved: records.length, found, direct: direct.map(f => f.id), view };
+  if (words === undefined) return { outputs: card, outputTotals };
+  const { all, kept, cut } = inWords(records, words);
+  const atEnd = unnamedPictures(records, all);
+  const drawn = new Set([...card, ...kept, ...atEnd]);
   return {
-    outputs: [...direct, ...collection.filter(raster).slice(0, STRIP_PICTURES)],
-    outputTotals: { runId, saved: records.length, found, direct: direct.map(f => f.id), view }
+    outputs: records.filter(f => drawn.has(f)),
+    outputTotals: { ...outputTotals, atEnd: atEnd.map(f => f.id), kinds: countFamilies(records), ...(cut ? { cut } : {}) }
   };
 }

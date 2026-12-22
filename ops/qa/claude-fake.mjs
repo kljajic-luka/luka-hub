@@ -8,6 +8,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
+import { streamFilesInWords } from "./filesInWords.mjs";
 import { writeLivePictures } from "./live-pictures.mjs";
 
 const args = process.argv.slice(2);
@@ -114,7 +115,9 @@ const wantsFiles = [...asked.matchAll(/\bqa-reply-files\b(?: (\d+))?/g)].at(-1);
 const wantsPictures = [...asked.matchAll(/\bqa-live-pictures (\d+)/g)].at(-1);
 const outputsDir = /save them inside: (.+)/.exec(asked)?.[1]?.trim();
 
-const reply = wantsPictures && outputsDir
+const reply = /\bqa-files-in-words\b/.test(asked) && outputsDir
+  ? await streamFilesInWords(outputsDir)
+  : wantsPictures && outputsDir
   ? await writeLivePictures(outputsDir, Number(wantsPictures[1]), path.join(path.dirname(logFile), "live-pictures.json"))
   : wantsFiles && outputsDir
   ? writeHandoff(outputsDir, Number(wantsFiles[1] ?? 106))

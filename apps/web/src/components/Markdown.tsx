@@ -6,15 +6,15 @@ import {
   useContext,
   useMemo,
   type ComponentPropsWithoutRef,
+  type ComponentType,
   type ReactNode
 } from "react";
-import { marked } from "marked";
 import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
-import remend from "remend";
 import remarkGfm from "remark-gfm";
-import { Streamdown } from "streamdown";
+import { Streamdown, type BlockProps, type StreamdownProps } from "streamdown";
 import { CopyPayload } from "./CopyPayload.tsx";
 import { markFenceEnding } from "../utils/copyPayload.ts";
+import { splitMarkdownBlocks } from "../utils/markdownBlocks.ts";
 import { runnableCommand } from "../utils/runCommand.ts";
 import {
   isRelativeMarkdownHref,
@@ -133,6 +133,14 @@ interface MarkdownProps {
   headingIds?: ReadonlyMap<number, string>;
   /** Extra controls after a heading's text, such as "copy this section". */
   renderHeadingAction?: (line: number) => ReactNode;
+  /** Draws the files of a run in the words (ADR 0082). Only for a thread turn, and always the same object. */
+  inWords?: InWords;
+}
+
+interface InWords {
+  plugin: NonNullable<StreamdownProps["remarkPlugins"]>[number];
+  components: Record<string, ComponentType<never>>;
+  Block: ComponentType<BlockProps>;
 }
 
 export interface OpenFileOpts {
@@ -228,36 +236,6 @@ const fileUrlTransform = (url: string, key: string) =>
   key === "href" && url.startsWith("file://") ? url : defaultUrlTransform(url);
 
 /**
- * While streaming, a table's header row arrives before its `|---|` row and would paint as a
- * raw "| Run |" paragraph for a moment. Hold those trailing pipe lines back until the
- * delimiter row turns them into a table.
- */
-function holdBackTableHeader(block: string, type: string): string {
-  if (type !== "paragraph") return block;
-  const lines = block.replace(/\n+$/, "").split("\n");
-  let keep = lines.length;
-  while (keep > 0 && /^\s*\|/.test(lines[keep - 1]!)) keep -= 1;
-  return keep === lines.length ? block : lines.slice(0, keep).join("\n");
-}
-
-export function splitMarkdownBlocks(source: string, isStreaming: boolean): string[] {
-  const tokens = marked.lexer(source, { gfm: true });
-  const blockTokens = tokens.filter((token) => token.type !== "space");
-  const blocks = blockTokens.map((token) => token.raw);
-  const tailIndex = blocks.length - 1;
-  if (isStreaming && tailIndex >= 0) {
-    blocks[tailIndex] = remend(holdBackTableHeader(blocks[tailIndex]!, blockTokens[tailIndex]!.type), { katex: false, linkMode: "text-only" });
-  }
-  // Reference links can be defined after the block that uses them.
-  const definitions = tokens.filter((token) => token.type === "def").map((token) => token.raw);
-  return definitions.length === 0 ? blocks : blocks.map((block, index) =>
-    blockTokens[index]?.type !== "def" && blockTokens[index]?.type !== "code" && block.includes("]")
-      ? [block, ...definitions].join("\n\n")
-      : block
-  );
-}
-
-/**
  * GitHub-flavoured Markdown for agent output. Raw HTML is not rendered
  * (react-markdown's default), so agent text can never inject markup.
  */
@@ -271,7 +249,8 @@ export const Markdown = memo(function Markdown({
   worktreePath,
   onOpenWorkspaceFile,
   headingIds,
-  renderHeadingAction
+  renderHeadingAction,
+  inWords
 }: MarkdownProps) {
   const components = useMemo<Components>(
     () => ({
@@ -352,10 +331,11 @@ export const Markdown = memo(function Markdown({
     [worktreePath, workspacePath, onOpenWorkspaceFile, headingIds, renderHeadingAction]
   );
 
-  const streamComponents = useMemo(() => ({ ...PLAIN_COMPONENTS, ...components }), [components]);
+  const streamComponents = useMemo(() => ({ ...PLAIN_COMPONENTS, ...components, ...inWords?.components }) as Components, [components, inWords]);
+  const remarkPlugins = useMemo(() => (inWords ? [...REMARK, inWords.plugin] : REMARK), [inWords]);
   const splitBlocks = useMemo(
-    () => (markdown: string) => splitMarkdownBlocks(markdown, isStreaming),
-    [isStreaming]
+    () => (markdown: string) => splitMarkdownBlocks(markdown, isStreaming, Boolean(inWords)),
+    [isStreaming, inWords]
   );
 
   const blocks = useMemo(
@@ -380,7 +360,8 @@ export const Markdown = memo(function Markdown({
           parseIncompleteMarkdown={false}
           parseMarkdownIntoBlocksFn={splitBlocks}
           skipHtml
-          remarkPlugins={REMARK}
+          BlockComponent={inWords?.Block}
+          remarkPlugins={remarkPlugins}
           rehypePlugins={NO_PLUGINS}
           urlTransform={fileUrlTransform}
           controls={false}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { splitMarkdownBlocks } from "../src/components/Markdown.tsx";
+import { splitMarkdownBlocks } from "../src/utils/markdownBlocks.ts";
 import { maskStreamingHubQuestions } from "../src/utils/streamReducer.ts";
 
 describe("streaming Markdown", () => {

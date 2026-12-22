@@ -64,6 +64,7 @@ import { RepoGuardCard } from "./RepoGuardCard.tsx";
 import { KickoffPlanCard } from "./KickoffPlanCard.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { RunOutputs } from "./RunOutputs.tsx";
+import { FILES_IN_WORDS, FilesAfterWords, FilesInReply, ThreadFilesContext } from "../features/files/index.ts";
 import { ResearchCard } from "./ResearchCard.tsx";
 import { RunErrorCard, type RecoveryHandoff } from "./RunErrorCard.tsx";
 import { heldFailureCopy, heldFailureId, supersededFailures, type HeldFailure, type RecoveryCapability } from "../utils/calmRecovery.ts";
@@ -144,6 +145,8 @@ interface MessageListProps {
   /** `runId` is the finished turn the files came from, null when it was never saved, undefined while it runs. */
   onOpenFileDiff: (filePath: string | null, runId?: string | null, origin?: { source: "reply" | "inspector"; element?: HTMLElement | null; messageId?: string | null }) => void;
   onOpenOutput: (output: RunOutputRecord, button?: HTMLButtonElement) => void;
+  /** The switch of ADR 0082: files stand in the words, and a finished reply has no file card. */
+  filesInReply?: boolean;
   gitFiles?: FileChangeSummary[];
   agyAccounts?: AgyAccountInfo[];
   activeAgySlot?: number | null;
@@ -259,6 +262,8 @@ interface MessageRowProps {
   /** `runId` is the finished turn the files came from, null when it was never saved, undefined while it runs. */
   onOpenFileDiff: (filePath: string | null, runId?: string | null, origin?: { source: "reply" | "inspector"; element?: HTMLElement | null; messageId?: string | null }) => void;
   onOpenOutput: (output: RunOutputRecord, button?: HTMLButtonElement) => void;
+  /** The switch of ADR 0082: files stand in the words, and a finished reply has no file card. */
+  filesInReply?: boolean;
   gitFiles?: FileChangeSummary[];
   agyAccounts?: AgyAccountInfo[];
   activeAgySlot?: number | null;
@@ -330,6 +335,8 @@ function SentFrame({ text, fullPrompt = false }: { text: string; fullPrompt?: bo
   );
 }
 
+const NO_OUTPUTS: RunOutputRecord[] = [];
+
 const MessageRow = memo(function MessageRow({
   runCommands,
   msg,
@@ -370,6 +377,7 @@ const MessageRow = memo(function MessageRow({
   onSubmitGrokReply,
   onOpenFileDiff: openTurnFile,
   onOpenOutput,
+  filesInReply = false,
   gitFiles,
   agyAccounts,
   activeAgySlot,
@@ -421,7 +429,7 @@ const MessageRow = memo(function MessageRow({
     [openTurnFile, reviewRun, msg.id]
   );
   const lastClickedEl = useRef<HTMLElement | null>(null);
-  const outputs = Array.isArray(meta.outputs) ? meta.outputs : [];
+  const outputs = Array.isArray(meta.outputs) ? meta.outputs : NO_OUTPUTS;
   const questions = Array.isArray(meta.questions) ? meta.questions : [];
   const fileRequest = meta.fileRequest && Array.isArray(meta.fileRequest.files) ? meta.fileRequest : null;
   const activity = Array.isArray(meta.activity) ? meta.activity : [];
@@ -681,7 +689,8 @@ const MessageRow = memo(function MessageRow({
     meta.worktreeBranch
   ].filter(Boolean).join(" · ");
 
-  return (
+  const showsText = Boolean(displayText) && !((meta.error || meta.interrupted) && /^Error:\s/i.test(displayText.trim()));
+  const row = (
     <article
       ref={article}
       data-message-id={msg.id}
@@ -779,7 +788,7 @@ const MessageRow = memo(function MessageRow({
       {!calm && turnFiles.length > 0 && <div className="mb-3"><EditChips files={turnFiles} onOpenFileDiff={onOpenFileDiff} /></div>}
 
       {/* Body (suppress raw "Error: ..." when shown inside RunErrorCard) */}
-      {displayText && !((meta.error || meta.interrupted) && /^Error:\s/i.test(displayText.trim())) ? (
+      {showsText ? (
         <RunCommandContext.Provider value={isStreamingThis ? null : runCommands}>
           <Markdown
             turnId={msg.clientKey ?? msg.id}
@@ -787,6 +796,7 @@ const MessageRow = memo(function MessageRow({
             workspacePath={workspacePath}
             worktreePath={worktreePath}
             onOpenWorkspaceFile={onOpenWorkspaceFile}
+            inWords={filesInReply ? FILES_IN_WORDS : undefined}
           >
             {displayText}
           </Markdown>
@@ -923,7 +933,7 @@ const MessageRow = memo(function MessageRow({
       )}
 
       {/* Outputs (screenshots, mockups, reports) */}
-      {(outputs.length > 0 || Boolean(meta.outputTotals?.saved)) && (
+      {filesInReply && !isStreamingThis ? <FilesAfterWords /> : (outputs.length > 0 || Boolean(meta.outputTotals?.saved)) && (
         <RunOutputs outputs={outputs} totals={meta.outputTotals} live={isStreamingThis} artifacts={meta.baton?.artifacts} onOpen={onOpenOutput} />
       )}
 
@@ -1255,6 +1265,12 @@ const MessageRow = memo(function MessageRow({
       )}
     </article>
   );
+  return (
+    <FilesInReply on={filesInReply && msg.role === "assistant"} text={showsText ? displayText : ""} outputs={outputs} totals={meta.outputTotals}
+      live={isStreamingThis} open={onOpenOutput} openPath={onOpenWorkspaceFile}>
+      {row}
+    </FilesInReply>
+  );
 });
 
 /**
@@ -1307,6 +1323,7 @@ export function MessageList({
   onSubmitGrokReply,
   onOpenFileDiff,
   onOpenOutput,
+  filesInReply = false,
   gitFiles,
   agyAccounts,
   activeAgySlot,
@@ -1404,6 +1421,11 @@ export function MessageList({
     () => new Map((threadOutputs ?? []).map((o) => [o.id, o])),
     [threadOutputs]
   );
+  // For a file name in a reply that means a file of an earlier run (ADR 0082).
+  const threadFiles = useMemo(
+    () => (filesInReply ? (threadOutputs ?? NO_OUTPUTS).filter((o) => o.threadId === threadId) : NO_OUTPUTS),
+    [filesInReply, threadOutputs, threadId]
+  );
   const firstMessageByResearchRun = useMemo(() => {
     const map = new Map<string, string>();
     for (const m of messages) {
@@ -1488,6 +1510,7 @@ export function MessageList({
   }
 
   return (
+    <ThreadFilesContext.Provider value={threadFiles}>
     <div ref={list} data-long-thread={messages.length > 40 || undefined} data-craft="message-list" className="mx-auto w-full max-w-3xl px-4 pb-10 pt-4 sm:px-6 sm:pb-12 sm:pt-8">
       {messages.map((msg, idx) => {
         if (idx < start && !requested.has(idx)) return null;
@@ -1560,6 +1583,7 @@ export function MessageList({
             onSubmitGrokReply={stableSubmitGrokReply}
             onOpenFileDiff={stableOpenFileDiff}
             onOpenOutput={stableOpenOutput}
+            filesInReply={filesInReply}
             // Live data only reaches the turns that use it, so polls don't re-render finished turns.
             gitFiles={isStreamingThis ? gitFiles : undefined}
             agyAccounts={msg.metadata?.error || msg.metadata?.interrupted ? agyAccounts : undefined}
@@ -1625,6 +1649,7 @@ export function MessageList({
       <RunFooterSentinel messages={messages} busy={busy} onSeen={onRunFooterSeen} />
       {briefTarget && <HandoffBriefSheet target={briefTarget} onClose={() => setBriefTarget(null)} />}
     </div>
+    </ThreadFilesContext.Provider>
   );
 }
 

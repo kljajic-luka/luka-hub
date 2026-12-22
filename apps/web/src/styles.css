@@ -820,6 +820,7 @@
 }
 
 @import "./styles/markdown.css";
+@import "./styles/files.css";
 
 /* ---------- Motion ---------- */
 

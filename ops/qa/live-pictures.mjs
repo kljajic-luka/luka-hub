@@ -19,21 +19,29 @@ const chunk = (type, data) => {
   return out;
 };
 
-/** A screenshot-sized PNG: smooth areas, noisy ones, and different bytes for each seed. */
-function picture(seed, width = 1440, height = 900) {
+/** A PNG of rows that `fill(raw, start, y)` colours, three bytes for each pixel. */
+function pngRows(width, height, fill) {
   const head = Buffer.from([0, 0, 0, 0, 0, 0, 0, 0, 8, 2, 0, 0, 0]);
   head.writeUInt32BE(width);
   head.writeUInt32BE(height, 4);
   const row = width * 3 + 1;
-  const raw = Buffer.alloc(row * height, 40 + ((seed * 37) % 180));
-  for (let y = 0; y < height; y += 1) {
-    raw[y * row] = 0;
-    if (y % 3 === 0) crypto.randomFillSync(raw, y * row + 1, 900);
-  }
+  const raw = Buffer.alloc(row * height);
+  for (let y = 0; y < height; y += 1) fill(raw, y * row + 1, y);
   return Buffer.concat([
     Buffer.from("89504e470d0a1a0a", "hex"), chunk("IHDR", head), chunk("IDAT", zlib.deflateSync(raw, { level: 1 })), chunk("IEND", Buffer.alloc(0))
   ]);
 }
+
+/** A PNG whose every pixel is `colour(x, y)`. */
+export const pngOf = (width, height, colour) => pngRows(width, height, (raw, start, y) => {
+  for (let x = 0; x < width; x += 1) raw.set(colour(x, y), start + x * 3);
+});
+
+/** A screenshot-sized PNG: smooth areas, noisy ones, and different bytes for each seed. */
+const picture = (seed, width = 1440, height = 900) => pngRows(width, height, (raw, start, y) => {
+  raw.fill(40 + ((seed * 37) % 180), start, start + width * 3);
+  if (y % 3 === 0) crypto.randomFillSync(raw, start, 900);
+});
 
 function design(size) {
   const photo = picture(500, 1200, 800).toString("base64");

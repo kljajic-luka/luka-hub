@@ -1,6 +1,10 @@
 import { partitionOutputs, type OutputTotals, type OutputView } from "@luka-ai-hub/core/runOutputs";
+import { createContext } from "react";
 import type { RunOutputRecord as Output } from "../types.ts";
 import { groupOutputsByRun } from "./contextBreakdown.ts";
+
+/** Deletes a file from the viewer over a run's files. Not set: it cannot be deleted there. */
+export const OutputDelete = createContext<((id: string) => Promise<void>) | undefined>(undefined);
 
 function safePath(path: string) {
   return !/[\\\p{Cc}]/u.test(path) && !/^[a-z]:/i.test(path) && path.split("/").every(part => part && !part.startsWith("."));

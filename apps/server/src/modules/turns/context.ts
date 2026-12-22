@@ -151,7 +151,7 @@ export function createTurnContext(t: TurnEngine): Pick<TurnEngine, "threadStateV
           problem: t.researchService.problem
         })
       : undefined;
-    const augmentation = buildTurnAugmentation({ outputDir, isIosProject, researchHint });
+    const augmentation = buildTurnAugmentation({ outputDir, isIosProject, researchHint, filesInReply: t.runFiles.filesInReply });
     const fullAugmentation = opts.batonHint ? `${augmentation}\n\n${opts.batonHint}` : augmentation;
     const combined = baseContext ? `${baseContext}\n\n${fullAugmentation}` : fullAugmentation;
     return { context: combined, usedChars: bundleResult?.usedChars ?? 0 };

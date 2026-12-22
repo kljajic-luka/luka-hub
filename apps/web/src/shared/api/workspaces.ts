@@ -12,6 +12,8 @@ export interface HubPolicy {
   alwaysEdit: boolean;
   /** Test-only flag enabling the attachments workflow (default false). */
   attachments: boolean;
+  /** Files stand in the words of a finished reply instead of a card under it (ADR 0082, default false). */
+  filesInReply: boolean;
 }
 
 export async function fetchMeWithPolicy(): Promise<{ identity: AuthIdentity; policy: HubPolicy }> {
@@ -20,7 +22,8 @@ export async function fetchMeWithPolicy(): Promise<{ identity: AuthIdentity; pol
     identity: data.identity,
     policy: {
       alwaysEdit: Boolean(data.policy?.alwaysEdit),
-      attachments: Boolean(data.policy?.attachments)
+      attachments: Boolean(data.policy?.attachments),
+      filesInReply: Boolean(data.policy?.filesInReply)
     }
   };
 }

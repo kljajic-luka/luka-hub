@@ -50,7 +50,8 @@ export const forgivingTools: ImageTools = {
   wake: () => Promise.resolve()
 };
 
-type Work = (dir: string, step: { tool: (detail?: string) => void }) => Promise<void>;
+/** `say` sets the reply, and `context` is what the agent was told. */
+type Work = (dir: string, step: { tool: (detail?: string) => void; say: (text: string) => void; context: string }) => Promise<void>;
 
 /** Claude, whose turn is what a test writes into the run's folder. */
 class WritingAdapter implements AgentAdapter {
@@ -69,7 +70,8 @@ class WritingAdapter implements AgentAdapter {
     const dir = /save them inside:\s*(.+)/.exec(req.context ?? "")![1]!.trim();
     const stopped = new Promise<void>((resolve) => req.signal?.addEventListener("abort", () => resolve()));
     const tools: AgentEvent[] = [];
-    const work = this.work(dir, { tool: (toolDetail) => tools.push({ type: "tool", agent: this.id, text: "Write", toolStatus: toolDetail ? "running" : "done", ...(toolDetail ? { toolDetail } : {}) }) });
+    let text = "Saved";
+    const work = this.work(dir, { context: req.context!, say: (words) => (text = words), tool: (toolDetail) => tools.push({ type: "tool", agent: this.id, text: "Write", toolStatus: toolDetail ? "running" : "done", ...(toolDetail ? { toolDetail } : {}) }) });
     let ended = false;
     const end = Promise.race([work, stopped]).finally(() => (ended = true));
     end.catch(() => undefined);
@@ -78,7 +80,7 @@ class WritingAdapter implements AgentAdapter {
       await Promise.race([end.catch(() => undefined), new Promise((r) => setTimeout(r, 20))]);
     }
     await end;
-    yield { type: "done", agent: this.id, text: "Saved" };
+    yield { type: "done", agent: this.id, text };
   }
 }
 

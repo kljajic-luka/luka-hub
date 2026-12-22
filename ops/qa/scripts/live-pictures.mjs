@@ -82,8 +82,10 @@ export default async function livePictures({ page, base, width, theme, assert, c
   await control(`${width}-${theme}: every picture was there within 2 s, while the run worked`, async () => {
     assert.equal(waits.length, ROUNDS * 3 + 1);
     assert.deepEqual(waits.slice(0, -1).filter((file) => file.ms === null || file.ms > 2000), []);
-    // The old cards draw a design only when the run is over.
-    assert.equal(running, drawn.filter((seen) => names[seen.id] !== "lagoon.html").length, "the end of the run drew them again");
+    // The finished reply has tiles of its own (slice 04). They show what the browser already has.
+    const key = ({ id, what, version }) => `${id} ${what} ${version}`;
+    const had = new Set(drawn.slice(0, running).map(key));
+    assert.deepEqual(drawn.slice(running).filter((seen) => names[seen.id] !== "lagoon.html" && !had.has(key(seen))), [], "the end of the run loaded them again");
   });
   await control(`${width}-${theme}: a tile ends on a small copy, and the design has a poster`, async () => {
     assert.ok(last.name === "lagoon.html" && last.size > 22_000_000 && last.still?.ok, "the design has no poster");

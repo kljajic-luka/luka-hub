@@ -83,6 +83,8 @@ export function buildTurnAugmentation(opts: {
   outputDir?: string;
   isIosProject?: boolean;
   researchHint?: string;
+  /** The switch of ADR 0082: a file name in the reply is the file, so the reply has to name it. */
+  filesInReply?: boolean;
 }): string {
   const parts: string[] = [];
 
@@ -90,7 +92,14 @@ export function buildTurnAugmentation(opts: {
     const outputLines = [
       "=== HUB RUN OUTPUTS ===",
       `If you generate screenshots, HTML mockups, charts, or standalone reports for Luka to inspect, save them inside: ${opts.outputDir}`,
-      "The hub automatically indexes files in that folder as Output cards in this thread and the Outputs panel."
+      ...(opts.filesInReply
+        ? [
+            "The hub draws those files inside your reply, under the paragraph that first names them.",
+            `- Link a file in the sentence about it, by its full path: [Short name](${opts.outputDir}/short-name.html).`,
+            "- Keep a file's name when you make a new version of it.",
+            "- Do not list the files again at the end: the hub adds that line itself."
+          ]
+        : ["The hub automatically indexes files in that folder as Output cards in this thread and the Outputs panel."])
     ];
     if (opts.isIosProject) {
       outputLines.push(
