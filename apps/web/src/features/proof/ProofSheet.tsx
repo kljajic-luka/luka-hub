@@ -4,7 +4,7 @@ import { useState } from "react";
 import { SheetGrabber } from "../../components/SheetGrabber.tsx";
 import { useNativeSheet } from "../../hooks/useNativeSheet.ts";
 import type { ProofView } from "../../shared/types/proof.ts";
-import { proofLabel, proofSummary } from "./proofText.ts";
+import { noteFor, proofLabel, proofSummary, type ProofNote } from "./proofText.ts";
 
 const TITLES: Partial<Record<ProofView["state"], string>> = { failed: "The check failed", checking: "Checking" };
 const BUTTON = "btn btn-sm min-h-[44px] sm:pointer-fine:min-h-0";
@@ -13,9 +13,9 @@ const MONO = "font-mono text-meta leading-relaxed";
 export interface ProofSheetProps {
   view: ProofView;
   busy: boolean;
-  /** Something did not work, or the hub asks before it runs the command. */
-  note: { text: string; confirm?: string } | null;
-  onRun: (command?: string, confirmed?: boolean) => void;
+  note: ProofNote | null;
+  /** True once the hub took it. */
+  onRun: (command?: string, confirmed?: boolean) => Promise<boolean>;
   onStop: () => void;
   onConfirm: (runId: string) => void;
   onFix: () => void;
@@ -30,7 +30,9 @@ export function ProofSheet({ view, busy, note, onRun, onStop, onConfirm, onFix, 
   const [choosing, setChoosing] = useState(false);
   const picking = state !== "checking" && (choosing || (!check && !run));
   const command = typed ?? view.suggestions[0]?.command ?? run?.command ?? "";
-  const start = (text?: string, confirmed?: boolean) => { setChoosing(false); onRun(text, confirmed); };
+  // The command stays in view until the hub took it: what it asks about has to be readable.
+  const start = async (text?: string, confirmed?: boolean) => { if (await onRun(text, confirmed)) setChoosing(false); };
+  const asked = noteFor(note, picking ? command : null);
 
   return (
     <Dialog.Root open onOpenChange={(open) => !open && onClose()} modal={!sheetRoot}>
@@ -66,7 +68,7 @@ export function ProofSheet({ view, busy, note, onRun, onStop, onConfirm, onFix, 
               </div>
             )}
             {picking && (
-              <form className="mt-3 flex flex-col gap-2" onSubmit={(e) => { e.preventDefault(); if (command.trim()) start(command.trim()); }}>
+              <form className="mt-3 flex flex-col gap-2" onSubmit={(e) => { e.preventDefault(); if (command.trim() && !asked?.risky) void start(command.trim()); }}>
                 <label htmlFor="proof-command" className="text-ui text-fg">Which command says that this project works?</label>
                 <input id="proof-command" value={command} onChange={(e) => setTyped(e.target.value)} autoCapitalize="off" autoCorrect="off" spellCheck={false}
                   className={`min-h-11 w-full rounded-md bg-surface-overlay px-3 hairline ${MONO} text-fg`} />
@@ -87,13 +89,13 @@ export function ProofSheet({ view, busy, note, onRun, onStop, onConfirm, onFix, 
           </div>
 
           <footer className="flex flex-wrap items-center gap-2 border-t border-hairline px-3.5 py-2.5 pb-[max(10px,env(safe-area-inset-bottom))] md:px-5">
-            {note && <p role="alert" className="w-full text-ui text-fg-2">{note.text}</p>}
-            {note?.confirm ? (
-              <button type="button" disabled={busy} className={`${BUTTON} btn-primary`} onClick={() => start(note.confirm, true)}>Run it anyway</button>
+            {asked && <p role="alert" className="w-full text-ui text-fg-2">{asked.text}</p>}
+            {asked?.risky ? (
+              <button type="button" disabled={busy} className={`${BUTTON} btn-primary`} onClick={() => void start(asked.about, true)}>Run it anyway</button>
             ) : state === "checking" ? (
               <button type="button" disabled={busy} className={`${BUTTON} hairline`} onClick={onStop}>Stop</button>
             ) : picking ? (
-              <button type="button" disabled={busy || !command.trim()} className={`${BUTTON} btn-primary`} onClick={() => start(command.trim())}>Run it once</button>
+              <button type="button" disabled={busy || !command.trim()} className={`${BUTTON} btn-primary`} onClick={() => void start(command.trim())}>Run it once</button>
             ) : (
               <>
                 {run?.confirmable && (
@@ -105,7 +107,7 @@ export function ProofSheet({ view, busy, note, onRun, onStop, onConfirm, onFix, 
                   <button type="button" disabled={busy} className={`${BUTTON} ${run?.confirmable ? "hairline" : "btn-primary"}`} onClick={onFix}>Fix it</button>
                 )}
                 <button type="button" disabled={busy} className={`${BUTTON} ${run?.confirmable || state === "failed" || state === "proven" ? "hairline" : "btn-primary"}`}
-                  onClick={() => start(check ? undefined : run?.command)}>{run ? "Run again" : "Run the check"}</button>
+                  onClick={() => void start(check ? undefined : run?.command)}>{run ? "Run again" : "Run the check"}</button>
                 <button type="button" disabled={busy} className={`${BUTTON} btn-ghost ml-auto`} onClick={() => { setTyped(check?.command ?? run?.command ?? null); setChoosing(true); }}>
                   Other command
                 </button>

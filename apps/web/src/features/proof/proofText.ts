@@ -37,3 +37,15 @@ export function fixPrompt(run: NonNullable<ProofView["run"]>): string {
     "Find the cause and fix it in the code. Leave the check itself as it is. If the check is what is wrong, say so instead of changing it."
   ].join("\n\n");
 }
+
+/** Something did not work, or the hub asks before it runs exactly this command. */
+export interface ProofNote {
+  text: string;
+  about?: string;
+  risky?: boolean;
+}
+
+/** A question is about one text. Once he changes the command it is gone, and "Run it anyway" with it. */
+export function noteFor(note: ProofNote | null, typed: string | null): ProofNote | null {
+  return note && (!note.about || typed === null || note.about === typed.trim()) ? note : null;
+}

@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { MessageList } from "../src/components/MessageList.tsx";
 import { ProofPart } from "../src/features/proof/ProofPart.tsx";
-import { fixPrompt, proofLabel, proofSummary } from "../src/features/proof/proofText.ts";
+import { fixPrompt, noteFor, proofLabel, proofSummary } from "../src/features/proof/proofText.ts";
 import type { ProofState, ProofView } from "../src/shared/types/proof.ts";
 import type { ThreadMessage } from "../src/types.ts";
 
@@ -64,6 +64,14 @@ describe("the sheet's words", () => {
     expect(proofSummary(view("unchecked", { run: null, check: { command: "npm test", confirmedAt: "", durationMs: 1 } }))).toBe("npm test");
     expect(proofSummary(view("unchecked", { run: null }))).toMatch(/one command/);
     expect(proofLabel(view("recheck"))?.spoken).toMatch(/not about this code/);
+  });
+
+  it("asks about one exact command: a corrected one is not run as the risky one he left", () => {
+    const risky = { text: "Deletes files for good.", about: "rm -rf dist && npm test", risky: true };
+    expect(noteFor(risky, " rm -rf dist && npm test ")).toBe(risky);
+    expect(noteFor(risky, "npm test")).toBeNull();
+    const failed = { text: "The hub is restarting." };
+    expect(noteFor(failed, "npm test")).toBe(failed);
   });
 
   it("gives the engine the first failing lines, fenced whatever they contain", () => {

@@ -3,7 +3,7 @@ import { confirmProof, fetchProof, runProof, stopProof } from "../../shared/api/
 import type { ProofNeeds, ProofView } from "../../shared/types/proof.ts";
 import { ProofPart } from "./ProofPart.tsx";
 import { ProofSheet } from "./ProofSheet.tsx";
-import { fixPrompt } from "./proofText.ts";
+import { fixPrompt, type ProofNote } from "./proofText.ts";
 
 const POLL_MS = 2000;
 
@@ -27,7 +27,7 @@ export function useThreadProof({ threadId, changes, busy, onFix }: ThreadProofIn
   const [answer, setAnswer] = useState<{ threadId: string; view: ProofView } | null>(null);
   const [openFor, setOpenFor] = useState<string | null>(null);
   const [acting, setActing] = useState(false);
-  const [note, setNote] = useState<{ text: string; confirm?: string } | null>(null);
+  const [note, setNote] = useState<ProofNote | null>(null);
   const asked = useRef(0);
   const view = answer && answer.threadId === threadId ? answer.view : null;
   const open = Boolean(threadId && openFor === threadId);
@@ -55,16 +55,21 @@ export function useThreadProof({ threadId, changes, busy, onFix }: ThreadProofIn
     return () => window.clearInterval(timer);
   }, [checking, load]);
 
-  const act = async (work: (id: string) => Promise<ProofView | ProofNeeds>, command?: string) => {
-    if (!threadId || acting) return;
+  const act = async (work: (id: string) => Promise<ProofView | ProofNeeds>, command?: string): Promise<boolean> => {
+    if (!threadId || acting) return false;
     setActing(true);
     setNote(null);
     try {
       const reply = await work(threadId);
-      if ("needs" in reply) setNote({ text: reply.needs.reason, ...(reply.needs.kind === "risky" && command ? { confirm: command } : {}) });
-      else await take(threadId, Promise.resolve(reply));
+      if ("needs" in reply) {
+        setNote({ text: reply.needs.reason, about: command, risky: reply.needs.kind === "risky" });
+        return false;
+      }
+      await take(threadId, Promise.resolve(reply));
+      return true;
     } catch (err) {
       setNote({ text: err instanceof Error && err.message ? err.message : "That did not work. Try again." });
+      return false;
     } finally {
       setActing(false);
     }
@@ -78,7 +83,7 @@ export function useThreadProof({ threadId, changes, busy, onFix }: ThreadProofIn
   const proofSheet = open && view ? (
     <ProofSheet
       view={view} busy={acting} note={note} onClose={close}
-      onRun={(command, confirmed) => void act((id) => runProof(id, { ...(command ? { command } : {}), ...(confirmed ? { confirmed } : {}) }), command)}
+      onRun={(command, confirmed) => act((id) => runProof(id, { ...(command ? { command } : {}), ...(confirmed ? { confirmed } : {}) }), command)}
       onStop={() => void act(stopProof)}
       onConfirm={(runId) => void act((id) => confirmProof(id, runId))}
       onFix={() => { if (view.run) onFix(fixPrompt(view.run)); close(); }}
