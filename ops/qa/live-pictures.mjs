@@ -7,7 +7,7 @@ import zlib from "node:zlib";
 
 /**
  * Pictures written the slow ways a tool writes them, for the check that only whole ones reach the
- * browser (ADR 0082 slice 02). Each file is written again every round, so each is a new version.
+ * browser (ADR 0082 slices 02 and 03). Each file is written again every round, so each is a new version.
  */
 
 const chunk = (type, data) => {
@@ -33,6 +33,17 @@ function picture(seed, width = 1440, height = 900) {
   return Buffer.concat([
     Buffer.from("89504e470d0a1a0a", "hex"), chunk("IHDR", head), chunk("IDAT", zlib.deflateSync(raw, { level: 1 })), chunk("IEND", Buffer.alloc(0))
   ]);
+}
+
+function design(size) {
+  const photo = picture(500, 1200, 800).toString("base64");
+  const photos = Array.from({ length: Math.ceil(size / photo.length) }, () => photo);
+  return `<!doctype html><html><head><title>Lagoon</title><style>
+    @keyframes in{from{opacity:0;transform:translateY(24px)}to{opacity:1;transform:none}}
+    body{margin:0;padding:64px;background:#0b3d4a;color:#fff;font:20px/1.5 system-ui}h1{font-size:72px;margin:0 0 32px;animation:in .8s .4s both}
+    main{display:grid;grid-template-columns:repeat(3,1fr);gap:20px}img{width:100%;border-radius:16px}</style></head>
+    <body><h1>Lagoon</h1><main id="all"></main><script>for (const one of ${JSON.stringify(photos)}) {
+      const img = new Image(); img.src = "data:image/png;base64," + one; document.getElementById("all").append(img); }</script></body></html>`;
 }
 
 /** How a file comes to be, each with a pause longer than the hub's two looks. */
@@ -88,6 +99,11 @@ export async function writeLivePictures(dir, rounds, log) {
       await sleep(500);
     }
   }
-  await sleep(2500);
+  // A design as heavy as a real one, which draws itself: its tile needs a poster (slice 03).
+  const page = design(22_000_000);
+  fs.writeFileSync(path.join(dir, "lagoon.html"), page);
+  written.push({ name: "lagoon.html", way: "a design", at: Date.now(), size: page.length });
+  fs.writeFileSync(log, JSON.stringify(written));
+  await sleep(4000);
   return `Wrote ${names.length} pictures ${rounds} times.`;
 }

@@ -329,6 +329,7 @@ exports[`app composition parity with the inline server (ADR 0070 A8) > registers
   "POST /api/lesson-checks/:id/kickoff",
   "GET /api/outputs",
   "GET /api/outputs/:id/content",
+  "GET /api/outputs/:id/still",
   "DELETE /api/outputs/:id",
   "GET /api/transcribe/status",
   "POST /api/transcribe/warm",

@@ -1,3 +1,4 @@
+import type { StillTools } from "./runFiles/stillTools.js";
 import type { AttachmentEngineId } from "@luka-ai-hub/core";
 import type { AttachmentEngineIdentity } from "./attachments/identities.js";
 import type { DocumentLimits } from "./attachments/documents.js";
@@ -48,6 +49,8 @@ export interface AppServerDeps extends BaseServerDeps {
     | Promise<Partial<Record<AttachmentEngineId, AttachmentEngineIdentity>>>
     | Partial<Record<AttachmentEngineId, AttachmentEngineIdentity>>;
   /** Storage & quota options for private attachments (PR 2+, mainly for tests with fake clocks or tight quotas). */
+  /** Null: no small pictures and posters of a run's files. Not set: what the system has. */
+  stillTools?: StillTools | null;
   attachmentsStorage?: {
     rootDir?: string;
     maxFileBytes?: number;
