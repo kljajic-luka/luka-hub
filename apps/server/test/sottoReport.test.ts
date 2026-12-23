@@ -280,6 +280,29 @@ describe("Sotto's report (the plan, \"The log and the gate\")", () => {
     expect(lines(r).join("\n")).toContain("3 of the 4 have no token count");
   });
 
+  it("tells a dead microphone from an accidental tap", () => {
+    const silent = (seconds: number, mode = "handsFree") => row(1, { mode, outcome: "silent", seconds });
+    // The trial, 2026-12-22: three takes of 0.085, 0 and 0 seconds, written as "silent".
+    const r = report([silent(0.085), silent(0), silent(0), silent(4.1), silent(0.1, "held"), row(1, { outcome: "noSound", seconds: 2.5 })], { now });
+    expect(r).toMatchObject({ noSound: 4, accidental: 1 });
+    expect((lines(r) as string[]).join("\n")).toContain("No sound from the microphone: 4.");
+  });
+
+  it("shows a row per app only when asked, with the takes that had nowhere to type", () => {
+    const rows = [plain(1, 400), plain(1, 800), row(1, { landMs: 300, insertedBy: "typed", app: "Made Up Notes" }), row(1, { outcome: "nowhereToType", app: "Made Up Desk", text: "LOST WORDS" }), row(1, { outcome: "nowhereToType" })];
+    expect(report(rows, { now }).apps).toBeUndefined();
+    expect((lines(report(rows, { now })) as string[]).join("\n")).not.toContain("Made Up");
+    const r = report(rows.map(numbers), { now, apps: true });
+    expect(r.apps).toEqual([
+      { app: "Made Up Notes", landed: 3, nowhere: 0, methods: { paste: 2, typed: 1 }, medianLandMs: 400 },
+      { app: "Made Up Desk", landed: 0, nowhere: 1, methods: {}, medianLandMs: null },
+      { app: "unknown (older than seven days, or not told)", landed: 0, nowhere: 1, methods: {}, medianLandMs: null }
+    ]);
+    const out = (lines(r) as string[]).join("\n");
+    expect(out).toContain("Made Up Notes: 3 landed (paste 2, typed 1), plain takes in median 400 ms, 0 with nowhere to type.");
+    expect(out).not.toContain("WORDS");
+  });
+
   it("counts as accidental only the hands-free takes the four second rule ended", () => {
     const rows = [
       // A tap by accident: nothing was said and the rule ended it.
@@ -322,7 +345,8 @@ describe("Sotto's report (the plan, \"The log and the gate\")", () => {
     for (const word of ["PLAIN WORDS", "CARD WORDS", "KEPT WORDS", "ERROR WORDS", "Made Up Notes", "Made Up Mail"]) expect(text).not.toContain(word);
     expect(quiet.insertMethods).toEqual({ paste: 1, accessibility: 2 });
     const named = report(rows.map(numbers), { now, apps: true });
-    expect(named.insertMethods).toEqual({ "Made Up Notes · paste": 1, "Made Up Mail · accessibility": 2 });
+    expect(named.insertMethods).toEqual({ paste: 1, accessibility: 2 });
+    expect(named.apps.map((a: { app: string; methods: object }) => [a.app, a.methods])).toEqual([["Made Up Mail", { accessibility: 2 }], ["Made Up Notes", { paste: 1 }]]);
     expect(JSON.stringify(named)).not.toMatch(/PLAIN WORDS|CARD WORDS|KEPT WORDS|ERROR WORDS/);
     // The words are dropped where the file is read, before anything is counted.
     expect(numbers({ ...plain(0, 400), error: "ERROR WORDS" })).not.toHaveProperty("text");
