@@ -28,7 +28,7 @@ export interface LeftRow {
   focused: string | null;
 }
 
-const meets = (a: Rect, b: Rect) =>
+export const meets = (a: Rect, b: Rect) =>
   a.left < b.left + b.width && b.left < a.left + a.width && a.top < b.top + b.height && b.top < a.top + a.height;
 
 /** The row as the reader sees it, asked right before the page changes. */

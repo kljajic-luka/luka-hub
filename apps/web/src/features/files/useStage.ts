@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
+import { flushSync } from "react-dom";
 import { useRunFiles } from "../../hooks/useRunFiles.ts";
 import type { FromWall, Opened } from "../../shared/types/stage.ts";
 import type { RunOutputRecord as Output, ThreadMessage } from "../../shared/types/messages.ts";
+import { holdNativeKeyboard } from "../../utils/nativeComposer.ts";
 import { outputRuns } from "../../utils/outputCollections.ts";
 import { besideFile, clampStage, readStageWidth, STAGE_MIN, stageFiles, stageKey, stageMax, stageWidth, wayBack, writeStageWidth } from "./stage.ts";
 
@@ -45,7 +47,7 @@ function onResize(changed: () => void) {
 }
 
 interface StageInputs {
-  /** The switch `filesInReply`, and not the iPhone app: there the old preview stays until slice 07. */
+  /** The switch `filesInReply`, with a thread on screen. */
   on: boolean;
   /** In the one right slot. Else it lies over the thread. */
   beside: boolean;
@@ -63,6 +65,7 @@ interface StageInputs {
 }
 
 const NONE: Output[] = [];
+const nowhere = () => null;
 
 /** The stage (ADR 0082 decision 3): one open file beside the thread, or over it in a narrow window. */
 export function useStage({ on, beside, scope, opened: any, setOpened, leaving, messages, threadOutputs, streamingMessageId, sidebar, holdInPlace, letGo }: StageInputs) {
@@ -132,11 +135,17 @@ export function useStage({ on, beside, scope, opened: any, setOpened, leaving, m
     setOpened(now.current);
   }, [scope, beside, hold, setOpened]);
 
+  /** On a touch screen the file goes back to its place. It returns what to do once the page has changed. */
+  const leave = useRef<(() => (() => void) | undefined) | null>(null);
   const close = useCallback((how: "escape" | "close" = "close") => {
     const was = now.current;
     if (!was) return;
     if (beside) hold();
-    setOpened(null);
+    const after = how === "close" ? leave.current?.() : undefined;
+    if (after) {
+      flushSync(() => setOpened(null));
+      after();
+    } else setOpened(null);
     if (was.wall && wayBack(how, true) === "wall") return was.wall.reopen(was.file.relPath);
     if (typing()) return;
     // After the page has changed: the inspector's own list is hidden until then.
@@ -184,8 +193,17 @@ export function useStage({ on, beside, scope, opened: any, setOpened, leaving, m
       const hit = e.button === 0 && typing() && (e.target as Element | null)?.closest?.(`${OPENERS}, .file-queue-open, [data-files-stage] button`);
       if (hit) e.preventDefault();
     };
+    // In the app the field is not in the page, and it has to know before the tap lands.
+    const hold = (e: PointerEvent) => {
+      const target = e.target as Element | null;
+      if (!target?.closest?.(FIELD) && target?.closest?.(`${OPENERS}, .file-queue-open, [data-files-stage]`)) holdNativeKeyboard();
+    };
     window.addEventListener("mousedown", keep);
-    return () => window.removeEventListener("mousedown", keep);
+    window.addEventListener("pointerdown", hold, { passive: true });
+    return () => {
+      window.removeEventListener("mousedown", keep);
+      window.removeEventListener("pointerdown", hold);
+    };
   }, [on]);
 
   const area = useSyncExternalStore(onResize, windowWidth) - sidebar;
@@ -222,5 +240,5 @@ export function useStage({ on, beside, scope, opened: any, setOpened, leaving, m
   const marked = useMemo(() => (on ? { id: file?.id ?? null } : null), [on, file?.id]);
 
   const takes = useCallback((button: HTMLElement | null) => on && !button?.closest('[role="dialog"]'), [on]);
-  return { marked, takes, open, close, step, settled, escape, slot, click: opened?.click ?? 0, file, files, at };
+  return { marked, takes, open, close, step, settled, escape, leave, opener: opened?.opener ?? nowhere, slot, click: opened?.click ?? 0, file, files, at };
 }

@@ -8,7 +8,7 @@ import type { SheetWindow } from "./nativeSheet.ts";
  * the Projects list and where Back goes. The app only holds pictures of the screens it left,
  * so a slide or an edge swipe can show them while the page itself stays on one destination.
  *
- * page → app   {cmd: "nav", revision, destination, thread, back, bar}   after each change
+ * page → app   {cmd: "nav", revision, destination, thread, back, bar, file}   after each change
  *              {cmd: "navWill", id}            the page is about to change destination: take a picture
  *              {cmd: "navPainted", from, id}   the change is on screen (two frames later)
  * app → page   window.__lukaNav({type: "ready", id})        the picture is taken: change now
@@ -20,7 +20,8 @@ import type { SheetWindow } from "./nativeSheet.ts";
  */
 
 export type NavDestination = "home" | "thread" | "projects";
-export type NavGo = NavDestination | "back";
+/** `file`: VoiceOver's escape gesture, out of the file that lies over the thread. */
+export type NavGo = NavDestination | "back" | "file";
 const NAV_ORDER: readonly NavDestination[] = ["home", "thread", "projects"];
 
 /** What the page reports after every change of destination. */
@@ -32,6 +33,8 @@ export interface NavReport {
   back: "home" | "projects";
   /** False while the bar would cover something of the page's own (a dialog, a job page, booting). */
   bar: boolean;
+  /** A file lies over the thread (ADR 0082): the edge swipe is the page's, out of the file first. */
+  file?: boolean;
 }
 
 export type NavMessage = { type: "ready"; id: number } | { type: "go"; to: NavGo; id: number };
@@ -97,7 +100,7 @@ export function createNavBridge(o: BridgeOptions) {
 
   return {
     report(r: NavReport): void {
-      const key = `${r.destination}|${r.thread}|${r.back}|${r.bar}`;
+      const key = `${r.destination}|${r.thread}|${r.back}|${r.bar}|${r.file ?? false}`;
       if (key === last) return;
       last = key;
       o.post({ cmd: "nav", revision: ++revision, ...r });
@@ -131,7 +134,7 @@ export function createNavBridge(o: BridgeOptions) {
         pending.get(message.id)?.();
         return;
       }
-      if (message?.type !== "go" || !handler || !["home", "thread", "projects", "back"].includes(message.to)) return;
+      if (message?.type !== "go" || !handler || !["home", "thread", "projects", "back", "file"].includes(message.to)) return;
       const go = handler;
       inGo = true;
       try {

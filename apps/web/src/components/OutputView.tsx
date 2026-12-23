@@ -18,6 +18,23 @@ export interface OutputReading {
   onStateChange?: (state: { mode: "rendered" | "raw"; scrollTop: number }) => void;
 }
 
+/** A saved text on its page. The file next to the open one shows its start this way too. */
+export function ReportText({ output, text, raw, loading }: { output: RunOutputRecord; text: string | null; raw?: boolean; loading?: boolean }) {
+  return (
+    <div className="min-h-full bg-surface-raised px-4 py-4 sm:mx-auto sm:min-h-0 sm:max-w-3xl sm:rounded-lg sm:p-6 sm:hairline">
+      {text === null ? loading && <p className="text-ui text-fg-3">Loading report…</p> : output.filename.toLowerCase().endsWith(".md") && !raw ? (
+        <div className="break-words">
+          <Markdown>{text}</Markdown>
+        </div>
+      ) : (
+        <pre className="overflow-x-auto whitespace-pre-wrap break-words font-mono text-meta leading-relaxed text-fg">
+          {text}
+        </pre>
+      )}
+    </div>
+  );
+}
+
 /**
  * One open file: its title line, its actions and what is in it. The dialog of the old preview and
  * the stage (ADR 0082 slice 06) both draw it, and only they know how it is framed and closed.
@@ -32,6 +49,7 @@ export function OutputView({
   nav,
   escape,
   body,
+  frame,
   initialMode = "rendered",
   initialScrollTop = 0,
   onStateChange
@@ -49,6 +67,8 @@ export function OutputView({
   escape: RefObject<(() => boolean) | null>;
   /** What the frame adds to the part that scrolls. */
   body?: { ref?: RefObject<HTMLDivElement | null>; label: string; className: string };
+  /** Draws the part that scrolls itself, pictures and pages included. It gets the rest: a text, a download, an error. */
+  frame?: (words: ReactNode) => ReactNode;
 }) {
   // Text is kept with the id it was read for: another file's text is never shown or copied.
   const [text, setText] = useState<{ id: string; text: string } | null>(null);
@@ -216,9 +236,33 @@ export function OutputView({
   const contentUrl = getOutputContentUrl(output);
   const isMarkdown = output.filename.toLowerCase().endsWith(".md");
 
+  // A text that is still on its way shows the start that the hub saved.
+  const start = frame ? output.previewText : null;
+  const words = (
+    <>
+      {error && (
+        <div className="m-4 rounded-lg bg-surface-raised px-4 py-3 text-ui text-danger-fg">
+          {error}
+        </div>
+      )}
+      {output.kind === "report" && <ReportText output={output} text={textContent ?? start} raw={mdMode === "raw"} loading={loading} />}
+      {output.kind === "file" && (
+        <div className="flex h-full flex-col items-center justify-center gap-3 text-center">
+          <p className="text-ui text-fg-2">
+            Binary/custom output ({output.mimeType})
+          </p>
+          <a href={contentUrl} download={output.filename} className="btn btn-primary btn-sm">
+            <Download className="h-3.5 w-3.5" />
+            Download {output.filename}
+          </a>
+        </div>
+      )}
+    </>
+  );
+
   return (
     <>
-      <div className="sticky top-0 z-10 border-b border-hairline bg-surface-overlay px-3.5 py-2.5 sm:px-5 sm:py-3">
+      <div className={`${frame ? "file-stage-head " : ""}sticky top-0 z-10 border-b border-hairline bg-surface-overlay px-3.5 py-2.5 sm:px-5 sm:py-3`}>
         {/* Read in order: title, file line, path, then the actions. Close is always last and
             never moves; nothing beside it grows (ADR 0075 F71). */}
         <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 sm:gap-x-3">
@@ -370,7 +414,7 @@ export function OutputView({
         </div>
       </div>
 
-      <div
+      {frame ? frame(words) : <div
         ref={bodyScrollRef}
         onScroll={(e) => onStateChange?.({ mode: mdMode, scrollTop: e.currentTarget.scrollTop })}
         tabIndex={body ? 0 : undefined}
@@ -378,12 +422,6 @@ export function OutputView({
         aria-label={body?.label}
         className={`flex-1 overflow-auto ${body?.className ?? "bg-surface-canvas sm:p-6"}`}
       >
-        {error && (
-          <div className="m-4 rounded-lg bg-surface-raised px-4 py-3 text-ui text-danger-fg">
-            {error}
-          </div>
-        )}
-
         {output.kind === "image" && (
           <div className="flex h-full items-center justify-center p-4 sm:p-0">
             <img
@@ -409,37 +447,8 @@ export function OutputView({
             />
           </div>
         )}
-
-        {output.kind === "report" && (
-          <div className="min-h-full bg-surface-raised px-4 py-4 sm:mx-auto sm:min-h-0 sm:max-w-3xl sm:rounded-lg sm:p-6 sm:hairline">
-            {loading && textContent === null ? (
-              <p className="text-ui text-fg-3">Loading report…</p>
-            ) : textContent !== null ? (
-              isMarkdown && mdMode === "rendered" ? (
-                <div className="break-words">
-                  <Markdown>{textContent}</Markdown>
-                </div>
-              ) : (
-                <pre className="overflow-x-auto whitespace-pre-wrap break-words font-mono text-meta leading-relaxed text-fg">
-                  {textContent}
-                </pre>
-              )
-            ) : null}
-          </div>
-        )}
-
-        {output.kind === "file" && (
-          <div className="flex h-full flex-col items-center justify-center gap-3 text-center">
-            <p className="text-ui text-fg-2">
-              Binary/custom output ({output.mimeType})
-            </p>
-            <a href={contentUrl} download={output.filename} className="btn btn-primary btn-sm">
-              <Download className="h-3.5 w-3.5" />
-              Download {output.filename}
-            </a>
-          </div>
-        )}
-      </div>
+        {words}
+      </div>}
 
       {confirmDelete && (
         <div
