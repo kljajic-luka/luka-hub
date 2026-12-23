@@ -40,6 +40,8 @@ It sees the selection and the text around the cursor, nothing else on the screen
 
 ## Open until the spikes
 
+Answered on 2026-12-23: see [Measured on the iPhone](#measured-on-the-iphone-2026-12-23).
+
 Four things are decided on Luka's phone before any design is built. Each has an order of choices, and a card to Luka only when the first choice fails.
 
 | Spike | First choice | Then | If both fail |
@@ -49,9 +51,43 @@ Four things are decided on Luka's phone before any design is built. Each has an 
 | The built-in language model | Called from the keyboard | Called from the Sotto app | Corrections by fixed rules on the phone, said plainly |
 | The nightly reinstall | The Mac installs over Wi-Fi with the phone locked | With the phone unlocked on its charger | By hand each week, and Luka is asked again |
 
+## Measured on the iPhone, 2026-12-23
+
+An iPhone 17 Pro Max with iOS 27.3, a throwaway app and keyboard built with Xcode 27.3 on free signing, with made-up clips from a synthetic voice. The rows follow the table above.
+
+| Spike | Result | What is built |
+|---|---|---|
+| The keyboard records | **In place: no.** With Full Access and the microphone allowed, eight ways failed in Notes and again in Messages, each when the audio starts (`what`, an unspecified audio error). **Through the app: yes.** | The keyboard opens the Sotto app once, the app holds the microphone, and he swipes back |
+| Where the speech model lives | **In the keyboard.** It peaked at 68 MB of about 177 MB. The first load after an install took 12 seconds, later ones 0.11 | Speech runs in the keyboard. The app only records |
+| The built-in language model | **In the keyboard.** First answer in 0.47 s, then 0.33 to 0.40 s, five of five lines right | Corrections run in the keyboard |
+| The nightly reinstall | **Over Wi-Fi with the phone locked, on battery.** 50 MB in 10.5 seconds, and the app started | The nightly job of decision 11 |
+
+Seconds from audio to text, the model held open:
+
+| | 10 s clip | 60 s clip | Memory at the peak |
+|---|---|---|---|
+| In the keyboard, Neural Engine | 0.08 to 0.13 | 0.30 to 0.37 | 68 MB |
+| In the app, Neural Engine | 0.08 to 0.11 | 0.28 to 0.37 | 712 MB, of which 607 are the Neural Engine's |
+| In the app, processor only | 0.15 to 0.22 | 0.84 to 0.88 | 142 MB |
+
+iOS counts the Neural Engine's memory against the app and not against the keyboard. This is one more reason for the model to live in the keyboard: an app that only holds the microphone stays small, and iOS is less likely to end it.
+
+**The held microphone.**
+
+- A link in the keyboard opened the app with no question from iOS. There is no public way back to the app he was in, so he swipes back himself.
+- From behind, the app answered the keyboard's signal in 18 ms, and the first audio came 50 ms after that.
+- It stayed open for 6 minutes 38 seconds, the last part with the phone locked, until the test ended it by installing over it. How long iOS allows was not measured.
+- The orange dot is on for as long as the app holds the microphone.
+
+**Decided on these results (Luka, 2026-12-23):** the app holds the microphone for 15 minutes after his last take. Sotto's settings offer 5, 15 and 60. Audio is kept only while the pill is held or hands-free is on: what comes in between is thrown away as it arrives.
+
+**The signature.** A build keeps the old seven-day profile while it is valid. With the old profile set aside, the same command gets a new one for seven days with nobody at the Mac. Apple lets a free team keep three of its apps on a phone (known, not tried). The hub's app, Sotto and one test runner are three.
+
+Not measured: a phone in low power mode, a call or music while the app holds the microphone, an older iPhone, and a night on battery with the phone out of Wi-Fi.
+
 ## What changes from earlier decisions
 
-- **0083 decision 1, "no iPhone keyboard", and its "Not chosen":** lifted. The reason given was that a keyboard cannot use the microphone. Wispr Flow's documentation of 2026 says its keyboard "records in place". That was read, not tried, and nothing from Apple confirms it, so it is the first spike. The phone still has no CLI, which is why decision 8 sends directions to the Mac. A paid account is not needed for his own use.
+- **0083 decision 1, "no iPhone keyboard", and its "Not chosen":** lifted. The reason given was that a keyboard cannot use the microphone. Wispr Flow's documentation of 2026 says its keyboard "records in place". That was read and did not hold on his phone: the keyboard records through the app (see "Measured on the iPhone"). The phone still has no CLI, which is why decision 8 sends directions to the Mac. A paid account is not needed for his own use.
 - **0083 decision 8, "the take does not land by itself":** replaced by decision 6, on the Mac too. Shift plus the key stays the press for actions.
 - **0083 "Not chosen", text that lands at once and is swapped later:** still not chosen. Decision 6 lands the finished text once.
 - **0085 decision 4, the press:** kept for actions. On the phone it is the hold of decision 7.
