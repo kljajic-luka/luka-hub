@@ -3,8 +3,8 @@ import { flushSync } from "react-dom";
 import { prefersReducedMotion } from "../../motion/governor.ts";
 import type { RunOutputRecord as Output } from "../../shared/types/messages.ts";
 import {
-  atRest, doubleTapped, dragMeans, EDGE, isZoomed, letGo, mostZoom, panned, pinched, pulled, WHOLE, zoomAbout, type DragMeans, type DragPlace, type Ends,
-  type Point, type Zoom
+  atRest, doubleTapped, dragMeans, EDGE, HOLD_MS, holds, isZoomed, letGo, mostZoom, panned, pinched, pulled, spotUnder, WHOLE, zoomAbout, type DragMeans,
+  type DragPlace, type Ends, type Point, type Zoom
 } from "./gesture.ts";
 import { slide } from "./travel.ts";
 
@@ -18,7 +18,7 @@ const GAP = 16;
 /** Speed is what the finger did last, not since it began. */
 const LATELY_MS = 90;
 const TAP_MS = 300;
-const ELSEWHERE = '[role="dialog"], [role="menu"], input, textarea, select';
+const ELSEWHERE = '[role="dialog"], [role="menu"], input, textarea, select, .file-pin, .file-note';
 
 interface Inputs {
   stage: RefObject<HTMLElement | null>;
@@ -28,10 +28,15 @@ interface Inputs {
   ends: Ends;
   step: (by: 1 | -1) => void;
   close: () => void;
+  /** A finger was held on this spot of the picture, in percent. Not set: it takes no points. */
+  hold?: (spot: Point) => void;
 }
 
 interface Held {
   from: Point;
+  since: number;
+  /** It set a point, so letting go means nothing more. */
+  set?: boolean;
   at: DragPlace;
   means: DragMeans | null;
   /** Where the finger was lately, for its speed. */
@@ -43,6 +48,8 @@ interface Held {
   pinch: { apart: number; spot: Point } | null;
 }
 
+/** What lies on the picture and keeps its size reads `--zoom`. */
+const counter = (el: HTMLElement, scale: number) => (scale === 1 ? el.style.removeProperty("--zoom") : el.style.setProperty("--zoom", String(scale)));
 const drawn = (z: Zoom) => (z.scale === 1 && !z.x && !z.y ? "" : `translate(${z.x}px, ${z.y}px) scale(${z.scale})`);
 
 /** Where an element is right now, also in the middle of a move, which ends here. */
@@ -53,10 +60,11 @@ function caught(el: HTMLElement): Zoom {
 }
 
 /** Goes on from `from` to the place the element now has. */
-function settle(el: HTMLElement, from: string, to: string): void {
+function settle(el: HTMLElement, from: string, to: string, zoom?: [number, number]): void {
   el.style.transform = to;
+  if (zoom) counter(el, zoom[1]);
   if (prefersReducedMotion() || from === to) return;
-  el.animate({ transform: [from || "none", to || "none"] }, slide());
+  el.animate({ transform: [from || "none", to || "none"], ...(zoom ? { "--zoom": zoom.map(String) } : {}) }, slide());
 }
 
 function placeUnder(target: Element, view: Element): Pick<DragPlace, "atTop" | "wide"> {
@@ -90,6 +98,7 @@ export function useTouch(inputs: Inputs): void {
   useEffect(() => {
     let held: Held | null = null;
     let tapped: (Point & { t: number }) | null = null;
+    let waiting: ReturnType<typeof setTimeout> | undefined;
 
     const parts = () => {
       const { stage, track } = now.current;
@@ -132,7 +141,23 @@ export function useTouch(inputs: Inputs): void {
       p.lift.style.transform = drawn(zoom.current);
       const zoomed = isPicture() && isZoomed(zoom.current);
       // One that is caught on its way is already a swipe.
-      held = { from, at: { ...at, zoomed }, means: track ? "step" : null, lately: [{ ...from, t: performance.now() }], track, zoom: zoom.current, pinch: null };
+      const since = performance.now();
+      held = { from, since, at: { ...at, zoomed }, means: track ? "step" : null, lately: [{ ...from, t: since }], track, zoom: zoom.current, pinch: null };
+      clearTimeout(waiting);
+      if (now.current.hold && isPicture()) waiting = setTimeout(hold, HOLD_MS + 10);
+    };
+
+    /** The finger is still where it went down: that spot is what he means. */
+    const hold = () => {
+      const p = held && !held.pinch && !held.means && parts();
+      if (!held || !p || !p.lift.querySelector(".file-picture[data-sized]")) return;
+      const last = held.lately.at(-1)!;
+      if (!holds({ x: last.x - held.from.x, y: last.y - held.from.y }, performance.now() - held.since, held.at)) return;
+      const spot = spotUnder(fromMiddle(held.from, p.view), zoom.current, sizes(p).shown);
+      if (!spot) return;
+      held.means = "nothing";
+      held.set = true;
+      now.current.hold?.(spot);
     };
 
     /** True: the finger is ours, and nothing else may use it. */
@@ -154,6 +179,7 @@ export function useTouch(inputs: Inputs): void {
         const { shown, box } = sizes(p);
         zoom.current = panned(held.zoom, by, shown, box);
         p.lift.style.transform = drawn(zoom.current);
+        counter(p.lift, zoom.current.scale);
       } else if (means === "back") {
         if (still) p.root.style.opacity = String(1 - (Math.max(0, by.x) / p.view.width) * 0.6);
         else p.root.style.transform = `translateX(${Math.max(0, by.x)}px)`;
@@ -210,8 +236,9 @@ export function useTouch(inputs: Inputs): void {
     };
 
     const rest = (p: NonNullable<ReturnType<typeof parts>>, to: Zoom) => {
+      const was = zoom.current.scale;
       zoom.current = to;
-      settle(p.lift, p.lift.style.transform, drawn(to));
+      settle(p.lift, p.lift.style.transform, drawn(to), [was, to.scale]);
     };
 
     const tap = (p: NonNullable<ReturnType<typeof parts>>, at: Point) => {
@@ -237,7 +264,7 @@ export function useTouch(inputs: Inputs): void {
       zoom.current = caught(p.lift);
       p.lift.style.transform = drawn(zoom.current);
       held = {
-        from: at, at: { fingers: 2, zoomed: true, edge: false, atTop: true }, means: "nothing", lately: [], track: 0, zoom: zoom.current,
+        from: at, since: performance.now(), at: { fingers: 2, zoomed: true, edge: false, atTop: true }, means: "nothing", lately: [], track: 0, zoom: zoom.current,
         pinch: { apart, spot: fromMiddle(at, p.view) }
       };
     };
@@ -264,6 +291,7 @@ export function useTouch(inputs: Inputs): void {
         const { most } = sizes(p);
         zoom.current = zoomAbout(held.zoom, pinched((held.zoom.scale * apart) / held.pinch.apart, most), held.pinch.spot, fromMiddle(at, p.view));
         p.lift.style.transform = drawn(zoom.current);
+        counter(p.lift, zoom.current.scale);
         if (e.cancelable) e.preventDefault();
         return;
       }
@@ -271,7 +299,10 @@ export function useTouch(inputs: Inputs): void {
       if (move({ x: touch.clientX, y: touch.clientY }) && e.cancelable) e.preventDefault();
     };
     const onEnd = (e: TouchEvent) => {
+      clearTimeout(waiting);
       if (!held) return;
+      // Else the click that follows would close the note it just opened.
+      if (held.set && e.cancelable) e.preventDefault();
       const touch = e.changedTouches[0]!;
       const p = held.pinch && parts();
       if (p && held.pinch) {
@@ -279,7 +310,7 @@ export function useTouch(inputs: Inputs): void {
         const left = e.touches[0];
         // One finger stays: it goes on as a pan from here, and the picture rests when it is up too.
         if (left && isZoomed(zoom.current)) {
-          held = { from: { x: left.clientX, y: left.clientY }, at: { fingers: 1, zoomed: true, edge: false, atTop: true }, means: "pan", lately: [{ x: left.clientX, y: left.clientY, t: performance.now() }], track: 0, zoom: zoom.current, pinch: null };
+          held = { from: { x: left.clientX, y: left.clientY }, since: performance.now(), at: { fingers: 1, zoomed: true, edge: false, atTop: true }, means: "pan", lately: [{ x: left.clientX, y: left.clientY, t: performance.now() }], track: 0, zoom: zoom.current, pinch: null };
           return;
         }
         held = null;
@@ -305,11 +336,12 @@ export function useTouch(inputs: Inputs): void {
 
     document.addEventListener("touchstart", onStart, { passive: true });
     document.addEventListener("touchmove", onMove, { passive: false });
-    document.addEventListener("touchend", onEnd);
+    document.addEventListener("touchend", onEnd, { passive: false });
     document.addEventListener("touchcancel", onEnd);
     document.addEventListener("gesturestart", noPageZoom, { passive: false });
     window.addEventListener("message", onPage);
     return () => {
+      clearTimeout(waiting);
       document.removeEventListener("touchstart", onStart);
       document.removeEventListener("touchmove", onMove);
       document.removeEventListener("touchend", onEnd);

@@ -6,6 +6,7 @@ import {
   outputFileState, readPreview, readStart, removeEmptyOutputs, trackRunOutputs
 } from "../outputs.js";
 import { dropCopies, dropEmptyCopies, findCopy, placeCopy, takeCopy, type TakenCopy } from "./copies.js";
+import { createMarks } from "./marks.js";
 import { createStills } from "./stills.js";
 import { macStillTools, type StillTools } from "./stillTools.js";
 import { watchRunFiles, type Emit, type RunOfFiles, type SaveOutcome } from "./watch.js";
@@ -27,7 +28,9 @@ const isPicture = (about: ReturnType<typeof describeOutput>) => raster(about) ||
 /** The files of a run: watched while it works, saved when they are ready or when it ends. */
 export function createRunFiles({ hubDir, db, filesInReply, imageTools, stillTools }: RunFilesOptions) {
   const tools = filesInReply && imageTools === undefined ? macImageTools() : (imageTools ?? null);
-  const stills = createStills({ hubDir, db, tools: filesInReply ? (stillTools === undefined ? macStillTools() : stillTools) : null });
+  const drawing = filesInReply ? (stillTools === undefined ? macStillTools() : stillTools) : null;
+  const stills = createStills({ hubDir, db, tools: drawing });
+  const marks = createMarks({ hubDir, db, crop: drawing?.crop });
 
   /**
    * Opens a picture with the system's isolated reader. It gives the upright size, and refuses
@@ -192,8 +195,13 @@ export function createRunFiles({ hubDir, db, filesInReply, imageTools, stillTool
     track,
     stillOf,
     refresh,
+    /** What a message says about the files he marked. */
+    prepareMarks: marks.prepare,
     /** Ends what is still being made. */
-    close: stills.close,
+    close() {
+      stills.close();
+      marks.close();
+    },
     /** The hub's own copy of a version. It never changes. */
     copyOf: (record: RunOutputRecord, version: number) => findCopy(hubDir, record, version),
     dropCopies: (record: RunOutputRecord) => dropCopies(hubDir, record)

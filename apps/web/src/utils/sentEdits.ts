@@ -80,8 +80,8 @@ export function closeSentEdit(messageId: string): void {
 }
 
 /** What exactly goes out: the words, the engine and the files in their order. */
-export function sentEditSignature(input: { text: string; engine: string; fileIds: readonly string[] }): string {
-  return JSON.stringify([input.text, input.engine, input.fileIds]);
+export function sentEditSignature(input: { text: string; engine: string; fileIds: readonly string[]; marks?: string }): string {
+  return JSON.stringify([input.text, input.engine, input.fileIds, ...(input.marks ? [input.marks] : [])]);
 }
 
 /**

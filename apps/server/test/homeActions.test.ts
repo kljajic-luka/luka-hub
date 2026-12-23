@@ -240,6 +240,17 @@ describe("retrying from Home in a real hub", () => {
     expect(s.claude.requests).toHaveLength(2);
   });
 
+  it("sends what he marked in a file again, also a message of marks alone", async () => {
+    const s = await startServer();
+    s.claude.fails = "Network error: socket hang up";
+    await s.stream({ agent: "claude", prompt: "", clientSendId: "first-1", fileMarks: [{ kind: "pick", id: "out-1", version: 1, title: "Lagoon" }] });
+    await until(() => s.db.threadStatus.get(s.t1.id).status === "error");
+    const offer = (await offers(s)).retries.find((o) => o.threadId === s.t1.id)!;
+    expect((await retry(s, { threadId: s.t1.id, workspaceId: s.ws1.id, failedMessageId: offer.failedMessageId, revision: offer.revision })).status).toBe(200);
+    await until(() => s.claude.requests.length === 2);
+    expect(s.claude.requests.map((r) => r.prompt.includes('I picked "Lagoon"'))).toEqual([true, true]);
+  });
+
   it("sends a turn that did something, an interrupted run and a usage limit to Inspect, and runs nothing (P06)", async () => {
     const s = await startServer();
     s.db.addMessage({ threadId: s.t1.id, role: "user", content: "Run FeedLogTests" });

@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { type AgentActivityItem, appendProgressText, buildUserPromptWithAttachments, classifyUsageSignal,
-  finalTurnText, rolePersonaMeta, TurnRequestMeter, type UsageSignal, withTidyFrame } from "@luka-ai-hub/core";
+  finalTurnText, rolePersonaMeta, TurnRequestMeter, type UsageSignal, withFileMarks, withTidyFrame } from "@luka-ai-hub/core";
 import { buildBatonAugmentationHint, buildGrokThreadTranscript, extractHubBaton } from "../../baton.js";
 import { HttpError } from "../../infra/http.js";
 import { buildPersonaRoleBlock, PERSONA_TRANSCRIPT, personaModelPick } from "../../personaTurn.js";
 import { upsertRunActivity } from "../../runs.js";
 import type { PersonaTurnResult } from "../../turnRouteDeps.js";
+import { withMarksKept } from "../../runFiles/turnMarks.js";
 import { tidyFrameMetadata } from "../tidy/index.js";
 import type { TurnEngine } from "./types.js";
 
@@ -18,7 +19,7 @@ export function createPersonaTurns(t: TurnEngine): Pick<TurnEngine, "startPerson
    * like any other run, and its turn card moves the baton.
    */
   async function startPersonaRun(opts: Parameters<TurnEngine["startPersonaRun"]>[0]) {
-    const { workspace, store, thread, card, engine, files } = opts;
+    const { workspace, store, thread, card, engine, files, marks } = opts;
     const adapter = adapterMap.get(engine);
     if (!adapter) {
       throw new HttpError(404, `Unknown agent: ${engine}`);
@@ -98,8 +99,9 @@ export function createPersonaTurns(t: TurnEngine): Pick<TurnEngine, "startPerson
           const requestMeter = new TurnRequestMeter();
           try {
             for await (const ev of adapter.stream({
-              prompt: buildUserPromptWithAttachments(opts.prompt, files?.envelope),
-              ...t.turnAttachmentFields(files),
+              prompt: buildUserPromptWithAttachments(withFileMarks(opts.prompt, marks?.text ?? ""), files?.envelope),
+              ...t.turnAttachmentFields(files, marks),
+              ...(marks ? { addDirs: marks.dirs } : {}),
               context,
               cwd: opts.cwd,
               executionMode: "ask",
@@ -250,7 +252,7 @@ export function createPersonaTurns(t: TurnEngine): Pick<TurnEngine, "startPerson
       : reply
         ? db.addQuestionReply({ ...reply, threadId: thread.id }, { content: opts.prompt, runId, clientSendId: opts.clientSendId })
         : await t.saveUserTurn({
-            message: { threadId: thread.id, content: opts.prompt, ...tidyFrameMetadata(opts.tidyFrame, tidyContext) },
+            message: { threadId: thread.id, content: opts.prompt, ...withMarksKept(tidyFrameMetadata(opts.tidyFrame, tidyContext), opts.marks) },
             workspace, workspaceId: workspace.id, runId, files,
             turn: { ...opts.origin, clientSendId: opts.clientSendId, observedQuestionId: opts.observedQuestionId }
           });

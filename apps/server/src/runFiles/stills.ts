@@ -4,8 +4,10 @@ import type { HubDatabase, RunOutputRecord } from "../db.js";
 import { findCopy, findStill, takeStill } from "./copies.js";
 import type { StillTools } from "./stillTools.js";
 
+type StillKind = "picture" | "poster";
+
 /** What a file's still copy is made with. Null: it has none. */
-function stillKind(record: Pick<RunOutputRecord, "kind" | "mimeType">): keyof StillTools | null {
+function stillKind(record: Pick<RunOutputRecord, "kind" | "mimeType">): StillKind | null {
   if (raster(record) || (record.kind === "image" && record.mimeType === "image/gif")) return "picture";
   return record.kind === "mockup" ? "poster" : null;
 }
@@ -21,7 +23,7 @@ export function createStills({ hubDir, db, tools }: { hubDir: string; db: HubDat
   const stop = new AbortController();
   const followers = new Map<string, (record: RunOutputRecord) => void>();
 
-  async function make(tool: keyof StillTools, { id, runId }: RunOutputRecord, version: number): Promise<void> {
+  async function make(tool: StillKind, { id, runId }: RunOutputRecord, version: number): Promise<void> {
     // Replaced while it waited its turn: nobody draws it any more.
     if (stop.signal.aborted || db.getRunOutput(id)?.version !== version) return;
     const source = await findCopy(hubDir, { id, runId }, version);

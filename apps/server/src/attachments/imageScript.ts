@@ -151,6 +151,38 @@ function stillCopy(o) {
   return { ok: true, width: file.width, height: file.height, ...still(decode(file, Math.max(1, Math.round(long * scale))), o) };
 }
 
+/**
+ * A square around a spot, "x" and "y" in percent of the upright picture, with a ring on the spot.
+ * Near an edge the square stays inside the picture, so the ring is not in its middle.
+ */
+function crop(o) {
+  const file = open(o);
+  const side = Math.max(o.cropLeast, Math.min(file.width, file.height) * o.cropShare);
+  const scale = Math.min(1, o.cropEdge / Math.min(side, Math.max(file.width, file.height)));
+  const image = decode(file, Math.max(1, Math.round(Math.max(file.width, file.height) * scale)));
+  const full = sizeOf(image);
+  const width = Math.min(full.width, Math.round(side * scale));
+  const height = Math.min(full.height, Math.round(side * scale));
+  const spot = { x: (o.x / 100) * full.width, y: (o.y / 100) * full.height };
+  const from = (at, size, all) => Math.round(Math.min(all - size, Math.max(0, at - size / 2)));
+  const left = from(spot.x, width, full.width);
+  const top = from(spot.y, height, full.height);
+  const piece = $.CGImageCreateWithImageInRect(image, $.CGRectMake(left, top, width, height));
+  const context = $.CGBitmapContextCreate($(), width, height, 8, 0, $.CGColorSpaceCreateWithName($.kCGColorSpaceSRGB), 5);
+  $.CGContextSetRGBFillColor(context, 1, 1, 1, 1);
+  $.CGContextFillRect(context, $.CGRectMake(0, 0, width, height));
+  $.CGContextDrawImage(context, $.CGRectMake(0, 0, width, height), piece);
+  // White around magenta is seen on every picture. The middle stays free: it is what he means.
+  const r = Math.max(8, Math.min(width, height) * 0.05);
+  const ring = $.CGRectMake(spot.x - left - r, height - (spot.y - top) - r, r * 2, r * 2);
+  for (const [line, green] of [[r * 0.5, 1], [r * 0.25, 0]]) {
+    $.CGContextSetRGBStrokeColor(context, 1, green, green ? 1 : 0.6, 1);
+    $.CGContextSetLineWidth(context, line);
+    $.CGContextStrokeEllipseInRect(context, ring);
+  }
+  return { ok: true, width, height, data: base64(encode($.CGBitmapContextCreateImage(context), "public.png", 1)) };
+}
+
 function readPiece(image) {
   const request = $.VNRecognizeTextRequest.alloc.init;
   request.recognitionLevel = 0;
@@ -220,7 +252,7 @@ function wake(o) {
 function run(argv) {
   const o = JSON.parse(argv[0]);
   try {
-    return JSON.stringify(o.job === "wake" ? wake(o) : o.job === "text" ? text(o) : o.job === "still" ? stillCopy(o) : prepare(o));
+    return JSON.stringify(o.job === "wake" ? wake(o) : o.job === "text" ? text(o) : o.job === "still" ? stillCopy(o) : o.job === "crop" ? crop(o) : prepare(o));
   } catch (error) {
     return JSON.stringify({ ok: false, reason: error.reason || "malformed" });
   }

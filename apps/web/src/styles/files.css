@@ -478,13 +478,21 @@
 /* All of it, never larger than it is, and its place is known before it loads. */
 .file-picture[data-sized] {
   position: relative;
-  width: min(100cqw - 24px, (100cqh - 24px) * var(--ratio), var(--w) * 1px);
+  width: min(100cqw - var(--room, 24px), (100cqh - var(--room, 24px)) * var(--ratio), var(--w) * 1px);
   aspect-ratio: var(--ratio);
 }
 /* A picture without a size in its record. */
 .file-picture:not([data-sized]) {
-  width: calc(100cqw - 24px);
-  height: calc(100cqh - 24px);
+  width: calc(100cqw - var(--room, 24px));
+  height: calc(100cqh - var(--room, 24px));
+}
+/* Beside the thread its room is the padding of the page around it. */
+.file-mat {
+  --room: 0px;
+  display: grid;
+  height: 100%;
+  place-items: center;
+  container-type: size;
 }
 .file-picture > img {
   width: 100%;
@@ -493,9 +501,137 @@
   border-radius: var(--radius-lg);
   -webkit-touch-callout: none;
 }
-.file-picture[data-sized] > * {
+.file-picture[data-sized] > :where(img, .file-plate) {
   position: absolute;
   inset: 0;
+}
+/* Pick and point (slice 08). A point keeps its size while the picture under it grows. */
+@property --zoom {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 1;
+}
+.file-stage:not([data-touch]) .file-picture[data-points] {
+  cursor: crosshair;
+}
+.file-pin {
+  position: absolute;
+  z-index: 1;
+  display: grid;
+  width: 24px;
+  height: 24px;
+  margin: -12px 0 0 -12px;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--color-accent);
+  box-shadow: 0 0 0 2px var(--color-white), var(--shadow-soft);
+  color: var(--color-on-accent);
+  font-size: var(--text-caption);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: grab;
+  scale: calc(1 / var(--zoom));
+  touch-action: none;
+}
+/* A finger needs more of it than it may cover. */
+.file-pin::after {
+  position: absolute;
+  inset: -10px;
+  border-radius: 50%;
+  content: "";
+}
+.file-pin[data-open] {
+  z-index: 2;
+}
+.file-pin:active {
+  cursor: grabbing;
+}
+.file-pin > span {
+  pointer-events: none;
+}
+.file-note {
+  position: absolute;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  width: 280px;
+  padding: 4px 4px 4px 12px;
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-overlay);
+  box-shadow: var(--shadow-elevated);
+  cursor: default;
+}
+.file-note:not([data-touch]) {
+  top: calc(var(--y) + 20px);
+  left: clamp(0px, var(--x) - 140px, max(0px, 100% - 280px));
+}
+.file-note[data-low]:not([data-touch]) {
+  top: auto;
+  bottom: calc(100% - var(--y) + 20px);
+}
+/* At the edge of the file that is further from the point. */
+.file-note[data-touch] {
+  right: 12px;
+  bottom: 12px;
+  left: 12px;
+  width: auto;
+}
+.file-note[data-touch][data-low] {
+  top: 12px;
+  bottom: auto;
+}
+.file-note-number {
+  flex: none;
+  margin-right: 8px;
+  color: var(--color-accent-fg);
+  font-size: var(--text-meta);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.file-note-field {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  background: none;
+  color: var(--color-fg);
+  font-size: var(--text-ui);
+}
+.file-note-field::placeholder {
+  color: var(--color-fg-3);
+}
+.file-note-field:focus-visible {
+  outline: none;
+}
+.file-note:has(.file-note-field:focus-visible) {
+  box-shadow: 0 0 0 2px var(--color-accent-fg);
+}
+/* For a keyboard and VoiceOver. They are seen when they have the focus. */
+.file-note-move > input {
+  accent-color: var(--color-accent);
+}
+.file-note-move > input:not(:focus-visible) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.file-note-move > input:focus-visible {
+  width: 96px;
+}
+.file-pick[aria-pressed="true"] {
+  background: var(--color-accent-tint);
+  color: var(--color-accent-fg);
+}
+.file-pick[aria-pressed="false"] > svg {
+  display: none;
+}
+@media (pointer: coarse) {
+  .file-note-field {
+    height: 44px;
+    /* Below 16 px Safari makes the page larger for a field. */
+    font-size: var(--text-input);
+  }
 }
 .file-plate {
   display: grid;
@@ -548,4 +684,97 @@
 /* A drag over a page that is a file would end in that page. */
 :root[data-resizing] iframe {
   pointer-events: none;
+}
+
+/* What goes along with the next message (slice 08). */
+.mark-chips {
+  display: flex;
+  gap: 6px;
+}
+/* One row, so that eight points do not push the thread away. */
+.mark-chips:not([data-placement="sent"]) {
+  padding: 2px 0 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.mark-chips:not([data-placement="sent"]) > .mark-chip {
+  flex: none;
+}
+.mark-chips[data-placement="sent"] {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  margin-top: 4px;
+}
+.mark-chip {
+  display: flex;
+  align-items: center;
+  max-width: 100%;
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
+  box-shadow: inset 0 0 0 1px var(--color-hairline);
+}
+.mark-open {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 4px 10px 4px 4px;
+  border-radius: inherit;
+  font-size: var(--text-meta);
+  text-align: start;
+}
+.mark-open:has(+ button) {
+  padding-right: 4px;
+}
+.mark-small {
+  position: relative;
+  flex: none;
+  width: 34px;
+  height: 28px;
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-selected);
+}
+.mark-small > img {
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  object-fit: cover;
+}
+.mark-sign {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  display: grid;
+  width: 16px;
+  height: 16px;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+  font-size: var(--text-caption);
+  font-weight: 600;
+  line-height: 1;
+}
+.mark-words {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+}
+.mark-label {
+  overflow: hidden;
+  color: var(--color-fg);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mark-note {
+  overflow: hidden;
+  max-width: 180px;
+  color: var(--color-fg-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (pointer: coarse) {
+  .mark-chip {
+    min-height: 44px;
+  }
 }

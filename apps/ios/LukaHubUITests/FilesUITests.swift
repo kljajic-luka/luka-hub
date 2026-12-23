@@ -171,4 +171,49 @@ final class FilesUITests: HubUITestCase {
     drag(CGPoint(x: 2, y: 330), CGPoint(x: 320, y: 330))
     wait("Home") { self.selected("home") }
   }
+
+  /// Pick and point (slice 08): what a mark adds is in `packages/core/test/fileMarks.test.ts`.
+  func test05_aHeldFingerPointsAndTheBarSendsItAlone() throws {
+    try openThread()
+    open("Lagoon", "Lagoon, picture, 1 of 4")
+    try XCTSkipIf(room.height < 200, "Very large type leaves no room for a finger. The Point button is there.")
+    XCTAssertFalse(send.isEnabled, "nothing to send yet")
+    let zero = app.coordinate(withNormalizedOffset: .zero)
+    zero.withOffset(CGVector(dx: 200, dy: middle)).tap()
+    idle(0.6)
+    let chip = page.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Take off: Lagoon, point 1'")).firstMatch
+    XCTAssertFalse(chip.exists, "a tap sets nothing")
+    zero.withOffset(CGVector(dx: 200, dy: middle)).press(forDuration: 0.8)
+    wait("the chip over the bar") { chip.exists }
+    XCTAssertFalse(keyboard.exists, "no keyboard over the picture")
+    XCTAssertTrue(send.isEnabled, "a point alone can be sent")
+    let pin = page.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Point 1,'")).firstMatch
+    XCTAssertLessThan(abs(pin.frame.midX - 200), 3)
+    XCTAssertLessThan(abs(pin.frame.midY - middle), 3)
+    shot("file-point")
+
+    let note = page.textFields["Note for point 1"]
+    note.tap()
+    wait("the keyboard") { self.keyboard.exists }
+    note.typeText("warmer here")
+    shot("file-point-note")
+    XCTAssertTrue(note.isHittable, "the note is over the keyboard")
+    note.typeText("\n")
+    wait("the note to close") { !note.exists }
+    XCTAssertEqual(fieldText, "", "the words went to the note, not to the message")
+    shot("file-point-named")
+    file("Go with Lagoon").tap() // iOS calls a button that stays pressed a toggle.
+    let pick = page.buttons["Take off: Go with Lagoon"]
+    wait("the pick") { pick.exists }
+
+    closeButton.tap()
+    closed()
+    XCTAssertTrue(chip.exists && pick.exists, "they wait with the draft")
+    shot("file-marks-over-the-bar")
+    send.tap()
+    wait("the chips to leave with the message") { !chip.exists && !pick.exists }
+    wait("the answer", timeout: 20) { self.pageText("I saw 1 picture").exists }
+    XCTAssertFalse(send.isEnabled)
+    shot("file-marks-sent")
+  }
 }

@@ -2,6 +2,7 @@
  * What fingers on an open file mean (ADR 0082 slice 07). Pure: `useTouch.ts` listens and draws,
  * and only does what these say. Distances are in px, speeds in px a second.
  */
+import { roundSpot } from "@luka-ai-hub/core/fileMarks";
 
 export interface Point {
   x: number;
@@ -40,6 +41,14 @@ export function dragMeans({ x, y }: Point, at: DragPlace): DragMeans | null {
   if (at.zoomed) return "pan";
   if (sideways) return at.wide ? "nothing" : "step";
   return y > 0 && at.atTop ? "close" : "nothing";
+}
+
+/** A tap, a drag and a double tap have their meaning, so a finger that stays sets a point (slice 08). */
+export const HOLD_MS = 450;
+
+/** Said once the finger was down for `ms`, with how far it got. */
+export function holds(moved: Point, ms: number, at: DragPlace): boolean {
+  return ms >= HOLD_MS && dragMeans(moved, at) === null;
 }
 
 /** The app's own back swipe has the same rule (`NavState.commits`): where it would come to rest decides. */
@@ -123,4 +132,13 @@ export function atRest(zoom: Zoom, most: number, shown: Size, box: Size): Zoom {
 /** A double tap goes back to the whole picture. On the whole picture it goes closer to that spot. */
 export function doubleTapped(zoom: Zoom, spot: Point, most: number, shown: Size, box: Size): Zoom {
   return isZoomed(zoom) ? WHOLE : atRest(zoomAbout(WHOLE, Math.min(2.5, most), spot), most, shown, box);
+}
+
+/** The spot of the picture under `at`, in percent from its left and top edge. `at` is from the middle of the box. */
+export function spotUnder(at: Point, zoom: Zoom, shown: Size): Point | null {
+  const along = (from: number, moved: number, size: number) => ((from - moved) / zoom.scale / size + 0.5) * 100;
+  const spot = { x: along(at.x, zoom.x, shown.width), y: along(at.y, zoom.y, shown.height) };
+  // Written so that a picture without a size has no spots.
+  const inside = (percent: number) => percent >= 0 && percent <= 100;
+  return inside(spot.x) && inside(spot.y) ? { x: roundSpot(spot.x), y: roundSpot(spot.y) } : null;
 }

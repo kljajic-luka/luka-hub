@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type RefObject } from "react";
 import type { MountHistory } from "./useThreadHistory.ts";
 import type { ThreadMessage } from "../types.ts";
-import { attachmentSendLabel } from "../utils/attachmentSend.ts";
+import { sentMessageLabel } from "../utils/attachmentSend.ts";
 import { historyStep, currentPrompt, promptPreview } from "../utils/promptJump.ts";
 import { answerReplyIds } from "../utils/questionCard.ts";
 
@@ -24,7 +24,7 @@ function promptRows(scroll: HTMLElement) {
 export function usePromptJump({ mountHistory, scrollRef, threadKey, messages, navigateToHistory, jumpToLatest }: PromptJumpOptions) {
   const [activePrompt, setActivePrompt] = useState(0);
   const prompts = useMemo(
-    () => { const answers = answerReplyIds(messages); return messages.filter((m) => m.role === "user" && !answers.has(m.id)).map((m) => ({ id: m.id, preview: promptPreview(m.content || attachmentSendLabel(m.metadata?.attachments ?? [])) })); },
+    () => { const answers = answerReplyIds(messages); return messages.filter((m) => m.role === "user" && !answers.has(m.id)).map((m) => ({ id: m.id, preview: promptPreview(sentMessageLabel(m)) })); },
     [messages]
   );
 

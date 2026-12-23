@@ -3,6 +3,7 @@ import type {
   MessageAttachmentReceipt,
   QueuedFollowUp
 } from "@luka-ai-hub/core/attachments";
+import type { FileMark } from "@luka-ai-hub/core/fileMarks";
 import type { TidyFrameChoice } from "@luka-ai-hub/core/tidyFrame";
 import type { HandoffOptions, ThreadMode } from "../types.ts";
 import type { AttachmentSendFiles } from "./attachmentSend.ts";
@@ -25,6 +26,8 @@ export type QueuedPrompt = {
   /** Tidy up's frame for this message (ADR 0061), and how it read when he pressed Send. */
   tidyFrame?: TidyFrameChoice;
   tidyFrameShown?: string;
+  /** What he marked in files (ADR 0082). */
+  fileMarks?: readonly FileMark[];
   paused?: boolean;
   unconfirmed?: boolean;
   /** Files of the queued prompt (if any). */
@@ -73,6 +76,7 @@ export function fromStoredFollowUp(item: QueuedFollowUp, storedAt: number): Queu
     provenance: options.provenance as TurnProvenance | undefined,
     tidyFrame: options.tidyFrame as TidyFrameChoice | undefined,
     tidyFrameShown: options.tidyFrameShown,
+    ...(options.fileMarks?.length ? { fileMarks: options.fileMarks } : {}),
     handoffIntent: options.handoffIntent as HandoffOptions["handoffIntent"],
     handoffOverrideMarkdown: options.handoffOverrideMarkdown,
     ...(options.pictureSecretApprovals?.length

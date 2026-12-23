@@ -50,6 +50,15 @@ describe("follow-ups kept in the browser", () => {
     expect(Object.keys(stored[0]!)).not.toEqual(expect.arrayContaining(["unconfirmed", "interrupted", "takingBack", "files"]));
   });
 
+  it("keeps what he marked in files, also without words, and drops one whose marks cannot be read", () => {
+    const pick = { kind: "pick" as const, id: "out-1", version: 2, title: "Lagoon" };
+    const queued = [words("a", { fileMarks: [pick] }), words("b", { text: "", fileMarks: [pick] })];
+    const stored = toStoredTexts(queued, NOW);
+    expect(fromStoredTexts(stored, NOW)).toEqual(queued);
+    expect(toStoredTexts([words("c", { text: "" })], NOW)).toEqual([]);
+    expect(fromStoredTexts([{ ...stored[0], fileMarks: [{ kind: "pin" }] }], NOW)).toEqual([]);
+  });
+
   it("drops one that is older than a day, and keeps the age of one saved again", () => {
     const storage = fakeStorage();
     const savedAt = new Map<string, number>();

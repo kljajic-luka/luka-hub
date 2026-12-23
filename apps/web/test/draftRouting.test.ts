@@ -129,6 +129,13 @@ describe("the ids of a send (P09)", () => {
     expect(idsForSend(withFiles, intent({ fileIds: ["b", "a"] }), mint).same).toBe(false);
   });
 
+  it("what he marked in files is part of it too: another point is another message", () => {
+    const marked = pending({ intent: intent({ marks: "a" }) });
+    expect(idsForSend(marked, intent({ marks: "a" }), mint).same).toBe(true);
+    expect(idsForSend(marked, intent({ marks: "b" }), mint).same).toBe(false);
+    expect(idsForSend(marked, intent(), mint).same).toBe(false);
+  });
+
   it("another project or another thread starts fresh", () => {
     expect(idsForSend(pending(), intent({ workspaceId: RITAM }), mint)).toMatchObject({ same: false, reconcileFirst: null, threadId: null });
     expect(idsForSend(pending({ threadId: "t-new", intent: intent({ threadId: null }) }), intent({ threadId: "t-other" }), mint)).toMatchObject({ threadId: "t-other", reconcileFirst: null, same: false });

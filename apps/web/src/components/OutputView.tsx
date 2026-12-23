@@ -50,6 +50,8 @@ export function OutputView({
   escape,
   body,
   frame,
+  lead,
+  picture,
   initialMode = "rendered",
   initialScrollTop = 0,
   onStateChange
@@ -69,6 +71,10 @@ export function OutputView({
   body?: { ref?: RefObject<HTMLDivElement | null>; label: string; className: string };
   /** Draws the part that scrolls itself, pictures and pages included. It gets the rest: a text, a download, an error. */
   frame?: (words: ReactNode) => ReactNode;
+  /** The first actions of this file. Copy and Download then make room and go under More. */
+  lead?: ReactNode;
+  /** Draws the picture in the part that scrolls. */
+  picture?: ReactNode;
 }) {
   // Text is kept with the id it was read for: another file's text is never shown or copied.
   const [text, setText] = useState<{ id: string; text: string } | null>(null);
@@ -236,6 +242,13 @@ export function OutputView({
   const contentUrl = getOutputContentUrl(output);
   const isMarkdown = output.filename.toLowerCase().endsWith(".md");
 
+  const download = () => {
+    const link = document.createElement("a");
+    link.href = contentUrl;
+    link.download = output.filename;
+    link.click();
+  };
+
   // A text that is still on its way shows the start that the hub saved.
   const start = frame ? output.previewText : null;
   const words = (
@@ -322,7 +335,9 @@ export function OutputView({
               </div>
             )}
 
-            {copyable && (
+            {lead}
+
+            {copyable && !lead && (
               <button
                 type="button"
                 disabled={copyStatus === "copying"}
@@ -358,7 +373,7 @@ export function OutputView({
               </button>
             )}
 
-            <a
+            {!lead && <a
               href={contentUrl}
               download={output.filename}
               className="btn btn-ghost btn-sm hit-44"
@@ -367,7 +382,7 @@ export function OutputView({
             >
               <Download className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">Download</span>
-            </a>
+            </a>}
 
             <Menu
               open={menuOpen}
@@ -381,14 +396,16 @@ export function OutputView({
                   ref={moreRef}
                   type="button"
                   data-craft="output-more"
-                  aria-label={`More for ${output.filename}`}
+                  aria-label={lead && copyStatus === "copied" ? `Copied ${output.filename}` : lead && copyStatus === "error" ? `Copy failed for ${output.filename}` : `More for ${output.filename}`}
                   title="More"
                   className="btn-icon btn-icon-sm hit-44"
                 >
-                  <MoreHorizontal className="h-4 w-4" />
+                  {lead && copyStatus === "copied" ? <Check className="h-4 w-4 text-success-fg" /> : lead && copyStatus === "error" ? <X className="h-4 w-4 text-danger-fg" /> : <MoreHorizontal className="h-4 w-4" />}
                 </button>
               }
             >
+              {lead && copyable && <MenuItem onSelect={() => void handleCopy()}>Copy</MenuItem>}
+              {lead && <MenuItem onSelect={download}>Download</MenuItem>}
               <MenuItem onSelect={() => setShowPath((v) => !v)}>
                 {showPath ? "Hide full path" : "Show full path"}
               </MenuItem>
@@ -422,8 +439,7 @@ export function OutputView({
         aria-label={body?.label}
         className={`flex-1 overflow-auto ${body?.className ?? "bg-surface-canvas sm:p-6"}`}
       >
-        {output.kind === "image" && (
-          <div className="flex h-full items-center justify-center p-4 sm:p-0">
+        {output.kind === "image" && (picture ?? <div className="flex h-full items-center justify-center p-4 sm:p-0">
             <img
               key={output.id}
               onError={() => void outputAvailable(output.id)}
@@ -431,8 +447,7 @@ export function OutputView({
               alt={output.title}
               className="max-h-full max-w-full rounded-lg object-contain shadow-[var(--shadow-soft)]"
             />
-          </div>
-        )}
+          </div>)}
 
         {output.kind === "mockup" && (
           <div className="flex h-full justify-center p-3 sm:p-0">

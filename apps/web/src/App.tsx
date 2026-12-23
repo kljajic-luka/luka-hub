@@ -67,7 +67,8 @@ import type { MacRoute, InboxPosition } from "./components/MacProjects.tsx";
 import { homeStateSummary } from "./utils/homeState.ts";
 import { CompanyHub, type CompanyHubProps } from "./components/CompanyHub.tsx";
 import { ContextRing } from "./components/ContextRing.tsx";
-import { LazyStage, OpenFileContext, useStage } from "./features/files/index.ts";
+import { LazyStage, MarkChips, OpenFileContext, useFileMarks, useStage, type Marks } from "./features/files/index.ts";
+import { fileMarkLabel, fileMarksKey, type FileMark } from "@luka-ai-hub/core/fileMarks";
 import { InspectorShell } from "./components/inspector/InspectorShell.tsx";
 import { markLastFlourish, noteTyping } from "./motion/governor.ts";
 import { withHeaderTransition } from "./motion/viewTransition.ts";
@@ -2793,6 +2794,8 @@ export function App() {
       tidyFrame?: TidyFrameChoice;
       /** The same lines, to show under his words until the server's copy arrives. */
       tidyFrameShown?: string;
+      /** What he marked in files: a pick and points (ADR 0082). */
+      fileMarks?: Marks;
       /** The files of this turn and the draft they came from (ADR 0064). */
       files?: AttachmentSendFiles & { clientSendId?: string; draftRevision?: number; preThreadKey?: string };
       /** Approval key matching a heavy-send warning (>10k tokens or >10 images). */
@@ -2837,6 +2840,7 @@ export function App() {
           ...(opts.projectStart ? { projectStart: opts.projectStart } : {}),
           ...(opts.questionReply ? { questionReplyTo: opts.questionReply.messageId } : {}),
           ...(opts.tidyFrame && opts.tidyFrameShown ? { tidyFrame: { ...opts.tidyFrame, text: opts.tidyFrameShown } } : {}),
+          ...(opts.fileMarks?.length ? { fileMarks: { marks: [...opts.fileMarks], text: "" } } : {}),
           ...(opts.files ? { attachments: opts.files.receipts, ...(opts.files.provisional ? { attachmentsPending: true } : {}) } : {})
         },
         createdAt: new Date().toISOString()
@@ -2906,6 +2910,7 @@ export function App() {
               explicitTarget: opts.explicitTarget,
               switchAgent: opts.switchAgent,
               tidyFrame: opts.tidyFrame,
+              ...(opts.fileMarks?.length ? { fileMarks: opts.fileMarks } : {}),
               attachments: opts.files?.items,
               draftRevision: opts.files?.draftRevision,
               preThreadKey: opts.files?.preThreadKey,
@@ -3300,6 +3305,7 @@ export function App() {
       explicitTarget?: boolean;
       tidyFrame?: TidyFrameChoice;
       tidyFrameShown?: string;
+      fileMarks?: Marks;
       files?: AttachmentSendFiles & { clientSendId?: string };
       heavySendApproval?: string;
       pictureSecretApprovals?: string[];
@@ -3366,6 +3372,7 @@ export function App() {
         handoffOverrideMarkdown: item.handoffOverrideMarkdown,
         tidyFrame: item.tidyFrame,
         tidyFrameShown: item.tidyFrameShown,
+        fileMarks: item.fileMarks,
         threadId,
         workspaceId: thread.workspaceId,
         mode: item.mode ?? thread.mode,
@@ -3412,6 +3419,8 @@ export function App() {
       if (thread.autoRunId) throw new Error("An Auto Run takes new notes from the message box. Nothing was sent.");
       const agent = getAgentForThread(thread);
       const files = receipts?.length ? filesToSend(receipts) : undefined;
+      // His words change here, and what he marked stays with them.
+      const kept = msg.metadata?.fileMarks?.marks;
       if (!text && !files) throw new Error("Write something to send.");
       // As Send: nothing goes while the Mac does not answer, or to an engine it calls unavailable (F42).
       if (!reachAllowsSend(hubReach())) {
@@ -3425,7 +3434,7 @@ export function App() {
       }
       const sendId = sentEditSendId(
         msg.id,
-        sentEditSignature({ text, engine: agent, fileIds: files?.items.map((i) => i.attachmentId) ?? [] }),
+        sentEditSignature({ text, engine: agent, fileIds: files?.items.map((i) => i.attachmentId) ?? [], ...(kept ? { marks: fileMarksKey(kept) } : {}) }),
         () => `edit-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
       );
       const persona = turnPersonaFor(agent, selectedPersona);
@@ -3434,7 +3443,7 @@ export function App() {
       const queue = () => {
         if (files) throw new Error("Files can go again once this reply finishes. Nothing was sent.");
         // A plain follow-up: its chip keeps the queue's own Edit, which takes it back to the box.
-        updateQueuedPrompts((prev) => prev.some((q) => q.id === sendId) ? prev : [...prev, { id: sendId, text, agent, persona, threadId: thread.id }]);
+        updateQueuedPrompts((prev) => prev.some((q) => q.id === sendId) ? prev : [...prev, { id: sendId, text, agent, persona, threadId: thread.id, ...(kept ? { fileMarks: kept } : {}) }]);
         showToast("Queued as a new message", "quiet");
       };
       if (busyHere) return queue();
@@ -3449,6 +3458,7 @@ export function App() {
         mode: thread.mode,
         clientSendId: sendId,
         quietRefusal: true,
+        fileMarks: kept,
         ...(files ? { files: { ...files, clientSendId: sendId } } : {}),
         ...(secretApprovals.length > 0 ? { pictureSecretApprovals: secretApprovals } : {}),
         onAccepted: () => {
@@ -3596,6 +3606,9 @@ export function App() {
     window.requestAnimationFrame(() => composerRef.current?.focus({ preventScroll: true }));
   }
 
+  // Files follow the thread on screen, and an Auto Run's notes cannot carry marks.
+  const fileMarks = useFileMarks({ threadId: filesInReply && !activeThread?.autoRunId ? activeThreadId : null, showToast });
+  const hasSendable = hasFiles || fileMarks.list.length > 0;
   const { flushDraftForSend, settleTakenDraft, joinServerDraft, finishSentDraft, scheduleAttachmentDraftSync, attachmentSyncTimersRef, moveDraftToThread } = useAttachmentDraft({ attachmentDraftRevisionRef, attachmentDraftSyncedRef, attachmentDraftTargetRef, activeThreadId, activeWorkspaceId, attachmentStripsRef, setAttachmentStripsByKey, setPromptForKey, applyStoredFollowUps, showToast, loadThreadMessages, attachmentPromptKeyRef, hydratedAttachmentDraftKeysRef, sendingKeysRef, draftsByThreadRef, attachmentsEnabled, attachmentStripKey, updateQueuedPrompts, scheduleAttachmentDraftSyncRef, activeWorkspaceIdRef, activeThreadIdRef, activeStripKeyRef, hasFiles, prompt });
   /**
    * Sends whose answer has not come back, by draft key (Calm 10b). Kept on this device so a retry,
@@ -3625,7 +3638,7 @@ export function App() {
   // "Send anyway" calls the send of the moment he answers, never the one from when it asked (F55).
   const handleSendRef = useRef(handleSend);
   handleSendRef.current = handleSend;
-  const { queueWithFiles, moveDraftHere, takeBackWithFiles, removeQueued } = useAttachmentQueue({ attachmentStripKey, flushDraftForSend, updateQueuedPrompts, setPromptForKey, attachmentStripsRef, setAttachmentStripsByKey, settleTakenDraft, joinServerDraft, showToast, dropFollowUp, finishSentDraft, runsByThreadRef, stopGeneration, goneFollowUpsRef, scheduleAttachmentDraftSync, setHeavySendPrompt, attachmentStripHandlers, handleSendRef, loadThreadMessages, attachmentSyncTimersRef, hydratedAttachmentDraftKeysRef, attachmentDraftTargetRef, attachmentPromptKeyRef, attachmentDraftRevisionRef, setPictureSecretApprovals, composerRef, draftKeyRef, activeThreadIdRef, workspaces, activeWorkspaceIdRef, tidyRef, sendingKeysRef, pendingSendsRef, voiceDraftKeyRef, draftsByThreadRef, activeStripKeyRef, selectedAgentByThreadRef, setDraftsByThread, setSelectedAgentByThread, setActiveWorkspaceId, loadWorkspaceDetails });
+  const { queueWithFiles, moveDraftHere, takeBackWithFiles, removeQueued } = useAttachmentQueue({ attachmentStripKey, flushDraftForSend, updateQueuedPrompts, marks: fileMarks, setPromptForKey, attachmentStripsRef, setAttachmentStripsByKey, settleTakenDraft, joinServerDraft, showToast, dropFollowUp, finishSentDraft, runsByThreadRef, stopGeneration, goneFollowUpsRef, scheduleAttachmentDraftSync, setHeavySendPrompt, attachmentStripHandlers, handleSendRef, loadThreadMessages, attachmentSyncTimersRef, hydratedAttachmentDraftKeysRef, attachmentDraftTargetRef, attachmentPromptKeyRef, attachmentDraftRevisionRef, setPictureSecretApprovals, composerRef, draftKeyRef, activeThreadIdRef, workspaces, activeWorkspaceIdRef, tidyRef, sendingKeysRef, pendingSendsRef, voiceDraftKeyRef, draftsByThreadRef, activeStripKeyRef, selectedAgentByThreadRef, setDraftsByThread, setSelectedAgentByThread, setActiveWorkspaceId, loadWorkspaceDetails });
 
   /** "Move this draft here" (Calm 10b, R23): the only way a draft changes project. */
 
@@ -3648,7 +3661,8 @@ export function App() {
     const filePlan: AttachmentSendPlan = attachmentsEnabled
       ? planAttachmentSend(stripTiles)
       : { status: "none" };
-    if ((!trimmed && filePlan.status === "none") || blockedClaude || holdsDispatch(capabilityNow(selectedAgent)) || awaitingHistory || sendingKeysRef.current.has(draftKey) || stoppingRunsRef.current.has(draftKey)) return;
+    const marks = fileMarks.list;
+    if ((!trimmed && filePlan.status === "none" && !marks.length) || blockedClaude || holdsDispatch(capabilityNow(selectedAgent)) || awaitingHistory || sendingKeysRef.current.has(draftKey) || stoppingRunsRef.current.has(draftKey)) return;
     if (filePlan.status === "waiting" || filePlan.status === "blocked") {
       showToast(filePlan.message, "error");
       return;
@@ -3814,6 +3828,7 @@ export function App() {
         persona: turnPersonaFor(selectedAgent, selectedPersona),
         threadId: currentThread.id,
         ...(tidyFrame ? { tidyFrame, tidyFrameShown } : {}),
+        ...(marks.length ? { fileMarks: marks } : {}),
         ...handoffOptions
       };
       reportTidied();
@@ -3839,6 +3854,7 @@ export function App() {
       }
       updateQueuedPrompts((prev) => [...prev, queuedItem]);
       setPromptForKey(currentThread.id, "");
+      fileMarks.sent(currentThread.id, marks);
       acceptedEditor?.(currentThread.id);
       clearHandoffDraft();
       // ⌘⏎ steers (ADR 0048 C6, Luka's choice): stop the run, then send this one first.
@@ -3869,6 +3885,7 @@ export function App() {
       threadId: currentThread && currentThread.workspaceId === activeWorkspaceId ? currentThread.id : null,
       text: trimmed,
       fileIds: files?.items.map((i) => i.attachmentId) ?? [],
+      ...(marks.length ? { marks: fileMarksKey(marks) } : {}),
       agent: selectedAgent
     };
     let pendingHere: PendingSend | undefined = pendingSendsRef.current[draftKey];
@@ -3913,7 +3930,7 @@ export function App() {
       }
       // Otherwise the thread made for this draft is still empty of it: the new words go there.
     }
-    const titlePrompt = trimmed || attachmentSendLabel(files?.receipts ?? []);
+    const titlePrompt = trimmed || attachmentSendLabel(files?.receipts ?? []) || marks.slice(0, 1).map(fileMarkLabel).join();
     let stripKey = attachmentStripKey;
     let promptKey = draftKey;
     let createdHere: ThreadRecord | null = null;
@@ -4023,6 +4040,7 @@ export function App() {
       if (!phoneBar || editing.current.change === change) {
         for (const key of keys) setPromptForKey(key, (current) => current === prompt ? "" : current);
       }
+      fileMarks.sent(thread.id, marks);
       const result = await runStreamingTurn({
         promptText: trimmed,
         ...(files && draft
@@ -4051,6 +4069,7 @@ export function App() {
         mode: thread.mode,
         tidyFrame,
         tidyFrameShown,
+        fileMarks: marks,
         ...handoffOptions,
         onAccepted: () => {
           accepted = true;
@@ -4120,6 +4139,7 @@ export function App() {
     } finally {
       finishSending();
       // The draft lives under the last key: a new thread's own key once it has one.
+      if (!accepted && boxEmptied && thread) fileMarks.giveBack(thread.id, marks);
       if (!accepted && boxEmptied && (!phoneBar || editing.current.change === change)) setPromptForKey(keys[keys.length - 1], (current) => current || prompt);
       // Nothing was sent and his text is back in the box: the row comes back with its frame.
       if (!accepted && tidied && tidyRef.current.phase === "idle") {
@@ -4941,8 +4961,8 @@ export function App() {
             }
             hooks.onAccepted?.();
           },
-          // Files he sent without words go again without words.
-          promptText: files && !prevUser?.content?.trim() ? "" : retryPrompt,
+          // Files and marks he sent without words go again without words.
+          promptText: (files || prevUser?.metadata?.fileMarks) && !prevUser?.content?.trim() ? "" : retryPrompt,
           files,
           agent: nextAgent,
           ...(personaRetry ? { persona: personaRetry.persona, explicitTarget: true } : {}),
@@ -4950,6 +4970,7 @@ export function App() {
           ...(prevUser?.metadata?.projectStart ? { projectStart: prevUser.metadata.projectStart, explicitTarget: true } : {}),
           tidyFrame: coerceTidyFrameChoice(prevUser?.metadata?.tidyFrame) ?? undefined,
           tidyFrameShown: (prevUser?.metadata?.tidyFrame as { text?: string } | undefined)?.text,
+          fileMarks: prevUser?.metadata?.fileMarks?.marks,
           threadId: targetThread.id,
           workspaceId: targetThread.workspaceId,
           mode: targetThread.mode,
@@ -5311,6 +5332,11 @@ export function App() {
     sidebar: sidebarCollapsed ? (nativeSidebar.native ? 0 : 48) : sidebarWidth, holdInPlace, letGo
   });
   const stageOver = Boolean(stage.file) && !stageBeside;
+  const openMark = (mark: FileMark) => {
+    const file = [...outputs, ...messages.flatMap((m) => m.metadata?.outputs ?? [])].findLast((o) => o.id === mark.id);
+    if (file) stage.open(file, null);
+    else showToast("This file is no longer in the hub.");
+  };
   const desktopInspectorOpen = inspectorWanted && !stage.file;
   const { inspectorFiles, pendingTotals, openOutputPreview, previewOpener, handleOpenWorkspaceFile } = useWorkspaceFiles({
     setMarkdownFile, changesRef, openChanges, showToast, activeThreadId, filesThreadId, activeWorkspaceId,
@@ -5876,7 +5902,7 @@ export function App() {
                             field.focus();
                           } },
                           ...calmPlusRows.filter(row => ["tidy", "copy-draft", "context"].includes(row.id)),
-                          ...runningComposerActions(composerRunning, Boolean(activeRunId) && !stopping, Boolean(prompt.trim()) || hasFiles)
+                          ...runningComposerActions(composerRunning, Boolean(activeRunId) && !stopping, Boolean(prompt.trim()) || hasSendable)
                             .map(row => ({ id: row.id, label: row.title, icon: null, disabled: row.disabled, run: () => {
                               if (row.id === "stop") stopGeneration(activeThreadId);
                               else void handleSend(undefined, { steer: true });
@@ -7037,7 +7063,7 @@ export function App() {
                   onJump={jumpToLatest}
                 />
               )}
-              {stageOver && <Suspense fallback={null}><LazyStage stage={stage} over touch={touchOnly || phoneDevice} /></Suspense>}
+              {stageOver && <Suspense fallback={null}><LazyStage stage={stage} over touch={touchOnly || phoneDevice} marks={fileMarks.here} showToast={showToast} /></Suspense>}
             </div>
 
             {/* Composer */}
@@ -7095,6 +7121,7 @@ export function App() {
                     if (item?.files) return void takeBackWithFiles(item);
                     updateQueuedPrompts((prev) => prev.filter((q) => q.id !== chip.id));
                     setPromptForKey(chip.threadId, (current) => (current.trim() ? `${chip.text}\n${current}` : chip.text));
+                    fileMarks.giveBack(chip.threadId, chip.fileMarks);
                     focusNativeComposer();
                     window.requestAnimationFrame(() => composerRef.current?.focus({ preventScroll: true }));
                   }}
@@ -7204,7 +7231,7 @@ export function App() {
                     reason={selectedCapability.reason}
                     signIn={Boolean(selectedCapability.signIn) && blockedClaude}
                     alternatives={readyAlternatives(selectedAgent, capabilityOf)}
-                    note={prompt.trim() || hasFiles ? "Your draft stays here." : undefined}
+                    note={prompt.trim() || hasSendable ? "Your draft stays here." : undefined}
                     onChoose={(engine) => void handleSelectAgent(engine)}
                     onFix={() => openInspector("health")}
                   />
@@ -7212,6 +7239,7 @@ export function App() {
                 {!phoneBar && !blockedClaude && !jobPage && !trayFolds && <HomeSoot.Provider value={homeB}>{renderLivingBuddy()}</HomeSoot.Provider>}
 
                 {nativeComposer && tidyHere && !barAnswer && <TidyRow {...tidyRowProps} state={tidyHere} placement="dock" />}
+                {nativeComposer && !barAnswer && <MarkChips marks={fileMarks.list} placement="dock" onOpen={openMark} onRemove={fileMarks.takeOff} />}
                 {nativeComposer && !barAnswer && missingBytesKey === attachmentStripKey && (
                   <MissingBytesNotice
                     placement="dock"
@@ -7267,7 +7295,7 @@ export function App() {
                     sending={barAnswer ? barAnswer.sending : sending}
                     canSend={barAnswer ? !barAnswer.sending : !awaitingHistory && !blockedClaude && !blockedEngine && !filesBlockedByEngine}
                     disabledReason={!barAnswer && filesBlockedByEngine ? effectiveAttachmentHint?.text : undefined}
-                    hasAttachments={!barAnswer && hasFiles}
+                    hasAttachments={!barAnswer && hasSendable}
                     voiceOff={Boolean(barAnswer)}
                     menu={{
                       agents: (["claude", "codex", "antigravity", "grok"] as const)
@@ -7334,6 +7362,7 @@ export function App() {
                     {...workspaceCopies.handlers}
                     />
                   )}
+                  <MarkChips marks={fileMarks.list} placement="card" onOpen={openMark} onRemove={fileMarks.takeOff} />
                   {missingBytesKey === attachmentStripKey && (
                     <MissingBytesNotice
                       placement="card"
@@ -7395,7 +7424,7 @@ export function App() {
                     onKeyDown={(e) => {
                       const action = composerKeyAction(
                         { key: e.key, metaKey: e.metaKey, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, altKey: e.altKey, isComposing: e.nativeEvent.isComposing },
-                        { running: composerRunning, hasText: Boolean(prompt.trim()), hasAttachments: hasFiles }
+                        { running: composerRunning, hasText: Boolean(prompt.trim()), hasAttachments: hasSendable }
                       );
                       if (!action) return;
                       if (action === "restore-last") {
@@ -7481,7 +7510,7 @@ export function App() {
                         >
                           <Loader2 className="h-4 w-4 motion-safe:animate-spin" />
                         </button>
-                      ) : composerRunning && !(phoneBar && (prompt.trim() || hasFiles)) ? (
+                      ) : composerRunning && !(phoneBar && (prompt.trim() || hasSendable)) ? (
                         <button
                           type="button"
                           disabled={!activeRunId || stopping}
@@ -7498,11 +7527,11 @@ export function App() {
                         <button
                           type="submit"
                           onMouseDown={phoneBar ? e => e.preventDefault() : undefined}
-                          disabled={(!prompt.trim() && !hasFiles) || awaitingHistory || blockedClaude || blockedEngine || filesBlockedByEngine}
+                          disabled={(!prompt.trim() && !hasSendable) || awaitingHistory || blockedClaude || blockedEngine || filesBlockedByEngine}
                           aria-label={phoneBar && composerRunning ? "Queue follow-up" : "Send message"}
                           // Wake the Taptic Engine at touch-down, so the send haptic lands on time.
                           onPointerDown={e => { if (phoneBar && e.isPrimary) e.preventDefault(); prepareHaptic("send"); }}
-                          data-lit={calmThread && (prompt.trim() || hasFiles) && !awaitingHistory && !blockedClaude && !blockedEngine && !filesBlockedByEngine ? "true" : undefined}
+                          data-lit={calmThread && (prompt.trim() || hasSendable) && !awaitingHistory && !blockedClaude && !blockedEngine && !filesBlockedByEngine ? "true" : undefined}
                           className={calmThread ? "calm-send hit-44 press" : "hit-44 inline-flex h-8 w-8 items-center justify-center rounded-full bg-fg text-surface-canvas press hover:opacity-85 disabled:bg-surface-selected disabled:text-fg-3 disabled:opacity-100"}
                         >
                           <ArrowUp className="h-4 w-4" strokeWidth={2.25} />
@@ -7525,7 +7554,7 @@ export function App() {
         <InspectorShell
           open={inspectorWanted}
           covered={Boolean(stage.file)}
-          file={stage.file && stageBeside ? { ...stage.slot, content: <Suspense fallback={null}><LazyStage stage={stage} over={false} /></Suspense> } : null}
+          file={stage.file && stageBeside ? { ...stage.slot, content: <Suspense fallback={null}><LazyStage stage={stage} over={false} marks={fileMarks.here} showToast={showToast} /></Suspense> } : null}
           onSettled={stage.settled}
           width={inspector.width}
           layout={inspectorLayoutMode}

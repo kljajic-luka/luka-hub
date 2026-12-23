@@ -1,26 +1,16 @@
-Files 08 (ADR 0082): pick and point. "Go with Lagoon" and a numbered pin on a picture go along with the next message, so every engine knows which file and which spot is meant. Opus 5.6 high.
+Files 09 (ADR 0082): remove the old cards. The switch `filesInReply`, the three old components and their rows in the UI spec go, so there is one way to show a file. Opus 5.6 medium.
 
-Session title: Files 08 · Pick and point
-Section: 9 · Files
+Session title: Files 09 · Remove old cards
+Section: 7 · Files
 
-Before you start, ask Luka how the files feel on his phone (the question tool, recommended option first). The versions and the before and after wait until he misses them, in a slice of their own.
+Before you start, ask Luka whether he went back to the old cards since Files 07, and how the files and the points feel on his phone, and whether the three real turns of Files 08 may run now (`luka-files-point.md`). Use the question tool, recommended option first. Stop if he went back. Fix what feels wrong before anything is removed.
 
-Start from fresh `origin/main` in a worktree, on a branch named `feat/files-pick-point`. Read ADR 0082, "Open, pick, point", "The stage" and "The iPhone" in `docs/ideas/2026-12-22-files-in-the-thread/README.md`, and try "Pick" and "Point" in `mock.html` there. Then read how a message carries files today (ADR 0064, `docs/MAP.md`), and `useStage.ts`, `Stage.tsx`, `useTouch.ts` and `gesture.ts` in `apps/web/src/features/files/`.
+Start from fresh `origin/main` in a worktree, on a branch named `refactor/files-one-way`. Read ADR 0082 and "How it is built" in `docs/ideas/2026-12-22-files-in-the-thread/README.md`.
 
-1. Failing tests first, on pure functions: what a pick and a pin add to a message (file, version, spot in percent, note), and that a pin on a zoomed or moved picture is the same spot.
-2. Pick, on designs and pictures: "Go with Lagoon" is a chip on the message box. One at a time, and it can be taken off.
-3. Point: a numbered pin where he clicks, with a short note. Escape or a second click takes it off. On a touch screen a held finger sets it, because a tap, a drag and a double tap have a meaning already.
-4. The message carries the file, its version, the spot in percent and a small crop around it. The crop is made from the kept version, never from a file that changed since.
-5. The chips survive what the draft survives: another file, closing the stage, another thread and back, a reload. They leave with the message, also with one that waits in the queue.
-6. The native message bar shows the same chips and can send with nothing else in it.
-7. VoiceOver and the keyboard can pick and point too, without a pointer.
-8. Off is as after Files 01: `apps/web/test/filesOff.test.ts` passes with its fixture unchanged.
-9. One real message with a pin on Claude, Codex and Antigravity, each in a throwaway thread. Ask Luka before the three turns, since they use his subscriptions.
+1. Find who still uses `OutputCard`, `RunOutputs` and `OutputPreviewModal`: Auto Runs, a message without a run, and the inspector may. Give each one the new view, or say why it keeps a part.
+2. Remove the switch `filesInReply` (`grep -rn "filesInReply\|HUB_FILES_IN_REPLY" apps packages ops docs`), `apps/web/test/filesOff.test.ts` and its fixture. The hub's start file sets the switch: a value nobody reads must do no harm.
+3. Old messages keep working: a reply from before Files 01 and one from before slice 04 look right, with a test for each.
+4. Remove the old rows in `docs/ui-spec.md` and the checks in `ops/qa/scripts/` that only looked at the old cards.
+5. Nothing else changes. `files-stage.mjs`, `files-stage-use.mjs`, `files-touch.mjs` and `files-mark.mjs` in `ops/qa/scripts/` pass, and `node ops/qa/iphone-sim.mjs --files` with a simulator of its own (`xcrun simctl create <name> "iPhone 17"`, then `--device <name> --derived <folder>`).
 
-What Files 07 left to build on:
-
-- `gesture.ts` decides what a finger means and `useTouch.ts` only does it. A new gesture starts with a test there.
-- `Zoom` is the picture's scale and its way from the middle of the box, so a spot in percent can be worked out from it and `.file-picture`.
-- `ops/qa/scripts/files-touch.mjs` checks real touch events in Chromium in about 20 seconds, and `node ops/qa/iphone-sim.mjs --files` in the app in about three minutes. Give it a `--device` and `--derived` of your own. The prompt `qa-files-touch` makes the fake Claude write the four files.
-
-Done when a real message with a pin is understood on all three engines and the PR is merged. Next step after merge: Files 09, remove the old cards.
+Done when the three old components are gone and the PR is merged. Then the workstream is finished: archive its sessions and remove the section. Versions and the before and after are a slice of their own, only if Luka misses them.

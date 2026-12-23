@@ -36,7 +36,7 @@ export default async function filesStageUse(qa) {
     await page.sleep(150);
     assert.deepEqual([await shown(), await where()], ["Lagoon", "1 of 27"], "it stops at the first");
     const names = await page.evaluate(`[...document.querySelectorAll("${STAGE} button, ${STAGE} a")].map((el) => [el.getAttribute("aria-label"), el.getAttribute("aria-disabled")].filter(Boolean).join(" "))`);
-    assert.deepEqual(names, ["Previous file true", "Next file", "Download lagoon.png", "More for lagoon.png", "Close preview"]);
+    assert.deepEqual(names, ["Previous file true", "Next file", "Point at a spot in Lagoon", "Go with Lagoon", "More for lagoon.png", "Close preview"]);
     await page.press("Escape");
     await until(gone, "Escape closes");
     await settle();

@@ -286,6 +286,13 @@ describe("the out-of-usage card on a thread", () => {
     expect(view.prompts.codex.endsWith(`The request:\nDo the three steps.\n\n${frame}`)).toBe(true);
   });
 
+  it("offers what he marked in a file too, also when he wrote no words", async () => {
+    const fileMarks = [{ kind: "pick", id: "out-gone", version: 1, title: "Lagoon" }];
+    const { wall, call } = await setup({ firstTurn: { prompt: "", fileMarks } });
+    const { prompts } = (await call("GET", wall)).json;
+    expect(prompts.codex).toMatch(/The request:\n<marked_files>\nI picked "Lagoon" \(version 1\)[\s\S]*<\/marked_files>$/);
+  });
+
   it("sends a waiting request once, one minute after the reset, into the engine's own session", async () => {
     const { db, accounts, claude, thread, failed, wall, call, reset, settle } = await setup();
     const waiting = (await call("POST", `${wall}/wait`)).json;

@@ -97,6 +97,18 @@ describe("a queued follow-up keeps its files (PR 9)", () => {
     expect(again.claude.requests).toHaveLength(1);
   });
 
+  it("keeps what he marked in a file of the thread, and refuses marks it cannot read", async () => {
+    const s = await startServer();
+    const file = await s.upload("a.txt", "alpha");
+    const mac = device(s);
+    const mark = { kind: "pick", id: "out-1", version: 1, title: "Lagoon" };
+    const queued = await mac.queue("q-1", "this one", [file.id], { options: { agent: "claude", fileMarks: [mark] } });
+    expect(queued.body.item).toMatchObject({ options: { fileMarks: [mark] } });
+    expect((await mac.send("q-1")).status).toBe(200);
+    expect(s.claude.requests[0]!.prompt).toMatch(/^this one\n\n<marked_files>\nI picked "Lagoon"[\s\S]*alpha/);
+    expect((await mac.queue("q-2", "x", [file.id], { options: { agent: "claude", fileMarks: [{ kind: "pin" }] } })).status).toBe(400);
+  });
+
   it("goes out once when two devices send it at the same moment", async () => {
     const s = await startServer();
     const file = await s.upload("a.txt", "alpha");

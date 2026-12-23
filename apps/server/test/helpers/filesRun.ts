@@ -51,7 +51,7 @@ export const forgivingTools: ImageTools = {
 };
 
 /** `say` sets the reply, and `context` is what the agent was told. */
-type Work = (dir: string, step: { tool: (detail?: string) => void; say: (text: string) => void; context: string }) => Promise<void>;
+type Work = (dir: string, step: { tool: (detail?: string) => void; say: (text: string) => void; context: string; request: AgentRequest }) => Promise<void>;
 
 /** Claude, whose turn is what a test writes into the run's folder. */
 class WritingAdapter implements AgentAdapter {
@@ -71,7 +71,7 @@ class WritingAdapter implements AgentAdapter {
     const stopped = new Promise<void>((resolve) => req.signal?.addEventListener("abort", () => resolve()));
     const tools: AgentEvent[] = [];
     let text = "Saved";
-    const work = this.work(dir, { context: req.context!, say: (words) => (text = words), tool: (toolDetail) => tools.push({ type: "tool", agent: this.id, text: "Write", toolStatus: toolDetail ? "running" : "done", ...(toolDetail ? { toolDetail } : {}) }) });
+    const work = this.work(dir, { context: req.context!, request: req, say: (words) => (text = words), tool: (toolDetail) => tools.push({ type: "tool", agent: this.id, text: "Write", toolStatus: toolDetail ? "running" : "done", ...(toolDetail ? { toolDetail } : {}) }) });
     let ended = false;
     const end = Promise.race([work, stopped]).finally(() => (ended = true));
     end.catch(() => undefined);
@@ -86,7 +86,7 @@ class WritingAdapter implements AgentAdapter {
 
 export const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-export async function filesHub(opts: { filesInReply?: boolean; imageTools?: ImageTools | null; stillTools?: StillTools | null } = {}) {
+export async function filesHub(opts: { filesInReply?: boolean; imageTools?: ImageTools | null; stillTools?: StillTools | null; claude?: { cliVersion: string; model: string } } = {}) {
   const rootDir = await fs.mkdtemp(path.join(os.tmpdir(), "luka-files-run-"));
   const hubDir = path.join(rootDir, "hub");
   const outside = path.join(rootDir, "outside");
@@ -99,6 +99,7 @@ export async function filesHub(opts: { filesInReply?: boolean; imageTools?: Imag
     projectsRoot: path.join(rootDir, "projects"), extraAllowedRoots: [hubDir], getRemoteAddress: () => "127.0.0.1",
     filesInReply: opts.filesInReply ?? true,
     stillTools: opts.stillTools ?? null,
+    ...(opts.claude ? { resolveAttachmentIdentities: () => ({ claude: opts.claude! }) } : {}),
     attachmentsStorage: { imageTools: opts.imageTools === undefined ? forgivingTools : opts.imageTools }
   });
   const req = (pathname: string, init?: RequestInit) =>
@@ -118,10 +119,10 @@ export async function filesHub(opts: { filesInReply?: boolean; imageTools?: Imag
   const bytes = async (...args: Parameters<typeof content>) => Buffer.from(await (await content(...args)).arrayBuffer());
 
   /** Starts a turn whose files are what `work` writes. */
-  const start = async (work: Work) => {
+  const start = async (work: Work, message: Record<string, unknown> = {}) => {
     adapter.work = work;
     const stream = await req("/api/chat/stream", {
-      method: "POST", body: JSON.stringify({ workspaceId: "global", threadId: thread.id, agent: "claude", prompt: "Make files" })
+      method: "POST", body: JSON.stringify({ workspaceId: "global", threadId: thread.id, agent: "claude", prompt: "Make files", ...message })
     });
     const frames = stream.text();
     const live = async () => (await view()).activeRun?.state.outputs ?? [];

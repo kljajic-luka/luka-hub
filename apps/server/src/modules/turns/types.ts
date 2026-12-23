@@ -6,6 +6,7 @@ import type { InteractiveQuestion } from "../../distill.js";
 import type { LocalPersonaEngine } from "../../personaTurn.js";
 import type { KickoffPlan } from "../../projects.js";
 import type { ResearchService } from "../../research/service.js";
+import type { PreparedMarks } from "../../runFiles/marks.js";
 import type { RunExecutor } from "../../runs.js";
 import type { PreparedTurn, TurnRouteDeps } from "../../turnRouteDeps.js";
 import type { AttachmentRouteDeps } from "../attachments/index.js";
@@ -56,6 +57,7 @@ interface TurnExtras {
     viaBaton: boolean;
     runId?: string;
     files?: PreparedSentAttachments;
+    marks?: PreparedMarks;
   }): Promise<Omit<Extract<Awaited<ReturnType<TurnRouteDeps["startPersonaChatTurn"]>>, { duplicate: null }>, "duplicate">>;
   startResearchDecisionTurn(runId: string): Promise<"started" | "busy" | "skipped">;
   syncKickoffStateFromReply(opts: {

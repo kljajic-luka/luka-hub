@@ -6,6 +6,7 @@ import type { SharedRouteDeps } from "../../infra/context.js";
 import { HttpError, readJsonBody, readOptionalString } from "../../infra/http.js";
 import { personaModelPick } from "../../personaTurn.js";
 import type { TurnRouteDeps } from "../../turnRouteDeps.js";
+import { readFileMarks } from "../../runFiles/turnMarks.js";
 
 /** Follow-ups with files that wait for the running turn (ADR 0064), and a thread's live run. */
 export function registerFollowUpRoutes(
@@ -46,6 +47,7 @@ export function registerFollowUpRoutes(
     const handoffOverrideMarkdown = readHandoffOverride(raw.handoffOverrideMarkdown);
     const heavySendApproval = readOptionalString(body.heavySendApproval ?? raw.heavySendApproval, "heavySendApproval");
     const secretApprovals = readPictureSecretApprovals(body.pictureSecretApprovals ?? raw.pictureSecretApprovals);
+    const fileMarks = readFileMarks(raw.fileMarks);
     const options = {
       agent,
       persona: word(raw.persona),
@@ -53,6 +55,7 @@ export function registerFollowUpRoutes(
       provenance: isTurnProvenance(raw.provenance) ? raw.provenance : undefined,
       tidyFrame: coerceTidyFrameChoice(raw.tidyFrame) ?? undefined,
       tidyFrameShown: word(raw.tidyFrameShown),
+      ...(fileMarks.length ? { fileMarks } : {}),
       handoffIntent,
       handoffOverrideMarkdown,
       ...(heavySendApproval ? { heavySendApproval } : {}),

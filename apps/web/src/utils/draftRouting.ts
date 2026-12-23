@@ -102,6 +102,8 @@ export interface SendIntent {
   text: string;
   /** File ids, in order. */
   fileIds: readonly string[];
+  /** What he marked in files, as `fileMarksKey` says it. Not set: nothing. */
+  marks?: string;
   agent: string;
 }
 
@@ -134,11 +136,11 @@ export interface SendIds {
 }
 
 function samePayload(a: SendIntent, b: SendIntent): boolean {
-  return a.workspaceId === b.workspaceId && a.text === b.text && a.agent === b.agent && a.fileIds.join("\n") === b.fileIds.join("\n");
+  return a.workspaceId === b.workspaceId && a.text === b.text && a.agent === b.agent && a.marks === b.marks && a.fileIds.join("\n") === b.fileIds.join("\n");
 }
 
 /**
- * The ids for a send. The same words, files and engine as a send whose answer was lost reuse its
+ * The ids for a send. The same words, files, marks and engine as a send whose answer was lost reuse its
  * ids. Different ones get a new send id, but a thread already made for this draft is still used,
  * so a draft never makes two threads; the earlier send is then checked before this one goes.
  */

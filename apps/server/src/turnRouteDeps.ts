@@ -4,7 +4,7 @@ import type {
   ContextBundleResult, ContextWindowUsage, EffortLevel, ExecutionMode, FileChangeSummary, GrokBotAdapter,
   GrokPersonaMeta, GrokTranscriptMode, HandoffIntentMode, LayeredContextStore, MessageAttachmentReceipt,
   ModelSelection, PersonaEngine, PersonaEntry, PlanTodoItem, QueuedFollowUp, RoleCard, RouteDecision,
-  RunSummaryData, TidyFrameChoice, TidyFrameContext, TurnRequestUsage, UsageSignal
+  FileMark, RunSummaryData, TidyFrameChoice, TidyFrameContext, TurnRequestUsage, UsageSignal
 } from "@luka-ai-hub/core";
 import type { Context } from "hono";
 import type {
@@ -41,6 +41,7 @@ import type { KickoffPlanMeta } from "./projects.js";
 import type { QuotaClock, QuotaJob } from "./quotaClock.js";
 import type { QuotaKickoff } from "./quotaKickoff.js";
 import type { SessionRetroResult } from "./retro.js";
+import type { PreparedMarks } from "./runFiles/marks.js";
 import type { RunFiles } from "./runFiles/service.js";
 import type { RunManager, RunSnapshot } from "./runs.js";
 import type { ThreadNameEvent } from "./threadNaming.js";
@@ -255,7 +256,8 @@ export interface TurnRouteDeps {
     clientSendId: string | undefined,
     promptText: string,
     items: readonly AttachmentSendItemInput[],
-    questionReply?: { messageId?: string }
+    questionReply?: { messageId?: string },
+    marks?: readonly FileMark[]
   ) => ChatSendRecord | null;
   followUpGone: () => AttachmentStorageError;
   followUpHold: (item: QueuedFollowUp) => string | null;
@@ -509,6 +511,8 @@ export interface TurnRouteDeps {
     /** Tidy up's frame (ADR 0061): follows his words to the persona, never saved as his words. */
     tidyFrame?: TidyFrameChoice | null;
     files?: PreparedSentAttachments;
+    /** What he marked in files (ADR 0082 slice 08). */
+    marks?: PreparedMarks;
     runId: string;
     origin: TurnOrigin;
   }) => Promise<{
@@ -550,7 +554,7 @@ export interface TurnRouteDeps {
     path: string;
   }, agent: string, choice: TidyFrameChoice | null) => Promise<TidyFrameContext>;
   tidyIndexFor: (workspace: { id: string; kind: string; path: string; }) => Promise<TidyIndex | null>;
-  turnAttachmentFields: (files: PreparedSentAttachments | undefined) => {
+  turnAttachmentFields: (files: PreparedSentAttachments | undefined, marks?: PreparedMarks) => {
     promptOverStdin?: true;
     images?: PreparedSentAttachments["images"];
   };

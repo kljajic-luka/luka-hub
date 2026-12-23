@@ -3,6 +3,7 @@ import type { HeavySendPromptState } from "../../components/composer/AttachmentR
 import type { AttachmentDraftRecord, AttachmentImageSize, AttachmentPictureMode } from "@luka-ai-hub/core/attachments";
 import { filesToSend, isTakenElsewhere, joinDraftTexts, putTilesFirst, tilesFromReceipts, type QueuedPrompt } from "../../utils/followUps.ts";
 import { removeSentTiles, type AttachmentSendFiles } from "../../utils/attachmentSend.ts";
+import type { FileMark } from "@luka-ai-hub/core/fileMarks";
 import type { ThreadMode, ThreadRecord, WorkspaceKind, WorkspaceWithMeta } from "../../types.ts";
 import { newTileId, updateStripMapForKey, type FlushedDraft } from "./stripMap.ts";
 import { getOrCreateAttachmentDeviceId } from "../../utils/attachmentDraftSync.ts";
@@ -19,6 +20,8 @@ interface UseAttachmentQueueInputs {
   attachmentStripKey: string;
   flushDraftForSend: (key: string, text: string) => Promise<FlushedDraft>;
   updateQueuedPrompts: (update: (current: QueuedPrompt[]) => QueuedPrompt[]) => void;
+  /** What he marked in files goes with the message, and comes back with it. */
+  marks: { sent: (thread: string, marks: readonly FileMark[]) => void; giveBack: (thread: string, marks: readonly FileMark[] | undefined) => void };
   setPromptForKey: (key: string, nextVal: string | ((cur: string) => string)) => void;
   attachmentStripsRef: RefObject<Record<string, AttachmentStripState>>;
   setAttachmentStripsByKey: (value: SetStateAction<Record<string, AttachmentStripState>>) => void;
@@ -60,7 +63,7 @@ interface UseAttachmentQueueInputs {
   loadWorkspaceDetails: (wsId: string, threadId?: string | null, wsKindHint?: WorkspaceKind, opts?: { onlyIfStale?: boolean; }) => Promise<void>;
 }
 
-export function useAttachmentQueue({ attachmentStripKey, flushDraftForSend, updateQueuedPrompts, setPromptForKey, attachmentStripsRef, setAttachmentStripsByKey, settleTakenDraft, joinServerDraft, showToast, dropFollowUp, finishSentDraft, runsByThreadRef, stopGeneration, goneFollowUpsRef, scheduleAttachmentDraftSync, setHeavySendPrompt, attachmentStripHandlers, handleSendRef, loadThreadMessages, attachmentSyncTimersRef, hydratedAttachmentDraftKeysRef, attachmentDraftTargetRef, attachmentPromptKeyRef, attachmentDraftRevisionRef, setPictureSecretApprovals, composerRef, draftKeyRef, activeThreadIdRef, workspaces, activeWorkspaceIdRef, tidyRef, sendingKeysRef, pendingSendsRef, voiceDraftKeyRef, draftsByThreadRef, activeStripKeyRef, selectedAgentByThreadRef, setDraftsByThread, setSelectedAgentByThread, setActiveWorkspaceId, loadWorkspaceDetails }: UseAttachmentQueueInputs) {
+export function useAttachmentQueue({ attachmentStripKey, flushDraftForSend, updateQueuedPrompts, marks, setPromptForKey, attachmentStripsRef, setAttachmentStripsByKey, settleTakenDraft, joinServerDraft, showToast, dropFollowUp, finishSentDraft, runsByThreadRef, stopGeneration, goneFollowUpsRef, scheduleAttachmentDraftSync, setHeavySendPrompt, attachmentStripHandlers, handleSendRef, loadThreadMessages, attachmentSyncTimersRef, hydratedAttachmentDraftKeysRef, attachmentDraftTargetRef, attachmentPromptKeyRef, attachmentDraftRevisionRef, setPictureSecretApprovals, composerRef, draftKeyRef, activeThreadIdRef, workspaces, activeWorkspaceIdRef, tidyRef, sendingKeysRef, pendingSendsRef, voiceDraftKeyRef, draftsByThreadRef, activeStripKeyRef, selectedAgentByThreadRef, setDraftsByThread, setSelectedAgentByThread, setActiveWorkspaceId, loadWorkspaceDetails }: UseAttachmentQueueInputs) {
   async function queueWithFiles(
     item: QueuedPrompt & { files: AttachmentSendFiles; mode: ThreadMode },
     promptText: string,
@@ -73,12 +76,14 @@ export function useAttachmentQueue({ attachmentStripKey, flushDraftForSend, upda
     const saving = flushDraftForSend(key, promptText);
     updateQueuedPrompts((prev) => [...prev, { ...item, keep: "saving" }]);
     setPromptForKey(threadId, "");
+    marks.sent(threadId, item.fileMarks ?? []);
     const sent = new Set(files.receipts.map((r) => r.clientItemId ?? ""));
     updateStripMapForKey(key, (cur) => removeSentTiles(cur, sent), attachmentStripsRef, setAttachmentStripsByKey);
     const putBack = () => {
       updateQueuedPrompts((prev) => prev.filter((q) => q.id !== id));
       updateStripMapForKey(key, (cur) => putTilesFirst(cur, tilesFromReceipts(files.receipts, newTileId)), attachmentStripsRef, setAttachmentStripsByKey);
       setPromptForKey(threadId, (here) => joinDraftTexts(promptText, here));
+      marks.giveBack(threadId, item.fileMarks);
     };
     const taken = async (draft: AttachmentDraftRecord | null) => {
       updateQueuedPrompts((prev) => prev.filter((q) => q.id !== id));
@@ -101,6 +106,7 @@ export function useAttachmentQueue({ attachmentStripKey, flushDraftForSend, upda
       options: {
         agent: item.agent, persona: item.persona, mode: item.mode, provenance: item.provenance,
         tidyFrame: item.tidyFrame, tidyFrameShown: item.tidyFrameShown,
+        ...(item.fileMarks?.length ? { fileMarks: item.fileMarks } : {}),
         handoffIntent: item.handoffIntent, handoffOverrideMarkdown: item.handoffOverrideMarkdown,
         ...(heavySendApproval ? { heavySendApproval } : {}),
         ...(secretApprovals?.length ? { pictureSecretApprovals: secretApprovals } : {})
@@ -212,6 +218,7 @@ export function useAttachmentQueue({ attachmentStripKey, flushDraftForSend, upda
           // Gone already (a lost answer, or the other device): its words may be here too.
           !current.trim() || (!back.item && current.includes(item.text)) ? current || item.text : `${item.text}\n${current}`);
       }
+      marks.giveBack(threadId, item.fileMarks);
       scheduleAttachmentDraftSync(threadId);
       focusNativeComposer();
       window.requestAnimationFrame(() => composerRef.current?.focus({ preventScroll: true }));

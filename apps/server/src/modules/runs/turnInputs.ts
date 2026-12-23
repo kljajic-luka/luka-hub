@@ -1,5 +1,5 @@
 import {
-  ATTACHMENT_MAX_FILES_PER_MESSAGE, type AttachmentSendItemInput, CODEX_DEFAULT_MODEL, type ExecutionMode,
+  ATTACHMENT_MAX_FILES_PER_MESSAGE, type AttachmentSendItemInput, CODEX_DEFAULT_MODEL, type ExecutionMode, type FileMark,
   getEngineImageProfile, isAttachmentEngineId, isValidPreThreadKey, type MessageAttachmentReceipt,
   type QueuedFollowUp, resolveImageDeliveryStrategy
 } from "@luka-ai-hub/core";
@@ -13,9 +13,11 @@ import {
 import { AttachmentStorageError } from "../../attachments/storage.js";
 import type { ChatSendRecord, ThreadRecord, WorkspaceRecord } from "../../db.js";
 import type { InteractiveQuestion } from "../../distill.js";
+import { fileMarksKey } from "@luka-ai-hub/core/fileMarks";
 import { checkAnswers, formatAnswerReply } from "@luka-ai-hub/core/questionAnswers";
 import type { SharedRouteDeps } from "../../infra/context.js";
 import { HttpError } from "../../infra/http.js";
+import type { PreparedMarks } from "../../runFiles/marks.js";
 import type { TurnOrigin, TurnRouteDeps } from "../../turnRouteDeps.js";
 import { engineName } from "../../usage/quotaWall.js";
 import { resolveChatRoute, resolveGrokAgentInput, resolvePersonaTarget } from "./agentRouting.js";
@@ -140,11 +142,12 @@ export function createTurnInputs(
     };
   }
 
-  function turnAttachmentFields(files: PreparedSentAttachments | undefined) {
-    if (!files) return {};
+  function turnAttachmentFields(files: PreparedSentAttachments | undefined, marks?: PreparedMarks) {
+    const images = [...(files?.images ?? []), ...(marks?.images ?? [])];
+    if (!files && images.length === 0) return {};
     return {
       promptOverStdin: true as const,
-      ...(files.images.length > 0 ? { images: files.images } : {})
+      ...(images.length > 0 ? { images } : {})
     };
   }
 
@@ -278,7 +281,8 @@ export function createTurnInputs(
     clientSendId: string | undefined,
     promptText: string,
     items: readonly AttachmentSendItemInput[],
-    questionReply?: { messageId?: string }
+    questionReply?: { messageId?: string },
+    marks: readonly FileMark[] = []
   ): ChatSendRecord | null {
     const earlier = thread ? db.getChatSendIdempotency(thread.id, clientSendId) : null;
     const message = earlier ? db.getMessage(earlier.userMessageId) : null;
@@ -287,7 +291,8 @@ export function createTurnInputs(
     const same = questionReply
       ? message.metadata?.questionReplyTo === questionReply.messageId
       : message.content === promptText && !message.metadata?.questionReplyTo;
-    if (!same || sentIds.join() !== items.map((i) => i.attachmentId).join()) {
+    const sentMarks = (message.metadata?.fileMarks as PreparedMarks["kept"] | undefined)?.marks ?? [];
+    if (!same || fileMarksKey(sentMarks) !== fileMarksKey(marks) || sentIds.join() !== items.map((i) => i.attachmentId).join()) {
       throw new HttpError(409, "This send id was already used for another message");
     }
     return earlier;

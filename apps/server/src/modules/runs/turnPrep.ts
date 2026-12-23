@@ -1,4 +1,4 @@
-import type { AttachmentSendItemInput, GrokBatonContext, GrokPersonaMeta, LayeredContextStore, PersonaEntry } from "@luka-ai-hub/core";
+import type { AttachmentSendItemInput, FileMark, GrokBatonContext, GrokPersonaMeta, LayeredContextStore, PersonaEntry } from "@luka-ai-hub/core";
 import { isAccountAgent } from "../../accounts.js";
 import { assertHeavySendApproved } from "../../attachments/send.js";
 import { buildBatonAugmentationHint } from "../../baton.js";
@@ -9,6 +9,7 @@ import { HttpError } from "../../infra/http.js";
 import { personaModelPick, personaRepliesSince } from "../../personaTurn.js";
 import type { PreparedTurn, TurnRouteDeps } from "../../turnRouteDeps.js";
 import { resolvePersonaMeta } from "./agentRouting.js";
+import { prepareTurnMarks } from "../../runFiles/turnMarks.js";
 
 /** A send, as `POST /api/chat` and `POST /api/chat/stream` both read it. */
 interface SendInput {
@@ -22,13 +23,13 @@ interface SendInput {
   attachmentInputs: AttachmentSendItemInput[];
 }
 
-/** Who answers a send, and its files prepared for that engine (ADR 0064). */
+/** Who answers a send, with its files (ADR 0064) and marks (ADR 0082) prepared for that engine. */
 export async function resolveSend(
   {
-    adapterMap, prepareTurnFiles, resolvePictureDeliveryPolicy, resolveTurnAgentRoute, resolveTurnExecutionMode, selectionForTurn
+    adapterMap, prepareTurnFiles, resolvePictureDeliveryPolicy, resolveTurnAgentRoute, resolveTurnExecutionMode, runFiles, selectionForTurn
   }: TurnRouteDeps,
-  { workspace, store, thread, promptText, agent, persona, skipMentions, requestedMode, readOnly, attachmentInputs, secretApprovals }:
-    SendInput & { agent?: string; persona?: string; skipMentions: boolean; secretApprovals: string[] }
+  { workspace, store, thread, promptText, agent, persona, skipMentions, requestedMode, readOnly, attachmentInputs, secretApprovals, fileMarks = [] }:
+    SendInput & { agent?: string; persona?: string; skipMentions: boolean; secretApprovals: string[]; fileMarks?: readonly FileMark[] }
 ) {
   const resolved = await resolveTurnAgentRoute({
     workspace,
@@ -42,7 +43,7 @@ export async function resolveSend(
   const personaEngine = resolved.personaTarget?.engine;
   const localPersonaEngine = personaEngine && personaEngine !== "grok" ? personaEngine : null;
   const previewAdapter = isAccountAgent(resolved.engine) ? adapterMap.get(resolved.engine) : undefined;
-  const picturePolicy = attachmentInputs.length > 0
+  const picturePolicy = attachmentInputs.length > 0 || fileMarks.some((mark) => mark.kind === "pin")
     ? await resolvePictureDeliveryPolicy({
         engine: resolved.engine,
         executionMode: resolveTurnExecutionMode({
@@ -61,7 +62,8 @@ export async function resolveSend(
       })
     : undefined;
   const files = await prepareTurnFiles(thread, workspace, attachmentInputs, { picturePolicy });
-  return { resolved, files };
+  const marks = await prepareTurnMarks(runFiles, { marks: fileMarks, thread, engine: resolved.engine, policy: picturePolicy, files });
+  return { resolved, files, marks };
 }
 
 /** The coding agent or Grok persona that runs the turn, and where it runs. */

@@ -170,3 +170,46 @@ describe.skipIf(!canDrawPictures)("a poster of a design, on macOS only (needs We
     expect([loop, hog, empty]).toEqual([{ ok: false, reason: "too_heavy" }, { ok: false, reason: "too_heavy" }, { ok: false, reason: "malformed" }]);
   }, 40_000);
 });
+
+describe.skipIf(!canDrawPictures)("a crop around a pin, on macOS only (needs ImageIO)", () => {
+  const RED = [255, 0, 0];
+  const BLUE = [0, 90, 200];
+  const crop = async (body: Buffer, x: number, y: number, points: Array<[number, number]>) => {
+    const answer = await macStillTools()!.crop!(await saved(body), { x, y }, signal);
+    if (!answer.ok) throw new Error(`No crop: ${answer.reason}`);
+    const seen = inspectPicture(Buffer.from(answer.data, "base64"), points as never) as { width: number; height: number; at: number[][] };
+    expect([seen.width, seen.height]).toEqual([answer.width, answer.height]);
+    return { ...answer, at: seen.at };
+  };
+
+  it.concurrent("shows the spot in its middle, with a ring that leaves the spot free", async ({ expect }) => {
+    const board = drawPicture({ width: 2000, height: 1000, boxes: [[0, 0, 1000, 1000, RED], [1000, 0, 1000, 1000, BLUE]] });
+    const cut = await crop(board, 75, 50, [[0.5, 0.5], [0.05, 0.05], [0.55, 0.5]]);
+    // Two fifths of the short side, at its own size.
+    expect([cut.width, cut.height]).toEqual([400, 400]);
+    expect(near(cut.at[0], BLUE) && near(cut.at[1], BLUE)).toBe(true);
+    expect(near(cut.at[2], BLUE)).toBe(false);
+  }, 30_000);
+
+  it.concurrent("stays inside the picture at a corner", async ({ expect }) => {
+    const board = drawPicture({ width: 2000, height: 1000, boxes: [[0, 0, 2000, 1000, BLUE], [0, 0, 60, 60, RED]] });
+    const cut = await crop(board, 0.5, 1, [[0.025, 0.025], [0.9, 0.9]]);
+    expect([cut.width, cut.height]).toEqual([400, 400]);
+    expect(near(cut.at[0], RED) && near(cut.at[1], BLUE)).toBe(true);
+  }, 30_000);
+
+  it.concurrent("of a photo on its side is cut where he saw the spot", async ({ expect }) => {
+    // Red in the top left of the saved pixels, which is the top right once it stands upright.
+    const photo = withExif(drawPicture({ type: "jpeg", width: 1800, height: 1200, boxes: [[0, 0, 300, 300, RED]] }), 6);
+    const cut = await crop(photo, 90, 5, [[0.9, 0.4], [0.1, 0.9]]);
+    expect(near(cut.at[0], RED) && near(cut.at[1], [255, 255, 255])).toBe(true);
+  }, 30_000);
+
+  it.concurrent("of a huge picture is small, and of a tiny one is all of it", async ({ expect }) => {
+    const huge = await crop(drawPicture({ width: 6000, height: 5000, boxes: [[2900, 2400, 200, 200, RED]] }), 50, 50, [[0.5, 0.5]]);
+    expect([huge.width, huge.height]).toEqual([768, 768]);
+    expect(near(huge.at[0], RED)).toBe(true);
+    const tiny = await crop(png(2, 32, 24), 50, 50, []);
+    expect([tiny.width, tiny.height]).toEqual([32, 24]);
+  }, 60_000);
+});

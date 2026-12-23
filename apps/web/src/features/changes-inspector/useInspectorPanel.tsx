@@ -16,7 +16,7 @@ import { contextBreakdown, feedbackPrompt, filesReadTokens, loadedMemoryFiles } 
 import { itemMatchesScope, resolveInspectorEscape, restoreReturnPoint, type InspectorItemTarget, type InspectorReturnPoint } from "../../utils/inspectorSource.ts";
 import { scopeKey } from "../../utils/fileScope.ts";
 import { LazyContextDetail } from "./lazy.ts";
-import { attachmentSendLabel } from "../../utils/attachmentSend.ts";
+import { sentMessageLabel } from "../../utils/attachmentSend.ts";
 import { InspectorPanel } from "../../components/InspectorPanel.tsx";
 import { cancelRun, fetchTelemetry, getSavedToken, setSavedToken, type ThreadStatusView } from "../../api.ts";
 import type { AuthIdentity, BrainSyncResult, BrainSyncStatus, ContextPayload, DecisionRecord, LessonRecord, ReviewItemRecord, RoleSourceView, RunOutputRecord, RunSnapshot, TelemetryPayload, ThreadMessage, ThreadRecord, WorkspaceWithMeta } from "../../types.ts";
@@ -225,7 +225,7 @@ export function useInspectorPanel({ activeWorkspace, activeThread, selectedAgent
     const titles = new Map<string, string>();
     let prompt: string | null = null;
     for (const m of messages) {
-      if (m.role === "user") prompt = (m.content || attachmentSendLabel(m.metadata?.attachments ?? [])).split("\n")[0]!.trim().slice(0, 80);
+      if (m.role === "user") prompt = sentMessageLabel(m).split("\n")[0]!.trim().slice(0, 80);
       else if (prompt) titles.set(m.id, prompt);
     }
     return titles;

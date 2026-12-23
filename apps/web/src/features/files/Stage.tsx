@@ -4,18 +4,29 @@ import { useContext, useEffect, useRef, type CSSProperties } from "react";
 import { OutputView } from "../../components/OutputView.tsx";
 import { OutputDelete } from "../../utils/outputCollections.ts";
 import { FAMILY, number } from "./families.ts";
-import { Swipe } from "./Swipe.tsx";
+import { Picture, Swipe } from "./Swipe.tsx";
+import type { MarksHere } from "./useFileMarks.ts";
+import { usePointing } from "./usePointing.tsx";
 import { typing, type useStage } from "./useStage.ts";
 
 /**
  * The open file with the way to the others. `over`: over the thread, with the title bar and the
  * message box around it. `touch`: fingers go through the files, and what they need is in `Swipe`.
  */
-export function Stage({ stage, over, touch = false }: { stage: ReturnType<typeof useStage>; over: boolean; touch?: boolean }) {
+export function Stage({ stage, over, touch = false, marks, showToast }: {
+  stage: ReturnType<typeof useStage>; over: boolean; touch?: boolean;
+  /** What he marked for his next message. Null: this thread's message box takes no marks. */
+  marks: MarksHere | null; showToast: (message: string) => void;
+}) {
   const { file, files, at, click, step, close, escape } = stage;
   const remove = useContext(OutputDelete);
   const body = useRef<HTMLDivElement>(null);
   const root = useRef<HTMLDivElement>(null);
+
+  const pointing = usePointing({ file, marks, touch, body, showToast });
+  // The view has its own Escape, for the question before a delete. A point comes first.
+  const inView = useRef<(() => boolean) | null>(null);
+  escape.current = () => pointing.escape() || Boolean(inView.current?.());
 
   useEffect(() => {
     if (!typing()) body.current?.focus({ preventScroll: true });
@@ -38,9 +49,10 @@ export function Stage({ stage, over, touch = false }: { stage: ReturnType<typeof
       style={file.tint ? { "--tint": file.tint } as CSSProperties : undefined} className="file-stage">
       <p role="status" className="sr-only">{said}</p>
       {touch && <div className="file-ground" />}
-      <OutputView output={file} onClose={() => close("close")} onDelete={remove} escape={escape}
+      <OutputView output={file} onClose={() => close("close")} onDelete={remove} escape={inView} lead={pointing.buttons}
+        picture={file.kind === "image" ? <div className="file-mat"><Picture key={file.id} file={file} here pointing={pointing} /></div> : undefined}
         body={{ ref: body, label: said, className: "file-stage-body" }}
-        frame={touch ? (words) => <Swipe stage={stage} root={root} body={body} said={said}>{words}</Swipe> : undefined}
+        frame={touch ? (words) => <Swipe stage={stage} root={root} body={body} said={said} pointing={pointing}>{words}</Swipe> : undefined}
         nav={where && (
           <div className="file-stage-nav">
             {beside(-1)}

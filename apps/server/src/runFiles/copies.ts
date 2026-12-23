@@ -99,10 +99,40 @@ export async function findCopy(hubDir: string, output: OutputRef, version: numbe
 
 export const findStill = (hubDir: string, output: OutputRef, version: number) => findCopy(hubDir, output, stillName(version));
 
-/** Removes some versions of a file with their small pictures, or all of them. */
+/** What an agent opens (ADR 0082 slice 08) lies beside the versions, under a name it can read. */
+const sentName = (version: number, name: string) => `${version}-${name}`;
+export const versionFolder = (hubDir: string, output: OutputRef) => path.join(versionsDir(hubDir, output.runId), output.id);
+
+/** Makes a file for an agent from a kept version. Null: there is no such version. */
+export async function sentCopy(hubDir: string, output: OutputRef, version: number, name: string, make: (from: string, to: string) => Promise<boolean>): Promise<string | null> {
+  const from = await findCopy(hubDir, output, version);
+  if (!from) return null;
+  const file = path.join(versionsDir(hubDir, output.runId), `.${randomUUID()}`);
+  try {
+    if (!(await make(from, file))) return null;
+    placeCopy(hubDir, output, sentName(version, name), { path: file });
+    return path.join(versionFolder(hubDir, output), sentName(version, name));
+  } finally {
+    await fs.rm(file, { force: true });
+  }
+}
+
+export const findSentCopy = (hubDir: string, output: OutputRef, version: number, name: string) => findCopy(hubDir, output, sentName(version, name));
+
+/** The version under the file's own name. Taken anew for each message, since an agent may have written to the last one. */
+export const namedCopy = (hubDir: string, output: OutputRef, version: number, filename: string) =>
+  sentCopy(hubDir, output, version, filename, async (from, to) => {
+    await fs.copyFile(from, to, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE);
+    return true;
+  });
+
+/** Removes some versions of a file with their small pictures and what agents opened, or all of them. */
 export async function dropCopies(hubDir: string, output: OutputRef, versions?: readonly number[]): Promise<void> {
   const dir = path.join(versionsDir(hubDir, output.runId), output.id);
-  const gone = versions ? versions.flatMap((version) => [String(version), stillName(version)]).map((name) => path.join(dir, name)) : [dir];
+  const sent = versions ? await fs.readdir(dir).catch(() => []) : [];
+  const gone = versions
+    ? versions.flatMap((version) => [String(version), stillName(version), ...sent.filter((name) => name.startsWith(sentName(version, "")))]).map((name) => path.join(dir, name))
+    : [dir];
   await Promise.all(gone.map((file) => fs.rm(file, { recursive: true, force: true })));
 }
 
