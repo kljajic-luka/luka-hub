@@ -12,6 +12,7 @@
     "./attachments": { "types": "./dist/attachments.d.ts", "default": "./dist/attachments.js" },
     "./runOutputs": { "types": "./dist/runOutputs.d.ts", "default": "./dist/runOutputs.js" },
     "./tidyFrame": { "types": "./dist/tidyFrame.d.ts", "default": "./dist/tidyFrame.js" },
+    "./fileMarks": { "types": "./dist/fileMarks.d.ts", "default": "./dist/fileMarks.js" },
     "./questionAnswers": { "types": "./dist/questionAnswers.d.ts", "default": "./dist/questionAnswers.js" },
     ".": {
       "types": "./dist/index.d.ts",

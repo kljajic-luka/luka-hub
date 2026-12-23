@@ -158,6 +158,19 @@ describe("persona turns on local engines", () => {
     expect(asked.metadata?.tidyFrame).toEqual({ kind: "review", ambition: "solid", text: frame });
   });
 
+  it("hands a persona what he marked in a file, and keeps it out of the saved words", async () => {
+    const { db, claude, createThread, chat } = await startServer();
+    const thread = await createThread({ activeAgent: "antigravity" });
+    const output = db.addRunOutput({
+      runId: "run-marks", workspaceId: thread.workspaceId, threadId: thread.id, messageId: null, agent: "claude", kind: "image",
+      filename: "lagoon.png", relPath: "lagoon.png", title: "Lagoon", mimeType: "image/png", sizeBytes: 1, previewText: null
+    });
+    await chat(thread.id, { agent: "antigravity", prompt: "@critic this one?", fileMarks: [{ kind: "pick", id: output.id, version: 1, title: "Lagoon" }] });
+    expect(claude.requests[0].prompt).toMatch(/this one\?\n\n<marked_files>\nI picked "Lagoon"/);
+    const asked = db.listMessages(thread.id).find((m) => m.role === "user")!;
+    expect([asked.content, asked.metadata?.fileMarks]).toMatchObject(["@critic this one?", { marks: [{ kind: "pick", id: output.id }] }]);
+  });
+
   it("keeps @grok- mentions on Grok Bot and honours a thread pinned to Grok Bot", async () => {
     const { claude, webhooks, post, createThread, chat } = await startServer();
     const thread = await createThread();

@@ -33,6 +33,8 @@ export interface ChatStreamBody {
    * from the fixed lines, follows his words to the agent and is kept on the message.
    */
   tidyFrame?: unknown;
+  /** What he marked in files of this thread (ADR 0082): which file, version and spot. The lines are written here. */
+  fileMarks?: unknown;
   projectStart?: unknown;
   /** Files of this turn, by id and in order (ADR 0064). Never their contents. */
   attachments?: unknown;
@@ -74,7 +76,7 @@ export function takeQueuedFollowUp(
   Object.assign(body, {
     prompt: item.text, attachments: sendItems,
     agent: options.agent, persona: options.persona, mode: options.mode, provenance: options.provenance,
-    tidyFrame: options.tidyFrame, handoffIntent: options.handoffIntent, handoffOverrideMarkdown: options.handoffOverrideMarkdown,
+    tidyFrame: options.tidyFrame, fileMarks: options.fileMarks, handoffIntent: options.handoffIntent, handoffOverrideMarkdown: options.handoffOverrideMarkdown,
     heavySendApproval: options.heavySendApproval,
     pictureSecretApprovals: options.pictureSecretApprovals,
     clientSendId: item.id, observedQuestionId: null, workspaceId: home.workspaceId,

@@ -6,6 +6,7 @@ import {
 import type { MessageRecord } from "../../db.js";
 import { invalidateGitCache } from "../../git.js";
 import type { SharedRouteDeps } from "../../infra/context.js";
+import type { PreparedMarks } from "../../runFiles/marks.js";
 import { CiObserver } from "../../integration/ciObserver.js";
 import { createRunNarrator } from "../../narrator.js";
 import { type RunExecutor, upsertRunActivity } from "../../runs.js";
@@ -16,9 +17,10 @@ export interface ChatTurn extends PreparedTurn {
   route: NonNullable<Awaited<ReturnType<TurnRouteDeps["resolveTurnAgentRoute"]>>["route"]>;
   personaMeta: AgentResponse["persona"];
   promptText: string;
-  /** His words, then Tidy up's frame, then the files. */
+  /** His words, then Tidy up's frame, what he marked and the files. */
   agentPrompt: string;
   files: Parameters<TurnRouteDeps["releaseTurnFiles"]>[1];
+  marks: PreparedMarks | undefined;
   grokThread: ReturnType<TurnRouteDeps["grokThreadFields"]> | undefined;
   grokBatonContext: GrokBatonContext | undefined;
   userMessage: MessageRecord | null;
@@ -38,7 +40,7 @@ export async function streamChatTurn(
 ) {
   const {
     route, personaMeta, handoff, savedSelection, target, adapter, workspace, streamRunId, promptText, agentPrompt,
-    files, context, grokThread, grokBatonContext, savedConversationId, resumeFallbackContext, toolEvidence,
+    files, marks, context, grokThread, grokBatonContext, savedConversationId, resumeFallbackContext, toolEvidence,
     currentRunId
   } = turn;
   const tracking = adapter.stub ? null : runFiles.track({ runId: streamRunId, workspaceId: workspace.id, threadId: target.activeThread?.id ?? null, agent: adapter.id }, emitRaw);
@@ -150,7 +152,7 @@ export async function streamChatTurn(
     for await (const ev of adapter.stream({
       ...savedSelection,
       prompt: agentPrompt,
-      ...turnAttachmentFields(files),
+      ...turnAttachmentFields(files, marks),
       context,
       ...grokThread,
       ...(grokBatonContext ? { baton: grokBatonContext } : {}),
@@ -162,7 +164,7 @@ export async function streamChatTurn(
       workspaceName: workspace.name,
       threadId: target.activeThread?.id,
       gitIdentity: target.gitIdentity,
-      ...(handoff ? { addDirs: [handoff.dir] } : {}),
+      ...(handoff || marks ? { addDirs: [...(handoff ? [handoff.dir] : []), ...(marks?.dirs ?? [])] } : {}),
       signal
     })) {
       if (handoff) toolEvidence.record(ev);

@@ -241,7 +241,8 @@ export function registerHomeActionRoutes<E extends Env>(app: Hono<E>, deps: Home
       explicitTarget: true,
       clientSendId: sendId,
       ...(request.metadata?.projectStart ? { projectStart: request.metadata.projectStart } : {}),
-      ...(request.metadata?.tidyFrame ? { tidyFrame: request.metadata.tidyFrame } : {})
+      ...(request.metadata?.tidyFrame ? { tidyFrame: request.metadata.tidyFrame } : {}),
+      ...(request.metadata?.fileMarks ? { fileMarks: request.metadata.fileMarks } : {})
     });
     if (!res.ok) {
       const again = deps.earlierSend(thread.id, sendId);

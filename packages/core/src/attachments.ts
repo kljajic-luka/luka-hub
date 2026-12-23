@@ -1,3 +1,4 @@
+import type { FileMark } from "./fileMarks.js";
 import type { ExecutionMode } from "./types.js";
 
 /**
@@ -1291,6 +1292,8 @@ export interface QueuedFollowUpOptions {
   /** Tidy up's frame (ADR 0061): the choice, and the lines as the composer showed them. */
   tidyFrame?: unknown;
   tidyFrameShown?: string;
+  /** What he marked in files of the thread (ADR 0082). */
+  fileMarks?: FileMark[];
   handoffIntent?: string;
   handoffOverrideMarkdown?: string;
   /** Approval key matching the heavy-send check when Luka confirmed queuing it. */

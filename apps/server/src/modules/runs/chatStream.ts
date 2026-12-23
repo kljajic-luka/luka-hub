@@ -1,5 +1,5 @@
 import {
-  buildUserPromptWithAttachments, coerceTidyFrameChoice, isTurnProvenance, withTidyFrame
+  buildUserPromptWithAttachments, coerceTidyFrameChoice, isTurnProvenance, withFileMarks, withTidyFrame
 } from "@luka-ai-hub/core";
 import { randomUUID } from "node:crypto";
 import { isAccountAgent } from "../../accounts.js";
@@ -14,6 +14,7 @@ import { tidyFrameMetadata } from "../tidy/index.js";
 import { type ChatStreamBody, takeQueuedFollowUp } from "./chatStreamInput.js";
 import { projectStartMetadata } from "./projectStart.js";
 import { runChatTurn } from "./chatTurn.js";
+import { readFileMarks, withMarksKept } from "./turnMarks.js";
 import { prepareSession, prepareTurnContext, resolveAgentTurn, resolveSend } from "./turnPrep.js";
 
 /** `POST /api/chat/stream`: one detached turn, streamed over SSE. */
@@ -36,7 +37,8 @@ export function registerChatStreamRoute(
     const attachmentInputs = readSendAttachments(body.attachments);
     const heavySendApproval = readOptionalString(body.heavySendApproval, "heavySendApproval") ?? null;
     const secretApprovals = readPictureSecretApprovals(body.pictureSecretApprovals);
-    let promptText = readSendPrompt(body.prompt, attachmentInputs.length);
+    const fileMarks = readFileMarks(body.fileMarks);
+    let promptText = readSendPrompt(body.prompt, attachmentInputs.length + fileMarks.length);
     if (body.switchAgent && !isAccountAgent(body.agent ?? "")) {
       throw new HttpError(400, "switchAgent needs agent to be claude, antigravity or codex");
     }
@@ -54,10 +56,10 @@ export function registerChatStreamRoute(
     if (body.questionReply !== undefined && (!thread || !body.questionReply?.messageId)) {
       throw new HttpError(400, "A question reply requires a thread and question message");
     }
-    if (body.questionReply !== undefined && attachmentInputs.length > 0) {
+    if (body.questionReply !== undefined && attachmentInputs.length + fileMarks.length > 0) {
       throw new HttpError(400, "An answer to a question card cannot carry files. Send them as a message");
     }
-    const earlierSend = findEarlierSend(thread, body.clientSendId, promptText, attachmentInputs, body.questionReply);
+    const earlierSend = findEarlierSend(thread, body.clientSendId, promptText, attachmentInputs, body.questionReply, fileMarks);
     if (earlierSend) return pipeEarlierSendToSSE(c, earlierSend);
     if (attachmentInputs.length > 0) refuseTakenDraft(thread, origin);
     if (thread && !runs.tryReserveThread(thread.id)) {
@@ -86,9 +88,9 @@ export function registerChatStreamRoute(
       const skipMentions = Boolean(
         reply || handoffIntent || handoffOverride !== undefined || body.explicitTarget || body.switchAgent
       );
-      const { resolved, files } = await resolveSend(d, {
+      const { resolved, files, marks } = await resolveSend(d, {
         workspace, store, thread, promptText, agent: body.agent, persona: body.persona, skipMentions, requestedMode: body.mode,
-        readOnly: readOnly, attachmentInputs, secretApprovals
+        readOnly: readOnly, attachmentInputs, secretApprovals, fileMarks
       });
       const { personaTarget, personas } = resolved;
       if (personaTarget && personaTarget.engine !== "grok") {
@@ -113,7 +115,7 @@ export function registerChatStreamRoute(
           prompt: promptText,
           reply,
           tidyFrame: reply ? null : coerceTidyFrameChoice(body.tidyFrame),
-          files, runId: streamRunId, origin
+          files, marks, runId: streamRunId, origin
         });
         if (turn.duplicate) return pipeEarlierSendToSSE(c, turn.duplicate);
         run = turn.run;
@@ -143,9 +145,9 @@ export function registerChatStreamRoute(
       // The frame goes to the agent after his words; the thread keeps his words alone.
       const tidyFrameChoice = reply ? null : coerceTidyFrameChoice(body.tidyFrame);
       const tidyContext = await tidyFrameContext(workspace, adapter.id, tidyFrameChoice);
-      // His words, then the frame, then the files: what came before stays a stable cache prefix.
+      // His words, then the frame, what he marked and the files: what came before stays a stable cache prefix.
       const agentPrompt = buildUserPromptWithAttachments(
-        withTidyFrame(promptText, tidyFrameChoice, tidyContext), files?.envelope
+        withFileMarks(withTidyFrame(promptText, tidyFrameChoice, tidyContext), marks?.text ?? ""), files?.envelope
       );
       const { handoff, savedConversationId, toolEvidence, savedSelection, priorThreadContext } = await prepareSession(d, {
         adapter, target, workspace, priorMessages, conversationId: body.conversationId, intent: handoffIntent, override: handoffOverride
@@ -162,9 +164,9 @@ export function registerChatStreamRoute(
                 threadId: target.activeThread.id,
                 content: promptText,
                 provenance,
-                ...(tidyFrameChoice
+                ...withMarksKept(tidyFrameChoice
                   ? tidyFrameMetadata(tidyFrameChoice, tidyContext)
-                  : projectStartMetadata(body.projectStart, promptText, workspace.name, priorMessages))
+                  : projectStartMetadata(body.projectStart, promptText, workspace.name, priorMessages), marks)
               },
               workspace, workspaceId: workspace.id, runId: streamRunId, files,
               turn: { ...origin, clientSendId: body.clientSendId, observedQuestionId: body.observedQuestionId }
@@ -213,7 +215,7 @@ export function registerChatStreamRoute(
         },
         (emitRaw, signal) => runChatTurn({ hubDir, expectedGithubUser }, d, {
           route, personaMeta, handoff, savedSelection, target, adapter, workspace, store, streamRunId, promptText, agentPrompt,
-          files, context, contextChars, grokThread, grokBatonContext, savedConversationId, resumeFallbackContext, toolEvidence,
+          files, marks, context, contextChars, grokThread, grokBatonContext, savedConversationId, resumeFallbackContext, toolEvidence,
           userMessage, isGrokTurn, batonEngaged, currentRunId: () => run?.id ?? streamRunId
         }, emitRaw, signal)
       );

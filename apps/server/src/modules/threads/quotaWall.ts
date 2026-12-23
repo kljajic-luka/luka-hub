@@ -32,12 +32,12 @@ export function createQuotaWall(
     const usage = failed.metadata.usage as { cooldownUntil?: string; code?: unknown } | undefined;
     const asked = messages.slice(0, index).findLast((message) => message.role === "user");
     const words = asked?.content.trim() ?? "";
-    // Sent again as it was sent: his words, then the frame the server wrote under them then.
-    const frame = asked?.metadata?.tidyFrame as { text?: unknown } | undefined;
+    // Sent again as it was sent: his words, then the lines the server wrote under them then.
+    const under = [asked?.metadata?.tidyFrame, asked?.metadata?.fileMarks]
+      .map((kept) => (kept as { text?: unknown } | undefined)?.text)
+      .filter((text): text is string => typeof text === "string");
     const files = attachments ? ((asked?.metadata?.attachments ?? []) as MessageAttachmentReceipt[]) : [];
-    const request = !words
-      ? (files.length ? FILES_ONLY_REQUEST : "")
-      : typeof frame?.text === "string" && frame.text ? `${words}\n\n${frame.text}` : words;
+    const request = [words, ...under].filter(Boolean).join("\n\n") || (files.length ? FILES_ONLY_REQUEST : "");
     const found = deps.accounts?.wallRows(agent) ?? null;
     const now = Date.now();
     const reading = wallReading({

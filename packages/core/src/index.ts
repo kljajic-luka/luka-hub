@@ -36,6 +36,7 @@ export * from "./brain/sourceTrust.js";
 export * from "./brain/replay.js";
 export * from "./brain/health.js";
 export * from "./tidyFrame.js";
+export * from "./fileMarks.js";
 export * from "./ciEvidence.js";
 export * from "./questionAnswers.js";
 export * from "./runOutputs.js";

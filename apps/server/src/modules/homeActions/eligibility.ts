@@ -195,7 +195,8 @@ export function homeRetryOffer(input: {
     return no("did-work");
   }
   const req = request?.metadata ?? {};
-  if (!request || request.role !== "user" || !request.content?.trim()) return no("no-request");
+  // Marks on files are a request without words too.
+  if (!request || request.role !== "user" || !(request.content?.trim() || req.fileMarks)) return no("no-request");
   if (req.questionReplyTo) return no("answer-turn");
   if (Array.isArray(req.attachments) && req.attachments.length > 0) return no("files");
   const firstLine = error.split("\n").find((l) => l.trim()) ?? error;
