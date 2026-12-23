@@ -76,3 +76,30 @@ export async function streamFilesInWords(dir) {
   await sleep(6000); // Time to scroll up before the run ends.
   return text;
 }
+
+/** A page with its own plans for a finger: a button, a row that scrolls sideways, and more than one screen of it. */
+const TOUCH_PAGE = `<!doctype html><meta name="viewport" content="width=device-width"><title>Feed page</title>
+<style>body{margin:0;font:17px system-ui;background:#c4e8ea;color:#123}h1,p,button{margin:16px}button{padding:16px 24px;border:0;border-radius:12px;background:#26788e;color:#fff;font:inherit}
+.row{display:flex;gap:12px;overflow-x:auto;padding:16px}.row i{flex:none;width:200px;height:110px;border-radius:12px;background:#54a}.more{height:900px}</style>
+<h1>Feed page</h1><button id="log" onclick="this.textContent='Logged '+(++n)">Log a feed</button><div class="row"><i></i><i></i><i></i><i></i></div><p class="more">More below</p><script>let n=0</script>
+`;
+
+/**
+ * `qa-files-touch`: four files in a known order for a finger to go through (ADR 0082 slice 07).
+ */
+export async function streamFilesForTouch(dir) {
+  const put = (rel, body) => {
+    fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+    fs.writeFileSync(path.join(dir, rel), body);
+  };
+  put("lagoon.png", screen(LOOKS.Lagoon, 1560, 3376));
+  put("page.html", TOUCH_PAGE);
+  put("report.md", `# Report\n\n\`\`\`sh\n${"npm run a-line-of-code-that-is-wider-than-the-screen -- ".repeat(4)}\n\`\`\`\n\n${Array.from({ length: 40 }, (_, i) => `Paragraph ${i + 1} of a report that is longer than the screen.`).join("\n\n")}\n`);
+  put("dusk.png", screen(LOOKS.Dusk, 780, 1688));
+  const link = (label, rel) => `[${label}](<${path.join(dir, rel)}>)`;
+  const text = [`I would go with ${link("Lagoon", "lagoon.png")}.`, `You can try it on ${link("the feed page", "page.html")}.`, `The ${link("report", "report.md")} has the numbers.`, `${link("Dusk", "dusk.png")} is the better night screen.`].join("\n\n");
+  const event = (inner) => console.log(JSON.stringify({ type: "stream_event", session_id: "qa-claude-sess-1", event: inner }));
+  event({ type: "message_start", message: { id: "m", role: "assistant", content: [] } });
+  event({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text } });
+  return text;
+}

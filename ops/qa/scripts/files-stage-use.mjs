@@ -122,6 +122,9 @@ export default async function filesStageUse(qa) {
     for (let i = 0; i < 8 && !(await page.evaluate(`Boolean(document.querySelector("${STAGE} iframe"))`)); i += 1) {
       await page.evaluate(`(document.querySelector('${STAGE} [aria-label="Next file"]').click(), true)`);
       await page.sleep(120);
+      // On a phone a page that was not tapped is a picture (slice 07).
+      if (phone && (await page.evaluate(`Boolean(document.querySelector("${STAGE} [data-here] .file-run"))`))) await press(`document.querySelector("${STAGE} [data-here] .file-run")`);
+      await page.sleep(60);
     }
     assert.equal(await page.evaluate(`document.querySelector("${STAGE} iframe").getAttribute("sandbox")`), "allow-scripts");
     await shot("design");
