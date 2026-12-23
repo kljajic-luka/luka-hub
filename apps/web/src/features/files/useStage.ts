@@ -163,7 +163,7 @@ export function useStage({ on, beside, scope, opened: any, setOpened, leaving, m
       const action = stageKey(e, {
         field: !field ? null : field.matches(MESSAGE_BOX) ? "message" : "other",
         covered: Boolean(document.querySelector(COVERS)),
-        tidying: Boolean(field?.getAttribute("aria-busy")),
+        tidying: field?.getAttribute("aria-busy") === "true",
         ownArrows: Boolean(target?.closest(OWN_ARROWS)) || Boolean(target && target.scrollWidth > target.clientWidth + 1 && /auto|scroll/.test(getComputedStyle(target).overflowX))
       });
       if (!action) return;
