@@ -136,6 +136,14 @@ public enum Wav {
     pcm.withUnsafeBufferPointer { data.append(UnsafeBufferPointer(start: UnsafeRawPointer($0.baseAddress!).assumingMemoryBound(to: UInt8.self), count: samples.count * 2)) }
     return data
   }
+
+  /// The samples of a file `encode` wrote. Nil for anything else.
+  public static func decode(_ data: Data) -> [Float]? {
+    guard data.count >= 44, data.prefix(4) == Data("RIFF".utf8), data.dropFirst(36).prefix(4) == Data("data".utf8) else { return nil }
+    return data.dropFirst(44).withUnsafeBytes { raw in
+      (0..<raw.count / 2).map { Float(Int16(littleEndian: raw.loadUnaligned(fromByteOffset: $0 * 2, as: Int16.self))) / 32767 }
+    }
+  }
 }
 
 /// Sotto's local vault: every take is on disk before anything else happens to it (ADR 0083
@@ -242,6 +250,11 @@ public struct TakeStore: Sendable {
       removed += 1
     }
     return removed
+  }
+
+  /// The audio of a take, as it was saved.
+  public func samples(_ id: String) -> [Float]? {
+    (try? Data(contentsOf: audioURL(id))).flatMap(Wav.decode)
   }
 
   /// Whether the take's audio is still on disk.
