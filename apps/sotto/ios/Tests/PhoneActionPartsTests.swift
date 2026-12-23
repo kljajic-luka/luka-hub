@@ -43,7 +43,7 @@ final class PhoneActionPartsTests: XCTestCase {
     XCTAssertEqual(card.orderedLines.first?.label, "Check")
     XCTAssertTrue(card.orderedLines.first?.amber == true)
 
-    // Mutating a single character in body changes canonical bytes.
+    // Mutating a single character in body changes canonical bytes AND SHA-256 digest.
     let altered = PhoneActionCard(
       cardId: card.cardId,
       kind: card.kind,
@@ -56,6 +56,10 @@ final class PhoneActionPartsTests: XCTestCase {
       notes: card.notes
     )
     XCTAssertNotEqual(card.canonicalBytes(), altered.canonicalBytes())
+    XCTAssertTrue(ActionCardDigest.isHexDigest(card.digest()))
+    XCTAssertNotEqual(card.digest(), altered.digest())
+    XCTAssertTrue(ActionCardDigest.matches(card.digest(), for: card.remotePayload))
+    XCTAssertFalse(ActionCardDigest.matches(card.digest(), for: altered.remotePayload))
 
     // Agent folder picker blocks hold until updated card arrives from Mac.
     let ask = PhoneActionCard(

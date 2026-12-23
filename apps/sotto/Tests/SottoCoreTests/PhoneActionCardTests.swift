@@ -320,4 +320,121 @@ final class PhoneActionCardTests: XCTestCase {
     XCTAssertEqual(presentation.dismiss(), [.dismiss])
     XCTAssertEqual(presentation.state, .hidden)
   }
+
+  // MARK: Cross-layer Mac <-> Phone digest verification
+
+  func testPhoneCardDigestMatchesRemoteConnectorRunAndFailsOnSingleCharChange() throws {
+    let date = Date(timeIntervalSince1970: 1_798_000_000)
+    let zone = TimeZone(identifier: "Europe/Berlin") ?? .current
+    let mailInput: [String: Any] = ["to": ["stranger@example.test"], "subject": "Friday", "body": "Friday works for me."]
+    let canonical = try XCTUnwrap(ActionStream.canonical(mailInput))
+
+    var (run, _) = RemoteConnectorRun.open(
+      ask: ConnectorAsk(said: "send Ana a mail that Friday works", rest: "", topic: .mail, needsScreen: false),
+      accounts: [.gmail: "sender@example.test"],
+      date: date,
+      zone: zone,
+      at: 100
+    )
+    _ = run.started(at: 100.1)
+    _ = run.event(.servers([ActionServerState(name: "claude.ai Gmail", status: "connected", source: "claudeai")]), at: 101)
+    _ = run.event(.started(EngineStart(model: "m", tools: ["mcp__claude_ai_Gmail__send_message"], mcpServers: 1, apiKeySource: "none")), at: 101.1)
+
+    let held = run.event(
+      .call(request: "req-1", toolUse: "tu-1", tool: "mcp__claude_ai_Gmail__send_message", server: "claude.ai Gmail", source: "claudeai", input: canonical),
+      at: 104
+    )
+    let cardLine = try XCTUnwrap(held.compactMap { effect -> RemoteLine? in
+      if case .say(let line) = effect, case .card = line { return line } else { return nil }
+    }.first)
+
+    // Decode on the phone, verify SHA-256 digest matches Mac's RemoteConnectorRun.
+    let wireBytes = cardLine.data(version: 2)
+    let phoneCard = try XCTUnwrap(PhoneActionCard.decode(from: wireBytes))
+    XCTAssertTrue(phoneCard.hasAmberWarning)
+    XCTAssertTrue(ActionCardDigest.isHexDigest(phoneCard.digest()))
+    XCTAssertEqual(phoneCard.digest(), phoneCard.digest(hashingBytes: ActionCardDigest.sha256Hex))
+
+    var presentation = PhoneActionPresentation()
+    presentation.show(card: phoneCard, at: 104)
+    let phoneEffects = presentation.completeHold()
+    guard case .sendAnswer(.hold(let cardId, let digest)) = phoneEffects.first else {
+      return XCTFail("expected hold answer from PhoneActionPresentation")
+    }
+    XCTAssertEqual(cardId, phoneCard.cardId)
+    XCTAssertEqual(digest, phoneCard.digest())
+
+    // Planted 1-char change on phone card MUST fail on Mac with "changed" and never allow.
+    var tamperedRun = run
+    let mutatedPhoneCard = PhoneActionCard(
+      cardId: phoneCard.cardId, kind: phoneCard.kind, title: phoneCard.title, verb: phoneCard.verb,
+      readingMs: phoneCard.readingMs, expiresInMs: phoneCard.expiresInMs, lines: phoneCard.lines,
+      body: "Friday worms for me.", notes: phoneCard.notes
+    )
+    XCTAssertNotEqual(mutatedPhoneCard.digest(), digest)
+    let rejected = tamperedRun.answer(.hold(cardId: cardId, digest: mutatedPhoneCard.digest()), at: 106.5)
+    XCTAssertFalse(rejected.contains { if case .allow = $0 { return true } else { return false } })
+    XCTAssertTrue(rejected.contains { if case .say(.error(.changed, _)) = $0 { return true } else { return false } })
+
+    // Untampered digest succeeds on Mac and emits exactly one ActionTicket.
+    let accepted = run.answer(.hold(cardId: cardId, digest: digest), at: 106.5)
+    XCTAssertTrue(accepted.contains(.allow(ActionTicket(card: 1, request: "req-1", input: canonical))))
+  }
+
+  func testPhoneCardDigestMatchesRemoteAgentRunAfterFolderPickAndFailsOnSingleCharChange() throws {
+    let hub = AgentProject(path: "/tmp/demo-hub")
+    let app = AgentProject(path: "/tmp/demo-app")
+    var (run, openEffects) = RemoteAgentRun.open(ask: AgentAsk(task: "fix the failing test", rest: ""), projects: [hub, app], stamp: 7, at: 100)
+    let askLine = try XCTUnwrap(openEffects.compactMap { effect -> RemoteLine? in
+      if case .say(let line) = effect, case .card = line { return line } else { return nil }
+    }.first)
+    let phoneAsk = try XCTUnwrap(PhoneActionCard.decode(from: askLine.data(version: 2)))
+    XCTAssertEqual(phoneAsk.kind, .agentAskFolder)
+
+    var presentation = PhoneActionPresentation()
+    presentation.show(card: phoneAsk, at: 100)
+    guard case .sendAnswer(.pickFolder(let askId, let folder)) = presentation.pickFolder(app.path).first else {
+      return XCTFail("expected pickFolder answer")
+    }
+    let updatedEffects = run.answer(.pickFolder(cardId: askId, folder: folder), at: 101)
+    let updatedLine = try XCTUnwrap(updatedEffects.compactMap { effect -> RemoteLine? in
+      if case .say(let line) = effect, case .card = line { return line } else { return nil }
+    }.first)
+    let phoneReady = try XCTUnwrap(PhoneActionCard.decode(from: updatedLine.data(version: 2)))
+    XCTAssertEqual(phoneReady.kind, .agent)
+    XCTAssertEqual(phoneReady.cardId, 2)
+
+    presentation.show(card: phoneReady, at: 101)
+    guard case .sendAnswer(.hold(let holdId, let holdDigest)) = presentation.completeHold().first else {
+      return XCTFail("expected hold answer")
+    }
+    XCTAssertEqual(holdId, 2)
+    XCTAssertEqual(holdDigest, phoneReady.digest())
+
+    // 1-char change in prompt fails on Mac with "changed".
+    var tamperedRun = run
+    let tamperedSession = PhoneActionCard.Session(
+      name: phoneReady.session!.name,
+      prompt: phoneReady.session!.prompt + "!",
+      folder: phoneReady.session!.folder,
+      folderName: phoneReady.session!.folderName,
+      folderSource: phoneReady.session!.folderSource,
+      choices: phoneReady.session!.choices
+    )
+    let tamperedCard = PhoneActionCard(
+      cardId: phoneReady.cardId, kind: phoneReady.kind, title: phoneReady.title, verb: phoneReady.verb,
+      readingMs: phoneReady.readingMs, expiresInMs: phoneReady.expiresInMs, lines: phoneReady.lines,
+      body: phoneReady.body, notes: phoneReady.notes, session: tamperedSession
+    )
+    let bad = tamperedRun.answer(.hold(cardId: holdId, digest: tamperedCard.digest()), at: 102)
+    XCTAssertFalse(bad.contains { if case .startAgent = $0 { return true } else { return false } })
+    XCTAssertTrue(bad.contains { if case .say(.error(.changed, _)) = $0 { return true } else { return false } })
+
+    // Exact digest starts the session in /tmp/demo-app.
+    let good = run.answer(.hold(cardId: holdId, digest: holdDigest), at: 102)
+    let started = good.compactMap { effect -> AgentTicket? in
+      if case .startAgent(let ticket) = effect { return ticket } else { return nil }
+    }
+    XCTAssertEqual(started.map(\.folder), [app.path])
+  }
 }

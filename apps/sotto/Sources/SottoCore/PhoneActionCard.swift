@@ -90,8 +90,8 @@ public struct PhoneActionCard: Equatable, Sendable, Codable {
     }
   }
 
-  /// Protocol v2 canonical digest domain tag, matching `ActionCardDigest`.
-  public static let digestDomain = "sotto-card-v2\n"
+  /// Protocol v2 canonical digest domain tag, from `ActionCardDigest`.
+  public static let digestDomain = ActionCardDigest.domain
 
   public let cardId: Int
   public let kind: Kind
@@ -224,75 +224,51 @@ public struct PhoneActionCard: Equatable, Sendable, Codable {
 
   // MARK: Canonical digest payload
 
-  /// Canonical binary representation of the EXACT strings rendered on this card, matching the
-  /// protocol v2 layout (`ActionCardDigest.canonicalBytes`):
-  /// - domain tag `"sotto-card-v2\n"`
-  /// - big-endian `Int64` for `cardId` and collection counts (`lines.count`, `notes.count`)
-  /// - `UInt8` for booleans (`amber`, `hasSession`)
-  /// - `UInt32`-length-prefixed UTF-8 strings for every rendered string field:
-  ///   `kind`, `title`, `verb`, each ordered line (`label`, `value`, `amber`), `body`, each `note`,
-  ///   and `session` (`name`, `prompt`, `folder`, `folderName`, `folderSource`).
-  ///
-  /// Changing a single character in any rendered field — or moving a character across adjacent
-  /// fields — changes these bytes deterministically.
-  public func canonicalBytes() -> Data {
-    var out = Data()
-    out.append(contentsOf: Self.digestDomain.utf8)
-    Self.appendInt64(Int64(cardId), to: &out)
-    Self.appendString(kind.rawValue, to: &out)
-    Self.appendString(title, to: &out)
-    Self.appendString(verb, to: &out)
-
-    let rendered = orderedLines
-    Self.appendInt64(Int64(rendered.count), to: &out)
-    for line in rendered {
-      Self.appendString(line.label, to: &out)
-      Self.appendString(line.value, to: &out)
-      out.append(line.amber ? 1 : 0)
-    }
-
-    Self.appendString(body, to: &out)
-
-    Self.appendInt64(Int64(notes.count), to: &out)
-    for note in notes {
-      Self.appendString(note, to: &out)
-    }
-
-    if let session {
-      out.append(1)
-      Self.appendString(session.name, to: &out)
-      Self.appendString(session.prompt, to: &out)
-      Self.appendString(session.folder ?? "", to: &out)
-      Self.appendString(session.folderName ?? "", to: &out)
-      Self.appendString(session.folderSource ?? "", to: &out)
-    } else {
-      out.append(0)
-    }
-    return out
+  /// Exact rendered card mapped to `RemoteCardPayload` (with `orderedLines` so amber lines come
+  /// first, matching the view and the Mac's `ActionSheet.marking(known:)`).
+  public var remotePayload: RemoteCardPayload {
+    RemoteCardPayload(
+      cardId: cardId,
+      kind: RemoteCardKind(rawValue: kind.rawValue) ?? .send,
+      title: title,
+      verb: verb,
+      readingMs: readingMs,
+      expiresInMs: expiresInMs,
+      lines: orderedLines.map { RemoteCardLine(label: $0.label, value: $0.value, amber: $0.amber) },
+      body: body,
+      notes: notes,
+      session: session.map {
+        RemoteCardSession(
+          name: $0.name,
+          prompt: $0.prompt,
+          folder: $0.folder,
+          folderName: $0.folderName,
+          folderSource: $0.folderSource,
+          choices: $0.choices.map { RemoteFolderChoice(name: $0.name, path: $0.path) }
+        )
+      }
+    )
   }
 
-  /// Injectable digest hook. After merging with `ActionCardDigest.swift`, callers pass
-  /// `ActionCardDigest.compute(for:)` (or `{ ActionCardDigest.sha256Hex($0.canonicalBytes()) }`)
-  /// so what the phone sends back is hashed from the exact rendered card.
+  /// Canonical binary representation of the EXACT strings rendered on this card, delegated directly
+  /// to `ActionCardDigest.canonicalBytes(for:)` with zero duplicate framing code.
+  public func canonicalBytes() -> Data {
+    ActionCardDigest.canonicalBytes(for: remotePayload)
+  }
+
+  /// Canonical 64-lowercase-hex SHA-256 digest of the exact rendered card via `ActionCardDigest`.
+  public func digest() -> String {
+    ActionCardDigest.compute(for: remotePayload)
+  }
+
+  /// Injectable digest hook (defaults to `ActionCardDigest.compute(for:)` via `digest()`).
   public func digest(using compute: (PhoneActionCard) -> String) -> String {
     compute(self)
   }
 
-  /// Convenience overload that hashes `canonicalBytes()` directly (e.g. `ActionCardDigest.sha256Hex`).
-  public func digest(hashingBytes sha256Hex: (Data) -> String) -> String {
+  /// Convenience overload that hashes `canonicalBytes()` directly (defaults to `ActionCardDigest.sha256Hex`).
+  public func digest(hashingBytes sha256Hex: (Data) -> String = ActionCardDigest.sha256Hex) -> String {
     sha256Hex(canonicalBytes())
-  }
-
-  private static func appendInt64(_ value: Int64, to data: inout Data) {
-    var big = value.bigEndian
-    withUnsafeBytes(of: &big) { data.append(contentsOf: $0) }
-  }
-
-  private static func appendString(_ value: String, to data: inout Data) {
-    let utf8 = Array(value.utf8)
-    var length = UInt32(utf8.count).bigEndian
-    withUnsafeBytes(of: &length) { data.append(contentsOf: $0) }
-    data.append(contentsOf: utf8)
   }
 
   // MARK: Wire decoding
@@ -502,9 +478,10 @@ public struct PhoneActionPresentation: Equatable, Sendable {
 
   /// Called when `HoldRingButton` completes its hold on the current confirmable card.
   ///
-  /// Computes the digest from the exact rendered `PhoneActionCard` using `digest` and transitions
-  /// to `.sending` so a second completion cannot send again.
-  public mutating func completeHold(digest: (PhoneActionCard) -> String) -> [Effect] {
+  /// Computes the digest from the exact rendered `PhoneActionCard` (defaulting to
+  /// `ActionCardDigest.compute(for:)` via `card.digest()`) and transitions to `.sending`
+  /// so a second completion cannot send again.
+  public mutating func completeHold(digest: (PhoneActionCard) -> String = { $0.digest() }) -> [Effect] {
     guard case .confirming(let card, _) = state, card.canConfirmWithHold else { return [] }
     let hex = card.digest(using: digest)
     state = .sending(card: card)
