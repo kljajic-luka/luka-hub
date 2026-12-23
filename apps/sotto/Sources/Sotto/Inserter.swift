@@ -157,11 +157,14 @@ enum Inserter {
     return LandingSpot(target: target, count: count, around: text, canSelect: settable(element, kAXSelectedTextRangeAttribute))
   }
 
-  /// When he last pressed a key or clicked. Only what the hardware sent counts, so Sotto's own
-  /// paste is not his typing, and a modifier alone (Sotto's key) is told apart.
+  /// When he last pressed a key or clicked. Of the keys only what the hardware sent counts, so
+  /// Sotto's own paste is not his typing, and a modifier alone (Sotto's key) is told apart. Sotto
+  /// never clicks, so a click counts also when mouse software or a remote screen sent it.
   static func hands(at now: TimeInterval) -> HandTimes {
-    func last(_ type: CGEventType) -> TimeInterval { now - CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: type) }
-    return HandTimes(key: last(.keyDown), click: max(last(.leftMouseDown), last(.rightMouseDown), last(.otherMouseDown)), modifier: last(.flagsChanged))
+    func last(_ type: CGEventType, in state: CGEventSourceStateID = .hidSystemState) -> TimeInterval { now - CGEventSource.secondsSinceLastEventType(state, eventType: type) }
+    let clicks: [CGEventType] = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+    let click = clicks.flatMap { [last($0), last($0, in: .combinedSessionState)] }.max()
+    return HandTimes(key: last(.keyDown), click: click ?? now, modifier: last(.flagsChanged))
   }
 
   /// The field's text at a place. Empty for an empty place, nil when the app does not say.

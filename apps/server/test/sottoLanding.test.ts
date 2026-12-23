@@ -55,7 +55,8 @@ const landingRules = ({ app, cards, landing, inserter, desk, runs, panel }: Sour
   hold("no click since the take", stayed.includes("return hands.click < releasedAt\n") && landing.includes("hands.key < releasedAt, hands.click < releasedAt else { return nil }"));
   hold("Undo can work there", stayed.includes("guard spot.canSelect else { return false }"));
   hold("another element is no known field", inserter.includes("if let like, !CFEqual(like, element) {\n      target = InsertionTarget(process: target.process, field: nil,"));
-  hold("keys come from the hardware", inserter.includes("CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: type)"));
+  hold("keys come from the hardware", inserter.includes("in state: CGEventSourceStateID = .hidSystemState) -> TimeInterval") && inserter.includes("HandTimes(key: last(.keyDown), "));
+  hold("every click counts, whatever sent it", inserter.includes("[.leftMouseDown, .rightMouseDown, .otherMouseDown]") && inserter.includes("[last($0), last($0, in: .combinedSessionState)]"));
   hold("the app answers with what is in front", app.includes("run(deck.stayed(card: id, on: spot, hands: Inserter.hands(at: now)))") && count(app, /deck\.stayed\(/g) === 1);
   hold("a changed selection counts as moved", app.includes("card.screen.map { ScreenReader.matches($0, focus: focus) } ?? true\n    let spot = same && cardFields[id] != nil ?"));
   hold("every take's end is noted when the key comes up", between(app, "private func finishTake(", "private func write(").includes("if outcome == nil { noteTheEnd(released) }"));
@@ -104,6 +105,7 @@ describe("Sotto lands by itself only where the take ended (ADR 0086 decision 6)"
       ["confirm card", plant("cards", "state == .ready && confirmation == nil && ", "state == .ready && ")],
       ["two at once", plant("cards", " && !cards.contains(where: \\.moving)", "")],
       ["own typing", plant("inserter", ".hidSystemState", ".combinedSessionState")],
+      ["a click from mouse software", plant("inserter", "[last($0), last($0, in: .combinedSessionState)]", "[last($0)]")],
       ["another element", plant("inserter", "!CFEqual(like, element)", "false")],
       ["a plain take reads the screen", plant("app", "spot: Inserter.spot(of: focus), field: focus.element", "spot: Inserter.spot(of: focus, around: true), field: focus.element")],
       ["for ever", plant("cards", "undoFor: TimeInterval = 15", "undoFor: TimeInterval = 1500")],
