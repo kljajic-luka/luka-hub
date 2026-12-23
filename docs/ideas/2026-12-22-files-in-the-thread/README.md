@@ -104,6 +104,10 @@ What slice 07 settled: a drag keeps its meaning until the finger is up, and lett
 
 Left out on purpose, because nobody had used the files yet (Luka, 2026-12-23): the dots for earlier versions and the before and after. They wait until he has used the stage. No route lists the versions yet.
 
+**Pick and point.** Slice 08 lets an open file go along with the next message. A mark is a choice, not text in the box: the browser sends file, version, spot and note, and the server writes the lines for the engine (`packages/core/src/fileMarks.ts`) and cuts the crop from the version he saw (`apps/server/src/runFiles/marks.ts`). His own words stay as he wrote them.
+
+What slice 08 settled: a click sets a point, and on a touch screen a finger held for 450 ms. The Point button does it without a pointer, in the middle, and two sliders move it. A point can be dragged. Escape takes a point without a note off at once. With a note it closes the note first, and a second Escape takes the point off. A point belongs to the version it was set on, so a new version does not show it, but the chip stays. At most eight points go with one message. They are kept per thread on the device where he set them. An engine that takes pictures gets the crop as a picture, the others get its path. Pictures and designs have Download and Copy under More now, to make room for the two buttons. A design can be picked, but not pointed at, because a click there belongs to the running page.
+
 **Agents.** `buildTurnAugmentation` (`apps/server/src/distill.ts`) adds: link a file in the sentence about it, keep the same name for a new version, don't list files again at the end.
 
 ## Slices
@@ -119,7 +123,7 @@ One pull request each. Slices 02 to 08 sit behind one switch, `filesInReply`, of
 | 05 | **While it works.** The growing row, and the move into the reply | Built 2026-12-22, switch off. No box moves, no file is in two places in any frame, and a reconnect, a reload, a second window, a stop and a failure end with the same page | |
 | 06 | **The stage.** Right slot, kept place, arrow keys. Versions and before and after wait until it is used | Built 2026-12-23, switch off. The clicked picture moves 0 px on open, on resize and on close, and the draft is untouched | |
 | 07 | **iPhone.** Full size, swipe, pinch, the native message bar | Built 2026-12-23, checked in the Simulator in light and dark, with very large type, Reduce Motion and the keyboard open. Luka tries it on his phone | |
-| 08 | **Pick and point.** Chips and pins on the next message | One real message with a pin is understood on Claude, Codex and Antigravity | |
+| 08 | **Pick and point.** Chips and pins on the next message | Built 2026-12-23, checked in the browser and the Simulator with a stand-in engine. Still open: one real message with a pin on Claude, Codex and Antigravity (`ops/qa/rehearsals/files-point.mjs`), when Luka says so | |
 | 09 | **Remove the old cards.** Old components, the switch, and the old rows in `docs/ui-spec.md` | The three old components are gone | Luka went back to the old cards in the first week |
 
 Use 01 to 06 in the live hub for a few days before the versions and the before and after are built. If Luka rarely opens a file because the reply already shows enough, they are not needed.

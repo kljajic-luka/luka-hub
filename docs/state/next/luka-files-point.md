@@ -1,0 +1,3 @@
+Say when one real message with a point may go to Claude, Codex and Antigravity (Files 08). It is one small read-only turn on each subscription, and the only part of pick and point that is not proven.
+
+An agent runs `node ops/qa/rehearsals/files-point.mjs claude codex antigravity` in a worktree and reads the three answers: point 1 is on the pale yellow sun and gets warmer, point 2 is on the dark bar and stays. It uses a throwaway hub that is deleted afterwards. Luka said "not now" on 2026-12-23. When all three are right, change the row of slice 08 in `docs/ideas/2026-12-22-files-in-the-thread/README.md` and delete this file.
