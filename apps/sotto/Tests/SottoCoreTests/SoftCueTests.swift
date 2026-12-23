@@ -173,6 +173,19 @@ final class SoftCueTests: XCTestCase {
     for (line, wanted) in table { XCTAssertEqual(choices(line), wanted, line) }
   }
 
+  /// Before the reach was bounded this took more than four seconds, outside the deadline.
+  func testALongTakeWithNoFullStopDoesNotKeepHimWaiting() {
+    let long = (0..<900).map { "word\($0)" }.joined(separator: " ")
+    let start = ProcessInfo.processInfo.systemUptime
+    XCTAssertFalse(SoftCue.found(in: "\(long), actually green, \(long), wait, blue, \(long), or rather red.").isEmpty)
+    XCTAssertLessThan(ProcessInfo.processInfo.systemUptime - start, 1.5)
+  }
+
+  func testLettersOfMoreThanOneUnitKeepTheirPlace() {
+    let line = "Das Café war schön 👍🏽. Meet Zoë on Thursday, actually Friday."
+    XCTAssertEqual(SoftCue.found(in: line).first?.settled("Thursday"), "Das Café war schön 👍🏽. Meet Zoë on Friday.")
+  }
+
   func testACommaOfAListStays() {
     let line = "Invite Ana, actually Ben, Carl and Dora."
     XCTAssertEqual(SoftCue.found(in: line).first?.settled("Ana"), "Invite Ben, Carl and Dora.")

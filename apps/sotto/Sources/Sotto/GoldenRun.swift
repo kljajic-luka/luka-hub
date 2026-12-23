@@ -178,7 +178,7 @@ enum GoldenRun {
       Task { await scoreEdits(path) }
       dispatchMain()
     }
-    if path.hasSuffix("-soft-cues.json") {
+    if path.hasSuffix("-soft-cues.json") || path.hasSuffix("-soft-cues-2.json") {
       Task { await scoreSoftCues(path, show: show) }
       dispatchMain()
     }

@@ -99,12 +99,11 @@ public struct SoftCue {
     input = String(text[start..<end])
     suffix = String(text[end...])
     // The words are kept with their place in `input`, where the cut is made.
-    let offset = text.distance(from: text.startIndex, to: start)
-    let whole = input
+    let whole = input, offset = start.utf16Offset(in: text)
     func moved(_ words: [Word]) -> [Word] {
       words.map { word in
-        let low = whole.index(whole.startIndex, offsetBy: text.distance(from: text.startIndex, to: word.range.lowerBound) - offset)
-        return Word(text: word.text, range: low..<whole.index(low, offsetBy: word.text.count))
+        let place = [word.range.lowerBound, word.range.upperBound].map { String.Index(utf16Offset: $0.utf16Offset(in: text) - offset, in: whole) }
+        return Word(text: word.text, range: place[0]..<place[1])
       }
     }
     self.lead = moved(lead)
@@ -162,7 +161,11 @@ public struct SoftCue {
     return prefix + before + closed(rest, from: tail[0].range.lowerBound) + suffix
   }
 
-  private var cuts: [Int] { lead.indices.filter(stands) }
+  /// The whole sentence, or about as many words as he gives back. More would be lost without a
+  /// new one, and a long take would keep him waiting while every start was tried.
+  private var cuts: [Int] {
+    lead.indices.filter { (lead.count - $0 <= clause.count + 1 || opensSentence($0)) && stands(in: $0) }
+  }
 
   private func opensSentence(_ cut: Int) -> Bool {
     cut == 0 || input[lead[cut - 1].range.upperBound..<lead[cut].range.lowerBound].contains { ".!?…\n".contains($0) }
@@ -217,9 +220,6 @@ public struct SoftCue {
     if !sameHead, Self.articles.contains(lead[cut - 1].plain) || Self.kind(lead[cut - 1]) == .number, !strong || tail.count <= gone.count, Self.kind(lead[cut]) == nil { return false }
     // "A good dinner, actually the best this year": the article before the run would stay.
     if Self.articles.contains(new[0]), let near = lead.suffix(4).lastIndex(where: { Self.articles.contains($0.plain) }), near < cut { return false }
-    // He gives about as many words as he takes back. More would be lost without a new one.
-    let part = clause.count
-    if gone.count > part + 1 { return false }
     // "Please call Ana, wait, Ben": one bare word stands in for one, not for the verb as well.
     if !sameHead, !Self.articles.contains(gone[0]), !Self.places.contains(gone[0]), Self.kind(lead[cut]) == nil, gone.count > 1 { return false }
     // "An hour, actually longer", "a hole in the roof, sorry, wet floor": a thing with an article
@@ -258,7 +258,7 @@ public struct SoftCue {
     }
     // A name alone may be the person he talks to: "I forgot your book, wait, Ana." After "sorry"
     // nobody can tell, "The keys are with Peter, sorry, Ana.", so his words stay.
-    if part == 1, Self.isName(tail[0]), Self.kind(tail[0]) == nil {
+    if clause.count == 1, Self.isName(tail[0]), Self.kind(tail[0]) == nil {
       guard cue != "sorry", let last = lead.last, Self.isName(last) else { return false }
     }
     // Without "or" before it, "rather" corrects only a place or a time: "rather in the afternoon".
