@@ -630,7 +630,7 @@
   .file-note-field {
     height: 44px;
     /* Below 16 px Safari makes the page larger for a field. */
-    font-size: 16px;
+    font-size: var(--text-input);
   }
 }
 .file-plate {
@@ -745,13 +745,13 @@
   right: -3px;
   bottom: -3px;
   display: grid;
-  min-width: 15px;
-  height: 15px;
+  width: 16px;
+  height: 16px;
   place-items: center;
-  border-radius: 8px;
+  border-radius: 50%;
   background: var(--color-accent);
   color: var(--color-on-accent);
-  font-size: 10px;
+  font-size: var(--text-caption);
   font-weight: 600;
   line-height: 1;
 }
