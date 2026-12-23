@@ -84,6 +84,50 @@ final class SoftCueTests: XCTestCase {
     XCTAssertNil(certain("I like tea, actually green tea."))
   }
 
+  /// Luka's own words on 2026-12-23, which slice 12 left as he said them: people say "no" first.
+  func testANoInFrontOfTheCueBelongsToTheCorrection() {
+    func fixed(_ line: String) -> String {
+      guard let cue = SoftCue.found(in: line).first, let sure = cue.certain, let text = cue.settled(sure) else { return line }
+      return TakeBack.checked(text, original: line)
+    }
+    let table = [
+      ("Meet on Thursday, no, actually Friday.", "Meet on Friday."),
+      ("Meet on Thursday no actually Friday.", "Meet on Friday."),
+      ("Meet on Thursday. No, actually, Friday.", "Meet on Friday."),
+      ("Meet on Thursday, no, sorry, Friday.", "Meet on Friday."),
+      ("Meet on Thursday, no, Friday.", "Meet on Friday."),
+      ("Meet on Thursday, no, on Friday.", "Meet on Friday."),
+      ("Meet on Thursday, no, Friday, at noon.", "Meet on Friday at noon."),
+      ("Meet on Thursday, no, actually Friday. The lamp is on and the kettle is off.", "Meet on Friday. The lamp is on and the kettle is off."),
+      ("Plant six, no, make that seven.", "Plant seven."),
+      ("Send the map to Marko, no, Petar.", "Send the map to Petar."),
+      ("Send the map to Marko, no, sorry, Petar.", "Send the map to Petar."),
+      ("Lend Marko, no, actually Petar, the ladder.", "Lend Petar the ladder."),
+      ("Hang the blue curtain, no, the grey curtain.", "Hang the grey curtain."),
+      ("Sotto, make this formal, no, make it friendly.", "Sotto, make it friendly.")
+    ]
+    for (line, wanted) in table {
+      XCTAssertTrue(TakeBack.wakes(line), line)
+      XCTAssertEqual(fixed(line), wanted, line)
+    }
+  }
+
+  func testAPlainNoTakesNothingBack() {
+    let plain = [
+      "No, actually I like it.", "I told him no, actually twice.", "The answer is no, sorry.", "The answer is no, actually.",
+      "Is it on Monday? No, Tuesday.", "Is it on Monday? No, actually Tuesday.",
+      "Not on Monday, no, on Tuesday.", "It isn't Monday, no, actually Tuesday.", "It was never six, no, seven.",
+      "Monday, no, Tuesday, yes.", "On Monday, yes, on Tuesday, no, on Wednesday, yes.", "Monday, no, Tuesday, no, Wednesday, maybe.",
+      "Tea, no sugar.", "There is no Monday, no Tuesday, only work.", "Two said yes, two said no, three left.",
+      "We have no bread, no, really.", "I like it, no, I love it.", "Rain on Monday. No, Tuesday was worse.",
+      "She came at six. No, five people came.", "Nobody came on Monday, no, sorry, Tuesday.",
+      "He said no, Monday is fine.", "Bring tea, no, wait here."
+    ]
+    for line in plain where !TakeBack.detected(line) { XCTAssertFalse(TakeBack.wakes(line), "\(line) offers \(choices(line))") }
+    // With no pause before it, the "no" is what he says and the cue stands alone, as before.
+    XCTAssertEqual(choices("Say no, actually say yes."), ["Say no"])
+  }
+
   /// Planted (the review of slice 12): code alone made "I'll be there at five minutes late." of
   /// the first of these, because a number stood on both sides of the cue.
   func testANumberOrADayThatOpensANewStatementReplacesNothing() {
