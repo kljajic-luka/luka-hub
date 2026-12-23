@@ -1,6 +1,7 @@
 import Cocoa
 import ServiceManagement
 import SottoCore
+import SottoModels
 
 /// Two short system sounds, off by default: the text landed, or something needs Luka. There is
 /// no sound at the start of a take, because the open microphone would record it.

@@ -1,6 +1,7 @@
 import AVFoundation
 import Foundation
 import SottoCore
+import SottoModels
 
 /// `Sotto --transcribe a.wav b.wav`: the shipping model and settings from the command line,
 /// for the bake-off (`ops/sotto-bakeoff.mjs`) and for checking a build without the key.
