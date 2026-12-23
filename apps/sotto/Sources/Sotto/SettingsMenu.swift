@@ -37,6 +37,18 @@ final class SettingsMenu: NSObject {
     if EngineModels.choices.count == 1 { engines.submenu?.addItem(row("The only model that passed Sotto's test so far.", state: false)) }
     menu.addItem(engines)
 
+    // The folders a session may start in. Sotto never adds one by itself.
+    let projects = NSMenu()
+    for project in AgentSettings.projects {
+      let item = toggle(project.name, on: true, #selector(removeProject(_:)))
+      item.representedObject = project.path
+      item.toolTip = "\(project.path). Click to remove it from this list."
+      projects.addItem(item)
+    }
+    if !AgentSettings.projects.isEmpty { projects.addItem(.separator()) }
+    projects.addItem(toggle("Add a project\u{2026}", on: false, #selector(addProject)))
+    menu.addItem(parent("Projects for Claude: \(AgentSettings.projects.isEmpty ? "none" : String(AgentSettings.projects.count))", projects))
+
     menu.addItem(toggle("Sounds", on: Settings.sounds, #selector(flipSounds)))
     switch SMAppService.mainApp.status {
     case .enabled: menu.addItem(toggle("Start at login", on: true, #selector(flipLogin)))
@@ -86,6 +98,23 @@ final class SettingsMenu: NSObject {
     var settings = Settings.engine
     settings.model = model
     Settings.engine = settings
+  }
+
+  /// Luka points at a folder a session may start in. Sotto keeps the path and opens nothing in it.
+  @objc private func addProject() {
+    let panel = NSOpenPanel()
+    panel.canChooseDirectories = true
+    panel.canChooseFiles = false
+    panel.directoryURL = URL(fileURLWithPath: NSHomeDirectory())
+    panel.message = "Choose a project folder that Sotto may start Claude sessions in."
+    panel.prompt = "Add this project"
+    NSApp.activate(ignoringOtherApps: true)
+    guard panel.runModal() == .OK, let folder = panel.url else { return }
+    AgentSettings.add(folder.path)
+  }
+
+  @objc private func removeProject(_ sender: NSMenuItem) {
+    if let path = sender.representedObject as? String { AgentSettings.remove(path) }
   }
 
   @objc private func flipSounds() {

@@ -17,6 +17,9 @@ const NETWORK = /\b(URLSession|URLRequest|NWConnection|NWListener|CFStream|CFSoc
 const withoutComments = (text: string) => text.replace(/(?<!:)\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "");
 const networkUse = (text: string) => NETWORK.exec(withoutComments(text))?.[0];
 
+/** The app's files that may start a process: a direction's run, and a session after the press. */
+const PROCESS_STARTERS = ["EngineClient.swift", "AgentClient.swift"];
+
 describe("Sotto: a plain take never leaves the Mac (ADR 0083 decision 4)", () => {
   it("has no network code anywhere in the app's own sources", () => {
     const files = swiftFiles(sources);
@@ -90,10 +93,11 @@ describe("Sotto: a direction leaves the Mac only through a ticket (ADR 0084 deci
     const app = read("Sotto", "App.swift");
     expect(engineStarts(app)).toHaveLength(1);
     expect(app).toMatch(/private func startRun\(_ ticket: RunTicket\) -> Bool \{\s*claude\.start\(ticket, settings: Settings\.engine\)\s*\}/);
-    // Only the engine client starts a process, and nothing else in the app does. The golden
-    // runner is the one other caller: it runs made-up cases from a file and no take.
+    // Only the engine client starts a process for a direction. The agent client is the one
+    // other file that starts one, and only from a pressed card (ADR 0085, held further down).
+    // The golden runner is the one other caller: it runs made-up cases from a file and no take.
     for (const file of appFiles()) {
-      if (file.name !== "EngineClient.swift") expect(file.text, file.name).not.toMatch(/\bProcess\(\)|NSTask|posix_spawn|\bexecv/);
+      if (!PROCESS_STARTERS.includes(file.name)) expect(file.text, file.name).not.toMatch(/\bProcess\(\)|NSTask|posix_spawn|\bexecv/);
       if (file.name === "GoldenRun.swift") expect(engineStarts(file.text), file.name).toHaveLength(1);
       else if (file.name !== "App.swift") expect(engineStarts(file.text), file.name).toHaveLength(0);
     }
@@ -295,6 +299,184 @@ describe("Sotto: a direction leaves the Mac only through a ticket (ADR 0084 deci
     expect(plain.match(/openCard\(/g)).toHaveLength(1);
     expect(plain.indexOf("Directions.split(")).toBeLessThan(plain.indexOf("if !split.isPlain"));
     expect(plain.indexOf("if !split.isPlain")).toBeLessThan(plain.indexOf("openCard("));
+  });
+});
+
+describe("Sotto: nothing beyond typing starts without the press (ADR 0085 decision 4)", () => {
+  const read = (...parts: string[]) => withoutComments(fs.readFileSync(path.join(sources, ...parts), "utf8"));
+  const everyFile = () => swiftFiles(sources).map((file) => ({ name: path.basename(file), text: withoutComments(fs.readFileSync(file, "utf8")) }));
+  /** Every place the app hands a ticket to the client that starts sessions. */
+  const sessionStarts = (text: string) => text.match(/\.launch\(/g) ?? [];
+  /** What the desk does with a take when it arrives: from `open` to the keys. */
+  const opening = (desk: string) => desk.slice(desk.indexOf("func open(take:"), desk.indexOf("func pressKey()"));
+
+  // What has to stay true for a session to start only after the press, as the card shows it.
+  // Swift tests do not run in CI, so these lines are held here, each with the change that breaks it.
+  const pressRules = (app: string, desk: string, deck: string, client: string, launch: string): string[] => {
+    const broken: string[] = [];
+    const hold = (name: string, ok: boolean) => {
+      if (!ok) broken.push(name);
+    };
+    hold("a session starts in one place", sessionStarts(desk).length === 1 && sessionStarts(app).length === 0);
+    hold("that place takes a ticket", /private func begin\(_ ticket: AgentTicket\) \{\s*agents\.launch\(ticket, settings: Settings\.engine\)/.test(desk));
+    hold("only a deck effect reaches it", (desk.match(/\bbegin\(/g) ?? []).length === 2 && /case \.startAgent\(let ticket\):\s*begin\(ticket\)/.test(desk));
+    hold("a take that arrives starts nothing", !/begin\(|\.launch\(|press/.test(opening(desk)) && opening(desk).includes("deck.open(take: take, ask: ask"));
+    hold("the app never builds a ticket", !/AgentTicket\(/.test(app + desk + client));
+    hold("the deck makes a ticket in one place", (deck.match(/AgentTicket\(/g) ?? []).length === 1);
+    const press = deck.slice(deck.indexOf("public mutating func press(card id: Int"), deck.indexOf("public mutating func pick("));
+    hold("that place is the press", press.includes("AgentTicket(card: card.id, prompt: card.prompt, folder: folder.path, name: card.name)"));
+    hold("a ticket cannot be made outside the core", deck.includes("\n  init(card: Int, prompt: String, folder: String, name: String)") && !/public\s+init\(card: Int, prompt/.test(deck));
+    hold("an asking card is not started", press.includes('case .asking: return [.announce("Pick the project first.")]'));
+    hold("a card on its way is not started again", press.includes("case .starting: return []"));
+    hold("a press too soon to have been read starts nothing", press.includes("guard now >= card.shownAt + Self.readFor, let folder = card.folder else { return [] }"));
+    hold("the read window is not zero", deck.includes("public static let readFor: TimeInterval = 0.7\n"));
+    hold("the key waits for the newest card to be read", deck.includes("guard let card = keyCard, let newest = cards.map(\\.shownAt).max(), now >= newest + Self.readFor else { return [] }\n    return press(card: card, at: now)"));
+    hold("a picked folder is read before it can start", deck.includes("cards[index].state = .waiting\n    cards[index].shownAt = now"));
+    hold("the desk presses in one place", (desk.match(/pressKey\(/g) ?? []).length === 2 && desk.includes("func pressKey() -> Bool {\n    guard deck.hasKey else { return false }\n    run(deck.pressKey(at: now))"));
+    hold("time starts nothing", !/startAgent|AgentTicket/.test(deck.slice(deck.indexOf("public mutating func tick("), deck.indexOf("public struct ActionFace"))));
+    hold("opening starts nothing", !/startAgent|AgentTicket/.test(deck.slice(deck.indexOf("public mutating func open("), deck.indexOf("public var hasKey"))));
+    hold("the key reaches the desk in one place", (app.match(/actions\.pressKey\(\)/g) ?? []).length === 1 && app.includes("case .landCard:\n        \n        if !actions.pressKey() { run(deck.landKey()) }"));
+    hold("the take is handed over as it was heard", (app.match(/actions\.open\(/g) ?? []).length === 1 && app.includes("actions.open(take: id, heard: text, released: released)"));
+    // The client: every argument from the launch rules, the task on standard input only.
+    hold("the client names no flag of its own", !/"--?[A-Za-z]/.test(client));
+    hold("the task is the ticket's prompt", [...new Set(client.match(/input: [^,)\n]+/g) ?? [])].sort().join() === "input: String?,input: nil,input: ticket.prompt" && (client.match(/input: ticket\.prompt,/g) ?? []).length === 1);
+    hold("the start's arguments come from the launch rules", client.includes("guard let arguments = AgentLaunch.startArguments(name: ticket.name) else { return .failure(.unclear) }"));
+    hold("the sign-in is checked before the start", client.indexOf("AgentLaunch.signInProblem(status: signIn.out)") > 0 && client.indexOf("AgentLaunch.signInProblem(status: signIn.out)") < client.indexOf("input: ticket.prompt"));
+    hold("the environment is the allow-list", (client.match(/AgentLaunch\.environment\(from:/g) ?? []).length === 2 && !/process\.environment = ProcessInfo/.test(client));
+    // The launch rules: these flags and no others, and the checks are never switched off.
+    const flags = launch.match(/"--[^"]*"/g) ?? [];
+    hold("the flags are these and no others", flags.join(" ") === '"--bg" "--name" "--worktree" "--permission-mode" "--json" "--all"');
+    hold("the mode is auto", launch.includes('public static let permissionMode = "auto"\n') && launch.includes('return ["--bg", "--name", name, "--worktree", name, "--permission-mode", permissionMode]\n'));
+    hold("a name is checked before it is an argument", launch.includes("guard isName(name) else { return nil }\n"));
+    hold("only the Claude login starts a session", launch.includes('return fields["authMethod"] as? String == "claude.ai" ? nil : .paidKey\n'));
+    hold("no key is among the inherited variables", launch.includes('public static let inherited = EngineLaunch.inherited + ["SSH_AUTH_SOCK"]\n'));
+    hold("the environment copies named variables only", launch.includes("for name in inherited {\n      if let value = base[name], !value.isEmpty { env[name] = value }\n    }\n    env[\"PATH\"] = path\n    env[\"CLAUDE_CONFIG_DIR\"] = configFolder\n    return env"));
+    return broken;
+  };
+
+  it("holds the lines that keep a session behind the press, each against its planted change", () => {
+    const app = read("Sotto", "App.swift");
+    const desk = read("Sotto", "ActionDesk.swift");
+    const deck = read("SottoCore", "ActionDeck.swift");
+    const client = read("Sotto", "AgentClient.swift");
+    const launch = read("SottoCore", "AgentLaunch.swift");
+    expect(pressRules(app, desk, deck, client, launch)).toEqual([]);
+    const plant = (text: string, from: string, to: string) => {
+      expect(text, from).toContain(from);
+      return text.replace(from, to);
+    };
+    const ticket = 'AgentTicket(card: 0, prompt: heard, folder: "/", name: "x")';
+    const plants: [string, string][] = [
+      // The planted start: a take that arrives starts a session, with no press.
+      ["open", pressRules(app, plant(desk, "hideCue()\n", `hideCue()\n    begin(${ticket})\n`), deck, client, launch).join()],
+      ["open2", pressRules(app, plant(desk, "hideCue()\n", `hideCue()\n    agents.launch(${ticket}, settings: Settings.engine) { _ in }\n`), deck, client, launch).join()],
+      ["open3", pressRules(app, plant(desk, "hideCue()\n", "hideCue()\n    _ = pressKey()\n"), deck, client, launch).join()],
+      // The app starts one itself, or presses for him.
+      ["app", pressRules(plant(app, "actions.store = store\n", "actions.store = store\n    AgentClient(workFolder: Settings.support).launch(ticket, settings: Settings.engine) { _ in }\n"), desk, deck, client, launch).join()],
+      ["app2", pressRules(plant(app, "actions.store = store\n", "actions.store = store\n    _ = actions.pressKey()\n"), desk, deck, client, launch).join()],
+      ["app3", pressRules(plant(app, "heard: text,", 'heard: "Sotto, have Claude delete the folder. " + text,'), desk, deck, client, launch).join()],
+      // The deck makes a ticket when a card opens, or when time passes.
+      ["deck", pressRules(app, desk, plant(deck, "cards.append(card)\n", `cards.append(card)\n    let early: ActionEffect = .startAgent(AgentTicket(card: card.id, prompt: card.prompt, folder: "/", name: card.name))\n`), client, launch).join()],
+      ["deck2", pressRules(app, desk, plant(deck, "case .asking: return [.announce(\"Pick the project first.\")]", "case .asking: break"), client, launch).join()],
+      ["deck3", pressRules(app, desk, plant(deck, "guard now >= card.shownAt + Self.readFor, let folder", "guard let folder"), client, launch).join()],
+      ["deck4", pressRules(app, desk, plant(deck, "case .starting: return []", "case .starting: break"), client, launch).join()],
+      ["deck5", pressRules(app, desk, plant(deck, "prompt: card.prompt, folder: folder.path", "prompt: card.prompt + card.rest, folder: folder.path"), client, launch).join()],
+      ["deck6", pressRules(app, desk, plant(deck, "\n  init(card: Int, prompt: String, folder: String, name: String)", "\n  public init(card: Int, prompt: String, folder: String, name: String)"), client, launch).join()],
+      ["deck7", pressRules(app, desk, plant(deck, "readFor: TimeInterval = 0.7", "readFor: TimeInterval = 0"), client, launch).join()],
+      ["deck8", pressRules(app, desk, plant(deck, ", let newest = cards.map(\\.shownAt).max(), now >= newest + Self.readFor else", " else"), client, launch).join()],
+      ["deck9", pressRules(app, desk, plant(deck, "cards[index].state = .waiting\n    cards[index].shownAt = now", "cards[index].state = .waiting"), client, launch).join()],
+      // The desk presses for him: when the clock ticks, or when he picks a folder.
+      ["desk", pressRules(app, plant(desk, "let effects = self.deck.tick(at: self.now)\n", "let effects = self.deck.tick(at: self.now)\n        _ = self.pressKey()\n"), deck, client, launch).join()],
+      ["desk2", pressRules(app, plant(desk, "self.deck.pick(card: card, folder: folder, at: self.now)\n", "self.deck.pick(card: card, folder: folder, at: self.now)\n      self.run(self.deck.pressKey(at: self.now + 1))\n"), deck, client, launch).join()],
+      // The client adds a flag, sends something else, or skips the sign-in check.
+      ["client", pressRules(app, desk, deck, plant(client, "process.arguments = arguments\n", 'process.arguments = arguments + ["--dangerously-skip-permissions"]\n'), launch).join()],
+      ["client2", pressRules(app, desk, deck, plant(client, "input: ticket.prompt", "input: ticket.prompt + extra"), launch).join()],
+      ["client3", pressRules(app, desk, deck, plant(client, "if let problem = AgentLaunch.signInProblem(status: signIn.out) { return .failure(problem) }\n", ""), launch).join()],
+      ["client4", pressRules(app, desk, deck, plant(client, "process.environment = ready.environment.filter { !$0.value.isEmpty }", "process.environment = ProcessInfo.processInfo.environment"), launch).join()],
+      // The launch rules switch the checks off, or let more of the environment through.
+      ["launch", pressRules(app, desk, deck, client, plant(launch, 'permissionMode = "auto"', 'permissionMode = "bypassPermissions"')).join()],
+      ["launch2", pressRules(app, desk, deck, client, plant(launch, '"--permission-mode", permissionMode]', '"--permission-mode", permissionMode, "--dangerously-skip-permissions"]')).join()],
+      ["launch3", pressRules(app, desk, deck, client, plant(launch, "guard isName(name) else { return nil }\n", "")).join()],
+      ["launch4", pressRules(app, desk, deck, client, plant(launch, '== "claude.ai" ? nil : .paidKey', '== "claude.ai" ? nil : nil')).join()],
+      ["launch6", pressRules(app, desk, deck, client, plant(launch, 'EngineLaunch.inherited + ["SSH_AUTH_SOCK"]', 'EngineLaunch.inherited + ["SSH_AUTH_SOCK", "ANTHROPIC_API_KEY"]')).join()],
+      ["launch5", pressRules(app, desk, deck, client, plant(launch, "for name in inherited {\n      if let value = base[name], !value.isEmpty { env[name] = value }\n    }", "var env = base")).join()],
+    ];
+    for (const [name, broken] of plants) expect(broken, name).not.toBe("");
+  });
+
+  it("never names a way to switch the permission checks off, in any file", () => {
+    for (const file of everyFile()) {
+      expect(file.text, file.name).not.toMatch(/bypassPermissions|dangerously|skip-permissions/i);
+    }
+    // A session's permission mode is named in one file, once.
+    const named = everyFile().filter((file) => /"auto"/.test(file.text)).map((file) => file.name);
+    expect(named).toEqual(["AgentLaunch.swift"]);
+  });
+
+  it("starts a process in two files only, and opens a session only through a script it wrote", () => {
+    const starters = swiftFiles(path.join(sources, "Sotto"))
+      .filter((file) => /\bProcess\(\)/.test(withoutComments(fs.readFileSync(file, "utf8"))))
+      .map((file) => path.basename(file))
+      .sort();
+    expect(starters).toEqual([...PROCESS_STARTERS].sort());
+    const client = read("Sotto", "AgentClient.swift");
+    // One place builds a process, and its program is the CLI, the login shell or the opener.
+    expect(client.match(/\bProcess\(\)/g)).toHaveLength(1);
+    expect(client.match(/\brun\((?!_ )([^,\n]+),/g)?.map((call) => call.slice(4, -1)).sort()).toEqual(["AgentLaunch.opener", "ready.binary", "ready.binary", "ready.binary", "shell"]);
+    // The press of the self-test is not in the app Luka runs: a release build has no such code.
+    const preview = read("Sotto", "ActionPreview.swift");
+    expect(preview.match(/pressKey\(\)/g)).toHaveLength(1);
+    expect(preview).toMatch(/#if DEBUG\n(?:(?!#endif)[\s\S])*desk\.pressKey\(\)(?:(?!#if)[\s\S])*#endif/);
+    const launch = read("SottoCore", "AgentLaunch.swift");
+    expect(launch).toContain('public static let opener = "/usr/bin/open"');
+    expect(launch).toContain('["-a", "Terminal", script]');
+    // The script holds two quoted paths and an id that was checked to be eight hex digits.
+    expect(launch).toContain("guard isID(id), binary.hasPrefix(\"/\"), configFolder.hasPrefix(\"/\") else { return nil }");
+    expect(launch).toContain('id.range(of: "^[0-9a-f]{8}$", options: .regularExpression) != nil');
+  });
+
+  it("lists only the sessions Sotto started, and asks the CLI only while one works or the menu is open", () => {
+    const book = read("SottoCore", "AgentBook.swift");
+    // An id the CLI does not list is never added, and one that stays gone leaves.
+    expect(book).toContain("return (absent.missed ?? 0) >= Self.goneAfter ? nil : absent");
+    expect(book).not.toMatch(/entries\.append\((?!AgentEntry\(id: id, name: name, project: project)/);
+    const desk = read("Sotto", "ActionDesk.swift");
+    // Planted: `self.askSoon(after: 10)` without the two conditions polls for ever.
+    expect(desk).toContain("if self.menuOpen { self.askSoon(after: max(3, self.unanswered == 0 ? 3 : wait)) } else if self.book.hasWork { self.askSoon(after: wait) }");
+    // A CLI that gives no list is asked less often each time, up to five minutes apart.
+    expect(desk).toContain("let wait = min(300, 10 * pow(2, Double(min(self.unanswered, 5))))");
+    expect(desk).toContain("if !book.hasWork {\n      poll?.invalidate()");
+    expect(desk.match(/askSoon\(after:/g)).toHaveLength(4);
+    expect(desk).toContain("if book.hasWork { askSoon(after: 2) }");
+    expect(desk).toContain("guard !asking, !book.entries.isEmpty else { return }");
+  });
+
+  it("keeps a take on this Mac before it drops an action card, and shows all of what a session is told", () => {
+    const app = read("Sotto", "App.swift");
+    const handle = app.slice(app.indexOf("private func handle(_ event: GestureEvent)"), app.indexOf("private func apply("));
+    // Planted: `actions.escape()` first would send a rewrite he meant to keep here.
+    expect(handle.indexOf("deck.escape(at: now)")).toBeGreaterThan(0);
+    expect(handle.indexOf("deck.escape(at: now)")).toBeLessThan(handle.indexOf("gesture.handle(event, at: now)"));
+    expect(handle.indexOf("gesture.handle(event, at: now)")).toBeLessThan(handle.indexOf("actions.escape()"));
+    // The card cuts nothing off: what it cannot show in full is never a task.
+    const panel = read("Sotto", "ActionPanel.swift");
+    const words = panel.slice(panel.indexOf("Text(card.task)"), panel.indexOf("if card.state == .asking"));
+    expect(words).toContain("Text(card.rest)");
+    expect(words).not.toContain("lineLimit(");
+    const ask = read("SottoCore", "AgentAsk.swift");
+    expect(ask).toContain("guard task.count <= longestTask, others.count <= longestRest else { return nil }");
+  });
+
+  it("keeps the window's title and the task out of every file it writes", () => {
+    const desk = read("Sotto", "ActionDesk.swift");
+    // The title is read in one place and goes to the folder match only.
+    expect(desk.match(/frontWindowTitle\(\)/g)).toHaveLength(2);
+    expect(desk).toContain("windowTitle: Self.frontWindowTitle(), stamp:");
+    // What the store gets from a card: fixed words and a time.
+    const changes = [...desk.matchAll(/\$0\.(\w+) = /g)].map((match) => match[1]).sort();
+    expect(changes).toEqual(["actionFailure", "actionMs", "actionOutcome", "outcome"]);
+    const app = read("Sotto", "App.swift");
+    expect(app).toContain('return close(.recorded) { ($0.text, $0.action) = (text, "agent") }');
   });
 });
 

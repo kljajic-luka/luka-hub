@@ -22,6 +22,8 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private let settingsMenu = SettingsMenu()
   /// The only way out of this Mac for a take's text, and only with a ticket.
   private let claude: EngineClient
+  /// What Sotto does beyond typing. Nothing there starts without Shift plus the key.
+  private let actions: ActionDesk
   private let store: TakeStore
   private var statusItem: NSStatusItem?
 
@@ -65,6 +67,7 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
     store = TakeStore(folder: support.appendingPathComponent("Sotto/takes", isDirectory: true))
     claude = EngineClient(workFolder: support.appendingPathComponent("Sotto/engine", isDirectory: true))
+    actions = ActionDesk(support: support.appendingPathComponent("Sotto", isDirectory: true))
     super.init()
   }
 
@@ -145,8 +148,13 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
       }
     }
     let wasShowing = revealed
+    let wasRecording = gesture.isRecording
     let effects = gesture.handle(event, at: now)
     apply(effects)
+    // An action card that still has Esc is dropped by it, and nothing was started. It comes
+    // after the undo window above, which keeps a take on this Mac, and after the gesture,
+    // so Esc also takes back a Shift plus key that is still held.
+    if event == .escape, !wasRecording, actions.escape() { return true }
     return event == .escape && wasShowing && effects.contains(.cancel)
   }
 
@@ -184,7 +192,8 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
       case .cancel:
         finishTake(mode: mode, outcome: .cancelled)
       case .landCard:
-        run(deck.landKey())
+        // With a card in view that starts something, the press is about that card.
+        if !actions.pressKey() { run(deck.landKey()) }
       }
     }
   }
@@ -342,6 +351,7 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // Code decides whether anything was asked. A plain take goes on below and stays on this Mac.
     var split = Directions.split(text, spellings: Settings.nameSpellings)
+    if let id = record?.id, actions.open(take: id, heard: text, released: released) { return close(.recorded) { ($0.text, $0.action) = (text, "agent") } }
     if !split.isPlain, let id = record?.id {
       split.screen = await ScreenReader.read()
       close(.recorded) {
@@ -387,6 +397,11 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   // MARK: Cards
 
   private func startCards() {
+    actions.store = store
+    actions.notice = { [weak self] text in self?.notice.show(text, on: self?.cardScreen) }
+    actions.announce = { [weak self] text in self?.announce(text) }
+    actions.hideCue = { [weak self] in self?.cue.hide() }
+    actions.cardsFrame = { [weak self] in self?.cards.isVisible == true ? self?.cards.frame : nil }
     claude.onEvent = { [weak self] card, event in
       guard let self else { return }
       self.deck.engine(event, card: card)
@@ -818,6 +833,8 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
       let median = times.isEmpty ? "" : ", median \(String(format: "%.2f", Double(times[times.count / 2]) / 1000)) s to land"
       line("Today: \(today.count) on this Mac\(median)\(sent > 0 ? " · \(sent) sent to Claude" : "")")
     }
+    actions.addMenu(to: menu)
+    menu.addItem(.separator())
     settingsMenu.add(to: menu)
     menu.addItem(.separator())
     let profile = Settings.engine.configFolder
@@ -825,6 +842,8 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     action(profile.isEmpty ? "Choose Claude profile…" : "Change Claude profile…", #selector(chooseProfile))
     action("Quit Sotto", #selector(quit))
   }
+
+  func menuDidClose(_ menu: NSMenu) { actions.menuClosed() }
 
   @objc private func openAccessibility() {
     NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)

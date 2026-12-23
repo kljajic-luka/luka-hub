@@ -83,6 +83,16 @@ public struct TakeRecord: Codable, Equatable, Sendable {
   /// The audio and the words are gone (older than seven days). The numbers stay for the report.
   public var numbersOnly: Bool?
 
+  // A take that asks Sotto to do something (ADR 0085). Fixed words and times, never his words.
+  /// "agent" when the take opened a card that can start a session.
+  public var action: String?
+  /// How the card left: "started", "dropped" or "expired".
+  public var actionOutcome: String?
+  /// Milliseconds from the end of the take to the card leaving.
+  public var actionMs: Int?
+  /// Why a start failed: a short fixed word such as "notTrusted".
+  public var actionFailure: String?
+
   public init(id: String, createdAt: Date, seconds: Double, mode: TakeMode, outcome: TakeOutcome = .recorded) {
     self.id = id
     self.createdAt = createdAt

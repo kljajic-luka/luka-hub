@@ -381,3 +381,32 @@ describe("Sotto's report (the plan, \"The log and the gate\")", () => {
     expect(out.join("\n")).toContain("Inserted by: accessibility 1, paste 1.");
   });
 });
+
+describe("Sotto report: takes that asked for an action (ADR 0085)", () => {
+  /** A take that opened an action card, as the app leaves its row. It has no direction count. */
+  const action = (daysAgo: number, fields: Partial<Row> = {}) => row(daysAgo, { outcome: "recorded", action: "agent", text: "ACTION WORDS", ...fields });
+
+  it("counts the cards, the starts and what was never pressed", () => {
+    const rows = [
+      action(1, { actionOutcome: "started", actionMs: 2400 }),
+      action(1, { actionOutcome: "started", actionMs: 5200, actionFailure: "notTrusted" }),
+      action(2, { actionOutcome: "dropped", actionMs: 900, outcome: "dropped" }),
+      action(2, { actionOutcome: "expired", actionMs: 600_000, outcome: "dropped" }),
+      plain(1, 400)
+    ];
+    const r = report(rows.map(numbers), { now });
+    expect(r.actions).toEqual({ cards: 4, started: 2, medianPressMs: 5200, dropped: 1, expired: 1, failedStarts: 1 });
+    const text = lines(r).join("\n");
+    expect(text).toContain("Actions: 4 cards, 2 started a Claude session (median 5200 ms to the press), 1 dropped, 1 never pressed, 1 with a failed start.");
+    expect(text + JSON.stringify(r)).not.toContain("ACTION WORDS");
+    // An action card is no direction: it does not count as a false trigger or as a card sent.
+    expect(r.falseTriggers.withDirection).toBe(0);
+    expect(r.cards.sent).toBe(0);
+  });
+
+  it("says nothing about actions when there were none", () => {
+    const r = report([plain(1, 400)].map(numbers), { now });
+    expect(r.actions.cards).toBe(0);
+    expect(lines(r).join("\n")).not.toContain("Actions:");
+  });
+});
