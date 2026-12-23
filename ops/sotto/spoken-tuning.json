@@ -1,0 +1,267 @@
+{
+  "about": "Made-up lines, said by the Mac's voices and written down by Sotto's speech model (ops/sotto/spoken.mjs). The half to tune on.",
+  "correct": [
+    {
+      "say": "The meeting starts at noon, or rather at one, in the big room upstairs.",
+      "voice": "Reed",
+      "rate": 175,
+      "heard": "The meeting starts at noon, or rather at one, in the big room upstairs.",
+      "want": "The meeting starts at one, in the big room upstairs."
+    },
+    {
+      "say": "Here is the list for the party. We need twenty balloons, make that thirty balloons. Also a cake and some candles.",
+      "voice": "Daniel",
+      "rate": 160,
+      "heard": "Here is the list for the party. We need 20 balloons. Make that 30 balloons. Also a cake and some candles.",
+      "want": "Here is the list for the party. We need 30 balloons. Also a cake and some candles."
+    },
+    {
+      "say": "The recipe needs two cups of flour [[slnc 300]] wait, three cups of flour.",
+      "voice": "Samantha",
+      "rate": 190,
+      "heard": "The recipe needs two cups of flour. Wait, three cups of flour.",
+      "want": "The recipe needs three cups of flour."
+    },
+    {
+      "say": "Forward the invoice to Petra — no, to Paula.",
+      "voice": "Moira",
+      "rate": 180,
+      "heard": "Forward the invoice to Petra, no, to Paula.",
+      "want": "Forward the invoice to Paula."
+    },
+    {
+      "say": "Can you bring the blue folder I mean the green folder to the meeting?",
+      "voice": "Samantha",
+      "rate": 175,
+      "heard": "Can you bring the blue folder I mean the green folder to the meeting?",
+      "want": "Can you bring the green folder to the meeting?"
+    },
+    {
+      "say": "Could you ask Nadia actually ask Nora if she has the charger?",
+      "voice": "Flo",
+      "rate": 195,
+      "heard": "Can you ask Nadia actually ask Nora if she has a charger?",
+      "want": "Can you ask Nora if she has a charger?"
+    },
+    {
+      "say": "Please invite Tobias, not Tobias, Tomas, to the planning call.",
+      "voice": "Rishi",
+      "rate": 165,
+      "heard": "Please invite Tobayas, not Tobayas, Thomas, to the planning call.",
+      "want": "Please invite Thomas to the planning call."
+    },
+    {
+      "say": "Can we move the dentist appointment to Tuesday, no, actually Wednesday?",
+      "voice": "Samantha",
+      "rate": 180,
+      "heard": "Can we move the dentist appointment to Tuesday? No, actually Wednesday?",
+      "want": "Can we move the dentist appointment to Wednesday?"
+    },
+    {
+      "say": "Thanks for the update. I'll bring the projector, wait, the speakers, to the hall on Thursday. Let me know if anything else is missing.",
+      "voice": "Moira",
+      "rate": 190,
+      "heard": "Thanks for the update. I'll bring the projector, wait, the speakers, to the hall on Thursday. Let me know if anything else is missing.",
+      "want": "Thanks for the update. I'll bring the speakers, to the hall on Thursday. Let me know if anything else is missing."
+    },
+    {
+      "say": "Meet me at the library... sorry, at the cafe across from the library.",
+      "voice": "Sandy",
+      "rate": 160,
+      "heard": "meet me at the library, sorry, at the cafe across from the library.",
+      "want": "Meet me at the cafe across from the library."
+    },
+    {
+      "say": "Leave the package in the garage. Scratch that, leave the package on the back porch.",
+      "voice": "Shelley",
+      "rate": 185,
+      "heard": "Leave the package in the garage. Scratch that. Leave the package on the back porch.",
+      "want": "Leave the package on the back porch."
+    },
+    {
+      "say": "Order me a small coffee — make that a large coffee — and a croissant.",
+      "voice": "Karen",
+      "rate": 155,
+      "heard": "Order me a small coffee, make that a large coffee, and a croissant.",
+      "want": "Order me a large coffee, and a croissant."
+    },
+    {
+      "say": "Hi Greta, quick change of plan. The bus picks us up at nine, sorry, at ten. Bring a warm jacket and something to eat.",
+      "voice": "Shelley",
+      "rate": 180,
+      "heard": "Hi Greta, quick change of plan. The bus picks us up at 9, sorry, at 10. Bring a warm jacket and something to eat.",
+      "want": "Hi Greta, quick change of plan. The bus picks us up at 10. Bring a warm jacket and something to eat."
+    },
+    {
+      "say": "My flight lands on the ninth no the tenth of March.",
+      "voice": "Shelley",
+      "rate": 170,
+      "heard": "My flight lands on the 9th no the 10th of March.",
+      "want": "My flight lands on the 10th of March."
+    },
+    {
+      "say": "Set an alarm for six... actually six thirty, and turn off the one for Saturday.",
+      "voice": "Eddy",
+      "rate": 185,
+      "heard": "Set an alarm for 6, actually 6.30, and turn off the one for Saturday.",
+      "want": "Set an alarm for 6.30, and turn off the one for Saturday."
+    },
+    {
+      "say": "Could you shorten the intro, or rather the whole first section, before lunch?",
+      "voice": "Sandy",
+      "rate": 195,
+      "heard": "Can you shorten the intro, or rather the whole first section, before lunch?",
+      "want": "Can you shorten the whole first section, before lunch?"
+    },
+    {
+      "say": "Please print the first page, no no, print the last page.",
+      "voice": "Flo",
+      "rate": 150,
+      "heard": "Please print the first page. No no, print the last page.",
+      "want": "Please print the last page."
+    },
+    {
+      "say": "Can you send me the slides? Actually, can you send me the whole folder?",
+      "voice": "Rishi",
+      "rate": 210,
+      "heard": "Can you send me the slides? Actually, can you send me the whole folder?",
+      "want": "Can you send me the whole folder?"
+    },
+    {
+      "say": "The deposit is two hundred, not two hundred, three hundred euros.",
+      "voice": "Daniel",
+      "rate": 210,
+      "heard": "The deposit is 200, not 200, 300 euros.",
+      "want": "The deposit is 300 euros."
+    },
+    {
+      "say": "The workshop is in room twelve, actually room twenty, on the second floor.",
+      "voice": "Rishi",
+      "rate": 200,
+      "heard": "The workshop is in room 12, actually room 20, on the second floor.",
+      "want": "The workshop is in room 20, on the second floor."
+    }
+  ],
+  "keep": [
+    {
+      "say": "This is not a complaint, just a question.",
+      "voice": "Samantha",
+      "rate": 150,
+      "heard": "This is not a complaint, just a question."
+    },
+    {
+      "say": "Do you want tea or would you rather have coffee?",
+      "voice": "Rishi",
+      "rate": 190,
+      "heard": "Do you want tea or would you rather have coffee?"
+    },
+    {
+      "say": "I asked whether he wanted dessert and he said no.",
+      "voice": "Moira",
+      "rate": 195,
+      "heard": "I asked whether he wanted dessert and he said no."
+    },
+    {
+      "say": "Can you wait ten minutes — I just need to finish this email?",
+      "voice": "Eddy",
+      "rate": 160,
+      "heard": "Can you wait 10 minutes? I just need to finish this email?"
+    },
+    {
+      "say": "Do you know what I mean when I say the tone is off?",
+      "voice": "Moira",
+      "rate": 150,
+      "heard": "Do you know what I mean when I say the tone is off?"
+    },
+    {
+      "say": "The soup was rather salty but the bread was lovely.",
+      "voice": "Sandy",
+      "rate": 175,
+      "heard": "The soup was rather salty but the bread was lovely."
+    },
+    {
+      "say": "What I mean is that we should start smaller.",
+      "voice": "Reed",
+      "rate": 185,
+      "heard": "What I mean is that we should start smaller."
+    },
+    {
+      "say": "There is no milk left in the fridge.",
+      "voice": "Moira",
+      "rate": 160,
+      "heard": "There is no milk left in the fridge."
+    },
+    {
+      "say": "Is there any coffee left? No, we ran out yesterday.",
+      "voice": "Eddy",
+      "rate": 195,
+      "heard": "Is there any coffee left? No, we ran out yesterday."
+    },
+    {
+      "say": "Tell Bruno I can't wait to see the new flat.",
+      "voice": "Daniel",
+      "rate": 190,
+      "heard": "Tell Bruno I can't wait to see the new flat."
+    },
+    {
+      "say": "Please say sorry to Hanna for me.",
+      "voice": "Karen",
+      "rate": 210,
+      "heard": "Please say sorry to Hannah for me."
+    },
+    {
+      "say": "That's not what we agreed on last week.",
+      "voice": "Flo",
+      "rate": 165,
+      "heard": "That's not what we agreed on last week."
+    },
+    {
+      "say": "Let's meet at the station at half past nine.",
+      "voice": "Karen",
+      "rate": 160,
+      "heard": "Let's meet at the station at half past nine."
+    },
+    {
+      "say": "I'm not sure — sorry — but I think Lena has the spare key.",
+      "voice": "Karen",
+      "rate": 200,
+      "heard": "I'm not sure, sorry, but I think Lena has the spare key."
+    },
+    {
+      "say": "Make that your first task on Monday.",
+      "voice": "Shelley",
+      "rate": 210,
+      "heard": "Make a new first task on Monday."
+    },
+    {
+      "say": "Not everyone can come on Thursday, so let's record it.",
+      "voice": "Daniel",
+      "rate": 175,
+      "heard": "Not everyone can come on Thursday, so let's record it."
+    },
+    {
+      "say": "We can make that work if everyone arrives on time.",
+      "voice": "Sandy",
+      "rate": 205,
+      "heard": "We can make that work if everyone arrives on time."
+    },
+    {
+      "say": "Nobody actually read the manual before the launch.",
+      "voice": "Reed",
+      "rate": 170,
+      "heard": "Nobody actually read the manual before the launch."
+    },
+    {
+      "say": "Actually... that sounds like a great idea.",
+      "voice": "Rishi",
+      "rate": 170,
+      "heard": "Actually that sounds like a great idea."
+    },
+    {
+      "say": "The garden looks beautiful after the rain.",
+      "voice": "Reed",
+      "rate": 180,
+      "heard": "The garden looks beautiful after the rain."
+    }
+  ]
+}
