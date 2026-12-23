@@ -110,7 +110,8 @@ final class SoftCueTests: XCTestCase {
       ("The fair is on the 3rd, no, the 4th of May.", "The fair is on the 4th of May."),
       ("The aunts come on Sunday morning, no, Monday evening.", "The aunts come on Monday evening."),
       ("They planted sixty trees, no, seventy trees yesterday.", "They planted seventy trees yesterday."),
-      ("Take the ferry. No, take the bridge.", "Take the bridge."),
+      ("The well is on the left, no, on the right.", "The well is on the right."),
+      ("Fill the small jug, no, the good jug.", "Fill the good jug."),
       ("Hang the blue curtain, no, the grey curtain.", "Hang the grey curtain."),
       ("Sotto, make this formal, no, make it friendly.", "Sotto, make it friendly.")
     ]
@@ -134,10 +135,15 @@ final class SoftCueTests: XCTestCase {
       "Is the party on Monday. No, Tuesday.", "I wonder if they open at six. No, seven.", "She asked whether it was Monday. No, Tuesday.",
       "He thinks it's two. No, three.", "He shouted Marko, no, Petar.", "“It opens Monday.” “No, Tuesday.”", "\"It opens Monday.\" \"No, Tuesday.\"",
       "I'm at the lake with Ana, no, Petar, come later.", "Monday, no, Tuesday, okay.", "For the picnic, Monday, no, Tuesday, fine.",
-      "Take the ferry and call Ana from the boat. No, take the bridge.", "Take the bread. No, take care of it was his job.",
+      // A second order may be one more thing to do, so it never takes back the first.
+      "Take the ferry. No, take care of the dog.", "Hold the rope. No, hold on, somebody waves.", "Stop at the mill, no, stop worrying about rain.",
+      "They walked two by two, no, by lamplight.", "So is the match on Monday. No, Tuesday.", "Mia, is the match on Monday. No, Tuesday.",
+      "I heard the fair is on Monday. No, Tuesday.", "The sign says at two, no, at three, according to Ana.", "I like the cake, no, actually the cream tastes better.",
       "I hardly swim on Monday, no, on Tuesday.", "I doubt it opens on Monday, no, on Tuesday.", "Any day except Monday, no, Tuesday."
     ]
-    for line in plain where !TakeBack.detected(line) { XCTAssertFalse(TakeBack.wakes(line), "\(line) offers \(choices(line))") }
+    for line in ["Bring the rope. No, wait for me at the gate.", "Go ahead, no, wait here."] { XCTAssertFalse(TakeBack.wakes(line), line) }
+    XCTAssertTrue(TakeBack.detected("Bring the rope, no wait, the ladder."))
+    for line in plain { XCTAssertFalse(TakeBack.wakes(line), "\(line) offers \(choices(line))") }
     // With no pause before it, the "no" is what he says and the cue stands alone, as before.
     XCTAssertEqual(choices("Say no, actually say yes."), ["Say no"])
   }

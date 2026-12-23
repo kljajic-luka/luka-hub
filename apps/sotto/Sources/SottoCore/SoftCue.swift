@@ -86,6 +86,12 @@ public struct SoftCue {
     let lead = Self.words(in: text, start..<span.lowerBound), tail = Self.words(in: text, span.upperBound..<end)
     guard let last = lead.last, let next = tail.first else { return nil }
     let pauseBefore = text[last.range.upperBound..<span.lowerBound].contains { !$0.isWhitespace }
+    /// "So is it on Monday", "Mia, is it on Monday": one word may stand before the question.
+    func asks(_ words: [Word]) -> Bool {
+      if Self.asking.contains(words[0].plain) { return true }
+      guard words.count > 1, Self.asking.contains(words[1].plain) else { return false }
+      return Self.openers.contains(words[0].plain) || text[words[0].range.upperBound..<words[1].range.lowerBound].contains { !$0.isWhitespace }
+    }
     let pauseAfter = text[span.upperBound..<next.range.lowerBound].contains { !$0.isWhitespace }
     if !pauseAfter {
       if Self.goesOn[cue]?.contains(next.plain) == true { return nil }
@@ -102,10 +108,16 @@ public struct SoftCue {
       // "Is it on Monday? No, Tuesday.": the "no" answers. After a quote somebody else says it.
       if text[last.range.upperBound..<span.lowerBound].contains(where: { "?\"“”„«»‘’'".contains($0) }) { return nil }
       // Speech often drops the question mark: "Is it on Monday. No, Tuesday."
-      if crosses, Self.asking.contains(lead[0].plain) || lead.contains(where: { Self.reporting.contains($0.plain) }) { return nil }
+      if crosses, asks(lead) || lead.contains(where: { Self.reporting.contains($0.plain) }) { return nil }
       // "He shouted Marko, no, Petar.": these are the words he heard.
       if lead.count > 1, Self.said.contains(lead[lead.count - 2].plain) { return nil }
-      if tail.contains(where: { Self.agreeing.contains($0.plain) }) { return nil }
+      // "He insists it's at four, no, at five, according to Ana."
+      if tail.contains(where: { $0.plain == "according" }) { return nil }
+      // "Monday, no, Tuesday, okay.", but not "the old pan, no, the good pan".
+      if tail.indices.dropFirst().contains(where: { at in
+        Self.agreeing.contains(tail[at].plain) && text[tail[at - 1].range.upperBound..<tail[at].range.lowerBound].contains { !$0.isWhitespace }
+          && (at == tail.count - 1 || text[tail[at].range.upperBound..<tail[at + 1].range.lowerBound].contains { !$0.isWhitespace })
+      }) { return nil }
       // "Not on Monday, no, on Tuesday": the "no" says it again. "Monday, no, Tuesday, yes": it answers.
       if (lead + tail).contains(where: { Self.answers.contains($0.plain) }) { return nil }
       if lead.contains(where: { Self.denies.contains($0.plain) || $0.plain.hasSuffix("n't") }) { return nil }
@@ -167,9 +179,9 @@ public struct SoftCue {
       if refused, old.count == 1, clause.count == 1, Self.isName(old[0]), Self.isName(tail[0]), Self.kind(tail[0]) == nil,
         tail.count == 1 || Self.small.contains(tail[1].plain) || Self.articles.contains(tail[1].plain) { return run }
       // "Send it to Marko, no, to Petar.", "in the morning, no, in the afternoon": the same small
-      // word, then one word on both sides, with nothing after them.
+      // word, then one word on both sides, with nothing after them. Not "step by step, no, by heart".
       if refused, old.count == tail.count, Self.places.contains(old[0].plain), old[0].plain == tail[0].plain,
-        old.count == 2 || (old.count == 3 && Self.articles.contains(old[1].plain) && Self.articles.contains(tail[1].plain)),
+        lead[cut - 1].plain != last.plain, old.count == 2 || (old.count == 3 && Self.articles.contains(old[1].plain) && Self.articles.contains(tail[1].plain)),
         let new = tail.last, Self.kind(last) == Self.kind(new), !Self.small.contains(last.plain), !Self.small.contains(new.plain) { return run }
       // Both begin alike, end alike and have their days and numbers in the same places. "I like
       // tea, actually green tea" only ends so.
@@ -177,10 +189,6 @@ public struct SoftCue {
       let pairs = Array(zip(old, clause))
       if Self.alike(pairs[0]), Self.alike(pairs[pairs.count - 1]), pairs.allSatisfy({ Self.kind($0) == Self.kind($1) }) { return run }
     }
-    // "Send it by email. No, send it by post.": the same order again, and at least as long, so
-    // that nothing else he asked for goes with it.
-    if refused, lead.count <= tail.count, lead[0].plain == tail[0].plain, Directions.asks.contains(lead[0].plain) || Self.doing.contains(lead[0].plain),
-      let whole = cuts.first, whole == 0 { return choices.first }
     return named && lead[0].plain == tail[0].plain && Directions.asks.contains(lead[0].plain) ? choices.first : nil
   }
 
@@ -352,7 +360,8 @@ public struct SoftCue {
     // More than one word is a thing with its name, the noun he said before, or stands after a
     // place or a cue that says by itself that he corrects.
     if own.count > 1, !own.allSatisfy(Self.isName), own.last?.plain != last.plain || own.count > gone.count {
-      guard placed || strong, own.count <= 3, !own.dropFirst().contains(where: { Self.isVerb($0.plain) }) else { return nil }
+      // "The soup, no, actually the bread tastes better" is a sentence of its own.
+      guard placed || (strong && !["actually", "sorry", "wait", "rather"].contains(cue)), own.count <= 3, !own.dropFirst().contains(where: { Self.isVerb($0.plain) }) else { return nil }
     }
     let rest = clause[end...]
     var group = 0
@@ -436,10 +445,12 @@ public struct SoftCue {
     "is", "are", "am", "was", "were", "do", "does", "did", "can", "could", "will", "would", "should", "shall", "has", "have", "had", "may", "might",
     "isn't", "aren't", "wasn't", "doesn't", "don't", "didn't", "can't", "won't", "who", "what", "when", "where", "which", "why", "how"
   ]
+  private static let openers: Set<String> = ["so", "and", "but", "hey", "okay", "ok", "well", "oh", "or", "then", "now"]
   /// "He thinks it's two. No, three.": he says that somebody else is wrong.
   private static let reporting: Set<String> = [
     "whether", "if", "asked", "asks", "ask", "wonder", "wonders", "wondered", "said", "says", "say", "told", "wrote", "claims", "claimed",
-    "think", "thinks", "thought", "believe", "believes", "believed", "guess", "guessed"
+    "think", "thinks", "thought", "believe", "believes", "believed", "guess", "guessed",
+    "insist", "insists", "insisted", "heard", "hear", "reckon", "reckons", "suggested", "suggests", "according", "sure"
   ]
   private static let people: Set<String> = ["people", "persons", "guests", "kids", "children", "friends", "men", "women", "adults", "others"]
   private static let pointing: Set<String> = ["it", "them", "him"]
