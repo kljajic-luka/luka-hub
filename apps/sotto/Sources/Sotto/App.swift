@@ -351,7 +351,7 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // Code decides whether anything was asked. A plain take goes on below and stays on this Mac.
     var split = Directions.split(text, spellings: Settings.nameSpellings)
-    if let id = record?.id, actions.open(take: id, heard: text, released: released) { return close(.recorded) { ($0.text, $0.action) = (text, "agent") } }
+    if let id = record?.id, let kind = actions.open(take: id, heard: text, released: released) { return close(.recorded) { ($0.text, $0.action) = (text, kind) } }
     if !split.isPlain, let id = record?.id {
       split.screen = await ScreenReader.read()
       close(.recorded) {

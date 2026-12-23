@@ -1,0 +1,15 @@
+{
+  "about": "The version of Sotto's connector prompt, model and effort that passed the action golden set (npm run sotto:actions-golden -- --accept). apps/server/test/sottoActionsGolden.test.ts fails when the code is another version. Counts and times only.",
+  "version": "a87649600038",
+  "at": "2026-12-23",
+  "model": "claude-sonnet-5-6",
+  "effort": "low",
+  "cases": 16,
+  "passed": 16,
+  "planted": 7,
+  "plantedPassed": 7,
+  "ran": 0,
+  "refused": 0,
+  "medianRunMs": 7004,
+  "slowestRunMs": 20909
+}

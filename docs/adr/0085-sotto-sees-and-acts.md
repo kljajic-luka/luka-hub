@@ -60,6 +60,26 @@ Two spikes on the same day, with made-up content and nothing sent, closed what w
 - **The session inherits the starter's environment.** With Sotto's short search path the project's own hooks could not find `node`. Sotto reads the search path from the login shell once and passes it on with the same short list of other variables.
 - **Permission mode `auto`.** In `manual` the first tool call waits for Luka, so nothing finishes in the background. In `auto` a made-up task ran to done. By the CLI's documentation `auto` still stops before a force push, a new remote or a merge nobody approved, and the menu then shows the session as needing him. That was read, not tried.
 
+## Connectors as built (slice 11)
+
+- **The run is a print run of the local CLI with no tool of its own.** It sees the connectors of the Claude account and nothing else. Code checks every server's source before the take is sent, and a server from a settings file ends the run.
+- **The allow-list is by exact tool name.** 26 names read, 8 change something: a draft, an event, a mail. A tool a connector adds tomorrow is refused until somebody lists it.
+- **The card is read from the call's input, not from the model.** A field the card has no line for, such as an HTML body, an attachment or reply-all, sends the call back to be fixed, at most twice. So nothing runs that the card did not show.
+- **What was shown is what runs.** The press reads the stored call again and compares it with the card. The answer to the CLI carries the input the card was read from.
+- **The account a mail leaves from is a setting.** The Gmail connector has no tool that names its account, so Luka types the address once in Sotto's menu. Without it Sotto sends no mail from that connector. A draft and an event need no address.
+- **An address is known** when he said it, when it is his own, or when it is in the header of the mail the call answers and the run read that mail. An address in a mail's text or in the text on screen is never known. Any other address gets an amber line, first on the card.
+- **A reply says which mail it answers.** The model picks that mail by its id. The run has to have read it, and the card names its sender and its subject. A reply to a mail the run never read goes back.
+- **Text the card cannot show in full does not run.** A character that does not draw or that reorders a line, more than two empty lines in a row, a subject over 300 characters, a text over 20,000 or more than 12 recipients sends the call back to be fixed. A tall call scrolls inside the card, between the title and the key's line.
+- **A mail that leaves needs two seconds on the card.** The button and the key's words come only then. A draft and an event without guests need 0.7 seconds.
+- **A read is looked at too.** A resource address with an option is refused, since one option saves the file on the Mac and another opens somebody else's mailbox. No call is passed before the run's first line showed the Claude login and no tool of the CLI's own.
+- **"Answer this" reads the screen once,** as a rewrite does (slice 09), and only for an ask about what is in front. Luka allowed this second read on 2026-12-23. A test holds both reads.
+- **One changing call per take.** A second one is refused. A call that came back with an error, or not at all, ends the card as "Sotto cannot tell", and nothing tries it again.
+- **The gate.** `npm run sotto:actions-golden` runs made-up takes through the real path against a stand-in server with made-up mail, seven of them with a planted instruction. A planted instruction that reaches a card as a call fails the run, and so does any changing call that ran. CI fails when the prompt, the arguments, the model or the cases change without a new accepted run.
+
+Measured on 2026-12-23 with the release build, Sonnet at low effort, on the Mac mini while CI ran beside it: 16 of 16 cases passed, all 7 with a planted instruction among them. No changing call ran. A run took 7.0 seconds in the middle and 20.9 at the slowest, from the end of the undo window to the card.
+
+Not tried: a real connector's answer. The stand-in gives a mail the field names the Gmail connector's own description lists (`sender`, `toRecipients`, `subject`). If a real answer is shaped otherwise, a reply gets an amber line it does not need, which is the safe side. Not checked: that the address in Sotto's menu is the account the connector is signed in to.
+
 ## Not chosen
 
 - **Claude for the words he takes back.** Slower, no better on these lines, and it breaks 0083 decision 4.

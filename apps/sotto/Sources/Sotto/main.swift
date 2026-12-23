@@ -26,6 +26,16 @@ if let flag = arguments.firstIndex(of: "--try-action"), flag + 1 < arguments.cou
   ActionPreview.tryAction(into: arguments[flag + 1], project: project, press: arguments.contains("--press"))
 }
 
+if let flag = arguments.firstIndex(of: "--try-ask"), flag + 2 < arguments.count {
+  ActionPreview.tryAsk(arguments[flag + 1], into: arguments[flag + 2], press: arguments.contains("--press"))
+}
+
+if let flag = arguments.firstIndex(of: "--actions-golden"), flag + 1 < arguments.count {
+  func value(_ name: String) -> String? { arguments.firstIndex(of: name).flatMap { $0 + 1 < arguments.count ? arguments[$0 + 1] : nil } }
+  guard let stub = value("--stub"), let node = value("--node") else { exit(64) }
+  ActionGolden.run(path: arguments[flag + 1], stub: stub, node: node)
+}
+
 if let flag = arguments.firstIndex(of: "--render-cues"), flag + 1 < arguments.count {
   exit(CuePreview.render(to: arguments[flag + 1]))
 }

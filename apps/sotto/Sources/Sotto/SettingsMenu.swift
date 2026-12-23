@@ -53,6 +53,22 @@ final class SettingsMenu: NSObject {
     auto.toolTip = "Off: a session starts when you press Shift and the key. On: it starts three seconds after its card shows, when the card knows the project. Esc drops it."
     menu.addItem(auto)
 
+    // Mail, calendar and files go through the connectors of his Claude account. Off, no take
+    // reaches one. The address is what the card shows a mail leaves from.
+    let connectors = NSMenu()
+    connectors.addItem(toggle("Let Sotto use my Claude connectors", on: ActionSettings.connectors, #selector(flipConnectors)))
+    connectors.addItem(.separator())
+    let accounts = ActionSettings.accounts
+    for server in ActionSettings.mailServers {
+      let item = toggle("\(server.label) sends from: \(accounts[server] ?? "not set")\u{2026}", on: false, #selector(setAccount(_:)))
+      item.representedObject = server.rawValue
+      item.toolTip = "The address the card shows. Sotto sends no mail from a connector with no address here."
+      connectors.addItem(item)
+    }
+    connectors.addItem(.separator())
+    connectors.addItem(row("Reading runs by itself. A mail, a draft or an event waits for Shift + \(Settings.key.label).", state: false))
+    menu.addItem(parent("Mail and calendar: \(ActionSettings.connectors ? "on" : "off")", connectors))
+
     menu.addItem(toggle("Sounds", on: Settings.sounds, #selector(flipSounds)))
     switch SMAppService.mainApp.status {
     case .enabled: menu.addItem(toggle("Start at login", on: true, #selector(flipLogin)))
@@ -123,6 +139,26 @@ final class SettingsMenu: NSObject {
 
   @objc private func flipSessionStart() {
     AgentSettings.startsByItself.toggle()
+  }
+
+  @objc private func flipConnectors() { ActionSettings.connectors.toggle() }
+
+  /// Luka types the address a mail connector sends from. Sotto cannot ask the connector.
+  @objc private func setAccount(_ sender: NSMenuItem) {
+    guard let server = (sender.representedObject as? String).flatMap(ActionServer.init(rawValue:)) else { return }
+    let alert = NSAlert()
+    alert.messageText = "Which address does \(server.label) send from?"
+    alert.informativeText = "The card of a mail shows this address as its sender. It is the address of the account your \(server.label) connector is signed in to. Leave it empty to stop Sotto sending from it."
+    let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 280, height: 24))
+    field.stringValue = ActionSettings.accounts[server] ?? ""
+    field.placeholderString = "name@example.com"
+    alert.accessoryView = field
+    alert.addButton(withTitle: "Save")
+    alert.addButton(withTitle: "Cancel")
+    alert.window.initialFirstResponder = field
+    NSApp.activate(ignoringOtherApps: true)
+    guard alert.runModal() == .alertFirstButtonReturn else { return }
+    if !ActionSettings.setAccount(server, field.stringValue) { NSSound.beep() }
   }
 
   @objc private func flipSounds() {

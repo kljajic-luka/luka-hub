@@ -2,15 +2,20 @@ import ApplicationServices
 import Cocoa
 import SottoCore
 
-/// Everything Sotto does beyond typing: a task handed to an agent today (ADR 0085).
+/// Everything Sotto does beyond typing: a task handed to an agent, and an ask for his mail,
+/// calendar or files (ADR 0085).
 ///
 /// The app hands a take here right after code split it. When the take holds a task for an
 /// agent, a card opens and the take is not typed anywhere. Only a ticket starts a session,
 /// and only the deck makes one: for the press, reached from Shift plus the key or the
 /// card's own button, or, when Luka switched it on in the menu, for a card whose three
-/// seconds have passed.
+/// seconds have passed. A connector ask goes the same way with three tickets: one to start
+/// its run after the undo window, a pass for each reading call, and one for the call that
+/// changes something, made only by the press.
 final class ActionDesk: NSObject {
   private var deck = ActionDeck()
+  private var runs: ConnectorDeck
+  private let connectors: ActionClient
   private var book = AgentBook()
   private let panel = ActionPanel()
   private let agents: AgentClient
@@ -26,6 +31,11 @@ final class ActionDesk: NSObject {
   private var rows: [String: NSMenuItem] = [:]
   /// When each card's take ended, to log how long the press took.
   private var released: [Int: TimeInterval] = [:]
+  private var releasedRun: [Int: TimeInterval] = [:]
+  /// The connector cards that showed an amber line, for the take's row.
+  private var amberRuns: Set<Int> = []
+  /// Whether a take may reach the connectors at all. The golden set says yes for its stand-in.
+  var connectorsOn: () -> Bool = { ActionSettings.connectors }
 
   // Set by the app at its start.
   var store: TakeStore?
@@ -38,14 +48,42 @@ final class ActionDesk: NSObject {
   /// The folders a session may start in: the ones Luka picked in the menu. The self-test
   /// passes its own, so it never reads or changes his list.
   private let projects: () -> [AgentProject]
+  /// The text in front of him, for an ask about it ("answer this"). The app leaves this nil
+  /// and the desk reads the screen itself. The golden run gives its made-up text here, so
+  /// it never reads what is really on the screen.
+  var screen: (() -> ScreenContext?)?
   /// How a new card's session starts: after the press, unless Luka switched it in the menu.
   private let starts: () -> AgentStart
+  /// The address each mail connector sends from.
+  private let accounts: () -> [ActionServer: String]
+  /// What a connector card became, for the golden set: the card as it left, and how.
+  var onRunClosed: ((ConnectorCard, ConnectorEnd) -> Void)?
+  /// The connector cards as they stand, for the golden set and the self-test.
+  var runCards: [ConnectorCard] { runs.cards }
+  /// Off for the golden set: its cards are scored, not shown.
+  var shows = true
+  /// The day and the time zone a run is told. The golden set fixes them.
+  var today: () -> (Date, TimeZone) = { (Date(), .current) }
+
+  /// Drops every connector card that can be dropped: a call that waits is refused.
+  func dropRuns() {
+    for card in runs.cards { run(runs.drop(card: card.id, at: now)) }
+  }
 
   private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
-  init(support: URL, projects: @escaping () -> [AgentProject] = { AgentSettings.projects }, starts: @escaping () -> AgentStart = { AgentSettings.startsByItself ? .auto : .press }) {
+  /// - Parameter standIn: for the golden set only: a file of stand-in servers, and the source
+  ///   they report. The app passes none and runs with the account's connectors.
+  init(
+    support: URL, projects: @escaping () -> [AgentProject] = { AgentSettings.projects },
+    starts: @escaping () -> AgentStart = { AgentSettings.startsByItself ? .auto : .press },
+    accounts: @escaping () -> [ActionServer: String] = { ActionSettings.accounts }, standIn: (servers: String, source: String)? = nil
+  ) {
     self.projects = projects
     self.starts = starts
+    self.accounts = accounts
+    runs = standIn.map { ConnectorDeck(trustedSource: $0.source) } ?? ConnectorDeck()
+    connectors = ActionClient(workFolder: support.appendingPathComponent("actions", isDirectory: true), standIn: standIn?.servers)
     agents = AgentClient(workFolder: support.appendingPathComponent("agents", isDirectory: true))
     bookFile = support.appendingPathComponent("agents.json")
     super.init()
@@ -60,21 +98,77 @@ final class ActionDesk: NSObject {
       self.deck.pick(card: card, folder: folder, at: self.now)
       self.sync()
     }
+    panel.model.pressRun = { [weak self] card in
+      guard let self else { return }
+      self.run(self.runs.press(card: card, at: self.now))
+    }
+    panel.model.dropRun = { [weak self] card in
+      guard let self else { return }
+      self.run(self.runs.drop(card: card, at: self.now))
+    }
+    connectors.onStarted = { [weak self] card in
+      guard let self else { return }
+      self.run(self.runs.started(card: card, at: self.now))
+    }
+    connectors.onStartFailed = { [weak self] card, failure in
+      guard let self else { return }
+      self.run(self.runs.startFailed(card: card, failure, at: self.now))
+    }
+    connectors.onEvent = { [weak self] card, event in
+      guard let self else { return }
+      self.run(self.runs.event(card: card, event, at: self.now))
+    }
+    connectors.onEnded = { [weak self] card in
+      guard let self else { return }
+      self.run(self.runs.ended(card: card, at: self.now))
+    }
+    NotificationCenter.default.addObserver(self, selector: #selector(quitting), name: NSApplication.willTerminateNotification, object: nil)
     // Sessions from before Sotto last quit may still be working.
     if book.hasWork { askSoon(after: 2) }
   }
 
   // MARK: A take
 
-  /// Takes the take when it hands work to an agent. True means a card has it now and it must
-  /// not be typed. Nothing leaves the Mac here: the card waits for the press.
-  func open(take: String, heard: String, released: TimeInterval) -> Bool {
-    guard let ask = AgentAsks.find(in: heard, spellings: Settings.nameSpellings) else { return false }
+  /// Takes the take when it hands work to an agent, or asks for his mail, calendar or files.
+  /// An answer means a card has it now and it must not be typed: "agent" or "connector", the
+  /// word the take's row gets. Nothing leaves the Mac here: an agent card waits for the
+  /// press, and a connector card is in its undo window.
+  func open(take: String, heard: String, released: TimeInterval) -> String? {
+    guard let ask = AgentAsks.find(in: heard, spellings: Settings.nameSpellings) else { return openRun(take: take, heard: heard, released: released) ? "connector" : nil }
     hideCue()
     let effects = deck.open(take: take, ask: ask, projects: projects(), windowTitle: Self.frontWindowTitle(), stamp: Int(Date().timeIntervalSince1970), starts: starts(), at: now)
     if let card = deck.cards.last, card.take == take { self.released[card.id] = released }
     run(effects)
+    return "agent"
+  }
+
+  /// The same for an ask about his mail, calendar or files. The card opens in its undo
+  /// window: nothing is read and nothing is sent until that has passed.
+  private func openRun(take: String, heard: String, released: TimeInterval) -> Bool {
+    guard connectorsOn(), let ask = ActionAsks.find(in: heard, spellings: Settings.nameSpellings) else { return false }
+    hideCue()
+    guard ask.needsScreen else {
+      place(take: take, ask: ask, context: nil, released: released)
+      return true
+    }
+    // "Answer this": what is in front is read once, as a rewrite reads it (slice 09), and
+    // the card opens with it. The take is the card's from here on, so it is typed nowhere.
+    if let screen {
+      place(take: take, ask: ask, context: screen(), released: released)
+    } else {
+      Task { @MainActor [weak self] in
+        let context = await ScreenReader.read()
+        self?.place(take: take, ask: ask, context: context, released: released)
+      }
+    }
     return true
+  }
+
+  private func place(take: String, ask: ConnectorAsk, context: ScreenContext?, released: TimeInterval) {
+    let (date, zone) = today()
+    let effects = runs.open(take: take, ask: ask, context: context, accounts: accounts(), date: date, zone: zone, at: now)
+    if let card = runs.cards.last, card.take == take { releasedRun[card.id] = released }
+    run(effects)
   }
 
   /// The title of the window in front. It says which project he is in when he named none.
@@ -96,6 +190,11 @@ final class ActionDesk: NSObject {
   /// Shift plus the key. True when an action card has the key: the press was about that card,
   /// and no text lands.
   func pressKey() -> Bool {
+    // A call that waits, or an answer, comes before a session: it is what he just asked for.
+    if runs.hasKey {
+      run(runs.pressKey(at: now))
+      return true
+    }
     guard deck.hasKey else { return false }
     run(deck.pressKey(at: now))
     return true
@@ -103,6 +202,11 @@ final class ActionDesk: NSObject {
 
   /// Esc. True when it dropped a card, so the app in front does not get it.
   func escape() -> Bool {
+    let dropped = runs.escape(at: now)
+    if !dropped.isEmpty {
+      run(dropped)
+      return true
+    }
     let effects = deck.escape(at: now)
     guard !effects.isEmpty else { return false }
     run(effects)
@@ -138,6 +242,67 @@ final class ActionDesk: NSObject {
     sync()
   }
 
+  /// Does what the connector deck decided. Three lines let something leave or change, and
+  /// each is reached only with what the deck made for it: `spawn` with a run ticket, `pass`
+  /// with a pass, `allow` with a ticket.
+  private func run(_ effects: [ConnectorEffect]) {
+    for effect in effects {
+      switch effect {
+      case .start(let ticket):
+        connectors.spawn(ticket, settings: Settings.engine)
+      case .write(let card, let line):
+        connectors.write(card: card, line: line)
+      case .pass(let pass):
+        connectors.pass(pass)
+      case .allow(let ticket):
+        // The run is gone: nothing ran, and the card says it is not known.
+        if !connectors.allow(ticket) { run(runs.ended(card: ticket.card, at: now)) }
+      case .askAgain(let card, let delay):
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+          guard let self else { return }
+          self.run(self.runs.askAgain(card: card))
+        }
+      case .stop(let card):
+        connectors.stop(card: card)
+      case .land(_, let text):
+        land(text)
+      case .closed(let card, let end):
+        let since = releasedRun[card.id].map { Int((now - $0) * 1000) }
+        releasedRun[card.id] = nil
+        var failure: String?
+        if case .failed(let why) = card.state { failure = why.word }
+        let amber = amberRuns.remove(card.id) != nil
+        store?.change(card.take) {
+          $0.actionOutcome = end.rawValue
+          $0.actionMs = since
+          $0.actionFailure = failure
+          $0.actionReads = card.reads.count
+          $0.actionRefused = card.refused.count
+          $0.actionAmber = amber
+          if end == .kept || end == .dropped || end == .expired { $0.outcome = .dropped }
+        }
+        onRunClosed?(card, end)
+      case .announce(let text):
+        announce(text)
+      case .notice(let text):
+        notice(text)
+      }
+    }
+    sync()
+  }
+
+  /// Puts an answer at the cursor. With nowhere to type, it goes to the clipboard.
+  private func land(_ text: String) {
+    let focus = Inserter.focus()
+    if Inserter.insert(text, into: focus) != nil {
+      Chime.landed.play()
+      return
+    }
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setString(text, forType: .string)
+    notice("Nowhere to type · Copied")
+  }
+
   /// The one place a session can begin. It needs a ticket, and only the deck makes tickets.
   private func begin(_ ticket: AgentTicket) {
     agents.launch(ticket, settings: Settings.engine) { [weak self] result in
@@ -157,16 +322,29 @@ final class ActionDesk: NSObject {
   }
 
   private func sync() {
-    panel.show(deck.cards, now: now, key: Settings.key.label, keyCard: deck.keyCard, escapeCard: deck.escapeCard(at: now), above: cardsFrame())
-    if deck.cards.isEmpty {
+    for card in runs.cards {
+      if case .held(let sheet) = card.state, sheet.lines.contains(where: \.amber) { amberRuns.insert(card.id) }
+    }
+    // One card says the key is its own: a connector card first, as in `pressKey`.
+    let runKey = runs.keyCard
+    let runEscape = runs.escapeCard(at: now)
+    panel.show(
+      deck.cards, runs: shows ? runs.cards : [], now: now, key: Settings.key.label, keyCard: runKey == nil ? deck.keyCard : nil, escapeCard: runEscape == nil ? deck.escapeCard(at: now) : nil,
+      runKey: runKey, runEscape: runEscape, above: cardsFrame())
+    if deck.cards.isEmpty, runs.cards.isEmpty {
       clock?.invalidate()
       clock = nil
     } else if clock == nil {
-      clock = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
+      let timer = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in
         guard let self else { return }
         let effects = self.deck.tick(at: self.now)
+        let ran = self.runs.tick(at: self.now)
+        if !ran.isEmpty { self.run(ran) }
         if effects.isEmpty { self.sync() } else { self.run(effects) }
       }
+      // In the common modes, so the undo window also ends while a menu is open.
+      RunLoop.main.add(timer, forMode: .common)
+      clock = timer
     }
   }
 
@@ -224,10 +402,24 @@ final class ActionDesk: NSObject {
       case .failed(let failure): return "failed:\(failure.word)"
       }
     }
-    return "cards=[\(cards.joined(separator: ","))] visible=\(panel.isVisible) sessions=[\(book.entries.map { "\($0.id):\($0.state.rawValue)" }.joined(separator: ","))]"
+    let asks = runs.cards.map { card -> String in
+      switch card.state {
+      case .heard: return "heard"
+      case .connecting: return "connecting"
+      case .working: return "working:\(card.reads.count)"
+      case .held(let sheet): return "held:\(sheet.kind.rawValue)"
+      case .doing: return "doing"
+      case .answer: return "answer"
+      case .failed(let failure): return "failed:\(failure.word)"
+      }
+    }
+    return "cards=[\(cards.joined(separator: ","))] runs=[\(asks.joined(separator: ","))] visible=\(panel.isVisible) sessions=[\(book.entries.map { "\($0.id):\($0.state.rawValue)" }.joined(separator: ","))]"
   }
 
   func snapshot() -> Data? { panel.snapshot() }
+
+  /// Sotto is quitting. A call that waits for a press is never answered, so it does not run.
+  @objc private func quitting() { connectors.stopAll() }
 
   // MARK: The menu
 
