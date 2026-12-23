@@ -127,7 +127,25 @@ public enum CardEnd: String, Equatable {
   case folded
 }
 
+/// Only range metadata, never selected words. A missing range needs confirmation too.
+public struct InsertionTarget: Equatable {
+  public let process: Int32
+  public let field: UInt?
+  public let location: Int?
+  public let length: Int?
+
+  public init(process: Int32, field: UInt?, location: Int?, length: Int?) {
+    self.process = process
+    self.field = field
+    self.location = location
+    self.length = length
+  }
+
+  public var needsConfirmation: Bool { length != 0 }
+}
+
 public struct Card: Equatable, Identifiable {
+  public internal(set) var confirmation: InsertionTarget? = nil
   public let id: Int
   /// The take's id in the store.
   public let take: String
@@ -325,6 +343,20 @@ public struct CardDeck {
     return [.announce("Sotto heard \(count) direction\(count == 1 ? "" : "s"). Escape to keep on this Mac.")]
   }
 
+  /// Plain dictation over a selection starts ready and can never enter the
+  /// heard-to-working transition that issues a ticket.
+  public mutating func confirmInsertion(take: String, text: String, target: InsertionTarget, at now: TimeInterval) -> [DeckEffect] {
+    guard target.needsConfirmation, !text.isEmpty else { return [] }
+    var card = Card(id: nextID, take: take, transcript: text, text: text, directions: [], openedAt: now)
+    nextID += 1
+    card.confirmation = target
+    card.state = .ready
+    card.settledAt = now
+    card.listed = cards.filter { !$0.listed }.count >= Self.shown
+    cards.append(card)
+    return [.announce("Dictation kept on this Mac. Confirm before replacing text.")]
+  }
+
   // MARK: Time
 
   public func nextDeadline() -> TimeInterval? {
@@ -393,6 +425,9 @@ public struct CardDeck {
   /// Esc. Every card inside its undo window lands as a plain take and nothing is sent.
   /// An empty answer means Esc was not Sotto's: the app in front gets it.
   public mutating func escape(at now: TimeInterval) -> [DeckEffect] {
+    if !cards.contains(where: { $0.state == .heard }), let local = visible.last(where: { $0.confirmation != nil }) {
+      return drop(card: local.id)
+    }
     let kept = cards.filter { $0.state == .heard }
     cards.removeAll { $0.state == .heard }
     return kept.flatMap { [DeckEffect.landPlain($0), .closed($0, .keptLocal)] }
@@ -720,7 +755,8 @@ public struct CardDeck {
   /// words, lands when no ready one waits. Nothing waits: nothing happens.
   public mutating func landKey() -> [DeckEffect] {
     let showing = Set(visible.map(\.id))
-    let waiting = cards.filter { $0.canLand && showing.contains($0.id) }
+    let directed = visible.contains { $0.confirmation == nil }
+    let waiting = cards.filter { $0.canLand && showing.contains($0.id) && (!directed || $0.confirmation == nil) }
     func oldest(_ cards: [Card]) -> Card? { cards.min(by: { ($0.settledAt ?? 0) < ($1.settledAt ?? 0) }) }
     guard let card = oldest(waiting.filter { $0.state == .ready }) ?? oldest(waiting) else { return [] }
     return [.land(card: card.id, text: card.landingText)]
@@ -812,9 +848,13 @@ public struct CardFace: Equatable {
       footer = .sent
     case .ready:
       let failed = card.failedDirections
-      title = failed > 0 ? "\(failed) direction\(failed == 1 ? "" : "s") failed" : card.lostCount > 0 && !card.useOriginal ? "Check the rewrite" : "Ready"
+      if let target = card.confirmation {
+        title = target.length == nil ? "Confirm insertion" : "Replace selection?"
+      } else {
+        title = failed > 0 ? "\(failed) direction\(failed == 1 ? "" : "s") failed" : card.lostCount > 0 && !card.useOriginal ? "Check the rewrite" : "Ready"
+      }
       pose = card.needsAttention ? "attention" : "ready"
-      footer = card.canLand ? .insert(from: card.landsFromEngine ? "Claude" : "Your words") : .kept
+      footer = card.canLand ? .insert(from: card.confirmation != nil ? "On this Mac" : card.landsFromEngine ? "Claude" : "Your words") : .kept
     case .failed:
       title = card.failure?.title ?? "The run failed"
       pose = "attention"

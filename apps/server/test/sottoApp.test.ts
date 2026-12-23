@@ -351,3 +351,29 @@ describe("Sotto screen access (ADR 0085)", () => {
     expect(land).toMatch(/!ScreenReader\.matches[\s\S]*?return\s*\}[\s\S]*?Inserter\.insert/);
   });
 });
+
+describe("Sotto protects selected text from plain dictation", () => {
+  const read = (file: string) => withoutComments(fs.readFileSync(path.join(sources, file + ".swift"), "utf8"));
+  it("stops before insertion, including when Esc keeps a take local", () => {
+    const app = read("Sotto/App");
+    const safe = (source: string) => {
+      const write = source.split("private func write(")[1].split("private func startCards(")[0];
+      const undo = source.split("private func landPlain(")[1].split("private func syncCards(")[0];
+      return /target\.needsConfirmation[\s\S]*?deck\.confirmInsertion[\s\S]*?return\s*\}/.test(write.split("Inserter.insert(")[0]) &&
+        /needsConfirmation == true[\s\S]*?return\s*\}/.test(undo.split("Inserter.insert(")[0]) &&
+        source.includes("if let target = card.confirmation, target != focus.insertionTarget");
+    };
+    expect(safe(app)).toBe(true);
+    for (const check of ["target.needsConfirmation", "needsConfirmation == true", "target != focus.insertionTarget"]) {
+      expect(safe(app.replace(check, "false"))).toBe(false);
+    }
+  });
+
+  it("opens ready on the Mac, with no undo timer that could issue a ticket", () => {
+    const cards = read("SottoCore/Cards");
+    const local = cards.split("public mutating func confirmInsertion(")[1].split("public func nextDeadline")[0];
+    expect(local).toContain("card.state = .ready");
+    expect(local).not.toMatch(/\.heard|\.start\(|\.land\(|RunTicket|ScreenReader/);
+    expect(cards).toContain("var needsConfirmation: Bool { length != 0 }");
+  });
+});
