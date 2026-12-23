@@ -325,13 +325,13 @@ describe("Sotto: nothing beyond typing starts without the press (ADR 0085 decisi
     hold("the deck makes a ticket in one place", (deck.match(/AgentTicket\(/g) ?? []).length === 1);
     const press = deck.slice(deck.indexOf("public mutating func press(card id: Int"), deck.indexOf("public mutating func pick("));
     hold("that place is the press", press.includes("AgentTicket(card: card.id, prompt: card.prompt, folder: folder.path, name: card.name)"));
-    hold("a ticket cannot be made outside the core", /\n  init\(card: Int, prompt: String, folder: String, name: String\)/.test(deck) && !/public\s+init\(card: Int, prompt/.test(deck));
+    hold("a ticket cannot be made outside the core", deck.includes("\n  init(card: Int, prompt: String, folder: String, name: String)") && !/public\s+init\(card: Int, prompt/.test(deck));
     hold("an asking card is not started", press.includes('case .asking: return [.announce("Pick the project first.")]'));
     hold("a card on its way is not started again", press.includes("case .starting: return []"));
     hold("a press too soon to have been read starts nothing", press.includes("guard now >= card.shownAt + Self.readFor, let folder = card.folder else { return [] }"));
     hold("the read window is not zero", deck.includes("public static let readFor: TimeInterval = 0.7\n"));
     hold("the key waits for the newest card to be read", deck.includes("guard let card = keyCard, let newest = cards.map(\\.shownAt).max(), now >= newest + Self.readFor else { return [] }\n    return press(card: card, at: now)"));
-    hold("a picked folder is read before it can start", /cards\[index\]\.state = \.waiting\n    cards\[index\]\.shownAt = now/.test(deck));
+    hold("a picked folder is read before it can start", deck.includes("cards[index].state = .waiting\n    cards[index].shownAt = now"));
     hold("the desk presses in one place", (desk.match(/pressKey\(/g) ?? []).length === 2 && desk.includes("func pressKey() -> Bool {\n    guard deck.hasKey else { return false }\n    run(deck.pressKey(at: now))"));
     hold("time starts nothing", !/startAgent|AgentTicket/.test(deck.slice(deck.indexOf("public mutating func tick("), deck.indexOf("public struct ActionFace"))));
     hold("opening starts nothing", !/startAgent|AgentTicket/.test(deck.slice(deck.indexOf("public mutating func open("), deck.indexOf("public var hasKey"))));
