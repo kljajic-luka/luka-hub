@@ -162,6 +162,8 @@ export interface ServerConfig {
   attachmentsEnabled: boolean;
   /** Files in the reply (ADR 0082): `HUB_FILES_IN_REPLY=on`. Slice 09 removes the switch. */
   filesInReply: boolean;
+  /** Takes from Sotto on the iPhone (ADR 0086): `HUB_SOTTO_RELAY=on`, default false. */
+  sottoRelay: boolean;
 }
 
 function minutes(raw: string | undefined, fallback: number): number {
@@ -406,6 +408,7 @@ export function loadConfig(cwd = process.cwd()): ServerConfig {
     })(),
     autoRunForceDryRun: process.env.AUTO_RUN_FORCE_DRY_RUN?.trim().toLowerCase() === "on",
     attachmentsEnabled: process.env.HUB_ATTACHMENTS_TEST_ONLY?.trim().toLowerCase() === "on",
-    filesInReply: process.env.HUB_FILES_IN_REPLY?.trim().toLowerCase() === "on"
+    filesInReply: process.env.HUB_FILES_IN_REPLY?.trim().toLowerCase() === "on",
+    sottoRelay: process.env.HUB_SOTTO_RELAY?.trim().toLowerCase() === "on"
   };
 }

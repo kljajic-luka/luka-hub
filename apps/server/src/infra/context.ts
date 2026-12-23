@@ -51,6 +51,8 @@ export interface BaseServerDeps extends Omit<AuthConfig, "allowLocalFixture"> {
   attachmentsEnabled?: boolean;
   /** Files are saved while the run works (ADR 0082). Off unless set. */
   filesInReply?: boolean;
+  /** Takes from Sotto on the iPhone are run (ADR 0086). Off unless set. */
+  sottoRelay?: boolean;
   /** Optional runner to run a minimal live capability probe when Luka triggers verification. */
   probeAttachmentCapabilities?: (input: {
     agent: AttachmentEngineId;
