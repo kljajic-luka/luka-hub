@@ -59,11 +59,17 @@ final class EngineClient {
     /// Ends the run for good. The CLI is started as the leader of a process group of its own,
     /// so the signal goes to the group: a helper it started, or one that does not go when
     /// asked, cannot search, read or hold the pipe after Sotto stopped the run.
+    ///
+    /// A helper that put itself in a group of its own is out of reach of this, as it is of
+    /// any signal to the run. The CLI is started with two reading tools at most, and its
+    /// output is no longer read, so such a helper can reach nothing of Sotto's.
     func end() {
       let pid = process.processIdentifier
       // Zero would name Sotto's own group. A run that never started has nothing to end.
       guard pid > 1 else { return }
-      kill(-pid, SIGKILL)
+      // A helper that was being started while the signal went out is not in the group yet,
+      // so the signal is sent until nobody is left to answer it.
+      for _ in 0..<5 where kill(-pid, SIGKILL) == 0 { usleep(20_000) }
       if process.isRunning { kill(pid, SIGKILL) }
     }
 
@@ -110,6 +116,8 @@ final class EngineClient {
     }
     try? FileManager.default.createDirectory(at: workFolder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
 
+    // A card has one run. One that is still there when the next starts is stopped first.
+    if runs[ticket.card] != nil { stop(card: ticket.card) }
     let run = Run(tools: ticket.tools)
     let input = Pipe()
     let output = Pipe()
@@ -141,7 +149,13 @@ final class EngineClient {
       while !ended {
         let data = handle.availableData
         if data.isEmpty { break }
-        let events = run.parser.feed(data)
+        var events = run.parser.feed(data)
+        // The first result line is the run's last word, however the bytes arrived: what a
+        // run writes after it is not read.
+        if let last = events.firstIndex(where: { if case .finished = $0 { return true } else { return false } }) {
+          events = Array(events[...last])
+          ended = true
+        }
         run.events += events
         // The first line says which tools the run has and how it signed in. Wrong tools, a
         // key billed by the token, or work before that line was read end the run here. The
@@ -164,7 +178,6 @@ final class EngineClient {
             events.forEach { self.onEvent?(card, $0) }
           }
         }
-        ended = events.contains { if case .finished = $0 { return true } else { return false } }
       }
       // The stream has ended, so everything the run had to say is here. Its exit is waited for
       // a moment and never without end: `waitUntilExit` was seen to hang on a process that had
@@ -174,8 +187,9 @@ final class EngineClient {
       run.events += run.parser.finish()
       let exit: Int32? = run.wasStopped || !gone || run.process.isRunning ? nil : run.process.terminationStatus
       let outcome = ClaudeStream.outcome(events: run.events, exitCode: exit)
-      // Whatever is left of a run that has said its last word goes now.
-      if ended || !gone { run.end() }
+      // Whatever is left of a run that has said its last word goes now: a helper at once, the
+      // CLI itself asked first, so it can finish what it was writing to its own folder.
+      if gone { run.end() } else { run.stop() }
       var refusal = run.refusal
       // An answer from a run whose first line never came was checked by nobody.
       if refusal == nil, case .answer = outcome, run.watch.unchecked { refusal = .wrongTools }

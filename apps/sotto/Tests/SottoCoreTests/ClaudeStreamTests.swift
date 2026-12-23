@@ -513,4 +513,21 @@ final class ClaudeStreamTests: XCTestCase {
     _ = watch.refusal(after: .started(EngineStart(model: "m", tools: [], mcpServers: 0, apiKeySource: "none")))
     XCTAssertEqual(watch.refusal(after: events[0]), .wrongTools)
   }
+
+
+  func testACallWithNoIdAndAResultWithNoDataAreStillSeen() {
+    // Constructed. Both used to make no event at all, so a run without tools passed with them.
+    let (events, _) = read(
+      #"{"type":"stream_event","event":{"type":"content_block_start","content_block":{"type":"tool_use","name":"Bash"}}}"#,
+      #"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{}}]}}"#,
+      #"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t9","content":"x"}]}}"#,
+      #"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t8","content":"x"}]},"tool_use_result":{"stdout":"x"}}"#
+    )
+    XCTAssertEqual(kinds(events), ["toolStarted Bash", "toolCalled Bash", "toolFailed", "toolFailed"])
+    for event in events {
+      var watch = RunWatch(tools: .none)
+      _ = watch.refusal(after: .started(EngineStart(model: "m", tools: [], mcpServers: 0, apiKeySource: "none")))
+      XCTAssertEqual(watch.refusal(after: event), .wrongTools, "\(event)")
+    }
+  }
 }

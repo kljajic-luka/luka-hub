@@ -143,6 +143,9 @@ public enum EngineLaunch {
 /// land.
 public struct RunWatch {
   public let tools: EngineTools
+  /// The names the two reading tools go by when the model's own side runs them. They are the
+  /// same two tools, so a run that was given them may show them under either name.
+  static let served = ["web_search": "WebSearch", "web_fetch": "WebFetch"]
   private var started = false
   /// The calls the run made, by id. What comes back has to answer one of them.
   private var called: Set<String> = []
@@ -166,7 +169,7 @@ public struct RunWatch {
     case .toolStarted(let id, let name), .toolCalled(let id, let name, _, _):
       // A tool the run was not given, whatever its first line said.
       called.insert(id)
-      return started && tools.names.contains(name) ? nil : .wrongTools
+      return started && tools.names.contains(Self.served[name] ?? name) ? nil : .wrongTools
     case .searchReturned(let id, _), .pageRead(let id, _, _, _), .toolFailed(let id):
       // Something came back from a tool. A run without tools has none, and a run with tools
       // gets results only for calls it made.

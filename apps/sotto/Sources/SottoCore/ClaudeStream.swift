@@ -342,10 +342,9 @@ public enum ClaudeStream {
       else { return [] }
       return [.textDelta(text)]
     case "content_block_start":
-      guard let block = event["content_block"] as? [String: Any], isToolCall(block),
-        let id = block["id"] as? String
-      else { return [] }
-      return [.toolStarted(id: id, name: block["name"] as? String ?? "")]
+      // A call with no id is a call all the same, and the watch has to see it.
+      guard let block = event["content_block"] as? [String: Any], isToolCall(block) else { return [] }
+      return [.toolStarted(id: block["id"] as? String ?? "", name: block["name"] as? String ?? "")]
     default:
       return []
     }
@@ -360,7 +359,7 @@ public enum ClaudeStream {
     var events: [EngineEvent] = []
     for block in blocks(of: message) {
       if isToolCall(block) {
-        guard let id = block["id"] as? String else { continue }
+        let id = block["id"] as? String ?? ""
         let input = block["input"] as? [String: Any]
         events.append(.toolCalled(id: id, name: block["name"] as? String ?? "", query: input?["query"] as? String, url: input?["url"] as? String))
       } else if block["type"] as? String == "text" {
@@ -385,13 +384,20 @@ public enum ClaudeStream {
         events.append(.toolFailed(id: id))
         continue
       }
-      guard let result = data else { continue }
+      // Something came back from a tool. With no data, or data in a shape nobody knows, there
+      // is nothing to show for it, but the watch still has to see that it came.
+      guard let result = data else {
+        events.append(.toolFailed(id: id))
+        continue
+      }
       data = nil
       // The two tools are told apart by what they return, so the parser needs no memory of calls.
       if let entries = result["results"] as? [Any] {
         events.append(.searchReturned(id: id, hits: hits(in: entries)))
       } else if result["url"] is String || result["code"] is NSNumber || result["bytes"] is NSNumber {
         events.append(.pageRead(id: id, url: result["url"] as? String, status: int(result["code"]), bytes: int(result["bytes"])))
+      } else {
+        events.append(.toolFailed(id: id))
       }
     }
     return events

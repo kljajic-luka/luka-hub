@@ -219,4 +219,17 @@ final class EngineLaunchTests: XCTestCase {
     XCTAssertNil(web.refusal(after: .pageRead(id: "b", url: "u", status: 200, bytes: 10)))
     XCTAssertNil(web.refusal(after: .toolFailed(id: "b")))
   }
+
+
+  func testTheTwoReadingToolsMayShowUnderTheNamesTheModelsSideUses() {
+    var web = RunWatch(tools: .web)
+    _ = web.refusal(after: .started(EngineStart(model: "m", tools: ["WebSearch", "WebFetch"], mcpServers: 0, apiKeySource: "none")))
+    XCTAssertNil(web.refusal(after: .toolStarted(id: "a", name: "web_search")))
+    XCTAssertNil(web.refusal(after: .toolCalled(id: "b", name: "web_fetch", query: nil, url: "u")))
+    XCTAssertEqual(web.refusal(after: .toolCalled(id: "c", name: "bash", query: nil, url: nil)), .wrongTools)
+    // A run without tools was given neither name.
+    var none = RunWatch(tools: .none)
+    _ = none.refusal(after: .started(EngineStart(model: "m", tools: [], mcpServers: 0, apiKeySource: "none")))
+    XCTAssertEqual(none.refusal(after: .toolStarted(id: "a", name: "web_search")), .wrongTools)
+  }
 }

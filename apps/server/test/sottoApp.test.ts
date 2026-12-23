@@ -226,7 +226,7 @@ describe("Sotto: a direction leaves the Mac only through a ticket (ADR 0084 deci
     hold("an answer nobody checked is refused", client.includes("if refusal == nil, case .answer = outcome, run.watch.unchecked { refusal = .wrongTools }"));
     hold("a refused run never answers", client.includes("if let refusal { self.onStartFailed?(card, refusal) } else { self.onDone?(card, outcome) }"));
     hold("the watch asks the first line", launch.includes("return EngineLaunch.refusal(of: start, given: tools)\n"));
-    hold("a tool outside the set is refused", launch.includes("return started && tools.names.contains(name) ? nil : .wrongTools\n"));
+    hold("a tool outside the set is refused", launch.includes("return started && tools.names.contains(Self.served[name] ?? name) ? nil : .wrongTools\n") && launch.includes('static let served = ["web_search": "WebSearch", "web_fetch": "WebFetch"]\n'));
     hold("a result nobody called for is refused", launch.includes("return started && called.contains(id) ? nil : .wrongTools\n"));
     hold("nothing of a stopped run arrives", client.includes("guard let self, self.runs[card] === run else { return }\n            events.forEach { self.onEvent?(card, $0) }"));
     hold("covers means within the set", launch.includes("Set(reported).isSubset(of: Set(names))\n"));
@@ -262,7 +262,8 @@ describe("Sotto: a direction leaves the Mac only through a ticket (ADR 0084 deci
       ["watch3", toolRules(launch, plant(client, "run.stop(atOnce: true)\n", ""), cards).join()],
       ["unchecked", toolRules(launch, plant(client, "run.watch.unchecked { refusal = .wrongTools }", "false { refusal = .wrongTools }"), cards).join()],
       ["answer", toolRules(launch, plant(client, "if let refusal { self.onStartFailed?(card, refusal) } else { self.onDone?(card, outcome) }", "self.onDone?(card, outcome)"), cards).join()],
-      ["tool", toolRules(plant(launch, "return started && tools.names.contains(name) ? nil : .wrongTools\n", "return nil\n"), client, cards).join()],
+      ["tool", toolRules(plant(launch, "return started && tools.names.contains(Self.served[name] ?? name) ? nil : .wrongTools\n", "return nil\n"), client, cards).join()],
+      ["served", toolRules(plant(launch, '"web_fetch": "WebFetch"]', '"web_fetch": "WebFetch", "bash": "WebFetch"]'), client, cards).join()],
       ["result", toolRules(plant(launch, "return started && called.contains(id) ? nil : .wrongTools\n", "return nil\n"), client, cards).join()],
       ["late", toolRules(launch, plant(client, "guard let self, self.runs[card] === run else { return }\n            events.forEach { self.onEvent?(card, $0) }", "events.forEach { self?.onEvent?(card, $0) }"), cards).join()],
       ["covers", toolRules(plant(launch, "Set(reported).isSubset(of: Set(names))\n", "true\n"), client, cards).join()],
