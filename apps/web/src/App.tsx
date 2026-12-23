@@ -67,6 +67,7 @@ import type { MacRoute, InboxPosition } from "./components/MacProjects.tsx";
 import { homeStateSummary } from "./utils/homeState.ts";
 import { CompanyHub, type CompanyHubProps } from "./components/CompanyHub.tsx";
 import { ContextRing } from "./components/ContextRing.tsx";
+import { LazyStage, OpenFileContext, useStage } from "./features/files/index.ts";
 import { InspectorShell } from "./components/inspector/InspectorShell.tsx";
 import { markLastFlourish, noteTyping } from "./motion/governor.ts";
 import { withHeaderTransition } from "./motion/viewTransition.ts";
@@ -462,10 +463,10 @@ export function App() {
   // The inspector (ADR 0048 D1): open state, width and view remembered per project.
   const {
     setDiffInitialFile, setDiffDrawerOpen, inspector, inspectorLayoutMode, setMobileInspectorOpen,
-    diffDrawerOpen, mobileInspectorOpen, desktopInspectorOpen, setTransientInspectorOpen,
+    diffDrawerOpen, mobileInspectorOpen, desktopInspectorOpen: inspectorWanted, setTransientInspectorOpen,
     closeMobileInspector, inspectorSheetRoot, diffInitialFile,
     inspectorItem, setInspectorItem, inspectorItemExpanded, setInspectorItemExpanded,
-    fromReply, setFromReply, returnPointRef, clearInspectorSource
+    fromReply, setFromReply, returnPointRef, clearInspectorSource, openedFile, setOpenedFile, leavingFile
   } = useInspectorShellState({ activeWorkspaceId });
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   /** The iPhone app's project sheet: a project's threads and New thread. */
@@ -662,7 +663,9 @@ export function App() {
     saveScrollPosition,
     forgetScrollPosition,
     navigateToHistory,
-    preserveAnchorDuringToggle
+    preserveAnchorDuringToggle,
+    holdInPlace,
+    letGo
     // A job's page reads from the top and stays where Luka left it.
   } = useThreadScrollLock(activeThread?.autoRunId ? null : activeViewKey, activeThread?.autoRunId ? 0 : messages.length, {
     live: Boolean(activeViewKey && runsByThread[activeViewKey]),
@@ -5301,11 +5304,19 @@ export function App() {
 
   // Files follow the thread on screen, not one left open behind Home or the Inbox (ADR 0075 F40).
   const filesThreadId = viewMode === "thread" && !(workspaceHome && workspaceRoute) ? activeThreadId : null;
+  const stageBeside = inspectorLayoutMode === "push";
+  const stage = useStage({
+    on: filesInReply && !phoneDevice && Boolean(filesThreadId), beside: stageBeside, scope: `${activeWorkspaceId}/${filesThreadId}`,
+    opened: openedFile, setOpened: setOpenedFile, leaving: leavingFile, messages, threadOutputs: outputs, streamingMessageId,
+    sidebar: sidebarCollapsed ? (nativeSidebar.native ? 0 : 48) : sidebarWidth, holdInPlace, letGo
+  });
+  const stageOver = Boolean(stage.file) && !stageBeside;
+  const desktopInspectorOpen = inspectorWanted && !stage.file;
   const { inspectorFiles, pendingTotals, openOutputPreview, previewOpener, handleOpenWorkspaceFile } = useWorkspaceFiles({
     setMarkdownFile, changesRef, openChanges, showToast, activeThreadId, filesThreadId, activeWorkspaceId,
     setPreviewOutput, setOutputs, messagesByThreadRef, updateThreadMessages, runsByThread, messagesByThread, outputs,
     inspectorLayoutMode, inspectorOpen: inspector.open, inspectorView: inspector.view,
-    setInspectorItem, setInspectorItemExpanded, setTransientInspectorOpen, setFromReply, returnPointRef, clearInspectorSource
+    setInspectorItem, setInspectorItemExpanded, setTransientInspectorOpen, setFromReply, returnPointRef, clearInspectorSource, stage
   });
 
   const activeAccountModel = useMemo(() => {
@@ -5557,7 +5568,7 @@ export function App() {
       calmSwitchable,
       soundEnabled,
       pendingReviewCount: viewMode === "hub" ? pendingReviewItems.length : reviewItems.length,
-      inspectorOpen: inspectorLayoutMode === "sheet" ? mobileInspectorOpen : inspector.open,
+      inspectorOpen: inspectorLayoutMode === "sheet" ? mobileInspectorOpen : inspector.open && !stage.file,
       sidebarCollapsed: narrow ? !mobileNavOpen : sidebarCollapsed,
       inThread: viewMode === "thread",
       hasThread: Boolean(activeThread && viewMode === "thread"),
@@ -6364,6 +6375,7 @@ export function App() {
 
   return (
     <OutputDelete.Provider value={removeOutput}>
+    <OpenFileContext.Provider value={stage.marked}>
     <div data-calm-ui={calmUi} className="studio-shell flex w-full overflow-hidden bg-surface-canvas text-fg">
       {/* Desktop sidebar: shown from 900 px, hidden (drawer) below (ADR 0048 B4); 270 to 460 px, remembered (ADR 0079). */}
       <aside
@@ -6824,6 +6836,7 @@ export function App() {
                 data-thread-scroll=""
                 aria-label="Conversation"
                 tabIndex={0}
+                inert={stageOver || undefined}
                 className="thread-scroller flex-1 overflow-y-auto outline-offset-[-2px] thin-scroll"
               >
                 <div ref={threadContentRef} className={messages.length === 0 && !jobPage ? "h-full" : undefined}>
@@ -7011,8 +7024,8 @@ export function App() {
                   {!calmThread && recapControl}
                 </div>
               </main>
-              {!jobPage && <PromptRail prompts={prompts} active={activePrompt} onJump={jumpToPrompt} />}
-              {!isNearBottom && messages.length > 0 && (
+              {!jobPage && !stageOver && <PromptRail prompts={prompts} active={activePrompt} onJump={jumpToPrompt} />}
+              {!isNearBottom && messages.length > 0 && !stageOver && (
                 <LatestDock
                   key={`latest:${activeViewKey}`}
                   scrollRef={mainScrollRef}
@@ -7022,6 +7035,7 @@ export function App() {
                   onJump={jumpToLatest}
                 />
               )}
+              {stageOver && <Suspense fallback={null}><LazyStage stage={stage} over /></Suspense>}
             </div>
 
             {/* Composer */}
@@ -7507,7 +7521,10 @@ export function App() {
       {/* Right inspector from 1024 px: pushes the thread at ≥ 1100 px, overlays below (ADR 0048 D1). */}
       {inspectorLayoutMode !== "sheet" && (
         <InspectorShell
-          open={desktopInspectorOpen}
+          open={inspectorWanted}
+          covered={Boolean(stage.file)}
+          file={stage.file && stageBeside ? { ...stage.slot, content: <Suspense fallback={null}><LazyStage stage={stage} over={false} /></Suspense> } : null}
+          onSettled={stage.settled}
           width={inspector.width}
           layout={inspectorLayoutMode}
           animate={inspector.animate}
@@ -7713,6 +7730,7 @@ export function App() {
       </Suspense>
       <AttachmentInputs destinationPrompt={destinationPrompt} attachmentsEnabled={attachmentsEnabled} heavySendPrompt={heavySendPrompt} mobileUploadPrompt={mobileUploadPrompt} photosInputRef={photosInputRef} setMissingBytesKey={setMissingBytesKey} attachmentStripKey={attachmentStripKey} enqueuePickedFiles={enqueuePickedFiles} cameraInputRef={cameraInputRef} filesInputRef={filesInputRef} reselectInputRef={reselectInputRef} reselectItemIdRef={reselectItemIdRef} handleReselectFile={handleReselectFile} />
     </div>
+    </OpenFileContext.Provider>
     </OutputDelete.Provider>
   );
 }
