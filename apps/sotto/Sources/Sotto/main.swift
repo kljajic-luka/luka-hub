@@ -13,8 +13,20 @@ if arguments.contains("--transcribe") || arguments.contains("--serve") {
   exit(status)
 }
 
+if arguments.contains("--split") {
+  exit(CommandLineMode.split())
+}
+
 if let flag = arguments.firstIndex(of: "--render-cues"), flag + 1 < arguments.count {
   exit(CuePreview.render(to: arguments[flag + 1]))
+}
+
+if let flag = arguments.firstIndex(of: "--golden"), flag + 1 < arguments.count {
+  GoldenRun.run(path: arguments[flag + 1], show: arguments.contains("--show"))
+}
+
+if let flag = arguments.firstIndex(of: "--render-cards"), flag + 1 < arguments.count {
+  exit(CardPreview.render(to: arguments[flag + 1]))
 }
 
 // A menu bar app: no Dock icon, and it never becomes the front app, so the cursor stays where it is.

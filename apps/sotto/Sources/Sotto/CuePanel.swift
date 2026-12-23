@@ -8,6 +8,8 @@ enum CueContent: Equatable {
   case working
   /// Landed on this Mac: the Mac glyph and a check, nothing else.
   case inserted
+  /// A card landed: the result names where it came from ("Claude").
+  case insertedFrom(String)
   case cancelled
   /// Something needs Luka. One short line.
   case problem(String)
@@ -15,7 +17,7 @@ enum CueContent: Equatable {
 
 /// The approved Curious poses (design handoff, `art/`), drawn at 54 pt while listening and 30 pt settled.
 enum Pose: String {
-  case held, speech, locked, settled, settledLocked = "settled-locked", working, attention, cancel
+  case held, speech, locked, settled, settledLocked = "settled-locked", working, attention, cancel, addressed, ready
 
   private static var cache: [String: NSImage] = [:]
 
@@ -79,6 +81,8 @@ final class CueView: NSView {
       return CGSize(width: 62, height: 62)
     case .inserted:
       return CGSize(width: 62, height: 30)
+    case .insertedFrom(let engine):
+      return CGSize(width: ceil(30 + text("Inserted · \(engine)", label, Look.ink).size().width + 30), height: 30)
     case .cancelled:
       return CGSize(width: 62, height: 62)
     case .problem(let message):
@@ -130,6 +134,8 @@ final class CueView: NSView {
       draw(pose: .cancel, size: 54, at: CGPoint(x: bubble.minX + 4, y: bubble.minY + 4))
     case .inserted:
       drawInserted(in: bubble)
+    case .insertedFrom(let engine):
+      drawInserted(from: engine, in: bubble)
     case .problem(let message):
       draw(pose: .attention, size: 54, at: CGPoint(x: bubble.minX + 4, y: bubble.minY + 4))
       let line = Self.text(message, Self.hint, Look.ink)
@@ -189,16 +195,26 @@ final class CueView: NSView {
   }
 
   private func drawInserted(in bubble: CGRect) {
-    let symbols = [("display", bubble.minX + 11), ("checkmark", bubble.minX + 38)]
-    for (name, x) in symbols {
-      guard let image = Self.symbol(name, size: 13, weight: .medium) else { continue }
-      let tinted = image.copy() as! NSImage
-      tinted.lockFocus()
-      Look.ink.set()
-      CGRect(origin: .zero, size: tinted.size).fill(using: .sourceAtop)
-      tinted.unlockFocus()
-      tinted.draw(at: CGPoint(x: x, y: bubble.midY - tinted.size.height / 2), from: .zero, operation: .sourceOver, fraction: 1)
-    }
+    drawSymbol("display", at: bubble.minX + 11, in: bubble)
+    drawSymbol("checkmark", at: bubble.minX + 38, in: bubble)
+  }
+
+  /// "Inserted · Claude" between an arrow and a check: a result that came from an engine says so.
+  private func drawInserted(from engine: String, in bubble: CGRect) {
+    drawSymbol("arrow.up.right", at: bubble.minX + 10, in: bubble)
+    let line = Self.text("Inserted · \(engine)", Self.label, Look.ink)
+    line.draw(at: CGPoint(x: bubble.minX + 30, y: bubble.midY - line.size().height / 2))
+    drawSymbol("checkmark", at: bubble.maxX - 24, in: bubble)
+  }
+
+  private func drawSymbol(_ name: String, at x: CGFloat, in bubble: CGRect) {
+    guard let image = Self.symbol(name, size: 13, weight: .medium) else { return }
+    let tinted = image.copy() as! NSImage
+    tinted.lockFocus()
+    Look.ink.set()
+    CGRect(origin: .zero, size: tinted.size).fill(using: .sourceAtop)
+    tinted.unlockFocus()
+    tinted.draw(at: CGPoint(x: x, y: bubble.midY - tinted.size.height / 2), from: .zero, operation: .sourceOver, fraction: 1)
   }
 }
 

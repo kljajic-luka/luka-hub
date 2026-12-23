@@ -8,11 +8,19 @@ import SottoCore
 ///
 /// A plain take never leaves this Mac. There is no network call anywhere on this path: the
 /// only download is the speech model, once, the first time the app starts.
+///
+/// A take with a direction ("Sotto, make this tighter") opens a card instead of landing
+/// (ADR 0084, slice 03). Its text is sent to the local `claude` CLI only after the undo window,
+/// and only through a ticket the deck makes: `startRun` is the one place a run can begin.
 final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private let keyTap = KeyTap()
   private let recorder = Recorder()
   private let speech = Speech()
   private let cue = CuePanel()
+  private let cards = CardPanel()
+  private let notice = NoticePanel()
+  /// The only way out of this Mac for a take's text, and only with a ticket.
+  private let claude: EngineClient
   private let store: TakeStore
   private var statusItem: NSStatusItem?
 
@@ -21,12 +29,24 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private var mode: TakeMode = .held
   private var takeStarted: TimeInterval = 0
   private var lastSpeech: TimeInterval?
-  private var revealed = false
+  /// The cue is showing for a take. The cards give their mascot to the cue for that long.
+  private var revealed = false {
+    didSet { if revealed != oldValue { cards.model.recording = revealed } }
+  }
   private var revealTimer: Timer?
   private var cueTimer: Timer?
   private var permissionTimer: Timer?
   /// Takes are written down one at a time, in the order they were spoken.
   private var writing: Task<Void, Never>?
+
+  private var deck = CardDeck()
+  private var deckTimer: Timer?
+  private var faceTimer: Timer?
+  /// When each card's take ended, to log how long it took to be ready and to land.
+  private var cardReleased: [Int: TimeInterval] = [:]
+  /// Where the text is being written, as last asked: the cards stay off it.
+  private var cardCaret: CGRect?
+  private var cardScreen: NSScreen?
 
   private enum ModelState: Equatable {
     case loading
@@ -40,6 +60,7 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   override init() {
     let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
     store = TakeStore(folder: support.appendingPathComponent("Sotto/takes", isDirectory: true))
+    claude = EngineClient(workFolder: support.appendingPathComponent("Sotto/engine", isDirectory: true))
     super.init()
   }
 
@@ -60,6 +81,12 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     keyTap.onEvent = { [weak self] event in self?.handle(event) ?? false }
     recorder.onLoudness = { [weak self] loudness in self?.heard(loudness) }
     recorder.onFailure = { [weak self] message in self?.recorderFailed(message) }
+    startCards()
+    if let flag = CommandLine.arguments.firstIndex(of: "--try-card"), flag + 1 < CommandLine.arguments.count {
+      // A self-test: no microphone, no key and no speech model, so nothing asks for a permission.
+      tryCard(into: CommandLine.arguments[flag + 1])
+      return
+    }
 
     AVCaptureDevice.requestAccess(for: .audio) { [weak self] granted in
       DispatchQueue.main.async { self?.microphoneAllowed = granted }
@@ -100,6 +127,15 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
   /// Returns true when the event (Esc during a take) should not reach the app in front.
   private func handle(_ event: GestureEvent) -> Bool {
+    if event == .escape {
+      // Inside a card's undo window Esc keeps that take on this Mac. It is Sotto's key then,
+      // and the app in front does not get it.
+      let kept = deck.escape(at: now)
+      if !kept.isEmpty {
+        run(kept)
+        return true
+      }
+    }
     let wasShowing = revealed
     let effects = gesture.handle(event, at: now)
     apply(effects)
@@ -138,6 +174,8 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         finishTake(mode: mode, outcome: nil)
       case .cancel:
         finishTake(mode: mode, outcome: .cancelled)
+      case .landCard:
+        run(deck.landKey())
       }
     }
   }
@@ -258,6 +296,19 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     waiting.cancel()
 
+    // Code decides whether anything was asked. A plain take goes on below and stays on this Mac.
+    let split = Directions.split(text, spellings: Settings.nameSpellings)
+    if !split.isPlain, let id = record?.id {
+      close(.recorded) {
+        $0.text = text
+        $0.words = Landing.wordCount(split.text)
+        $0.directions = split.directions.count
+      }
+      cue.hide()
+      openCard(take: id, transcript: text, split: split, released: released)
+      return
+    }
+
     let focus = Inserter.focus()
     let landing = Landing.text(text, after: focus.before)
     guard !landing.isEmpty else {
@@ -284,6 +335,262 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         $0.app = focus.appName
       }
       cue.show(.problem("Nowhere to type. Copy it from the Sotto menu."), for: 3.5)
+    }
+  }
+
+  // MARK: Cards
+
+  private func startCards() {
+    claude.onEvent = { [weak self] card, event in
+      guard let self else { return }
+      self.deck.engine(event, card: card)
+      self.syncCards()
+    }
+    claude.onDone = { [weak self] card, outcome in
+      guard let self else { return }
+      self.run(self.deck.finished(card: card, outcome, at: self.now))
+    }
+    claude.onStartFailed = { [weak self] card, failure in
+      guard let self else { return }
+      self.run(self.deck.startFailed(card: card, failure, at: self.now))
+    }
+    cards.model.keepLocal = { [weak self] card in
+      guard let self else { return }
+      self.run(self.deck.keepLocal(card: card))
+    }
+    cards.model.drop = { [weak self] card in
+      guard let self else { return }
+      self.run(self.deck.drop(card: card))
+    }
+    cards.model.toggleOpen = { [weak self] card in
+      self?.deck.toggleOpen(card: card)
+      self?.syncCards()
+    }
+    cards.model.toggleOriginal = { [weak self] card in
+      self?.deck.toggleOriginal(card: card)
+      self?.syncCards()
+    }
+    cards.model.insert = { [weak self] card in
+      guard let self, let found = self.deck.card(card), found.canLand else { return }
+      self.land(card: card, text: found.landingText)
+    }
+    cards.model.copy = { [weak self] card in
+      guard let self, let found = self.deck.card(card) else { return }
+      Inserter.copy(found.landingText)
+      self.cards.model.copied = card
+      self.announce("Copied")
+      DispatchQueue.main.asyncAfter(deadline: .now() + 1.3) { [weak self] in
+        if self?.cards.model.copied == card { self?.cards.model.copied = nil }
+      }
+    }
+    NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] _ in
+      guard let self, !self.deck.cards.isEmpty else { return }
+      // He moved on: the cards get small and follow to the display he works on.
+      self.deck.appChanged()
+      self.aimCards()
+      self.syncCards()
+    }
+  }
+
+  private func openCard(take: String, transcript: String, split: TakeSplit, released: TimeInterval) {
+    // Where the card goes is asked first. The answer can take a moment when the app in front
+    // is busy, and the undo window must not run while there is no card to see.
+    aimCards()
+    let effects = deck.open(take: take, transcript: transcript, split: split, at: now)
+    if let card = deck.cards.last, card.take == take { cardReleased[card.id] = released }
+    run(effects)
+  }
+
+  /// Asks once where the text is being written. The answer is kept until the app in front changes.
+  /// `Sotto --try-card <folder>`: the live card path on a made-up take, to check a build or a
+  /// new Claude profile without speaking. One card opens, waits out its undo window, runs and
+  /// gets ready. The folder gets a picture of the card at each step and a line of state per
+  /// picture. Nothing is typed anywhere, and the app quits when it is done.
+  private func tryCard(into folder: String) {
+    let out = URL(fileURLWithPath: folder, isDirectory: true)
+    try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+    var lines: [String] = []
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [self] in
+      openCard(take: "try-card", transcript: CardPreview.sample, split: Directions.split(CardPreview.sample), released: now)
+      for (index, after) in [0.6, 1.2, 2.0, 3.0, 4.5, 7.0].enumerated() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + after) { [self] in
+          let card = deck.cards.first
+          let face = card.map { CardFace($0, at: now) }
+          lines.append("\(index) t=\(after) state=\(card?.state.rawValue ?? "none") title=\(face?.title ?? "") visible=\(cards.isVisible) size=\(Int(cards.frame.width))x\(Int(cards.frame.height)) runMs=\(card?.finish?.durationMs ?? 0) failure=\(card?.failure?.title ?? "")")
+          try? cards.snapshot()?.write(to: out.appendingPathComponent("try-\(index).png"))
+          try? lines.joined(separator: "\n").write(to: out.appendingPathComponent("try.txt"), atomically: true, encoding: .utf8)
+        }
+      }
+      DispatchQueue.main.asyncAfter(deadline: .now() + 7.5) { NSApp.terminate(nil) }
+    }
+  }
+
+  private func aimCards() {
+    let focus = Inserter.focus()
+    cardCaret = focus.caret
+    cardScreen = focus.screen
+  }
+
+  /// Does what the deck decided. Every change to the cards ends here.
+  private func run(_ effects: [DeckEffect]) {
+    for effect in effects {
+      switch effect {
+      case .start(let ticket):
+        // Written when the text is handed over, not when the run ends: a card dropped half way
+        // has still left the Mac, and the log has to say so.
+        if startRun(ticket), let take = deck.card(ticket.card)?.take {
+          let model = Settings.engine.model
+          store.change(take) {
+            $0.engine = "claude"
+            $0.engineModel = model
+          }
+        }
+      case .stop(let card):
+        claude.stop(card: card)
+      case .land(let card, let text):
+        land(card: card, text: text)
+      case .landPlain(let card):
+        landPlain(card)
+      case .settled(let card):
+        logRun(card)
+      case .closed(let card, let end):
+        cardReleased[card.id] = nil
+        switch end {
+        case .dropped: store.change(card.take) { $0.outcome = .dropped }
+        case .folded:
+          // The list keeps what the card would have landed, so a rewrite nobody landed in ten
+          // minutes is still there to copy.
+          let kept = card.landingText
+          store.change(card.take) {
+            $0.outcome = .folded
+            if !kept.isEmpty { $0.text = kept }
+          }
+        case .landed, .keptLocal: break
+        }
+      case .announce(let text):
+        announce(text)
+      case .notice(let text):
+        notice.show(text, on: cardScreen)
+      }
+    }
+    syncCards()
+  }
+
+  /// The one place a run can begin. It needs a ticket, and only the deck makes tickets.
+  /// True when a process was started and the text written to it.
+  @discardableResult
+  private func startRun(_ ticket: RunTicket) -> Bool {
+    claude.start(ticket, settings: Settings.engine)
+  }
+
+  private func announce(_ text: String) {
+    NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
+  }
+
+  /// The run's numbers for the log: counts and times, never words.
+  private func logRun(_ card: Card) {
+    let ready = cardReleased[card.id].map { Int((now - $0) * 1000) }
+    store.change(card.take) {
+      $0.runMs = card.finish?.durationMs
+      $0.inputTokens = card.finish.map { $0.usage.inputTokens + $0.usage.cacheReadTokens + $0.usage.cacheCreationTokens }
+      $0.outputTokens = card.finish?.usage.outputTokens
+      $0.failedDirections = card.failedDirections
+      $0.guardLosses = card.lostCount
+      $0.readyMs = ready
+      if case .engine(let failure)? = card.failure { $0.runFailure = Self.word(for: failure) } else if card.failure != nil { $0.runFailure = "notStarted" }
+    }
+  }
+
+  private static func word(for failure: EngineFailure) -> String {
+    switch failure {
+    case .notSignedIn: return "notSignedIn"
+    case .rateLimited: return "rateLimited"
+    case .api: return "api"
+    case .stoppedEarly: return "stoppedEarly"
+    case .emptyAnswer: return "emptyAnswer"
+    case .toolDenied: return "toolDenied"
+    }
+  }
+
+  /// Shift plus the key, or the button on the card.
+  private func land(card id: Int, text: String) {
+    guard let card = deck.card(id) else { return }
+    let focus = Inserter.focus()
+    let landing = Landing.text(text, after: focus.before)
+    guard !landing.isEmpty, let method = Inserter.insert(landing, into: focus) else {
+      store.change(card.take) { $0.app = focus.appName }
+      run(deck.nowhereToType(card: id))
+      return
+    }
+    let fromEngine = card.hasRewrite && !card.useOriginal
+    let landMs = cardReleased[id].map { Int((now - $0) * 1000) }
+    store.change(card.take) {
+      $0.outcome = .landed
+      $0.text = landing
+      $0.words = Landing.wordCount(landing)
+      $0.landMs = landMs
+      $0.insertedBy = method.rawValue
+      $0.app = focus.appName
+      $0.usedOriginal = card.hasRewrite && card.useOriginal
+    }
+    cue.aim(at: focus.caret, on: focus.screen)
+    cue.show(fromEngine ? .insertedFrom("Claude") : .inserted, for: 1.6)
+    announce(fromEngine ? "Inserted. From Claude." : "Inserted. On this Mac.")
+    run(deck.landed(card: id))
+  }
+
+  /// Esc in the undo window: the whole take lands as a plain take and nothing was sent.
+  private func landPlain(_ card: Card) {
+    let focus = Inserter.focus()
+    let landing = Landing.text(card.transcript, after: focus.before)
+    if !landing.isEmpty, let method = Inserter.insert(landing, into: focus) {
+      let landMs = cardReleased[card.id].map { Int((now - $0) * 1000) }
+      store.change(card.take) {
+        $0.outcome = .landed
+        $0.text = landing
+        $0.words = Landing.wordCount(landing)
+        $0.landMs = landMs
+        $0.insertedBy = method.rawValue
+        $0.app = focus.appName
+        $0.undoUsed = true
+      }
+      cue.aim(at: focus.caret, on: focus.screen)
+      cue.show(.inserted, for: 1.6)
+      announce("Inserted. On this Mac.")
+    } else {
+      store.change(card.take) {
+        $0.outcome = .nowhereToType
+        $0.app = focus.appName
+        $0.undoUsed = true
+      }
+      cue.show(.problem("Nowhere to type. Copy it from the Sotto menu."), for: 3.5)
+    }
+  }
+
+  /// Puts the deck on screen and sets the clocks it needs: one for the next rule that falls
+  /// due, one for what moves on a card (the undo bar, the elapsed time).
+  private func syncCards() {
+    let shown = deck.visible
+    cards.show(shown, now: now, recording: gesture.isRecording && revealed, caret: cardCaret, screen: cardScreen)
+    statusItem?.button?.title = deck.waiting.isEmpty ? "" : " \(deck.waiting.count)"
+
+    deckTimer?.invalidate()
+    deckTimer = nil
+    if let deadline = deck.nextDeadline() {
+      deckTimer = Timer.scheduledTimer(withTimeInterval: max(0.005, deadline - now), repeats: false) { [weak self] _ in
+        guard let self else { return }
+        self.run(self.deck.tick(at: self.now))
+      }
+    }
+    let pace: TimeInterval? = shown.contains { $0.state == .heard } ? 1.0 / 30 : shown.contains { $0.state == .working } ? 0.25 : nil
+    if pace != faceTimer?.timeInterval {
+      faceTimer?.invalidate()
+      faceTimer = pace.map { pace in
+        Timer.scheduledTimer(withTimeInterval: pace, repeats: true) { [weak self] _ in
+          guard let self else { return }
+          self.cards.refresh(now: self.now)
+        }
+      }
     }
   }
 
@@ -333,6 +640,16 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
       action("Quit Handy", #selector(quitHandy))
     }
 
+    if !deck.cards.isEmpty {
+      menu.addItem(.separator())
+      line("Cards")
+      for card in deck.cards {
+        let words = card.text.isEmpty ? (card.directions.first?.said ?? "") : card.text
+        let short = words.count > 44 ? String(words.prefix(44)) + "…" : words
+        action("\(CardFace(card, at: now).title): \(short)", #selector(showCard(_:)), card.id)
+      }
+    }
+
     let recent = store.recent(limit: 8).filter { $0.text?.isEmpty == false }
     if !recent.isEmpty {
       menu.addItem(.separator())
@@ -344,13 +661,18 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
       }
     }
 
-    let today = store.recent(limit: 500).filter { Calendar.current.isDateInToday($0.createdAt) && $0.outcome == .landed }
+    let all = store.recent(limit: 500).filter { Calendar.current.isDateInToday($0.createdAt) }
+    let today = all.filter { $0.outcome == .landed && $0.engine == nil }
+    let sent = all.filter { $0.engine != nil }.count
     menu.addItem(.separator())
-    if !today.isEmpty {
+    if !today.isEmpty || sent > 0 {
       let times = today.compactMap(\.landMs).sorted()
       let median = times.isEmpty ? "" : ", median \(String(format: "%.2f", Double(times[times.count / 2]) / 1000)) s to land"
-      line("\(today.count) take\(today.count == 1 ? "" : "s") today, all on this Mac\(median)")
+      line("Today: \(today.count) on this Mac\(median)\(sent > 0 ? " · \(sent) sent to Claude" : "")")
     }
+    let profile = Settings.engine.configFolder
+    line(profile.isEmpty ? "Directions are off: no Claude profile chosen" : "Directions use Claude (\((profile as NSString).lastPathComponent))")
+    action(profile.isEmpty ? "Choose Claude profile…" : "Change Claude profile…", #selector(chooseProfile))
     action("Quit Sotto", #selector(quit))
   }
 
@@ -370,6 +692,33 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
   @objc private func copyTake(_ sender: NSMenuItem) {
     if let text = sender.representedObject as? String { Inserter.copy(text) }
+  }
+
+  @objc private func showCard(_ sender: NSMenuItem) {
+    guard let card = sender.representedObject as? Int else { return }
+    deck.show(card: card)
+    syncCards()
+  }
+
+  /// Luka points Sotto at the settings folder of the Claude CLI he wants directions to use.
+  /// Sotto keeps the path and never opens what is inside.
+  @objc private func chooseProfile() {
+    let panel = NSOpenPanel()
+    panel.canChooseDirectories = true
+    panel.canChooseFiles = false
+    panel.showsHiddenFiles = true
+    panel.directoryURL = URL(fileURLWithPath: NSHomeDirectory())
+    panel.message = "Choose the settings folder of the Claude CLI that Sotto's directions should use."
+    panel.prompt = "Use this profile"
+    NSApp.activate(ignoringOtherApps: true)
+    guard panel.runModal() == .OK, let folder = panel.url else { return }
+    var settings = Settings.engine
+    settings.configFolder = folder.path
+    Settings.engine = settings
+  }
+
+  func applicationWillTerminate(_ notification: Notification) {
+    claude.stopAll()
   }
 
   @objc private func quit() { NSApp.terminate(nil) }

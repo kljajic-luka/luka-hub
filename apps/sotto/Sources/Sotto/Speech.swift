@@ -13,7 +13,17 @@ actor Speech {
     var errorDescription: String? { "The speech model is not loaded yet." }
   }
 
+  /// Words the model is nudged towards while it writes a take down (FluidAudio's decode-time
+  /// bias: no second model, nothing to download). The name comes first: on Luka's voice the
+  /// model never wrote it by itself (the hearing test of 2026-12-22, ADR 0084).
+  static let defaultWords = ["Sotto"]
+
   private var manager: AsrManager?
+  private let words: [String]
+
+  init(words: [String] = Speech.defaultWords) {
+    self.words = words
+  }
 
   var isReady: Bool { manager != nil }
 
@@ -24,6 +34,7 @@ actor Speech {
     let models = try await AsrModels.downloadAndLoad(version: .ultra)
     let manager = AsrManager(config: .default)
     try await manager.loadModels(models)
+    await manager.setCustomVocabulary(words.map { CustomVocabularyTerm(text: $0) })
     var state = TdtDecoderState.make()
     _ = try? await manager.transcribe([Float](repeating: 0, count: Wav.sampleRate), decoderState: &state, language: .english)
     self.manager = manager
