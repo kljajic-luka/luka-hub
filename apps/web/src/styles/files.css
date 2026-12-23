@@ -398,6 +398,147 @@
 :root[data-mac-chrome] .file-stage[data-files-stage="beside"] > .sticky {
   padding-right: max(20px, var(--mac-inset-right));
 }
+/* On a touch screen (slice 07) the file, its neighbours and what is behind them move apart. */
+.file-stage[data-touch] {
+  /* Also on its way out, when it is no stage any more and must not take room. */
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  container: file-stage / size;
+  overflow: clip;
+  background: none;
+}
+/* As tall for every file, whatever buttons it has: what is below never jumps in a swipe. */
+.file-stage-head > .grid {
+  grid-template-rows: minmax(44px, auto);
+}
+/* Large type takes its room from the file, so the line under the name stays one line. */
+.file-stage[data-touch] .file-stage-head > .grid > [data-craft="output-subtitle"] {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Large type and the keyboard: the name and Close stay, the rest is there for VoiceOver. */
+@container file-stage (max-height: 260px) {
+  .file-stage-head [data-craft="output-subtitle"] {
+    display: none;
+  }
+  .file-stage-head .file-stage-nav {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+.file-ground {
+  position: absolute;
+  inset: 0;
+  background: color-mix(in oklab, var(--tint, var(--color-fg)) 8%, var(--color-surface-canvas));
+}
+.file-swipe {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+/* A finger that goes sideways or down is ours. A text still scrolls by itself. */
+.file-track,
+.file-pane {
+  position: absolute;
+  inset: 0;
+  touch-action: none;
+}
+.file-pane {
+  /* The gap is also in useTouch.ts. */
+  left: calc(var(--i) * (100% + 16px));
+  width: 100%;
+  overflow: hidden;
+  outline-offset: -2px;
+}
+.file-pane[data-kind="text"] {
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+}
+.file-lift {
+  position: relative;
+  min-height: 100%;
+}
+[data-kind="picture"] > .file-lift {
+  display: grid;
+  height: 100%;
+  place-items: center;
+  container-type: size;
+}
+[data-kind="text"] > .file-lift {
+  display: grid;
+  /* Not wider for a long line of code, which scrolls by itself. */
+  grid-template-columns: minmax(0, 1fr);
+}
+/* All of it, never larger than it is, and its place is known before it loads. */
+.file-picture[data-sized] {
+  position: relative;
+  width: min(100cqw - 24px, (100cqh - 24px) * var(--ratio), var(--w) * 1px);
+  aspect-ratio: var(--ratio);
+}
+/* A picture without a size in its record. */
+.file-picture:not([data-sized]) {
+  width: calc(100cqw - 24px);
+  height: calc(100cqh - 24px);
+}
+.file-picture > img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  border-radius: var(--radius-lg);
+  -webkit-touch-callout: none;
+}
+.file-picture[data-sized] > * {
+  position: absolute;
+  inset: 0;
+}
+.file-plate {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 8px;
+  padding: 24px;
+  color: var(--color-fg-2);
+  text-align: center;
+}
+.file-page {
+  position: absolute;
+  inset: 12px;
+  width: calc(100% - 24px);
+  height: calc(100% - 24px);
+  border-radius: var(--radius-lg);
+  background: white;
+  opacity: 0;
+}
+.file-page[data-there] {
+  opacity: 1;
+}
+.file-run {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding-bottom: 28px;
+}
+.file-run > .btn {
+  background: var(--color-surface-overlay);
+  color: var(--color-fg);
+  box-shadow: var(--shadow-soft);
+}
+/* No travel: the next file shows through where it stands. */
+:root[data-reduce-motion] .file-pane {
+  left: 0;
+}
+:root[data-reduce-motion] .file-pane:not([data-here]) {
+  opacity: 0;
+  pointer-events: none;
+}
 /* The open file, back in the thread. */
 .file-tile[aria-current],
 .file-name[aria-current],

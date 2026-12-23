@@ -42,7 +42,10 @@ enum CalmCommand: Equatable {
             let destination = (body["destination"] as? String).flatMap(NavDestination.init(rawValue:)),
             let back = (body["back"] as? String).flatMap(NavDestination.init(rawValue:)), back != .thread,
             let thread = flag("thread"), let bar = flag("bar") else { return nil }
-      self = .nav(NavReport(revision: revision, destination: destination, thread: thread, back: back, bar: bar))
+      // A page from before Files 07 never says it.
+      if body["file"] != nil, flag("file") == nil { return nil }
+      self = .nav(NavReport(revision: revision, destination: destination, thread: thread, back: back, bar: bar,
+                            file: flag("file") ?? false))
     case "navWill":
       guard let id = number("id") as? Int, id > 0 else { return nil }
       self = .navWill(id: id)
@@ -248,6 +251,9 @@ struct NavReport: Equatable {
   let back: NavDestination
   /// The page has nothing of its own where the bar would lie.
   let bar: Bool
+  /// A file lies over the thread (ADR 0082). The way back is out of the file first, and the page
+  /// follows that swipe itself: the thread is right under the file.
+  var file = false
 }
 
 /// The bar's rules, kept apart from UIKit so they can be tested.
@@ -271,9 +277,12 @@ struct NavState {
     return destination != .thread || report.thread || report.destination == .thread
   }
 
-  /// Back is a swipe from the thread to where it came from.
+  /// A file lies over the thread on screen.
+  var fileOpen: Bool { report?.destination == .thread && report?.file == true }
+
+  /// Back is a swipe from the thread to where it came from. Not while a file lies over it.
   var backTarget: NavDestination? {
-    guard let report, report.destination == .thread else { return nil }
+    guard let report, report.destination == .thread, !report.file else { return nil }
     return report.back
   }
 

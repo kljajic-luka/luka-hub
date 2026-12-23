@@ -16,17 +16,28 @@ function byteRange(header: string | undefined, size: number): { start: number; e
 /**
  * Answers GET and HEAD with a file, read as it goes out: a clip can be larger than the hub's
  * memory should be. Safari plays a clip only when ranges work. Throws ENOENT when the file is gone
- * and ELOOP when it is a link.
+ * and ELOOP when it is a link. `tail` goes out after the file, which then has no ranges.
  */
-export async function fileBody(req: Request, absPath: string, headers: Record<string, string>): Promise<Response> {
+export async function fileBody(req: Request, absPath: string, headers: Record<string, string>, tail?: Buffer): Promise<Response> {
   const file = await fs.open(absPath, constants.O_RDONLY | constants.O_NOFOLLOW);
   let streaming = false;
   try {
     const { size } = await file.stat();
-    const all = { ...headers, "accept-ranges": "bytes" };
+    const all = { ...headers, "accept-ranges": tail ? "none" : "bytes" };
     const { etag } = headers;
     if (etag && req.headers.get("if-none-match")?.split(",").some((tag) => tag.trim().replace(/^W\//, "") === etag)) {
       return new Response(null, { status: 304, headers: all });
+    }
+    if (tail) {
+      const init = { status: 200, headers: { ...all, "content-length": String(size + tail.length) } };
+      if (req.method === "HEAD") return new Response(null, init);
+      const start = size ? file.createReadStream({ start: 0, end: size - 1 }) : null;
+      streaming = Boolean(start);
+      const parts = async function* () {
+        if (start) yield* start;
+        yield tail;
+      };
+      return new Response(Readable.toWeb(Readable.from(parts(), { objectMode: false })) as unknown as ReadableStream<Uint8Array>, init);
     }
     const ifRange = req.headers.get("if-range");
     const range = ifRange && ifRange !== etag ? null : byteRange(req.headers.get("range") ?? undefined, size);

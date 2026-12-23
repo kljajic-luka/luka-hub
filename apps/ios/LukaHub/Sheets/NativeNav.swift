@@ -89,6 +89,7 @@ final class NavController: ObservableObject {
   init(webView: WKWebView) {
     stage = NavStage(webView: webView)
     stage.onResize = { [weak self] in self?.resized() }
+    stage.onEscape = { [weak self] in self?.closeFile() ?? false }
     for (name, up) in [(UIResponder.keyboardWillShowNotification, true), (UIResponder.keyboardWillHideNotification, false)] {
       NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
         MainActor.assumeIsolated { self?.keyboardMoved(up: up) }
@@ -144,6 +145,14 @@ final class NavController: ObservableObject {
       arriving = destination
     }
     send("{type:'go',to:'\(destination.rawValue)',id:\(nextID)}")
+  }
+
+  /// VoiceOver's escape gesture leaves an open file, one step as the Escape key does.
+  func closeFile() -> Bool {
+    guard state.fileOpen else { return false }
+    nextID += 1
+    send("{type:'go',to:'file',id:\(nextID)}")
+    return true
   }
 
   func barMoved(frame: CGRect) {
@@ -469,6 +478,7 @@ final class NavController: ObservableObject {
 final class NavStage: UIView {
   let webView: WKWebView
   var onResize: (() -> Void)?
+  var onEscape: (() -> Bool)?
   private var lastSize: CGSize = .zero
 
   init(webView: WKWebView) {
@@ -481,6 +491,8 @@ final class NavStage: UIView {
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+  override func accessibilityPerformEscape() -> Bool { onEscape?() ?? false }
 
   override func layoutSubviews() {
     super.layoutSubviews()

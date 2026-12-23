@@ -8,7 +8,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
-import { streamFilesInWords } from "./filesInWords.mjs";
+import { streamFilesForTouch, streamFilesInWords } from "./filesInWords.mjs";
 import { streamFilesWhileWorking } from "./filesWhileWorking.mjs";
 import { writeLivePictures } from "./live-pictures.mjs";
 
@@ -119,6 +119,8 @@ const outputsDir = /save them inside: (.+)/.exec(asked)?.[1]?.trim();
 const working = [...asked.matchAll(/\bqa-files-while-working (done|stopped|failed|document)/g)].at(-1)?.[1];
 const reply = working && outputsDir
   ? await streamFilesWhileWorking(outputsDir, working)
+  : /\bqa-files-touch\b/.test(asked) && outputsDir
+  ? await streamFilesForTouch(outputsDir)
   : /\bqa-files-in-words\b/.test(asked) && outputsDir
   ? await streamFilesInWords(outputsDir)
   : wantsPictures && outputsDir

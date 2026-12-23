@@ -38,7 +38,7 @@ export function useNativeNav(report: NavReport | null, onGo: (to: NavGo) => void
     return () => b.setHandler(null);
   }, [active]);
 
-  const key = report ? `${report.destination}|${report.thread}|${report.back}|${report.bar}` : "";
+  const key = report ? `${report.destination}|${report.thread}|${report.back}|${report.bar}|${report.file}` : "";
   useLayoutEffect(() => {
     if (!available) return;
     // Off (Calm UI switched off): the app hides the bar.

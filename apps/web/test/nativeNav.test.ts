@@ -97,6 +97,19 @@ describe("native destinations (ADR 0073 NavA)", () => {
     expect(posted.at(-1)).toMatchObject({ revision: 3 });
   });
 
+  it("say when a file lies over the thread, and close it when VoiceOver asks (ADR 0082)", () => {
+    const { bridge, posted } = harness();
+    const r = { destination: "thread", thread: true, back: "home", bar: true } as const;
+    bridge.report(r);
+    bridge.report({ ...r, file: false });
+    bridge.report({ ...r, file: true });
+    expect(posted).toEqual([{ cmd: "nav", revision: 1, ...r }, { cmd: "nav", revision: 2, ...r, file: true }]);
+    const went: string[] = [];
+    bridge.setHandler((to) => void went.push(to));
+    bridge.receive({ type: "go", to: "file", id: 4 });
+    expect(went).toEqual(["file"]);
+  });
+
   it("change only after the app has its picture, then say when it is painted (F10)", () => {
     const { bridge, posted, log, runFrames } = harness();
     let screen = "projects";

@@ -24,11 +24,13 @@ export function Still({ output, alt, className, loading = "lazy", children }: { 
   }, [comes, now.waiting, now.tries, now.url]);
 
   if (!url || (now.waiting && children)) return children;
+  // While it waits, the address stays the one that failed: a new one would be asked for at once.
+  const attempt = now.waiting ? now.tries - 1 : now.tries;
   return (
     <img
       alt={alt}
       loading={loading}
-      src={now.tries ? `${url}&try=${now.tries}` : url}
+      src={attempt ? `${url}&try=${attempt}` : url}
       className={className}
       onError={() => {
         setLast({ url, tries: now.tries + 1, waiting: true });

@@ -4,13 +4,18 @@ import { useContext, useEffect, useRef, type CSSProperties } from "react";
 import { OutputView } from "../../components/OutputView.tsx";
 import { OutputDelete } from "../../utils/outputCollections.ts";
 import { FAMILY, number } from "./families.ts";
+import { Swipe } from "./Swipe.tsx";
 import { typing, type useStage } from "./useStage.ts";
 
-/** The open file with the way to the others. `over`: over the thread, with the title bar and the message box around it. */
-export function Stage({ stage, over }: { stage: ReturnType<typeof useStage>; over: boolean }) {
+/**
+ * The open file with the way to the others. `over`: over the thread, with the title bar and the
+ * message box around it. `touch`: fingers go through the files, and what they need is in `Swipe`.
+ */
+export function Stage({ stage, over, touch = false }: { stage: ReturnType<typeof useStage>; over: boolean; touch?: boolean }) {
   const { file, files, at, click, step, close, escape } = stage;
   const remove = useContext(OutputDelete);
   const body = useRef<HTMLDivElement>(null);
+  const root = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!typing()) body.current?.focus({ preventScroll: true });
@@ -29,11 +34,13 @@ export function Stage({ stage, over }: { stage: ReturnType<typeof useStage>; ove
     );
   };
   return (
-    <div data-files-stage={over ? "over" : "beside"} data-craft="files-stage" role={over ? "region" : undefined} aria-label={over ? "Open file" : undefined}
+    <div ref={root} data-touch={touch || undefined} data-files-stage={over ? "over" : "beside"} data-craft="files-stage" role={over ? "region" : undefined} aria-label={over ? "Open file" : undefined}
       style={file.tint ? { "--tint": file.tint } as CSSProperties : undefined} className="file-stage">
       <p role="status" className="sr-only">{said}</p>
+      {touch && <div className="file-ground" />}
       <OutputView output={file} onClose={() => close("close")} onDelete={remove} escape={escape}
         body={{ ref: body, label: said, className: "file-stage-body" }}
+        frame={touch ? (words) => <Swipe stage={stage} root={root} body={body} said={said}>{words}</Swipe> : undefined}
         nav={where && (
           <div className="file-stage-nav">
             {beside(-1)}

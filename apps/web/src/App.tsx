@@ -5306,7 +5306,7 @@ export function App() {
   const filesThreadId = viewMode === "thread" && !(workspaceHome && workspaceRoute) ? activeThreadId : null;
   const stageBeside = inspectorLayoutMode === "push";
   const stage = useStage({
-    on: filesInReply && !phoneDevice && Boolean(filesThreadId), beside: stageBeside, scope: `${activeWorkspaceId}/${filesThreadId}`,
+    on: filesInReply && Boolean(filesThreadId), beside: stageBeside, scope: `${activeWorkspaceId}/${filesThreadId}`,
     opened: openedFile, setOpened: setOpenedFile, leaving: leavingFile, messages, threadOutputs: outputs, streamingMessageId,
     sidebar: sidebarCollapsed ? (nativeSidebar.native ? 0 : 48) : sidebarWidth, holdInPlace, letGo
   });
@@ -5468,6 +5468,7 @@ export function App() {
   }, [openPhoneProjects, returnToDraft]);
   const onNavGo = (to: NavGo) => {
     const from = navRef.current.destination;
+    if (to === "file") return stage.close("escape");
     if (to === "back") {
       if (from === "thread") phoneBack();
       return;
@@ -5493,7 +5494,8 @@ export function App() {
           destination: navDestination,
           thread: Boolean(activeThreadId || threadTabTarget),
           back: navSource,
-          bar: !booting && !jobPage && !mobileNavOpen && !commandOpen && !autoRunSheetOpen && !modalOpen
+          bar: !booting && !jobPage && !mobileNavOpen && !commandOpen && !autoRunSheetOpen && !modalOpen,
+          file: Boolean(stage.file)
         }
       : null,
     onNavGo
@@ -6462,8 +6464,8 @@ export function App() {
                 )
               ) : (
                 <button type="button" className="btn-icon min-h-[44px] min-w-[44px]"
-                  aria-label={navActive ? (navSource === "projects" ? "Back to Projects" : "Back to Home") : "Back"}
-                  onClick={() => (navActive ? phoneBack() : returnToDraft())}>
+                  aria-label={!navActive ? "Back" : stage.file ? "Back to the thread" : navSource === "projects" ? "Back to Projects" : "Back to Home"}
+                  onClick={() => (!navActive ? returnToDraft() : stage.file ? stage.close() : phoneBack())}>
                   <ChevronLeft aria-hidden size={20} />
                 </button>
               )
@@ -7035,7 +7037,7 @@ export function App() {
                   onJump={jumpToLatest}
                 />
               )}
-              {stageOver && <Suspense fallback={null}><LazyStage stage={stage} over /></Suspense>}
+              {stageOver && <Suspense fallback={null}><LazyStage stage={stage} over touch={touchOnly || phoneDevice} /></Suspense>}
             </div>
 
             {/* Composer */}

@@ -1,6 +1,6 @@
 # Files in the thread
 
-2026-12-22 · Claude Opus 5.6 with Luka · Decided in [ADR 0082](../../adr/0082-files-in-the-reply.md) · Slices 01 to 05 are built, 02 to 05 behind the switch
+2026-12-22 · Claude Opus 5.6 with Luka · Decided in [ADR 0082](../../adr/0082-files-in-the-reply.md) · Slices 01 to 07 are built, 02 to 07 behind the switch
 
 Open [mock.html](mock.html) in a browser. The first tab is the chosen design, the other three are the studies. "Play the turn" shows files arriving while the agent works. All files, names and numbers inside the mock are samples.
 
@@ -96,7 +96,11 @@ What slice 05 settled: the text is no input of the row, so naming a file changes
 
 **The stage.** Slice 06 put it into the one right slot (`InspectorShell.tsx`), and in a window under 1100 px over the thread, between the title bar and the message box. `stage.ts` has the rules, `useStage.ts` keeps the open file and the keys, and `useThreadScrollLock.ts#holdInPlace` keeps the clicked picture at its height while every line above it gets another length.
 
-What slice 06 settled: the order is the reply's own, first the files it names, then the others, and it does not start over at the end. Below 800 px for the thread and the file together each gets half, and there is no edge to drag. Escape goes back one step (a question, the file, the wall it came from), also from the message box, where it closes the file before it stops a run. Close goes back to the thread. Going to a design with the arrow keys counts as opening it, so its page runs then, in the same sandbox. The inspector stays loaded under an open file, so a comment typed there is kept. Asking for the inspector closes the file. The iPhone app keeps the old preview until slice 07.
+What slice 06 settled: the order is the reply's own, first the files it names, then the others, and it does not start over at the end. Below 800 px for the thread and the file together each gets half, and there is no edge to drag. Escape goes back one step (a question, the file, the wall it came from), also from the message box, where it closes the file before it stops a run. Close goes back to the thread. Going to a design with the arrow keys counts as opening it, so its page runs then, in the same sandbox. The inspector stays loaded under an open file, so a comment typed there is kept. Asking for the inspector closes the file. The iPhone app kept the old preview until slice 07.
+
+**The iPhone.** Slice 07 put fingers on the same stage. `gesture.ts` says what a drag means and where a pinch stops, `useTouch.ts` moves the page under the finger without a render, `Swipe.tsx` draws the file with its neighbours, and `travel.ts` takes the picture from its place and back. It is for every touch screen, also a phone's browser.
+
+What slice 07 settled: a drag keeps its meaning until the finger is up, and letting go looks at where it would come to rest, so a turn back is a turn back. A finger can catch the files on their way. A long line of code scrolls by itself and does not change the file. A double tap on a whole picture goes closer. The tap that opens a design runs it. One that a swipe brings shows its poster until it is tapped, also when it ran before. A finger that starts on a running page never reaches the hub, so the hub adds a small script to that page (`touchScript.ts`, only with `?touch`), which reports a drag the page has no use for. The page gets no new right. The page tells the app that a file is open. Then the app's own back swipe waits, the page follows the finger from the edge, and VoiceOver's escape leaves the file. That part needs a new build of the app. With an older build the edge swipe leaves the thread as before. With very large type the line under the name stays one line, and with the keyboard up too there is only room for the name and Close.
 
 Left out on purpose, because nobody had used the files yet (Luka, 2026-12-23): the dots for earlier versions and the before and after. They wait until he has used the stage. No route lists the versions yet.
 
@@ -104,7 +108,7 @@ Left out on purpose, because nobody had used the files yet (Luka, 2026-12-23): t
 
 ## Slices
 
-One pull request each. Slices 02 to 08 sit behind one switch, `filesInReply`, off until slice 07 is merged. Suggested for all: Opus 5.6, high effort (storage, live data and native interactions).
+One pull request each. Slices 02 to 08 sit behind one switch, `filesInReply`, off until slice 07 is merged (on in Luka's hub since 2026-12-23). Suggested for all: Opus 5.6, high effort (storage, live data and native interactions).
 
 | # | Slice | Done when | Stop here if |
 |---|---|---|---|
@@ -114,7 +118,7 @@ One pull request each. Slices 02 to 08 sit behind one switch, `filesInReply`, of
 | 04 | **In the words.** Placement rules, file names, figures, queue, the last line and the wall | Built 2026-12-22, switch off. Every rule has a test, and nothing moves when a picture loads ([before and after](slice-04-before-after.png)) | |
 | 05 | **While it works.** The growing row, and the move into the reply | Built 2026-12-22, switch off. No box moves, no file is in two places in any frame, and a reconnect, a reload, a second window, a stop and a failure end with the same page | |
 | 06 | **The stage.** Right slot, kept place, arrow keys. Versions and before and after wait until it is used | Built 2026-12-23, switch off. The clicked picture moves 0 px on open, on resize and on close, and the draft is untouched | |
-| 07 | **iPhone.** Full size, swipe, pinch, the native message bar | Checked in the Simulator, then by Luka on his phone. Switch on | |
+| 07 | **iPhone.** Full size, swipe, pinch, the native message bar | Built 2026-12-23, checked in the Simulator in light and dark, with very large type, Reduce Motion and the keyboard open. Luka tries it on his phone | |
 | 08 | **Pick and point.** Chips and pins on the next message | One real message with a pin is understood on Claude, Codex and Antigravity | |
 | 09 | **Remove the old cards.** Old components, the switch, and the old rows in `docs/ui-spec.md` | The three old components are gone | Luka went back to the old cards in the first week |
 

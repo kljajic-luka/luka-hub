@@ -34,6 +34,7 @@
 		12C0A0000000000000000001 /* WaitingUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 12C0A0000000000000000002 /* WaitingUITests.swift */; };
 		15A0A0000000000000000001 /* HubLoadFailure.swift in Sources */ = {isa = PBXBuildFile; fileRef = 15A0A0000000000000000002 /* HubLoadFailure.swift */; };
 		15A0A0000000000000000003 /* HubLoadFailureTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 15A0A0000000000000000004 /* HubLoadFailureTests.swift */; };
+		07F0A0000000000000000001 /* FilesUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 07F0A0000000000000000002 /* FilesUITests.swift */; };
 		15A0A0000000000000000005 /* HubLossUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 15A0A0000000000000000006 /* HubLossUITests.swift */; };
 		16A0A0000000000000000005 /* RecoveryUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 16A0A0000000000000000006 /* RecoveryUITests.swift */; };
 		17A0A0000000000000000001 /* AppearanceUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 17A0A0000000000000000002 /* AppearanceUITests.swift */; };
@@ -111,6 +112,7 @@
 		12C0A0000000000000000002 /* WaitingUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WaitingUITests.swift; sourceTree = "<group>"; };
 		15A0A0000000000000000002 /* HubLoadFailure.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HubLoadFailure.swift; sourceTree = "<group>"; };
 		15A0A0000000000000000004 /* HubLoadFailureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HubLoadFailureTests.swift; sourceTree = "<group>"; };
+		07F0A0000000000000000002 /* FilesUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilesUITests.swift; sourceTree = "<group>"; };
 		15A0A0000000000000000006 /* HubLossUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HubLossUITests.swift; sourceTree = "<group>"; };
 		16A0A0000000000000000006 /* RecoveryUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecoveryUITests.swift; sourceTree = "<group>"; };
 		17A0A0000000000000000002 /* AppearanceUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppearanceUITests.swift; sourceTree = "<group>"; };
@@ -193,6 +195,7 @@
 				3B1058EB3F67864EFD7D536C /* PageMenuUITests.swift */,
 				11B0A0000000000000000002 /* ReadingUITests.swift */,
 				12C0A0000000000000000002 /* WaitingUITests.swift */,
+				07F0A0000000000000000002 /* FilesUITests.swift */,
 				15A0A0000000000000000006 /* HubLossUITests.swift */,
 				16A0A0000000000000000006 /* RecoveryUITests.swift */,
 				17A0A0000000000000000002 /* AppearanceUITests.swift */,
@@ -480,6 +483,7 @@
 				8D68EEBA901C250F369F8DFC /* PageMenuUITests.swift in Sources */,
 				11B0A0000000000000000001 /* ReadingUITests.swift in Sources */,
 				12C0A0000000000000000001 /* WaitingUITests.swift in Sources */,
+				07F0A0000000000000000001 /* FilesUITests.swift in Sources */,
 				15A0A0000000000000000005 /* HubLossUITests.swift in Sources */,
 				16A0A0000000000000000005 /* RecoveryUITests.swift in Sources */,
 				17A0A0000000000000000001 /* AppearanceUITests.swift in Sources */,

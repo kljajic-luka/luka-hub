@@ -260,6 +260,25 @@ final class CalmNavigationTests: XCTestCase {
     XCTAssertNil(CalmCommand("navPainted", ["from": "else", "id": 1]))
   }
 
+  /// ADR 0082 slice 07: with a file over the thread the edge belongs to the page.
+  func testAnOpenFileTakesTheWayBack() {
+    var body: [String: Any] = ["revision": 1, "destination": "thread", "thread": true, "back": "home", "bar": true]
+    guard case .nav(let plain)? = CalmCommand("nav", body) else { return XCTFail("an older page's report") }
+    XCTAssertFalse(plain.file)
+    body["file"] = 1
+    XCTAssertNil(CalmCommand("nav", body), "a flag is a boolean")
+    body["file"] = true
+    body["revision"] = 2
+    guard case .nav(let open)? = CalmCommand("nav", body) else { return XCTFail("a report with a file") }
+    var state = NavState()
+    XCTAssertTrue(state.apply(plain))
+    XCTAssertEqual(state.backTarget, .home)
+    XCTAssertFalse(state.fileOpen)
+    XCTAssertTrue(state.apply(open))
+    XCTAssertNil(state.backTarget)
+    XCTAssertTrue(state.fileOpen)
+  }
+
   func testOlderReportsNeverWinAndAReloadStartsAgain() {
     var state = NavState()
     XCTAssertFalse(state.canSelect(.home), "no bar before the page reports")

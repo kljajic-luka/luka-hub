@@ -24,6 +24,8 @@
  *   node ops/qa/iphone-sim.mjs --themes               themes and readable text (session 17, AppearanceUITests): the tests change
  *                                                    Dynamic Type and the appearance through the host, which records the screen
  *                                                    (rec-*.mp4 in --out); fake engine commands first in PATH; add --reduce-motion
+ *   node ops/qa/iphone-sim.mjs --files                an open file under a finger (ADR 0082 slice 07, FilesUITests); add
+ *                                                    --appearance, --content-size, --reduce-motion
  *   node ops/qa/iphone-sim.mjs --device "iPhone 17" --out /tmp/shots --appearance dark
  *
  * What it does: builds the web app if stale, boots this checkout's hub on a free port with
@@ -65,6 +67,7 @@ function parseArgs(argv) {
     else if (a === "--hub-loss") o.hubLoss = true;
     else if (a === "--recovery") o.recovery = true;
     else if (a === "--themes") o.themes = true;
+    else if (a === "--files") o.files = true;
     else if (a === "--old-page") o.oldPage = true;
     else if (a === "--boundary") o.boundary = true;
     else if (a === "--content-size") o.contentSize = next();
@@ -297,6 +300,7 @@ async function main() {
     if (o.hubLoss && only.length === 0) only.push("HubLossUITests");
     if (o.recovery && only.length === 0) only.push("RecoveryUITests");
     if (o.themes && only.length === 0) only.push("AppearanceUITests");
+    if (o.files && only.length === 0) only.push("FilesUITests");
     cleanGitEnv();
     if (o.calm) {
       if (!["legacy", "idle", "active", "attention"].includes(o.calm)) throw new Error("--calm needs legacy, idle, active or attention");
@@ -386,6 +390,17 @@ async function main() {
       control = await simControl(udid, out, o.appearance);
       env.TEST_RUNNER_QA_CONTROL_URL = control.url;
       env.TEST_RUNNER_QA_THEMES = "1";
+    } else if (o.files) {
+      // A reply with a picture, a page, a report and a picture, from a fake Claude.
+      process.env.HUB_FILES_IN_REPLY = "on";
+      hub = await liveHub(scratch, { claudeFake: true, realImages: true, ...(o.web ? { webDist: o.web } : {}) });
+      const { threads: list } = await (await fetch(`${hub.base}/api/threads`)).json();
+      const { id: threadId, workspaceId, mode } = list.find((t) => t.title === "Onboarding copy for the first lesson");
+      await (await fetch(`${hub.base}/api/chat/stream`, {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ agent: "claude", explicitTarget: true, prompt: "qa-files-touch", threadId, workspaceId, mode })
+      })).text();
+      env.TEST_RUNNER_QA_FILES = "1";
     } else if (o.finish) {
       // One turn with a read, an edit and the tests, slow enough to queue a follow-up by hand.
       const replay = path.join(scratch, "finish-stream.jsonl");
@@ -422,7 +437,7 @@ async function main() {
     );
     const log = `${run.stdout}\n${run.stderr}`;
     fs.writeFileSync(path.join(out, "xcodebuild-test.log"), log);
-    const lines = log.split("\n").filter((l) => /Test Case .*(passed|failed)|error:|(F[45]|S4|CALM|NAV|LOSS|RECOVERY|TYPE|THEME)-PROOF|XCTAssert|timed out|Executed \d+ tests/.test(l));
+    const lines = log.split("\n").filter((l) => /Test Case .*(passed|failed)|error:|(F[45]|S4|CALM|NAV|LOSS|RECOVERY|TYPE|THEME|FILES)-PROOF|XCTAssert|timed out|Executed \d+ tests/.test(l));
     console.log(lines.join("\n"));
     console.log(run.status === 0 ? "iphone-sim: PASS" : `iphone-sim: FAIL (see ${path.join(out, "xcodebuild-test.log")})`);
     return run.status ?? 1;

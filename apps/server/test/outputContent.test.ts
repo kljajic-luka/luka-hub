@@ -107,6 +107,48 @@ describe("a version in the URL", () => {
   });
 });
 
+describe("an agent's page on a touch screen", () => {
+  const PAGE = "<!doctype html><title>Home</title><h1>Hello</h1>";
+  const touch = (h: Awaited<ReturnType<typeof savedFile>>["h"], id: string, init?: RequestInit, more = "&v=1") => h.req(`/api/outputs/${id}/content?touch${more}`, init);
+
+  it("comes whole, with the hub's script after it and in the same box", async (t) => {
+    const { h, output } = await savedFile(t, "home.html", [PAGE]);
+    const plain = await h.content(output, 1);
+    expect(await plain.text()).toBe(PAGE);
+    const res = await touch(h, output.id);
+    const body = await res.text();
+    expect(body.startsWith(PAGE)).toBe(true);
+    expect(body.slice(PAGE.length).trim()).toMatch(/^<script>[\s\S]+hubTouch[\s\S]+<\/script>$/);
+    expect(res.headers.get("content-length")).toBe(String(Buffer.byteLength(body)));
+    expect(res.headers.get("content-security-policy")).toBe(plain.headers.get("content-security-policy"));
+    expect(res.headers.get("content-security-policy")).toMatch(/^sandbox allow-scripts;/);
+    const head = await touch(h, output.id, { method: "HEAD" });
+    expect([head.headers.get("content-length"), await head.text()]).toEqual([String(Buffer.byteLength(body)), ""]);
+  });
+
+  it("has its own tag, so the page without the script is never taken for it", async (t) => {
+    const { h, output } = await savedFile(t, "home.html", [PAGE]);
+    const [own, plain] = [(await touch(h, output.id)).headers, (await h.content(output, 1)).headers];
+    expect(own.get("cache-control")).toBe("private, no-cache");
+    expect(own.get("etag")).not.toBe(plain.get("etag"));
+    const again = (etag: string | null) => touch(h, output.id, { headers: { "if-none-match": etag! } }).then((r) => r.status);
+    expect([await again(own.get("etag")), await again(plain.get("etag"))]).toEqual([304, 200]);
+    expect((await touch(h, output.id, { headers: { range: "bytes=0-1" } })).status).toBe(200);
+  });
+
+  it("changes no other file", async (t) => {
+    for (const [name, body] of [["notes.md", "# Notes"], ["logo.svg", '<svg xmlns="http://www.w3.org/2000/svg"/>']] as const) {
+      const { h, output } = await savedFile(t, name, [body]);
+      expect(await (await touch(h, output.id)).text(), name).toBe(body);
+    }
+  });
+
+  it("works for an empty page", async (t) => {
+    const { h, output } = await savedFile(t, "empty.html", [""]);
+    expect((await (await touch(h, output.id)).text()).trim()).toMatch(/^<script>/);
+  });
+});
+
 describe("a file saved with the switch off", () => {
   it("is served from the run's folder as before, now with ranges", async (t) => {
     const { h, output, runId } = await savedFile(t, "notes.md", ["# Notes"], false);
