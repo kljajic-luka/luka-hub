@@ -108,6 +108,25 @@ export function takeState({ runs, changed, now }) {
   return now - changed > HOLD_MINUTES * MINUTE ? "free" : "in use";
 }
 
+/**
+ * What may be kept of Xcode's output: the lines about what went wrong, not the commands it ran.
+ * The whole output names the Apple account and the certificate that signs, and an error can name
+ * the phone. Those words go.
+ */
+export function buildErrors(text, { team, phone } = {}) {
+  const lines = text.split("\n").filter((line) => /error|failed|errSec/i.test(line) && !/^\s*(\/\S+ -|builtin-|export |cd )/.test(line));
+  let kept = [...new Set(lines.map((line) => line.trim()))].slice(-100).join("\n");
+  for (const [secret, word] of [[team, "<team>"], [phone, "<iphone>"]]) if (secret) kept = kept.split(secret).join(word);
+  return kept
+    .replace(/(Apple Develop(?:ment|er)|iPhone (?:Developer|Distribution)|Apple Distribution): [^"'\n]*/g, "$1: <signer>")
+    .replace(/[^\s"'<>()]+@[^\s"'<>()]+/g, "<address>")
+    .replace(/\b(device|iPhone) ["\u201c][^"\u201d\n]*["\u201d]/gi, "$1 <name>")
+    // Profiles and phones: 8-4-4-4-12, 8-16, or 40 without a dash, which is also a certificate.
+    .replace(/\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b|\b[0-9a-f]{8}-[0-9a-f]{16}\b|\b[0-9a-f]{40}\b/gi, "<id>")
+    // A team or a certificate: ten capitals and digits, in brackets or with a digit among them.
+    .replace(/(?<=\()[A-Z0-9]{10}(?=\))|\b(?=[A-Z]*[0-9])[A-Z0-9]{10}\b/g, "<id>");
+}
+
 /** "HH:MM" to its parts, or null. */
 export function parseAt(value) {
   const m = /^(\d{1,2}):(\d{2})$/.exec(String(value));
@@ -380,16 +399,16 @@ function signedUntil(app) {
   return BUNDLE_IDS.every((id) => ids.includes(id)) ? Math.min(...profiles.map((p) => p?.expires ?? NaN)) : NaN;
 }
 
-function build(ctx, o, team) {
+function build(ctx, o, team, phone) {
   const app = productPath(o);
   // Yesterday's app must never be the one that is installed after a failed build.
   fs.rmSync(app, { recursive: true, force: true });
   const project = call(ctx, "xcodegen", ["generate", "--quiet"], { cwd: iosDir(o), team, minutes: 2 });
   if (project.missing) throw new Ended("failed: XcodeGen is not installed");
   const built = project.ok ? call(ctx, "xcodebuild", buildArgs(o), { cwd: iosDir(o), team, minutes: 45 }) : project;
-  // The last build only, for whoever looks into a failure on this Mac. Never the team.
-  writePrivate(path.join(o["work-dir"], "last-build.log"), built.text.split(team).join("<team>"));
   if (!built.ok) {
+    // For whoever looks into it on this Mac. The next run removes it, and a good build writes none.
+    writePrivate(path.join(o["work-dir"], "last-build.log"), `${buildErrors(built.text, { team, phone }) || "Xcode named no error."}\n`);
     if (/errSecInternalComponent|User interaction is not allowed/.test(built.text)) throw new Ended("failed: the login keychain did not let Xcode sign");
     if (/No Accounts|No profiles for|requires a provisioning profile|No signing certificate/i.test(built.text)) throw new Ended("failed: Apple gave no signature");
     throw new Ended("failed: the build did not pass");
@@ -458,7 +477,7 @@ async function install(o, ctx) {
   let built;
   setAside(o, buildStart);
   try {
-    built = build(ctx, o, team);
+    built = build(ctx, o, team, phone);
   } finally {
     settleProfiles(o);
   }

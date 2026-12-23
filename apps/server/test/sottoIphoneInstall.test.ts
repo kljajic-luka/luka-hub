@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   APP_ID,
   BUNDLE_IDS,
+  buildErrors,
   isFresh,
   main,
   newestChange,
@@ -19,6 +20,13 @@ import {
 
 const TEAM = "MADEUPTEAM";
 const PHONE = "00000000-MADE-UP00-0000-000000000001";
+/** What Xcode prints of an account, a certificate and a phone. All made up, in the real shapes. */
+const ADDRESS = "made.up@example.invalid";
+const CERTIFICATE = "Z9Y8X7W6V5";
+const FINGERPRINT = "0123456789ABCDEF0123456789ABCDEF01234567";
+const PROFILE_ID = "0a1b2c3d-0000-4000-8000-00000000abcd";
+const UDID = "00008150-000A1B2C3D4E5F60";
+const SECRETS = [TEAM, PHONE, ADDRESS, CERTIFICATE, FINGERPRINT, PROFILE_ID, UDID, "Mara's iPhone"];
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
 /** 03:30 on a made-up night. */
@@ -48,6 +56,20 @@ interface World {
   xcodegen: number;
 }
 
+const ALWAYS_SAID = [
+  `    Signing Identity:     "Apple Development: ${ADDRESS} (${CERTIFICATE})"`,
+  `    Provisioning Profile: "iOS Team Provisioning Profile: ${APP_ID}"`,
+  `                          (${PROFILE_ID})`,
+  `    /usr/bin/codesign --force --sign ${FINGERPRINT} /made/up/failed/Sotto.app`
+].join("\n");
+const SAID_ON_FAILURE = [
+  "/made/up/Sotto.swift:3:1: error: cannot find 'x' in scope",
+  `error: No Account for Team "${TEAM}" (in target SottoPhone)`,
+  `error: Apple Development: ${ADDRESS} (${CERTIFICATE}): signing failed with ${FINGERPRINT}`,
+  `error: profile ${PROFILE_ID} does not include the device "Mara's iPhone" (${UDID})`,
+  "** BUILD FAILED **"
+].join("\n");
+
 const STAND_IN = `#!${process.execPath}
 const fs = require("node:fs"), path = require("node:path");
 const root = path.dirname(__dirname), name = path.basename(process.argv[1]), args = process.argv.slice(2);
@@ -66,6 +88,8 @@ if (name === "security") process.exit(world.keychain);
 if (name === "xcodegen") process.exit(world.xcodegen);
 if (name === "xcodebuild") {
   console.log("DEVELOPMENT_TEAM = " + process.env.SOTTO_TEAM);
+  console.log(${JSON.stringify(ALWAYS_SAID)});
+  if (world.build !== "ok") console.log(${JSON.stringify(SAID_ON_FAILURE)});
   const kept = fs.readdirSync(path.join(root, "profiles"));
   if (world.build === "keychain") { console.error("errSecInternalComponent"); process.exit(65); }
   if (world.build === "no signature") { console.error("error: No profiles for 'x' were found"); process.exit(65); }
@@ -137,10 +161,9 @@ describe("the nightly renewal of Sotto on the iPhone", { timeout: 30_000 }, () =
     world();
   });
   afterEach(() => {
-    // Whatever the test was about: neither the team nor the phone may be said or logged.
+    // Whatever the test was about: no team, phone, account or certificate may be said or logged.
     for (const text of [said.join("\n"), read("install.log"), read("work/state.json"), read("work/last-build.log")]) {
-      expect(text).not.toContain(TEAM);
-      expect(text).not.toContain(PHONE);
+      for (const secret of SECRETS) expect(text).not.toContain(secret);
     }
     fs.rmSync(root, { recursive: true, force: true });
   });
@@ -244,8 +267,33 @@ describe("the nightly renewal of Sotto on the iPhone", { timeout: 30_000 }, () =
       expect(fs.readdirSync(at("profiles")).sort()).toEqual(BUNDLE_IDS.map((id: string) => `old-${id}.mobileprovision`).sort());
     }
     expect(count("device install app")).toBe(0);
-    expect(read("work/last-build.log")).toContain("DEVELOPMENT_TEAM = <team>");
+    // What went wrong is still readable, and nothing else is there.
+    expect(read("work/last-build.log").split("\n")).toEqual(
+      expect.arrayContaining(["/made/up/Sotto.swift:3:1: error: cannot find 'x' in scope", 'error: No Account for Team "<team>" (in target SottoPhone)', "** BUILD FAILED **"])
+    );
+    expect(read("work/last-build.log")).not.toMatch(/Signing Identity|codesign/);
     expect(fs.statSync(at("work/last-build.log")).mode & 0o777).toBe(0o600);
+  });
+
+  it("keeps nothing of what Xcode said about a good build", async () => {
+    expect(await run()).toBe(0);
+    expect(fs.existsSync(at("work/last-build.log"))).toBe(false);
+  });
+
+  it("takes every name and id out of the lines it keeps", () => {
+    const lines = [
+      `error: Signing with "Apple Development: ${ADDRESS} (${CERTIFICATE})" failed`,
+      `error: Apple Development: Mara Example (${CERTIFICATE}) is not valid`,
+      `error: write to ${ADDRESS}`,
+      `error: team ${CERTIFICATE}, profile ${PROFILE_ID}, certificate ${FINGERPRINT}`,
+      `error: the device "Mara's iPhone" (${UDID}) is not registered`
+    ];
+    // Planted: without the masks each of these lines says something it must not.
+    for (const line of lines) expect([...SECRETS, "Mara"].some((secret) => line.includes(secret)), line).toBe(true);
+    const kept = buildErrors(lines.join("\n"));
+    expect(kept.split("\n")).toHaveLength(lines.length);
+    for (const secret of [...SECRETS, "Mara"]) expect(kept).not.toContain(secret);
+    expect(buildErrors("note: fine\nerror: ABCDEFGHIJ is a word")).toBe("error: ABCDEFGHIJ is a word");
   });
 
   it("never installs the app of an earlier build after a failed one", async () => {
