@@ -55,16 +55,21 @@ function whisperModel(id, label, modelFile, nameHint) {
  * The model the key ships with, through Sotto's own binary (`apps/sotto`): the same code,
  * model and settings as a real take. One process, model held open, one path in and one line out.
  */
-function sottoApp() {
+/** The Sotto build the bake-off measures: this checkout's release build, else the installed app. */
+export function sottoBinary() {
   const built = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "apps", "sotto", ".build", "release", "Sotto");
-  const bin = [built, "/Applications/Sotto.app/Contents/MacOS/Sotto"].find((file) => fs.existsSync(file));
+  return [built, "/Applications/Sotto.app/Contents/MacOS/Sotto"].find((file) => fs.existsSync(file));
+}
+
+function sottoApp({ id = "sotto-parakeet-ultra", label = "Parakeet Ultra (what the key runs)", args = [] } = {}) {
+  const bin = sottoBinary();
   return {
-    id: "sotto-parakeet-ultra",
-    label: "Parakeet Ultra (what the key runs)",
+    id,
+    label,
     missing: () => (bin ? null : "Sotto is not built: node ops/build-sotto-app.mjs"),
     open: () =>
       new Promise((resolve, reject) => {
-        const child = spawn(bin, ["--serve"], { stdio: ["pipe", "pipe", "ignore"] });
+        const child = spawn(bin, ["--serve", ...args], { stdio: ["pipe", "pipe", "ignore"] });
         const waiting = [];
         let buffer = "";
         let ready = false;
@@ -104,6 +109,8 @@ function sottoApp() {
 
 export const MODELS = [
   sottoApp(),
+  // The same binary with the word nudge off, to see what the nudge changes on the same takes.
+  sottoApp({ id: "sotto-parakeet-ultra-no-words", label: "Parakeet Ultra, no word nudge", args: ["--words", ""] }),
   whisperModel("whisper-medium-en", "Whisper medium.en (the hub today)", "ggml-medium.en.bin", false),
   whisperModel("whisper-medium-en-hint", "Whisper medium.en + name hint", "ggml-medium.en.bin", true),
   whisperModel("whisper-turbo", "Whisper large-v3-turbo", "ggml-large-v3-turbo.bin", false),

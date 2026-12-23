@@ -161,15 +161,18 @@ export function medianAndMax(values) {
 /**
  * One model's row from what it wrote for each line of the sheet.
  * `results` maps a line id to `{ text }`. Lines without a result count as missing, never as right.
+ * `find(text, accept)` says whether a text holds a direction. The table passes the app's own
+ * rule; the default is the simple rule above, for a Mac where Sotto is not built.
  */
-export function scoreModel(sheet, results, { name, terms, accept }) {
-  const row = { lines: 0, missing: 0, refWords: 0, wordErrors: 0, termsHit: 0, termsOf: 0, nameHits: 0, nameOf: 0, falseHits: 0, falseOf: 0, spellings: {} };
+export function scoreModel(sheet, results, { name, terms, accept, find = nameAtSentenceStart }) {
+  const row = { lines: 0, missing: 0, refWords: 0, wordErrors: 0, termsHit: 0, termsOf: 0, nameHits: 0, nameOf: 0, falseHits: 0, falseOf: 0, openerHits: 0, openerOf: 0, spellings: {} };
   for (const line of sheet) {
     const got = results[line.id];
     if (line.kind === "direction") row.nameOf++;
     if (line.kind === "mention" || line.kind === "near") row.falseOf++;
     if (!got) {
-      row.missing++;
+      // The openers came after the first test: a set without them is not incomplete.
+      if (line.kind !== "opener") row.missing++;
       continue;
     }
     row.lines++;
@@ -181,13 +184,16 @@ export function scoreModel(sheet, results, { name, terms, accept }) {
       row.termsHit += hits.hit;
       row.termsOf += hits.of;
     }
-    const found = nameAtSentenceStart(got.text, accept);
+    const found = find(got.text, accept);
     if (line.kind === "direction") {
       if (found) row.nameHits++;
       const spelling = writtenAs(line.text, got.text, name) ?? "(unclear)";
       row.spellings[spelling] = (row.spellings[spelling] ?? 0) + 1;
     } else if ((line.kind === "mention" || line.kind === "near") && found) {
       row.falseHits++;
+    } else if (line.kind === "opener") {
+      row.openerOf++;
+      if (found) row.openerHits++;
     }
   }
   return row;
@@ -201,7 +207,10 @@ export function oneWordSpellings(spellings) {
     .map(([s]) => s);
 }
 
-/** ADR 0083 decision 6: all ten directions found, none of the fifteen other lines. */
+/**
+ * ADR 0083 decision 6: all ten directions found, none of the fifteen other lines. A recorded
+ * "So, to" opener that reads as the name fails it too: that is a take sent by mistake.
+ */
 export function namePasses(row) {
-  return row.missing === 0 && row.nameOf > 0 && row.nameHits === row.nameOf && row.falseHits === 0;
+  return row.missing === 0 && row.nameOf > 0 && row.nameHits === row.nameOf && row.falseHits === 0 && row.openerHits === 0;
 }

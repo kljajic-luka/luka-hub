@@ -10,6 +10,9 @@
  * - direction: the name starts the sentence, so code must find it.
  * - mention: the name is inside the sentence, so code must not find it.
  * - near: "Soot", the mascot, one sound away. Code must not find the name.
+ * - opener: a sentence that opens with "So, to", the two words the name is most easily heard
+ *   in. Code must not find the name. Added after the first hearing test; counted on its own,
+ *   beside the fifteen lines of ADR 0083, and only once it is recorded.
  */
 
 export const NAME = "Sotto";
@@ -63,6 +66,14 @@ const near = [
   "Soot, check that again."
 ];
 
+const opener = [
+  "So, to make this work we need one more test.",
+  "So to be clear, the card should stay small.",
+  "So, to sum up, the build is green.",
+  "So to fix that, we change the timeout.",
+  "So, to keep it short, ship it on Friday."
+];
+
 const pad = (n) => String(n).padStart(2, "0");
 const lines = (kind, title, items) =>
   items.map((item, i) => {
@@ -75,7 +86,8 @@ export const SHEET = [
   ...lines("tech", "Technical", tech),
   ...lines("direction", "Direction", direction),
   ...lines("mention", "Mention", mention),
-  ...lines("near", "Near miss", near)
+  ...lines("near", "Near miss", near),
+  ...lines("opener", "Opener", opener)
 ];
 
 /** Every technical term on the sheet, longest first, so "Luka Hub" joins before "hub" is looked at. */

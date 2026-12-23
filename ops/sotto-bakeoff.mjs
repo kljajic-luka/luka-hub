@@ -7,6 +7,7 @@
  *   node ops/sotto-bakeoff.mjs status                           what is recorded and measured
  *   node ops/sotto-bakeoff.mjs run [--models id,id] [--only id] every model reads every take
  *   node ops/sotto-bakeoff.mjs table                            the table Luka picks from
+ *   node ops/sotto-bakeoff.mjs accept [--models id] [--to file] hand the measured spellings to the app
  *
  * Recordings and what the models wrote stay in `.hub/sotto-bakeoff/` of the main checkout
  * (`--dir` names another folder). This script prints counts and times only. The spellings and
@@ -16,6 +17,7 @@
  */
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { NAME, SHEET, TERMS, TIMING_TAKES } from "./sotto/sheet.mjs";
@@ -37,7 +39,7 @@ export function parseArgs(argv) {
     return at >= 0 ? rest[at + 1] : undefined;
   };
   const list = (name) => flag(name)?.split(",").map((s) => s.trim()).filter(Boolean);
-  return { command, dir: flag("--dir"), only: list("--only"), models: list("--models"), redo: rest.includes("--redo"), repeats: Number(flag("--repeats") ?? 3) };
+  return { command, dir: flag("--dir"), only: list("--only"), models: list("--models"), redo: rest.includes("--redo"), repeats: Number(flag("--repeats") ?? 3), to: flag("--to") };
 }
 
 const clipPath = (dir, id) => path.join(dir, "takes", `${id}.wav`);
@@ -149,12 +151,12 @@ const secs = (ms) => (Number.isFinite(ms) ? (ms / 1000).toFixed(2) : "n/a");
 const share = (n, of) => (of ? `${n}/${of}` : "n/a");
 
 /** One row of numbers per measured model. Nothing a model wrote is in it. */
-export function tableRows(results) {
+export function tableRows(results, find) {
   return results.map((result) => {
-    const strict = scoreModel(SHEET, result.lines, { name: NAME, terms: TERMS, accept: [NAME] });
+    const strict = scoreModel(SHEET, result.lines, { name: NAME, terms: TERMS, accept: [NAME], find });
     // "Soot" is the mascot. A model that writes the name that way cannot tell the two apart.
     const spellings = oneWordSpellings(strict.spellings).filter((s) => s !== "soot");
-    const tuned = scoreModel(SHEET, result.lines, { name: NAME, terms: TERMS, accept: [NAME, ...spellings] });
+    const tuned = scoreModel(SHEET, result.lines, { name: NAME, terms: TERMS, accept: [NAME, ...spellings], find });
     const time = (id) => {
       const take = result.timing?.[id];
       if (!take?.ms?.length) return "n/a";
@@ -175,6 +177,7 @@ export function tableRows(results) {
       terms: share(strict.termsHit, strict.termsOf),
       name: `${share(strict.nameHits, strict.nameOf)}, false ${share(strict.falseHits, strict.falseOf)}`,
       nameTuned: `${share(tuned.nameHits, tuned.nameOf)}, false ${share(tuned.falseHits, tuned.falseOf)}`,
+      openers: share(tuned.openerHits, tuned.openerOf),
       spellings: Object.keys(strict.spellings).length,
       pass: namePasses(strict) ? "yes" : namePasses(tuned) ? "with spellings" : "no",
       memory: result.rssMb ? `${result.rssMb} MB` : "n/a",
@@ -192,16 +195,46 @@ function loadResults(dir) {
 }
 
 export function markdownTable(rows) {
-  const head = ["Model", "Short take s (median / slowest)", "10 s take", "60 s take", "180 s take", "Word errors", "Long take errors", "Terms right", "Name, strict", "Name, with its spellings", "Spellings", "Name passes", "Memory", "Lines missing", "Failures"];
-  const body = rows.map((r) => [r.label, r.short, r.t10, r.t60, r.t180, r.wordErrors, r.longWordErrors, r.terms, r.name, r.nameTuned, r.spellings, r.pass, r.memory, r.missing, r.failures]);
+  const head = ["Model", "Short take s (median / slowest)", "10 s take", "60 s take", "180 s take", "Word errors", "Long take errors", "Terms right", "Name, strict", "Name, with its spellings", "\"So, to\" read as the name", "Spellings", "Name passes", "Memory", "Lines missing", "Failures"];
+  const body = rows.map((r) => [r.label, r.short, r.t10, r.t60, r.t180, r.wordErrors, r.longWordErrors, r.terms, r.name, r.nameTuned, r.openers, r.spellings, r.pass, r.memory, r.missing, r.failures]);
   return [head, head.map(() => "---"), ...body].map((cells) => `| ${cells.join(" | ")} |`).join("\n");
 }
 
-function table(dir) {
+/**
+ * The app's own rule for "this text holds a direction", asked of this checkout's build, so the
+ * table counts with the code the key runs. Null when no build answers: an older build would
+ * open the menu bar app instead, so it gets five seconds and is then stopped.
+ */
+async function appNameRule() {
+  const { sottoBinary } = await import("./sotto/models.mjs");
+  const bin = sottoBinary();
+  if (!bin) return null;
+  const known = new Map();
+  const find = (text, accept) => {
+    const key = JSON.stringify([text, accept]);
+    if (!known.has(key)) {
+      const out = spawnSync(bin, ["--split"], { input: `${JSON.stringify({ text, spellings: accept })}\n`, encoding: "utf8", timeout: 5000 });
+      const count = out.status === 0 ? JSON.parse(out.stdout.split("\n")[0] || "{}").directions : undefined;
+      if (!Number.isInteger(count)) throw new Error("This Sotto build has no split mode.");
+      known.set(key, count > 0);
+    }
+    return known.get(key);
+  };
+  try {
+    find(`${NAME}, check.`, [NAME]);
+  } catch {
+    return null;
+  }
+  return find;
+}
+
+async function table(dir) {
   const results = loadResults(dir);
   if (!results.length) throw new Error("Nothing measured yet. Run: node ops/sotto-bakeoff.mjs run");
-  const rows = tableRows(results);
+  const find = await appNameRule();
+  const rows = tableRows(results, find ?? undefined);
   console.log(markdownTable(rows));
+  console.log(find ? "\nThe name is counted with the app's own rule (this checkout's build)." : "\nSotto is not built here, so the name is counted with the script's simple rule: node ops/build-sotto-app.mjs");
   const detail = ["# Sotto bake-off detail (stays on this Mac)", ""];
   for (const [i, result] of results.entries()) {
     detail.push(`## ${result.label}`, "", `Accepted spellings: ${rows[i].detail.accepted.join(", ")}`, "", "Name written as: " + Object.entries(rows[i].detail.spellings).map(([s, n]) => `${s} ×${n}`).join(", "), "");
@@ -215,9 +248,38 @@ function table(dir) {
   console.log(`\nSpellings and the lines each model got wrong: ${path.join(dir, "detail.md")} (local only)`);
 }
 
+/**
+ * What `accept` writes for the app: the one-word spellings a model wrote the name with, one per
+ * line. Null when that model does not pass with them, so a failed hearing test tunes nothing.
+ */
+export function spellingsFile(row) {
+  if (row.pass === "no") return null;
+  const spellings = row.detail.accepted.filter((s) => s !== NAME.toLowerCase());
+  return ["# How this Mac's speech model writes the name, measured by the hearing test.", "# Written by: npm run sotto:bakeoff -- accept. It stays on this Mac.", ...spellings, ""].join("\n");
+}
+
+/** Where the app reads the spellings from. */
+const appSpellings = () => path.join(os.homedir(), "Library", "Application Support", "Sotto", "name-spellings.txt");
+
+/** Hands the measured spellings to the app. Prints how many, never which. */
+async function accept(dir, { models: wanted, to }) {
+  const { MODELS } = await import("./sotto/models.mjs");
+  const results = loadResults(dir);
+  const id = wanted?.[0] ?? MODELS[0].id;
+  const at = results.findIndex((r) => r.id === id);
+  if (at < 0) throw new Error(`"${id}" is not measured yet. Run: node ops/sotto-bakeoff.mjs run --models ${id}`);
+  const row = tableRows(results, (await appNameRule()) ?? undefined)[at];
+  const text = spellingsFile(row);
+  if (text === null) throw new Error(`The name does not pass for ${row.label} (${row.nameTuned} with its spellings, openers ${row.openers}), so nothing was written.`);
+  const file = path.resolve(to ?? appSpellings());
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, text);
+  console.log(`${row.label}: ${row.detail.accepted.length - 1} measured spelling(s) written for the app, beside the name itself: ${file} (local only)`);
+}
+
 function status(dir) {
   const have = recorded(dir);
-  const kinds = ["tech", "direction", "mention", "near"];
+  const kinds = ["tech", "direction", "mention", "near", "opener"];
   console.log(`Folder: ${dir}`);
   console.log(`Recorded: ${have.length}/${SHEET.length} (${kinds.map((k) => `${k} ${have.filter((l) => l.kind === k).length}/${SHEET.filter((l) => l.kind === k).length}`).join(", ")})`);
   const quiet = have.filter((line) => peak(readWav(fs.readFileSync(clipPath(dir, line.id)))) < 0.02).map((l) => l.id);
@@ -231,9 +293,10 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   try {
     if (args.command === "record") record(dir, args);
     else if (args.command === "run") await run(dir, args);
-    else if (args.command === "table") table(dir);
+    else if (args.command === "table") await table(dir);
+    else if (args.command === "accept") await accept(dir, args);
     else if (args.command === "status") status(dir);
-    else throw new Error(`Unknown command "${args.command}". Use record, status, run or table.`);
+    else throw new Error(`Unknown command "${args.command}". Use record, status, run, table or accept.`);
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;
