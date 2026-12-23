@@ -15,7 +15,31 @@ import SottoModels
 /// `--split` reads one JSON line per text, `{"text": ..., "spellings": [...]}`, and answers how
 /// many directions the app's own rule finds in it. The hearing test counts with this, so what it
 /// measures is the code the key runs. No speech model is loaded and only a count goes out.
+///
+/// `--takeback` reads the same kind of line and answers what lands once the words he took back
+/// are gone, with the built-in model and the wait the key has. `ops/sotto/spoken.mjs` scores
+/// spoken lines with it.
 enum CommandLineMode {
+  static func takeBack() async -> Int32 {
+    TakeBackModel.warm()
+    // As in the app, where the first take comes long after the start.
+    try? await Task.sleep(for: .seconds(4))
+    while let line = readLine() {
+      guard let fields = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any], let text = fields["text"] as? String else {
+        answer(["error": "expected a JSON line with a text"])
+        continue
+      }
+      let spellings = fields["spellings"] as? [String] ?? []
+      let asked = TakeBack.wakes(text, spellings: spellings)
+      let start = ProcessInfo.processInfo.systemUptime
+      let landed = await TakeBackModel.edit(text, spellings: spellings)
+      answer(["landed": landed, "asked": asked, "ms": Int((ProcessInfo.processInfo.systemUptime - start) * 1000)])
+      // Two takes never come in the same instant: the next session gets ready in between.
+      if asked { try? await Task.sleep(for: .milliseconds(400)) }
+    }
+    return 0
+  }
+
   static func split() -> Int32 {
     while let line = readLine() {
       guard let fields = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any], let text = fields["text"] as? String else {

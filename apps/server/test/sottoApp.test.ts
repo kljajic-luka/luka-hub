@@ -884,15 +884,15 @@ describe("Sotto take-backs (ADR 0085)", () => {
     const store = read("SottoCore/TakeStore");
     expect(app).toMatch(/TakeBackModel\.edit\(original,[\s\S]*?Directions\.split\(text,/);
     expect(model).toContain("SystemLanguageModel.default.isAvailable");
-    expect(model).toMatch(/TakeBack\.wakes\(text, spellings: spellings\) else \{ return text \}[\s\S]*?LocalEditor\.takeBacks\.answer/);
+    expect(model).toMatch(/TakeBack\.wakes\(text, spellings: spellings\) else \{ return text \}[\s\S]*?LocalEditor\.rewrites\.answer[\s\S]*?LocalEditor\.picks\.pick/);
     // Every text the model had a part in is his own words with some removed, or it does not land.
     const unguarded = (source: string) => {
       const edit = source.split("static func edit(")[1].split("private actor LocalEditor")[0];
       return [...edit.matchAll(/^\s*(?:current|let settled) = (.*)$/gm)].map((m) => m[1]).filter((value) => !value.includes("TakeBack.checked(") && value !== "settled");
     };
-    expect(model.match(/output\.yield\(.*/g)).toEqual(["output.yield(current)", "output.yield(current)"]);
+    expect(model.match(/output\.yield\(.*/g)).toEqual(["output.yield(current)"]);
     expect(unguarded(model)).toEqual([]);
-    expect(unguarded(model.replace("TakeBack.checked(edited, original: text, spellings: spellings)", "edited"))).toEqual(["edited"]);
+    // Planted: the model's answer lands without the last check.
     expect(unguarded(model.replace(/\.map \{ TakeBack\.checked\([^}]*\}/, ""))).toHaveLength(1);
     expect(store).toMatch(/numbers\.kept = nil\s+numbers\.original = nil/);
     expect(app).toContain('action("    Copy original", #selector(copyTake(_:)), original)');

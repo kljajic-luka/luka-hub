@@ -2,12 +2,12 @@ import Cocoa
 
 let arguments = Array(CommandLine.arguments.dropFirst())
 if arguments == ["--remote"] { RemoteMode.run() }
-if arguments.contains("--transcribe") || arguments.contains("--serve") {
+if arguments.contains("--transcribe") || arguments.contains("--serve") || arguments == ["--takeback"] {
   // The shipping model from the command line, for the bake-off and for checking a build.
   let done = DispatchSemaphore(value: 0)
   var status: Int32 = 0
   Task.detached {
-    status = await CommandLineMode.run(arguments)
+    status = arguments == ["--takeback"] ? await CommandLineMode.takeBack() : await CommandLineMode.run(arguments)
     done.signal()
   }
   done.wait()

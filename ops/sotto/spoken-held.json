@@ -1,0 +1,267 @@
+{
+  "about": "Made-up lines, said by the Mac's voices and written down by Sotto's speech model (ops/sotto/spoken.mjs). The half that scores. Never tune on it and never read it line by line.",
+  "correct": [
+    {
+      "say": "The plumber is coming next Thursday [[slnc 300]] or rather next Friday, in the afternoon.",
+      "voice": "Reed",
+      "rate": 210,
+      "heard": "The plumber is coming next Thursday, or rather next Friday, in the afternoon.",
+      "want": "The plumber is coming next Friday, in the afternoon."
+    },
+    {
+      "say": "Pack the heavy jacket... scratch that, pack the raincoat.",
+      "voice": "Flo",
+      "rate": 155,
+      "heard": "Pack the heavy jacket, scratch that, pack the ringcoat.",
+      "want": "Pack the ringcoat."
+    },
+    {
+      "say": "Book a table for four people at eight, make that eight thirty.",
+      "voice": "Flo",
+      "rate": 160,
+      "heard": "Book a table for four people at eight, who make that 8.30.",
+      "want": "Book a table for four people at 8.30."
+    },
+    {
+      "say": "Tell Jovana, I mean Jelena, that the keys are under the mat.",
+      "voice": "Karen",
+      "rate": 150,
+      "heard": "Tell Giovanna, I mean Eulena, that the keys are under the mat.",
+      "want": "Tell Eulena that the keys are under the mat."
+    },
+    {
+      "say": "Remind me to call the plumber on Friday [[slnc 350]] I mean Saturday morning.",
+      "voice": "Karen",
+      "rate": 195,
+      "heard": "Remind me to call the plumber on Friday, I mean Saturday morning.",
+      "want": "Remind me to call the plumber on Saturday morning."
+    },
+    {
+      "say": "Can you call the landlord tomorrow [[slnc 400]] no, actually, can you email the landlord tomorrow?",
+      "voice": "Eddy",
+      "rate": 180,
+      "heard": "Can you call the landlord tomorrow? No, actually, can you email the landlord tomorrow?",
+      "want": "Can you email the landlord tomorrow?"
+    },
+    {
+      "say": "The bill came to eighty — I mean eighteen euros each.",
+      "voice": "Karen",
+      "rate": 185,
+      "heard": "The bill came to 80, I mean 18 euros each.",
+      "want": "The bill came to 18 euros each."
+    },
+    {
+      "say": "We are flying to Lisbon or rather to Porto in the spring.",
+      "voice": "Reed",
+      "rate": 205,
+      "heard": "We are flying to Lisbon or rather to Porto in the spring.",
+      "want": "We are flying to Porto in the spring."
+    },
+    {
+      "say": "Add thirty euros no no forty euros to the trip budget.",
+      "voice": "Shelley",
+      "rate": 155,
+      "heard": "Add €30 no no 40 euros to the trip budget.",
+      "want": "Add 40 euros to the trip budget."
+    },
+    {
+      "say": "Let's start the call at three, no, actually at four, because Ivo is still on the road.",
+      "voice": "Samantha",
+      "rate": 205,
+      "heard": "Let's start the call at 3. No, actually at 4, because Evo is still on the road.",
+      "want": "Let's start the call at 4, because Evo is still on the road."
+    },
+    {
+      "say": "Can you book me a taxi no wait book me a rental car for the weekend?",
+      "voice": "Eddy",
+      "rate": 190,
+      "heard": "Can you book me a taxi? No wait, book me a rental car for the weekend?",
+      "want": "Can you book me a rental car for the weekend?"
+    },
+    {
+      "say": "The report is due on Monday sorry Tuesday so please plan around that.",
+      "voice": "Daniel",
+      "rate": 165,
+      "heard": "The report is due on Monday sorry Tuesday so please plan around that.",
+      "want": "The report is due on Tuesday so please plan around that."
+    },
+    {
+      "say": "Please cancel the order. No no, please pause the order until next week.",
+      "voice": "Reed",
+      "rate": 165,
+      "heard": "Please cancel the order. No no, please pause the order until next week.",
+      "want": "Please pause the order until next week."
+    },
+    {
+      "say": "Let's have dinner on Sunday. Scratch that, let's have dinner on Saturday.",
+      "voice": "Moira",
+      "rate": 170,
+      "heard": "Let's have dinner on Sunday, scratch that, let's have dinner on Saturday.",
+      "want": "Let's have dinner on Saturday."
+    },
+    {
+      "say": "Add oat milk, no, almond milk to the shopping list.",
+      "voice": "Daniel",
+      "rate": 200,
+      "heard": "Add oat milk, no, almond milk to the shopping list.",
+      "want": "Add almond milk to the shopping list."
+    },
+    {
+      "say": "I parked the car on Maple Street, no wait, on Cedar Street, next to the bakery.",
+      "voice": "Eddy",
+      "rate": 170,
+      "heard": "I parked the car on Maple Street, no wait, on Cedar Street, next to the bakery.",
+      "want": "I parked the car on Cedar Street, next to the bakery."
+    },
+    {
+      "say": "The train leaves at seven fifteen — no wait, seven fifty.",
+      "voice": "Rishi",
+      "rate": 205,
+      "heard": "The train leaves at 7.15 no wait, 7.50.",
+      "want": "The train leaves at 7.50."
+    },
+    {
+      "say": "We need twelve boxes, sorry, fourteen boxes for the move.",
+      "voice": "Sandy",
+      "rate": 200,
+      "heard": "We need 12 boxes, sorry, 14 boxes for the move.",
+      "want": "We need 14 boxes for the move."
+    },
+    {
+      "say": "Did Oskar confirm wait did Otto confirm the booking?",
+      "voice": "Moira",
+      "rate": 175,
+      "heard": "Did Oscar confirm wait did Otto confirm the booking?",
+      "want": "Did Otto confirm the booking?"
+    },
+    {
+      "say": "I left the keys in the kitchen, not the kitchen, the hallway.",
+      "voice": "Sandy",
+      "rate": 150,
+      "heard": "I left the keys in the kitchen, not the kitchen, the hallway.",
+      "want": "I left the keys in the hallway."
+    }
+  ],
+  "keep": [
+    {
+      "say": "Hi Marta, thanks for the notes. Our new neighbors are moving in next month, so the hallway will be busy for a while.",
+      "voice": "Samantha",
+      "rate": 170,
+      "heard": "Hi Marta, thanks for the notes, our new neighbors are moving in next month, so the hallway will be busy for a while."
+    },
+    {
+      "say": "Please send me the photos from the weekend.",
+      "voice": "Sandy",
+      "rate": 165,
+      "heard": "Please send me the photos from the weekend."
+    },
+    {
+      "say": "I would rather take the early train.",
+      "voice": "Sandy",
+      "rate": 190,
+      "heard": "I would rather take the early train."
+    },
+    {
+      "say": "I am sorry about the noise last night [[slnc 300]] it won't happen again.",
+      "voice": "Flo",
+      "rate": 205,
+      "heard": "I am sorry about the noise last night, it won't happen again."
+    },
+    {
+      "say": "Sorry [[slnc 250]] I missed your call this morning.",
+      "voice": "Flo",
+      "rate": 175,
+      "heard": "Sorry, I missed your call this morning."
+    },
+    {
+      "say": "Wait until the paint is dry... before you hang the pictures.",
+      "voice": "Shelley",
+      "rate": 160,
+      "heard": "Wait until the paint is dry before you add the pictures."
+    },
+    {
+      "say": "The answer is no — and I mean that kindly.",
+      "voice": "Flo",
+      "rate": 210,
+      "heard": "The answer is no, and I mean that kindly."
+    },
+    {
+      "say": "We have no meetings on Friday, so take the afternoon off.",
+      "voice": "Samantha",
+      "rate": 155,
+      "heard": "We have no meetings on Friday, so take the afternoon off."
+    },
+    {
+      "say": "She said no, actually [[slnc 300]] and then she laughed.",
+      "voice": "Karen",
+      "rate": 165,
+      "heard": "She said no, actually, and then she laughed."
+    },
+    {
+      "say": "There was no wait at the clinic today.",
+      "voice": "Moira",
+      "rate": 155,
+      "heard": "There was no wait at the clinic today."
+    },
+    {
+      "say": "Can you pick up the kids at four today?",
+      "voice": "Shelley",
+      "rate": 195,
+      "heard": "Can you pick up the kids at all today?"
+    },
+    {
+      "say": "I actually enjoyed the long drive home.",
+      "voice": "Rishi",
+      "rate": 185,
+      "heard": "I actually enjoyed the long drive home."
+    },
+    {
+      "say": "I need eggs butter flour and no sugar this time.",
+      "voice": "Samantha",
+      "rate": 185,
+      "heard": "I need eggs, butter, flour and no sugar this time."
+    },
+    {
+      "say": "Wait for me by the front entrance.",
+      "voice": "Eddy",
+      "rate": 200,
+      "heard": "Wait for me by the front entrance."
+    },
+    {
+      "say": "He would rather walk than wait for the bus.",
+      "voice": "Rishi",
+      "rate": 180,
+      "heard": "He would rather walk than wait for the bus."
+    },
+    {
+      "say": "No thank you I already had lunch.",
+      "voice": "Shelley",
+      "rate": 200,
+      "heard": "No thank you I already had lunch."
+    },
+    {
+      "say": "I mean it, the deadline cannot move again.",
+      "voice": "Reed",
+      "rate": 155,
+      "heard": "I mean it, the deadline cannot move again."
+    },
+    {
+      "say": "Did the courier come by? [[slnc 300]] No, he didn't.",
+      "voice": "Daniel",
+      "rate": 180,
+      "heard": "Did the courier come by? No, he didn't."
+    },
+    {
+      "say": "He actually said sorry which surprised everyone.",
+      "voice": "Eddy",
+      "rate": 150,
+      "heard": "He actually said sorry which surprised everyone."
+    },
+    {
+      "say": "I finished the book you lent me and loved the ending.",
+      "voice": "Daniel",
+      "rate": 205,
+      "heard": "I finished the book you lent me and loved the ending."
+    }
+  ]
+}

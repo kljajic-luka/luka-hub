@@ -67,106 +67,6 @@ enum GoldenRun {
     }
   }
 
-  private static func scoreEdits(_ path: String) async {
-    struct Cases: Decodable {
-      let correct: [[String]]
-      let keep: [String]
-    }
-    guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)),
-      let cases = try? JSONDecoder().decode(Cases.self, from: data),
-      cases.correct.count == 20, cases.keep.count == 20 else { exit(66) }
-    let sample = "Send tea, no wait, coffee."
-    for bad in ["Send more coffee.", "Coffee send.", "Send coffees.", "Sotto, send coffee.", ""] {
-      guard TakeBack.checked(bad, original: sample) == sample else { exit(65) }
-    }
-    let named = "I told Sotto, make tea, no wait, coffee."
-    for bad in ["I told coffee.", "Sotto, make coffee."] {
-      guard TakeBack.checked(bad, original: named) == named else { exit(65) }
-    }
-    guard cases.correct.allSatisfy({ $0.count == 2 && TakeBack.detected($0[0]) && TakeBack.checked($0[1], original: $0[0]) == $0[1] }),
-      cases.keep.allSatisfy({ !TakeBack.detected($0) }) else { exit(65) }
-    let ask = "Sotto, make this shorter, no wait, make it a prompt."
-    let scope = TakeBack.scope(ask, spellings: [])
-    guard Directions.split(scope.prefix + scope.input).directions == [Direction(said: "make it a prompt")] else { exit(65) }
-    let restarts = [
-      ("Can we ship in April? No no no, not that, in July, actually.", "Can we ship in July?"),
-      ("Arrive at eight, no, no, no, not that, at nine.", "Arrive at nine."),
-      ("Call on Friday. No no no, on Sunday.", "Call on Sunday."),
-      ("Can we launch Monday? No no, actually Friday.", "Can we launch Friday?"),
-      ("The shop opens on Sunday. No, no, actually, Saturday.", "The shop opens on Saturday."),
-      ("Deliver today, no no no, tomorrow.", "Deliver tomorrow."),
-      ("Visit Saturday, no no Sunday.", "Visit Sunday.")
-    ]
-    for (input, expected) in restarts {
-      guard await TakeBackModel.edit(input, spellings: []) == expected else { exit(65) }
-    }
-    guard !TakeBack.detected("She said no no actually that was fine."), !TakeBack.detected("They said no no yesterday.") else { exit(65) }
-    checkConfirmation()
-    TakeBackModel.warm()
-    // As in the app, where the first take comes long after the start. A second was too short for
-    // the first line on a busy Mac.
-    try? await Task.sleep(for: .seconds(4))
-    var times = [Int]()
-    var right = 0, unchanged = 0
-    for pair in cases.correct {
-      let start = ProcessInfo.processInfo.systemUptime
-      let result = await TakeBackModel.edit(pair[0], spellings: [])
-      times.append(Int((ProcessInfo.processInfo.systemUptime - start) * 1000))
-      if result == pair[1] { right += 1 }
-      else { emit(["miss": times.count, "fallback": result == pair[0]]) }
-    }
-    for line in cases.keep {
-      if await TakeBackModel.edit(line, spellings: []) == line { unchanged += 1 }
-    }
-    emit(["correct": right, "unchanged": unchanged, "medianMs": times.sorted()[10], "maxMs": times.max() ?? 0])
-    exit(right >= 18 && unchanged == 20 ? 0 : 1)
-  }
-
-  /// The soft cues (slice 12): "correct" lines lose what was taken back, "keep" lines use a cue
-  /// word plainly. The gate asks for every plain line as it was and 26 of 30 corrections. The
-  /// second set, written after the review, asks the same of its plain lines and only reports its
-  /// corrections: one that is missed lands as he said it. The tuning file has no gate.
-  private static func scoreSoftCues(_ path: String, show: Bool) async {
-    struct Cases: Decodable {
-      let correct: [[String]]
-      let keep: [String]
-    }
-    guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)),
-      let cases = try? JSONDecoder().decode(Cases.self, from: data),
-      cases.correct.allSatisfy({ $0.count == 2 && TakeBack.checked($0[1], original: $0[0]) == $0[1] }) else { exit(66) }
-    let tuning = path.hasSuffix("/tuning-soft-cues.json")
-    let second = path.hasSuffix("/golden-soft-cues-2.json")
-    guard tuning || (cases.correct.count == 30 && cases.keep.count == (second ? 40 : 30)) else { exit(66) }
-    TakeBackModel.warm()
-    try? await Task.sleep(for: .seconds(4))
-    var times = [Int]()
-    var right = 0, unchanged = 0, asked = 0
-    for (index, line) in (cases.correct + cases.keep.map { [$0, $0] }).enumerated() {
-      let plain = index >= cases.correct.count
-      if TakeBack.wakes(line[0]) { asked += 1 }
-      let start = ProcessInfo.processInfo.systemUptime
-      let result = await TakeBackModel.edit(line[0], spellings: [])
-      if TakeBack.wakes(line[0]) {
-        times.append(Int((ProcessInfo.processInfo.systemUptime - start) * 1000))
-        // Two takes never come in the same instant: the next session gets ready in between.
-        try? await Task.sleep(for: .milliseconds(400))
-      }
-      if result == line[1] {
-        if plain { unchanged += 1 } else { right += 1 }
-      } else {
-        var miss: [String: Any] = ["miss": plain ? index - cases.correct.count + 1 : index + 1, "plain": plain, "asSaid": result == line[0]]
-        if show { miss["result"] = result }
-        emit(miss)
-      }
-    }
-    times.sort()
-    emit([
-      "correct": right, "of": cases.correct.count, "unchanged": unchanged, "plainLines": cases.keep.count, "asked": asked,
-      "medianMs": times.isEmpty ? 0 : times[times.count / 2], "maxMs": times.last ?? 0
-    ])
-    exit(tuning || ((second || right >= 26) && unchanged == cases.keep.count) ? 0 : 1)
-  }
-
   private static func emit(_ fields: [String: Any]) {
     let data = (try? JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys])) ?? Data("{}".utf8)
     FileHandle.standardOutput.write(data + Data("\n".utf8))
@@ -174,14 +74,7 @@ enum GoldenRun {
 
   /// Never returns: the engine answers on the main queue, so the main queue has to run.
   static func run(path: String, show: Bool, model: String? = nil) -> Never {
-    if path.hasSuffix("/golden-takebacks.json") {
-      Task { await scoreEdits(path) }
-      dispatchMain()
-    }
-    if path.hasSuffix("-soft-cues.json") || path.hasSuffix("-soft-cues-2.json") {
-      Task { await scoreSoftCues(path, show: show) }
-      dispatchMain()
-    }
+    checkConfirmation()
     // A made-up token, built here so that no file in the repository looks like a real key.
     let token = "ghp_" + String(repeating: "a1B2", count: 9)
     let file = (try? String(contentsOfFile: path, encoding: .utf8))?.replacingOccurrences(of: "{{GH_TOKEN}}", with: token)
