@@ -24,8 +24,8 @@ public enum TakeBackModel {
   /// at the deadline and discard any late answer, including the session that produced it.
   /// A correction that was already checked by then stands on its own and is kept.
   public static func edit(_ text: String, spellings: [String]) async -> String {
-    guard #available(macOS 26, iOS 26, *), TakeBack.wakes(text, spellings: spellings) else { return text }
     let deadline = ContinuousClock.now + .milliseconds(950)
+    guard #available(macOS 26, iOS 26, *), TakeBack.wakes(text, spellings: spellings) else { return text }
     let (stream, output) = AsyncStream<String>.makeStream()
     let work = Task.detached {
       defer { output.finish() }

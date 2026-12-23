@@ -84,6 +84,79 @@ final class SoftCueTests: XCTestCase {
     XCTAssertNil(certain("I like tea, actually green tea."))
   }
 
+  /// Luka's own words on 2026-12-23, which slice 12 left as he said them: people say "no" first.
+  func testANoInFrontOfTheCueBelongsToTheCorrection() {
+    func fixed(_ line: String) -> String {
+      guard let cue = SoftCue.found(in: line).first, let sure = cue.certain, let text = cue.settled(sure) else { return line }
+      return TakeBack.checked(text, original: line)
+    }
+    let table = [
+      ("Meet on Thursday, no, actually Friday.", "Meet on Friday."),
+      ("Meet on Thursday no actually Friday.", "Meet on Friday."),
+      ("Meet on Thursday. No, actually, Friday.", "Meet on Friday."),
+      ("Meet on Thursday, no, sorry, Friday.", "Meet on Friday."),
+      ("Meet on Thursday, no, Friday.", "Meet on Friday."),
+      ("Meet on Thursday, no, on Friday.", "Meet on Friday."),
+      ("Meet on Thursday, no, Friday, at noon.", "Meet on Friday at noon."),
+      ("Meet on Thursday, no, actually Friday. The lamp is on and the kettle is off.", "Meet on Friday. The lamp is on and the kettle is off."),
+      ("Plant six, no, make that seven.", "Plant seven."),
+      ("Send the map to Marko, no, Petar.", "Send the map to Petar."),
+      ("Send the map to Marko, no, sorry, Petar.", "Send the map to Petar."),
+      ("Lend Marko, no, actually Petar, the ladder.", "Lend Petar the ladder."),
+      ("Send the map to Marko, no, to Petar.", "Send the map to Petar."),
+      ("The boat leaves from Split, no, actually from Zadar.", "The boat leaves from Zadar."),
+      ("We go there by train, no, by bus.", "We go there by bus."),
+      ("Feed the goats in the evening, no, in the morning.", "Feed the goats in the morning."),
+      ("The fair is on the 3rd, no, the 4th of May.", "The fair is on the 4th of May."),
+      ("The aunts come on Sunday morning, no, Monday evening.", "The aunts come on Monday evening."),
+      ("They planted sixty trees, no, seventy trees yesterday.", "They planted seventy trees yesterday."),
+      ("The well is on the left, no, on the right.", "The well is on the right."),
+      ("Fill the small jug, no, the good jug.", "Fill the good jug."),
+      ("Hang the blue curtain, no, the grey curtain.", "Hang the grey curtain."),
+      ("Sotto, make this formal, no, make it friendly.", "Sotto, make it friendly.")
+    ]
+    for (line, wanted) in table {
+      XCTAssertTrue(TakeBack.wakes(line), line)
+      XCTAssertEqual(fixed(line), wanted, line)
+    }
+  }
+
+  func testAPlainNoTakesNothingBack() {
+    let plain = [
+      "No, actually I like it.", "I told him no, actually twice.", "The answer is no, sorry.", "The answer is no, actually.",
+      "Is it on Monday? No, Tuesday.", "Is it on Monday? No, actually Tuesday.",
+      "Not on Monday, no, on Tuesday.", "It isn't Monday, no, actually Tuesday.", "It was never six, no, seven.",
+      "Monday, no, Tuesday, yes.", "On Monday, yes, on Tuesday, no, on Wednesday, yes.", "Monday, no, Tuesday, no, Wednesday, maybe.",
+      "Tea, no sugar.", "There is no Monday, no Tuesday, only work.", "Two said yes, two said no, three left.",
+      "We have no bread, no, really.", "I like it, no, I love it.", "Rain on Monday. No, Tuesday was worse.",
+      "She came at six. No, five people came.", "Nobody came on Monday, no, sorry, Tuesday.",
+      "He said no, Monday is fine.", "Bring tea, no, wait here.",
+      // Planted (the review of this fix): each of these lost a word he meant.
+      "Is the party on Monday. No, Tuesday.", "I wonder if they open at six. No, seven.", "She asked whether it was Monday. No, Tuesday.",
+      "He thinks it's two. No, three.", "He shouted Marko, no, Petar.", "“It opens Monday.” “No, Tuesday.”", "\"It opens Monday.\" \"No, Tuesday.\"",
+      "I'm at the lake with Ana, no, Petar, come later.", "Monday, no, Tuesday, okay.", "For the picnic, Monday, no, Tuesday, fine.",
+      // A second order may be one more thing to do, so it never takes back the first.
+      "Take the ferry. No, take care of the dog.", "Hold the rope. No, hold on, somebody waves.", "Stop at the mill, no, stop worrying about rain.",
+      "They walked two by two, no, by lamplight.", "So is the match on Monday. No, Tuesday.", "Mia, is the match on Monday. No, Tuesday.",
+      "I heard the fair is on Monday. No, Tuesday.", "The sign says at two, no, at three, according to Ana.", "I like the cake, no, actually the cream tastes better.",
+      "I hardly swim on Monday, no, on Tuesday.", "I doubt it opens on Monday, no, on Tuesday.", "Any day except Monday, no, Tuesday."
+    ]
+    for line in ["Bring the rope. No, wait for me at the gate.", "Go ahead, no, wait here."] { XCTAssertFalse(TakeBack.wakes(line), line) }
+    XCTAssertTrue(TakeBack.detected("Bring the rope, no wait, the ladder."))
+    for line in plain { XCTAssertFalse(TakeBack.wakes(line), "\(line) offers \(choices(line))") }
+    // With no pause before it, the "no" is what he says and the cue stands alone, as before.
+    XCTAssertEqual(choices("Say no, actually say yes."), ["Say no"])
+  }
+
+  /// Planted (the review of this fix): every start was tried against the whole sentence, and
+  /// 11,500 characters with no comma took 3.2 s. These took 2.1 s, and 0.05 s since.
+  func testALongTakeWithNoFullStopStaysQuick() {
+    let run = Array(repeating: "and then we walked along the river", count: 170).joined(separator: " ")
+    let start = ProcessInfo.processInfo.systemUptime
+    _ = TakeBack.wakes("\(run) no, actually the river \(run)") || TakeBack.wakes("\(run), no, the river \(run)")
+    XCTAssertLessThan(ProcessInfo.processInfo.systemUptime - start, 0.5)
+  }
+
   /// Planted (the review of slice 12): code alone made "I'll be there at five minutes late." of
   /// the first of these, because a number stood on both sides of the cue.
   func testANumberOrADayThatOpensANewStatementReplacesNothing() {

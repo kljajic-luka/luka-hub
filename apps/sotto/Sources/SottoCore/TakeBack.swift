@@ -24,6 +24,10 @@ public enum TakeBack {
     else { return false }
     // "Not that version" and "I mean it" often mean exactly what they say.
     let phrase = text[span].lowercased()
+    // "Buy eggs. No, wait for me.": here he asks somebody to wait.
+    if phrase.hasSuffix("wait"), text[span.upperBound...].range(of: #"^\s+(for|until|till|here|there|outside|inside)\b"#, options: [.regularExpression, .caseInsensitive]) != nil {
+      return false
+    }
     if phrase.hasPrefix("not") || phrase.hasPrefix("i") {
       return text[span.upperBound...].first?.isPunctuation == true
     }
