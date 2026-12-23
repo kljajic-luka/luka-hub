@@ -1,0 +1,108 @@
+# XcodeGen spec for Sotto on the iPhone (ADR 0086): the app that holds the microphone, and its
+# keyboard. The project is made when it is needed and never committed, because it would hold the
+# signing team:
+#   cd apps/sotto/ios && SOTTO_TEAM=... xcodegen generate
+# The simulator needs no team: node apps/sotto/ios/sim.mjs
+name: SottoPhone
+options:
+  bundleIdPrefix: dev.lukakljajic
+  deploymentTarget:
+    iOS: "26.2"
+  createIntermediateGroups: true
+packages:
+  Sotto:
+    path: ..
+settings:
+  base:
+    DEVELOPMENT_TEAM: ${SOTTO_TEAM}
+    CODE_SIGN_STYLE: Automatic
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    TARGETED_DEVICE_FAMILY: "1"
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+targets:
+  SottoPhone:
+    type: application
+    platform: iOS
+    sources:
+      - path: App
+        excludes: ["*.plist", "*.entitlements", "AppIcon.icon"]
+      - path: App/AppIcon.icon
+        buildPhase: resources
+      - path: Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.lukakljajic.sotto.phone
+        PRODUCT_NAME: Sotto
+        PRODUCT_MODULE_NAME: SottoPhone
+        INFOPLIST_FILE: App/Info.plist
+        CODE_SIGN_ENTITLEMENTS: App/App.entitlements
+        SWIFT_OBJC_BRIDGING_HEADER: App/Catch.h
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    dependencies:
+      - package: Sotto
+        product: SottoCore
+      - package: Sotto
+        product: SottoModels
+      - target: SottoKeyboard
+        embed: true
+  SottoKeyboard:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Keyboard
+        excludes: ["*.plist", "*.entitlements"]
+      - path: Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.lukakljajic.sotto.phone.keyboard
+        PRODUCT_NAME: SottoKeyboard
+        INFOPLIST_FILE: Keyboard/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Keyboard/Keyboard.entitlements
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+    dependencies:
+      - package: Sotto
+        product: SottoCore
+      - package: Sotto
+        product: SottoModels
+  # The app's own parts around the rules. The rules are tested in the package: swift test.
+  SottoPhoneTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [Tests]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.lukakljajic.sotto.phone.tests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Sotto.app/Sotto"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+    dependencies:
+      - target: SottoPhone
+  # A synthetic voice through the real path into a text field, in a simulator of its own.
+  SottoPhoneUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.lukakljajic.sotto.phone.uitests
+        GENERATE_INFOPLIST_FILE: YES
+    dependencies:
+      - target: SottoPhone
+schemes:
+  SottoPhone:
+    build:
+      targets:
+        SottoPhone: all
+        SottoKeyboard: all
+    run:
+      config: Release
+    test:
+      config: Debug
+      targets:
+        - SottoPhoneTests
+        - SottoPhoneUITests
+    archive:
+      config: Release
