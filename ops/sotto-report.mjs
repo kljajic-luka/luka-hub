@@ -12,7 +12,7 @@
  *
  *   npm run sotto:report              the last 14 full days, and today so far
  *   npm run sotto:report -- --days 7  another number of full days
- *   npm run sotto:report -- --apps    also: insert methods by app (names stay in the terminal)
+ *   npm run sotto:report -- --apps    also: a row per app (names stay in the terminal)
  *   npm run sotto:report -- --json    the same numbers as JSON
  *   npm run sotto:report -- --from <folder>   another takes folder
  */
@@ -133,9 +133,33 @@ const ACCIDENTAL_SECONDS = 5;
  * ended. The row has no field for the rule, so its length stands in: silent and about four
  * seconds long. A take he cancelled with Esc is his own choice, and a long one held speech.
  */
-const isAccidental = (row) => row.mode === "handsFree" && row.outcome === "silent" && Number.isFinite(row.seconds) && row.seconds <= ACCIDENTAL_SECONDS;
+const isAccidental = (row) => row.mode === "handsFree" && row.outcome === "silent" && Number.isFinite(row.seconds) && row.seconds <= ACCIDENTAL_SECONDS && !isNoSound(row);
+/**
+ * The microphone sent nothing: muted, or gone. Before the app wrote this down such a take was
+ * "silent" with next to no audio in it, which is no accidental tap: that one holds four seconds
+ * of the room.
+ */
+const NO_AUDIO_SECONDS = 0.25;
+const isNoSound = (row) => row.outcome === "noSound" || (row.mode === "handsFree" && row.outcome === "silent" && Number.isFinite(row.seconds) && row.seconds < NO_AUDIO_SECONDS);
 /** A take that was sent and has no token count: dropped or stopped before the run's result line. */
 const hasNoTokenCount = (row) => !Number.isFinite(row.inputTokens) && !Number.isFinite(row.outputTokens);
+
+/** One line per app: where he dictates, how the text got in, and where it did not. */
+function appNumbers(rows) {
+  const names = new Map();
+  for (const row of rows.filter((r) => r.insertedBy || r.outcome === "nowhereToType")) {
+    const name = row.app ?? "unknown (older than seven days, or not told)";
+    names.set(name, [...(names.get(name) ?? []), row]);
+  }
+  return [...names]
+    .map(([app, of]) => {
+      const landed = of.filter((r) => r.outcome === "landed");
+      const methods = {};
+      for (const row of of.filter((r) => r.insertedBy)) methods[row.insertedBy] = (methods[row.insertedBy] ?? 0) + 1;
+      return { app, landed: landed.length, nowhere: of.filter((r) => r.outcome === "nowhereToType").length, methods, medianLandMs: median(landed.filter((r) => !hasDirection(r)).map((r) => r.landMs)) };
+    })
+    .sort((a, b) => b.landed + b.nowhere - (a.landed + a.nowhere) || a.app.localeCompare(b.app));
+}
 
 /** One line of the table: a day's takes, from rows of that day only. */
 function dayNumbers(date, rows) {
@@ -185,8 +209,7 @@ export function report(rows, { now = new Date(), days = GATE.days, apps = false 
   const sent = directed.filter((row) => row.engine);
   const methods = {};
   for (const row of shown.filter((r) => r.insertedBy)) {
-    const key = apps ? `${row.app ?? "unknown"} · ${row.insertedBy}` : row.insertedBy;
-    methods[key] = (methods[key] ?? 0) + 1;
+    methods[row.insertedBy] = (methods[row.insertedBy] ?? 0) + 1;
   }
   return {
     days,
@@ -230,7 +253,10 @@ export function report(rows, { now = new Date(), days = GATE.days, apps = false 
     },
     accidental: shown.filter(isAccidental).length,
     nowhereToType: shown.filter((r) => r.outcome === "nowhereToType").length,
-    insertMethods: methods
+    noSound: shown.filter(isNoSound).length,
+    failed: shown.filter((r) => r.outcome === "failed").length,
+    insertMethods: methods,
+    ...(apps ? { apps: appNumbers(shown) } : {})
   };
 }
 
@@ -265,9 +291,13 @@ export function lines(r) {
   out.push(`Cards: ${r.cards.sent} sent to Claude, ready in median ${ms(r.cards.medianReadyMs)}, slowest ${ms(r.cards.slowestReadyMs)}. Run time median ${ms(r.cards.medianRunMs)}, slowest ${ms(r.cards.slowestRunMs)}. Tokens ${r.cards.inputTokens} in, ${r.cards.outputTokens} out; ${r.cards.noTokenCount} of the ${r.cards.sent} have no token count.`);
   out.push(`        ${r.cards.failedRuns} failed runs, ${r.cards.failedDirections} failed directions, ${r.cards.guardLosses} guard losses, ${r.cards.ownWords} landed as his own words, ${r.cards.dropped} dropped, ${r.cards.folded} folded.`);
   out.push(`Web: ${r.cards.webRuns} runs, ${r.cards.searches} searches, ${r.cards.pagesRead} pages read, ${r.cards.linksRemoved} links removed by the source guard.`);
-  out.push(`Accidental takes (hands-free, ended by the 4 second rule): ${r.accidental}. Nowhere to type: ${r.nowhereToType}.`);
+  out.push(`Accidental takes (hands-free, ended by the 4 second rule): ${r.accidental}. Nowhere to type: ${r.nowhereToType}. No sound from the microphone: ${r.noSound}. Not written down: ${r.failed}.`);
   const methods = Object.entries(r.insertMethods).sort((a, b) => b[1] - a[1]);
   out.push(`Inserted by: ${methods.length ? methods.map(([name, count]) => `${name} ${count}`).join(", ") : "nothing yet"}.`);
+  for (const a of r.apps ?? []) {
+    const how = Object.entries(a.methods).sort((x, y) => y[1] - x[1]).map(([name, count]) => `${name} ${count}`).join(", ");
+    out.push(`  ${a.app}: ${a.landed} landed${how ? ` (${how})` : ""}, plain takes in median ${ms(a.medianLandMs)}, ${a.nowhere} with nowhere to type.`);
+  }
   return out;
 }
 

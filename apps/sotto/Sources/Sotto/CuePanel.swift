@@ -65,7 +65,7 @@ final class CueView: NSView {
     NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: size, weight: weight))
   }
 
-  private static let stopHint = "Tap \u{2303} to stop"
+  private static var stopHint: String { "Tap \(Settings.key.symbol) to stop" }
 
   /// The size of the bubble for a content, without the pointer.
   static func bubbleSize(for content: CueContent) -> CGSize {

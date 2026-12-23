@@ -48,6 +48,24 @@ describe("Sotto: a plain take never leaves the Mac (ADR 0083 decision 4)", () =>
     expect(write.indexOf("store.save(")).toBeLessThan(write.indexOf("speech.transcribe("));
   });
 
+  it("says so when the microphone sends nothing, before the model reads the take", () => {
+    const app = withoutComments(fs.readFileSync(path.join(sources, "Sotto", "App.swift"), "utf8"));
+    const write = app.slice(app.indexOf("private func write("), app.indexOf("private func startCards("));
+    const check = write.indexOf("MicrophoneSound.isMissing(samples, after: elapsed)");
+    // Planted: without this line a muted microphone closes the cue and says nothing.
+    expect(check).toBeGreaterThan(write.indexOf("store.save("));
+    expect(check).toBeLessThan(write.indexOf("samples.count > Wav.sampleRate / 4"));
+    expect(write.slice(check, check + 400)).toMatch(/close\(\.noSound\)[\s\S]*problem\("No sound from the microphone/);
+  });
+
+  it("asks the engine itself whether it still runs before it reuses it", () => {
+    const recorder = withoutComments(fs.readFileSync(path.join(sources, "Sotto", "Recorder.swift"), "utf8"));
+    expect(recorder).toContain("life.begin(open: running, alive: engine.isRunning) == .reopen");
+    expect(recorder).toContain("life.changed(capturing: self.isCapturing, alive: self.engine.isRunning)");
+    // Planted: the old check, which kept a dead engine for a minute.
+    expect(recorder).not.toContain("guard !running else { return }");
+  });
+
   it("never sends Return", () => {
     const inserter = withoutComments(fs.readFileSync(path.join(sources, "Sotto", "Inserter.swift"), "utf8"));
     // Key code 36 is Return, 76 is Enter. Only V (9, for paste) and the no-key carrier (0) are posted.

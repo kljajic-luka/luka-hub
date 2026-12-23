@@ -8,6 +8,8 @@
  *   npm run sotto:golden              run the cases and print the scores
  *   npm run sotto:golden -- --show    also print what came back (the cases are synthetic)
  *   npm run sotto:golden -- --accept  record this version as the accepted one
+ *   npm run sotto:golden -- --model <id> [--accept]
+ *                                     score another model, so the menu may offer it
  *
  * It uses the Claude profile chosen in Sotto's menu, so it runs on a Mac where Sotto is set up,
  * not in CI. CI checks only that the accepted version is the one in the code
@@ -24,6 +26,8 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const core = path.join(here, "..", "apps", "sotto", "Sources", "SottoCore");
 export const CASES = path.join(here, "sotto", "golden.json");
 export const ACCEPTED = path.join(here, "sotto", "golden-accepted.json");
+/** The other models that passed, for the menu's list (`EngineModels.swift`). */
+export const MODELS = path.join(here, "sotto", "golden-models.json");
 /** A model's answer varies a little from run to run: one case in ten may miss. */
 export const MAY_MISS = 0.1;
 
@@ -63,6 +67,16 @@ export function refusal(last, wanted) {
   return undefined;
 }
 
+/** The models file with one more passed run in it. Runs of another version go: they scored other code. */
+export function withModel(before, version, run) {
+  const kept = before?.version === version ? before.models.filter((m) => m.model !== run.model) : [];
+  return {
+    about: "The models besides the default that passed the golden set on this version (npm run sotto:golden -- --model <id> --accept). Sotto's menu may offer only these. Counts and times only.",
+    version,
+    models: [...kept, run].sort((a, b) => a.model.localeCompare(b.model))
+  };
+}
+
 /** The run's numbers. Nothing a model wrote is in them. */
 export function summary(lines) {
   const scored = lines.filter((line) => line.id);
@@ -84,13 +98,15 @@ export function passes(result) {
 }
 
 async function main(args) {
+  const model = args.includes("--model") ? args[args.indexOf("--model") + 1] : undefined;
+  if (args.includes("--model") && !/^claude-[a-z0-9-]+$/.test(model ?? "")) throw new Error("--model takes a model id.");
   // Built here, every time: the scores have to belong to the prompt in the source, not to
   // whatever was built or installed last.
   const pkg = path.join(here, "..", "apps", "sotto");
   const built = spawnSync("/usr/bin/swift", ["build", "-c", "release", "--package-path", pkg, "--product", "Sotto"], { encoding: "utf8", timeout: 900_000 });
   if (built.status !== 0) throw new Error(`Sotto did not build:\n${(built.stdout + built.stderr).split("\n").filter((line) => line.includes("error")).slice(0, 5).join("\n")}`);
   const bin = path.join(pkg, ".build", "release", "Sotto");
-  const out = spawnSync(bin, ["--golden", CASES, ...(args.includes("--show") ? ["--show"] : [])], { encoding: "utf8", timeout: 1_800_000 });
+  const out = spawnSync(bin, ["--golden", CASES, ...(args.includes("--show") ? ["--show"] : []), ...(model ? ["--model", model] : [])], { encoding: "utf8", timeout: 1_800_000 });
   const lines = out.stdout.split("\n").filter(Boolean).map((line) => JSON.parse(line));
   const last = lines.find((line) => line.done);
   if (!last) throw new Error(lines.find((line) => line.error)?.error ?? "This Sotto build has no golden mode, or it stopped early.");
@@ -105,8 +121,17 @@ async function main(args) {
     process.exitCode = 1;
     return;
   }
+  const wanted = defaults(launchSource());
+  if (args.includes("--accept") && model && model !== wanted.model) {
+    const refused = refusal(last, { model, effort: wanted.effort });
+    if (refused) throw new Error(refused);
+    const before = fs.existsSync(MODELS) ? JSON.parse(fs.readFileSync(MODELS, "utf8")) : undefined;
+    fs.writeFileSync(MODELS, `${JSON.stringify(withModel(before, currentVersion(), { model, effort: last.effort, at: new Date().toISOString().slice(0, 10), ...result }), null, 2)}\n`);
+    console.log(`${model} may be offered: ${path.relative(process.cwd(), MODELS)}`);
+    return;
+  }
   if (args.includes("--accept")) {
-    const refused = refusal(last, defaults(launchSource()));
+    const refused = refusal(last, wanted);
     if (refused) throw new Error(refused);
     const accepted = {
       about: "The version of Sotto's prompt, model and effort that passed the golden set (npm run sotto:golden -- --accept). apps/server/test/sottoGolden.test.ts fails when the code is another version. Counts and times only.",

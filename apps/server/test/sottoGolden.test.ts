@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 // @ts-expect-error untyped .mjs
-import { ACCEPTED, CASES, MAY_MISS, currentVersion, defaults, goldenVersion, passes, refusal, summary } from "../../../ops/sotto-golden.mjs";
+import { ACCEPTED, CASES, MAY_MISS, MODELS, currentVersion, defaults, goldenVersion, passes, refusal, summary, withModel } from "../../../ops/sotto-golden.mjs";
 // @ts-expect-error untyped .mjs
 import { nameAtSentenceStart } from "../../../ops/sotto/score.mjs";
 
@@ -33,6 +33,28 @@ describe("Sotto's golden set (the plan, \"Prompt changes are gated\")", () => {
     expect(passes(accepted)).toBe(true);
     const launch = fs.readFileSync(path.join(path.dirname(CASES as string), "..", "..", "apps", "sotto", "Sources", "SottoCore", "EngineLaunch.swift"), "utf8");
     expect({ model: accepted.model, effort: accepted.effort }).toEqual(defaults(launch));
+  });
+
+  it("lets the menu offer only models that passed on this version", () => {
+    const swift = fs.readFileSync(path.join(path.dirname(CASES as string), "..", "..", "apps", "sotto", "Sources", "SottoCore", "EngineModels.swift"), "utf8");
+    const offered = [...swift.matchAll(/EngineModelChoice\(id: "([^"]+)"/g)].map((m) => m[1]);
+    const scored = JSON.parse(fs.readFileSync(MODELS as string, "utf8")) as { version: string; models: { model: string; effort: string; cases: number; passed: number }[] };
+    // With no other model on offer there is no score to be out of date.
+    if (offered.length > 1) expect(scored.version, "Run `npm run sotto:golden -- --model <id> --accept` for each model in EngineModels.swift.").toBe(currentVersion());
+    expect(offered[0]).toBe(accepted.model);
+    expect(offered.slice(1).sort()).toEqual(scored.models.map((m) => m.model).sort());
+    for (const m of scored.models) {
+      expect(m, m.model).toMatchObject({ cases: cases.length, effort: accepted.effort });
+      expect(passes(m), m.model).toBe(true);
+    }
+  });
+
+  it("forgets the scores of another version and replaces a model's own", () => {
+    const one = withModel(undefined, "v1", { model: "b", passed: 9 });
+    const two = withModel(one, "v1", { model: "a", passed: 10 });
+    expect(two.models.map((m: { model: string }) => m.model)).toEqual(["a", "b"]);
+    expect(withModel(two, "v1", { model: "b", passed: 10 }).models).toHaveLength(2);
+    expect(withModel(two, "v2", { model: "b", passed: 10 }).models).toEqual([{ model: "b", passed: 10 }]);
   });
 
   it("refuses to accept a run on another model or effort than the code's", () => {

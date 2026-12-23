@@ -9,6 +9,8 @@ public enum TakeOutcome: String, Codable, Sendable {
   case nowhereToType
   case cancelled
   case silent
+  /// The microphone sent no sound at all, not even the room: muted, or gone.
+  case noSound
   case failed
   /// A card was dropped with its ×. The take stays here.
   case dropped
