@@ -88,7 +88,9 @@ describe("Sotto: a direction leaves the Mac only through a ticket (ADR 0084 deci
     // Planted: `Directions.split("Sotto, tidy this. " + text, ...)` would send every plain take.
     expect(app.match(/Directions\.split\(/g)).toHaveLength(2);
     expect(plainPath(app)).toContain("Directions.split(text, spellings: Settings.nameSpellings)");
-    expect(app).toContain("Directions.split(CardPreview.sample)");
+    // The other one is the self-test, on one of two made-up samples.
+    expect(app).toContain("let sample = web ? CardPreview.webSample : CardPreview.sample");
+    expect(app).toContain("Directions.split(sample)");
     // Planted: `at: now - 2` would leave no time for Esc.
     // The golden runner and the card preview open cards of their own, from made-up text.
     const opens = app.match(/deck\.open\([^\n]*/g) ?? [];
@@ -128,9 +130,14 @@ describe("Sotto: a direction leaves the Mac only through a ticket (ADR 0084 deci
     const ticket = cards.slice(cards.indexOf("public struct RunTicket"), cards.indexOf("public enum CardState"));
     expect(ticket).toContain("init(card: Int, prompt: String");
     expect(ticket).not.toMatch(/public\s+init/);
-    // One ticket per card, made where the undo window ends.
-    expect(cards.match(/RunTicket\(/g)).toHaveLength(1);
+    // A ticket is made where the undo window ends. The one other is the second run of a card
+    // that was already sent, when its first run asked for the web.
+    expect(cards.match(/RunTicket\(/g)).toHaveLength(2);
     expect(cards.indexOf("now >= card.openedAt + Self.undoWindow")).toBeLessThan(cards.indexOf("RunTicket(card: card.id"));
+    const again = cards.slice(cards.indexOf("private mutating func runAgainWithTheWeb("), cards.indexOf("private static func message("));
+    expect(again).toContain("RunTicket(card: id");
+    expect(again).toContain("cards[index].state == .working");
+    expect(again).toContain("cards[index].runs == 1");
   });
 
   it("catches a planted engine start on the plain path", () => {
@@ -170,6 +177,35 @@ describe("Sotto: a direction leaves the Mac only through a ticket (ADR 0084 deci
     const launch = read("SottoCore", "EngineLaunch.swift");
     expect(launch).not.toMatch(/ANTHROPIC_|API_KEY|\.credentials|auth\.json/);
     expect(launch).not.toContain("--dangerously-skip-permissions");
+  });
+
+  it("can give a run the two reading tools and no other (the plan, \"Only reading tools\")", () => {
+    const launch = read("SottoCore", "EngineLaunch.swift");
+    const tools = launch.slice(launch.indexOf("public enum EngineTools"), launch.indexOf("public struct EngineSettings"));
+    // Two sets exist: nothing, and reading the web.
+    expect(tools.match(/^\s*case \w+ = "[^"]*"$/gm)?.map((line) => line.trim())).toEqual(['case none = ""', 'case web = "WebSearch,WebFetch"']);
+    expect(tools).toContain('allowed: Set<String> = ["WebSearch", "WebFetch"]');
+    // The tools reach the CLI only from the set a ticket carries. No caller can add one.
+    expect(launch.match(/"--tools"[^\n]*/g)).toEqual(['"--tools", tools.rawValue']);
+    expect(launch.match(/"--allowedTools"[^\n]*/g)).toEqual(['"--allowedTools"] + tools.names']);
+    expect(launch).not.toMatch(/--add-dir|--mcp-config|--dangerously|--permission-mode",\s*"(?!dontAsk)/);
+    expect(launch).toContain('"--strict-mcp-config"');
+    // Planted: a tool that touches a file, runs a command or sends something, anywhere in the app.
+    const writing = /"(?:[^"\n]*,)?(Bash|Write|Edit|MultiEdit|NotebookEdit|Read|Glob|Grep|Task|Agent|SendMessage|KillShell|mcp__[A-Za-z0-9_]*)(?:,[^"\n]*)?"/;
+    for (const file of swiftFiles(sources)) {
+      expect(withoutComments(fs.readFileSync(file, "utf8")), path.basename(file)).not.toMatch(writing);
+    }
+    expect('case files = "WebSearch,Bash"').toMatch(writing);
+    expect('["--allowedTools", "Write"]').toMatch(writing);
+    expect('case web = "WebSearch,WebFetch"').not.toMatch(writing);
+    // The run's own first line is checked against the set before anything it writes is used.
+    expect(launch).toContain("if !tools.covers(start.tools) || start.mcpServers > 0 { return .wrongTools }");
+    const client = read("Sotto", "EngineClient.swift");
+    expect(client).toContain("EngineLaunch.refusal(of:");
+    // A ticket's tools come from code's reading of the directions, never from the engine's answer.
+    const cards = read("SottoCore", "Cards.swift");
+    expect(cards.match(/RunTicket\([^\n]*tools: [^)\n]*\)/g)?.map((line) => line.slice(line.lastIndexOf("tools:")))).toEqual(["tools: card.tools)", "tools: .web)"]);
+    expect(cards).toContain("card.tools = card.directions.contains(where: \\.needsWeb) ? .web : .none");
   });
 
   it("opens a card only where code found a direction", () => {

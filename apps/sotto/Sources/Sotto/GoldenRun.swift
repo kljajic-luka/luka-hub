@@ -107,7 +107,8 @@ enum GoldenRun {
     func settle(_ id: Int, _ effects: [DeckEffect]) {
       // The first run asked for the web: the deck hands out a second ticket and the case goes on.
       if let again = effects.compactMap({ effect -> RunTicket? in if case .start(let ticket) = effect { return ticket } else { return nil } }).first {
-        return client.start(again, settings: settings)
+        client.start(again, settings: settings)
+        return
       }
       if let card = deck.card(id) { score(card) }
       _ = deck.drop(card: id)

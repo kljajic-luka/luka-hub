@@ -317,13 +317,9 @@ public struct CardDeck {
       switch card.state {
       case .heard where now >= card.openedAt + Self.undoWindow:
         // The window passed without Esc. Only now is anything built to be sent.
-        // His words and each direction are masked on their own and framed afterwards, so a
-        // value at the end of a direction cannot swallow the frame, and a tag he happened to
-        // say cannot close it.
-        let parts = SecretsMask.mask([card.text] + card.directions.map(\.said), protecting: SottoPrompt.frame)
-        let message = SottoPrompt.user(text: parts[0].text, directions: parts.dropFirst().map { Direction(said: $0.text) })
-        card.secrets = parts[0].secrets
-        card.textPlaceholders = card.secrets.indices.map { $0 + 1 }.filter { parts[0].text.contains(SecretsMask.placeholder($0)) }
+        let built = Self.message(for: card)
+        card.secrets = built.secrets
+        card.textPlaceholders = built.inText
         card.state = .working
         card.sentAt = now
         // Code picks the tools from the directions' own words: reading the web for a look-up
@@ -332,7 +328,7 @@ public struct CardDeck {
         card.runs = 1
         card.listed = cards.filter({ $0.state != .heard && !$0.listed }).count >= Self.shown
         cards[index] = card
-        effects.append(.start(RunTicket(card: card.id, prompt: message, systemPrompt: SottoPrompt.system, tools: card.tools)))
+        effects.append(.start(RunTicket(card: card.id, prompt: built.prompt, systemPrompt: SottoPrompt.system, tools: card.tools)))
         effects.append(.announce("Text sent to Claude"))
         if card.listed { effects.append(.notice("Fourth card · In Recent")) }
       case .working where card.open && !card.heldOpen && now >= (card.sentAt ?? now) + Self.compactAfter:
@@ -519,8 +515,18 @@ public struct CardDeck {
     cards[index].earlier = finish
     cards[index].step = .sent
     // The same masked message as the first run: the mask numbers its placeholders in order.
-    let masked = SecretsMask.mask(SottoPrompt.user(text: cards[index].text, directions: cards[index].directions))
-    return [.start(RunTicket(card: id, prompt: masked.text, systemPrompt: SottoPrompt.system, tools: .web))]
+    return [.start(RunTicket(card: id, prompt: Self.message(for: cards[index]).prompt, systemPrompt: SottoPrompt.system, tools: .web))]
+  }
+
+  /// What a run is sent. His words and each direction are masked on their own and framed
+  /// afterwards, so a value at the end of a direction cannot swallow the frame, and a tag he
+  /// happened to say cannot close it. `inText` are the hidden values that stand in his words,
+  /// as opposed to in a direction: the answer has to carry these.
+  private static func message(for card: Card) -> (prompt: String, secrets: [String], inText: [Int]) {
+    let parts = SecretsMask.mask([card.text] + card.directions.map(\.said), protecting: SottoPrompt.frame)
+    let prompt = SottoPrompt.user(text: parts[0].text, directions: parts.dropFirst().map { Direction(said: $0.text) })
+    let secrets = parts[0].secrets
+    return (prompt, secrets, secrets.indices.map { $0 + 1 }.filter { parts[0].text.contains(SecretsMask.placeholder($0)) })
   }
 
   /// Blocks are kept only for directions that were done, with every link checked against what

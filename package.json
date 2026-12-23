@@ -40,6 +40,7 @@
     "eval:tidy": "node ops/eval-tidy.mjs",
     "sotto:bakeoff": "node ops/sotto-bakeoff.mjs",
     "sotto:golden": "node ops/sotto-golden.mjs",
+    "sotto:report": "node ops/sotto-report.mjs",
     "integration:observe": "npm run build -w @luka-ai-hub/core && npm run build -w @luka-ai-hub/server && node apps/server/dist/integration/cli.js"
   },
   "devDependencies": {

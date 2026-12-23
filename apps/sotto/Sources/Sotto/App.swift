@@ -482,9 +482,15 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
       case .settled(let card):
         logRun(card)
       case .closed(let card, let end):
+        let sinceRelease = cardReleased[card.id].map { Int((now - $0) * 1000) }
         cardReleased[card.id] = nil
         switch end {
-        case .dropped: store.change(card.take) { $0.outcome = .dropped }
+        case .dropped:
+          // How soon it was dropped is how the report tells a false trigger from a change of mind.
+          store.change(card.take) {
+            $0.outcome = .dropped
+            $0.dropMs = sinceRelease
+          }
         case .folded:
           // The list keeps what the card would have landed, so a rewrite nobody landed in ten
           // minutes is still there to copy.

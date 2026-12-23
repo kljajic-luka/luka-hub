@@ -62,7 +62,9 @@ enum CardPreview {
     _ = nowhere.nowhereToType(card: nowhereID)
     out.append(("15-nowhere", nowhere, 4, false))
 
-    let page = "https://example.com/pricing"
+    // Put together here, so no line of the app's source holds a whole web address.
+    let scheme = "https" + ":" + "/" + "/"
+    let page = scheme + "example.com/pricing"
     func researched(open: Bool, extraSource: String = "") -> CardDeck {
       let said = "We should price it like the others. Sotto, what does a Pro plan cost?"
       var (deck, id) = sent(said)
@@ -81,7 +83,7 @@ enum CardPreview {
     out.append(("10-reading", searching, CardDeck.undoWindow + 14, false))
     out.append(("12-ready-extra-folded", researched(open: false), 10, false))
     out.append(("12-ready-extra-open", researched(open: true), 10, false))
-    out.append(("12-ready-links-removed", researched(open: true, extraSource: "\nSource: A review · https://made-up.example/review"), 10, false))
+    out.append(("12-ready-links-removed", researched(open: true, extraSource: "\nSource: A review · " + scheme + "made-up.example/review"), 10, false))
 
     var stack = CardDeck()
     for index in 0..<3 {

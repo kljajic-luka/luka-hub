@@ -53,7 +53,8 @@ public enum Directions {
     "help", "calculate", "count", "sort", "order", "group", "merge", "split", "join", "capitalize", "quote", "create", "generate", "finish",
     "continue", "complete", "please"
   ]
-  /// A direction that opens with one of these asks a question.
+  /// A direction that opens with one of these asks a question, and a question to Sotto is a
+  /// look-up ("Sotto, what does Wispr Flow cost?").
   static let asking: Set<String> = ["what", "what's", "whats", "who", "who's", "whos", "whom", "whose", "when", "where", "where's", "which", "why", "how"]
   /// "Sotto is small" is about Sotto. "Sotto is this too long?" is to Sotto: the word after
   /// one of these has to be the one a question to somebody goes on with.
@@ -98,9 +99,6 @@ public enum Directions {
     return row[b.count]
   }
 
-  /// A direction that opens with one of these asks a question, and a question to Sotto is a
-  /// look-up ("Sotto, what does Wispr Flow cost?").
-  static let asking: Set<String> = ["what", "what's", "whats", "who", "who's", "whos", "whom", "whose", "when", "where", "where's", "which", "why", "how"]
   /// Words that ask for the web wherever they stand in a direction.
   static let webWords: Set<String> = ["research", "search", "google", "lookup", "source", "sources", "cite", "citation", "citations", "online", "web", "internet", "latest", "newest"]
   static let webPhrases = ["look up", "look it up", "look this up", "look that up", "look into", "find out", "check what", "check if", "check whether", "check how", "check when", "check who", "fact check", "back this", "back it up", "back that"]

@@ -50,7 +50,7 @@ public enum SottoPrompt {
   /// direction is hidden as well.
   /// The marks the message and the answer are framed with. The deck hides any of them that
   /// stands in his words or in a direction before the message is built.
-  public static let frame = ["<text>", "</text>", "<directions>", "</directions>", "<direction", "</direction>", "<result>", "</result>"]
+  public static let frame = ["<text>", "</text>", "<directions>", "</directions>", "<direction", "</direction>", "<result>", "</result>", "<extra", "</extra>"]
 
   public static func user(text: String, directions: [Direction]) -> String {
     var lines = ["<text>", text, "</text>", "<directions>"]
