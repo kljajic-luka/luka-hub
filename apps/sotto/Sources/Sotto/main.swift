@@ -22,7 +22,8 @@ if let flag = arguments.firstIndex(of: "--render-cues"), flag + 1 < arguments.co
 }
 
 if let flag = arguments.firstIndex(of: "--golden"), flag + 1 < arguments.count {
-  GoldenRun.run(path: arguments[flag + 1], show: arguments.contains("--show"))
+  let model = arguments.firstIndex(of: "--model").flatMap { $0 + 1 < arguments.count ? arguments[$0 + 1] : nil }
+  GoldenRun.run(path: arguments[flag + 1], show: arguments.contains("--show"), model: model)
 }
 
 if let flag = arguments.firstIndex(of: "--render-cards"), flag + 1 < arguments.count {

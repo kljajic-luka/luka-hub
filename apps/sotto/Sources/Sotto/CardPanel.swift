@@ -279,7 +279,7 @@ private struct CardView: View {
         Image(systemName: from == "Claude" ? "arrow.up.right" : "display").font(.system(size: 10))
         Text(from)
         Spacer()
-        Button("⇧ ⌃ Insert") { model.insert(card.id) }.buttonStyle(SmallButton(strong: true)).accessibilityLabel("Insert. Shift plus Control.")
+        Button("⇧ \(Settings.key.symbol) Insert") { model.insert(card.id) }.buttonStyle(SmallButton(strong: true)).accessibilityLabel("Insert. Shift plus \(Settings.key.label).")
       }
       .font(.system(size: 11))
       .foregroundStyle(Ink.row)

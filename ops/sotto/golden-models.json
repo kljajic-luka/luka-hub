@@ -1,0 +1,5 @@
+{
+  "about": "The models besides the default that passed the golden set on this version (npm run sotto:golden -- --model <id> --accept). Sotto's menu may offer only these. Counts and times only.",
+  "version": "0630e36f9181",
+  "models": []
+}

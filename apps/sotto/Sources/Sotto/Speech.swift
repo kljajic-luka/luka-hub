@@ -8,6 +8,9 @@ actor Speech {
   /// The name written into the log for every take.
   static let modelName = "parakeet-ultra (FluidAudio 0.18.8)"
 
+  /// The same model as a person reads it in the menu.
+  static let displayName = "Parakeet Ultra"
+
   enum SpeechError: LocalizedError {
     case notReady
     var errorDescription: String? { "The speech model is not loaded yet." }

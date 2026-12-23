@@ -14,6 +14,7 @@ enum CuePreview {
     ("07-working", .working, true),
     ("08-inserted", .inserted, false),
     ("14-cancelled", .cancelled, true),
+    ("15-no-sound", .problem("No sound from the microphone. Is it muted?"), false),
     ("15-nowhere", .problem("Nowhere to type. Copy it from the Sotto menu."), false),
   ]
 

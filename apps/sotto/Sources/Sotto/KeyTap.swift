@@ -1,7 +1,7 @@
 import Cocoa
 import SottoCore
 
-/// Watches the keyboard and mouse for the key (Left Control) and for anything that makes a
+/// Watches the keyboard and mouse for the key (`TriggerKey`) and for anything that makes a
 /// press of it part of something else.
 ///
 /// It reads key codes only, never what is typed, and it changes one thing: Esc is kept from
@@ -13,13 +13,14 @@ final class KeyTap {
   /// Events Sotto posts itself (a paste, typed text) carry this mark and are not watched.
   static let ownEventMark: Int64 = 0x50_77_07_70
 
-  private static let leftControlKey: Int64 = 59
   private static let escapeKey: Int64 = 53
   private static let leftShiftKey: Int64 = 56
   private static let rightShiftKey: Int64 = 60
-  /// The left Control bit of the device-dependent modifier flags.
-  private static let leftControlBit: UInt64 = 0x0000_0001
-  private static let rightControlBit: UInt64 = 0x0000_2000
+
+  /// The key to watch. Changing it forgets the old key's state, so no press is left half done.
+  var key = TriggerKey.standard {
+    didSet { if key != oldValue { keyIsDown = false } }
+  }
 
   private var tap: CFMachPort?
   private var source: CFRunLoopSource?
@@ -69,10 +70,10 @@ final class KeyTap {
 
     switch type {
     case .flagsChanged:
-      let key = event.getIntegerValueField(.keyboardEventKeycode)
+      let code = event.getIntegerValueField(.keyboardEventKeycode)
       let flags = event.flags
-      guard key == Self.leftControlKey else {
-        if key == Self.leftShiftKey || key == Self.rightShiftKey {
+      guard code == key.keyCode else {
+        if code == Self.leftShiftKey || code == Self.rightShiftKey {
           // Shift going down while the key is held turns the press into "land a card".
           // Shift coming up says nothing: either key may be let go first.
           if flags.contains(.maskShift) { _ = onEvent?(keyIsDown ? .shiftDown : .otherInput) }
@@ -82,11 +83,11 @@ final class KeyTap {
         _ = onEvent?(.otherInput)
         return false
       }
-      let down = flags.rawValue & Self.leftControlBit != 0
+      let down = key.isDown(flags: flags.rawValue)
       guard down != keyIsDown else { return false }
       keyIsDown = down
       if down {
-        let others = flags.contains(.maskAlternate) || flags.contains(.maskCommand) || flags.rawValue & Self.rightControlBit != 0
+        let others = key.othersHeld(flags: flags.rawValue)
         if flags.contains(.maskShift), !others {
           _ = onEvent?(.shiftKeyDown)
         } else {

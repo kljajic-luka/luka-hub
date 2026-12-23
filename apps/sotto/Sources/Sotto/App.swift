@@ -4,7 +4,7 @@ import Carbon.HIToolbox
 import Cocoa
 import SottoCore
 
-/// Sotto: hold Left Control and talk, release, and the words land at the cursor (ADR 0083, slice 02).
+/// Sotto: hold the key (Left Control unless changed) and talk, release, and the words land at the cursor (ADR 0083, slice 02).
 ///
 /// A plain take never leaves this Mac. There is no network call anywhere on this path: the
 /// only download is the speech model, once, the first time the app starts.
@@ -19,6 +19,7 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private let cue = CuePanel()
   private let cards = CardPanel()
   private let notice = NoticePanel()
+  private let settingsMenu = SettingsMenu()
   /// The only way out of this Mac for a take's text, and only with a ticket.
   private let claude: EngineClient
   private let store: TakeStore
@@ -29,6 +30,8 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private var mode: TakeMode = .held
   private var takeStarted: TimeInterval = 0
   private var lastSpeech: TimeInterval?
+  /// The microphone has sent something in this take, the room included.
+  private var soundArrived = false
   /// The cue is showing for a take. The cards give their mascot to the cue for that long.
   private var revealed = false {
     didSet { if revealed != oldValue { cards.model.recording = revealed } }
@@ -79,9 +82,12 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     statusItem = item
 
     pruneIfDue()
+    keyTap.key = Settings.key
+    settingsMenu.onKey = { [weak self] key in self?.keyTap.key = key }
     keyTap.onEvent = { [weak self] event in self?.handle(event) ?? false }
     recorder.onLoudness = { [weak self] loudness in self?.heard(loudness) }
     recorder.onFailure = { [weak self] message in self?.recorderFailed(message) }
+    recorder.onLost = { [weak self] in self?.recorderLost() }
     startCards()
     if let flag = CommandLine.arguments.firstIndex(of: "--try-card"), flag + 1 < CommandLine.arguments.count {
       // A self-test: no microphone, no key and no speech model, so nothing asks for a permission.
@@ -150,6 +156,7 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         mode = .held
         takeStarted = now
         lastSpeech = nil
+        soundArrived = false
         revealed = false
         recorderProblem = nil
         envelope = InputEnvelope()
@@ -201,6 +208,7 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
   private func heard(_ loudness: Float) {
     guard gesture.isRecording else { return }
+    if loudness > MicrophoneSound.anything { soundArrived = true }
     envelope.feed(rms: loudness)
     if envelope.hearing { lastSpeech = now - takeStarted }
   }
@@ -211,19 +219,35 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     gesture.reset()
     stopTimers()
     revealed = false
-    cue.show(.problem(microphoneAllowed ? "The microphone did not start" : "Sotto needs the microphone"), for: 2.5)
+    problem(microphoneAllowed ? "The microphone did not start" : "Sotto needs the microphone", for: 2.5)
+  }
+
+  /// The microphone went away in the middle of a take. What was said until then still lands.
+  private func recorderLost() {
+    recorderProblem = "It went away during a take"
+    guard gesture.isRecording else { return }
+    gesture.reset()
+    finishTake(mode: mode, outcome: nil)
+  }
+
+  private func problem(_ message: String, for duration: TimeInterval) {
+    cue.show(.problem(message), for: duration)
+    Chime.problem.play()
   }
 
   /// Ten times a second while the cue shows: the time rules of a take.
   private func refreshCue() {
     guard gesture.isRecording, revealed else { return }
-    switch TakeClock.verdict(elapsed: now - takeStarted, mode: mode, lastSpeech: lastSpeech, hearing: envelope.hearing) {
+    switch TakeClock.verdict(elapsed: now - takeStarted, mode: mode, lastSpeech: lastSpeech, hearing: envelope.hearing, soundArrived: soundArrived) {
     case .show(let take):
       cue.show(.listening(take))
     case .endSilently:
       // An accidental tap: nothing was said. End it and land nothing.
       gesture.reset()
       finishTake(mode: mode, outcome: .silent)
+    case .endNoSound:
+      gesture.reset()
+      finishTake(mode: mode, outcome: nil)
     case .endAtLimit:
       gesture.reset()
       finishTake(mode: mode, outcome: nil)
@@ -236,6 +260,7 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private func finishTake(mode: TakeMode, outcome: TakeOutcome?) {
     stopTimers()
     let released = now
+    let elapsed = released - takeStarted
     let wasRevealed = revealed
     revealed = false
     if outcome == .cancelled { cue.show(.cancelled, for: 0.7) } else if outcome == .silent { cue.hide() }
@@ -245,20 +270,20 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
       let previous = self.writing
       self.writing = Task { @MainActor [weak self] in
         await previous?.value
-        await self?.write(samples: samples, mode: mode, forced: outcome, released: released, wasRevealed: wasRevealed)
+        await self?.write(samples: samples, mode: mode, forced: outcome, released: released, elapsed: elapsed, wasRevealed: wasRevealed)
       }
     }
   }
 
   @MainActor
-  private func write(samples: [Float], mode: TakeMode, forced: TakeOutcome?, released: TimeInterval, wasRevealed: Bool) async {
+  private func write(samples: [Float], mode: TakeMode, forced: TakeOutcome?, released: TimeInterval, elapsed: TimeInterval, wasRevealed: Bool) async {
     pruneIfDue()
     // Saved before anything else happens to it (ADR 0083 boundaries).
     var record: TakeRecord?
     do {
       record = try store.save(samples: samples, mode: mode)
     } catch {
-      cue.show(.problem("The take could not be saved"), for: 2.5)
+      problem("The take could not be saved", for: 2.5)
     }
     func close(_ outcome: TakeOutcome, _ change: (inout TakeRecord) -> Void = { _ in }) {
       guard var done = record else { return }
@@ -271,6 +296,15 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     if let forced {
       close(forced)
+      return
+    }
+    // Not a quiet take: a muted or dead microphone. Saying nothing here loses his words twice.
+    if MicrophoneSound.isMissing(samples, after: elapsed) {
+      close(.noSound)
+      recorder.close()
+      recorderProblem = "It sent no sound on the last take"
+      problem("No sound from the microphone. Is it muted?", for: 3.5)
+      announce("No sound from the microphone.")
       return
     }
     // The model decides what was said, not the loudness meter: a quiet voice still lands.
@@ -293,7 +327,7 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
       waiting.cancel()
       let message = error.localizedDescription
       close(.failed) { $0.error = message }
-      cue.show(.problem("That take was not written down. It is kept."), for: 3)
+      problem("That take was not written down. It is kept.", for: 3)
       return
     }
     waiting.cancel()
@@ -329,6 +363,7 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         $0.app = focus.appName
       }
       cue.show(.inserted, for: 1.6)
+      Chime.landed.play()
       NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [.announcement: "Inserted. On this Mac.", .priority: NSAccessibilityPriorityLevel.medium.rawValue])
     } else {
       close(.nowhereToType) {
@@ -336,7 +371,7 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         $0.words = Landing.wordCount(landing)
         $0.app = focus.appName
       }
-      cue.show(.problem("Nowhere to type. Copy it from the Sotto menu."), for: 3.5)
+      problem("Nowhere to type. Copy it from the Sotto menu.", for: 3.5)
     }
   }
 
@@ -631,6 +666,7 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     cue.aim(at: focus.caret, on: focus.screen)
     cue.show(fromEngine ? .insertedFrom("Claude") : .inserted, for: 1.6)
+    Chime.landed.play()
     announce(fromEngine ? "Inserted. From Claude." : "Inserted. On this Mac.")
     run(deck.landed(card: id))
   }
@@ -652,6 +688,7 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
       }
       cue.aim(at: focus.caret, on: focus.screen)
       cue.show(.inserted, for: 1.6)
+      Chime.landed.play()
       announce("Inserted. On this Mac.")
     } else {
       store.change(card.take) {
@@ -659,7 +696,7 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         $0.app = focus.appName
         $0.undoUsed = true
       }
-      cue.show(.problem("Nowhere to type. Copy it from the Sotto menu."), for: 3.5)
+      problem("Nowhere to type. Copy it from the Sotto menu.", for: 3.5)
     }
   }
 
@@ -722,7 +759,7 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
       case .failed(let message):
         line("The speech model did not load: \(message)")
         action("Try again", #selector(retryModel))
-      case .ready: line("Ready. Hold Left Control to talk, tap it for hands-free.")
+      case .ready: line("Ready. Hold \(Settings.key.label) to talk, tap it for hands-free.")
       }
     }
     if let recorderProblem { line("Microphone: \(recorderProblem)") }
@@ -767,6 +804,8 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
       let median = times.isEmpty ? "" : ", median \(String(format: "%.2f", Double(times[times.count / 2]) / 1000)) s to land"
       line("Today: \(today.count) on this Mac\(median)\(sent > 0 ? " · \(sent) sent to Claude" : "")")
     }
+    settingsMenu.add(to: menu)
+    menu.addItem(.separator())
     let profile = Settings.engine.configFolder
     line(profile.isEmpty ? "Directions are off: no Claude profile chosen" : "Directions use Claude (\((profile as NSString).lastPathComponent))")
     action(profile.isEmpty ? "Choose Claude profile…" : "Change Claude profile…", #selector(chooseProfile))

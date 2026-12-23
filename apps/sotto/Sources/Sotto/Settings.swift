@@ -28,6 +28,18 @@ enum Settings {
     }
   }
 
+  /// The key to talk with. A value this build does not know is the standard key.
+  static var key: TriggerKey {
+    get { defaults.string(forKey: "triggerKey").flatMap(TriggerKey.init) ?? .standard }
+    set { defaults.set(newValue.rawValue, forKey: "triggerKey") }
+  }
+
+  /// Off until Luka switches it on (the plan, "Settings").
+  static var sounds: Bool {
+    get { defaults.bool(forKey: "sounds") }
+    set { defaults.set(newValue, forKey: "sounds") }
+  }
+
   static var support: URL {
     FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Sotto", isDirectory: true)
   }

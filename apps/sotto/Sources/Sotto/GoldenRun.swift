@@ -42,7 +42,7 @@ enum GoldenRun {
   }
 
   /// Never returns: the engine answers on the main queue, so the main queue has to run.
-  static func run(path: String, show: Bool) -> Never {
+  static func run(path: String, show: Bool, model: String? = nil) -> Never {
     // A made-up token, built here so that no file in the repository looks like a real key.
     let token = "ghp_" + String(repeating: "a1B2", count: 9)
     let file = (try? String(contentsOfFile: path, encoding: .utf8))?.replacingOccurrences(of: "{{GH_TOKEN}}", with: token)
@@ -50,7 +50,9 @@ enum GoldenRun {
       emit(["error": "could not read the cases at \(path)"])
       exit(66)
     }
-    let settings = Settings.engine
+    var settings = Settings.engine
+    // Scoring another model for the menu changes nothing in Luka's own settings.
+    if let model { settings.model = model }
     let client = EngineClient(workFolder: Settings.support.appendingPathComponent("engine", isDirectory: true))
     var deck = CardDeck()
     var index = 0
