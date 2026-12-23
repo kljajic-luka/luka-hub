@@ -218,6 +218,25 @@ export default async function filesMark({ page, width, theme, assert, control, r
     await shot("sent");
   });
 
+  await control(`${at}: they wait in the queue with their message, and the engine gets the crop when it leaves`, async () => {
+    const sent = () => page.evaluate(`document.querySelectorAll('.mark-chips[data-placement="sent"]').length`);
+    const before = await sent();
+    await page.type(FIELD, "qa-files-while-working done");
+    await page.press("Enter");
+    await until(`document.querySelector('button[aria-label^="Stop"]')`, "it works");
+    await open("lagoon.png");
+    await point(60, 20);
+    await close();
+    await page.type(FIELD, "and this one");
+    await page.press("Enter");
+    await until(`document.querySelectorAll('.mark-chips:not([data-placement="sent"])').length === 0`, "the box is empty");
+    assert.equal(await sent(), before, "it is not sent yet");
+    await shot("queued");
+    await until(`document.querySelectorAll('.mark-chips[data-placement="sent"]').length === ${before + 1}`, "it leaves with its point", 25_000);
+    await until(`!document.querySelector('button[aria-label^="Stop"]') && document.querySelector(".thread-scroller").textContent.split("I saw 1 picture").length === 3`, "the engine got the crop", 15_000);
+    await settle();
+  });
+
   // For a pull request, with --record DIR.
   const showing = record("point-pick-send", { seconds: 6, fps: 20 });
   await open("dusk.png");
