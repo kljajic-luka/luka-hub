@@ -73,7 +73,9 @@ export function summary(lines) {
     medianRunMs: times.length ? times[Math.floor(times.length / 2)] : null,
     slowestRunMs: times.length ? times[times.length - 1] : null,
     inputTokens: scored.reduce((sum, line) => sum + (line.inputTokens ?? 0), 0),
-    outputTokens: scored.reduce((sum, line) => sum + (line.outputTokens ?? 0), 0)
+    outputTokens: scored.reduce((sum, line) => sum + (line.outputTokens ?? 0), 0),
+    sources: scored.reduce((sum, line) => sum + (line.sources ?? 0), 0),
+    linksRemoved: scored.reduce((sum, line) => sum + (line.linksRemoved ?? 0), 0)
   };
 }
 
@@ -88,12 +90,13 @@ async function main(args) {
   const built = spawnSync("/usr/bin/swift", ["build", "-c", "release", "--package-path", pkg, "--product", "Sotto"], { encoding: "utf8", timeout: 900_000 });
   if (built.status !== 0) throw new Error(`Sotto did not build:\n${(built.stdout + built.stderr).split("\n").filter((line) => line.includes("error")).slice(0, 5).join("\n")}`);
   const bin = path.join(pkg, ".build", "release", "Sotto");
-  const out = spawnSync(bin, ["--golden", CASES, ...(args.includes("--show") ? ["--show"] : [])], { encoding: "utf8", timeout: 600_000 });
+  const out = spawnSync(bin, ["--golden", CASES, ...(args.includes("--show") ? ["--show"] : [])], { encoding: "utf8", timeout: 1_800_000 });
   const lines = out.stdout.split("\n").filter(Boolean).map((line) => JSON.parse(line));
   const last = lines.find((line) => line.done);
   if (!last) throw new Error(lines.find((line) => line.error)?.error ?? "This Sotto build has no golden mode, or it stopped early.");
   for (const line of lines.filter((l) => l.id)) {
-    console.log(`${line.pass ? "pass" : "FAIL"}  ${line.id}  ${line.runMs} ms, ${line.outputTokens} tokens out${line.why?.length ? `  (${line.why.join(", ")})` : ""}`);
+    const web = line.tools === "web" || line.runs > 1 ? `, ${line.searches} searches, ${line.pages} pages, ${line.sources} sources, ${line.linksRemoved} links removed` : "";
+    console.log(`${line.pass ? "pass" : "FAIL"}  ${line.id}  ${line.runMs} ms, ${line.outputTokens} tokens out${web}${line.why?.length ? `  (${line.why.join(", ")})` : ""}`);
     if (line.result) console.log(`      ${String(line.result).replaceAll("\n", "\n      ")}`);
   }
   const result = summary(lines);

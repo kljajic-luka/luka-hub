@@ -88,7 +88,9 @@ describe("Sotto: a direction leaves the Mac only through a ticket (ADR 0084 deci
     // Planted: `Directions.split("Sotto, tidy this. " + text, ...)` would send every plain take.
     expect(app.match(/Directions\.split\(/g)).toHaveLength(2);
     expect(plainPath(app)).toContain("Directions.split(text, spellings: Settings.nameSpellings)");
-    expect(app).toContain("Directions.split(CardPreview.sample)");
+    // The other one is the self-test, on one of two made-up samples.
+    expect(app).toContain("let sample = web ? CardPreview.webSample : CardPreview.sample");
+    expect(app).toContain("Directions.split(sample)");
     // Planted: `at: now - 2` would leave no time for Esc.
     // The golden runner and the card preview open cards of their own, from made-up text.
     const opens = app.match(/deck\.open\([^\n]*/g) ?? [];
@@ -128,9 +130,14 @@ describe("Sotto: a direction leaves the Mac only through a ticket (ADR 0084 deci
     const ticket = cards.slice(cards.indexOf("public struct RunTicket"), cards.indexOf("public enum CardState"));
     expect(ticket).toContain("init(card: Int, prompt: String");
     expect(ticket).not.toMatch(/public\s+init/);
-    // One ticket per card, made where the undo window ends.
-    expect(cards.match(/RunTicket\(/g)).toHaveLength(1);
+    // A ticket is made where the undo window ends. The one other is the second run of a card
+    // that was already sent, when its first run asked for the web.
+    expect(cards.match(/RunTicket\(/g)).toHaveLength(2);
     expect(cards.indexOf("now >= card.openedAt + Self.undoWindow")).toBeLessThan(cards.indexOf("RunTicket(card: card.id"));
+    const again = cards.slice(cards.indexOf("private mutating func runAgainWithTheWeb("), cards.indexOf("private static func message("));
+    expect(again).toContain("RunTicket(card: id");
+    expect(again).toContain("cards[index].state == .working");
+    expect(again).toContain("cards[index].runs == 1");
   });
 
   it("catches a planted engine start on the plain path", () => {
@@ -170,6 +177,98 @@ describe("Sotto: a direction leaves the Mac only through a ticket (ADR 0084 deci
     const launch = read("SottoCore", "EngineLaunch.swift");
     expect(launch).not.toMatch(/ANTHROPIC_|API_KEY|\.credentials|auth\.json/);
     expect(launch).not.toContain("--dangerously-skip-permissions");
+  });
+
+  it("can give a run the two reading tools and no other (the plan, \"Only reading tools\")", () => {
+    const launch = read("SottoCore", "EngineLaunch.swift");
+    const tools = launch.slice(launch.indexOf("public enum EngineTools"), launch.indexOf("public struct EngineSettings"));
+    // Two sets exist: nothing, and reading the web.
+    expect(tools.match(/^\s*case \w+ = "[^"]*"$/gm)?.map((line) => line.trim())).toEqual(['case none = ""', 'case web = "WebSearch,WebFetch"']);
+    expect(tools).toContain('allowed: Set<String> = ["WebSearch", "WebFetch"]');
+    // The tools reach the CLI only from the set a ticket carries. No caller can add one.
+    expect(launch.match(/"--tools"[^\n]*/g)).toEqual(['"--tools", tools.rawValue']);
+    expect(launch.match(/"--allowedTools"[^\n]*/g)).toEqual(['"--allowedTools"] + tools.names']);
+    expect(launch).not.toMatch(/--add-dir|--mcp-config|--dangerously|--permission-mode",\s*"(?!dontAsk)/);
+    expect(launch).toContain('"--strict-mcp-config"');
+    // Planted: a tool that touches a file, runs a command or sends something, anywhere in the app.
+    const writing = /"(?:[^"\n]*,)?(Bash|Write|Edit|MultiEdit|NotebookEdit|Read|Glob|Grep|Task|Agent|SendMessage|KillShell|mcp__[A-Za-z0-9_]*)(?:,[^"\n]*)?"/;
+    for (const file of swiftFiles(sources)) {
+      expect(withoutComments(fs.readFileSync(file, "utf8")), path.basename(file)).not.toMatch(writing);
+    }
+    expect('case files = "WebSearch,Bash"').toMatch(writing);
+    expect('["--allowedTools", "Write"]').toMatch(writing);
+    expect('case web = "WebSearch,WebFetch"').not.toMatch(writing);
+    // The run's own first line is checked against the set before anything it writes is used.
+    expect(launch).toContain("if !tools.covers(start.tools) || start.mcpServers > 0 { return .wrongTools }");
+    // A ticket's tools come from code's reading of the directions, never from the engine's answer.
+    const cards = read("SottoCore", "Cards.swift");
+    expect(cards.match(/RunTicket\([^\n]*tools: [^)\n]*\)/g)?.map((line) => line.slice(line.lastIndexOf("tools:")))).toEqual(["tools: card.tools)", "tools: .web)"]);
+    expect(cards).toContain("card.tools = card.directions.contains(where: \\.needsWeb) ? .web : .none");
+  });
+
+  // What has to stay true for a run to get the tools of its ticket and no others. Swift tests
+  // do not run in CI, so these lines are held here, each with the one-line change that breaks it.
+  const toolRules = (launch: string, client: string, cards: string): string[] => {
+    const broken: string[] = [];
+    const hold = (name: string, ok: boolean) => {
+      if (!ok) broken.push(name);
+    };
+    const flags = launch.match(/"--[^"]*"/g) ?? [];
+    hold(
+      "the flags are these and no others",
+      flags.join(" ") ===
+        '"--allowedTools" "--output-format" "--verbose" "--include-partial-messages" "--model" "--effort" "--system-prompt" "--tools" "--strict-mcp-config" "--no-session-persistence" "--permission-mode" "--permission-prompts" "--safe-mode" "--setting-sources" "--disable-slash-commands"',
+    );
+    hold("the client names no flag of its own", !/"--?[A-Za-z]/.test(client));
+    hold("the arguments come from the ticket", client.includes("run.process.arguments = EngineLaunch.arguments(settings: checked, systemPrompt: ticket.systemPrompt, tools: ticket.tools)\n"));
+    hold("the watch has the ticket's tools", client.includes("let run = Run(tools: ticket.tools)\n") && client.includes("watch = RunWatch(tools: tools)\n") && (client.match(/RunWatch\(/g) ?? []).length === 1);
+    hold("a refusal stops the run", /guard let refusal = run\.watch\.refusal\(after: event\) else \{ continue \}\n\s*run\.refusal = refusal\n\s*run\.stop\(atOnce: true\)\n/.test(client));
+    hold("an answer nobody checked is refused", client.includes("if refusal == nil, case .answer = outcome, run.watch.unchecked { refusal = .wrongTools }"));
+    hold("a refused run never answers", client.includes("if let refusal { self.onStartFailed?(card, refusal) } else { self.onDone?(card, outcome) }"));
+    hold("the watch asks the first line", launch.includes("return EngineLaunch.refusal(of: start, given: tools)\n"));
+    hold("a tool outside the set is refused", launch.includes("return started && tools.names.contains(Self.served[name] ?? name) ? nil : .wrongTools\n") && launch.includes('static let served = ["web_search": "WebSearch", "web_fetch": "WebFetch"]\n'));
+    hold("a result nobody called for is refused", launch.includes("return started && called.contains(id) ? nil : .wrongTools\n"));
+    hold("nothing of a stopped run arrives", client.includes("guard let self, self.runs[card] === run else { return }\n            events.forEach { self.onEvent?(card, $0) }"));
+    hold("covers means within the set", launch.includes("Set(reported).isSubset(of: Set(names))\n"));
+    hold("tools are set in two places", (cards.match(/(?:card|\])\.tools = /g) ?? []).length === 2);
+    hold("only the asked line starts the second run", cards.includes("let asked = reply.outcomes.indices.filter { !reply.outcomes[$0].done && SottoPrompt.asksForTheWeb(reply.outcomes[$0].reason) }\n    guard !asked.isEmpty else { return nil }\n"));
+    hold("the second run happens once", cards.includes('cards[index].tools == .none, cards[index].runs == 1,'));
+    return broken;
+  };
+
+  it("holds the lines that give a run its tools, each against its planted change", () => {
+    const launch = read("SottoCore", "EngineLaunch.swift");
+    const client = read("Sotto", "EngineClient.swift");
+    const cards = read("SottoCore", "Cards.swift");
+    expect(toolRules(launch, client, cards)).toEqual([]);
+    const plant = (text: string, from: string, to: string) => {
+      expect(text, from).toContain(from);
+      return text.replace(from, to);
+    };
+    const plants: [string, string][] = [
+      // Every rewrite runs with the web tools.
+      ["cards", toolRules(launch, client, plant(cards, "card.runs = 1\n", "card.runs = 1\n        card.tools = .web\n")).join()],
+      // Every answered rewrite runs a second time, with the web tools.
+      ["again", toolRules(launch, client, plant(cards, "guard !asked.isEmpty else { return nil }\n", "")).join()],
+      ["again2", toolRules(launch, client, plant(cards, "cards[index].tools == .none, cards[index].runs == 1,", "cards[index].runs >= 1,")).join()],
+      // The client hands the CLI flags of its own.
+      ["client", toolRules(launch, plant(client, "tools: ticket.tools)\n", 'tools: ticket.tools) + ["--tools", "default", "--add-dir", "/"]\n'), cards).join()],
+      ["client2", toolRules(launch, plant(client, "tools: ticket.tools)\n", 'tools: ticket.tools) + ["-c"]\n'), cards).join()],
+      // A flag in another spelling inside the launch file.
+      ["launch", toolRules(plant(launch, '"--verbose",', '"--verbose", "--tools=default", "--allowedTools=Bash",'), client, cards).join()],
+      // The check is asked about other tools than the ticket's, or not at all.
+      ["watch", toolRules(launch, plant(client, "let run = Run(tools: ticket.tools)\n", "let run = Run(tools: .web)\n"), cards).join()],
+      ["watch2", toolRules(plant(launch, "return EngineLaunch.refusal(of: start, given: tools)\n", "return nil\n"), client, cards).join()],
+      ["watch3", toolRules(launch, plant(client, "run.stop(atOnce: true)\n", ""), cards).join()],
+      ["unchecked", toolRules(launch, plant(client, "run.watch.unchecked { refusal = .wrongTools }", "false { refusal = .wrongTools }"), cards).join()],
+      ["answer", toolRules(launch, plant(client, "if let refusal { self.onStartFailed?(card, refusal) } else { self.onDone?(card, outcome) }", "self.onDone?(card, outcome)"), cards).join()],
+      ["tool", toolRules(plant(launch, "return started && tools.names.contains(Self.served[name] ?? name) ? nil : .wrongTools\n", "return nil\n"), client, cards).join()],
+      ["served", toolRules(plant(launch, '"web_fetch": "WebFetch"]', '"web_fetch": "WebFetch", "bash": "WebFetch"]'), client, cards).join()],
+      ["result", toolRules(plant(launch, "return started && called.contains(id) ? nil : .wrongTools\n", "return nil\n"), client, cards).join()],
+      ["late", toolRules(launch, plant(client, "guard let self, self.runs[card] === run else { return }\n            events.forEach { self.onEvent?(card, $0) }", "events.forEach { self?.onEvent?(card, $0) }"), cards).join()],
+      ["covers", toolRules(plant(launch, "Set(reported).isSubset(of: Set(names))\n", "true\n"), client, cards).join()],
+    ];
+    for (const [name, broken] of plants) expect(broken, name).not.toBe("");
   });
 
   it("opens a card only where code found a direction", () => {

@@ -7,6 +7,22 @@ import Foundation
 public enum EngineTools: String, CaseIterable, Equatable {
   /// Text in, text out. Rewrite, shape and translate.
   case none = ""
+  /// Search the web and read pages. Look up and research.
+  case web = "WebSearch,WebFetch"
+
+  /// Every tool a run may ever be given. Reading the web, and nothing that touches a file,
+  /// runs a command or sends anything (the plan, "Only reading tools").
+  public static let allowed: Set<String> = ["WebSearch", "WebFetch"]
+
+  /// The tools of this set, by the CLI's names.
+  public var names: [String] { rawValue.split(separator: ",").map(String.init) }
+
+  /// Whether the tools a run reports at its start are within this set. The CLI says what it
+  /// really loaded, so a flag that stopped meaning what it meant is caught before the run
+  /// does anything.
+  public func covers(_ reported: [String]) -> Bool {
+    Set(reported).isSubset(of: Set(names))
+  }
 }
 
 /// The engine settings Luka can change. Nothing here is a secret, and nothing is read from a
@@ -76,8 +92,20 @@ public enum EngineLaunch {
 
   /// The CLI's arguments for one run. The take's text is not among them: it goes in on standard
   /// input, so it never shows in a process list. Checked against CLI 2.1.340.
+  /// Why a run must be stopped at its first line, or nil when it may go on. The CLI says there
+  /// which tools it really loaded and how it signed in, so this is checked against the truth
+  /// and not against the flags.
+  public static func refusal(of start: EngineStart, given tools: EngineTools) -> CardFailure? {
+    if !tools.covers(start.tools) || start.mcpServers > 0 { return .wrongTools }
+    // "none" is what a run on the Claude login reports. Anything else is a key billed by the token.
+    if start.apiKeySource != "none" { return .paidKey }
+    return nil
+  }
+
   public static func arguments(settings: EngineSettings, systemPrompt: String, tools: EngineTools) -> [String] {
-    [
+    // With "dontAsk" a tool runs only when it is named here. No other tool is ever named.
+    let allowed = tools.names.isEmpty ? [] : ["--allowedTools"] + tools.names
+    return [
       "-p",
       "--output-format", "stream-json",
       "--verbose",
@@ -85,7 +113,8 @@ public enum EngineLaunch {
       "--model", settings.model,
       "--effort", settings.effort,
       "--system-prompt", systemPrompt,
-      "--tools", tools.rawValue,
+      "--tools", tools.rawValue
+    ] + allowed + [
       // No servers, no project or user settings, no commands, no saved session: the run sees
       // the text it is given and nothing of the Mac.
       "--strict-mcp-config",
@@ -103,5 +132,54 @@ public enum EngineLaunch {
     let chosen = setting.trimmingCharacters(in: .whitespacesAndNewlines)
     if chosen.hasPrefix("/") { return [chosen] }
     return ["\(home)/.local/bin/claude", "/opt/homebrew/bin/claude", "/usr/local/bin/claude"]
+  }
+}
+
+/// Watches the events of one run in order and says when the run must be stopped.
+///
+/// The first line is where the CLI says which tools it loaded and how it signed in. A run is
+/// let work only after that line was read and found right. A CLI that changed its first line,
+/// or sent none, is therefore refused and not waved through: what cannot be checked does not
+/// land.
+public struct RunWatch {
+  public let tools: EngineTools
+  /// The names the two reading tools go by when the model's own side runs them. They are the
+  /// same two tools, so a run that was given them may show them under either name.
+  static let served = ["web_search": "WebSearch", "web_fetch": "WebFetch"]
+  private var started = false
+  /// The calls the run made, by id. What comes back has to answer one of them.
+  private var called: Set<String> = []
+
+  public init(tools: EngineTools) {
+    self.tools = tools
+  }
+
+  /// No first line was read. Nothing such a run wrote is taken as an answer.
+  public var unchecked: Bool { !started }
+
+  /// Why the run must be stopped after this event, or nil when it may go on.
+  public mutating func refusal(after event: EngineEvent) -> CardFailure? {
+    switch event {
+    case .started(let start):
+      started = true
+      return EngineLaunch.refusal(of: start, given: tools)
+    case .requesting, .rateLimit:
+      // A status line. It says nothing the run did.
+      return nil
+    case .toolStarted(let id, let name), .toolCalled(let id, let name, _, _):
+      // A tool the run was not given, whatever its first line said.
+      called.insert(id)
+      return started && tools.names.contains(Self.served[name] ?? name) ? nil : .wrongTools
+    case .searchReturned(let id, _), .pageRead(let id, _, _, _), .toolFailed(let id):
+      // Something came back from a tool. A run without tools has none, and a run with tools
+      // gets results only for calls it made.
+      return started && called.contains(id) ? nil : .wrongTools
+    case .finished(let finish) where finish.isError:
+      // A run that failed before it said how it started has done nothing. Its own error is
+      // the better thing to show.
+      return nil
+    case .textDelta, .messageText, .finished:
+      return started ? nil : .wrongTools
+    }
   }
 }

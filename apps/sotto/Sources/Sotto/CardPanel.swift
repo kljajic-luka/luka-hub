@@ -33,6 +33,7 @@ final class CardStackModel: ObservableObject {
   var drop: (Int) -> Void = { _ in }
   var toggleOpen: (Int) -> Void = { _ in }
   var toggleOriginal: (Int) -> Void = { _ in }
+  var toggleExtra: (Int, Int) -> Void = { _, _ in }
   var insert: (Int) -> Void = { _ in }
   var copy: (Int) -> Void = { _ in }
 }
@@ -89,7 +90,10 @@ private struct CardView: View {
             .padding(.vertical, 5)
           }
         }
-        if card.state == .ready || card.state == .nowhere { result }
+        if card.state == .ready || card.state == .nowhere {
+          found
+          result
+        }
       }
       footer.padding(.top, card.open ? 6 : 2)
     }
@@ -147,6 +151,56 @@ private struct CardView: View {
     case .working: return "arrow.up.right"
     case .ready: return face.attention ? "exclamationmark.triangle" : "checkmark"
     case .failed, .nowhere: return "exclamationmark.triangle"
+    }
+  }
+
+  /// What a look-up or research found: folded to a title and the number of sources, open as
+  /// the block that will land. Under them, how many links the source guard took out.
+  @ViewBuilder private var found: some View {
+    ForEach(face.blocks, id: \.direction) { block in
+      VStack(alignment: .leading, spacing: 0) {
+        Button {
+          model.toggleExtra(card.id, block.direction)
+        } label: {
+          HStack(spacing: 4) {
+            Image(systemName: block.open ? "chevron.down" : "chevron.right").font(.system(size: 8, weight: .semibold))
+            Text(block.line).font(.system(size: 11, weight: .semibold)).lineLimit(1)
+            Spacer(minLength: 0)
+          }
+          .foregroundStyle(Ink.lilac)
+          .padding(.vertical, 3)
+          .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(block.line). \(block.open ? "Hide" : "Show")")
+        if block.open {
+          Text(block.text)
+            .font(.system(size: 12))
+            .foregroundStyle(Ink.rewrite)
+            .lineSpacing(2.5)
+            .lineLimit(14)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.vertical, 5)
+            .padding(.horizontal, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .leading) { Ink.lilac.frame(width: 2) }
+            .padding(.bottom, 2)
+        }
+      }
+    }
+    if let removed = face.removed {
+      HStack(spacing: 6) {
+        Image(systemName: "link").font(.system(size: 10))
+        Text(removed).lineLimit(2)
+        Spacer(minLength: 4)
+      }
+      .font(.system(size: 11))
+      .foregroundStyle(Ink.muted)
+      .padding(.horizontal, 7)
+      .padding(.vertical, 4)
+      .overlay(RoundedRectangle(cornerRadius: 6).stroke(Ink.line, lineWidth: 1))
+      .padding(.top, 3)
+      .accessibilityLabel(removed)
     }
   }
 

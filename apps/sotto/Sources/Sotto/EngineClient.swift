@@ -9,8 +9,11 @@ import SottoCore
 /// Sotto reads no token and passes no key: the CLI signs in by itself from the settings folder
 /// Luka chose, and its environment is the short allow-list of `EngineLaunch`.
 final class EngineClient {
-  /// A rewrite is short work. A run that takes longer than this is stopped.
-  static let limit: TimeInterval = 90
+  /// A rewrite is short work, and research reads a few pages. A run that takes longer than
+  /// this is stopped.
+  static func limit(for tools: EngineTools) -> TimeInterval {
+    tools == .none ? 90 : 300
+  }
 
   var onEvent: ((Int, EngineEvent) -> Void)?
   var onDone: ((Int, EngineOutcome) -> Void)?
@@ -21,6 +24,14 @@ final class EngineClient {
     var parser = ClaudeStreamParser()
     var events: [EngineEvent] = []
     var timeout: DispatchWorkItem?
+    /// Checks every event against the tools of the ticket. Only the reader thread touches it.
+    var watch: RunWatch
+    /// Why Sotto stopped the run. Only the reader thread touches it.
+    var refusal: CardFailure?
+
+    init(tools: EngineTools) {
+      watch = RunWatch(tools: tools)
+    }
     private let lock = NSLock()
     private var stopped = false
 
@@ -31,12 +42,38 @@ final class EngineClient {
       return stopped
     }
 
-    func stop() {
+    /// Asks the run to go and, a moment later, ends whatever is left of it. `atOnce` leaves
+    /// out the moment: for a run Sotto refused, which is owed none.
+    func stop(atOnce: Bool = false) {
       lock.lock()
       stopped = true
       lock.unlock()
       if process.isRunning { process.terminate() }
+      if atOnce {
+        end()
+      } else {
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + Self.grace) { [self] in end() }
+      }
     }
+
+    /// Ends the run for good. The CLI is started as the leader of a process group of its own,
+    /// so the signal goes to the group: a helper it started, or one that does not go when
+    /// asked, cannot search, read or hold the pipe after Sotto stopped the run.
+    ///
+    /// A helper that put itself in a group of its own is out of reach of this, as it is of
+    /// any signal to the run. The CLI is started with two reading tools at most, and its
+    /// output is no longer read, so such a helper can reach nothing of Sotto's.
+    func end() {
+      let pid = process.processIdentifier
+      // Zero would name Sotto's own group. A run that never started has nothing to end.
+      guard pid > 1 else { return }
+      // A helper that was being started while the signal went out is not in the group yet,
+      // so the signal is sent until nobody is left to answer it.
+      for _ in 0..<5 where kill(-pid, SIGKILL) == 0 { usleep(20_000) }
+      if process.isRunning { kill(pid, SIGKILL) }
+    }
+
+    static let grace: TimeInterval = 2
   }
 
   private var runs: [Int: Run] = [:]
@@ -46,6 +83,9 @@ final class EngineClient {
   ///   finds no project, no instructions file and nothing of Luka's to read.
   init(workFolder: URL) {
     self.workFolder = workFolder
+    // A run that ends before it has read its text closes the pipe under the write. That is an
+    // error to the write and must not be a signal that ends Sotto.
+    signal(SIGPIPE, SIG_IGN)
   }
 
   var isRunning: Bool { !runs.isEmpty }
@@ -76,7 +116,9 @@ final class EngineClient {
     }
     try? FileManager.default.createDirectory(at: workFolder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
 
-    let run = Run()
+    // A card has one run. One that is still there when the next starts is stopped first.
+    if runs[ticket.card] != nil { stop(card: ticket.card) }
+    let run = Run(tools: ticket.tools)
     let input = Pipe()
     let output = Pipe()
     run.process.executableURL = URL(fileURLWithPath: binary)
@@ -101,28 +143,61 @@ final class EngineClient {
     // the last line (the result) can never arrive after the verdict.
     DispatchQueue.global(qos: .userInitiated).async { [weak self] in
       let handle = output.fileHandleForReading
-      while true {
+      // The result line is the run's last word. A process that lingers after it, or a helper
+      // that holds the pipe open, is not waited for.
+      var ended = false
+      while !ended {
         let data = handle.availableData
         if data.isEmpty { break }
-        let events = run.parser.feed(data)
+        var events = run.parser.feed(data)
+        // The first result line is the run's last word, however the bytes arrived: what a
+        // run writes after it is not read.
+        if let last = events.firstIndex(where: { if case .finished = $0 { return true } else { return false } }) {
+          events = Array(events[...last])
+          ended = true
+        }
         run.events += events
-        if !events.isEmpty {
-          DispatchQueue.main.async { events.forEach { self?.onEvent?(card, $0) } }
+        // The first line says which tools the run has and how it signed in. Wrong tools, a
+        // key billed by the token, or work before that line was read end the run here. The
+        // card is told at once: the stream of a run that is slow to go is not waited for.
+        for event in events where run.refusal == nil {
+          guard let refusal = run.watch.refusal(after: event) else { continue }
+          run.refusal = refusal
+          run.stop(atOnce: true)
+          DispatchQueue.main.async {
+            guard let self, self.runs[card] === run else { return }
+            self.runs[card] = nil
+            run.timeout?.cancel()
+            self.onStartFailed?(card, refusal)
+          }
+        }
+        if !events.isEmpty, run.refusal == nil {
+          // Only while this run is still the card's run: nothing of a stopped run arrives.
+          DispatchQueue.main.async {
+            guard let self, self.runs[card] === run else { return }
+            events.forEach { self.onEvent?(card, $0) }
+          }
         }
       }
       // The stream has ended, so everything the run had to say is here. Its exit is waited for
       // a moment and never without end: `waitUntilExit` was seen to hang on a process that had
       // long gone, which left a card working for ever. The result line decides the outcome, so
       // an exit code that did not arrive in time costs nothing.
-      let gone = exited.wait(timeout: .now() + 3) == .success
+      let gone = exited.wait(timeout: .now() + (ended ? 1 : 3)) == .success
       run.events += run.parser.finish()
       let exit: Int32? = run.wasStopped || !gone || run.process.isRunning ? nil : run.process.terminationStatus
       let outcome = ClaudeStream.outcome(events: run.events, exitCode: exit)
+      // Whatever is left of a run that has said its last word goes now: a helper at once, the
+      // CLI itself asked first, so it can finish what it was writing to its own folder.
+      if gone { run.end() } else { run.stop() }
+      var refusal = run.refusal
+      // An answer from a run whose first line never came was checked by nobody.
+      if refusal == nil, case .answer = outcome, run.watch.unchecked { refusal = .wrongTools }
       DispatchQueue.main.async {
         run.timeout?.cancel()
         guard let self, self.runs[card] === run else { return }
         self.runs[card] = nil
-        self.onDone?(card, outcome)
+        if let refusal { self.onStartFailed?(card, refusal) } else { self.onDone?(card, outcome) }
       }
     }
     // The text is written and the pipe closed: the CLI gets this message and nothing after it.
@@ -131,12 +206,19 @@ final class EngineClient {
       try? input.fileHandleForWriting.write(contentsOf: message)
       try? input.fileHandleForWriting.close()
     }
-    let timeout = DispatchWorkItem { [weak run] in
-      guard let run, run.process.isRunning else { return }
+    let timeout = DispatchWorkItem { [weak self, weak run] in
+      guard let self, let run, self.runs[card] === run else { return }
       run.stop()
+      // The reader ends the card when the stream closes. If something still holds the pipe
+      // open, the card is not left working: it ends here.
+      DispatchQueue.main.asyncAfter(deadline: .now() + Run.grace + 3) { [weak self] in
+        guard let self, self.runs[card] === run else { return }
+        self.runs[card] = nil
+        self.onDone?(card, .failed(.stoppedEarly, nil))
+      }
     }
     run.timeout = timeout
-    DispatchQueue.main.asyncAfter(deadline: .now() + Self.limit, execute: timeout)
+    DispatchQueue.main.asyncAfter(deadline: .now() + Self.limit(for: ticket.tools), execute: timeout)
     return true
   }
 
@@ -147,8 +229,14 @@ final class EngineClient {
     run.stop()
   }
 
+  /// Sotto is quitting. Nothing is there a moment later to end a run that does not go when
+  /// asked, so each run gets a short moment and is then ended for good.
   func stopAll() {
+    let ending = Array(runs.values)
     for card in Array(runs.keys) { stop(card: card) }
+    guard !ending.isEmpty else { return }
+    usleep(200_000)
+    ending.forEach { $0.end() }
   }
 
   private func failStart(_ card: Int, _ failure: CardFailure) {

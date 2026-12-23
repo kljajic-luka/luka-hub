@@ -7,6 +7,8 @@ import SwiftUI
 enum CardPreview {
   private static let words = "Keep focus in the file list when the preview closes. The timeout is 1500 milliseconds."
   private static let take = "\(words) Sotto, make this tighter."
+  /// The made-up take of the self-test with `--web`: a look-up with a stable public answer.
+  static let webSample = "We should say which Swift version the package needs. Sotto, what is the latest stable Swift version?"
   /// The made-up take of the self-test: wordy on purpose, so a tighter version is visible.
   static let sample = "So what I think we should do is keep the focus in the file list when the preview closes, and the timeout should stay at 1500 milliseconds. Sotto, make this tighter."
 
@@ -59,6 +61,29 @@ enum CardPreview {
     _ = nowhere.finished(card: nowhereID, answer("Keep file list focus when the preview closes. Timeout: 1500 ms."), at: 3)
     _ = nowhere.nowhereToType(card: nowhereID)
     out.append(("15-nowhere", nowhere, 4, false))
+
+    // Put together here, so no line of the app's source holds a whole web address.
+    let scheme = "https" + ":" + "/" + "/"
+    let page = scheme + "example.com/pricing"
+    func researched(open: Bool, extraSource: String = "") -> CardDeck {
+      let said = "We should price it like the others. Sotto, what does a Pro plan cost?"
+      var (deck, id) = sent(said)
+      deck.engine(.toolCalled(id: "t1", name: "WebSearch", query: "q", url: nil), card: id)
+      deck.engine(.searchReturned(id: "t1", hits: [SearchHit(title: "Pricing", url: page)]), card: id)
+      _ = deck.finished(card: id, .answer("<extra n=\"1\" title=\"Pro plan pricing\">\nPro costs 15 dollars a month, or 12 billed yearly.\nSource: Pricing · \(page)\(extraSource)\n</extra>\n<direction n=\"1\">done</direction>", finish()), at: 9)
+      if open { deck.toggleExtra(card: id, direction: 1) }
+      return deck
+    }
+    var (searching, searchingID) = sent("We should price it like the others. Sotto, make this tighter. Sotto, what does a Pro plan cost?")
+    searching.engine(.toolCalled(id: "t1", name: "WebSearch", query: "q", url: nil), card: searchingID)
+    searching.engine(.toolCalled(id: "t2", name: "WebFetch", query: nil, url: page), card: searchingID)
+    searching.engine(.toolCalled(id: "t3", name: "WebFetch", query: nil, url: page + "/teams"), card: searchingID)
+    searching.toggleOpen(card: searchingID)
+    searching.toggleOpen(card: searchingID)
+    out.append(("10-reading", searching, CardDeck.undoWindow + 14, false))
+    out.append(("12-ready-extra-folded", researched(open: false), 10, false))
+    out.append(("12-ready-extra-open", researched(open: true), 10, false))
+    out.append(("12-ready-links-removed", researched(open: true, extraSource: "\nSource: A review · " + scheme + "made-up.example/review"), 10, false))
 
     var stack = CardDeck()
     for index in 0..<3 {

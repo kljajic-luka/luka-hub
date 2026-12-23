@@ -24,6 +24,10 @@ public struct TakeRecord: Codable, Equatable, Sendable {
   public var mode: TakeMode
   public var outcome: TakeOutcome
   public var text: String?
+  /// What a card would have landed, kept when it left without landing: folded, nowhere to
+  /// type, or Sotto quit. The menu's list offers this, and `text` still holds what he said.
+  /// These are words, so they go with `text` after seven days.
+  public var kept: String?
   public var words: Int?
   /// Milliseconds from the end of the take to the text landing.
   public var landMs: Int?
@@ -52,10 +56,27 @@ public struct TakeRecord: Codable, Equatable, Sendable {
   public var guardLosses: Int?
   /// Luka landed his own words although a rewrite was there.
   public var usedOriginal: Bool?
+  /// Something of the engine's was in what landed: a rewrite or a block. False when a card
+  /// landed his own words only. The report's gate counts a direction as landed from this.
+  public var fromEngine: Bool?
   /// Why a run gave no answer: a short fixed word such as "notSignedIn", never the engine's text.
   public var runFailure: String?
   /// Milliseconds from the end of the take to the card being ready.
   public var readyMs: Int?
+  /// Engine runs for this take. Two when a run without tools said it needs the web.
+  public var runs: Int?
+  /// The run had the two reading tools (a look-up or research).
+  public var web: Bool?
+  public var searches: Int?
+  public var pagesRead: Int?
+  /// Blocks a look-up or research added under his words.
+  public var extras: Int?
+  /// Links the source guard removed because the run never saw those pages.
+  public var linksRemoved: Int?
+  /// Milliseconds from the end of the take to its card being dropped with the ×.
+  public var dropMs: Int?
+  /// The audio and the words are gone (older than seven days). The numbers stay for the report.
+  public var numbersOnly: Bool?
 
   public init(id: String, createdAt: Date, seconds: Double, mode: TakeMode, outcome: TakeOutcome = .recorded) {
     self.id = id
@@ -95,11 +116,14 @@ public enum Wav {
 }
 
 /// Sotto's local vault: every take is on disk before anything else happens to it (ADR 0083
-/// boundaries, ADR 0037). Audio and words stay in this folder, for seven days.
+/// boundaries, ADR 0037). Audio and words stay in this folder, for seven days. The row's
+/// numbers stay longer, because the gate is counted over 14 days.
 ///
 /// The folder is always passed in, so tests use a temporary one.
 public struct TakeStore: Sendable {
   public static let retention: TimeInterval = 7 * 24 * 60 * 60
+  /// How long a row's counts and times stay after its audio and words are gone.
+  public static let numbersRetention: TimeInterval = 60 * 24 * 60 * 60
 
   public let folder: URL
 
@@ -164,15 +188,40 @@ public struct TakeStore: Sendable {
       .map { $0 }
   }
 
-  /// Removes takes older than the retention. Returns how many went.
+  /// Removes the audio and the words of takes older than the retention, and keeps the row's
+  /// counts and times for the report. A row older than `numbersRetention` goes whole.
+  /// Returns how many takes lost their audio and words in this call.
   @discardableResult
   public func prune(now: Date = Date()) -> Int {
     var removed = 0
     for record in recent(limit: .max) where now.timeIntervalSince(record.createdAt) > Self.retention {
+      if now.timeIntervalSince(record.createdAt) > Self.numbersRetention {
+        try? FileManager.default.removeItem(at: audioURL(record.id))
+        try? FileManager.default.removeItem(at: recordURL(record.id))
+        continue
+      }
+      guard record.numbersOnly != true else { continue }
       try? FileManager.default.removeItem(at: audioURL(record.id))
-      try? FileManager.default.removeItem(at: recordURL(record.id))
+      var numbers = record
+      // Everything that holds words goes: what he said, what an error quoted, where he typed.
+      numbers.text = nil
+      numbers.kept = nil
+      numbers.error = nil
+      numbers.app = nil
+      numbers.numbersOnly = true
+      do {
+        try update(numbers)
+      } catch {
+        // A row that cannot be rewritten must not keep its words.
+        try? FileManager.default.removeItem(at: recordURL(record.id))
+      }
       removed += 1
     }
     return removed
+  }
+
+  /// Whether the take's audio is still on disk.
+  public func hasAudio(_ id: String) -> Bool {
+    FileManager.default.fileExists(atPath: audioURL(id).path)
   }
 }

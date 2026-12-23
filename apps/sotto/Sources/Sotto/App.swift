@@ -43,6 +43,7 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private var deckTimer: Timer?
   private var faceTimer: Timer?
   /// When each card's take ended, to log how long it took to be ready and to land.
+  private var lastPrune = Date.distantPast
   private var cardReleased: [Int: TimeInterval] = [:]
   /// Where the text is being written, as last asked: the cards stay off it.
   private var cardCaret: CGRect?
@@ -77,7 +78,7 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     item.menu = menu
     statusItem = item
 
-    store.prune()
+    pruneIfDue()
     keyTap.onEvent = { [weak self] event in self?.handle(event) ?? false }
     recorder.onLoudness = { [weak self] loudness in self?.heard(loudness) }
     recorder.onFailure = { [weak self] message in self?.recorderFailed(message) }
@@ -251,6 +252,7 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
   @MainActor
   private func write(samples: [Float], mode: TakeMode, forced: TakeOutcome?, released: TimeInterval, wasRevealed: Bool) async {
+    pruneIfDue()
     // Saved before anything else happens to it (ADR 0083 boundaries).
     var record: TakeRecord?
     do {
@@ -366,6 +368,10 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
       self?.deck.toggleOpen(card: card)
       self?.syncCards()
     }
+    cards.model.toggleExtra = { [weak self] card, direction in
+      self?.deck.toggleExtra(card: card, direction: direction)
+      self?.syncCards()
+    }
     cards.model.toggleOriginal = { [weak self] card in
       self?.deck.toggleOriginal(card: card)
       self?.syncCards()
@@ -402,27 +408,59 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   /// Asks once where the text is being written. The answer is kept until the app in front changes.
-  /// `Sotto --try-card <folder>`: the live card path on a made-up take, to check a build or a
-  /// new Claude profile without speaking. One card opens, waits out its undo window, runs and
-  /// gets ready. The folder gets a picture of the card at each step and a line of state per
-  /// picture. Nothing is typed anywhere, and the app quits when it is done.
+  /// `Sotto --try-card <folder> [--web]`: the live card path on a made-up take, to check a
+  /// build or a new Claude profile without speaking. One card opens, waits out its undo window,
+  /// runs and gets ready. With `--web` the take asks a question, so the run searches and reads.
+  /// The folder gets a picture of the card at each step and a line of state per picture
+  /// (counts and states, no text). Nothing is typed anywhere, and the app quits when it is done.
   private func tryCard(into folder: String) {
     let out = URL(fileURLWithPath: folder, isDirectory: true)
     try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+    let web = CommandLine.arguments.contains("--web")
+    let sample = web ? CardPreview.webSample : CardPreview.sample
     var lines: [String] = []
+    var index = 0
+    var lastState = ""
+    func note() {
+      let card = deck.cards.first
+      let face = card.map { CardFace($0, at: now) }
+      lines.append("\(index) state=\(card?.state.rawValue ?? "none") title=\(face?.title ?? "") visible=\(cards.isVisible) size=\(Int(cards.frame.width))x\(Int(cards.frame.height)) runMs=\(card?.runMs ?? 0) runs=\(card?.runs ?? 0) searches=\(card?.searches ?? 0) pages=\(card?.pages ?? 0) blocks=\(card?.extras.count ?? 0) sources=\(card?.extras.map(\.sources).reduce(0, +) ?? 0) linksRemoved=\(card?.linksRemoved ?? 0) failed=\(card?.failedDirections ?? 0) failure=\(card?.failure?.title ?? "")")
+      try? cards.snapshot()?.write(to: out.appendingPathComponent("try-\(index).png"))
+      try? lines.joined(separator: "\n").write(to: out.appendingPathComponent("try.txt"), atomically: true, encoding: .utf8)
+      index += 1
+    }
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [self] in
-      openCard(take: "try-card", transcript: CardPreview.sample, split: Directions.split(CardPreview.sample), released: now)
-      for (index, after) in [0.6, 1.2, 2.0, 3.0, 4.5, 7.0].enumerated() {
-        DispatchQueue.main.asyncAfter(deadline: .now() + after) { [self] in
-          let card = deck.cards.first
-          let face = card.map { CardFace($0, at: now) }
-          lines.append("\(index) t=\(after) state=\(card?.state.rawValue ?? "none") title=\(face?.title ?? "") visible=\(cards.isVisible) size=\(Int(cards.frame.width))x\(Int(cards.frame.height)) runMs=\(card?.finish?.durationMs ?? 0) failure=\(card?.failure?.title ?? "")")
-          try? cards.snapshot()?.write(to: out.appendingPathComponent("try-\(index).png"))
-          try? lines.joined(separator: "\n").write(to: out.appendingPathComponent("try.txt"), atomically: true, encoding: .utf8)
+      let began = now
+      openCard(take: "try-card", transcript: sample, split: Directions.split(sample), released: now)
+      // A picture whenever the title changes, and one of the open block at the end.
+      Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [self] timer in
+        let card = deck.cards.first
+        let title = card.map { CardFace($0, at: now).title.components(separatedBy: " · ")[0] } ?? "none"
+        if title != lastState {
+          lastState = title
+          note()
+        }
+        let settled = card.map { $0.state == .ready || $0.state == .failed } ?? true
+        guard settled || now - began > 320 else { return }
+        timer.invalidate()
+        if let card, let extra = card.extras.first {
+          deck.toggleExtra(card: card.id, direction: extra.direction)
+          syncCards()
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+          note()
+          NSApp.terminate(nil)
         }
       }
-      DispatchQueue.main.asyncAfter(deadline: .now() + 7.5) { NSApp.terminate(nil) }
     }
+  }
+
+  /// Words leave after seven days also when Sotto stays open for weeks: the folder is
+  /// cleared at launch and then once a day, before a take is saved.
+  private func pruneIfDue() {
+    guard Date().timeIntervalSince(lastPrune) > 24 * 3600 else { return }
+    lastPrune = Date()
+    store.prune()
   }
 
   private func aimCards() {
@@ -440,9 +478,14 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // has still left the Mac, and the log has to say so.
         if startRun(ticket), let take = deck.card(ticket.card)?.take {
           let model = Settings.engine.model
+          let web = ticket.tools == .web
           store.change(take) {
             $0.engine = "claude"
             $0.engineModel = model
+            // Counted here for the same reason: a run that is dropped or cut off used the
+            // window too, and a run that never started is not a run.
+            $0.runs = ($0.runs ?? 0) + 1
+            $0.web = ($0.web ?? false) || web
           }
         }
       case .stop(let card):
@@ -454,16 +497,27 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
       case .settled(let card):
         logRun(card)
       case .closed(let card, let end):
+        let sinceRelease = cardReleased[card.id].map { Int((now - $0) * 1000) }
         cardReleased[card.id] = nil
         switch end {
-        case .dropped: store.change(card.take) { $0.outcome = .dropped }
+        case .dropped:
+          // How soon it was dropped is how the report tells a false trigger from a change of mind.
+          // A card that found nowhere to type stays a take he tried to land: the × closes it
+          // and is no change of mind about the take.
+          if card.state != .nowhere {
+            store.change(card.take) {
+              $0.outcome = .dropped
+              $0.dropMs = sinceRelease
+            }
+          }
+          if card.state == .working { logCut(card) }
         case .folded:
           // The list keeps what the card would have landed, so a rewrite nobody landed in ten
-          // minutes is still there to copy.
-          let kept = card.landingText
+          // minutes is still there to copy. What he said stays in the row beside it.
+          let kept = card.keptText
           store.change(card.take) {
             $0.outcome = .folded
-            if !kept.isEmpty { $0.text = kept }
+            if !kept.isEmpty { $0.kept = kept }
           }
         case .landed, .keptLocal: break
         }
@@ -490,14 +544,47 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   /// The run's numbers for the log: counts and times, never words.
   private func logRun(_ card: Card) {
     let ready = cardReleased[card.id].map { Int((now - $0) * 1000) }
+    let since = card.sentAt.map { Int((now - $0) * 1000) }
+    let neverRan = card.failure == .noProfile || card.failure == .noCLI || card.failure == .badSetting
     store.change(card.take) {
-      $0.runMs = card.finish?.durationMs
-      $0.inputTokens = card.finish.map { $0.usage.inputTokens + $0.usage.cacheReadTokens + $0.usage.cacheCreationTokens }
-      $0.outputTokens = card.finish?.usage.outputTokens
+      // A run with no result line (stopped, timed out) has no count of its own: the time
+      // since the text was sent stands in. A run that never started has no time at all.
+      // When a second run could not start, the first run's own count is the whole of it.
+      $0.runMs = card.finish != nil || neverRan ? card.runMs : ($0.runs ?? 0) > 0 ? since : nil
+      $0.inputTokens = card.inputTokens
+      $0.outputTokens = card.outputTokens
+      $0.searches = card.searches
+      $0.pagesRead = card.pages
+      $0.extras = card.extras.count
+      $0.linksRemoved = card.linksRemoved
       $0.failedDirections = card.failedDirections
       $0.guardLosses = card.lostCount
-      $0.readyMs = ready
-      if case .engine(let failure)? = card.failure { $0.runFailure = Self.word(for: failure) } else if card.failure != nil { $0.runFailure = "notStarted" }
+      // Only a card that got ready has a time to ready.
+      $0.readyMs = card.state == .ready ? ready : nil
+      switch card.failure {
+      case .engine(let failure)?: $0.runFailure = Self.word(for: failure)
+      // These two runs did start and got the text before Sotto stopped them.
+      case .wrongTools?: $0.runFailure = "wrongTools"
+      case .paidKey?: $0.runFailure = "paidKey"
+      // A first run may have ended before the one that could not start.
+      case .noProfile?, .noCLI?, .badSetting?: $0.runFailure = ($0.runs ?? 0) == 0 ? "notStarted" : "secondNotStarted"
+      case nil: break
+      }
+    }
+  }
+
+  /// The numbers of a run that was cut off: a card dropped while it worked, or Sotto quit.
+  /// No result line came, so the time is the time since the text was sent, and the tokens are
+  /// those of a first run that had ended.
+  private func logCut(_ card: Card) {
+    let since = card.sentAt.map { Int((now - $0) * 1000) }
+    store.change(card.take) {
+      guard ($0.runs ?? 0) > 0 else { return }
+      $0.runMs = since
+      $0.inputTokens = card.inputTokens
+      $0.outputTokens = card.outputTokens
+      $0.searches = card.searches
+      $0.pagesRead = card.pages
     }
   }
 
@@ -518,20 +605,29 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let focus = Inserter.focus()
     let landing = Landing.text(text, after: focus.before)
     guard !landing.isEmpty, let method = Inserter.insert(landing, into: focus) else {
-      store.change(card.take) { $0.app = focus.appName }
+      // The row says so like a plain take's does, and keeps what would have landed: the card
+      // never folds from here, so the list is where the result outlives a quit.
+      let kept = card.keptText
+      store.change(card.take) {
+        $0.app = focus.appName
+        $0.outcome = .nowhereToType
+        if !kept.isEmpty { $0.kept = kept }
+      }
       run(deck.nowhereToType(card: id))
       return
     }
-    let fromEngine = card.hasRewrite && !card.useOriginal
+    let fromEngine = card.landsFromEngine
     let landMs = cardReleased[id].map { Int((now - $0) * 1000) }
     store.change(card.take) {
       $0.outcome = .landed
       $0.text = landing
+      $0.kept = nil
       $0.words = Landing.wordCount(landing)
       $0.landMs = landMs
       $0.insertedBy = method.rawValue
       $0.app = focus.appName
       $0.usedOriginal = card.hasRewrite && card.useOriginal
+      $0.fromEngine = fromEngine
     }
     cue.aim(at: focus.caret, on: focus.screen)
     cue.show(fromEngine ? .insertedFrom("Claude") : .inserted, for: 1.6)
@@ -650,12 +746,13 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
       }
     }
 
-    let recent = store.recent(limit: 8).filter { $0.text?.isEmpty == false }
+    let recent = store.recent(limit: 8).filter { ($0.kept ?? $0.text)?.isEmpty == false }
     if !recent.isEmpty {
       menu.addItem(.separator())
       line("Recent takes (click to copy)")
       for take in recent.prefix(5) {
-        let text = take.text ?? ""
+        // What a card kept for him comes before what he said: it is what he was waiting for.
+        let text = take.kept ?? take.text ?? ""
         let short = text.count > 56 ? String(text.prefix(56)) + "…" : text
         action(take.outcome == .nowhereToType ? "\(short)  (not typed)" : short, #selector(copyTake(_:)), text)
       }
@@ -718,6 +815,20 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   func applicationWillTerminate(_ notification: Notification) {
+    // Quitting loses no result and no number: a card with something of the engine's goes to
+    // the list as a folded one does, and a run that is cut off is logged as far as it got.
+    for card in deck.cards {
+      if card.landsFromEngine {
+        let kept = card.keptText
+        store.change(card.take) {
+          // A card that found nowhere to type keeps saying so.
+          if card.state == .ready { $0.outcome = .folded }
+          $0.kept = kept
+        }
+      } else if card.state == .working {
+        logCut(card)
+      }
+    }
     claude.stopAll()
   }
 

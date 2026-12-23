@@ -166,4 +166,84 @@ final class DirectionsTests: XCTestCase {
     XCTAssertEqual(split.text, "")
     XCTAssertEqual(split.directions.map(\.said), ["what does a ticket to Belgrade cost?"])
   }
+
+  func testCodeDecidesWhichDirectionsNeedTheWeb() {
+    for said in [
+      "research Wispr Flow", "back this with research on dictation apps", "what does Wispr Flow cost?", "What's the newest macOS called",
+      "look up the population of Novi Sad", "look it up", "find out when the keynote is", "check what the latest Swift version is",
+      "add sources", "who wrote this library", "how much does it cost", "search for a better word online", "fact check this"
+    ] {
+      XCTAssertTrue(Direction(said: said).needsWeb, said)
+    }
+    for said in [
+      "make this tighter", "fix the grammar", "put this in Serbian", "make this a prompt for Codex", "make this a numbered list",
+      "can you make this shorter", "rewrite this so it sounds calm", "translate this to German", "make it sound less like a search engine wrote it"
+    ] {
+      XCTAssertFalse(Direction(said: said).needsWeb, said)
+    }
+  }
+
+  func testADirectionThatShapesTheTextIsNoLookUpWhateverItNames() {
+    // Each of these got the web tools, and its rewrite was thrown away as a look-up's text.
+    for said in [
+      "make this look upbeat", "make this an Outlook update", "find outdated words and fix them", "bring back that formal tone",
+      "put back this sentence at the end", "make this a prompt for Codex to research the crash",
+      "make this a prompt for Codex to search the repo for dead code", "turn this into a prompt for the research agent",
+      "make this a prompt for Claude to find out why", "rewrite this for the web team", "make this sound like the latest release notes",
+      "translate this and keep open source in English", "say that this is the latest build", "how about a numbered list",
+      "what if this was tighter", "why not make this shorter", "how about making this shorter", "can you rewrite this for the web team",
+      "please make this sound like the newest docs"
+    ] {
+      XCTAssertFalse(Direction(said: said).needsWeb, said)
+    }
+    // A second ask in the same direction is read on its own.
+    for said in [
+      "make this tighter and look up the price", "make this tighter and then research the price", "rewrite this and add sources",
+      "why not look up the price", "please research Wispr Flow", "can you look up the price", "what does it cost and who makes it"
+    ] {
+      XCTAssertTrue(Direction(said: said).needsWeb, said)
+    }
+  }
+
+  func testAResearchBlockAndALookUpBlockAreMarkedApart() {
+    XCTAssertEqual(Direction(said: "research Wispr Flow").webKind, "Research")
+    XCTAssertEqual(Direction(said: "back this with research").webKind, "Research")
+    XCTAssertEqual(Direction(said: "add sources for this").webKind, "Research")
+    XCTAssertEqual(Direction(said: "what does Wispr Flow cost?").webKind, "Look up")
+  }
+
+
+  func testAnAskThatShapesTheTextComesBeforeAnyPhraseInIt() {
+    for said in [
+      "make this look up to date", "say we'll look into it", "write that we will find out soon", "tell them to back it up first",
+      // He talks about his own text.
+      "where I said Friday make it Monday", "when I say Codex I mean the CLI, fix that",
+      // A part with no verb of its own belongs to the ask before it.
+      "rewrite this for the design and web teams", "fix the grammar and the citations", "format the title and the sources",
+      "make this tighter and mention the latest build", "add GPT4 and Web3 to the list",
+      // A prompt, and everything after it, is a text to write.
+      "make this a prompt for Codex to research the crash and look up the logs"
+    ] {
+      XCTAssertFalse(Direction(said: said).needsWeb, said)
+    }
+  }
+
+  func testEachAskOfADirectionIsReadOnItsOwn() {
+    for said in [
+      "make this tighter then look up the price", "make this tighter, research the price", "fix this, cite sources",
+      "rewrite this and add sources", "make this tighter plus look up the price", "look up the price and make this a prompt for Codex",
+      "what is a prompt injection", "check what's included in the Pro plan", "check the web for the price", "tell me the latest version"
+    ] {
+      XCTAssertTrue(Direction(said: said).needsWeb, said)
+    }
+  }
+
+  func testCodeKnowsWhichDirectionsChangeHisText() {
+    for said in ["make this tighter", "tell them we ship on Friday", "add the current price", "make this tighter and look up the price", "turn this into a prompt for Codex"] {
+      XCTAssertTrue(Directions.shapes(said), said)
+    }
+    for said in ["what does Wispr Flow cost?", "tell me the price of Wispr Flow", "research dictation apps", "look up the price", "explain the plan"] {
+      XCTAssertFalse(Directions.shapes(said), said)
+    }
+  }
 }

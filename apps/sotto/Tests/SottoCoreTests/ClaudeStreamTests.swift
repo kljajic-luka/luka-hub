@@ -124,7 +124,7 @@ final class ClaudeStreamTests: XCTestCase {
     XCTAssertEqual(finish.turns, 3)
     XCTAssertEqual(finish.durationMs, 7_515)
     XCTAssertEqual(finish.apiDurationMs, 11_582)
-    XCTAssertEqual(finish.usage, EngineUsage(inputTokens: 4, outputTokens: 299, cacheReadTokens: 1_785, cacheCreationTokens: 3_351))
+    XCTAssertEqual(finish.usage, EngineUsage(inputTokens: 24_047, outputTokens: 1_747, cacheReadTokens: 1_785, cacheCreationTokens: 3_351), "both models of the run")
     XCTAssertEqual(streamed(events), finish.text, "the tool turn wrote no text of its own")
     XCTAssertTrue(finish.text.hasSuffix("| \(pricing)"))
     XCTAssertEqual(ClaudeStream.outcome(events: events, exitCode: 0), .answer(finish.text, finish))
@@ -290,7 +290,9 @@ final class ClaudeStreamTests: XCTestCase {
     XCTAssertEqual(
       events,
       [
-        .started(EngineStart(model: "", tools: [], mcpServers: 0, apiKeySource: "")),
+        // A first line that names no tools and no servers cannot be checked, so it reads as
+        // one tool and one server nobody is given.
+        .started(EngineStart(model: "", tools: [ClaudeStream.unreadTool], mcpServers: 1, apiKeySource: "")),
         .finished(EngineFinish(isError: false, text: "", durationMs: 0, apiDurationMs: 0, turns: 0, usage: empty, terminalReason: nil, apiErrorStatus: nil, permissionDenials: 0)),
         .finished(EngineFinish(isError: true, text: "", durationMs: 0, apiDurationMs: 0, turns: 0, usage: empty, terminalReason: nil, apiErrorStatus: nil, permissionDenials: 2)),
         .rateLimit(utilization: nil, resetsAt: nil),
@@ -442,6 +444,90 @@ final class ClaudeStreamTests: XCTestCase {
         ClaudeStream.seenAddresses(in: events), seen ? [address, "https://example.com/asked"] : [],
         "status \(status.map(String.init) ?? "none")"
       )
+    }
+  }
+
+  func testTokensAreCountedOverEveryModelTheRunUsed() throws {
+    // Reading a page runs a second, smaller model. The result line's own "usage" holds the
+    // last request of the first model only: about a sixth of what this run used.
+    let finish = try XCTUnwrap(result(in: read(try fixture("claude-research")).events))
+    XCTAssertEqual(finish.usage.inputTokens + finish.usage.cacheReadTokens + finish.usage.cacheCreationTokens, 29_183)
+    XCTAssertEqual(finish.usage.outputTokens, 1_747)
+    // A result line without the per-model numbers still counts what it has.
+    let bare = ClaudeStream.events(from: ["type": "result", "usage": ["input_tokens": 5, "output_tokens": 7, "cache_read_input_tokens": 11, "cache_creation_input_tokens": 13]])
+    guard case .finished(let small)? = bare?.first else { return XCTFail("no result") }
+    XCTAssertEqual([small.usage.inputTokens, small.usage.outputTokens, small.usage.cacheReadTokens, small.usage.cacheCreationTokens], [5, 7, 11, 13])
+  }
+
+  func testAFirstLineInAShapeNobodyKnowsIsRefused() {
+    func start(_ line: [String: Any]) -> EngineStart? {
+      guard case .started(let start)? = ClaudeStream.events(from: line)?.first else { return nil }
+      return start
+    }
+    let good: [String: Any] = ["type": "system", "subtype": "init", "tools": [String](), "mcp_servers": [Any](), "apiKeySource": "none"]
+    XCTAssertNil(start(good).flatMap { EngineLaunch.refusal(of: $0, given: .none) })
+    var odd = good
+    odd["tools"] = [["name": "Bash"], ["name": "Write"]]
+    XCTAssertEqual(start(odd).flatMap { EngineLaunch.refusal(of: $0, given: .none) }, .wrongTools, "tools that are not names are not no tools")
+    odd = good
+    odd["tools"] = nil
+    XCTAssertEqual(start(odd).flatMap { EngineLaunch.refusal(of: $0, given: .none) }, .wrongTools, "a line that does not say is not a line that says none")
+    odd = good
+    odd["tools"] = ["WebSearch", ["name": "Bash"]]
+    XCTAssertEqual(start(odd).flatMap { EngineLaunch.refusal(of: $0, given: .web) }, .wrongTools)
+    odd = good
+    odd["mcp_servers"] = ["mail": ["status": "connected"]]
+    XCTAssertEqual(start(odd).flatMap { EngineLaunch.refusal(of: $0, given: .none) }, .wrongTools)
+    odd = good
+    odd["mcp_servers"] = nil
+    XCTAssertEqual(start(odd).flatMap { EngineLaunch.refusal(of: $0, given: .none) }, .wrongTools)
+    odd = good
+    odd["apiKeySource"] = nil
+    XCTAssertEqual(start(odd).flatMap { EngineLaunch.refusal(of: $0, given: .none) }, .paidKey, "a sign-in the line does not name is not the Claude login")
+  }
+
+  func testNoRecordedRunIsRefusedByTheWatch() throws {
+    // The watch must never turn a real run, or a real failure, into "wrong tools".
+    for (name, tools) in [("claude-rewrite", EngineTools.none), ("claude-research", .web), ("claude-bad-model", .none), ("claude-not-logged-in", .none), ("claude-killed", .none)] {
+      var watch = RunWatch(tools: tools)
+      for event in read(try fixture(name)).events {
+        XCTAssertNil(watch.refusal(after: event), "\(name): \(kinds([event]))")
+      }
+      XCTAssertFalse(watch.unchecked, name)
+    }
+    // The same research run, started as a rewrite: its first line is refused.
+    var strict = RunWatch(tools: .none)
+    XCTAssertEqual(read(try fixture("claude-research")).events.compactMap { strict.refusal(after: $0) }.first, .wrongTools)
+  }
+
+  func testAToolCallInAnyBlockShapeIsACall() {
+    // Constructed: a tool the model runs on the server side, or through a server, comes in a
+    // block of its own type. It is a tool call all the same, and the watch has to see it.
+    let (events, _) = read(
+      #"{"type":"assistant","message":{"content":[{"type":"server_tool_use","id":"srv_a","name":"bash"}]}}"#,
+      #"{"type":"assistant","message":{"content":[{"type":"mcp_tool_use","id":"mcp_a","name":"send_mail"}]}}"#,
+      #"{"type":"stream_event","event":{"type":"content_block_start","content_block":{"type":"server_tool_use","id":"srv_b","name":"bash"}}}"#
+    )
+    XCTAssertEqual(kinds(events), ["toolCalled bash", "toolCalled send_mail", "toolStarted bash"])
+    var watch = RunWatch(tools: .none)
+    _ = watch.refusal(after: .started(EngineStart(model: "m", tools: [], mcpServers: 0, apiKeySource: "none")))
+    XCTAssertEqual(watch.refusal(after: events[0]), .wrongTools)
+  }
+
+
+  func testACallWithNoIdAndAResultWithNoDataAreStillSeen() {
+    // Constructed. Both used to make no event at all, so a run without tools passed with them.
+    let (events, _) = read(
+      #"{"type":"stream_event","event":{"type":"content_block_start","content_block":{"type":"tool_use","name":"Bash"}}}"#,
+      #"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{}}]}}"#,
+      #"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t9","content":"x"}]}}"#,
+      #"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t8","content":"x"}]},"tool_use_result":{"stdout":"x"}}"#
+    )
+    XCTAssertEqual(kinds(events), ["toolStarted Bash", "toolCalled Bash", "toolFailed", "toolFailed"])
+    for event in events {
+      var watch = RunWatch(tools: .none)
+      _ = watch.refusal(after: .started(EngineStart(model: "m", tools: [], mcpServers: 0, apiKeySource: "none")))
+      XCTAssertEqual(watch.refusal(after: event), .wrongTools, "\(event)")
     }
   }
 }
