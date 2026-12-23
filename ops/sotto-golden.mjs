@@ -12,7 +12,8 @@
  *                                     score another model, so the menu may offer it
  *   npm run sotto:golden -- --takebacks
  *                                     score the words he takes back on the built-in model: the 40
- *                                     lines of slice 08 and the 60 with a soft cue. No CLI, no login
+ *                                     lines of slice 08, the 60 with a soft cue and the second set
+ *                                     of 70 that the review asked for. No CLI, no login
  *   npm run sotto:golden -- --takebacks --tuning [--show]
  *                                     the tuning lines instead, which no gate counts
  *
@@ -32,7 +33,7 @@ const core = path.join(here, "..", "apps", "sotto", "Sources", "SottoCore");
 export const CASES = path.join(here, "sotto", "golden.json");
 export const ACCEPTED = path.join(here, "sotto", "golden-accepted.json");
 /** The words he takes back: the gate of slice 08 and the soft cues of slice 12. */
-export const TAKEBACKS = ["golden-takebacks.json", "golden-soft-cues.json"].map((file) => path.join(here, "sotto", file));
+export const TAKEBACKS = ["golden-takebacks.json", "golden-soft-cues.json", "golden-soft-cues-2.json"].map((file) => path.join(here, "sotto", file));
 /** Lines to tune the soft cues on. Never the ones that score them. */
 export const TUNING_LINES = path.join(here, "sotto", "tuning-soft-cues.json");
 /** The other models that passed, for the menu's list (`EngineModels.swift`). */

@@ -124,7 +124,8 @@ enum GoldenRun {
 
   /// The soft cues (slice 12): "correct" lines lose what was taken back, "keep" lines use a cue
   /// word plainly. The gate asks for every plain line as it was and 26 of 30 corrections. The
-  /// tuning file has other counts and no gate.
+  /// second set, written after the review, asks the same of its plain lines and only reports its
+  /// corrections: one that is missed lands as he said it. The tuning file has no gate.
   private static func scoreSoftCues(_ path: String, show: Bool) async {
     struct Cases: Decodable {
       let correct: [[String]]
@@ -134,7 +135,8 @@ enum GoldenRun {
       let cases = try? JSONDecoder().decode(Cases.self, from: data),
       cases.correct.allSatisfy({ $0.count == 2 && TakeBack.checked($0[1], original: $0[0]) == $0[1] }) else { exit(66) }
     let tuning = path.hasSuffix("/tuning-soft-cues.json")
-    guard tuning || (cases.correct.count == 30 && cases.keep.count == 30) else { exit(66) }
+    let second = path.hasSuffix("/golden-soft-cues-2.json")
+    guard tuning || (cases.correct.count == 30 && cases.keep.count == (second ? 40 : 30)) else { exit(66) }
     TakeBackModel.warm()
     try? await Task.sleep(for: .seconds(4))
     var times = [Int]()
@@ -162,7 +164,7 @@ enum GoldenRun {
       "correct": right, "of": cases.correct.count, "unchanged": unchanged, "plainLines": cases.keep.count, "asked": asked,
       "medianMs": times.isEmpty ? 0 : times[times.count / 2], "maxMs": times.last ?? 0
     ])
-    exit(tuning || (right >= 26 && unchanged == cases.keep.count) ? 0 : 1)
+    exit(tuning || ((second || right >= 26) && unchanged == cases.keep.count) ? 0 : 1)
   }
 
   private static func emit(_ fields: [String: Any]) {

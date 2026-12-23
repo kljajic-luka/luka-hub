@@ -13,17 +13,30 @@ const SOFT = /\b(or rather|rather|actually|sorry|wait|i meant|make that)\b/i;
 const read = (file: string) => JSON.parse(fs.readFileSync(file, "utf8")) as Lines;
 const said = (lines: Lines) => [...lines.correct.map(([line]) => line), ...lines.keep];
 const model = fs.readFileSync(path.resolve(__dirname, "../../../apps/sotto/Sources/SottoModels/TakeBackModel.swift"), "utf8");
+const swift = (file: string) => fs.readFileSync(path.resolve(__dirname, "../../../apps/sotto", file), "utf8");
 const examples = [...model.split("static let softCues")[1].matchAll(/^ {4}(.+) -> (.+)$/gm)].map((m) => ({ line: m[1], answer: m[2] }));
 
+const bare = (line: string) => line.toLowerCase().replaceAll("’", "'").match(/[a-z0-9']+/g) ?? [];
+/** Two lines are the same one, or nearly: five words in a row are in both. */
+const near = (a: string, b: string) => {
+  const [one, other] = [bare(a), ` ${bare(b).join(" ")} `];
+  if (one.length < 5) return ` ${one.join(" ")} ` === other;
+  return one.some((_, i) => i + 5 <= one.length && other.includes(` ${one.slice(i, i + 5).join(" ")} `));
+};
+/** Every line of his that a Swift file quotes, in a test, a rule or a comment over several lines. */
+const quoted = (source: string) => [...source.replace(/\n\s*\/\/\/?/g, "").matchAll(/"([^"\n]+)"/g)].map((m) => m[1]).filter((line) => SOFT.test(line));
+
 describe("Sotto's soft cues (ADR 0086 decision 5)", () => {
-  const [hard, soft] = (TAKEBACKS as string[]).map(read);
+  const [hard, soft, second] = (TAKEBACKS as string[]).map(read);
   const tuning = read(TUNING_LINES as string);
 
-  it("scores the 40 lines of slice 08 and 60 with a soft cue", () => {
+  it("scores the 40 lines of slice 08, 60 with a soft cue and the 70 of the second set", () => {
     expect([hard.correct.length, hard.keep.length]).toEqual([20, 20]);
     expect([soft.correct.length, soft.keep.length]).toEqual([30, 30]);
     expect(new Set(said(soft)).size).toBe(60);
-    for (const line of said(soft)) expect(line).toMatch(SOFT);
+    expect([second.correct.length, second.keep.length]).toEqual([30, 40]);
+    expect(new Set([...said(soft), ...said(second)]).size).toBe(130);
+    for (const line of [...said(soft), ...said(second)]) expect(line).toMatch(SOFT);
   });
 
   it("covers every cue on both sides", () => {
@@ -36,12 +49,27 @@ describe("Sotto's soft cues (ADR 0086 decision 5)", () => {
 
   it("never tunes on a line it scores with", () => {
     const seen = new Set([...said(tuning), ...examples.map((example) => example.line)]);
-    const shared = (lines: Lines) => said(lines).filter((line) => seen.has(line));
+    const shared = (lines: Lines) => said(lines).filter((line) => [...seen].some((other) => near(line, other)));
     expect(shared(soft)).toEqual([]);
-    expect(shared(hard)).toEqual([]);
+    expect(shared(second)).toEqual([]);
+    // Other rules answer for the 40 lines of slice 08, so there only the same line counts.
+    expect(said(hard).filter((line) => seen.has(line))).toEqual([]);
     // Planted: a scoring line that found its way into the examples or the tuning file.
     seen.add(soft.keep[0]);
     expect(shared(soft)).toEqual([soft.keep[0]]);
+  });
+
+  it("keeps the scoring lines out of the rules and their tests", () => {
+    const rules = ["Sources/SottoCore/SoftCue.swift", "Tests/SottoCoreTests/SoftCueTests.swift"].map(swift);
+    const lent = (sources: string[]) => {
+      const lines = sources.flatMap(quoted);
+      return [...said(soft), ...said(second)].filter((line) => lines.some((other) => near(line, other)));
+    };
+    expect(rules.map((source) => quoted(source).length > 20)).toEqual([true, true]);
+    expect(lent(rules)).toEqual([]);
+    expect(rules.some((source) => /golden-soft-cues/.test(source))).toBe(false);
+    // Planted: the shortened scoring line the review found in a comment and in a test.
+    expect(lent([...rules, '// "I\n      // can\'t come, sorry, I have a wedding"'])).toEqual(["I can't come on Saturday, sorry, I have a wedding."]);
   });
 
   it("gives the model as many plain uses as corrections", () => {

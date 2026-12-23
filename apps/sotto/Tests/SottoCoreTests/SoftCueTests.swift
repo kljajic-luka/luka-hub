@@ -39,7 +39,7 @@ final class SoftCueTests: XCTestCase {
     XCTAssertEqual(choices("Lunch is on Wednesday wait Thursday."), ["Wednesday"])
     XCTAssertEqual(choices("The gym opens at 7 actually at 8."), ["at 7"])
     XCTAssertEqual(choices("Ask the crew to wait outside the gate."), [])
-    XCTAssertEqual(choices("They left on Monday and actually came back on Tuesday."), [])
+    XCTAssertEqual(choices("She slept through Monday and actually worked on Tuesday."), [])
   }
 
   func testWhatGoesNeedsSomethingInItsPlace() {
@@ -66,7 +66,7 @@ final class SoftCueTests: XCTestCase {
   func testAWholeSentenceGoesOnlyWhenItStartsAgain() {
     XCTAssertEqual(choices("Close the front window. Sorry, close the back window."), ["Close the front window"])
     XCTAssertEqual(choices("I'll call on Sunday, sorry, I'll call on Saturday."), ["I'll call on Sunday"])
-    XCTAssertEqual(choices("I can't come on Saturday, sorry, I have a wedding."), [])
+    XCTAssertEqual(choices("I can't lend you the bike, sorry, I need it myself."), [])
     XCTAssertEqual(choices("The first floor is for guests. Actually, the second floor is empty."), [])
   }
 
@@ -84,9 +84,103 @@ final class SoftCueTests: XCTestCase {
     XCTAssertNil(certain("I like tea, actually green tea."))
   }
 
+  /// Planted (the review of slice 12): code alone made "I'll be there at five minutes late." of
+  /// the first of these, because a number stood on both sides of the cue.
+  func testANumberOrADayThatOpensANewStatementReplacesNothing() {
+    let plain = [
+      "I'll be there at six, sorry, five minutes late.", "The train leaves at nine, sorry, ten minutes late.",
+      "We close at six, sorry, two hours ago.", "I have lived here since 2010, actually 14 years now.",
+      "The call is at three, wait, two people dropped out.", "We can meet on Monday, actually Tuesday suits me better.",
+      "The bus was due at four, sorry, twenty minutes.", "I moved here in 2010, actually 14 years.",
+      "The table is for six, wait, eight guests arrived.", "We start at three, sorry, two of the chairs broke.",
+      "My flight is on Sunday, sorry, Monday morning got cancelled.", "The bus runs from two to three, sorry, three to four."
+    ]
+    for line in plain { XCTAssertEqual(choices(line), [], line) }
+    // The same shapes where the new number does end the thought.
+    XCTAssertEqual(choices("Bake it for thirty, I meant forty minutes."), ["thirty"])
+    XCTAssertEqual(choices("The invoice is for 310, sorry, 130 euros."), ["310"])
+    XCTAssertEqual(choices("The train leaves at nine, sorry, ten in the evening."), ["nine"])
+    XCTAssertEqual(choices("The bus runs from two to three, sorry, from three to four."), ["from two to three"])
+  }
+
+  /// Planted (the review of slice 12): "The rent is 1,200, sorry, 2,300 euros." landed as
+  /// "The rent is 1,2,300 euros."
+  func testANumberIsNeverCutInTheMiddle() {
+    let table = [
+      ("The rent is 1,200, sorry, 2,300 euros.", "The rent is 2,300 euros."),
+      ("The rent is 1,200, actually 2,300, with heating.", "The rent is 2,300 with heating."),
+      ("It costs 1,250, wait, 2,350 euros.", "It costs 2,350 euros."),
+      ("The bill is twenty five, sorry, thirty six euros.", "The bill is thirty six euros."),
+      ("The bill is twenty-five, sorry, thirty-six euros.", "The bill is thirty-six euros."),
+      ("We need two hundred, make that three hundred chairs.", "We need three hundred chairs."),
+      ("We need a hundred, make that two hundred chairs.", "We need two hundred chairs."),
+      ("We need two hundred and ten, make that three hundred and ten chairs.", "We need three hundred and ten chairs."),
+      ("It is two point five, sorry, three point five metres.", "It is three point five metres."),
+      ("Call me at 9 30, sorry, 10 45.", "Call me at 10 45."),
+      ("The code is 12 34, sorry, 56 78.", "The code is 56 78.")
+    ]
+    for (line, wanted) in table {
+      let cue = SoftCue.found(in: line).first
+      XCTAssertEqual(cue?.choices.count, 1, line)
+      XCTAssertEqual(cue?.certain.flatMap { cue?.settled($0) }, wanted, line)
+    }
+    // Only the end of a long number said again: nobody can tell what the whole is.
+    XCTAssertEqual(choices("Call 555 12 34, sorry, 35."), [])
+  }
+
+  /// Planted (the review of slice 12): "I talked to the nurse helped more."
+  func testANewThingWithAVerbOfItsOwnReplacesNothing() {
+    let plain = [
+      "I talked to the doctor, actually the nurse helped more.", "We went to the beach, actually the water felt warm.",
+      "I put the box in the garage, sorry, the shelf broke.", "I like the first song, actually the second song bored me.",
+      "Let's take the car, wait, the keys got lost.", "Bring the laptop, wait, the charger broke.",
+      "I saw Peter, wait, Ana called.", "Ask Tom, wait, Ben from work quit.", "Ask the cook, wait, the waiter at the bar knows.",
+      "I left it at home, sorry, at work everyone needs one."
+    ]
+    for line in plain { XCTAssertEqual(choices(line), [], line) }
+    XCTAssertEqual(choices("I like the first song, actually the second song."), ["the first song"])
+    XCTAssertEqual(choices("Ask the cook, wait, the waiter at the bar."), ["the cook"])
+    XCTAssertEqual(choices("Tell the driver, wait, the guide to come at ten."), ["the driver"])
+  }
+
+  /// One line for each rule that refuses, which only that rule holds back. Take a rule out and
+  /// its line fails (the review of slice 12 found 14 that nothing held).
+  func testEachRefusalHasALineOfItsOwn() {
+    let table: [(String, [String])] = [
+      ("Bake it for ten, wait five minutes.", []),
+      ("She said, wait, the door.", []),
+      ("We need help, wait, more.", []),
+      ("Buy milk, wait, eggs, bread too.", []),
+      ("Ask the manager, wait, the car, it rolls away.", []),
+      ("Please drink tea, or rather drink coffee.", ["drink tea"]),
+      ("Bring ice, wait, in a box.", []),
+      ("Drive to Bergen from Oslo, wait, to Narvik.", []),
+      ("The ferry goes by five, sorry, at six.", ["by five"]),
+      ("Drink tea at home, or rather drink coffee.", ["Drink tea at home"]),
+      ("Bring a lamp for the desk, or rather the chair by the door.", ["the desk"]),
+      ("Add milk, wait, stir.", []),
+      ("It was a good dinner, or rather the best.", ["a good dinner"]),
+      ("Take the bag with the red handle, wait, the box.", ["the red handle"]),
+      ("She plays chess, wait, slowly.", []),
+      ("Drive to Rome tomorrow, wait, on Monday.", ["tomorrow"]),
+      ("The bus runs from two to three, sorry, four to five.", []),
+      ("Put it on the table, wait, on the.", []),
+      ("Dinner is at six, wait, two of us.", []),
+      ("The bell rings at six, sorry, five times.", []),
+      ("We can meet on Monday, actually Tuesday at the lake suits us.", []),
+      ("The winners are six, seven, sorry, eight.", ["seven"])
+    ]
+    for (line, wanted) in table { XCTAssertEqual(choices(line), wanted, line) }
+  }
+
+  func testACommaOfAListStays() {
+    let line = "Invite Ana, actually Ben, Carl and Dora."
+    XCTAssertEqual(SoftCue.found(in: line).first?.settled("Ana"), "Invite Ben, Carl and Dora.")
+  }
+
   /// No plain line may be changed by code alone, where no model could still say no.
   func testNoPlainLineIsSettledInCode() throws {
-    for file in ["golden-soft-cues.json", "tuning-soft-cues.json", "golden-takebacks.json"] {
+    for file in ["tuning-soft-cues.json", "golden-takebacks.json"] {
       for line in try lines(file).keep { XCTAssertTrue(SoftCue.found(in: line).allSatisfy { $0.certain == nil }, line) }
     }
   }
@@ -130,7 +224,8 @@ final class SoftCueTests: XCTestCase {
     XCTAssertEqual(TakeBack.checked("Bring coffee and a cup, no wait, a mug.", original: hard), hard)
   }
 
-  // MARK: The two files of made-up lines
+  // MARK: The tuning lines. The lines that score are not read here: a rule that a test holds to
+  // them would be tuned on them.
 
   private struct Lines: Decodable {
     let correct: [[String]]
@@ -144,20 +239,26 @@ final class SoftCueTests: XCTestCase {
 
   /// How often code offers the right cut. The model can only be as good as this.
   func testTheRulesOfferTheRightCut() throws {
-    for (file, atLeast) in [("golden-soft-cues.json", 28), ("tuning-soft-cues.json", 82)] {
-      let set = try lines(file)
-      let reachable = set.correct.filter { pair in
-        SoftCue.found(in: pair[0]).contains { cue in cue.choices.contains { cue.settled($0) == pair[1] } }
-      }
-      XCTAssertGreaterThanOrEqual(reachable.count, atLeast, file)
+    let missed = try lines("tuning-soft-cues.json").correct.filter { pair in
+      !SoftCue.found(in: pair[0]).contains { cue in cue.choices.contains { cue.settled($0) == pair[1] } }
     }
+    XCTAssertEqual(missed.map(\.[0]), [
+      // Two new words for one, after a cue that is often plain: "the garage, sorry, the shelf broke".
+      "Hang the picture in the bedroom, actually the living room.",
+      "The bus to Bergen, sorry, to Oslo leaves soon.",
+      "The house has two hundred and ten, sorry, two hundred and twenty square metres."
+    ])
   }
 
-  /// Most plain lines never reach the model, so it cannot get them wrong.
-  func testMostPlainLinesNeverReachTheModel() throws {
-    let scored = try lines("golden-soft-cues.json").keep.filter { TakeBack.wakes($0) }
-    XCTAssertEqual(scored.count, 0, "\(scored)")
-    let tuned = try lines("tuning-soft-cues.json").keep
-    XCTAssertLessThanOrEqual(tuned.filter { TakeBack.wakes($0) }.count, tuned.count / 4)
+  /// Nearly every plain line stops in code. These are the ones where only the model says no.
+  func testOnlyThesePlainLinesReachTheModel() throws {
+    XCTAssertEqual(try lines("tuning-soft-cues.json").keep.filter { TakeBack.wakes($0) }, [
+      "I broke the vase, sorry, my fault.",
+      "I can't find the keys, sorry, both sets.",
+      "Count to ten, wait, count slower.",
+      "Look at the sky, wait, look at that cloud.",
+      "Nobody came, actually nobody at all.",
+      "Hold my bag, wait, both bags."
+    ])
   }
 }
