@@ -3,6 +3,7 @@ import ApplicationServices
 import Carbon.HIToolbox
 import Cocoa
 import SottoCore
+import SottoModels
 
 /// Sotto: hold the key (Left Control unless changed) and talk, release, and the words land at the cursor (ADR 0083, slice 02).
 ///
