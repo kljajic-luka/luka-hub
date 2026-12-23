@@ -10,6 +10,12 @@
  *   npm run sotto:golden -- --accept  record this version as the accepted one
  *   npm run sotto:golden -- --model <id> [--accept]
  *                                     score another model, so the menu may offer it
+ *   npm run sotto:golden -- --takebacks
+ *                                     score the words he takes back on the built-in model: the 40
+ *                                     lines of slice 08, the 60 with a soft cue and the second set
+ *                                     of 70 that the review asked for. No CLI, no login
+ *   npm run sotto:golden -- --takebacks --tuning [--show]
+ *                                     the tuning lines instead, which no gate counts
  *
  * It uses the Claude profile chosen in Sotto's menu, so it runs on a Mac where Sotto is set up,
  * not in CI. CI checks only that the accepted version is the one in the code
@@ -26,6 +32,10 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const core = path.join(here, "..", "apps", "sotto", "Sources", "SottoCore");
 export const CASES = path.join(here, "sotto", "golden.json");
 export const ACCEPTED = path.join(here, "sotto", "golden-accepted.json");
+/** The words he takes back: the gate of slice 08 and the soft cues of slice 12. */
+export const TAKEBACKS = ["golden-takebacks.json", "golden-soft-cues.json", "golden-soft-cues-2.json"].map((file) => path.join(here, "sotto", file));
+/** Lines to tune the soft cues on. Never the ones that score them. */
+export const TUNING_LINES = path.join(here, "sotto", "tuning-soft-cues.json");
 /** The other models that passed, for the menu's list (`EngineModels.swift`). */
 export const MODELS = path.join(here, "sotto", "golden-models.json");
 /** A model's answer varies a little from run to run: one case in ten may miss. */
@@ -107,8 +117,13 @@ async function main(args) {
   if (built.status !== 0) throw new Error(`Sotto did not build:\n${(built.stdout + built.stderr).split("\n").filter((line) => line.includes("error")).slice(0, 5).join("\n")}`);
   const bin = path.join(pkg, ".build", "release", "Sotto");
   if (args.includes("--takebacks")) {
-    const scored = spawnSync(bin, ["--golden", path.join(here, "sotto", "golden-takebacks.json")], { stdio: "inherit", timeout: 90_000 });
-    process.exitCode = scored.status ?? 1;
+    const show = args.includes("--show") ? ["--show"] : [];
+    // Both sets run even when the first one fails: a run says everything it measured.
+    for (const file of args.includes("--tuning") ? [TUNING_LINES] : TAKEBACKS) {
+      console.log(path.basename(file));
+      const scored = spawnSync(bin, ["--golden", file, ...show], { stdio: "inherit", timeout: 180_000 });
+      if (scored.status !== 0) process.exitCode = scored.status ?? 1;
+    }
     return;
   }
   const out = spawnSync(bin, ["--golden", CASES, ...(args.includes("--show") ? ["--show"] : []), ...(model ? ["--model", model] : [])], { encoding: "utf8", timeout: 1_800_000 });

@@ -33,6 +33,13 @@ public enum TakeBack {
     return true
   }
 
+  /// Whether the built-in model is asked at all. A take with no cue goes on with no wait.
+  /// `detected` finds the phrases that nearly always take something back, `SoftCue` the words
+  /// that sometimes do.
+  public static func wakes(_ text: String, spellings: [String] = []) -> Bool {
+    detected(text) || !SoftCue.found(in: text, spellings: spellings).isEmpty
+  }
+
   // Speech can put a question mark before a correction. When a short phrase
   // restarts with the same preposition, keep the original question and its stem.
   private static let restart = try! NSRegularExpression(

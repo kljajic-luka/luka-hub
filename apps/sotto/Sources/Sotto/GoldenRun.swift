@@ -1,5 +1,6 @@
 import Foundation
 import SottoCore
+import SottoModels
 
 /// `Sotto --golden <cases.json>`: runs made-up takes through the real path (the split, the deck,
 /// the mask, the CLI, the guard) and scores what comes back. `npm run sotto:golden` wraps it and
@@ -102,7 +103,9 @@ enum GoldenRun {
     guard !TakeBack.detected("She said no no actually that was fine."), !TakeBack.detected("They said no no yesterday.") else { exit(65) }
     checkConfirmation()
     TakeBackModel.warm()
-    try? await Task.sleep(for: .seconds(1))
+    // As in the app, where the first take comes long after the start. A second was too short for
+    // the first line on a busy Mac.
+    try? await Task.sleep(for: .seconds(4))
     var times = [Int]()
     var right = 0, unchanged = 0
     for pair in cases.correct {
@@ -119,6 +122,51 @@ enum GoldenRun {
     exit(right >= 18 && unchanged == 20 ? 0 : 1)
   }
 
+  /// The soft cues (slice 12): "correct" lines lose what was taken back, "keep" lines use a cue
+  /// word plainly. The gate asks for every plain line as it was and 26 of 30 corrections. The
+  /// second set, written after the review, asks the same of its plain lines and only reports its
+  /// corrections: one that is missed lands as he said it. The tuning file has no gate.
+  private static func scoreSoftCues(_ path: String, show: Bool) async {
+    struct Cases: Decodable {
+      let correct: [[String]]
+      let keep: [String]
+    }
+    guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)),
+      let cases = try? JSONDecoder().decode(Cases.self, from: data),
+      cases.correct.allSatisfy({ $0.count == 2 && TakeBack.checked($0[1], original: $0[0]) == $0[1] }) else { exit(66) }
+    let tuning = path.hasSuffix("/tuning-soft-cues.json")
+    let second = path.hasSuffix("/golden-soft-cues-2.json")
+    guard tuning || (cases.correct.count == 30 && cases.keep.count == (second ? 40 : 30)) else { exit(66) }
+    TakeBackModel.warm()
+    try? await Task.sleep(for: .seconds(4))
+    var times = [Int]()
+    var right = 0, unchanged = 0, asked = 0
+    for (index, line) in (cases.correct + cases.keep.map { [$0, $0] }).enumerated() {
+      let plain = index >= cases.correct.count
+      if TakeBack.wakes(line[0]) { asked += 1 }
+      let start = ProcessInfo.processInfo.systemUptime
+      let result = await TakeBackModel.edit(line[0], spellings: [])
+      if TakeBack.wakes(line[0]) {
+        times.append(Int((ProcessInfo.processInfo.systemUptime - start) * 1000))
+        // Two takes never come in the same instant: the next session gets ready in between.
+        try? await Task.sleep(for: .milliseconds(400))
+      }
+      if result == line[1] {
+        if plain { unchanged += 1 } else { right += 1 }
+      } else {
+        var miss: [String: Any] = ["miss": plain ? index - cases.correct.count + 1 : index + 1, "plain": plain, "asSaid": result == line[0]]
+        if show { miss["result"] = result }
+        emit(miss)
+      }
+    }
+    times.sort()
+    emit([
+      "correct": right, "of": cases.correct.count, "unchanged": unchanged, "plainLines": cases.keep.count, "asked": asked,
+      "medianMs": times.isEmpty ? 0 : times[times.count / 2], "maxMs": times.last ?? 0
+    ])
+    exit(tuning || ((second || right >= 26) && unchanged == cases.keep.count) ? 0 : 1)
+  }
+
   private static func emit(_ fields: [String: Any]) {
     let data = (try? JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys])) ?? Data("{}".utf8)
     FileHandle.standardOutput.write(data + Data("\n".utf8))
@@ -128,6 +176,10 @@ enum GoldenRun {
   static func run(path: String, show: Bool, model: String? = nil) -> Never {
     if path.hasSuffix("/golden-takebacks.json") {
       Task { await scoreEdits(path) }
+      dispatchMain()
+    }
+    if path.hasSuffix("-soft-cues.json") || path.hasSuffix("-soft-cues-2.json") {
+      Task { await scoreSoftCues(path, show: show) }
       dispatchMain()
     }
     // A made-up token, built here so that no file in the repository looks like a real key.

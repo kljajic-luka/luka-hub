@@ -844,17 +844,20 @@ describe("Sotto take-backs (ADR 0085)", () => {
   it("guards the local edit before splitting, and prunes the original with the audio", () => {
     const read = (file: string) => withoutComments(fs.readFileSync(path.join(sources, file + ".swift"), "utf8"));
     const app = read("Sotto/App");
-    const model = read("Sotto/TakeBackModel");
+    const model = read("SottoModels/TakeBackModel");
     const store = read("SottoCore/TakeStore");
     expect(app).toMatch(/TakeBackModel\.edit\(original,[\s\S]*?Directions\.split\(text,/);
     expect(model).toContain("SystemLanguageModel.default.isAvailable");
-    expect(model).toMatch(/TakeBack\.detected\(text\)[\s\S]*?LocalEditor.shared.answer/);
-    const guarded = (source: string) => source.match(/output\.yield\(.*/g);
-    expect(guarded(model)).toEqual([
-      "output.yield(TakeBack.checked(scope.prefix + scope.input, original: text, spellings: spellings))",
-      "output.yield(TakeBack.checked(joined, original: text, spellings: spellings))",
-    ]);
-    expect(guarded(model.replace("TakeBack.checked(joined, original: text, spellings: spellings)", "joined"))).not.toEqual(guarded(model));
+    expect(model).toMatch(/TakeBack\.wakes\(text, spellings: spellings\) else \{ return text \}[\s\S]*?LocalEditor\.takeBacks\.answer/);
+    // Every text the model had a part in is his own words with some removed, or it does not land.
+    const unguarded = (source: string) => {
+      const edit = source.split("static func edit(")[1].split("private actor LocalEditor")[0];
+      return [...edit.matchAll(/^\s*(?:current|let settled) = (.*)$/gm)].map((m) => m[1]).filter((value) => !value.includes("TakeBack.checked(") && value !== "settled");
+    };
+    expect(model.match(/output\.yield\(.*/g)).toEqual(["output.yield(current)", "output.yield(current)"]);
+    expect(unguarded(model)).toEqual([]);
+    expect(unguarded(model.replace("TakeBack.checked(edited, original: text, spellings: spellings)", "edited"))).toEqual(["edited"]);
+    expect(unguarded(model.replace(/\.map \{ TakeBack\.checked\([^}]*\}/, ""))).toHaveLength(1);
     expect(store).toMatch(/numbers\.kept = nil\s+numbers\.original = nil/);
     expect(app).toContain('action("    Copy original", #selector(copyTake(_:)), original)');
   });

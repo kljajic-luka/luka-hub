@@ -3,6 +3,7 @@ import ApplicationServices
 import Carbon.HIToolbox
 import Cocoa
 import SottoCore
+import SottoModels
 
 /// Sotto: hold the key (Left Control unless changed) and talk, release, and the words land at the cursor (ADR 0083, slice 02).
 ///
@@ -182,6 +183,9 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         cue.aim(at: focus.caret, on: focus.screen)
         refreshCue()
         Task { [speech] in await speech.warm() }
+        // macOS puts the built-in model away after some quiet minutes. Waking it now, while he talks,
+        // keeps a correction inside its deadline.
+        TakeBackModel.warm()
         cueTimer?.invalidate()
         cueTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in self?.refreshCue() }
       case .lock:
