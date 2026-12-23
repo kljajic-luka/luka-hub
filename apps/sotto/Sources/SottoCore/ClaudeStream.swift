@@ -22,7 +22,7 @@ public struct EngineStart: Equatable, Sendable {
   }
 }
 
-/// Tokens of the main loop, as the result line counts them.
+/// Tokens of the whole run, over every model it used, as the result line counts them.
 public struct EngineUsage: Equatable, Sendable {
   public let inputTokens: Int
   public let outputTokens: Int
@@ -311,11 +311,23 @@ public enum ClaudeStream {
     }
   }
 
+  /// What stands in for tools this parser could not read. No run is ever given a tool of
+  /// this name, so the first-line check refuses the run.
+  static let unreadTool = "?"
+
   private static func start(_ line: [String: Any]) -> EngineStart {
-    EngineStart(
+    // Only a list of names can say "these tools and no others". A line without the list, or
+    // with entries in another shape, does not say "no tools": it says nothing this parser can
+    // check, and what cannot be checked is refused. The same goes for the servers.
+    var tools = [unreadTool]
+    if let listed = line["tools"] as? [Any] {
+      let names = listed.compactMap { $0 as? String }
+      if names.count == listed.count { tools = names }
+    }
+    return EngineStart(
       model: line["model"] as? String ?? "",
-      tools: (line["tools"] as? [Any] ?? []).compactMap { $0 as? String },
-      mcpServers: (line["mcp_servers"] as? [Any])?.count ?? 0,
+      tools: tools,
+      mcpServers: (line["mcp_servers"] as? [Any])?.count ?? 1,
       apiKeySource: line["apiKeySource"] as? String ?? ""
     )
   }
@@ -417,8 +429,25 @@ public enum ClaudeStream {
     return .rateLimit(utilization: utilization, resetsAt: resets.map { Date(timeIntervalSince1970: $0) })
   }
 
+  /// Tokens over every model the run used. Reading a page runs a second, smaller model, and
+  /// the line's own "usage" holds one request of the first model only, so a research run
+  /// would be logged at a fraction of what it took from the window.
+  private static func usage(_ line: [String: Any]) -> EngineUsage {
+    let models = (line["modelUsage"] as? [String: Any] ?? [:]).values.compactMap { $0 as? [String: Any] }
+    guard !models.isEmpty else {
+      let usage = line["usage"] as? [String: Any] ?? [:]
+      return EngineUsage(
+        inputTokens: int(usage["input_tokens"]) ?? 0,
+        outputTokens: int(usage["output_tokens"]) ?? 0,
+        cacheReadTokens: int(usage["cache_read_input_tokens"]) ?? 0,
+        cacheCreationTokens: int(usage["cache_creation_input_tokens"]) ?? 0
+      )
+    }
+    func sum(_ key: String) -> Int { models.reduce(0) { $0 + (int($1[key]) ?? 0) } }
+    return EngineUsage(inputTokens: sum("inputTokens"), outputTokens: sum("outputTokens"), cacheReadTokens: sum("cacheReadInputTokens"), cacheCreationTokens: sum("cacheCreationInputTokens"))
+  }
+
   private static func finish(_ line: [String: Any]) -> EngineFinish {
-    let usage = line["usage"] as? [String: Any] ?? [:]
     let subtype = line["subtype"] as? String
     return EngineFinish(
       // Without the flag, only a subtype that names an error makes one.
@@ -427,12 +456,7 @@ public enum ClaudeStream {
       durationMs: int(line["duration_ms"]) ?? 0,
       apiDurationMs: int(line["duration_api_ms"]) ?? 0,
       turns: int(line["num_turns"]) ?? 0,
-      usage: EngineUsage(
-        inputTokens: int(usage["input_tokens"]) ?? 0,
-        outputTokens: int(usage["output_tokens"]) ?? 0,
-        cacheReadTokens: int(usage["cache_read_input_tokens"]) ?? 0,
-        cacheCreationTokens: int(usage["cache_creation_input_tokens"]) ?? 0
-      ),
+      usage: usage(line),
       terminalReason: line["terminal_reason"] as? String,
       apiErrorStatus: int(line["api_error_status"]),
       permissionDenials: (line["permission_denials"] as? [Any])?.count ?? 0

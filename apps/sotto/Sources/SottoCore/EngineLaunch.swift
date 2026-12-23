@@ -134,3 +134,42 @@ public enum EngineLaunch {
     return ["\(home)/.local/bin/claude", "/opt/homebrew/bin/claude", "/usr/local/bin/claude"]
   }
 }
+
+/// Watches the events of one run in order and says when the run must be stopped.
+///
+/// The first line is where the CLI says which tools it loaded and how it signed in. A run is
+/// let work only after that line was read and found right. A CLI that changed its first line,
+/// or sent none, is therefore refused and not waved through: what cannot be checked does not
+/// land.
+public struct RunWatch {
+  public let tools: EngineTools
+  private var started = false
+
+  public init(tools: EngineTools) {
+    self.tools = tools
+  }
+
+  /// No first line was read. Nothing such a run wrote is taken as an answer.
+  public var unchecked: Bool { !started }
+
+  /// Why the run must be stopped after this event, or nil when it may go on.
+  public mutating func refusal(after event: EngineEvent) -> CardFailure? {
+    switch event {
+    case .started(let start):
+      started = true
+      return EngineLaunch.refusal(of: start, given: tools)
+    case .requesting, .rateLimit:
+      // A status line. It says nothing the run did.
+      return nil
+    case .toolStarted(_, let name), .toolCalled(_, let name, _, _):
+      // A tool the run was not given, whatever its first line said.
+      return started && tools.names.contains(name) ? nil : .wrongTools
+    case .finished(let finish) where finish.isError:
+      // A run that failed before it said how it started has done nothing. Its own error is
+      // the better thing to show.
+      return nil
+    case .textDelta, .messageText, .searchReturned, .pageRead, .toolFailed, .finished:
+      return started ? nil : .wrongTools
+    }
+  }
+}

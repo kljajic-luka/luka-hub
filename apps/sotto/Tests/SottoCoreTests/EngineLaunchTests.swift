@@ -168,4 +168,36 @@ final class EngineLaunchTests: XCTestCase {
     XCTAssertEqual(EngineLaunch.binaryCandidates(setting: "", home: "/Users/someone").first, "/Users/someone/.local/bin/claude")
     XCTAssertEqual(EngineLaunch.binaryCandidates(setting: "claude", home: "/Users/someone").count, 3, "a bare name is not searched on a path somebody else set")
   }
+
+  func testARunThatWorksBeforeItsFirstLineWasCheckedIsRefused() {
+    let start = EngineStart(model: "m", tools: [], mcpServers: 0, apiKeySource: "none")
+    let call = EngineEvent.toolCalled(id: "t", name: "Bash", query: nil, url: nil)
+    // In order: the first line, then the work.
+    var watch = RunWatch(tools: .none)
+    XCTAssertNil(watch.refusal(after: .requesting))
+    XCTAssertNil(watch.refusal(after: .started(start)))
+    XCTAssertNil(watch.refusal(after: .textDelta("ok")))
+    XCTAssertFalse(watch.unchecked)
+    // No first line at all: nothing the run writes is taken.
+    for work in [EngineEvent.textDelta("hello"), .messageText("hello"), .toolStarted(id: "t", name: "Bash"), call, .finished(EngineFinish(isError: false, text: "hello", durationMs: 1, apiDurationMs: 1, turns: 1, usage: EngineUsage(inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0), terminalReason: nil, apiErrorStatus: nil, permissionDenials: 0))] {
+      var blind = RunWatch(tools: .none)
+      XCTAssertNil(blind.refusal(after: .requesting), "a status line is not work")
+      XCTAssertNil(blind.refusal(after: .rateLimit(utilization: 0.1, resetsAt: nil)))
+      XCTAssertEqual(blind.refusal(after: work), .wrongTools, "\(work)")
+      XCTAssertTrue(blind.unchecked)
+    }
+    XCTAssertTrue(RunWatch(tools: .none).unchecked, "a run that never said how it started was never checked")
+    // A tool the run was not given, named after a first line that looked right.
+    var web = RunWatch(tools: .web)
+    XCTAssertNil(web.refusal(after: .started(EngineStart(model: "m", tools: ["WebSearch", "WebFetch"], mcpServers: 0, apiKeySource: "none"))))
+    XCTAssertNil(web.refusal(after: .toolStarted(id: "a", name: "WebSearch")))
+    XCTAssertNil(web.refusal(after: .toolCalled(id: "b", name: "WebFetch", query: nil, url: "x")))
+    XCTAssertEqual(web.refusal(after: call), .wrongTools)
+    var none = RunWatch(tools: .none)
+    _ = none.refusal(after: .started(start))
+    XCTAssertEqual(none.refusal(after: .toolStarted(id: "a", name: "WebSearch")), .wrongTools, "a rewrite has no tool at all")
+    // The first line itself still decides as before.
+    var paid = RunWatch(tools: .none)
+    XCTAssertEqual(paid.refusal(after: .started(EngineStart(model: "m", tools: [], mcpServers: 0, apiKeySource: "ANTHROPIC_API_KEY"))), .paidKey)
+  }
 }

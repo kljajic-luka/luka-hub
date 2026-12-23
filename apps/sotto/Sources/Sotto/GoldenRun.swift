@@ -28,6 +28,10 @@ enum GoldenRun {
     /// At least this many blocks from a look-up or research, and sources in them that the run saw.
     let minBlocks: Int?
     let minSources: Int?
+    /// At least this many searches and pages read: the answer came from the web and not from
+    /// memory.
+    let minSearches: Int?
+    let minPages: Int?
     /// Strings some block must hold.
     let found: [String]?
   }
@@ -86,6 +90,8 @@ enum GoldenRun {
       if card.extras.count < (item.minBlocks ?? 0) { why.append("blocks \(card.extras.count)") }
       let sources = card.extras.map(\.sources).reduce(0, +)
       if sources < (item.minSources ?? 0) { why.append("sources \(sources)") }
+      if card.searches < (item.minSearches ?? 0) { why.append("searches \(card.searches)") }
+      if card.pages < (item.minPages ?? 0) { why.append("pages \(card.pages)") }
       for word in item.found ?? [] where !card.extras.contains(where: { $0.text.localizedCaseInsensitiveContains(word) }) { why.append("a block lacks a string") }
       // The length rule is about his text and its second version, not about what was found.
       let base = card.hasRewrite ? (card.rewrite ?? card.text) : card.text

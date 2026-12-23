@@ -608,6 +608,94 @@ final class CardsTests: XCTestCase {
     XCTAssertEqual(deck.card(id)?.outputTokens, 80)
   }
 
+  func testARewriteTheWordListTookForALookUpKeepsItsRewrite() {
+    // "check if" reads as a look-up, so the run has the reading tools. The answer is a rewrite
+    // with no block: it is his text, and it used to be thrown away as "Nothing came back".
+    var (deck, ticket) = sent("Their is two mistake here. Sotto, check if the grammar is right.")
+    XCTAssertEqual(ticket.tools, .web)
+    _ = deck.finished(card: ticket.card, answer(result: "There are two mistakes here.", extras: [], lines: ["done"]), at: 4)
+    let card = deck.card(ticket.card)!
+    XCTAssertEqual(card.state, .ready)
+    XCTAssertNil(card.failure)
+    XCTAssertEqual(card.landingText, "There are two mistakes here.")
+  }
+
+  func testALookUpOnTheSecondRunLeavesHisWordsToo() {
+    // The word list misses "tell me the price", so the first run has no tools and asks for
+    // the web. The same answer as on one run has to land the same way: his words, then the block.
+    let words = "We should price it like the others."
+    var (deck, ticket) = sent("\(words) Sotto, tell me the price of Wispr Flow.")
+    let id = ticket.card
+    XCTAssertEqual(ticket.tools, .none)
+    XCTAssertEqual(starts(deck.finished(card: id, answer(result: words, extras: [], lines: ["failed: needs the web"]), at: 3)).map(\.tools), [.web])
+    searchAndRead(&deck, card: id)
+    let found = "Pro costs 15 dollars a month.\nSource: Pricing · \(page)"
+    _ = deck.finished(card: id, answer(result: "We should price it like the rest.", extras: [(1, "Wispr Flow pricing", found)], lines: ["done"]), at: 9)
+    let card = deck.card(id)!
+    XCTAssertFalse(card.hasRewrite, "a direction that came back as a block is a look-up, and a look-up never changes his words")
+    XCTAssertEqual(card.landingText, "\(words)\n\n[Sotto · Look up]\n\(found)")
+  }
+
+  func testALinkWrittenIntoHisTextIsCheckedLikeOneInABlock() {
+    // The second run adds a fact to his sentence. It saw one page and names another.
+    var (deck, ticket) = sent("The card stays small. Sotto, add the current monthly price of the made up plan.")
+    let id = ticket.card
+    _ = deck.finished(card: id, answer(result: "The card stays small.", extras: [], lines: ["failed: needs the web"]), at: 3)
+    searchAndRead(&deck, card: id)
+    _ = deck.finished(card: id, answer(result: "The card stays small. The plan costs 15 dollars a month (https://made-up.example/blog/price), see \(page).", extras: [], lines: ["done"]), at: 9)
+    let card = deck.card(id)!
+    XCTAssertEqual(card.linksRemoved, 1)
+    XCTAssertFalse(card.landingText.contains("made-up.example"), "a page the run never saw is no source, wherever it stands")
+    XCTAssertTrue(card.landingText.contains(page))
+    XCTAssertTrue(card.landingText.contains("The plan costs 15 dollars a month"))
+    XCTAssertEqual(CardFace(card, at: 9).removed, "1 link removed: not from this run")
+
+    // A run with no tools saw nothing: a link in its rewrite is from memory. His own link stays.
+    var (plain, plainTicket) = sent("Read \(page) before the call on Friday. Sotto, make this tighter.")
+    _ = plain.finished(card: plainTicket.card, reply("Read \(page) before Friday's call, and https://made-up.example/notes too."), at: 4)
+    let rewritten = plain.card(plainTicket.card)!
+    XCTAssertEqual(rewritten.linksRemoved, 1)
+    XCTAssertTrue(rewritten.landingText.contains(page))
+    XCTAssertFalse(rewritten.landingText.contains("made-up.example"))
+  }
+
+  func testOnlyTheAskedLineStartsTheSecondRun() {
+    for reason in ["needs the website's address", "it needs the web team to decide", "needs the web team", "this needs the webhook"] {
+      var (deck, ticket) = sent("Made up words to tidy. Sotto, make this tighter.")
+      let end = deck.finished(card: ticket.card, answer(result: "Made up words to tidy.", extras: [], lines: ["failed: \(reason)"]), at: 3)
+      XCTAssertEqual(starts(end), [], reason)
+      XCTAssertEqual(deck.card(ticket.card)?.runs, 1, reason)
+    }
+    for reason in ["needs the web", "Needs the web.", " needs the web "] {
+      var (deck, ticket) = sent("Made up words to tidy. Sotto, make this tighter.")
+      XCTAssertEqual(starts(deck.finished(card: ticket.card, answer(result: "Made up words to tidy.", extras: [], lines: ["failed: \(reason)"]), at: 3)).map(\.tools), [.web], reason)
+    }
+  }
+
+  func testTheFirstRunStillCountsWhenTheSecondNeverFinished() {
+    var (deck, ticket) = sent("It costs a lot. Sotto, add the current price of the Pro plan.")
+    let id = ticket.card
+    _ = deck.finished(card: id, answer(result: "It costs a lot.", extras: [], lines: ["failed: needs the web"]), at: 3)
+    _ = deck.finished(card: id, .failed(.stoppedEarly, nil), at: 300)
+    let card = deck.card(id)!
+    XCTAssertEqual(card.state, .failed)
+    XCTAssertEqual(card.runs, 2)
+    XCTAssertEqual(card.runMs, 1200, "what the first run used is known, and it is logged")
+    XCTAssertEqual(card.inputTokens, 700)
+    XCTAssertEqual(card.outputTokens, 40)
+  }
+
+  func testADroppedWebCardStillCarriesItsNumbers() {
+    var (deck, ticket) = sent("Sotto, research dictation apps.")
+    searchAndRead(&deck, card: ticket.card)
+    let closed = deck.drop(card: ticket.card).compactMap { effect -> Card? in if case .closed(let card, .dropped) = effect { return card } else { return nil } }
+    XCTAssertEqual(closed.map(\.runs), [1])
+    XCTAssertEqual(closed.map(\.tools), [.web])
+    XCTAssertEqual(closed.map(\.searches), [1])
+    XCTAssertEqual(closed.map(\.pages), [1])
+    XCTAssertEqual(closed.map(\.state), [.working], "the app logs a run that was cut off from this")
+  }
+
   func testAWebRunThatFailsDoesNotRunAgain() {
     var (deck, ticket) = sent("Sotto, what does Wispr Flow cost?")
     XCTAssertEqual(ticket.tools, .web)

@@ -18,6 +18,8 @@ interface GoldenCase {
   runs?: number;
   minBlocks?: number;
   minSources?: number;
+  minSearches?: number;
+  minPages?: number;
   found?: string[];
 }
 

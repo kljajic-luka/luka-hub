@@ -99,29 +99,62 @@ public enum Directions {
     return row[b.count]
   }
 
-  /// Words that ask for the web wherever they stand in a direction.
-  static let webWords: Set<String> = ["research", "search", "google", "lookup", "source", "sources", "cite", "citation", "citations", "online", "web", "internet", "latest", "newest"]
-  static let webPhrases = ["look up", "look it up", "look this up", "look that up", "look into", "find out", "check what", "check if", "check whether", "check how", "check when", "check who", "fact check", "back this", "back it up", "back that"]
+  /// Verbs that ask for the web: with one of these, the direction is a look-up or research.
+  static let webVerbs: Set<String> = ["research", "search", "google", "lookup", "cite"]
+  /// Words that point at the web, but also name ordinary things ("the web team", "the latest
+  /// build", "open source"). They count only when the direction does not shape the text.
+  static let webWords: Set<String> = ["source", "sources", "citation", "citations", "online", "web", "internet", "latest", "newest"]
+  static let webPhrases = ["look up", "look it up", "look this up", "look that up", "look into", "find out", "check what", "check if", "check whether", "check how", "check when", "check who", "fact check", "back this up", "back it up", "back that up"]
+  /// A direction that begins with one of these changes his text. What it names along the way
+  /// ("for the web team", "like the latest notes") is the subject, not an ask to go and look.
+  static let shaping: Set<String> = [
+    "make", "turn", "put", "write", "rewrite", "reword", "rephrase", "fix", "correct", "clean", "tidy", "polish", "shorten", "tighten", "trim", "cut",
+    "condense", "summarize", "summarise", "expand", "elaborate", "extend", "translate", "convert", "change", "format", "reformat", "structure",
+    "organize", "organise", "list", "number", "bullet", "remove", "delete", "drop", "replace", "swap", "keep", "leave", "say", "bring", "draft", "compose"
+  ]
+  /// "A prompt for Codex to research the crash" is a text to write. The agent does the research.
+  static let promptPhrases = ["a prompt", "prompt for", "prompt to"]
+  /// Words a direction may open with before it gets to its verb.
+  static let openers: Set<String> = ["please", "can", "could", "would", "will", "you", "just", "now", "also", "kindly", "go", "let's", "lets"]
+  /// After a question word these make a suggestion about the text, not a question to answer:
+  /// "how about a list", "what if this was shorter", "why not make it tighter".
+  static let suggesting: Set<String> = ["about", "if", "not", "don't", "dont"]
 
   private static func words(of said: String) -> [String] {
     said.lowercased().replacingOccurrences(of: "’", with: "'").split(whereSeparator: { !$0.isLetter && $0 != "'" }).map(String.init)
   }
 
+  private static func holds(_ words: [String], anyOf phrases: [String]) -> Bool {
+    let spaced = " " + words.joined(separator: " ") + " "
+    return phrases.contains { spaced.contains(" \($0) ") }
+  }
+
   /// Whether a direction needs the web, from its own words. Code decides this, not the engine,
   /// because it decides which tools the run is started with. A direction this rule misses
-  /// still works: the engine says it needs the web and the deck runs the take once more.
+  /// still works: the engine says it needs the web and the deck runs the take once more. One
+  /// it takes for a look-up by mistake still lands its rewrite: the deck goes by what came back.
   public static func needsWeb(_ said: String) -> Bool {
     let words = words(of: said)
+    guard !holds(words, anyOf: promptPhrases) else { return false }
+    // "Make this tighter and look up the price" asks twice. Each ask is read on its own.
+    return words.split(whereSeparator: { $0 == "and" || $0 == "then" }).contains { asksForTheWeb(Array($0)) }
+  }
+
+  private static func asksForTheWeb(_ clause: [String]) -> Bool {
+    var words = Array(clause.drop(while: openers.contains))
     guard let first = words.first else { return false }
-    if asking.contains(first) { return true }
-    if !webWords.isDisjoint(with: words) { return true }
-    let spaced = words.joined(separator: " ")
-    return webPhrases.contains { spaced.contains($0) }
+    if asking.contains(first) {
+      guard words.count > 1, suggesting.contains(words[1]) else { return true }
+      words = Array(words.dropFirst(2).drop(while: openers.contains))
+    }
+    if holds(words, anyOf: webPhrases) { return true }
+    guard let verb = words.first, !shaping.contains(verb) else { return false }
+    return !webVerbs.isDisjoint(with: words) || !webWords.isDisjoint(with: words)
   }
 
   static func isResearch(_ said: String) -> Bool {
     let words = words(of: said)
-    return words.contains("research") || words.contains("sources") || words.joined(separator: " ").contains("back this")
+    return words.contains("research") || words.contains("sources") || holds(words, anyOf: ["back this", "back it up", "back that up"])
   }
 
   /// The spellings code accepts for the name: the name itself and the one-word spellings the

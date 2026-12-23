@@ -468,9 +468,14 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // has still left the Mac, and the log has to say so.
         if startRun(ticket), let take = deck.card(ticket.card)?.take {
           let model = Settings.engine.model
+          let web = ticket.tools == .web
           store.change(take) {
             $0.engine = "claude"
             $0.engineModel = model
+            // Counted here for the same reason: a run that is dropped or cut off used the
+            // window too, and a run that never started is not a run.
+            $0.runs = ($0.runs ?? 0) + 1
+            $0.web = ($0.web ?? false) || web
           }
         }
       case .stop(let card):
@@ -491,6 +496,7 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             $0.outcome = .dropped
             $0.dropMs = sinceRelease
           }
+          if card.state == .working { logCut(card) }
         case .folded:
           // The list keeps what the card would have landed, so a rewrite nobody landed in ten
           // minutes is still there to copy.
@@ -524,12 +530,13 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   /// The run's numbers for the log: counts and times, never words.
   private func logRun(_ card: Card) {
     let ready = cardReleased[card.id].map { Int((now - $0) * 1000) }
+    let since = card.sentAt.map { Int((now - $0) * 1000) }
     store.change(card.take) {
-      $0.runMs = card.runMs
+      // A run with no result line (stopped, timed out) has no count of its own: the time
+      // since the text was sent stands in. A run that never started has no time at all.
+      $0.runMs = card.finish != nil ? card.runMs : ($0.runs ?? 0) > 0 ? since : nil
       $0.inputTokens = card.inputTokens
       $0.outputTokens = card.outputTokens
-      $0.runs = card.runs
-      $0.web = card.tools == .web
       $0.searches = card.searches
       $0.pagesRead = card.pages
       $0.extras = card.extras.count
@@ -537,7 +544,29 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
       $0.failedDirections = card.failedDirections
       $0.guardLosses = card.lostCount
       $0.readyMs = ready
-      if case .engine(let failure)? = card.failure { $0.runFailure = Self.word(for: failure) } else if card.failure != nil { $0.runFailure = "notStarted" }
+      switch card.failure {
+      case .engine(let failure)?: $0.runFailure = Self.word(for: failure)
+      // These two runs did start and got the text before Sotto stopped them.
+      case .wrongTools?: $0.runFailure = "wrongTools"
+      case .paidKey?: $0.runFailure = "paidKey"
+      case .noProfile?, .noCLI?, .badSetting?: $0.runFailure = "notStarted"
+      case nil: break
+      }
+    }
+  }
+
+  /// The numbers of a run that was cut off: a card dropped while it worked, or Sotto quit.
+  /// No result line came, so the time is the time since the text was sent, and the tokens are
+  /// those of a first run that had ended.
+  private func logCut(_ card: Card) {
+    let since = card.sentAt.map { Int((now - $0) * 1000) }
+    store.change(card.take) {
+      guard ($0.runs ?? 0) > 0 else { return }
+      $0.runMs = since
+      $0.inputTokens = card.inputTokens
+      $0.outputTokens = card.outputTokens
+      $0.searches = card.searches
+      $0.pagesRead = card.pages
     }
   }
 
@@ -558,7 +587,14 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let focus = Inserter.focus()
     let landing = Landing.text(text, after: focus.before)
     guard !landing.isEmpty, let method = Inserter.insert(landing, into: focus) else {
-      store.change(card.take) { $0.app = focus.appName }
+      // The row says so like a plain take's does, and keeps what would have landed: the card
+      // never folds from here, so the list is where the result outlives a quit.
+      let kept = card.landsFromEngine ? card.landingText : ""
+      store.change(card.take) {
+        $0.app = focus.appName
+        $0.outcome = .nowhereToType
+        if !kept.isEmpty { $0.text = kept }
+      }
       run(deck.nowhereToType(card: id))
       return
     }
@@ -758,6 +794,19 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   func applicationWillTerminate(_ notification: Notification) {
+    // Quitting loses no result and no number: a card with something of the engine's goes to
+    // the list as a folded one does, and a run that is cut off is logged as far as it got.
+    for card in deck.cards {
+      if card.landsFromEngine {
+        let kept = card.landingText
+        store.change(card.take) {
+          $0.outcome = .folded
+          $0.text = kept
+        }
+      } else if card.state == .working {
+        logCut(card)
+      }
+    }
     claude.stopAll()
   }
 

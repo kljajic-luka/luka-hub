@@ -177,9 +177,31 @@ final class DirectionsTests: XCTestCase {
     }
     for said in [
       "make this tighter", "fix the grammar", "put this in Serbian", "make this a prompt for Codex", "make this a numbered list",
-      "can you make this shorter", "rewrite this so it sounds calm", "translate this to German", "make it sound less like a search engine wrote it".replacingOccurrences(of: "search engine", with: "robot")
+      "can you make this shorter", "rewrite this so it sounds calm", "translate this to German", "make it sound less like a search engine wrote it"
     ] {
       XCTAssertFalse(Direction(said: said).needsWeb, said)
+    }
+  }
+
+  func testADirectionThatShapesTheTextIsNoLookUpWhateverItNames() {
+    // Each of these got the web tools, and its rewrite was thrown away as a look-up's text.
+    for said in [
+      "make this look upbeat", "make this an Outlook update", "find outdated words and fix them", "bring back that formal tone",
+      "put back this sentence at the end", "make this a prompt for Codex to research the crash",
+      "make this a prompt for Codex to search the repo for dead code", "turn this into a prompt for the research agent",
+      "make this a prompt for Claude to find out why", "rewrite this for the web team", "make this sound like the latest release notes",
+      "translate this and keep open source in English", "say that this is the latest build", "how about a numbered list",
+      "what if this was tighter", "why not make this shorter", "how about making this shorter", "can you rewrite this for the web team",
+      "please make this sound like the newest docs"
+    ] {
+      XCTAssertFalse(Direction(said: said).needsWeb, said)
+    }
+    // A second ask in the same direction is read on its own.
+    for said in [
+      "make this tighter and look up the price", "make this tighter and then research the price", "rewrite this and add sources",
+      "why not look up the price", "please research Wispr Flow", "can you look up the price", "what does it cost and who makes it"
+    ] {
+      XCTAssertTrue(Direction(said: said).needsWeb, said)
     }
   }
 

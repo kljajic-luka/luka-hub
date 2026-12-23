@@ -46,6 +46,13 @@ public enum SottoPrompt {
   /// the take once more, with the two reading tools.
   public static let needsTheWeb = "needs the web"
 
+  /// Whether a direction's line is that one, and not a reason that only holds the words ("it
+  /// needs the web team to decide"). The second run sends the take again, with tools and
+  /// without a new undo window, so only the exact line starts it.
+  public static func asksForTheWeb(_ reason: String?) -> Bool {
+    (reason ?? "").lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".!").union(.whitespacesAndNewlines)) == needsTheWeb
+  }
+
   /// The message for one take. The caller masks it as a whole, so a secret spoken inside a
   /// direction is hidden as well.
   /// The marks the message and the answer are framed with. The deck hides any of them that
@@ -111,28 +118,36 @@ public struct EngineReply: Equatable {
   /// off half way would otherwise be typed over his words as a finished rewrite. Every
   /// direction then counts as failed, and the card lands his own words.
   public static func parse(_ answer: String, directions: Int) -> EngineReply {
-    // The result is cut out first, so nothing inside it can be read as a direction's line or
-    // a block, and the last result wins when the engine wrote one per direction.
-    var text = ""
+    // The blocks are set apart first. What a block holds came from the web, and a page can
+    // quote any of these tags: a result or a direction's line inside a block is the block's
+    // text and nothing else. Everything from the first block's opening to the last block's
+    // end belongs to the blocks, so a quote that closes its block early gains nothing.
     var around = answer
+    var blocks = ""
+    if let first = answer.range(of: "<extra") {
+      let last = answer.range(of: "</extra>", options: .backwards).flatMap { $0.lowerBound >= first.upperBound ? $0.upperBound : nil }
+      blocks = String(answer[first.lowerBound..<(last ?? answer.endIndex)])
+      around = String(answer[..<first.lowerBound]) + "\n" + (last.map { String(answer[$0...]) } ?? "")
+    }
+    // Then the result is cut out, so nothing inside it can be read as a direction's line, and
+    // the last result wins when the engine wrote one per direction.
+    var text = ""
     var hasResult = false
-    if let close = answer.range(of: "</result>", options: .backwards), let open = answer[..<close.lowerBound].range(of: "<result>", options: .backwards) {
-      text = answer[open.upperBound..<close.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
-      around = String(answer[..<open.lowerBound]) + "\n" + String(answer[close.upperBound...])
+    if let close = around.range(of: "</result>", options: .backwards), let open = around[..<close.lowerBound].range(of: "<result>", options: .backwards) {
+      text = around[open.upperBound..<close.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
+      around = String(around[..<open.lowerBound]) + "\n" + String(around[close.upperBound...])
       hasResult = true
     }
     var extras: [ReplyExtra] = []
     if let regex = try? NSRegularExpression(pattern: "<extra\\s+n=\"?(\\d+)\"?(?:\\s+title=\"([^\"]*)\")?\\s*>([\\s\\S]*?)</extra>") {
-      let whole = NSRange(around.startIndex..., in: around)
-      for match in regex.matches(in: around, range: whole) {
-        guard let numberRange = Range(match.range(at: 1), in: around), let textRange = Range(match.range(at: 3), in: around), let number = Int(around[numberRange]), number >= 1, number <= directions else { continue }
-        let title = Range(match.range(at: 2), in: around).map { around[$0].trimmingCharacters(in: .whitespacesAndNewlines) } ?? ""
-        let found = around[textRange].trimmingCharacters(in: .whitespacesAndNewlines)
+      for match in regex.matches(in: blocks, range: NSRange(blocks.startIndex..., in: blocks)) {
+        guard let numberRange = Range(match.range(at: 1), in: blocks), let textRange = Range(match.range(at: 3), in: blocks), let number = Int(blocks[numberRange]), number >= 1, number <= directions else { continue }
+        let title = Range(match.range(at: 2), in: blocks).map { blocks[$0].trimmingCharacters(in: .whitespacesAndNewlines) } ?? ""
+        let found = blocks[textRange].trimmingCharacters(in: .whitespacesAndNewlines)
         // One block per direction: a second one for the same direction is dropped.
         guard !found.isEmpty, !extras.contains(where: { $0.direction == number }) else { continue }
         extras.append(ReplyExtra(direction: number, title: String(title.prefix(60)), text: found))
       }
-      around = regex.stringByReplacingMatches(in: around, range: whole, withTemplate: "")
     }
     // Blocks and no result: the engine answered the question and left the text alone.
     guard hasResult || !extras.isEmpty else {

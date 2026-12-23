@@ -175,12 +175,14 @@ public struct Card: Equatable, Identifiable {
   var web: [EngineEvent] = []
 
   /// Milliseconds and tokens over every run of this card.
-  public var runMs: Int? { finish.map { $0.durationMs + (earlier?.durationMs ?? 0) } }
-  public var inputTokens: Int? { finish.map { Self.input($0) + (earlier.map(Self.input) ?? 0) } }
-  public var outputTokens: Int? { finish.map { $0.usage.outputTokens + (earlier?.usage.outputTokens ?? 0) } }
-  private static func input(_ finish: EngineFinish) -> Int {
-    finish.usage.inputTokens + finish.usage.cacheReadTokens + finish.usage.cacheCreationTokens
+  /// Nil when no run ended with a result line. A first run that asked for the web still
+  /// counts when the second one was cut off.
+  public var runMs: Int? { results.isEmpty ? nil : results.reduce(0) { $0 + $1.durationMs } }
+  public var inputTokens: Int? {
+    results.isEmpty ? nil : results.reduce(0) { $0 + $1.usage.inputTokens + $1.usage.cacheReadTokens + $1.usage.cacheCreationTokens }
   }
+  public var outputTokens: Int? { results.isEmpty ? nil : results.reduce(0) { $0 + $1.usage.outputTokens } }
+  private var results: [EngineFinish] { [earlier, finish].compactMap { $0 } }
 
   public var failedDirections: Int { outcomes.filter { !$0.done }.count }
 
@@ -478,10 +480,14 @@ public struct CardDeck {
         let reply = EngineReply.parse(answer, directions: card.directions.count)
         card.outcomes = reply.outcomes
         Self.addExtras(reply.extras, to: &card)
-        // A look-up or research never changes his words: when code started the run for those
-        // alone, whatever came back as "the text" is not used.
-        let onlyAsked = card.runs == 1 && card.directions.allSatisfy(\.needsWeb)
-        guard !onlyAsked, !reply.text.isEmpty, reply.outcomes.contains(where: \.done) else {
+        // A look-up or research never changes his words. The answer says which directions were
+        // one: those that came back as a block. When every direction that was done is one,
+        // whatever came back as "the text" is not used. Code's word list is not asked here: a
+        // rewrite it took for a look-up keeps its rewrite, and a look-up it missed (the second
+        // run) leaves his words alone like any other.
+        let done = reply.outcomes.indices.filter { reply.outcomes[$0].done }
+        let lookUpsOnly = done.allSatisfy { at in reply.extras.contains { $0.direction == at + 1 } }
+        guard !lookUpsOnly, !reply.text.isEmpty, !done.isEmpty else {
           // No second version of the text: his words, what was found, and the reasons.
           card.state = !card.extras.isEmpty || reply.outcomes.contains(where: { !$0.done }) ? .ready : .failed
           if card.state == .failed { card.failure = .engine(.emptyAnswer) }
@@ -495,8 +501,18 @@ public struct CardDeck {
         // back, so it must not land as if it were text.
         let invented = rewrite.contains(SecretsMask.tag) && !card.text.contains(SecretsMask.tag) ? 1 : 0
         card.hiddenLost = card.textPlaceholders.filter(missing.contains).count + invented
-        card.rewrite = rewrite
-        card.losses = Self.losses(original: card.text, rewrite: rewrite, directions: card.directions)
+        // A link in the text is checked like one in a block: it has to be his own, or a page
+        // this run saw. A run without tools saw nothing, so any other link is from memory.
+        let checked = SourceGuard.check(rewrite, seen: ClaudeStream.seenAddresses(in: card.web), own: card.text)
+        card.linksRemoved += checked.removed
+        // A web run that changed nothing and found nothing has nothing to show.
+        guard checked.text != card.text || !card.extras.isEmpty || card.tools == .none || reply.outcomes.contains(where: { !$0.done }) else {
+          card.state = .failed
+          card.failure = .engine(.emptyAnswer)
+          return
+        }
+        card.rewrite = checked.text
+        card.losses = Self.losses(original: card.text, rewrite: checked.text, directions: card.directions)
         card.state = .ready
       }
     }
@@ -509,7 +525,7 @@ public struct CardDeck {
       case .answer(let answer, let finish) = outcome
     else { return nil }
     let reply = EngineReply.parse(answer, directions: cards[index].directions.count)
-    guard reply.outcomes.contains(where: { !$0.done && ($0.reason ?? "").lowercased().contains(SottoPrompt.needsTheWeb) }) else { return nil }
+    guard reply.outcomes.contains(where: { !$0.done && SottoPrompt.asksForTheWeb($0.reason) }) else { return nil }
     cards[index].tools = .web
     cards[index].runs = 2
     cards[index].earlier = finish

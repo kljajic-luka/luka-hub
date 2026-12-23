@@ -24,8 +24,14 @@ final class EngineClient {
     var parser = ClaudeStreamParser()
     var events: [EngineEvent] = []
     var timeout: DispatchWorkItem?
-    /// Why Sotto stopped the run at its first line. Only the reader thread touches it.
+    /// Checks every event against the tools of the ticket. Only the reader thread touches it.
+    var watch: RunWatch
+    /// Why Sotto stopped the run. Only the reader thread touches it.
     var refusal: CardFailure?
+
+    init(tools: EngineTools) {
+      watch = RunWatch(tools: tools)
+    }
     private let lock = NSLock()
     private var stopped = false
 
@@ -40,8 +46,17 @@ final class EngineClient {
       lock.lock()
       stopped = true
       lock.unlock()
-      if process.isRunning { process.terminate() }
+      guard process.isRunning else { return }
+      process.terminate()
+      // A process that does not go when asked is ended for good a moment later, so a run
+      // Sotto stopped can never go on searching and reading.
+      let process = process
+      DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + Self.grace) {
+        if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+      }
     }
+
+    static let grace: TimeInterval = 2
   }
 
   private var runs: [Int: Run] = [:]
@@ -81,7 +96,7 @@ final class EngineClient {
     }
     try? FileManager.default.createDirectory(at: workFolder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
 
-    let run = Run()
+    let run = Run(tools: ticket.tools)
     let input = Pipe()
     let output = Pipe()
     run.process.executableURL = URL(fileURLWithPath: binary)
@@ -111,15 +126,21 @@ final class EngineClient {
         if data.isEmpty { break }
         let events = run.parser.feed(data)
         run.events += events
-        // The first line says which tools the run has and how it signed in. Wrong tools or a
-        // key billed by the token end it here, before it has asked for anything.
-        for case .started(let start) in events where run.refusal == nil {
-          if let refusal = EngineLaunch.refusal(of: start, given: ticket.tools) {
-            run.refusal = refusal
-            run.stop()
+        // The first line says which tools the run has and how it signed in. Wrong tools, a
+        // key billed by the token, or work before that line was read end the run here. The
+        // card is told at once: the stream of a run that is slow to go is not waited for.
+        for event in events where run.refusal == nil {
+          guard let refusal = run.watch.refusal(after: event) else { continue }
+          run.refusal = refusal
+          run.stop()
+          DispatchQueue.main.async {
+            guard let self, self.runs[card] === run else { return }
+            self.runs[card] = nil
+            run.timeout?.cancel()
+            self.onStartFailed?(card, refusal)
           }
         }
-        if !events.isEmpty {
+        if !events.isEmpty, run.refusal == nil {
           DispatchQueue.main.async { events.forEach { self?.onEvent?(card, $0) } }
         }
       }
@@ -131,7 +152,9 @@ final class EngineClient {
       run.events += run.parser.finish()
       let exit: Int32? = run.wasStopped || !gone || run.process.isRunning ? nil : run.process.terminationStatus
       let outcome = ClaudeStream.outcome(events: run.events, exitCode: exit)
-      let refusal = run.refusal
+      var refusal = run.refusal
+      // An answer from a run whose first line never came was checked by nobody.
+      if refusal == nil, case .answer = outcome, run.watch.unchecked { refusal = .wrongTools }
       DispatchQueue.main.async {
         run.timeout?.cancel()
         guard let self, self.runs[card] === run else { return }
@@ -145,9 +168,16 @@ final class EngineClient {
       try? input.fileHandleForWriting.write(contentsOf: message)
       try? input.fileHandleForWriting.close()
     }
-    let timeout = DispatchWorkItem { [weak run] in
-      guard let run, run.process.isRunning else { return }
+    let timeout = DispatchWorkItem { [weak self, weak run] in
+      guard let self, let run, self.runs[card] === run else { return }
       run.stop()
+      // The reader ends the card when the stream closes. If something still holds the pipe
+      // open, the card is not left working: it ends here.
+      DispatchQueue.main.asyncAfter(deadline: .now() + Run.grace + 3) { [weak self] in
+        guard let self, self.runs[card] === run else { return }
+        self.runs[card] = nil
+        self.onDone?(card, .failed(.stoppedEarly, nil))
+      }
     }
     run.timeout = timeout
     DispatchQueue.main.asyncAfter(deadline: .now() + Self.limit(for: ticket.tools), execute: timeout)
