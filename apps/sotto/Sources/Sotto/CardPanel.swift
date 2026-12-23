@@ -35,6 +35,7 @@ final class CardStackModel: ObservableObject {
   var toggleOriginal: (Int) -> Void = { _ in }
   var toggleExtra: (Int, Int) -> Void = { _, _ in }
   var insert: (Int) -> Void = { _ in }
+  var undo: (Int) -> Void = { _ in }
   var copy: (Int) -> Void = { _ in }
 }
 
@@ -58,6 +59,8 @@ private struct CardView: View {
   let card: Card
   let face: CardFace
   let front: Bool
+  /// Shift plus the key is about this card. With several cards only one of them says so.
+  let keyed: Bool
   @ObservedObject var model: CardStackModel
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.colorSchemeContrast) private var contrast
@@ -94,7 +97,7 @@ private struct CardView: View {
             .padding(.vertical, 5)
           }
         }
-        if card.state == .ready || card.state == .nowhere {
+        if card.isSettled {
           found
           result
         }
@@ -153,6 +156,7 @@ private struct CardView: View {
     switch card.state {
     case .heard: return "waveform"
     case .working: return "arrow.up.right"
+    case .landed: return "checkmark"
     case .ready: return face.attention ? "exclamationmark.triangle" : "checkmark"
     case .failed, .nowhere: return "exclamationmark.triangle"
     }
@@ -237,12 +241,18 @@ private struct CardView: View {
         .overlay(RoundedRectangle(cornerRadius: 6).stroke(card.useOriginal ? Ink.line : Ink.amber.opacity(0.7), lineWidth: 1))
         .padding(.top, 6)
       }
-      Button(card.useOriginal ? "Use rewrite" : card.lostCount > 0 ? "Restore original" : "Use original") {
-        model.toggleOriginal(card.id)
+      if card.state != .landed, !card.moving {
+        originalButton
       }
-      .buttonStyle(SmallButton())
-      .padding(.top, 6)
     }
+  }
+
+  private var originalButton: some View {
+    Button(card.useOriginal ? "Use rewrite" : card.lostCount > 0 ? "Restore original" : "Use original") {
+      model.toggleOriginal(card.id)
+    }
+    .buttonStyle(SmallButton())
+    .padding(.top, 6)
   }
 
   /// "Rewrite lost 2: 1500, not". The words are his own, read from this Mac.
@@ -283,7 +293,16 @@ private struct CardView: View {
         Image(systemName: from == "Claude" ? "arrow.up.right" : "display").font(.system(size: 10))
         Text(from)
         Spacer()
-        Button("⇧ \(Settings.key.symbol) Insert") { model.insert(card.id) }.buttonStyle(SmallButton(strong: true)).accessibilityLabel("Insert. Shift plus \(Settings.key.label).")
+        press("Insert") { model.insert(card.id) }
+      }
+      .font(.system(size: 11))
+      .foregroundStyle(Ink.row)
+    case .landed(let from, let undo):
+      HStack(spacing: 5) {
+        Image(systemName: from == "Claude" ? "arrow.up.right" : "display").font(.system(size: 10))
+        Text(from)
+        Spacer()
+        if undo { press("Undo") { model.undo(card.id) } }
       }
       .font(.system(size: 11))
       .foregroundStyle(Ink.row)
@@ -298,6 +317,13 @@ private struct CardView: View {
       .font(.system(size: 11))
       .foregroundStyle(Ink.row)
     }
+  }
+
+  /// A button that the key also presses, when the key is about this card.
+  private func press(_ title: String, _ action: @escaping () -> Void) -> some View {
+    Button(keyed ? "⇧ \(Settings.key.symbol) \(title)" : title, action: action)
+      .buttonStyle(SmallButton(strong: true))
+      .accessibilityLabel(keyed ? "\(title). Shift plus \(Settings.key.label)." : title)
   }
 
   private func line(_ symbol: String, _ text: String) -> some View {
@@ -317,7 +343,7 @@ struct CardStackView: View {
   var body: some View {
     VStack(spacing: 5) {
       ForEach(Array(model.cards.enumerated()), id: \.element.id) { index, card in
-        CardView(card: card, face: CardFace(card, at: model.now), front: index == 0, model: model)
+        CardView(card: card, face: CardFace(card, at: model.now), front: index == 0, keyed: card.id == CardDeck.keyCard(of: model.cards), model: model)
       }
     }
     .padding(2)

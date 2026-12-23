@@ -57,6 +57,27 @@ enum CardPreview {
     _ = failed.finished(card: failedID, .failed(.notSignedIn, nil), at: 3)
     out.append(("15-not-signed-in", failed, 4, false))
 
+    // Landed by itself, the small card he sees, and the same one opened. A waiting card under it
+    // does not say that the key is its own.
+    func landed(open: Bool, waiting: Bool = false) -> CardDeck {
+      let place = LandingSpot(target: InsertionTarget(process: 1, field: 1, location: 0, length: 0), count: 0, around: "", canSelect: true)
+      let quiet = HandTimes(key: -100, click: -100, modifier: -100)
+      var (deck, id) = sent()
+      if waiting { _ = deck.open(take: "preview-2", transcript: take, split: Directions.split(take), at: 1) }
+      _ = deck.tick(at: 3)
+      deck.mark(card: id, endedOn: place, releasedAt: 0)
+      let text = "Keep file list focus when the preview closes. Timeout: 1500 ms."
+      _ = deck.finished(card: id, answer(text), at: 3)
+      _ = deck.stayed(card: id, on: place, hands: quiet, at: 3)
+      _ = deck.landedByItself(card: id, undo: LandedText(process: 1, field: 1, start: 0, text: text, count: text.utf16.count, original: words, wasSelected: false), at: 3)
+      if open { deck.toggleOpen(card: id) }
+      if waiting, let second = deck.cards.last { _ = deck.finished(card: second.id, answer(text), at: 4) }
+      return deck
+    }
+    out.append(("13-landed", landed(open: false), 5, false))
+    out.append(("13-landed-open", landed(open: true), 5, false))
+    out.append(("13-landed-and-one-waiting", landed(open: false, waiting: true), 5, false))
+
     var (nowhere, nowhereID) = sent()
     _ = nowhere.finished(card: nowhereID, answer("Keep file list focus when the preview closes. Timeout: 1500 ms."), at: 3)
     _ = nowhere.nowhereToType(card: nowhereID)
@@ -105,19 +126,24 @@ enum CardPreview {
     try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
     let all = states()
     for (name, deck, now, recording) in all {
-      let model = CardStackModel()
-      model.cards = deck.visible
-      model.now = now
-      model.recording = recording
-      let host = NSHostingView(rootView: CardStackView(model: model).padding(8).background(Color(white: 0.09)))
-      let size = host.fittingSize
-      host.frame = CGRect(origin: .zero, size: size)
-      host.layoutSubtreeIfNeeded()
-      guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * 2), pixelsHigh: Int(size.height * 2), bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return 1 }
-      rep.size = size
-      host.cacheDisplay(in: host.bounds, to: rep)
-      guard let png = rep.representation(using: .png, properties: [:]) else { return 1 }
-      try? png.write(to: out.appendingPathComponent("\(name).png"))
+      // The card is dark in both appearances of macOS. The landed ones are also drawn on a
+      // light desktop, to see that the small line stands out there.
+      for light in name.hasPrefix("13-") ? [false, true] : [false] {
+        let model = CardStackModel()
+        model.cards = deck.visible
+        model.now = now
+        model.recording = recording
+        let host = NSHostingView(rootView: CardStackView(model: model).padding(8).background(Color(white: light ? 0.95 : 0.09)))
+        host.appearance = NSAppearance(named: light ? .aqua : .darkAqua)
+        let size = host.fittingSize
+        host.frame = CGRect(origin: .zero, size: size)
+        host.layoutSubtreeIfNeeded()
+        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * 2), pixelsHigh: Int(size.height * 2), bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return 1 }
+        rep.size = size
+        host.cacheDisplay(in: host.bounds, to: rep)
+        guard let png = rep.representation(using: .png, properties: [:]) else { return 1 }
+        try? png.write(to: out.appendingPathComponent("\(name)\(light ? "-light" : "").png"))
+      }
     }
     print("Wrote \(all.count) cards to \(out.path)")
     return 0

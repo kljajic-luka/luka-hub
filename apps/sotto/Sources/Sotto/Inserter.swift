@@ -137,6 +137,104 @@ enum Inserter {
     return nil
   }
 
+  // MARK: Landing by itself, and its Undo (ADR 0086 decision 6)
+
+  /// Where the cursor is in the focused field. `around` also reads the text next to it, for a
+  /// take with a direction only. With `like`, another field than that one has no identity here:
+  /// two elements can share a hash, so the element itself has to be equal.
+  static func spot(of focus: FocusTarget, around: Bool = false, like: AXUIElement? = nil) -> LandingSpot? {
+    guard var target = focus.insertionTarget, focus.facts.takesText else { return nil }
+    guard let element = focus.element else { return LandingSpot(target: target, count: nil) }
+    if let like, !CFEqual(like, element) {
+      target = InsertionTarget(process: target.process, field: nil, location: target.location, length: target.length)
+    }
+    let count = characterCount(element)
+    var text: String?
+    if around, let count, let location = target.location, let length = target.length, length <= ScreenContext.limit {
+      let start = max(0, location - LandingSpot.reach)
+      text = string(in: element, start, min(count, location + length + LandingSpot.reach) - start)
+    }
+    return LandingSpot(target: target, count: count, around: text, canSelect: settable(element, kAXSelectedTextRangeAttribute))
+  }
+
+  /// When he last pressed a key or clicked. Only what the hardware sent counts, so Sotto's own
+  /// paste is not his typing, and a modifier alone (Sotto's key) is told apart.
+  static func hands(at now: TimeInterval) -> HandTimes {
+    func last(_ type: CGEventType) -> TimeInterval { now - CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: type) }
+    return HandTimes(key: last(.keyDown), click: max(last(.leftMouseDown), last(.rightMouseDown)), modifier: last(.flagsChanged))
+  }
+
+  /// The field's text at a place. Empty for an empty place, nil when the app does not say.
+  private static func string(in element: AXUIElement, _ start: Int, _ length: Int) -> String? {
+    guard start >= 0, length >= 0 else { return nil }
+    if length == 0 { return "" }
+    return parameterized(element, kAXStringForRangeParameterizedAttribute, CFRange(location: start, length: length)) as? String
+  }
+
+  /// Asks again every 50 ms until `answer` gives something or the time is over. The first time
+  /// is at once: a native field answers without a wait, a web page a moment later.
+  private static func ask<T>(for seconds: TimeInterval, _ answer: @escaping () -> T?, then done: @escaping (T?) -> Void) {
+    let deadline = ProcessInfo.processInfo.systemUptime + seconds
+    func again() {
+      if let found = answer() { return done(found) }
+      guard ProcessInfo.processInfo.systemUptime < deadline else { return done(nil) }
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: again)
+    }
+    again()
+  }
+
+  /// Reads back whether `text` is in the field, after it was inserted at `before`.
+  static func confirm(_ text: String, from before: LandingSpot, in element: AXUIElement, original: String, wasSelected: Bool, then done: @escaping (Took) -> Void) {
+    func look() -> Took {
+      Landing.took(text, from: before, to: spot(of: focus(), like: element), original: original, wasSelected: wasSelected) { string(in: element, $0, $1) }
+    }
+    ask(for: 1.2, { () -> Took? in
+      if case .landed(let landed) = look() { return .landed(landed) }
+      return nil
+    }, then: { done($0 ?? look()) })
+  }
+
+  private static func select(_ start: Int, _ length: Int, in element: AXUIElement) {
+    var range = CFRange(location: start, length: length)
+    guard let value = AXValueCreate(.cfRange, &range) else { return }
+    AXUIElementSetAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, value)
+  }
+
+  /// Undo: selects what landed, checks that exactly that is selected, and writes the original
+  /// over it. Anything that does not match leaves the field alone.
+  static func putBack(_ landed: LandedText, in element: AXUIElement, then done: @escaping (UndoVerdict) -> Void) {
+    let now = spot(of: focus(), like: element)
+    let verdict = Landing.undo(landed, now: now, standing: string(in: element, landed.start, landed.length))
+    guard verdict == .putBack else { return done(verdict) }
+    select(landed.start, landed.length, in: element)
+    ask(for: 0.6, { () -> FocusTarget? in
+      let focus = focus()
+      guard let spot = spot(of: focus, like: element), spot.target.field == landed.field, spot.target.location == landed.start, spot.target.length == landed.length,
+        let selected: String = attribute(element, kAXSelectedTextAttribute), Landing.sameLetters(selected, landed.text)
+      else { return nil }
+      return focus
+    }, then: { focus in
+      guard let focus else {
+        // The app did not take the selection: the cursor goes back to where he had it.
+        if let at = now?.target.location { select(at, now?.target.length ?? 0, in: element) }
+        return done(.changed)
+      }
+      guard landed.original.isEmpty ? erase(in: element) : insert(landed.original, into: focus) != nil else { return done(.changed) }
+      guard landed.wasSelected else { return done(.putBack) }
+      let length = landed.original.utf16.count
+      ask(for: 0.6, { string(in: element, landed.start, length) == landed.original && characterCount(element) == landed.count - landed.length + length ? true : nil }, then: { back in
+        if back == true { select(landed.start, length, in: element) }
+        done(.putBack)
+      })
+    })
+  }
+
+  /// Takes the selected text out: he said only the direction, so nothing was there before.
+  private static func erase(in element: AXUIElement) -> Bool {
+    if settable(element, kAXSelectedTextAttribute), insertThroughAccessibility("", into: element) { return true }
+    return post(key: 51, flags: [])
+  }
+
   private static func insertThroughAccessibility(_ text: String, into element: AXUIElement) -> Bool {
     guard let before = characterCount(element), let range = selectedRange(element) else { return false }
     let valueBefore: String? = range.length == (text as NSString).length ? attribute(element, kAXValueAttribute) : nil

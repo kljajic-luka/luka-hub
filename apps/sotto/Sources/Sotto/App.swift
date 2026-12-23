@@ -50,9 +50,19 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   /// When each card's take ended, to log how long it took to be ready and to land.
   private var lastPrune = Date.distantPast
   private var cardReleased: [Int: TimeInterval] = [:]
+  /// Where the cursor was when the last takes ended: numbers only, no text. A card takes its own.
+  private var takeEnds: [TakeEnd] = []
+  /// The field each card's take ended in.
+  private var cardFields: [Int: AXUIElement] = [:]
   /// Where the text is being written, as last asked: the cards stay off it.
   private var cardCaret: CGRect?
   private var cardScreen: NSScreen?
+
+  private struct TakeEnd {
+    let released: TimeInterval
+    let spot: LandingSpot?
+    let field: AXUIElement?
+  }
 
   private enum ModelState: Equatable {
     case loading
@@ -283,6 +293,8 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         await self?.write(samples: samples, mode: mode, forced: outcome, released: released, elapsed: elapsed, wasRevealed: wasRevealed)
       }
     }
+    // The recorder runs on for a short tail, so asking where the cursor is costs no time.
+    if outcome == nil { noteTheEnd(released) }
   }
 
   @MainActor
@@ -452,6 +464,10 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
       guard let self, let found = self.deck.card(card), found.canLand else { return }
       self.land(card: card, text: found.landingText)
     }
+    cards.model.undo = { [weak self] card in
+      guard let self else { return }
+      self.run(self.deck.pressUndo(card: card))
+    }
     cards.model.copy = { [weak self] card in
       guard let self, let found = self.deck.card(card) else { return }
       Inserter.copy(found.landingText)
@@ -475,16 +491,48 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // is busy, and the undo window must not run while there is no card to see.
     aimCards()
     let effects = deck.open(take: take, transcript: transcript, split: split, at: now)
-    if let card = deck.cards.last, card.take == take { cardReleased[card.id] = released }
+    if let card = deck.cards.last, card.take == take {
+      cardReleased[card.id] = released
+      let end = takeEnds.first { $0.released == released }
+      takeEnds.removeAll { $0.released <= released }
+      markPlace(of: card.id, end: end, tries: 12)
+    }
     run(effects)
+  }
+
+  /// The key came up: where the cursor is now is where the take ended. This runs for every
+  /// take, so it reads numbers and no text.
+  private func noteTheEnd(_ released: TimeInterval) {
+    let focus = Inserter.focus()
+    takeEnds.append(TakeEnd(released: released, spot: Inserter.spot(of: focus), field: focus.element))
+    if takeEnds.count > 8 { takeEnds.removeFirst() }
+  }
+
+  /// Gives a card the place its take ended on, if nothing moved since.
+  private func markPlace(of card: Int, end: TakeEnd?, tries: Int) {
+    guard let end else { return }
+    let focus = Inserter.focus()
+    let spot = Inserter.spot(of: focus, around: true, like: end.field)
+    let place = Landing.placeOfTake(atRelease: end.spot, releasedAt: end.released, atCard: spot, hands: Inserter.hands(at: now))
+    deck.mark(card: card, endedOn: place, releasedAt: end.released)
+    cardFields[card] = focus.element
+    // A Chromium app shows its fields two seconds after it was first asked (measured). It is
+    // asked again for three seconds, while the run works and no other take came after.
+    guard place == nil, tries > 0, end.spot?.knowsTheCursor == false else { return }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+      guard let self, let state = self.deck.card(card)?.state, state == .heard || state == .working, !self.gesture.isRecording, self.takeEnds.isEmpty else { return }
+      self.markPlace(of: card, end: end, tries: tries - 1)
+    }
   }
 
   /// Asks once where the text is being written. The answer is kept until the app in front changes.
   /// `Sotto --try-card <folder> [--web]`: the live card path on a made-up take, to check a
   /// build or a new Claude profile without speaking. One card opens, waits out its undo window,
   /// runs and gets ready. With `--web` the take asks a question, so the run searches and reads.
+  /// With `--land <mode>` the result goes into the test's own field (see `LandingTry`).
   /// The folder gets a picture of the card at each step and a line of state per picture
-  /// (counts and states, no text). Nothing is typed anywhere, and the app quits when it is done.
+  /// (counts and states, no text). Without `--land` nothing is typed anywhere. The app quits
+  /// when it is done.
   private func tryCard(into folder: String) {
     let out = URL(fileURLWithPath: folder, isDirectory: true)
     try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
@@ -501,9 +549,10 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
       try? lines.joined(separator: "\n").write(to: out.appendingPathComponent("try.txt"), atomically: true, encoding: .utf8)
       index += 1
     }
+    if let landing = LandingTry(arguments: CommandLine.arguments) { return tryLanding(landing, sample, note: note) { lines.append($0) } }
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [self] in
       let began = now
-      openCard(take: "try-card", transcript: sample, split: Directions.split(sample), released: now)
+      openTried(sample, screen: nil, released: now)
       // A picture whenever the title changes, and one of the open block at the end.
       Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [self] timer in
         let card = deck.cards.first
@@ -524,6 +573,76 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
           NSApp.terminate(nil)
         }
       }
+    }
+  }
+
+  private func openTried(_ sample: String, screen: ScreenContext?, released: TimeInterval) {
+    var split = Directions.split(sample)
+    split.screen = screen
+    openCard(take: "try-card", transcript: sample, split: split, released: released)
+  }
+
+  /// The same with `--land <mode>`: the result lands in the test's own field in front, by
+  /// itself or not as the mode says, and the key's own path then takes it back.
+  private func tryLanding(_ landing: LandingTry, _ sample: String, note: @escaping () -> Void, line: @escaping (String) -> Void) {
+    func after(_ seconds: TimeInterval, _ step: @escaping () -> Void) { DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: step) }
+    func end(_ said: String) {
+      line(said)
+      note()
+      NSApp.terminate(nil)
+    }
+    func begin() {
+      if landing.mode != .cold { noteTheEnd(now) }
+      guard let released = takeEnds.last?.released else { return end("refused: no end of the take") }
+      openTried(sample, screen: landing.screen(), released: released)
+      line("mode=\(landing.mode.rawValue) placeKnownAtTheCard=\(deck.cards.first?.ended != nil)")
+      note()
+      if landing.mode == .cold {
+        // The card is open before the page showed its field. Still only the test's own field.
+        after(2.5) { [self] in
+          guard !landing.take(), let id = deck.cards.first?.id else { return }
+          line(landing.refusal())
+          run(deck.drop(card: id))
+        }
+      }
+      if landing.mode == .moved { after(CardDeck.undoWindow + 0.3) { landing.moveAway() } }
+      var card = deck.cards.first
+      Timer.scheduledTimer(withTimeInterval: 0.02, repeats: true) { [self] timer in
+        guard let current = deck.cards.first, now - released < 120 else {
+          timer.invalidate()
+          return end("stopped: no result")
+        }
+        card = current
+        guard current.state != .heard, current.state != .working, !current.moving else { return }
+        timer.invalidate()
+        let byItself = current.state == .landed
+        line("state=\(current.state.rawValue) placeKnown=\(current.ended != nil) undoOffered=\(current.undo != nil) \(landing.check(current, landed: byItself, undone: false))")
+        note()
+        guard landing.mode != .silent else { return end("done") }
+        after(1) { [self] in
+          apply([.landCard])
+          after(1.5) {
+            line("afterTheKey cards=\(self.deck.cards.count) \(landing.check(card, landed: !byItself, undone: byItself))")
+            end("done")
+          }
+        }
+      }
+    }
+    // A page needs a moment to show its field the first time.
+    var woke = now
+    func find(_ tries: Int) {
+      if landing.take() {
+        line("theFieldShowedAfter=\(Int((now - woke) * 1000)) ms")
+        return after(0.3, begin)
+      }
+      guard tries > 0 else { return end(landing.refusal()) }
+      after(0.1) { find(tries - 1) }
+    }
+    after(0.5) { [self] in
+      if landing.mode == .cold { noteTheEnd(now) }
+      landing.wake()
+      woke = now
+      after(0.1) { if landing.mode == .cold { begin() } else { find(60) } }
     }
   }
 
@@ -564,6 +683,10 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         claude.stop(card: card)
       case .land(let card, let text):
         land(card: card, text: text)
+      case .landIfStill(let card):
+        landIfStill(card)
+      case .undo(let card, let landed):
+        undo(card, landed)
       case .landPlain(let card):
         landPlain(card)
       case .settled(let card):
@@ -571,6 +694,7 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
       case .closed(let card, let end):
         let sinceRelease = cardReleased[card.id].map { Int((now - $0) * 1000) }
         cardReleased[card.id] = nil
+        cardFields[card.id] = nil
         switch end {
         case .dropped:
           // How soon it was dropped is how the report tells a false trigger from a change of mind.
@@ -591,7 +715,7 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             $0.outcome = .folded
             if !kept.isEmpty { $0.kept = kept }
           }
-        case .landed, .keptLocal: break
+        case .landed, .undone, .keptLocal: break
         }
       case .announce(let text):
         announce(text)
@@ -671,7 +795,17 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
   }
 
-  /// Shift plus the key, or the button on the card.
+  /// A clean result is ready: it lands with no press when the cursor is where the take ended.
+  /// This is the only way there without the key, and the deck decides it from these facts.
+  private func landIfStill(_ id: Int) {
+    guard let card = deck.card(id) else { return }
+    let focus = Inserter.focus()
+    let same = card.screen.map { ScreenReader.matches($0, focus: focus) } ?? true
+    let spot = same && cardFields[id] != nil ? Inserter.spot(of: focus, around: true, like: cardFields[id]) : nil
+    run(deck.stayed(card: id, on: spot, hands: Inserter.hands(at: now), at: now))
+  }
+
+  /// Shift plus the key, the button on the card, or `landIfStill`.
   private func land(card id: Int, text: String) {
     guard let card = deck.card(id) else { return }
     let focus = Inserter.focus()
@@ -684,6 +818,7 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
       return
     }
     let landing = card.screen?.selectedText == nil ? Landing.text(text, after: focus.before) : text
+    let before = card.moving ? Inserter.spot(of: focus, around: true) : nil
     guard !landing.isEmpty, let method = Inserter.insert(landing, into: focus) else {
       // The row says so like a plain take's does, and keeps what would have landed: the card
       // never folds from here, so the list is where the result outlives a quit.
@@ -696,8 +831,34 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
       run(deck.nowhereToType(card: id))
       return
     }
-    let fromEngine = card.landsFromEngine
     let landMs = cardReleased[id].map { Int((now - $0) * 1000) }
+    guard card.moving else {
+      sayLanded(card, landing, by: method, landMs: landMs, focus: focus)
+      announce(card.landsFromEngine ? "Inserted. From Claude." : "Inserted. On this Mac.")
+      run(deck.landed(card: id))
+      return
+    }
+    // It landed with no press. The field is read back first: the card says "Landed" only for
+    // text that is there, and Undo knows exactly what to replace.
+    let selected = card.screen?.selectedText
+    guard let before, let field = focus.element else {
+      sayLanded(card, landing, by: method, landMs: landMs, focus: focus)
+      run(deck.landedByItself(card: id, undo: nil, at: now))
+      return
+    }
+    Inserter.confirm(landing, from: before, in: field, original: selected ?? Landing.text(card.text, after: focus.before), wasSelected: selected != nil) { [weak self] took in
+      guard let self else { return }
+      var undo: LandedText?
+      if case .landed(let found) = took { undo = found }
+      if took == .nothing { return self.run(self.deck.didNotLand(card: id)) }
+      self.sayLanded(card, landing, by: method, landMs: landMs, focus: focus)
+      self.run(self.deck.landedByItself(card: id, undo: undo, at: self.now))
+    }
+  }
+
+  /// A card's text is in the field: its row, the cue and the sound.
+  private func sayLanded(_ card: Card, _ landing: String, by method: InsertMethod, landMs: Int?, focus: FocusTarget) {
+    let fromEngine = card.landsFromEngine
     store.change(card.take) {
       $0.outcome = .landed
       $0.text = landing
@@ -709,11 +870,28 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
       $0.usedOriginal = card.hasRewrite && card.useOriginal
       $0.fromEngine = fromEngine
     }
+    // He is talking again: the cue shows that take, and a sound would be in its recording.
+    guard !gesture.isRecording else { return }
     cue.aim(at: focus.caret, on: focus.screen)
     cue.show(fromEngine ? .insertedFrom("Claude") : .inserted, for: 1.6)
     Chime.landed.play()
-    announce(fromEngine ? "Inserted. From Claude." : "Inserted. On this Mac.")
-    run(deck.landed(card: id))
+  }
+
+  /// Shift plus the key on a card that landed by itself: what was there comes back. The row
+  /// keeps the result, so it can still be copied from Recent takes.
+  private func undo(_ id: Int, _ landed: LandedText) {
+    guard let card = deck.card(id), let field = cardFields[id] else { return run(deck.undoRefused(card: id, .changed)) }
+    Inserter.putBack(landed, in: field) { [weak self] verdict in
+      guard let self else { return }
+      guard verdict == .putBack else { return self.run(self.deck.undoRefused(card: id, verdict)) }
+      self.store.change(card.take) {
+        $0.text = landed.wasSelected ? card.transcript : landed.original
+        $0.kept = landed.text
+        $0.usedOriginal = true
+        $0.fromEngine = false
+      }
+      self.run(self.deck.undone(card: id))
+    }
   }
 
   /// Esc in the undo window: the whole take lands as a plain take and nothing was sent.
