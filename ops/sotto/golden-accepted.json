@@ -1,13 +1,15 @@
 {
   "about": "The version of Sotto's prompt, model and effort that passed the golden set (npm run sotto:golden -- --accept). apps/server/test/sottoGolden.test.ts fails when the code is another version. Counts and times only.",
-  "version": "eddbad9fafc4",
+  "version": "0630e36f9181",
   "at": "2026-12-23",
   "model": "claude-sonnet-5-6",
   "effort": "low",
-  "cases": 10,
-  "passed": 10,
-  "medianRunMs": 881,
-  "slowestRunMs": 1229,
-  "inputTokens": 11462,
-  "outputTokens": 651
+  "cases": 15,
+  "passed": 15,
+  "medianRunMs": 1128,
+  "slowestRunMs": 11948,
+  "inputTokens": 146063,
+  "outputTokens": 6040,
+  "sources": 8,
+  "linksRemoved": 0
 }
