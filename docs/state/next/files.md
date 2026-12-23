@@ -1,26 +1,29 @@
-Files 05 (ADR 0082): while it works. A growing row shows the files of a running turn, and at the end each one moves into its place in the reply. Done when there is no layout shift, no duplicate, and it is correct after a reconnect. Switch still off. Opus 5.6 high. Kickoff below.
+Files 06 (ADR 0082): the stage. A click on a file opens it beside the thread on the Mac, with its versions and a before and after. Done when the clicked picture stays within 2 px and the draft is untouched. Switch still off. Use 01 to 05 for a few days first. Opus 5.6 high.
 
-Session title: Files 05 · While it works
+Session title: Files 06 · The stage
 Section: 9 · Files
 
-Start from fresh `origin/main` in a worktree, on a branch named `feat/files-while-it-works`. Read ADR 0082, "Where it appears" and "How it is built" (Live, Web) in `docs/ideas/2026-12-22-files-in-the-thread/README.md`, look at `chosen-running.png` and play the first tab of `mock.html` there. Then read `apps/web/src/features/files/` (start with `placement.ts` and `InReply.tsx`), `apps/web/src/hooks/useThreadScrollLock.ts`, `apps/web/src/utils/outputCollections.ts`, `apps/server/src/runFiles/service.ts` and their tests.
+Before you start, ask Luka how the first days went (the question tool, recommended option first). If he rarely opens a file because the reply already shows enough, make the stage smaller: right slot and kept place only, no before and after. If he has not used it yet, ask whether to wait.
 
-1. Failing tests first, on pure functions: the run's live files and the streamed text in, the row out. Cover a file that is being made, one that becomes ready, a new version of one, more files than the row shows, a file the text has already named, and the same snapshot sent twice.
-2. The row under a running reply: one box for each picture or design, in the order they started, a quiet empty box while a file is made, then its small picture in the same box. Documents and other files are only counted. It has one height from the first file on, so a file that arrives never moves the page. It replaces the live card (`RunOutputs` with `live`) when the switch is on.
-3. A new version swaps the picture in its box. Nothing jumps and nothing is added.
-4. The end of the run: a picture moves from the row to its place in the reply, with the hub's motion tokens, and none with Reduce Motion or from the keyboard. No file is in both places in any frame.
-5. The line being read stays where it is, for a reader who scrolled up and for one who follows the end, on the Mac and on the phone.
-6. A reconnect, a reload in the middle of a run, a second device and a stopped or failed run each end with the same page as a run that was watched from start to end.
-7. Off is as after Files 01: `apps/web/test/filesOff.test.ts` passes with its fixture unchanged.
-8. Check at 390, 1024 and 1440 px in light and dark, with the keyboard and VoiceOver names. The row says how many files are ready without reading out each one. Motion needs a recording in the pull request.
+Start from fresh `origin/main` in a worktree, on a branch named `feat/files-stage`. Read ADR 0082 (decision 3), "Open, pick, point" and "How it is built" in `docs/ideas/2026-12-22-files-in-the-thread/README.md`, look at `chosen-stage.png` and open a file in `mock.html` there. Then read `apps/web/src/features/files/`, `apps/web/src/components/OutputPreviewModal.tsx`, `apps/web/src/features/changes-inspector/` (`useInspectorShellState.ts`, `useWorkspaceFiles.ts#openOutputPreview`), `apps/web/src/hooks/useThreadScrollLock.ts` and `apps/server/src/infra/db/runOutputs.ts`.
 
-What Files 04 left to build on:
+1. Failing tests first, on pure functions: which files the stage goes through and in which order, what Esc and close go back to, the width it gets and keeps, and which versions can be compared.
+2. In a window of 1100 px or more the stage takes the one right slot (ADR 0043 decision 1), at 58% of the thread area to start, resizable, with its own saved width. It never shows together with the inspector. An inspector that was open comes back on close.
+3. The thread narrows and the clicked picture stays at the same height on the screen, within 2 px, on open, on resize and on close. A name in the words counts too.
+4. The message box is never covered and keeps its draft, its focus and its selection. Sending works with the stage open.
+5. Narrower windows open the file full size over the thread, as the preview does today, with the message box still there. Swipe, pinch and the native message bar are slice 07.
+6. Arrow keys go to the next file of the run, Esc closes, and the focus goes back to what opened it.
+7. Versions: small dots for the earlier ones, and dragging across a picture compares the first with the latest. The hub keeps up to five earlier versions and already serves each one by its number, but no route lists them yet.
+8. HTML made by an agent runs only on the stage, after a click, in the sandbox the preview uses now.
+9. Off is as after Files 01: `apps/web/test/filesOff.test.ts` passes with its fixture unchanged, and a click opens the old preview.
+10. Check at 390, 1024, 1100 and 1440 px in light and dark, with the keyboard, Reduce Motion and VoiceOver names. Motion needs a recording in the pull request.
 
-- `placeFiles` decides everything for a finished reply. `InReplyContext` has `live` and `placed`; while the run works `placed` is empty and only names are drawn.
-- A name without a record says "not ready yet" while the run works, and "File unavailable" only at its end.
-- `Tile` with `boxesOf` gives a picture its box from the record alone. `Figure` keeps the boxes it started with, so a size that arrives later moves nothing.
-- With the switch on the live card still stands under a running reply, and at the end the figures are drawn new. That is the duplicate this slice removes.
-- The thread keeps the line at the top edge still. It cannot when that line itself is replaced: a list that becomes a queue at the end, or a name whose words get longer.
-- `HUB_FILES_IN_REPLY=on CLAUDE_QA_REAL_IMAGES=on node ops/qa/shots.mjs --claude-fake --script ops/qa/scripts/files-in-words.mjs --widths 1440 --themes dark` streams a reply with 27 files and checks names, reading position, loading pictures, keyboard, queue and wall. One process for each width can run at the same time. `live-pictures.mjs` beside it writes pictures over and over while the run works.
+What Files 05 left to build on:
 
-Done when there is no layout shift, no duplicate, and it is correct after a reconnect. Next step after merge: use it for a few days, then Files 06, the stage.
+- `InReplyContext.open(file, button)` is the one way a tile, a box of the running row, a name, the queue and the wall open a file. The stage goes behind it.
+- `flight.ts` moves pictures between two places without one being in both. `sides` animates left, top, width and height on purpose: a transform ran a frame ahead of the surface around it. Measure in a new `ResizeObserver`, which fires after the thread has corrected its own place and before the paint.
+- The thread keeps the last words still while the row goes away (`endOfRow` in `useThreadScrollLock.ts`) and adds blank room when it gets shorter (`roomFor`). Opening the stage changes the width of every line, which that code does not handle.
+- A file can be opened while the run still works, and it can get a new version while it is open.
+- `HUB_FILES_IN_REPLY=on CLAUDE_QA_REAL_IMAGES=on node ops/qa/shots.mjs --claude-fake --script ops/qa/scripts/files-while-working.mjs --widths 1440 --themes dark` notes every frame of five turns, about a minute for each width. Three widths can run at the same time. Its `WATCH` shows how to look at a frame as it is painted.
+
+Done when the clicked picture stays within 2 px and the draft is untouched. Next step after merge: Files 07, the iPhone.

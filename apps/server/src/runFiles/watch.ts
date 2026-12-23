@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { compareOutputPaths, MAX_REPLY_OUTPUTS, type OutputTotals } from "@luka-ai-hub/core/runOutputs";
+import { compareOutputPaths, countFamilies, MAX_REPLY_OUTPUTS, rowFiles, type OutputTotals } from "@luka-ai-hub/core/runOutputs";
 import type { RunOutputRecord } from "../db.js";
 import { classifyOutputFile, listOutputPaths, MAX_SAVED_OUTPUTS, namedOutput, pendingOutput } from "../outputs.js";
 import { fileSignature } from "./copies.js";
@@ -59,6 +59,9 @@ export function watchRunFiles({ root, run, emit, save }: {
   const files = new Map<string, Seen>();
   /** Files a tool named that are not there yet. */
   const named = new Map<string, number>();
+  /** In which order they started. One that goes and comes back keeps its place. */
+  const starts = new Map<string, number>();
+  const begin = (relPath: string) => void (starts.has(relPath) || starts.set(relPath, starts.size + 1));
   const stop = new AbortController();
   let lookTimer: ReturnType<typeof setTimeout> | undefined;
   let emitTimer: ReturnType<typeof setTimeout> | undefined;
@@ -98,6 +101,8 @@ export function watchRunFiles({ root, run, emit, save }: {
       if (stop.signal.aborted) return;
       const now = (lookedAt = performance.now());
       const present = new Set<string>();
+      const found = paths.flatMap((relPath, i) => (stats[i]?.isFile() ? [{ relPath, born: stats[i].birthtimeNs }] : []));
+      for (const { relPath } of found.sort((a, b) => (a.born < b.born ? -1 : a.born > b.born ? 1 : 0))) begin(relPath);
       for (const [i, relPath] of paths.entries()) {
         const stat = stats[i];
         if (!stat?.isFile()) continue;
@@ -168,18 +173,24 @@ export function watchRunFiles({ root, run, emit, save }: {
       }, wait);
       return;
     }
-    // A large run names the files that something happened to last. The rest is a count.
-    const all = [...[...files].map(([relPath, seen]) => ({ relPath, at: seen.at, record: seen.record })), ...[...named].map(([relPath, at]) => ({ relPath, at, record: undefined }))];
-    const shown = (all.length > MAX_REPLY_OUTPUTS ? all.sort((a, b) => b.at - a.at).slice(0, MAX_REPLY_OUTPUTS) : all)
-      .sort((a, b) => compareOutputPaths(a.relPath, b.relPath));
+    const all = [...[...files].map(([relPath, seen]) => ({ relPath, at: seen.at, record: seen.record })), ...[...named].map(([relPath, at]) => ({ relPath, at, record: undefined }))]
+      .map((file) => ({ ...file, kind: classifyOutputFile(file.relPath).kind, started: starts.get(file.relPath) }));
+    let shown = all;
+    if (all.length > MAX_REPLY_OUTPUTS) {
+      // A large run names the files of the row, and those that something happened to last. The rest is a count.
+      const { pictures, counted } = rowFiles(all);
+      const row = counted ? [...pictures, counted] : pictures;
+      shown = [...new Set([...row, ...all.sort((a, b) => b.at - a.at)])].slice(0, MAX_REPLY_OUTPUTS);
+    }
+    shown.sort((a, b) => compareOutputPaths(a.relPath, b.relPath));
     const saved = savedCount();
     const signature = JSON.stringify([all.length, saved, shown.map(({ relPath, record }) => [relPath, record?.id, record?.version, record?.still])]);
     if (signature === previous) return;
     previous = signature;
     emitted = performance.now();
-    const outputTotals: OutputTotals = { runId: run.runId, saved, found: all.length, direct: [], view: "files", live: true };
+    const outputTotals: OutputTotals = { runId: run.runId, saved, found: all.length, direct: [], view: "files", live: true, kinds: countFamilies(all.flatMap(({ record }) => record ?? [])) };
     emit("outputs", {
-      outputs: shown.map(({ relPath, record }) => (record ? { ...record, state: "ready" } : { ...pendingOutput(run, relPath, createdAt), state: "making" })),
+      outputs: shown.map(({ relPath, record, started }) => ({ ...(record ? { ...record, state: "ready" } : { ...pendingOutput(run, relPath, createdAt), state: "making" }), started })),
       ...(all.length > shown.length ? { outputTotals } : {})
     });
   }
@@ -188,8 +199,10 @@ export function watchRunFiles({ root, run, emit, save }: {
   return {
     tool(ev: { toolDetail?: string; toolStatus?: string }) {
       const relPath = namedOutput(root, ev.toolDetail);
-      if (relPath && named.size < MAX_SAVED_OUTPUTS && !files.has(relPath)) named.set(relPath, performance.now());
-      else if (ev.toolStatus === "running") return;
+      if (relPath && named.size < MAX_SAVED_OUTPUTS && !files.has(relPath)) {
+        named.set(relPath, performance.now());
+        begin(relPath);
+      } else if (ev.toolStatus === "running") return;
       if (looking) lookAgain = true;
       else schedule(Math.max(restUntil, Math.min(nextLook, performance.now() + 50)));
     },

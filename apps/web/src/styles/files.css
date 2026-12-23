@@ -157,6 +157,67 @@
   }
 }
 
+/* The row of a running reply. Its height never depends on a file, so one that arrives moves nothing. */
+[data-files-live] .file-figure-row {
+  margin: -4px;
+  padding: 4px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-padding: 4px;
+}
+/* Three beside each other, and the edge of a fourth. */
+[data-files-live] .file-figure-item {
+  flex: none;
+  width: calc((100cqi - 44px) / 3);
+}
+[data-files-live] .file-tile {
+  height: 168px;
+  aspect-ratio: auto;
+  padding: 12px;
+}
+[data-files-live] .file-caption {
+  min-height: calc(var(--leading-ui) + 6px);
+}
+@container (max-width: 520px) {
+  [data-files-live] .file-tile {
+    height: 140px;
+    padding: 8px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-files-live] .file-tile-picture {
+    animation: fade-in var(--dur-select) var(--ease-out);
+  }
+}
+.file-row-count {
+  align-content: center;
+  gap: 2px;
+  grid-template: none;
+  font-size: var(--text-ui);
+  color: var(--color-fg-2);
+  text-align: center;
+}
+
+/* The way from the row into the reply. It lies over the thread and changes no size. */
+.file-flight {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: clip;
+  pointer-events: none;
+}
+.file-flight-surface {
+  position: absolute;
+  overflow: clip;
+  border-radius: var(--radius-lg);
+  background: color-mix(in oklab, var(--tint, var(--color-fg-3)) 26%, var(--color-surface-canvas));
+}
+.file-flight-picture {
+  position: absolute;
+  max-width: none;
+  border-radius: var(--radius-sm);
+}
+
 /* A report that is alone: its title and first lines. */
 .file-report {
   display: flex;

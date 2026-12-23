@@ -105,6 +105,11 @@ export function replySpace(viewport: number, promptHeight: number, fromPrompt: n
   return Math.max(0, viewport - top - fromPrompt);
 }
 
+/** The room under the last line that lets the thread stand at `wanted`, when its own end is higher. */
+export function roomFor(wanted: number, ownEnd: number) {
+  return Math.max(0, wanted - ownEnd);
+}
+
 type Placement = { thread: string; key: string; row?: HTMLElement; placed?: boolean };
 /** `live`: a reply is streaming in this thread. `touch`: the native iPhone app, else `(hover: none)`. */
 type Follow = { live?: boolean; touch?: boolean };
@@ -246,6 +251,33 @@ export function useThreadScrollLock(threadKey: string | null, messageCount: numb
     let glideVelocity = 0;
     let glideAt = 0;
     let followAnchor: Anchor | null = null;
+    // The files of a running reply stand in a row under its words (ADR 0082). When the run ends the
+    // row gives way to something lower or higher, and the last words must not move with it.
+    type Words = { node: Element; top: number } | null;
+    let lastWords: Words = null;
+    let heldWords: Words = null;
+    let hadRow = false;
+    let height = el.clientHeight;
+    /** How far down the thread must be able to stand, so that the line being read stays. */
+    let wanted = 0;
+    const topOf = (node: Element) => node.getBoundingClientRect().top;
+    const endOfRow = () => {
+      const row = content.querySelector("[data-files-live]");
+      // The line above the message box changes with the run. Only the keyboard takes this much.
+      const covered = height - el.clientHeight > 100;
+      height = el.clientHeight;
+      if (row || followRef.current.live || (heldWords && covered)) {
+        heldWords = null;
+        wanted = 0;
+      } else if (hadRow && lock.current === "PINNED") {
+        heldWords = lastWords?.node.isConnected ? lastWords : null;
+      } else if (hadRow && anchor.current?.node.isConnected) {
+        wanted = previousScrollTop + offsetIn(anchor.current.node, content) - anchor.current.offset;
+      }
+      hadRow = Boolean(row);
+      if (heldWords) wanted = el.scrollTop + topOf(heldWords.node) - heldWords.top;
+      return row;
+    };
     let viewport = el.clientHeight;
     const stopGlide = () => {
       cancelAnimationFrame(glide);
@@ -270,6 +302,7 @@ export function useThreadScrollLock(threadKey: string | null, messageCount: numb
       glideVelocity = step.velocity;
       el.scrollTop = glidePosition;
       previousScrollTop = el.scrollTop;
+      if (lastWords) lastWords.top = topOf(lastWords.node);
       if (!step.done) glide = requestAnimationFrame(glideFrame);
     };
     const holdFollowLine = () => {
@@ -312,6 +345,7 @@ export function useThreadScrollLock(threadKey: string | null, messageCount: numb
       setIntent("up");
     };
     const setIntent = (direction: ScrollIntent) => {
+      heldWords = null;
       downwardIntentUntil.current = direction === "down" ? performance.now() + 250 : 0;
       if (direction === "up") {
         if (lock.current === "PINNED") anchor.current = findScrollAnchor(el, content);
@@ -362,7 +396,12 @@ export function useThreadScrollLock(threadKey: string | null, messageCount: numb
       if (event.pointerId === scrollbarPointer) scrollbarPointer = undefined;
     };
     const onScroll = () => {
+      // The row is gone and the thread got shorter: the browser cut the place, not the reader.
+      // What was read is still known, and `endOfRow` brings it back in this same frame.
+      if (hadRow && !content.querySelector("[data-files-live]")) return;
       const top = el.scrollTop;
+      // The reader went somewhere, or jumped to the end: the last words are no longer held.
+      if (heldWords && Math.abs(top - wanted) > 1) heldWords = null;
       if (scrollbarPointer !== undefined && top < previousScrollTop) setIntent("up");
       if ((performance.now() < downwardIntentUntil.current || scrollbarPointer !== undefined) && top > previousScrollTop &&
           mayRepin(touchMode(), Boolean(followRef.current.live))) {
@@ -403,6 +442,12 @@ export function useThreadScrollLock(threadKey: string | null, messageCount: numb
         decision.height = Math.max(height, Math.min(decision.height, el.clientHeight * 0.75));
         space = Math.max(space, decision.height - height);
       } else decision = undefined;
+      const row = endOfRow();
+      const reader = previousScrollTop;
+      if (wanted) {
+        const given = parseFloat(el.style.getPropertyValue("--reply-space")) || 0;
+        space = Math.max(space, roomFor(wanted, el.scrollHeight - el.clientHeight - given));
+      }
       const value = space ? space + "px" : "";
       if (el.style.getPropertyValue("--reply-space") !== value) el.style.setProperty("--reply-space", value);
       if (rollback.current && !rollback.current.pinned) {
@@ -413,8 +458,16 @@ export function useThreadScrollLock(threadKey: string | null, messageCount: numb
       rollback.current = null;
       if (lock.current === "PINNED") {
         content.style.top = "";
-        followTail(placing || undone);
+        if (heldWords && !placing && !undone) {
+          stopGlide();
+          el.scrollTop = wanted;
+          previousScrollTop = el.scrollTop;
+        } else followTail(placing || undone);
+        const node = row?.previousElementSibling?.lastElementChild;
+        lastWords = node ? { node, top: topOf(node) } : null;
       } else {
+        // A thread that got shorter was cut at its end before this ran.
+        if (wanted && el.scrollTop < reader) el.scrollTop = reader;
         stopGlide();
         followAnchor = null;
         settleAnchor();

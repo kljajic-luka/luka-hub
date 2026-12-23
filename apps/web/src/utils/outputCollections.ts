@@ -6,7 +6,7 @@ import { groupOutputsByRun } from "./contextBreakdown.ts";
 /** Deletes a file from the viewer over a run's files. Not set: it cannot be deleted there. */
 export const OutputDelete = createContext<((id: string) => Promise<void>) | undefined>(undefined);
 
-function safePath(path: string) {
+export function safePath(path: string) {
   return !/[\\\p{Cc}]/u.test(path) && !/^[a-z]:/i.test(path) && path.split("/").every(part => part && !part.startsWith("."));
 }
 

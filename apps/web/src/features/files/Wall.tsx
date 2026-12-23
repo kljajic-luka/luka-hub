@@ -4,22 +4,15 @@ import { lazy, Suspense, useRef, useState } from "react";
 import type { RunOutputRecord as Output } from "../../shared/types/messages.ts";
 import { FileIcon, saysMissing } from "./FileName.tsx";
 import { Tile } from "./Figure.tsx";
-import { FAMILY } from "./filesContext.ts";
+import { counted, FAMILIES, FAMILY, familyWords, number } from "./families.ts";
 import { boxesOf } from "./shape.ts";
 
 const RunFilesPanel = lazy(() => import("../../components/RunFilesPanel.tsx").then((m) => ({ default: m.RunFilesPanel })));
-const FAMILIES = Object.keys(FAMILY) as OutputFamily[];
-const number = (n: number) => n.toLocaleString("en-US");
-const counted = (n: number, family: OutputFamily) => `${number(n)} ${FAMILY[family]}${n === 1 ? "" : "s"}`;
 
 /** "All 106 files", or with the safety limit "500 of 2,310 files". Never a number that hides one. */
 export function filesLabel(saved: number, total: number): string {
   if (saved < total) return `${number(saved)} of ${number(total)} files`;
   return total === 1 ? "1 file" : `All ${number(total)} files`;
-}
-
-export function familyWords(kinds: FamilyCounts): string {
-  return FAMILIES.flatMap((family) => (kinds[family] ? [counted(kinds[family], family)] : [])).join(", ");
 }
 
 /** Rule 6: what the reply does not show is one line, and the wall behind it. */

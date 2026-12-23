@@ -29,7 +29,7 @@ export interface OutputTotals {
   live?: true;
   /** Set with the switch `filesInReply`: the unnamed pictures the reply draws at its end. */
   atEnd?: string[];
-  /** The same: all saved files by family. */
+  /** The same: all saved files by family. While the run works, those that are ready so far. */
   kinds?: FamilyCounts;
   /** The words name more files than a reply keeps, so one that is not here may still exist. */
   cut?: true;
@@ -64,6 +64,8 @@ export interface ReplyOutputs<T> {
 /** A reply of up to this many files keeps them all, so its list opens without a request. */
 export const MAX_REPLY_OUTPUTS = 50;
 const STRIP_PICTURES = 3;
+/** A running reply has a box for this many pictures and designs. The others are counted. */
+export const ROW_PICTURES = 12;
 
 const natural = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
 
@@ -124,6 +126,17 @@ export function partitionOutputs<T extends OutputFile>(files: T[], artifacts: st
 export function unnamedPictures<T extends OutputFile>(files: T[], named: Set<T>): T[] {
   const checks = evidence(files);
   return files.filter(f => (f.kind === "image" || f.kind === "mockup") && !named.has(f) && !checks.has(f)).slice(0, STRIP_PICTURES);
+}
+
+/**
+ * What the row of a running reply stands on: its pictures and designs in the order they started,
+ * and the first of the files it only counts, which says where the count stands. The hub always
+ * names these, so the row is the same for a page that comes later (ADR 0082 slice 05).
+ */
+export function rowFiles<T extends { kind: OutputFile["kind"]; started?: number }>(files: T[]): { pictures: T[]; counted: T | undefined } {
+  const inOrder = files.filter(f => f.started !== undefined).sort((a, b) => a.started! - b.started!);
+  const pictures = inOrder.filter(f => f.kind === "image" || f.kind === "mockup").slice(0, ROW_PICTURES);
+  return { pictures, counted: inOrder.find(f => !pictures.includes(f)) };
 }
 
 /** The words as a file's name is written in them: without escapes, `%20` as a space. */

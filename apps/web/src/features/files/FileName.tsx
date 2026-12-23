@@ -2,7 +2,8 @@ import { outputFamily } from "@luka-ai-hub/core/runOutputs";
 import { Clock, FileText, Film, Image as ImageIcon, Paperclip, PanelsTopLeft, type LucideIcon } from "lucide-react";
 import { useContext, type ReactNode } from "react";
 import type { RunOutputRecord as Output } from "../../shared/types/messages.ts";
-import { FAMILY, InReplyContext, ThreadFilesContext } from "./filesContext.ts";
+import { FAMILY } from "./families.ts";
+import { InReplyContext, ThreadFilesContext } from "./filesContext.ts";
 import { namedFile } from "./placement.ts";
 import { Still } from "./Still.tsx";
 

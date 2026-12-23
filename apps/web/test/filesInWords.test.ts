@@ -5,7 +5,8 @@ import type { OutputTotals } from "@luka-ai-hub/core/runOutputs";
 import { MessageList } from "../src/components/MessageList.tsx";
 import { placeFiles } from "../src/features/files/placement.ts";
 import { boxesOf } from "../src/features/files/shape.ts";
-import { Wall, familyWords, filesLabel } from "../src/features/files/Wall.tsx";
+import { familyWords } from "../src/features/files/families.ts";
+import { Wall, filesLabel } from "../src/features/files/Wall.tsx";
 import type { RunOutputRecord as Output, ThreadMessage } from "../src/types.ts";
 
 /** What a reply draws with the switch `filesInReply` on (ADR 0082 slice 04). */

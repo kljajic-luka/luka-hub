@@ -10,7 +10,7 @@ const MAX_TRIES = 5;
  * The small picture of a file on a tile (ADR 0082). `children` stand in for one that does not
  * load; without them the browser shows that itself. The viewer draws the original, never this.
  */
-export function Still({ output, alt, className, children }: { output: RunOutputRecord; alt: string; className: string; children?: ReactNode }) {
+export function Still({ output, alt, className, loading = "lazy", children }: { output: RunOutputRecord; alt: string; className: string; loading?: "lazy" | "eager"; children?: ReactNode }) {
   const url = getOutputStillUrl(output);
   const [last, setLast] = useState({ url, tries: 0, waiting: false });
   // Another version, or the small copy taking the original's place, starts over.
@@ -27,7 +27,7 @@ export function Still({ output, alt, className, children }: { output: RunOutputR
   return (
     <img
       alt={alt}
-      loading="lazy"
+      loading={loading}
       src={now.tries ? `${url}&try=${now.tries}` : url}
       className={className}
       onError={() => {

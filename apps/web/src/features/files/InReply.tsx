@@ -1,14 +1,16 @@
 import type { OutputTotals } from "@luka-ai-hub/core/runOutputs";
-import { useContext, useMemo, type ReactNode } from "react";
+import { useContext, useMemo, useRef, type ReactNode } from "react";
 import { Block, type BlockProps } from "streamdown";
 import type { RunOutputRecord as Output } from "../../shared/types/messages.ts";
-import { outputRuns } from "../../utils/outputCollections.ts";
+import { outputRuns, safePath } from "../../utils/outputCollections.ts";
 import { FileName } from "./FileName.tsx";
 import { markFileNames } from "./fileNames.ts";
 import { Figure, ReportStart } from "./Figure.tsx";
 import { InReplyContext, type InReply } from "./filesContext.ts";
+import { liveRow, type LiveRow } from "./liveRow.ts";
 import { END, placeFiles, type Placement } from "./placement.ts";
 import { Queue } from "./Queue.tsx";
+import { EndOfRow } from "./Running.tsx";
 import { LastLine } from "./Wall.tsx";
 
 /** Always the same list, so the names of a streaming reply are not drawn again for every word. */
@@ -50,11 +52,17 @@ export function FilesInReply({ on, text, outputs, totals, live, open, openPath, 
 }) {
   const files = useMemo(() => (on ? outputRuns(outputs, live).flatMap((run) => run.outputs) : []), [on, outputs, live]);
   const placed = useMemo(() => (on && !live ? placeFiles({ text, files, totals }) : NONE), [on, live, text, files, totals]);
+  const rowRef = useRef<HTMLDivElement>(null);
+  const lastRow = useRef<LiveRow | null>(null);
+  const seen = useMemo(() => (on && live ? liveRow({ files: outputs.filter((o) => safePath(o.relPath)), totals }) : null), [on, live, outputs, totals]);
+  // The saved files come a moment before the end. Until then the row stays as it was.
+  if (seen || !live) lastRow.current = seen;
+  const row = lastRow.current;
   const value = useMemo<InReply | null>(
-    () => (on ? { files, totals, live, placed, open, openPath: (path) => openPath?.(path, path) } : null),
-    [on, files, totals, live, placed, open, openPath]
+    () => (on ? { files, totals, live, placed, row, rowRef, open, openPath: (path) => openPath?.(path, path) } : null),
+    [on, files, totals, live, placed, row, open, openPath]
   );
-  return <InReplyContext.Provider value={value}>{children}</InReplyContext.Provider>;
+  return <InReplyContext.Provider value={value}><EndOfRow live={live} row={rowRef}>{children}</EndOfRow></InReplyContext.Provider>;
 }
 
 /** After the last word: up to three unnamed pictures, and the line for everything else. */
