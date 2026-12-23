@@ -1,5 +1,5 @@
 import type { OutputTotals } from "@luka-ai-hub/core/runOutputs";
-import { useContext, useMemo, useRef, type ReactNode } from "react";
+import { useContext, useEffect, useMemo, useRef, type ReactNode } from "react";
 import { Block, type BlockProps } from "streamdown";
 import type { RunOutputRecord as Output } from "../../shared/types/messages.ts";
 import { outputRuns, safePath } from "../../utils/outputCollections.ts";
@@ -52,6 +52,11 @@ export function FilesInReply({ on, text, outputs, totals, live, open, openPath, 
 }) {
   const files = useMemo(() => (on ? outputRuns(outputs, live).flatMap((run) => run.outputs) : []), [on, outputs, live]);
   const placed = useMemo(() => (on && !live ? placeFiles({ text, files, totals }) : NONE), [on, live, text, files, totals]);
+  // The picture starts to move under the finger, so the first tap must not wait for the stage.
+  const some = files.length > 0;
+  useEffect(() => {
+    if (some && matchMedia("(hover: none)").matches) void import("./Stage.tsx").catch(() => undefined);
+  }, [some]);
   const rowRef = useRef<HTMLDivElement>(null);
   const lastRow = useRef<LiveRow | null>(null);
   const seen = useMemo(() => (on && live ? liveRow({ files: outputs.filter((o) => safePath(o.relPath)), totals }) : null), [on, live, outputs, totals]);

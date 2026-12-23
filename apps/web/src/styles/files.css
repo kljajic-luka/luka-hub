@@ -400,12 +400,36 @@
 }
 /* On a touch screen (slice 07) the file, its neighbours and what is behind them move apart. */
 .file-stage[data-touch] {
+  /* Also on its way out, when it is no stage any more and must not take room. */
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  container: file-stage / size;
   overflow: clip;
   background: none;
 }
 /* As tall for every file, whatever buttons it has: what is below never jumps in a swipe. */
 .file-stage-head > .grid {
   grid-template-rows: minmax(44px, auto);
+}
+/* Large type takes its room from the file, so the line under the name stays one line. */
+.file-stage[data-touch] .file-stage-head > .grid > [data-craft="output-subtitle"] {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Large type and the keyboard: the name and Close stay, the rest is there for VoiceOver. */
+@container file-stage (max-height: 260px) {
+  .file-stage-head [data-craft="output-subtitle"] {
+    display: none;
+  }
+  .file-stage-head .file-stage-nav {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
 }
 .file-ground {
   position: absolute;
@@ -459,13 +483,13 @@
 }
 .file-picture:not([data-sized]) {
   display: grid;
-  max-width: calc(100cqw - 24px);
-  max-height: calc(100cqh - 24px);
   place-items: center;
 }
+/* Its size is not known yet. Not in percent: the box around it has only its size to go by. */
 .file-picture > img {
-  max-width: 100%;
-  max-height: inherit;
+  grid-area: 1 / 1;
+  max-width: calc(100cqw - 24px);
+  max-height: calc(100cqh - 24px);
   border-radius: var(--radius-lg);
   -webkit-touch-callout: none;
 }
@@ -473,7 +497,9 @@
   position: absolute;
   inset: 0;
   width: 100%;
+  max-width: none;
   height: 100%;
+  max-height: none;
 }
 .file-plate {
   display: grid;

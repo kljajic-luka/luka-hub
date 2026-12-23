@@ -62,7 +62,9 @@ export function Swipe({ stage, root, body, said, children }: {
   const from = useRef({ opener, place: "" });
   useLayoutEffect(() => {
     from.current = { opener, place: placeOf(document.querySelector(".thread-scroller")) };
-    if (root.current) arrive(root.current, opener);
+    // Not `root`: the one around this gets its ref after this has run.
+    const el = track.current?.closest<HTMLElement>(".file-stage");
+    if (el) arrive(el, opener);
   }, [click]);
   useEffect(() => {
     leave.current = () => {
