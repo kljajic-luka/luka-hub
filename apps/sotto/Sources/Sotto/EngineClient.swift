@@ -34,12 +34,20 @@ final class EngineClient {
     }
     private let lock = NSLock()
     private var stopped = false
+    private var over = false
 
     /// Sotto ended the run itself (a dropped card, the time limit).
     var wasStopped: Bool {
       lock.lock()
       defer { lock.unlock() }
       return stopped
+    }
+
+    /// Everything of the run has been ended. Until then its card may be done and its process alive.
+    var isOver: Bool {
+      lock.lock()
+      defer { lock.unlock() }
+      return over
     }
 
     /// Asks the run to go and, a moment later, ends whatever is left of it. `atOnce` leaves
@@ -71,12 +79,19 @@ final class EngineClient {
       // so the signal is sent until nobody is left to answer it.
       for _ in 0..<5 where kill(-pid, SIGKILL) == 0 { usleep(20_000) }
       if process.isRunning { kill(pid, SIGKILL) }
+      lock.lock()
+      over = true
+      lock.unlock()
     }
 
     static let grace: TimeInterval = 2
   }
 
   private var runs: [Int: Run] = [:]
+  /// Every run that is not over yet. A run leaves `runs` as soon as its card has an answer or is
+  /// dropped, and what is left of it goes a moment later. If Sotto ends inside that moment, this
+  /// is how the run is still found.
+  private var unfinished: [Run] = []
   private let workFolder: URL
 
   /// - Parameter workFolder: an empty folder of Sotto's own for the CLI to stand in, so it
@@ -139,6 +154,8 @@ final class EngineClient {
       return false
     }
     runs[card] = run
+    unfinished.removeAll { $0.isOver }
+    unfinished.append(run)
     // One reader, in order: every piece of output is parsed before the exit is looked at, so
     // the last line (the result) can never arrive after the verdict.
     DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -195,6 +212,8 @@ final class EngineClient {
       if refusal == nil, case .answer = outcome, run.watch.unchecked { refusal = .wrongTools }
       DispatchQueue.main.async {
         run.timeout?.cancel()
+        // The words of a run that is over are not kept.
+        self?.unfinished.removeAll { $0.isOver }
         guard let self, self.runs[card] === run else { return }
         self.runs[card] = nil
         if let refusal { self.onStartFailed?(card, refusal) } else { self.onDone?(card, outcome) }
@@ -230,12 +249,14 @@ final class EngineClient {
   }
 
   /// Sotto is quitting. Nothing is there a moment later to end a run that does not go when
-  /// asked, so each run gets a short moment and is then ended for good.
-  func stopAll() {
-    let ending = Array(runs.values)
+  /// asked, so each run gets a short moment and is then ended for good. That holds for a run
+  /// that has already answered and is slow to go, too: its card is done, its process is not.
+  func stopAll(patience: TimeInterval = 0.2) {
     for card in Array(runs.keys) { stop(card: card) }
-    guard !ending.isEmpty else { return }
-    usleep(200_000)
+    let ending = unfinished.filter { !$0.isOver }
+    unfinished = []
+    let until = Date().addingTimeInterval(patience)
+    while ending.contains(where: { $0.process.isRunning }), Date() < until { usleep(20_000) }
     ending.forEach { $0.end() }
   }
 

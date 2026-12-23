@@ -155,7 +155,9 @@ enum RemoteMode {
 
   private static func say(_ line: RemoteLine) {
     do { try FileHandle.standardOutput.write(contentsOf: line.data) } catch { leave(1) }
-    if line.isLast { leave(0) }
+    // The answer is out. A CLI that is slow to go gets one more second and is then ended, before
+    // this process is: afterwards nobody would be there to do it. The hub waits three.
+    if line.isLast { leave(0, patience: 1) }
   }
 
   /// The phone went away, the hub's time limit passed, or the hub itself is gone: the CLI must
@@ -174,8 +176,8 @@ enum RemoteMode {
     }
   }
 
-  private static func leave(_ status: Int32) -> Never {
-    client.stopAll()
+  private static func leave(_ status: Int32, patience: TimeInterval = 0.2) -> Never {
+    client.stopAll(patience: patience)
     exit(status)
   }
 }

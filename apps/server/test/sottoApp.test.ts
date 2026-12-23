@@ -113,6 +113,33 @@ describe("Sotto: a direction leaves the Mac only through a ticket (ADR 0084 deci
     expect(remote).not.toMatch(/TakeStore|TakeRecord|Recorder|Speech|NSLog|os_log|Logger|print\(|standardError|\.write\(to/);
   });
 
+  // The CLI has a process group of its own, so nothing but these lines ends it with the remote
+  // mode. `RemoteModeTests.swift` runs them against a made-up CLI, but not in CI.
+  const endRules = (commands: string, client: string): string[] => {
+    const remote = commands.slice(commands.indexOf("enum RemoteMode"));
+    const broken: string[] = [];
+    const hold = (name: string, ok: boolean) => {
+      if (!ok) broken.push(name);
+    };
+    hold("it watches before anything else", /static func run\(\) -> Never \{\s*watchForTheEnd\(\)\n/.test(remote));
+    hold("it watches the hub and the signals", remote.includes("makeProcessSource(identifier: parent, eventMask: .exit") && remote.includes("[SIGTERM, SIGINT, SIGHUP]") && remote.includes("watch.setEventHandler { leave(1) }"));
+    hold("it leaves in one way, after the runs", /client\.stopAll\(patience: patience\)\s*exit\(status\)/.test(remote) && (remote.match(/\bexit\(/g) ?? []).length === 1);
+    hold("a run is remembered until it is over", client.includes("unfinished.append(run)\n") && client.includes("unfinished.removeAll { $0.isOver }\n") && client.includes("let ending = unfinished.filter { !$0.isOver }\n") && client.includes("ending.forEach { $0.end() }\n"));
+    return broken;
+  };
+
+  it("leaves no CLI behind when the remote mode ends, each line against its planted change", () => {
+    const commands = read("Sotto", "CommandLine.swift");
+    const client = read("Sotto", "EngineClient.swift");
+    expect(endRules(commands, client)).toEqual([]);
+    const without = (text: string, line: string) => {
+      expect(text, line).toContain(line);
+      return text.replace(line, "");
+    };
+    for (const line of ["    watchForTheEnd()\n", "    client.stopAll(patience: patience)\n", "[gone] + [SIGTERM, SIGINT, SIGHUP]"]) expect(endRules(without(commands, line), client), line).toHaveLength(1);
+    for (const line of ["    unfinished.append(run)\n", "    ending.forEach { $0.end() }\n"]) expect(endRules(commands, without(client, line)), line).toHaveLength(1);
+  });
+
   it("splits only what was said, and opens the undo window at this moment", () => {
     const app = read("Sotto", "App.swift");
     // Planted: `Directions.split("Sotto, tidy this. " + text, ...)` would send every plain take.
