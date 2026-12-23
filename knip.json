@@ -5,6 +5,7 @@
     "docs/**"
   ],
   "ignoreBinaries": [
+    "caffeinate",
     "codex",
     "say"
   ],
