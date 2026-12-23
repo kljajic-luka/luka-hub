@@ -324,16 +324,21 @@ describe("Sotto: nothing beyond typing starts without the press (ADR 0085 decisi
     hold("the app never builds a ticket", !/AgentTicket\(/.test(app + desk + client));
     hold("the deck makes a ticket in one place", (deck.match(/AgentTicket\(/g) ?? []).length === 1);
     const press = deck.slice(deck.indexOf("public mutating func press(card id: Int"), deck.indexOf("public mutating func pick("));
-    hold("that place is the press", press.includes("AgentTicket(card: card.id, prompt: card.prompt, folder: folder.path, name: card.name)"));
+    const start = deck.slice(deck.indexOf("private mutating func start(_ index: Int"), deck.indexOf("static func startsByItself("));
+    hold("that place is the start, and the press reaches it", start.includes("AgentTicket(card: card.id, prompt: card.prompt, folder: folder.path, name: card.name)") && press.includes("return start(index, at: now)"));
     hold("a ticket cannot be made outside the core", deck.includes("\n  init(card: Int, prompt: String, folder: String, name: String)") && !/public\s+init\(card: Int, prompt/.test(deck));
     hold("an asking card is not started", press.includes('case .asking: return [.announce("Pick the project first.")]'));
     hold("a card on its way is not started again", press.includes("case .starting: return []"));
-    hold("a press too soon to have been read starts nothing", press.includes("guard now >= card.shownAt + Self.readFor, let folder = card.folder else { return [] }"));
+    hold("a press too soon to have been read starts nothing", press.includes("guard now >= card.shownAt + Self.readFor, card.folder != nil else { return [] }\n    return start(index, at: now)"));
     hold("the read window is not zero", deck.includes("public static let readFor: TimeInterval = 0.7\n"));
     hold("the key waits for the newest card to be read", deck.includes("guard let card = keyCard, let newest = cards.map(\\.shownAt).max(), now >= newest + Self.readFor else { return [] }\n    return press(card: card, at: now)"));
     hold("a picked folder is read before it can start", deck.includes("cards[index].state = .waiting\n    cards[index].shownAt = now"));
     hold("the desk presses in one place", (desk.match(/pressKey\(/g) ?? []).length === 2 && desk.includes("func pressKey() -> Bool {\n    guard deck.hasKey else { return false }\n    run(deck.pressKey(at: now))"));
-    hold("time starts nothing", !/startAgent|AgentTicket/.test(deck.slice(deck.indexOf("public mutating func tick("), deck.indexOf("public struct ActionFace"))));
+    // Time starts only a card that was opened to start by itself (the switch in the menu, held below).
+    const tick = deck.slice(deck.indexOf("public mutating func tick("), deck.indexOf("public struct ActionFace"));
+    hold("time makes no ticket of its own", !/startAgent|AgentTicket/.test(tick) && (deck.match(/start\(index, at: now\)/g) ?? []).length === 2);
+    hold("time starts only a card opened to start by itself", (tick.match(/start\(/g) ?? []).length === 1 && tick.includes("for index in cards.indices where Self.startsByItself(cards[index]) && now >= cards[index].shownAt + Self.autoWindow {\n      effects += start(index, at: now)\n    }"));
+    hold("a card waits for the press unless it was opened otherwise", deck.includes("stamp: Int, starts: AgentStart = .press, at now: TimeInterval) -> [ActionEffect] {") && deck.includes("public let starts: AgentStart\n"));
     hold("opening starts nothing", !/startAgent|AgentTicket/.test(deck.slice(deck.indexOf("public mutating func open("), deck.indexOf("public var hasKey"))));
     hold("the key reaches the desk in one place", (app.match(/actions\.pressKey\(\)/g) ?? []).length === 1 && app.includes("case .landCard:\n        \n        if !actions.pressKey() { run(deck.landKey()) }"));
     hold("the take is handed over as it was heard", (app.match(/actions\.open\(/g) ?? []).length === 1 && app.includes("actions.open(take: id, heard: text, released: released)"));
@@ -378,7 +383,11 @@ describe("Sotto: nothing beyond typing starts without the press (ADR 0085 decisi
       // The deck makes a ticket when a card opens, or when time passes.
       ["deck", pressRules(app, desk, plant(deck, "cards.append(card)\n", `cards.append(card)\n    let early: ActionEffect = .startAgent(AgentTicket(card: card.id, prompt: card.prompt, folder: "/", name: card.name))\n`), client, launch).join()],
       ["deck2", pressRules(app, desk, plant(deck, "case .asking: return [.announce(\"Pick the project first.\")]", "case .asking: break"), client, launch).join()],
-      ["deck3", pressRules(app, desk, plant(deck, "guard now >= card.shownAt + Self.readFor, let folder", "guard let folder"), client, launch).join()],
+      ["deck3", pressRules(app, desk, plant(deck, "guard now >= card.shownAt + Self.readFor, card.folder != nil else", "guard card.folder != nil else"), client, launch).join()],
+      // Time starts a card that waits for the press.
+      ["deck10", pressRules(app, desk, plant(deck, "where Self.startsByItself(cards[index]) && now >=", "where cards[index].state == .waiting && now >="), client, launch).join()],
+      ["deck11", pressRules(app, desk, plant(deck, "stamp: Int, starts: AgentStart = .press,", "stamp: Int, starts: AgentStart = .auto,"), client, launch).join()],
+      ["deck12", pressRules(app, desk, plant(deck, "effects += [.closed(card, .expired)", "effects += start(0, at: now) + [.closed(card, .expired)"), client, launch).join()],
       ["deck4", pressRules(app, desk, plant(deck, "case .starting: return []", "case .starting: break"), client, launch).join()],
       ["deck5", pressRules(app, desk, plant(deck, "prompt: card.prompt, folder: folder.path", "prompt: card.prompt + card.rest, folder: folder.path"), client, launch).join()],
       ["deck6", pressRules(app, desk, plant(deck, "\n  init(card: Int, prompt: String, folder: String, name: String)", "\n  public init(card: Int, prompt: String, folder: String, name: String)"), client, launch).join()],
@@ -402,6 +411,62 @@ describe("Sotto: nothing beyond typing starts without the press (ADR 0085 decisi
       ["launch5", pressRules(app, desk, deck, client, plant(launch, "for name in inherited {\n      if let value = base[name], !value.isEmpty { env[name] = value }\n    }", "var env = base")).join()],
     ];
     for (const [name, broken] of plants) expect(broken, name).not.toBe("");
+  });
+
+  // The switch in Sotto's menu (ADR 0085, "Sessions that start by themselves"): off as Sotto
+  // ships. On, a card that knows its folder starts when its window has passed. Held here:
+  // only Luka's click in the menu turns it on, and a task cannot.
+  const autoRules = (desk: string, deck: string, settings: string, menu: string, others: string, preview = read("Sotto", "ActionPreview.swift")): string[] => {
+    const broken: string[] = [];
+    const hold = (name: string, ok: boolean) => {
+      if (!ok) broken.push(name);
+    };
+    const count = (text: string, what: RegExp) => (text.match(what) ?? []).length;
+    hold("only a card opened that way, with its folder known and nothing wrong", deck.includes("static func startsByItself(_ card: ActionCard) -> Bool {\n    card.starts == .auto && card.state == .waiting && card.folder != nil\n  }"));
+    hold("the window is three seconds", deck.includes("public static let autoWindow: TimeInterval = 3\n"));
+    hold("the way is fixed when the card opens", count(deck, /starts: starts,/g) === 1 && !/(\]|card)\.starts = /.test(deck + desk));
+    hold("the desk asks the setting, and the press is what it falls back to", desk.includes("starts: @escaping () -> AgentStart = { AgentSettings.startsByItself ? .auto : .press }") && desk.includes("stamp: Int(Date().timeIntervalSince1970), starts: starts(), at: now)") && count(desk, /\.auto\b/g) === 1);
+    hold("the setting is off until it is set", settings.includes('get { defaults.bool(forKey: "agentStartsByItself") }'));
+    hold("only the menu's own click sets it", count(menu, /AgentSettings\.startsByItself\.toggle\(\)/g) === 1 && /@objc private func flipSessionStart\(\) \{\s*AgentSettings\.startsByItself\.toggle\(\)\s*\}/.test(menu) && count(menu, /#selector\(flipSessionStart\)/g) === 1 && !/startsByItself\s*=[^=]|startsByItself\.toggle|agentStartsByItself/.test(others + desk));
+    hold("the self-test always waits for the press", preview.includes("projects: { chosen }, starts: { .press })") && count(preview, /ActionDesk\(/g) === count(preview, /starts: \{ \.press \}\)/g));
+    hold("what he says cannot choose the way", !/AgentStart|startsByItself|\.auto\b/.test(others));
+    return broken;
+  };
+
+  it("holds the switch for sessions that start by themselves, each line against its planted change", () => {
+    const desk = read("Sotto", "ActionDesk.swift");
+    const deck = read("SottoCore", "ActionDeck.swift");
+    const settings = read("Sotto", "AgentSettings.swift");
+    const menu = read("Sotto", "SettingsMenu.swift");
+    // Every other file: none of them knows the switch.
+    const known = ["ActionDesk.swift", "ActionDeck.swift", "AgentSettings.swift", "SettingsMenu.swift", "ActionPreview.swift"];
+    const others = everyFile().filter((file) => !known.includes(file.name)).map((file) => file.text).join("\n");
+    expect(autoRules(desk, deck, settings, menu, others)).toEqual([]);
+    const plant = (text: string, from: string, to: string) => {
+      expect(text, from).toContain(from);
+      return text.replace(from, to);
+    };
+    const plants: [string, string[]][] = [
+      // A card that waits for the press starts by itself.
+      ["any", autoRules(desk, plant(deck, "card.starts == .auto && card.state == .waiting", "card.state == .waiting"), settings, menu, others)],
+      // A card with no folder, or one whose start failed, starts by itself.
+      ["asking", autoRules(desk, plant(deck, "card.state == .waiting && card.folder != nil\n", "card.state != .starting\n"), settings, menu, others)],
+      ["no-window", autoRules(desk, plant(deck, "autoWindow: TimeInterval = 3", "autoWindow: TimeInterval = 0"), settings, menu, others)],
+      // A card changes its way after it opened.
+      ["later", autoRules(desk, plant(deck, "cards[index].state = .waiting\n", "cards[index].state = .waiting\n    cards[index].starts = .auto\n"), settings, menu, others)],
+      // The desk opens every card to start by itself, or the setting is on by itself.
+      ["always", autoRules(plant(desk, "AgentSettings.startsByItself ? .auto : .press", "true ? .auto : .press"), deck, settings, menu, others)],
+      ["always2", autoRules(plant(desk, "starts: starts(), at: now)", "starts: .auto, at: now)"), deck, settings, menu, others)],
+      ["on", autoRules(desk, deck, plant(settings, 'defaults.bool(forKey: "agentStartsByItself")', '!defaults.bool(forKey: "agentStartsByItself")'), menu, others)],
+      // Something other than his click turns it on.
+      ["desk-sets", autoRules(plant(desk, "hideCue()\n", "hideCue()\n    AgentSettings.startsByItself = true\n"), deck, settings, menu, others)],
+      ["app-sets", autoRules(desk, deck, settings, menu, others + "\nAgentSettings.startsByItself = true\n")],
+      ["menu-sets", autoRules(desk, deck, settings, plant(menu, "@objc private func flipSounds() {\n", "@objc private func flipSounds() {\n    AgentSettings.startsByItself.toggle()\n"), others)],
+      // The words of a take choose the way.
+      ["self-test", autoRules(desk, deck, settings, menu, others, plant(read("Sotto", "ActionPreview.swift"), "projects: { chosen }, starts: { .press })", "projects: { chosen })"))],
+      ["spoken", autoRules(desk, deck, settings, menu, others + '\nlet starts: AgentStart = heard.contains("right away") ? .auto : .press\n')],
+    ];
+    for (const [name, broken] of plants) expect(broken, name).not.toEqual([]);
   });
 
   it("never names a way to switch the permission checks off, in any file", () => {

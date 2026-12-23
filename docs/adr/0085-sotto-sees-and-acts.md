@@ -22,6 +22,19 @@ Sotto dictates, rewrites and researches. The ambition was parked behind three da
 - **0083 decision 4, "a plain take never leaves the Mac":** kept. This is why decision 2 runs on the Mac.
 - **0084 decision 6, "no case for files, a shell or sending":** kept for rewrites and research. Actions get their own launcher with its own allow-list.
 
+## Sessions that start by themselves (Luka, 2026-12-23)
+
+Decision 4 puts a key press before a session. Luka wants that to be the way for now and not for good: after his own tests, a spoken task should start its session with no click. So the press is a switch, and the switch belongs to him.
+
+- **The switch.** "Claude sessions start by themselves" in Sotto's menu. It is off as Sotto ships, and only his click in the menu turns it on. No take, no card and no other code can.
+- **Off:** as decision 4 says. No press, no session.
+- **On:** a card that knows its folder shows for three seconds and then starts its session. The card says so and shows the time running out. Esc or the cross in that time drops it, and Shift plus the key starts it at once.
+- **What never starts by itself:** a card that has to ask for the folder (it waits for his pick, then counts its three seconds), a card with no project to offer, and a card whose start failed. After a failure only the press tries again.
+- **What stays the same:** the folder is one he picked in the menu, the prompt is the one on the card, the session runs in its own worktree in permission mode `auto`, and the checks are never switched off.
+- **Mail and calendar are not part of this.** A call that changes something keeps the press of decision 7.
+
+A card keeps the way it was opened with, so flipping the switch never changes a card that is already on screen. The rules are in `ActionDeck`, and tests hold each of them with a planted change.
+
 ## Measured on the Mac mini, 2026-12-23
 
 Ten made-up lines: six with words taken back, four where nothing may change. One run each.

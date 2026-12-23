@@ -92,6 +92,14 @@ private struct ActionCardView: View {
         fact("folder", face.folder ?? "No project", note: face.folderNote)
       }
       fact("terminal", card.name, note: "in its own worktree")
+      if let left = face.undoLeft {
+        GeometryReader { space in
+          Capsule().fill(Tone.lilac).frame(width: max(0, space.size.width * left), height: 2)
+        }
+        .frame(height: 2)
+        .padding(.top, 7)
+        .accessibilityHidden(true)
+      }
       footer.padding(.top, 6)
     }
     .padding(.horizontal, 10)
@@ -164,7 +172,7 @@ private struct ActionCardView: View {
       }
       Spacer(minLength: 4)
       if face.canPress {
-        Button(card.state == .waiting ? "Start" : "Try again") { model.press(card.id) }
+        Button(face.undoLeft != nil ? "Start now" : card.state == .waiting ? "Start" : "Try again") { model.press(card.id) }
           .buttonStyle(ActionButton(strong: true))
           .accessibilityLabel("Start the session")
       }
