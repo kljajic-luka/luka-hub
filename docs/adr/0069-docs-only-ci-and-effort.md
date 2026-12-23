@@ -48,6 +48,20 @@ Two fixes from those hours stay:
 - The job may take 30 minutes, so the next switch does not block every merge.
 - `thread-open` opens the long thread in three fresh pages every time and judges its two timings on the middle one. The limits stay at 50 ms for the longest task and 500 ms for the first paint. Wrong content, a lost reading position or a repeated render fails in any of the three. Before this, one busy moment failed it: 4 of the last 9 red `main` runs, at 51 to 58 ms. A seeded 12 ms delay per message still fails it (middle 185 ms).
 
+## Sotto-only changes skip build and craft (2026-12-23)
+
+Luka asked why the Sotto slices waited so long. The craft gate took 773 of 965 seconds in a local run of a Sotto change, and about as long in CI. It drives the web app in a browser, so no Swift file can change its result.
+
+- **A third scope, `sotto`, in the same fixed list.** Every changed file is Sotto's own or a document, and at least one is Sotto's. Sotto's own: `apps/sotto/`, `apps/server/test/sotto*.test.ts`, `ops/sotto/`, `ops/sotto-*.mjs` and `ops/build-sotto-app.mjs`. A manifest or agent instructions among them, or any other file, runs everything.
+- **It runs preflight, typecheck, lint, check:arch and every test,** and skips build and craft. The guards for Sotto are tests that read the Swift sources.
+- **A plain `node ops/qa/checks.mjs` leaves out the same two,** so there is no flag to remember. `--only` still runs exactly what it names.
+- **`main` keeps a Sotto result under its own name,** so it never stands in for a full run.
+- **A test keeps the list honest:** nothing that the app, the build or the craft gate loads may use a file on it.
+- **No check runs the Swift tests,** before or after this. `swift test --package-path apps/sotto` stays a step by hand, and the plan line of `checks.mjs` says so.
+- **Decision 6 stands.** The selector knows `apps/sotto/` now, and still only observes.
+
+To go back, drop the `sotto` scope from `ciScope.mjs` and its conditions in `ci.yml`.
+
 ## Alternatives
 
 

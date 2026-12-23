@@ -10,7 +10,9 @@ import { fileURLToPath } from "node:url";
  * Which CI path a change takes (engineering audit slice 4, ADR 0069).
  *
  * `docs`: every changed file is a document. CI runs preflight, typecheck and all tests, and skips
- * lint, build and craft, because none of those three reads a document. `full`: everything.
+ * lint, build and craft, because none of those three reads a document. `sotto`: every changed file
+ * is Sotto's own or a document, and at least one is Sotto's. CI runs everything but build and craft,
+ * because neither loads a Swift source, a Sotto test or a Sotto tool. `full`: everything.
  *
  * This is a fixed list, not the affected-check selection in `affected.mjs`, which is still in
  * observation. Anything the list does not name, an empty change and any error mean `full`.
@@ -26,10 +28,17 @@ const INSTRUCTIONS = /(?:^|\/)(?:AGENTS|CLAUDE|GEMINI|SKILL)(?:\.local)?\.md$/i;
 
 export const isDocument = (file) => DOCUMENT.test(file) && !INSTRUCTIONS.test(file);
 
+/** The Sotto Swift package, the tests that guard it and its own tools. Nothing the web app is built from. */
+const SOTTO = /^(?:apps\/sotto\/|apps\/server\/test\/sotto[^/]*\.test\.ts$|ops\/sotto\/|ops\/sotto-[^/]+\.mjs$|ops\/build-sotto-app\.mjs$)/;
+const MANIFEST = /(?:^|\/)(?:package(?:-lock)?\.json|tsconfig[^/]*\.json)$/;
+
+export const isSotto = (file) => SOTTO.test(file) && !INSTRUCTIONS.test(file) && !MANIFEST.test(file);
+
 export function ciScope(files) {
   if (files.length === 0) return { scope: "full", why: "no changed files found" };
-  const other = files.find((f) => !isDocument(f));
-  return other ? { scope: "full", why: `${other} is not a document` } : { scope: "docs", why: `${files.length} document(s), nothing else` };
+  const other = files.find((f) => !isDocument(f) && !isSotto(f));
+  if (other) return { scope: "full", why: `${other} is not a document or one of Sotto's files` };
+  return files.every(isDocument) ? { scope: "docs", why: `${files.length} document(s), nothing else` } : { scope: "sotto", why: `${files.length} file(s), all Sotto's or documents` };
 }
 
 /** A rename counts twice, so a script that becomes a document is not only a document. */

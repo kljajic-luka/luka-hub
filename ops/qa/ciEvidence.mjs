@@ -23,10 +23,10 @@ import { fileURLToPath } from "node:url";
 
 const WORKFLOW = ".github/workflows/ci.yml";
 
-/** A docs-only run checked less, so its result never stands in for a full one. */
+/** A docs-only or Sotto-only run checked less, so its result never stands in for a full one. */
 export function evidenceName(scope, tree) {
   if (!/^[0-9a-f]{40}$/.test(tree)) throw new Error("not a tree hash");
-  return `verified-${scope === "docs" ? "docs" : "full"}-${tree}`;
+  return `verified-${scope === "docs" || scope === "sotto" ? scope : "full"}-${tree}`;
 }
 
 /** `get` reads one path under the repository's API. Returns the id of a run that vouches for `name`, or null. */
