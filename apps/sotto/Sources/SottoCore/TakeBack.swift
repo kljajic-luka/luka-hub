@@ -24,11 +24,27 @@ public enum TakeBack {
     return true
   }
 
+  // Speech can put a question mark before a correction. When a short phrase
+  // restarts with the same preposition, keep the original question and its stem.
+  private static let restart = try! NSRegularExpression(
+    pattern: #"\b(on|at|in|for|by|from|to)\s+[\p{L}\p{N}]+([?!.]?)[,\s]+no[,\s!.]+no[,\s!.]+no[,\s!.]+(?:not\s+that[,\s!.]+)?\1\s+([\p{L}\p{N}]+)(?:,?\s+actually)?([.!?]?)\s*$"#,
+    options: .caseInsensitive)
+
+  private static func restarted(_ text: String, cueAt cue: String.Index) -> (String, String)? {
+    guard let match = restart.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+      let span = Range(match.range, in: text), span.contains(cue),
+      let preposition = Range(match.range(at: 1), in: text), let replacement = Range(match.range(at: 3), in: text),
+      let first = Range(match.range(at: 2), in: text), let last = Range(match.range(at: 4), in: text) else { return nil }
+    let ending = text[first] == "?" ? "?" : String(text[last])
+    return (String(text[..<preposition.upperBound]) + " ", String(text[replacement]) + ending)
+  }
+
   /// Give the editor only the sentence being corrected. A sentence starting with
   /// "scratch that" reaches back one sentence. Earlier paragraphs stay byte-for-byte.
   public static func scope(_ text: String, spellings: [String]) -> (prefix: String, input: String) {
     guard let match = cue.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
       let span = Range(match.range, in: text) else { return ("", text) }
+    if let fixed = restarted(text, cueAt: span.lowerBound) { return fixed }
     let lead = text[..<span.lowerBound]
     let before = lead.dropLast(lead.reversed().prefix { $0.isWhitespace || ".!?".contains($0) }.count)
     let start = before.indices.last { ".!?".contains(before[$0]) && before[before.index(after: $0)].isWhitespace }

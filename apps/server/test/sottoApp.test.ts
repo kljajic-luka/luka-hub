@@ -327,3 +327,27 @@ describe("Sotto take-backs (ADR 0085)", () => {
     expect(app).toContain('action("    Copy original", #selector(copyTake(_:)), original)');
   });
 });
+
+describe("Sotto screen access (ADR 0085)", () => {
+  const read = (file: string) => withoutComments(fs.readFileSync(path.join(sources, file + ".swift"), "utf8"));
+  it("keeps the only screen read inside the direction branch and catches a planted plain read", () => {
+    const app = read("Sotto/App");
+    const reads = (source: string) => source.match(/ScreenReader\.read\(/g)?.length ?? 0;
+    const safe = (source: string) => reads(source) === 1 && /if !split\.isPlain, let id = record\?\.id \{\s*split\.screen = await ScreenReader\.read\(\)/.test(source);
+    expect(safe(app)).toBe(true);
+    expect(safe(app.replace("let focus = Inserter.focus()", "let _ = ScreenReader.read()\n    let focus = Inserter.focus()"))).toBe(false);
+    for (const file of swiftFiles(sources).filter((file) => path.basename(file) !== "App.swift")) {
+      expect(reads(withoutComments(fs.readFileSync(file, "utf8"))), file).toBe(0);
+    }
+  });
+
+  it("checks the field before reading text and rechecks the selection before insertion", () => {
+    const reader = read("Sotto/ScreenReader");
+    const safe = (source: string) => source.includes('subrole != "AXSecureTextField"') && /let field = focused, safe\(field\)[\s\S]*?kAXSelectedTextAttribute/.test(source);
+    expect(safe(reader)).toBe(true);
+    expect(safe(reader.replace(", safe(field)", ""))).toBe(false);
+    expect(reader).toContain("current.utf16.elementsEqual(selected.utf16)");
+    const land = read("Sotto/App").split("private func land(card")[1].split("private func landPlain")[0];
+    expect(land).toMatch(/!ScreenReader\.matches[\s\S]*?return\s*\}[\s\S]*?Inserter\.insert/);
+  });
+});

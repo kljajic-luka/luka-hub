@@ -122,7 +122,8 @@ async function main(args) {
   }
   const result = summary(lines);
   console.log(`\n${result.passed}/${result.cases} passed, median run ${result.medianRunMs} ms, slowest ${result.slowestRunMs} ms, ${result.inputTokens} tokens in, ${result.outputTokens} out (${last.model}, effort ${last.effort})`);
-  if (!passes(result)) {
+  const screen = JSON.parse(fs.readFileSync(CASES, "utf8")).filter((item) => item.selection || item.visible);
+  if (!passes(result) || screen.some((item) => !lines.some((line) => line.id === item.id && line.pass))) {
     process.exitCode = 1;
     return;
   }

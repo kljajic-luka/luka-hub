@@ -5,8 +5,17 @@ public struct ScreenContext: Equatable, Sendable {
   public let windowTitle: String?
   public let selectedText: String?
   public let visibleText: String?
+  /// Local checks for a changed selection. Never part of the prompt.
+  public let process: Int32?
+  public let location: Int?
+  public let elementID: UInt?
 
-  public init(appName: String? = nil, windowTitle: String? = nil, selectedText: String? = nil, visibleText: String? = nil) {
+  public init(appName: String? = nil, windowTitle: String? = nil, selectedText: String? = nil, visibleText: String? = nil,
+    process: Int32? = nil, location: Int? = nil, elementID: UInt? = nil
+  ) {
+    self.process = process
+    self.location = location
+    self.elementID = elementID
     func bounded(_ value: String?, _ limit: Int) -> String? {
       guard let value, !value.isEmpty, value.utf16.count <= limit else { return nil }
       return value

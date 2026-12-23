@@ -67,6 +67,10 @@ private struct CardView: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
       header
+      if let screen = card.screen {
+        Text(screen.selectedText != nil ? "With the selected text" : screen.visibleText != nil ? "With visible text" : "No screen text available")
+          .font(.system(size: 11)).foregroundStyle(Ink.row).padding(.vertical, 3)
+      }
       if card.open {
         if !card.text.isEmpty {
           Text(card.text)
