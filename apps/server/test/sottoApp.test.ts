@@ -231,7 +231,7 @@ describe("Sotto: a direction leaves the Mac only through a ticket (ADR 0084 deci
     hold("nothing of a stopped run arrives", client.includes("guard let self, self.runs[card] === run else { return }\n            events.forEach { self.onEvent?(card, $0) }"));
     hold("covers means within the set", launch.includes("Set(reported).isSubset(of: Set(names))\n"));
     hold("tools are set in two places", (cards.match(/(?:card|\])\.tools = /g) ?? []).length === 2);
-    hold("only the asked line starts the second run", cards.includes("guard reply.outcomes.contains(where: { !$0.done && SottoPrompt.asksForTheWeb($0.reason) }) else { return nil }\n"));
+    hold("only the asked line starts the second run", cards.includes("let asked = reply.outcomes.indices.filter { !reply.outcomes[$0].done && SottoPrompt.asksForTheWeb(reply.outcomes[$0].reason) }\n    guard !asked.isEmpty else { return nil }\n"));
     hold("the second run happens once", cards.includes('cards[index].tools == .none, cards[index].runs == 1,'));
     return broken;
   };
@@ -249,7 +249,7 @@ describe("Sotto: a direction leaves the Mac only through a ticket (ADR 0084 deci
       // Every rewrite runs with the web tools.
       ["cards", toolRules(launch, client, plant(cards, "card.runs = 1\n", "card.runs = 1\n        card.tools = .web\n")).join()],
       // Every answered rewrite runs a second time, with the web tools.
-      ["again", toolRules(launch, client, plant(cards, "guard reply.outcomes.contains(where: { !$0.done && SottoPrompt.asksForTheWeb($0.reason) }) else { return nil }\n", "")).join()],
+      ["again", toolRules(launch, client, plant(cards, "guard !asked.isEmpty else { return nil }\n", "")).join()],
       ["again2", toolRules(launch, client, plant(cards, "cards[index].tools == .none, cards[index].runs == 1,", "cards[index].runs >= 1,")).join()],
       // The client hands the CLI flags of its own.
       ["client", toolRules(launch, plant(client, "tools: ticket.tools)\n", 'tools: ticket.tools) + ["--tools", "default", "--add-dir", "/"]\n'), cards).join()],

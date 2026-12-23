@@ -48,9 +48,12 @@ public enum SottoPrompt {
 
   /// Whether a direction's line is that one, and not a reason that only holds the words ("it
   /// needs the web team to decide"). The second run sends the take again, with tools and
-  /// without a new undo window, so only the exact line starts it.
+  /// without a new undo window, so only the line and a few ways of saying the same start it.
   public static func asksForTheWeb(_ reason: String?) -> Bool {
-    (reason ?? "").lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".!").union(.whitespacesAndNewlines)) == needsTheWeb
+    let marks = CharacterSet(charactersIn: ".!,…\"'“”‘’").union(.whitespacesAndNewlines)
+    let said = (reason ?? "").lowercased().trimmingCharacters(in: marks).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    if ["needs the web", "needs web", "needs the web tools", "needs web tools", "needs the internet"].contains(said) { return true }
+    return said.hasPrefix("needs the web to ") || said.hasPrefix("needs the web (")
   }
 
   /// The message for one take. The caller masks it as a whole, so a secret spoken inside a
@@ -113,58 +116,91 @@ public struct EngineReply: Equatable {
   /// What the card says when the answer did not come in the form the prompt asks for.
   public static let notInForm = "answer not in the asked form"
 
+  /// An answer longer than this is not read. No dictated text and no research block comes
+  /// near it, and the patterns below should never be handed a text of any length.
+  static let longest = 200_000
+
   /// Reads an answer written in the form the prompt asks for. An answer with neither a
-  /// complete result nor a block is not taken as text: a refusal, a chat line or an answer cut
-  /// off half way would otherwise be typed over his words as a finished rewrite. Every
-  /// direction then counts as failed, and the card lands his own words.
-  public static func parse(_ answer: String, directions: Int) -> EngineReply {
+  /// result nor a block is not taken as text: a refusal, a chat line or an answer cut off half
+  /// way would otherwise be typed over his words as a finished rewrite. Every direction then
+  /// counts as failed, and the card lands his own words.
+  ///
+  /// `oneResult` is for a run that read the web. There a page can end up quoted in his text,
+  /// frame tags and all, so an answer with more than one result tag is not read at all. A
+  /// run without tools has nothing but his own words to quote, and the last result wins when
+  /// the engine wrote one per direction.
+  public static func parse(_ answer: String, directions: Int, oneResult: Bool = false) -> EngineReply {
+    let unread = EngineReply(text: "", outcomes: Array(repeating: DirectionOutcome(done: false, reason: notInForm), count: directions), extras: [])
+    guard answer.utf16.count <= longest else { return unread }
+    let whole = answer as NSString
     // The blocks are set apart first. What a block holds came from the web, and a page can
     // quote any of these tags: a result or a direction's line inside a block is the block's
-    // text and nothing else. Everything from the first block's opening to the last block's
-    // end belongs to the blocks, so a quote that closes its block early gains nothing.
-    var around = answer
-    var blocks = ""
-    if let first = answer.range(of: "<extra") {
-      let last = answer.range(of: "</extra>", options: .backwards).flatMap { $0.lowerBound >= first.upperBound ? $0.upperBound : nil }
-      blocks = String(answer[first.lowerBound..<(last ?? answer.endIndex)])
-      around = String(answer[..<first.lowerBound]) + "\n" + (last.map { String(answer[$0...]) } ?? "")
+    // text and nothing else. A block opens only at the start of a line and runs to the last
+    // closing tag before the next block opens, so a quote that closes its block early gains
+    // nothing. What stands before, between and after the blocks is read for the rest.
+    var around = ""
+    var extras: [ReplyExtra] = []
+    var at = 0
+    let openings = matches("^[ \\t]*<extra\\b([^>\\n]*)>", in: answer, options: [.anchorsMatchLines, .caseInsensitive])
+    for (index, opening) in openings.enumerated() {
+      around += whole.substring(with: NSRange(location: at, length: opening.range.location - at)) + "\n"
+      let start = opening.range.location + opening.range.length
+      let end = index + 1 < openings.count ? openings[index + 1].range.location : whole.length
+      let close = whole.range(of: "</extra>", options: [.backwards, .caseInsensitive], range: NSRange(location: start, length: end - start))
+      // A block that never closes is nobody's text: not a block, and not read for a result.
+      guard close.location != NSNotFound else {
+        at = end
+        continue
+      }
+      at = close.location + close.length
+      let marks = whole.substring(with: opening.range(at: 1)) as NSString
+      guard let numbered = matches("\\bn\\s*=\\s*\"?(\\d+)\"?", in: marks as String).first, let number = Int(marks.substring(with: numbered.range(at: 1))),
+        number >= 1, number <= directions
+      else { continue }
+      // The title is what is left, up to its last quote, so a quoted word inside it does not
+      // break the block.
+      let named = marks.replacingCharacters(in: numbered.range, with: " ")
+      let title = matches("\\btitle\\s*=\\s*\"(.*)\"", in: named).first.map { (named as NSString).substring(with: $0.range(at: 1)) } ?? ""
+      let found = whole.substring(with: NSRange(location: start, length: close.location - start)).trimmingCharacters(in: .whitespacesAndNewlines)
+      // One block per direction: a second one for the same direction is dropped.
+      guard !found.isEmpty, !extras.contains(where: { $0.direction == number }) else { continue }
+      extras.append(ReplyExtra(direction: number, title: String(title.trimmingCharacters(in: .whitespacesAndNewlines).prefix(60)), text: found))
     }
-    // Then the result is cut out, so nothing inside it can be read as a direction's line, and
-    // the last result wins when the engine wrote one per direction.
+    around += whole.substring(from: at)
+    // Then the result is cut out, so nothing inside it can be read as a direction's line.
     var text = ""
     var hasResult = false
-    if let close = around.range(of: "</result>", options: .backwards), let open = around[..<close.lowerBound].range(of: "<result>", options: .backwards) {
+    if oneResult, matches("</?result>", in: around, options: .caseInsensitive).count > 2 { return unread }
+    if let close = around.range(of: "</result>", options: [.backwards, .caseInsensitive]),
+      let open = around[..<close.lowerBound].range(of: "<result>", options: [.backwards, .caseInsensitive])
+    {
       text = around[open.upperBound..<close.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
       around = String(around[..<open.lowerBound]) + "\n" + String(around[close.upperBound...])
       hasResult = true
     }
-    var extras: [ReplyExtra] = []
-    if let regex = try? NSRegularExpression(pattern: "<extra\\s+n=\"?(\\d+)\"?(?:\\s+title=\"([^\"]*)\")?\\s*>([\\s\\S]*?)</extra>") {
-      for match in regex.matches(in: blocks, range: NSRange(blocks.startIndex..., in: blocks)) {
-        guard let numberRange = Range(match.range(at: 1), in: blocks), let textRange = Range(match.range(at: 3), in: blocks), let number = Int(blocks[numberRange]), number >= 1, number <= directions else { continue }
-        let title = Range(match.range(at: 2), in: blocks).map { blocks[$0].trimmingCharacters(in: .whitespacesAndNewlines) } ?? ""
-        let found = blocks[textRange].trimmingCharacters(in: .whitespacesAndNewlines)
-        // One block per direction: a second one for the same direction is dropped.
-        guard !found.isEmpty, !extras.contains(where: { $0.direction == number }) else { continue }
-        extras.append(ReplyExtra(direction: number, title: String(title.prefix(60)), text: found))
+    // A direction's line is one short line.
+    var outcomes = Array(repeating: DirectionOutcome(done: true), count: directions)
+    var asksForTheWeb = false
+    let rest = around as NSString
+    for match in matches("<direction\\s+n=\"?(\\d+)\"?\\s*>([^<\\n]{0,300})</direction>", in: around, options: .caseInsensitive) {
+      guard let number = Int(rest.substring(with: match.range(at: 1))), number >= 1, number <= directions else { continue }
+      let said = rest.substring(with: match.range(at: 2)).trimmingCharacters(in: .whitespacesAndNewlines)
+      if said.lowercased().hasPrefix("failed") {
+        let reason = said.dropFirst("failed".count).trimmingCharacters(in: CharacterSet(charactersIn: ":.- ").union(.whitespacesAndNewlines))
+        outcomes[number - 1] = DirectionOutcome(done: false, reason: reason.isEmpty ? nil : String(reason.prefix(80)))
+        asksForTheWeb = asksForTheWeb || SottoPrompt.asksForTheWeb(reason)
       }
     }
     // Blocks and no result: the engine answered the question and left the text alone.
-    guard hasResult || !extras.isEmpty else {
-      return EngineReply(text: "", outcomes: Array(repeating: DirectionOutcome(done: false, reason: notInForm), count: directions), extras: [])
-    }
-    var outcomes = Array(repeating: DirectionOutcome(done: true), count: directions)
-    let pattern = "<direction\\s+n=\"?(\\d+)\"?\\s*>([\\s\\S]*?)</direction>"
-    if let regex = try? NSRegularExpression(pattern: pattern) {
-      for match in regex.matches(in: around, range: NSRange(around.startIndex..., in: around)) {
-        guard let numberRange = Range(match.range(at: 1), in: around), let saidRange = Range(match.range(at: 2), in: around), let number = Int(around[numberRange]), number >= 1, number <= directions else { continue }
-        let said = around[saidRange].trimmingCharacters(in: .whitespacesAndNewlines)
-        if said.lowercased().hasPrefix("failed") {
-          let reason = said.dropFirst("failed".count).trimmingCharacters(in: CharacterSet(charactersIn: ":.- ").union(.whitespacesAndNewlines))
-          outcomes[number - 1] = DirectionOutcome(done: false, reason: reason.isEmpty ? nil : String(reason.prefix(80)))
-        }
-      }
-    }
-    return EngineReply(text: text, outcomes: outcomes, extras: extras)
+    if hasResult || !extras.isEmpty { return EngineReply(text: text, outcomes: outcomes, extras: extras) }
+    // Neither, but a line that asks for the web: he said only a direction, and the run had
+    // no tools. That line is read, so the take can run once more with them.
+    guard asksForTheWeb else { return unread }
+    return EngineReply(text: "", outcomes: outcomes.map { $0.done ? DirectionOutcome(done: false, reason: notInForm) : $0 }, extras: [])
+  }
+
+  private static func matches(_ pattern: String, in text: String, options: NSRegularExpression.Options = []) -> [NSTextCheckingResult] {
+    guard let regex = try? NSRegularExpression(pattern: pattern, options: options) else { return [] }
+    return regex.matches(in: text, range: NSRange(location: 0, length: (text as NSString).length))
   }
 }
