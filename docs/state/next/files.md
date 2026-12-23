@@ -1,29 +1,26 @@
-Files 07 (ADR 0082): the iPhone. A tapped file fills the thread, with swipe, pinch and the native message bar under it. Checked in the Simulator, then by Luka on his phone, then the switch goes on. Opus 5.6 high.
+Files 08 (ADR 0082): pick and point. "Go with Lagoon" and a numbered pin on a picture go along with the next message, so every engine knows which file and which spot is meant. Opus 5.6 high.
 
-Session title: Files 07 · iPhone
+Session title: Files 08 · Pick and point
 Section: 9 · Files
 
-Before you start, ask Luka how the first days on the Mac went (the question tool, recommended option first). The versions and the before and after were left out of 06 because nobody had used the files yet. Build them only if he misses them, in a slice of their own.
+Before you start, ask Luka how the files feel on his phone (the question tool, recommended option first). The versions and the before and after wait until he misses them, in a slice of their own.
 
-Start from fresh `origin/main` in a worktree, on a branch named `feat/files-iphone`. Read ADR 0082 (decision 3), "Open, pick, point" and "The stage" in `docs/ideas/2026-12-22-files-in-the-thread/README.md`, and look at `chosen-phone.png` there. Then read `apps/web/src/features/files/useStage.ts`, `Stage.tsx` and `stage.ts`, `apps/web/src/components/OutputView.tsx`, `apps/web/src/hooks/useNativeSheet.ts` and `apps/web/src/components/composer/NativeComposerDock.tsx`.
+Start from fresh `origin/main` in a worktree, on a branch named `feat/files-pick-point`. Read ADR 0082, "Open, pick, point", "The stage" and "The iPhone" in `docs/ideas/2026-12-22-files-in-the-thread/README.md`, and try "Pick" and "Point" in `mock.html` there. Then read how a message carries files today (ADR 0064, `docs/MAP.md`), and `useStage.ts`, `Stage.tsx`, `useTouch.ts` and `gesture.ts` in `apps/web/src/features/files/`.
 
-1. Failing tests first, on pure functions: what a drag means (next file, close, pan, nothing), and the limits of a pinch.
-2. In the iPhone app a tapped file opens on the stage over the thread, not in the old preview sheet. The native message bar stays under it, with its draft and the keyboard as they were.
-3. Swipe left and right goes to the next file of the run, swipe down closes, pinch zooms a picture and a double tap goes back. A zoomed picture pans and does not change the file.
-4. A swipe follows the finger from its first frame and can be turned around. Reduce Motion gets no travel.
-5. The system's back swipe from the left edge still goes back, first out of the file.
-6. The picture comes from the place it was tapped and goes back there, unless the thread moved.
-7. An agent's HTML runs only after a tap, in the sandbox it has now. A swipe that starts on such a page must still reach the stage.
-8. VoiceOver: the title and place are said on every change, there are buttons for next, previous and close, and the escape gesture closes.
-9. Off is as after Files 01: `apps/web/test/filesOff.test.ts` passes with its fixture unchanged.
-10. Check in the Simulator in light and dark, with large type and the keyboard open (`ops/qa/iphone-sim.mjs`, with a `--device` and `--derived` of your own). Then ask Luka to try it on his phone. The switch goes on after his yes.
+1. Failing tests first, on pure functions: what a pick and a pin add to a message (file, version, spot in percent, note), and that a pin on a zoomed or moved picture is the same spot.
+2. Pick, on designs and pictures: "Go with Lagoon" is a chip on the message box. One at a time, and it can be taken off.
+3. Point: a numbered pin where he clicks, with a short note. Escape or a second click takes it off. On a touch screen a held finger sets it, because a tap, a drag and a double tap have a meaning already.
+4. The message carries the file, its version, the spot in percent and a small crop around it. The crop is made from the kept version, never from a file that changed since.
+5. The chips survive what the draft survives: another file, closing the stage, another thread and back, a reload. They leave with the message, also with one that waits in the queue.
+6. The native message bar shows the same chips and can send with nothing else in it.
+7. VoiceOver and the keyboard can pick and point too, without a pointer.
+8. Off is as after Files 01: `apps/web/test/filesOff.test.ts` passes with its fixture unchanged.
+9. One real message with a pin on Claude, Codex and Antigravity, each in a throwaway thread. Ask Luka before the three turns, since they use his subscriptions.
 
-What Files 06 left to build on:
+What Files 07 left to build on:
 
-- `App.tsx` turns the stage off with `!phoneDevice` in the call of `useStage`. That is the one line that keeps the old preview in the app.
-- Under 1100 px `Stage` lies over the thread, inside the box between the title bar and the footer. The thread under it is `inert` and keeps its scroll place, so nothing has to be held there.
-- `useStage` has the open file, the list, `step`, `close("escape" | "close")` and the way back to the wall. A gesture only calls these.
-- `OutputView` is shared with the old preview. Change it for both or put it into `Stage`.
-- `HUB_FILES_IN_REPLY=on CLAUDE_QA_REAL_IMAGES=on node ops/qa/shots.mjs --claude-fake --script ops/qa/scripts/files-stage-use.mjs --widths 390 --themes dark` checks the stage at a phone's width in under a minute with `QA_PART=box` or `QA_PART=slot`. Several can run at the same time.
+- `gesture.ts` decides what a finger means and `useTouch.ts` only does it. A new gesture starts with a test there.
+- `Zoom` is the picture's scale and its way from the middle of the box, so a spot in percent can be worked out from it and `.file-picture`.
+- `ops/qa/scripts/files-touch.mjs` checks real touch events in Chromium in about 20 seconds, and `node ops/qa/iphone-sim.mjs --files` in the app in about three minutes. Give it a `--device` and `--derived` of your own. The prompt `qa-files-touch` makes the fake Claude write the four files.
 
-Done when Luka has used it on his phone and the switch is on. Next step after merge: Files 08, pick and point.
+Done when a real message with a pin is understood on all three engines and the PR is merged. Next step after merge: Files 09, remove the old cards.

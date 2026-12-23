@@ -160,7 +160,7 @@ export interface ServerConfig {
   autoRunForceDryRun: boolean;
   /** Test-only gate for the file attachments workflow (`HUB_ATTACHMENTS_TEST_ONLY=on`, default false). */
   attachmentsEnabled: boolean;
-  /** Files in the reply (ADR 0082): `HUB_FILES_IN_REPLY=on`, off until slice 07 is merged. */
+  /** Files in the reply (ADR 0082): `HUB_FILES_IN_REPLY=on`. Slice 09 removes the switch. */
   filesInReply: boolean;
 }
 
