@@ -920,3 +920,32 @@ describe("Sotto protects selected text from plain dictation", () => {
     expect(cards).toContain("var needsConfirmation: Bool { length != 0 }");
   });
 });
+
+describe("SottoCore on two systems (ADR 0086)", () => {
+  const imports = (text: string) =>
+    [...withoutComments(text).matchAll(/^\s*(?:@\w+\s+)*(?:(?:public|internal|package|private|fileprivate)\s+)?import\s+(?:(?:struct|class|enum|protocol|func|var|let|typealias)\s+)?(\w+)/gm)].map((match) => match[1]);
+
+  it("imports only Foundation, so the iPhone compiles the same rules", () => {
+    const files = swiftFiles(path.join(sources, "SottoCore"));
+    expect(files.length).toBeGreaterThan(20);
+    for (const file of files) {
+      const foreign = imports(fs.readFileSync(file, "utf8")).filter((name) => name !== "Foundation");
+      expect(foreign, `${path.basename(file)}: code that needs another framework belongs in SottoModels`).toEqual([]);
+    }
+  });
+
+  it("catches a planted framework, however it is imported", () => {
+    expect(imports("import Foundation\nimport AppKit\n")).toEqual(["Foundation", "AppKit"]);
+    expect(imports("@preconcurrency import FluidAudio")).toEqual(["FluidAudio"]);
+    expect(imports("public import struct FoundationModels.Prompt")).toEqual(["FoundationModels"]);
+    expect(imports("#if canImport(UIKit)\n  import UIKit\n#endif")).toEqual(["UIKit"]);
+    expect(imports("// import AppKit is not used here")).toEqual([]);
+  });
+
+  it("is a library both apps can take, next to one target for Apple's frameworks", () => {
+    const manifest = fs.readFileSync(path.join(sources, "..", "Package.swift"), "utf8");
+    expect(manifest).toMatch(/platforms: \[\.macOS\([^)]+\), \.iOS\("[\d.]+"\)\]/);
+    expect(manifest).toContain('.library(name: "SottoCore", targets: ["SottoCore"])');
+    expect(manifest).toContain('.target(name: "SottoCore", swiftSettings:');
+  });
+});
