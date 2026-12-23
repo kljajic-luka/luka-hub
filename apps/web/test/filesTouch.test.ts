@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  atRest, doubleTapped, dragMeans, isZoomed, letGo, mostZoom, panned, pinched, pulled, WHOLE, zoomAbout, type DragPlace
+  atRest, doubleTapped, dragMeans, holds, isZoomed, letGo, mostZoom, panned, pinched, pulled, spotUnder, WHOLE, zoomAbout, type DragPlace
 } from "../src/features/files/gesture.ts";
 
 /** What fingers on an open file mean (ADR 0082 slice 07). The hands are in `ops/qa/scripts/files-touch.mjs` and `FilesUITests`. */
@@ -143,5 +143,52 @@ describe("the limits of a pinch", () => {
     expect(isZoomed(near)).toBe(true);
     expect(doubleTapped(near, { x: 0, y: 0 }, 5, shown, box)).toEqual(WHOLE);
     expect(doubleTapped({ scale: 1.3, x: 0, y: 0 }, { x: 0, y: 0 }, 5, shown, box)).toEqual(WHOLE);
+  });
+});
+
+describe("a finger that is held", () => {
+  const file: DragPlace = { fingers: 1, zoomed: false, edge: false, atTop: true };
+
+  it("sets a point when it stays where it is, also when it trembles and on a zoomed picture", () => {
+    expect(holds({ x: 0, y: 0 }, 500, file)).toBe(true);
+    expect(holds({ x: 3, y: -4 }, 500, { ...file, zoomed: true })).toBe(true);
+  });
+
+  it("does not while it is a tap, a drag or one of two", () => {
+    expect(holds({ x: 0, y: 0 }, 250, file)).toBe(false);
+    expect(holds({ x: 0, y: 14 }, 900, file)).toBe(false);
+    expect(holds({ x: 0, y: 0 }, 900, { ...file, fingers: 2 })).toBe(false);
+  });
+});
+
+describe("the spot under a finger", () => {
+  const shown = { width: 300, height: 200 };
+  const box = { width: 390, height: 560 };
+
+  it("is in percent from the left and top edge", () => {
+    expect(spotUnder({ x: 0, y: 0 }, WHOLE, shown)).toEqual({ x: 50, y: 50 });
+    expect(spotUnder({ x: -150, y: -100 }, WHOLE, shown)).toEqual({ x: 0, y: 0 });
+    expect(spotUnder({ x: 75, y: 50 }, WHOLE, shown)).toEqual({ x: 75, y: 75 });
+    expect(spotUnder({ x: 0.4, y: 0 }, WHOLE, shown)!.x).toBe(50.1);
+  });
+
+  it("is the same spot after the picture was made larger and moved", () => {
+    const at = { x: 60, y: -40 };
+    const spot = spotUnder(at, WHOLE, shown)!;
+    // Closer, about that very spot: it is still under the finger.
+    const near = zoomAbout(WHOLE, 2.5, at);
+    expect(spotUnder(at, near, shown)).toEqual(spot);
+    // Moved under one finger: the spot went as far as the picture did.
+    const moved = panned(near, { x: -30, y: 24 }, shown, box);
+    expect(spotUnder({ x: at.x + moved.x - near.x, y: at.y + moved.y - near.y }, moved, shown)).toEqual(spot);
+    // A double tap somewhere else, and back to the whole picture.
+    const tapped = doubleTapped(WHOLE, { x: -90, y: 70 }, 6, shown, box);
+    expect(spotUnder({ x: tapped.x + at.x * tapped.scale, y: tapped.y + at.y * tapped.scale }, tapped, shown)).toEqual(spot);
+  });
+
+  it("is nowhere beside the picture, and nowhere before its size is known", () => {
+    expect(spotUnder({ x: 151, y: 0 }, WHOLE, shown)).toBeNull();
+    expect(spotUnder({ x: 0, y: -101 }, WHOLE, shown)).toBeNull();
+    expect(spotUnder({ x: 0, y: 0 }, WHOLE, { width: 0, height: 0 })).toBeNull();
   });
 });

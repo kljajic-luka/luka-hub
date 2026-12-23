@@ -6,7 +6,7 @@ import type { SharedRouteDeps } from "../../infra/context.js";
 import { HttpError, readJsonBody, readOptionalString } from "../../infra/http.js";
 import { personaModelPick } from "../../personaTurn.js";
 import type { TurnRouteDeps } from "../../turnRouteDeps.js";
-import { readFileMarks } from "../runs/turnMarks.js";
+import { readFileMarks } from "../../runFiles/turnMarks.js";
 
 /** Follow-ups with files that wait for the running turn (ADR 0064), and a thread's live run. */
 export function registerFollowUpRoutes(

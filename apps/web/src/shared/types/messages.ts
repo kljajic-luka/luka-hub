@@ -1,6 +1,7 @@
 import type { ReplyProgress } from "@luka-ai-hub/core/activity";
 import type { OutputTotals } from "@luka-ai-hub/core/runOutputs";
 import type { CiEvidence } from "@luka-ai-hub/core/ciEvidence";
+import type { FileMark } from "@luka-ai-hub/core/fileMarks";
 import type { ProjectStart } from "@luka-ai-hub/core/tidyFrame";
 import type { MessageAttachmentReceipt, MessageFileRequest } from "@luka-ai-hub/core/attachments";
 import type { AccountAgentId } from "./accounts.ts";
@@ -152,6 +153,8 @@ export interface MessageMetadata extends ReplyProgress {
   };
   /** On Luka's message: the frame Tidy up added after his words, as the agent got it (ADR 0061). */
   tidyFrame?: { kind: string; ambition: string; text: string };
+  /** On Luka's message: what he marked in files, and the lines the agent got about it (ADR 0082). */
+  fileMarks?: { marks: FileMark[]; text: string };
   projectStart?: ProjectStart;
   routeReason?: string;
   model?: string;

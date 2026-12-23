@@ -1,3 +1,4 @@
+import { fileMarksKey } from "@luka-ai-hub/core/fileMarks";
 import type { RunSnapshot, ThreadMessage, ThreadRecord } from "../types.ts";
 
 /** Live SSE client attachment for one active thread run in this browser tab. */
@@ -12,9 +13,9 @@ export interface ActiveThreadRun {
   startedAt: string;
 }
 
-/** The same words and the same files: two messages with files alone are both empty text. */
+/** The same words, files and marks: two messages without words are both empty text. */
 function sameSend(a: ThreadMessage, b: ThreadMessage): boolean {
-  const files = (m: ThreadMessage) => (m.metadata?.attachments ?? []).map((f) => f.attachmentId).join();
+  const files = (m: ThreadMessage) => (m.metadata?.attachments ?? []).map((f) => f.attachmentId).join() + fileMarksKey(m.metadata?.fileMarks?.marks ?? []);
   return a.content === b.content && files(a) === files(b);
 }
 

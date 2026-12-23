@@ -1,3 +1,4 @@
+import { fileMarkLabel, type FileMark } from "@luka-ai-hub/core/fileMarks";
 import { Paperclip, Pencil, Send, Square, X } from "lucide-react";
 import { MotionList } from "../../motion/MotionList.tsx";
 
@@ -8,6 +9,7 @@ export interface QueueChip {
   paused?: boolean;
   unconfirmed?: boolean;
   files?: { receipts: ReadonlyArray<{ attachmentId: string; filename: string }> };
+  fileMarks?: readonly FileMark[];
   keep?: "saving" | "stored";
   takingBack?: boolean;
 }
@@ -94,8 +96,9 @@ export function QueueChips({
               {sending ? "Sending…" : item.unconfirmed ? "Unconfirmed" : item.paused ? "Paused" : items.length > 1 ? `Queued #${idx + 1}` : "Queued"}
             </span>
             <span className="min-w-0 flex-1 text-fg-2">
-              {(item.text || files.length === 0) && <span className="block truncate" title={item.text}>{item.text}</span>}
+              {(item.text || (files.length === 0 && !item.fileMarks?.length)) && <span className="block truncate" title={item.text}>{item.text}</span>}
               {files.length > 0 && <QueuedFiles files={files} alone={!item.text} />}
+              {item.fileMarks && <span className={`block truncate ${item.text || files.length ? "text-caption text-fg-3" : ""}`}>{item.fileMarks.map(fileMarkLabel).join(", ")}</span>}
               {item.unconfirmed && !sending && (
                 <span className="block text-caption text-fg-3" role="status">
                   Check the thread before retrying.

@@ -6,7 +6,7 @@ import { HttpError } from "../../infra/http.js";
 import { buildPersonaRoleBlock, PERSONA_TRANSCRIPT, personaModelPick } from "../../personaTurn.js";
 import { upsertRunActivity } from "../../runs.js";
 import type { PersonaTurnResult } from "../../turnRouteDeps.js";
-import { withMarksKept } from "../runs/turnMarks.js";
+import { withMarksKept } from "../../runFiles/turnMarks.js";
 import { tidyFrameMetadata } from "../tidy/index.js";
 import type { TurnEngine } from "./types.js";
 

@@ -6,6 +6,7 @@ import type { RunOutputRecord as Output } from "../../shared/types/messages.ts";
 import { FileIcon } from "./FileName.tsx";
 import { Still } from "./Still.tsx";
 import { arrive, arrived, depart, placeOf } from "./travel.ts";
+import type { Pointing } from "./usePointing.tsx";
 import { typing, type useStage } from "./useStage.ts";
 import { useTouch } from "./useTouch.ts";
 
@@ -13,9 +14,14 @@ import { useTouch } from "./useTouch.ts";
  * The small picture is there at once, and the original comes over it. Both have the same place.
  * The original waits until the picture has stopped: to draw a large one takes longer than the way there.
  */
-function Picture({ file, here, name = here ? file.title : "", children }: { file: Output; here: boolean; name?: string; children?: ReactNode }) {
-  // Never the size the browser reads from it: Safari can say 87 x 54 of a poster of 1280 x 800.
-  const { width, height } = file.kind === "mockup" ? POSTER_SIZE : file;
+export function Picture({ file, here, name = here ? file.title : "", pointing, children }: {
+  file: Output; here: boolean; name?: string; pointing?: Pick<Pointing, "over" | "click">; children?: ReactNode;
+}) {
+  const key = `${file.id}/${file.version}`;
+  const [read, setRead] = useState<{ key: string; width: number; height: number } | null>(null);
+  // Never the size the browser reads from a poster: Safari can say 87 x 54 of one of 1280 x 800.
+  // Of a picture it is right, and a record without a size has no other.
+  const { width, height } = file.kind === "mockup" ? POSTER_SIZE : file.width && file.height ? file : read?.key === key ? read : { width: undefined, height: undefined };
   const own = getOutputContentUrl(file);
   const small = getOutputStillUrl(file);
   const sized = Boolean(width && height);
@@ -26,9 +32,11 @@ function Picture({ file, here, name = here ? file.title : "", children }: { file
     return () => clearTimeout(timer);
   }, [here]);
   return (
-    <div className="file-picture" data-sized={sized || undefined} style={sized ? { "--w": width, "--ratio": width! / height! } as CSSProperties : undefined}>
+    <div className="file-picture" data-sized={sized || undefined} data-points={(sized && pointing?.click && true) || undefined} onClick={sized ? pointing?.click : undefined} style={sized ? { "--w": width, "--ratio": width! / height! } as CSSProperties : undefined}>
       {(sized || !here) && <Still output={file} alt={name} className="" loading="eager">{children}</Still>}
-      {here && (!sized || (still && small !== own)) && <img src={own} alt={sized ? "" : name} decoding="async" onError={() => void outputAvailable(file.id)} />}
+      {here && (!sized || (still && small !== own)) && <img src={own} alt={sized ? "" : name} decoding="async" onError={() => void outputAvailable(file.id)}
+        onLoad={({ currentTarget: { naturalWidth, naturalHeight } }) => naturalWidth && !sized && setRead({ key, width: naturalWidth, height: naturalHeight })} />}
+      {sized && pointing?.over}
     </div>
   );
 }
@@ -54,8 +62,8 @@ function Beside({ file }: { file: Output }) {
 }
 
 /** The open file on a touch screen, with its neighbours to the left and right of it. */
-export function Swipe({ stage, root, body, said, children }: {
-  stage: ReturnType<typeof useStage>; root: RefObject<HTMLDivElement | null>; body: RefObject<HTMLDivElement | null>; said: string;
+export function Swipe({ stage, root, body, said, pointing, children }: {
+  stage: ReturnType<typeof useStage>; root: RefObject<HTMLDivElement | null>; body: RefObject<HTMLDivElement | null>; said: string; pointing: Pointing;
   /** A text or a file without a viewer, as every stage draws it. */
   children: ReactNode;
 }) {
@@ -63,7 +71,7 @@ export function Swipe({ stage, root, body, said, children }: {
   const file = stage.file!;
   const track = useRef<HTMLDivElement>(null);
   const ends = { previous: at > 0, next: at >= 0 && at < files.length - 1 };
-  useTouch({ stage: root, track, file, ends, step, close });
+  useTouch({ stage: root, track, file, ends, step, close, hold: pointing.hold });
 
   // The tap that opened a page is the tap that runs it. One that a swipe brought waits for its own.
   const [ran, setRan] = useState({ click, id: file.id });
@@ -101,7 +109,7 @@ export function Swipe({ stage, root, body, said, children }: {
             <div key={f.id} className="file-pane" data-kind={drawn ? "picture" : "text"} style={{ "--i": i } as CSSProperties}
               {...(here ? { "data-here": "", ref: body, tabIndex: 0, role: "group", "aria-label": said } : { inert: true, "aria-hidden": true })}>
               <div className="file-lift">
-                {f.kind === "image" ? <Picture file={f} here={here} />
+                {f.kind === "image" ? <Picture file={f} here={here} pointing={here ? pointing : undefined} />
                   : f.kind === "mockup" ? <Design file={f} runs={here && ran.id === f.id} run={() => setRan({ click, id: f.id })} />
                     : here ? children : <Beside file={f} />}
               </div>
@@ -109,6 +117,7 @@ export function Swipe({ stage, root, body, said, children }: {
           );
         })}
       </div>
+      {pointing.strip}
     </div>
   );
 }

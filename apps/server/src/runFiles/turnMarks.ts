@@ -1,10 +1,10 @@
 import { base64EncodedBytes, coerceFileMarks, type FileMark, getEngineImageProfile } from "@luka-ai-hub/core";
-import { isAccountAgent } from "../../accounts.js";
-import type { PictureDeliveryPolicy, PreparedSentAttachments } from "../../attachments/send.js";
-import type { ThreadRecord } from "../../db.js";
-import { HttpError } from "../../infra/http.js";
-import type { PreparedMarks } from "../../runFiles/marks.js";
-import type { RunFiles } from "../../runFiles/service.js";
+import { isAccountAgent } from "../accounts.js";
+import type { PictureDeliveryPolicy, PreparedSentAttachments } from "../attachments/send.js";
+import type { ThreadRecord } from "../db.js";
+import { HttpError } from "../infra/http.js";
+import type { PreparedMarks } from "./marks.js";
+import type { RunFiles } from "./service.js";
 
 /** What a send says he marked in files (ADR 0082 slice 08). */
 export function readFileMarks(raw: unknown): FileMark[] {

@@ -1,3 +1,4 @@
+import { coerceFileMarks } from "@luka-ai-hub/core/fileMarks";
 import type { QueuedPrompt } from "./followUps.ts";
 
 /**
@@ -15,7 +16,7 @@ export const QUEUED_TEXT_MAX_ITEMS = 20;
 
 type StoredText = Pick<
   QueuedPrompt,
-  | "id" | "text" | "provenance" | "agent" | "persona" | "threadId" | "tidyFrame" | "tidyFrameShown" | "paused"
+  | "id" | "text" | "provenance" | "agent" | "persona" | "threadId" | "tidyFrame" | "tidyFrameShown" | "fileMarks" | "paused"
   | "mode" | "handoffIntent" | "handoffOverrideMarkdown"
 > & { savedAt: number };
 
@@ -35,7 +36,7 @@ const isText = (value: unknown): value is string => typeof value === "string" &&
 /** The fields worth keeping: everything that decides how the message goes out, none of the page's own flags. */
 export function toStoredTexts(queue: readonly QueuedPrompt[], now: number, saved: ReadonlyMap<string, number> = new Map()): StoredText[] {
   return queue
-    .filter((item) => !item.files && !item.keep && item.text.trim().length > 0)
+    .filter((item) => !item.files && !item.keep && (item.text.trim().length > 0 || item.fileMarks?.length))
     .slice(-QUEUED_TEXT_MAX_ITEMS)
     .map((item) => ({
       id: item.id,
@@ -46,6 +47,7 @@ export function toStoredTexts(queue: readonly QueuedPrompt[], now: number, saved
       ...(item.persona ? { persona: item.persona } : {}),
       ...(item.tidyFrame ? { tidyFrame: item.tidyFrame } : {}),
       ...(item.tidyFrameShown ? { tidyFrameShown: item.tidyFrameShown } : {}),
+      ...(item.fileMarks?.length ? { fileMarks: item.fileMarks } : {}),
       ...(item.paused ? { paused: true } : {}),
       ...(item.mode ? { mode: item.mode } : {}),
       ...(item.handoffIntent ? { handoffIntent: item.handoffIntent } : {}),
@@ -61,12 +63,15 @@ export function fromStoredTexts(raw: unknown, now: number): QueuedPrompt[] {
   const out: QueuedPrompt[] = [];
   for (const entry of raw) {
     if (!entry || typeof entry !== "object") continue;
-    const { savedAt, ...item } = entry as StoredText;
-    if (!isText(item.id) || !isText(item.text) || !isText(item.agent) || !isText(item.threadId)) continue;
+    const { savedAt, fileMarks: kept, ...item } = entry as StoredText;
+    const fileMarks = coerceFileMarks(kept);
+    // Marks that cannot be read would be missing from the message, so it does not go out alone.
+    if (!fileMarks || typeof item.text !== "string" || !(item.text || fileMarks.length)) continue;
+    if (!isText(item.id) || !isText(item.agent) || !isText(item.threadId)) continue;
     if (typeof savedAt !== "number" || now - savedAt > QUEUED_TEXT_MAX_AGE_MS || savedAt > now + 60_000) continue;
     if (seen.has(item.id)) continue;
     seen.add(item.id);
-    out.push(item);
+    out.push(fileMarks.length ? { ...item, fileMarks } : item);
     if (out.length >= QUEUED_TEXT_MAX_ITEMS) break;
   }
   return out;

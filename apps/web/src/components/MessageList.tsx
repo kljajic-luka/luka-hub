@@ -64,7 +64,7 @@ import { RepoGuardCard } from "./RepoGuardCard.tsx";
 import { KickoffPlanCard } from "./KickoffPlanCard.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { RunOutputs } from "./RunOutputs.tsx";
-import { FILES_IN_WORDS, FilesAfterWords, FilesInReply, FilesWhileRunning, ThreadFilesContext } from "../features/files/index.ts";
+import { FILES_IN_WORDS, FilesAfterWords, FilesInReply, FilesWhileRunning, MarkChips, ThreadFilesContext } from "../features/files/index.ts";
 import { ResearchCard } from "./ResearchCard.tsx";
 import { RunErrorCard, type RecoveryHandoff } from "./RunErrorCard.tsx";
 import { heldFailureCopy, heldFailureId, supersededFailures, type HeldFailure, type RecoveryCapability } from "../utils/calmRecovery.ts";
@@ -585,6 +585,7 @@ const MessageRow = memo(function MessageRow({
             />
           )}
           {msg.content && <SentBubble text={msg.content} actions={tapActions ? actions : null} />}
+          {meta.fileMarks && <MarkChips marks={meta.fileMarks.marks} placement="sent" />}
           {meta.tidyFrame?.text && <SentFrame text={meta.tidyFrame.text} />}
           {start?.kind === "build" && <p className="text-meta font-medium text-fg-2">Start building</p>}
           {start && <SentFrame key={msg.id} text={request.content} fullPrompt />}

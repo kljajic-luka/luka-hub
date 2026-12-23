@@ -1,4 +1,5 @@
 import type { AttachmentDraftRecord, AttachmentSendItemInput, QueuedFollowUp, QueuedFollowUpOptions } from "@luka-ai-hub/core/attachments";
+import type { FileMark } from "@luka-ai-hub/core/fileMarks";
 import type { ProjectStart, TidyFrameChoice } from "@luka-ai-hub/core/tidyFrame";
 import type { HandoffOptions } from "../types/messages.ts";
 import type { RunSnapshotWithState, StreamEvent } from "../types/runs.ts";
@@ -238,6 +239,8 @@ export async function* streamChat(
     switchAgent?: boolean;
     /** Tidy up's frame (ADR 0061): the choice only; the server builds the lines and adds them. */
     tidyFrame?: TidyFrameChoice;
+    /** What he marked in files of this thread (ADR 0082): the server looks them up and writes the lines. */
+    fileMarks?: readonly FileMark[];
     projectStart?: ProjectStart;
     /** Files by id, in order (ADR 0064). Their contents never go through this request. */
     attachments?: AttachmentSendItemInput[];

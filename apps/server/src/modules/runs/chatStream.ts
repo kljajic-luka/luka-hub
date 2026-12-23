@@ -14,7 +14,7 @@ import { tidyFrameMetadata } from "../tidy/index.js";
 import { type ChatStreamBody, takeQueuedFollowUp } from "./chatStreamInput.js";
 import { projectStartMetadata } from "./projectStart.js";
 import { runChatTurn } from "./chatTurn.js";
-import { readFileMarks, withMarksKept } from "./turnMarks.js";
+import { readFileMarks, withMarksKept } from "../../runFiles/turnMarks.js";
 import { prepareSession, prepareTurnContext, resolveAgentTurn, resolveSend } from "./turnPrep.js";
 
 /** `POST /api/chat/stream`: one detached turn, streamed over SSE. */

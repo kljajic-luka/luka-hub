@@ -9,7 +9,7 @@ import { HttpError } from "../../infra/http.js";
 import { personaModelPick, personaRepliesSince } from "../../personaTurn.js";
 import type { PreparedTurn, TurnRouteDeps } from "../../turnRouteDeps.js";
 import { resolvePersonaMeta } from "./agentRouting.js";
-import { prepareTurnMarks } from "./turnMarks.js";
+import { prepareTurnMarks } from "../../runFiles/turnMarks.js";
 
 /** A send, as `POST /api/chat` and `POST /api/chat/stream` both read it. */
 interface SendInput {

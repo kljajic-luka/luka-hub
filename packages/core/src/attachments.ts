@@ -1293,7 +1293,7 @@ export interface QueuedFollowUpOptions {
   tidyFrame?: unknown;
   tidyFrameShown?: string;
   /** What he marked in files of the thread (ADR 0082). */
-  fileMarks?: FileMark[];
+  fileMarks?: readonly FileMark[];
   handoffIntent?: string;
   handoffOverrideMarkdown?: string;
   /** Approval key matching the heavy-send check when Luka confirmed queuing it. */

@@ -1,3 +1,4 @@
+import { fileMarkLabel } from "@luka-ai-hub/core/fileMarks";
 import {
   computePictureSecretApprovalKey,
   describeAttachmentDelivery,
@@ -34,6 +35,7 @@ export function previewDeliveryLabel(block: Parameters<typeof receiptDeliveryLab
   if (pages) return `Will send page${past.startsWith("Pages") ? "s" : ""} ${pages[1]}`;
   return past;
 }
+import type { ThreadMessage } from "../types.ts";
 import { isPictureFile } from "./attachmentPictures.ts";
 import type { AttachmentStripState, AttachmentTileView, StripTransitionResult } from "./attachmentTileStrip.ts";
 
@@ -130,6 +132,12 @@ export function removeSentTiles(state: AttachmentStripState, sent: ReadonlySet<s
 export function attachmentSendLabel(receipts: readonly { filename: string }[]): string {
   const [first, ...rest] = receipts;
   return first ? `${first.filename}${rest.length ? ` and ${rest.length} more` : ""}` : "";
+}
+
+/** One line for his message in a list: his words, else its files, else what he marked. */
+export function sentMessageLabel({ content, metadata }: Pick<ThreadMessage, "content" | "metadata">): string {
+  const mark = metadata?.fileMarks?.marks[0];
+  return content || attachmentSendLabel(metadata?.attachments ?? []) || (mark ? fileMarkLabel(mark) : "");
 }
 
 /** What did not go along, said after Send as it was said before it. Null: nothing to add. */
