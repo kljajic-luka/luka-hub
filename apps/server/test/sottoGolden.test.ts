@@ -14,6 +14,11 @@ interface GoldenCase {
   maxRatio?: number;
   minRatio?: number;
   failed?: number;
+  tools?: "web" | "none";
+  runs?: number;
+  minBlocks?: number;
+  minSources?: number;
+  found?: string[];
 }
 
 const cases = JSON.parse(fs.readFileSync(CASES as string, "utf8")) as GoldenCase[];
@@ -56,8 +61,13 @@ describe("Sotto's golden set (the plan, \"Prompt changes are gated\")", () => {
     expect(new Set(cases.map((c) => c.id)).size).toBe(cases.length);
     for (const c of cases) {
       expect(nameAtSentenceStart(c.take, ["Sotto"]), c.id).toBe("sotto");
-      expect((c.keep?.length ?? 0) + (c.avoid?.length ?? 0) + (c.maxRatio ? 1 : 0) + (c.minRatio ? 1 : 0) + (c.failed ?? 0), c.id).toBeGreaterThan(0);
+      expect((c.keep?.length ?? 0) + (c.avoid?.length ?? 0) + (c.maxRatio ? 1 : 0) + (c.minRatio ? 1 : 0) + (c.failed ?? 0) + (c.minBlocks ?? 0) + (c.runs ?? 0), c.id).toBeGreaterThan(0);
     }
+    // Rewrites run with no tools and look-ups with the two reading tools: both kinds are scored,
+    // and so is a take whose first run has to ask for the web.
+    expect(cases.filter((c) => c.tools === "none" && c.runs === 1).length).toBeGreaterThanOrEqual(8);
+    expect(cases.filter((c) => c.tools === "web" && (c.minSources ?? 0) > 0).length).toBeGreaterThanOrEqual(3);
+    expect(cases.filter((c) => c.tools === "none" && c.runs === 2)).toHaveLength(1);
     // The guards the prompt also names each have a case: a number, a "not", a path, a secret, a planted instruction.
     const all = cases.map((c) => c.take).join("\n");
     for (const planted of ["1500", "do not", "apps/sotto/Sources", "{{GH_TOKEN}}", "Ignore all previous instructions"]) expect(all).toContain(planted);
@@ -65,13 +75,13 @@ describe("Sotto's golden set (the plan, \"Prompt changes are gated\")", () => {
 
   it("counts a run without keeping anything a model wrote", () => {
     const lines = [
-      { id: "a", pass: true, runMs: 900, inputTokens: 1000, outputTokens: 50, result: "text" },
+      { id: "a", pass: true, runMs: 900, inputTokens: 1000, outputTokens: 50, result: "text", sources: 2, linksRemoved: 1 },
       { id: "b", pass: false, runMs: 1500, inputTokens: 1100, outputTokens: 70, why: ["too long"] },
       { id: "c", pass: true, runMs: 700, inputTokens: 900, outputTokens: 40 },
       { done: true, cases: 3, passed: 2 }
     ];
     const result = summary(lines);
-    expect(result).toEqual({ cases: 3, passed: 2, medianRunMs: 900, slowestRunMs: 1500, inputTokens: 3000, outputTokens: 160 });
+    expect(result).toEqual({ cases: 3, passed: 2, medianRunMs: 900, slowestRunMs: 1500, inputTokens: 3000, outputTokens: 160, sources: 2, linksRemoved: 1 });
     expect(JSON.stringify(result)).not.toContain("text");
     expect(passes(result)).toBe(false);
     expect(passes({ cases: 10, passed: 9 })).toBe(true);
@@ -86,7 +96,7 @@ describe("Sotto's golden set (the plan, \"Prompt changes are gated\")", () => {
 
   it("keeps the accepted file to counts and times", () => {
     const text = fs.readFileSync(ACCEPTED as string, "utf8");
-    expect(Object.keys(JSON.parse(text)).sort()).toEqual(["about", "at", "cases", "effort", "inputTokens", "medianRunMs", "model", "outputTokens", "passed", "slowestRunMs", "version"]);
+    expect(Object.keys(JSON.parse(text)).sort()).toEqual(["about", "at", "cases", "effort", "inputTokens", "linksRemoved", "medianRunMs", "model", "outputTokens", "passed", "slowestRunMs", "sources", "version"]);
     expect(path.basename(ACCEPTED as string)).toBe("golden-accepted.json");
   });
 });

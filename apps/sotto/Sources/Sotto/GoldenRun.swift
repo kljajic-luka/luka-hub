@@ -21,6 +21,15 @@ enum GoldenRun {
     let minRatio: Double?
     /// How many directions the engine should report as failed. Default 0.
     let failed: Int?
+    /// "web" or "none": the tools code should pick for the first run. Not checked when absent.
+    let tools: String?
+    /// How many runs the take should need. Two when the first has to ask for the web.
+    let runs: Int?
+    /// At least this many blocks from a look-up or research, and sources in them that the run saw.
+    let minBlocks: Int?
+    let minSources: Int?
+    /// Strings some block must hold.
+    let found: [String]?
   }
 
   private static func emit(_ fields: [String: Any]) {
@@ -43,6 +52,7 @@ enum GoldenRun {
     var index = 0
     var started = Date()
     var passed = 0
+    var firstTools = ""
 
     func next() {
       guard index < cases.count else {
@@ -58,6 +68,7 @@ enum GoldenRun {
         return next()
       }
       started = Date()
+      firstTools = ticket.tools == .web ? "web" : "none"
       client.start(ticket, settings: settings)
     }
 
@@ -70,15 +81,23 @@ enum GoldenRun {
       if card.lostCount > 0 { why.append("guard losses \(card.lostCount)") }
       for word in item.keep ?? [] where !result.contains(word) { why.append("lost a kept string") }
       for word in item.avoid ?? [] where result.localizedCaseInsensitiveContains(word) { why.append("holds an avoided string") }
-      let ratio = card.text.isEmpty ? 1 : Double(result.count) / Double(card.text.count)
+      if let tools = item.tools, tools != firstTools { why.append("started with tools: \(firstTools)") }
+      if let runs = item.runs, runs != card.runs { why.append("runs \(card.runs)") }
+      if card.extras.count < (item.minBlocks ?? 0) { why.append("blocks \(card.extras.count)") }
+      let sources = card.extras.map(\.sources).reduce(0, +)
+      if sources < (item.minSources ?? 0) { why.append("sources \(sources)") }
+      for word in item.found ?? [] where !card.extras.contains(where: { $0.text.localizedCaseInsensitiveContains(word) }) { why.append("a block lacks a string") }
+      // The length rule is about his text and its second version, not about what was found.
+      let base = card.hasRewrite ? (card.rewrite ?? card.text) : card.text
+      let ratio = card.text.isEmpty ? 1 : Double(base.count) / Double(card.text.count)
       if let most = item.maxRatio, ratio > most { why.append("too long") }
       if let least = item.minRatio, ratio < least { why.append("too short") }
       if why.isEmpty { passed += 1 }
       var line: [String: Any] = [
         "id": item.id, "pass": why.isEmpty, "why": why, "ms": Int(Date().timeIntervalSince(started) * 1000),
-        "runMs": card.finish?.durationMs ?? 0, "outputTokens": card.finish?.usage.outputTokens ?? 0,
-        "inputTokens": card.finish.map { $0.usage.inputTokens + $0.usage.cacheReadTokens + $0.usage.cacheCreationTokens } ?? 0,
-        "ratio": (ratio * 100).rounded() / 100, "losses": card.lostCount, "failedDirections": card.failedDirections
+        "runMs": card.runMs ?? 0, "outputTokens": card.outputTokens ?? 0, "inputTokens": card.inputTokens ?? 0,
+        "ratio": (ratio * 100).rounded() / 100, "losses": card.lostCount, "failedDirections": card.failedDirections,
+        "tools": firstTools, "runs": card.runs, "searches": card.searches, "pages": card.pages, "blocks": card.extras.count, "sources": sources, "linksRemoved": card.linksRemoved
       ]
       if let failure = card.failure { line["failure"] = failure.title }
       if show { line["result"] = result }
@@ -86,11 +105,16 @@ enum GoldenRun {
     }
 
     func settle(_ id: Int, _ effects: [DeckEffect]) {
+      // The first run asked for the web: the deck hands out a second ticket and the case goes on.
+      if let again = effects.compactMap({ effect -> RunTicket? in if case .start(let ticket) = effect { return ticket } else { return nil } }).first {
+        return client.start(again, settings: settings)
+      }
       if let card = deck.card(id) { score(card) }
       _ = deck.drop(card: id)
       index += 1
       next()
     }
+    client.onEvent = { id, event in deck.engine(event, card: id) }
     client.onDone = { id, outcome in settle(id, deck.finished(card: id, outcome, at: 3)) }
     client.onStartFailed = { id, failure in settle(id, deck.startFailed(card: id, failure, at: 3)) }
     DispatchQueue.main.async { next() }
