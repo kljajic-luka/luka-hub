@@ -36,6 +36,45 @@ enum GoldenRun {
     let found: [String]?
   }
 
+  private static func scoreEdits(_ path: String) async {
+    struct Cases: Decodable {
+      let correct: [[String]]
+      let keep: [String]
+    }
+    guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)),
+      let cases = try? JSONDecoder().decode(Cases.self, from: data),
+      cases.correct.count == 20, cases.keep.count == 20 else { exit(66) }
+    let sample = "Send tea, no wait, coffee."
+    for bad in ["Send more coffee.", "Coffee send.", "Send coffees.", "Sotto, send coffee.", ""] {
+      guard TakeBack.checked(bad, original: sample) == sample else { exit(65) }
+    }
+    let named = "I told Sotto, make tea, no wait, coffee."
+    for bad in ["I told coffee.", "Sotto, make coffee."] {
+      guard TakeBack.checked(bad, original: named) == named else { exit(65) }
+    }
+    guard cases.correct.allSatisfy({ $0.count == 2 && TakeBack.detected($0[0]) && TakeBack.checked($0[1], original: $0[0]) == $0[1] }),
+      cases.keep.allSatisfy({ !TakeBack.detected($0) }) else { exit(65) }
+    let ask = "Sotto, make this shorter, no wait, make it a prompt."
+    let scope = TakeBack.scope(ask, spellings: [])
+    guard Directions.split(scope.prefix + scope.input).directions == [Direction(said: "make it a prompt")] else { exit(65) }
+    TakeBackModel.warm()
+    try? await Task.sleep(for: .seconds(1))
+    var times = [Int]()
+    var right = 0, unchanged = 0
+    for pair in cases.correct {
+      let start = ProcessInfo.processInfo.systemUptime
+      let result = await TakeBackModel.edit(pair[0], spellings: [])
+      times.append(Int((ProcessInfo.processInfo.systemUptime - start) * 1000))
+      if result == pair[1] { right += 1 }
+      else { emit(["miss": times.count, "fallback": result == pair[0]]) }
+    }
+    for line in cases.keep {
+      if await TakeBackModel.edit(line, spellings: []) == line { unchanged += 1 }
+    }
+    emit(["correct": right, "unchanged": unchanged, "medianMs": times.sorted()[10], "maxMs": times.max() ?? 0])
+    exit(right >= 18 && unchanged == 20 ? 0 : 1)
+  }
+
   private static func emit(_ fields: [String: Any]) {
     let data = (try? JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys])) ?? Data("{}".utf8)
     FileHandle.standardOutput.write(data + Data("\n".utf8))
@@ -43,6 +82,10 @@ enum GoldenRun {
 
   /// Never returns: the engine answers on the main queue, so the main queue has to run.
   static func run(path: String, show: Bool, model: String? = nil) -> Never {
+    if path.hasSuffix("/golden-takebacks.json") {
+      Task { await scoreEdits(path) }
+      dispatchMain()
+    }
     // A made-up token, built here so that no file in the repository looks like a real key.
     let token = "ghp_" + String(repeating: "a1B2", count: 9)
     let file = (try? String(contentsOfFile: path, encoding: .utf8))?.replacingOccurrences(of: "{{GH_TOKEN}}", with: token)

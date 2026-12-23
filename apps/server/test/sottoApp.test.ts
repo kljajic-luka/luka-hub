@@ -307,3 +307,23 @@ describe("Sotto.app", () => {
     expect(plist).toContain("<string>1.2.3</string>");
   });
 });
+
+describe("Sotto take-backs (ADR 0085)", () => {
+  it("guards the local edit before splitting, and prunes the original with the audio", () => {
+    const read = (file: string) => withoutComments(fs.readFileSync(path.join(sources, file + ".swift"), "utf8"));
+    const app = read("Sotto/App");
+    const model = read("Sotto/TakeBackModel");
+    const store = read("SottoCore/TakeStore");
+    expect(app).toMatch(/TakeBackModel\.edit\(original,[\s\S]*?Directions\.split\(text,/);
+    expect(model).toContain("SystemLanguageModel.default.isAvailable");
+    expect(model).toMatch(/TakeBack\.detected\(text\)[\s\S]*?LocalEditor.shared.answer/);
+    const guarded = (source: string) => source.match(/output\.yield\(.*/g);
+    expect(guarded(model)).toEqual([
+      "output.yield(TakeBack.checked(scope.prefix + scope.input, original: text, spellings: spellings))",
+      "output.yield(TakeBack.checked(joined, original: text, spellings: spellings))",
+    ]);
+    expect(guarded(model.replace("TakeBack.checked(joined, original: text, spellings: spellings)", "joined"))).not.toEqual(guarded(model));
+    expect(store).toMatch(/numbers\.kept = nil\s+numbers\.original = nil/);
+    expect(app).toContain('action("    Copy original", #selector(copyTake(_:)), original)');
+  });
+});

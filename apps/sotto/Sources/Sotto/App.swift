@@ -73,6 +73,7 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   // MARK: Start
 
   func applicationDidFinishLaunching(_ notification: Notification) {
+    TakeBackModel.warm()
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     item.button?.image = NSImage(systemSymbolName: "waveform", accessibilityDescription: "Sotto")
     item.button?.setAccessibilityLabel("Sotto")
@@ -319,16 +320,23 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: waiting)
     defer { waiting.cancel() }
 
-    let text: String
+    let original: String
     do {
       if await !speech.isReady { try await speech.load() }
-      text = try await speech.transcribe(samples)
+      original = try await speech.transcribe(samples)
     } catch {
       waiting.cancel()
       let message = error.localizedDescription
       close(.failed) { $0.error = message }
       problem("That take was not written down. It is kept.", for: 3)
       return
+    }
+    let began = now
+    let text = await TakeBackModel.edit(original, spellings: Settings.nameSpellings)
+    if text != original {
+      record?.original = original
+      record?.takenBack = 1
+      record?.takeBackMs = Int((now - began) * 1000)
     }
     waiting.cancel()
 
@@ -792,6 +800,7 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let text = take.kept ?? take.text ?? ""
         let short = text.count > 56 ? String(text.prefix(56)) + "…" : text
         action(take.outcome == .nowhereToType ? "\(short)  (not typed)" : short, #selector(copyTake(_:)), text)
+        if let original = take.original { action("    Copy original", #selector(copyTake(_:)), original) }
       }
     }
 

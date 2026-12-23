@@ -61,6 +61,7 @@ const INSERT_METHODS = ["accessibility", "paste", "typed"];
 const FIELDS = [
   "createdAt", "seconds", "mode", "outcome", "words", "landMs", "insertedBy", "app", "directions", "engine", "engineModel", "runMs", "inputTokens",
   "outputTokens", "undoUsed", "failedDirections", "guardLosses", "usedOriginal", "fromEngine", "runFailure", "readyMs", "runs", "web", "searches", "pagesRead",
+  "takenBack", "takeBackMs",
   "extras", "linksRemoved", "dropMs"
 ];
 
@@ -228,6 +229,7 @@ export function report(rows, { now = new Date(), days = GATE.days, apps = false 
       passes: daysWithEnough === days && days === GATE.days && (landedShare ?? 0) >= GATE.landed
     },
     falseTriggers: { count: falseTriggers, withDirection: directed.length, share: falseShare, shareOfAllTakes: share(falseTriggers, shown.length), aboveLimit: (falseShare ?? 0) > FALSE_TRIGGER_LIMIT },
+    takenBack: { count: shown.filter((r) => r.takenBack === 1).length, medianMs: median(shown.map((r) => r.takeBackMs)) },
     plain: { landed: plainLanded.length, medianLandMs: median(plainLanded.map((r) => r.landMs)), slowestLandMs: slowest(plainLanded.map((r) => r.landMs)) },
     cards: {
       sent: sent.length,
@@ -284,6 +286,7 @@ export function lines(r) {
   );
   out.push(`        ${r.gate.couldNotTell} more landed and their rows cannot say what landed: counted as not landed.`);
   out.push("The numbers below count the full days and today so far.");
+  if (r.takenBack.count) out.push(`Taken back: ${r.takenBack.count}, median ${ms(r.takenBack.medianMs)}.`);
   out.push(
     `False triggers (undo used, or dropped within 5 s): ${r.falseTriggers.count} of ${r.falseTriggers.withDirection} takes with a direction (${percentBeside(r.falseTriggers.share, FALSE_TRIGGER_LIMIT)}), ${percent(r.falseTriggers.shareOfAllTakes)} of all ${r.takes} takes.${r.falseTriggers.aboveLimit ? " Above 1 in 10: the stop rule of slice 03." : ""}`
   );

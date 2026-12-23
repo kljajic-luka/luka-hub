@@ -106,6 +106,11 @@ async function main(args) {
   const built = spawnSync("/usr/bin/swift", ["build", "-c", "release", "--package-path", pkg, "--product", "Sotto"], { encoding: "utf8", timeout: 900_000 });
   if (built.status !== 0) throw new Error(`Sotto did not build:\n${(built.stdout + built.stderr).split("\n").filter((line) => line.includes("error")).slice(0, 5).join("\n")}`);
   const bin = path.join(pkg, ".build", "release", "Sotto");
+  if (args.includes("--takebacks")) {
+    const scored = spawnSync(bin, ["--golden", path.join(here, "sotto", "golden-takebacks.json")], { stdio: "inherit", timeout: 90_000 });
+    process.exitCode = scored.status ?? 1;
+    return;
+  }
   const out = spawnSync(bin, ["--golden", CASES, ...(args.includes("--show") ? ["--show"] : []), ...(model ? ["--model", model] : [])], { encoding: "utf8", timeout: 1_800_000 });
   const lines = out.stdout.split("\n").filter(Boolean).map((line) => JSON.parse(line));
   const last = lines.find((line) => line.done);
