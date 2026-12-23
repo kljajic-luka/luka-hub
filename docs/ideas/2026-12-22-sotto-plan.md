@@ -202,7 +202,7 @@ Below the gate, Sotto stays a hub feature and the standalone question is closed 
 
 ## Slices
 
-Slices 08 to 11 come next and are in [the MVP plan](2026-12-23-sotto-mvp-plan.md). Then 07, 05 and 06.
+Slices 08 to 11 are in [the MVP plan](2026-12-23-sotto-mvp-plan.md), and so are 12 to 17, which replace 07 ([ADR 0086](../adr/0086-sotto-on-the-iphone.md)). Then 05 and 06.
 
 One pull request each, in this order. Each is useful if the work stops after it.
 
@@ -214,7 +214,7 @@ One pull request each, in this order. Each is useful if the work stops after it.
 | 04 | **Research on a card.** *Built 2026-12-23: look up and research with web search and reading as the only tools, the source guard, blocks under his words, a second run when a rewrite turns out to need the web, and `npm run sotto:report`. Still to do with Luka: a research direction landed by his own voice while he dictates another take. The 14 days of the gate start with it.* Search and read, extras with the source guard, true status lines, the small card that follows, up to three cards, the menu bar list, the report. | A research direction lands with real sources while he dictates another take. The 14 days of the gate start here. | Research runs use so much of the Claude window that agent turns suffer. |
 | 05 | **Engines by name.** "Sotto, ask Codex" and "Sotto, use Gemini", the low-window suggestion, the settings row for engine and model. | A take runs on a named engine and never on Codex without the name. | |
 | 06 | **Heard while talking.** Live words from a streaming model, the name acknowledged mid-take, research that starts before he stops, and a landing time that does not grow with the take. | The name passes the hearing test on live words, and a three-minute take lands as fast as a short one. | The streaming model fails the hearing test. Then the name is confirmed at stop, as before. |
-| 07 | **Sotto in the hub and on the iPhone.** The hub's own mic and the iPhone app use the same route and show the same card in the message box. Directions can use the project's decisions through the Tidy up index. | A take in the hub app on the iPhone with a direction lands a card. | |
+| 07 | **Sotto in the hub and on the iPhone.** *Replaced on 2026-12-23 by slices 12 to 17 in the MVP plan: a keyboard in any app, in its own app ([ADR 0086](../adr/0086-sotto-on-the-iphone.md)).* The hub's own mic and the iPhone app use the same route and show the same card in the message box. Directions can use the project's decisions through the Tidy up index. | A take in the hub app on the iPhone with a direction lands a card. | |
 
 Slice 02 needs the picked design concept. Slices 03 and 04 need the card part of it.
 
