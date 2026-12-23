@@ -84,6 +84,13 @@ final class LandingTry {
 
   func moveAway() { select(0, 0) }
 
+  /// The test's field still has the focus. Somebody who starts to use the Mac during a test
+  /// clicks elsewhere, and the key would then write into what he clicked.
+  func isInFront() -> Bool {
+    guard let element, let front = Inserter.focus().element else { return false }
+    return CFEqual(element, front)
+  }
+
   /// The field as it is now, against what the step should have left. Only yes and no.
   func check(_ card: Card?, landed: Bool, undone: Bool) -> String {
     guard let element, let text = Self.text(of: element) else { return "field=tells nothing" }

@@ -625,6 +625,7 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         note()
         guard landing.mode != .silent else { return end("done") }
         after(1) { [self] in
+          guard landing.isInFront() else { return end("stopped: another field is in front") }
           apply([.landCard])
           after(1.5) {
             line("afterTheKey cards=\(self.deck.cards.count) \(landing.check(card, landed: !byItself, undone: byItself))")
