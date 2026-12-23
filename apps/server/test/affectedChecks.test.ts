@@ -21,6 +21,7 @@ interface Affected {
   planAffected: (input: { changed: string[]; files: string[]; read: (f: string) => string }) => Plan;
   observe: (plan: Plan, results: Result[]) => { caught: string[]; missed: string[] };
   observeLine: (seen: { caught: string[]; missed: string[] }) => string;
+  planLine: (plan: Plan & { changed: string[] }) => string;
 }
 
 let affected: Affected, files: string[], craftIds: string[];
@@ -82,6 +83,22 @@ describe("which checks a change affects", { timeout: 30_000 }, () => {
     expect(plan("ops/qa/craft/calmReplies.mjs").craft).toEqual(["calm-replies"]);
     // The widest of several changes wins.
     expect(plan("ops/qa/craft/calmReplies.mjs", "apps/web/src/App.tsx").craft).toBe("all");
+  });
+
+  it("keeps a Sotto change away from the browser and still runs what can catch its mistakes", () => {
+    const swift = "apps/sotto/Sources/Sotto/App.swift";
+    const cheap = ["preflight", "typecheck", "lint", "check:arch", "test"];
+    const guards = ["apps/server/test/sottoApp.test.ts", "apps/server/test/sottoGolden.test.ts", "apps/server/test/sottoReport.test.ts"];
+    for (const changed of [[swift], ["apps/sotto/Package.swift"], [swift, "apps/server/test/sottoApp.test.ts"], [swift, "ops/sotto/golden.json", "ops/sotto-golden.mjs", "ops/build-sotto-app.mjs"]]) {
+      expect(plan(...changed), changed.join()).toMatchObject({ full: null, checks: cheap, craft: [] });
+      expect(plan(...changed).tests, changed.join()).toEqual(expect.arrayContaining(guards));
+    }
+    // What else the change touches still gets everything it needs.
+    expect(plan(swift, "apps/web/src/App.tsx")).toMatchObject({ full: null, checks: [...cheap, "build", "craft"], craft: "all" });
+    expect(plan(swift, "apps/server/src/auth.ts")).toMatchObject({ checks: [...cheap, "build", "craft"], tests: "all", craft: "all" });
+    expect(plan(swift, "package.json")).toMatchObject({ tests: "all", craft: "all" });
+    expect(affected.planLine({ ...plan(swift), changed: [swift] })).toContain("none of these checks runs the Swift tests (swift test --package-path apps/sotto)");
+    expect(affected.planLine({ ...plan("docs/ui-spec.md"), changed: ["docs/ui-spec.md"] })).not.toContain("Swift");
   });
 
   it("narrows a craft script only while craft.mjs is its one user", () => {

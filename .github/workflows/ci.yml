@@ -36,7 +36,8 @@ jobs:
           node-version: 22
           cache: npm
 
-      # Docs-only changes skip lint, build and craft (ADR 0069). No answer means everything runs.
+      # Docs-only changes skip lint, build and craft, Sotto-only ones build and craft (ADR 0069).
+      # No answer means everything runs.
       - name: Scope
         id: scope
         if: github.event_name != 'workflow_dispatch'
@@ -55,7 +56,7 @@ jobs:
         run: npm ci
 
       - name: Preflight
-        if: steps.scope.outputs.scope == 'docs' && !steps.evidence.outputs.verified
+        if: (steps.scope.outputs.scope == 'docs' || steps.scope.outputs.scope == 'sotto') && !steps.evidence.outputs.verified
         run: npm run preflight
 
       - name: Typecheck
@@ -75,11 +76,11 @@ jobs:
         run: npm test
 
       - name: Build
-        if: steps.scope.outputs.scope != 'docs' && !steps.evidence.outputs.verified
+        if: steps.scope.outputs.scope != 'docs' && steps.scope.outputs.scope != 'sotto' && !steps.evidence.outputs.verified
         run: npm run build
 
       - name: Craft gate
-        if: steps.scope.outputs.scope != 'docs' && !steps.evidence.outputs.verified
+        if: steps.scope.outputs.scope != 'docs' && steps.scope.outputs.scope != 'sotto' && !steps.evidence.outputs.verified
         run: npm run craft
 
       # Reached only when every check above passed. If saving it fails, main just runs everything.

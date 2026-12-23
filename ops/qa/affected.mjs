@@ -5,8 +5,9 @@ import { CHECK_GROUPS, CHECKS as CRAFT } from "./craft/config.mjs";
 
 /**
  * Which checks a change can affect (engineering audit slice 2). OBSERVATION MODE: `checks.mjs`
- * still runs everything and reports whether this selection would have caught each failure.
- * Nothing may skip a check because of it yet.
+ * does not run by it, and reports whether this selection would have caught each failure.
+ * Nothing may skip a check because of it yet. What a run does leave out is the fixed list in
+ * `ciScope.mjs` (ADR 0069).
  *
  * Rule of the mapping: when in doubt, select more. An unknown path, a changed manifest or a
  * protected area selects everything. A miss is fixed here, with a test in affectedChecks.test.ts.
@@ -144,7 +145,7 @@ export function planAffected({ changed, files, read }) {
   for (const file of changed) {
     const rule = FULL.find(([re]) => re.test(file));
     if (rule) why.push(`${file}: ${rule[1]}`);
-    else if (!/^(?:apps\/(?:web|server|ios|mac)|packages\/core|docs|design|ops)\/|^[^/]+\.md$|^\.env\.example$|^\.gitignore$/.test(file)) why.push(`${file}: unknown area`);
+    else if (!/^(?:apps\/(?:web|server|ios|mac|sotto)|packages\/core|docs|design|ops)\/|^[^/]+\.md$|^\.env\.example$|^\.gitignore$/.test(file)) why.push(`${file}: unknown area`);
   }
   if (why.length) return { ...EVERYTHING, full: why, testTotal: everyTest.length };
 
@@ -152,18 +153,21 @@ export function planAffected({ changed, files, read }) {
   const affected = reach(users, changed);
   // Tests that can read the whole repository always run: they guard caps, ledgers and tokens.
   const always = reach(users, readsRepo);
-  const tests = everyTest.filter((t) => changed.length > 0 && (affected.has(t) || always.has(t)));
+  // Sotto's guards read Swift sources through paths built in variables, which the graph can't follow.
+  const sotto = changed.some((f) => f.startsWith("apps/sotto/"));
+  const tests = everyTest.filter((t) => changed.length > 0 && (affected.has(t) || always.has(t) || (sotto && /^apps\/server\/test\/sotto[^/]*\.test\.ts$/.test(t))));
   // What craft.mjs loads, walked forwards.
   const uses = new Map();
   for (const [to, froms] of users) for (const from of froms) uses.set(from, (uses.get(from) ?? new Set()).add(to));
   const craftScripts = reach(uses, ["ops/qa/craft.mjs"]);
   const ids = changed.map((f) => craftFor(f, craftScripts));
   const craft = ids.includes(null) ? "all" : Object.keys(CRAFT).filter((id) => ids.some((l) => l.includes(id)));
+  // No check builds Swift, so a Sotto change gets the cheap checks whatever it touches there.
   const checks = [
     "preflight",
-    ...(changed.some((f) => product(f) && /\.(?:tsx?|json)$/.test(f)) ? ["typecheck"] : []),
-    ...(changed.some((f) => CODE.test(f)) ? ["lint"] : []),
-    ...(changed.some((f) => product(f) || CODE.test(f)) ? ["check:arch"] : []),
+    ...(sotto || changed.some((f) => product(f) && /\.(?:tsx?|json)$/.test(f)) ? ["typecheck"] : []),
+    ...(sotto || changed.some((f) => CODE.test(f)) ? ["lint"] : []),
+    ...(sotto || changed.some((f) => product(f) || CODE.test(f)) ? ["check:arch"] : []),
     ...(tests.length ? ["test"] : []),
     ...(changed.some(product) ? ["build"] : []),
     ...(craft.length ? ["craft"] : [])
@@ -188,7 +192,8 @@ export function planLine(plan) {
   const names = plan.checks.map((c) => (c === "test" ? `test (${count(plan.tests, plan.testTotal)} files)` : c === "craft" ? `craft (${count(plan.craft, Object.keys(CRAFT).length)})` : c));
   const why = plan.full ? `; everything, because ${plan.full[0]}${plan.full.length > 1 ? ` (+${plan.full.length - 1} more)` : ""}` : "";
   const native = plan.changed.some((f) => /^apps\/(?:ios|mac)\//.test(f)) ? "; none of these checks builds the native apps (docs/MAP.md)" : "";
-  return `affected by ${plan.changed.length} changed file(s): ${names.join(", ") || "nothing"}${why}${native}`;
+  const swift = plan.changed.some((f) => f.startsWith("apps/sotto/")) ? "; none of these checks runs the Swift tests (swift test --package-path apps/sotto)" : "";
+  return `affected by ${plan.changed.length} changed file(s): ${names.join(", ") || "nothing"}${why}${native}${swift}`;
 }
 
 /** The same selection as commands, for checking while you work. Never a replacement for the full run. */

@@ -5,11 +5,11 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 
-/** What CI may skip (ADR 0069): lint, build and craft for documents, and on main what a PR already tested. */
+/** What CI may skip (ADR 0069): lint, build and craft for documents, build and craft for Sotto, and on main what a PR already tested. */
 const ROOT = path.resolve(import.meta.dirname, "../../..");
 const SCRIPT = path.join(ROOT, "ops/qa/ciScope.mjs");
-interface Scope { scope: "docs" | "full"; why: string }
-let ci: { ciScope: (files: string[]) => Scope; scopeOfCheckout: (base?: string, cwd?: string) => Scope };
+interface Scope { scope: "docs" | "sotto" | "full"; why: string }
+let ci: { ciScope: (files: string[]) => Scope; isSotto: (file: string) => boolean; scopeOfCheckout: (base?: string, cwd?: string) => Scope };
 beforeAll(async () => { ci = await import(pathToFileURL(SCRIPT).href); });
 
 const dirs: string[] = [];
@@ -38,7 +38,39 @@ describe("which CI path a change takes", () => {
     for (const files of [["docs/adr/0001-x.md"], ["docs/state/next/calm.md", "README.md", "STATE.md"], ["docs/ideas/x/shot.png", "docs/research/x/report.pdf", "docs/research/x/report.md.gz"]]) {
       expect(ci.ciScope(files).scope, files.join()).toBe("docs");
     }
-    expect(ci.ciScope(["docs/a.md", "apps/web/src/App.tsx"])).toEqual({ scope: "full", why: "apps/web/src/App.tsx is not a document" });
+    expect(ci.ciScope(["docs/a.md", "apps/web/src/App.tsx"])).toEqual({ scope: "full", why: "apps/web/src/App.tsx is not a document or one of Sotto's files" });
+  });
+
+  it("takes the Sotto path only when every file is Sotto's or a document", () => {
+    const swift = "apps/sotto/Sources/Sotto/App.swift";
+    for (const files of [
+      [swift], ["apps/sotto/Package.swift", "apps/sotto/Package.resolved", "apps/sotto/Tests/SottoCoreTests/CardsTests.swift"], [swift, "apps/server/test/sottoApp.test.ts", "docs/adr/0085-x.md"],
+      [swift, "ops/sotto/golden.json", "ops/sotto/record.swift", "ops/sotto-golden.mjs", "ops/build-sotto-app.mjs"]
+    ]) expect(ci.ciScope(files).scope, files.join()).toBe("sotto");
+    for (const other of [
+      "apps/web/src/App.tsx", "apps/server/src/auth.ts", "apps/server/src/server.ts", "packages/core/src/types.ts", "ops/qa/checks.mjs", "ops/qa/ciScope.mjs", ".github/workflows/ci.yml", "package.json",
+      "apps/sotto/AGENTS.md", "apps/sotto/package.json", "apps/sotto/tsconfig.json", "apps/server/test/server.test.ts", "apps/server/test/sotto/helpers.ts", "ops/sottofix.mjs", "ops/prompts/sotto.md", "apps/sottox/a.swift"
+    ]) expect(ci.ciScope([swift, other]).scope, other).toBe("full");
+  });
+
+  it("has nothing on Sotto's list that the app, the build or the craft gate uses", async () => {
+    const affected = await import(pathToFileURL(path.join(ROOT, "ops/qa/affected.mjs")).href) as {
+      repoFiles: (root: string) => string[];
+      buildUsers: (files: string[], read: (f: string) => string) => { users: Map<string, Set<string>> };
+      reach: (users: Map<string, Set<string>>, from: string[]) => Set<string>;
+    };
+    const files = affected.repoFiles(ROOT);
+    const sotto = files.filter(ci.isSotto);
+    expect(sotto.length).toBeGreaterThan(20);
+    const { users } = affected.buildUsers(files, (f) => fs.readFileSync(path.join(ROOT, f), "utf8"));
+    const outside = [...affected.reach(users, sotto)].filter((f) => !ci.isSotto(f) && !/^(?:apps|packages)\/[^/]+\/test\//.test(f));
+    expect(outside).toEqual([]);
+  }, 30_000);
+
+  it("lets a plain local run leave out build and craft for Sotto only", async () => {
+    const { leftOut } = await import(pathToFileURL(path.join(ROOT, "ops/qa/checks.mjs")).href) as { leftOut: (changed: string[]) => string[] };
+    expect(leftOut(["apps/sotto/Sources/Sotto/App.swift", "apps/server/test/sottoApp.test.ts"])).toEqual(["build", "craft"]);
+    for (const changed of [[], ["docs/a.md"], ["apps/web/src/App.tsx"], ["apps/sotto/Package.swift", "apps/web/src/App.tsx"]]) expect(leftOut(changed), changed.join()).toEqual([]);
   });
 
   it("runs everything for instructions, scripts, data, design, checks, unknown files and an empty change", () => {
@@ -105,8 +137,9 @@ describe("reusing a pull request's result on main (ops/qa/ciEvidence.mjs)", () =
     expect(await find(async () => ({}))).toBeNull();
   });
 
-  it("never lets a docs-only result stand in for a full one, and no scope means full", () => {
+  it("never lets a docs-only or Sotto-only result stand in for a full one, and no scope means full", () => {
     expect(ev.evidenceName("docs", TREE)).toBe(`verified-docs-${TREE}`);
+    expect(ev.evidenceName("sotto", TREE)).toBe(`verified-sotto-${TREE}`);
     for (const scope of ["full", "", undefined]) expect(ev.evidenceName(scope, TREE)).toBe(`verified-full-${TREE}`);
     expect(() => ev.evidenceName("full", "HEAD")).toThrow("not a tree hash");
   });
@@ -136,13 +169,14 @@ describe("the workflow (.github/workflows/ci.yml)", () => {
   const when = (name: string) => /^ {8}if: "?(.+?)"?$/m.exec(bodies.get(name) ?? "")?.[1] ?? "always";
   const CHECKS = ["Install", "Preflight", "Typecheck", "Lint", "Architecture", "Test", "Build", "Craft gate"];
 
-  it("starts `verify` for every pull request and skips a check for two reasons only", () => {
+  it("starts `verify` for every pull request and skips a check for its scope or a reused result only", () => {
     // A path filter or a job condition would leave the required check without an answer.
     expect(text).not.toMatch(/paths(?:-ignore)?:|^ {4}if:/m);
     const reused = "!steps.evidence.outputs.verified";
     for (const name of ["Install", "Typecheck", "Test"]) expect(when(name), name).toBe(reused);
-    for (const name of ["Lint", "Architecture", "Build", "Craft gate"]) expect(when(name), name).toBe(`steps.scope.outputs.scope != 'docs' && ${reused}`);
-    expect(when("Preflight")).toBe(`steps.scope.outputs.scope == 'docs' && ${reused}`);
+    for (const name of ["Lint", "Architecture"]) expect(when(name), name).toBe(`steps.scope.outputs.scope != 'docs' && ${reused}`);
+    for (const name of ["Build", "Craft gate"]) expect(when(name), name).toBe(`steps.scope.outputs.scope != 'docs' && steps.scope.outputs.scope != 'sotto' && ${reused}`);
+    expect(when("Preflight")).toBe(`(steps.scope.outputs.scope == 'docs' || steps.scope.outputs.scope == 'sotto') && ${reused}`);
     // Only the run on main may reuse a result; a pull request always runs its checks.
     expect(when("Evidence")).toBe("github.event_name == 'push'");
     for (const name of CHECKS) expect(bodies.get(name), name).not.toContain("continue-on-error");

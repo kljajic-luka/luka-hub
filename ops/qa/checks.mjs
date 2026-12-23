@@ -7,6 +7,7 @@ import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { observe, observeLine, planCheckout, planCommands, planLine } from "./affected.mjs";
+import { ciScope } from "./ciScope.mjs";
 import { diagnose, diagnosticLines, plain } from "./diagnostics.mjs";
 import { checkFreshBase } from "./freshBase.mjs";
 
@@ -19,7 +20,9 @@ import { checkFreshBase } from "./freshBase.mjs";
  * and reason (its last lines when the output has no shape `diagnostics.mjs` knows).
  *
  *   node ops/qa/checks.mjs                 all seven: the only run that counts as verified. It first
- *                                          fetches the base and stops when the branch lacks it (ADR 0072)
+ *                                          fetches the base and stops when the branch lacks it (ADR 0072).
+ *                                          A Sotto-only change leaves out build and craft, as CI does
+ *                                          (`ciScope.mjs`, ADR 0069)
  *   node ops/qa/checks.mjs --plan          what this change can affect, as commands; runs nothing
  *   node ops/qa/checks.mjs --only lint,test
  *   node ops/qa/checks.mjs --keep-going    run the rest after a failure too
@@ -29,12 +32,15 @@ import { checkFreshBase } from "./freshBase.mjs";
  *
  * Observation mode (engineering audit slice 2): every run also works out which checks the change
  * affects (`affected.mjs`) and says whether that smaller run would have caught each failure. Full
- * runs add one line to `<git dir>/luka-qa/affected.jsonl`. It never skips a check.
+ * runs add one line to `<git dir>/luka-qa/affected.jsonl`. The selection never skips a check.
  *
  * Waiting and retrying: see `wait.mjs`.
  */
 
 export const ALL = ["preflight", "typecheck", "lint", "check:arch", "test", "build", "craft"];
+
+/** What a plain run leaves out for these files: CI's fixed list (ADR 0069), never the selection. */
+export const leftOut = (changed) => (ciScope(changed).scope === "sotto" ? ["build", "craft"] : []);
 const ROOT = path.resolve(import.meta.dirname, "..", "..");
 
 export function parseChecksArgs(argv, validIds = ALL, rootDir = ROOT) {
@@ -234,6 +240,11 @@ async function main() {
 
   const reports = fs.mkdtempSync(path.join(os.tmpdir(), "luka-hub-checks-reports-"));
   process.on("exit", () => fs.rmSync(reports, { recursive: true, force: true }));
+  const sotto = o.explicitOnly ? [] : leftOut(plan.changed);
+  if (sotto.length) {
+    o.only = o.only.filter((id) => !sotto.includes(id));
+    console.log(`Sotto-only change: ${sotto.join(" and ")} left out, as in CI (ADR 0069)`);
+  }
   const skippedIds = ALL.filter((id) => !o.only.includes(id));
   fs.writeFileSync(o.log, "");
   const results = [];
@@ -273,13 +284,14 @@ async function main() {
   }
 
   for (const id of skippedIds) {
-    console.log(`skip ${id.padEnd(10)} (not in --only)`);
+    console.log(`skip ${id.padEnd(10)} (${sotto.includes(id) ? "Sotto-only change" : "not in --only"})`);
   }
 
   const summary = summarizeChecks({ results, skippedIds, logPath: o.log });
   const seen = observe(plan, results);
   console.log(observeLine(seen));
-  if (!o.explicitOnly) recordObservation(plan, results, seen);
+  // The selector's evidence counts full runs only.
+  if (!o.explicitOnly && !sotto.length) recordObservation(plan, results, seen);
   if (o.json) fs.writeFileSync(o.json, `${JSON.stringify({ ok: summary.ok, results, affected: { ...plan, ...seen }, log: o.log }, null, 2)}\n`);
   console.log(summary.line);
   process.exit(summary.ok ? 0 : 1);
