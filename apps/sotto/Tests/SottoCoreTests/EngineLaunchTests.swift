@@ -200,4 +200,23 @@ final class EngineLaunchTests: XCTestCase {
     var paid = RunWatch(tools: .none)
     XCTAssertEqual(paid.refusal(after: .started(EngineStart(model: "m", tools: [], mcpServers: 0, apiKeySource: "ANTHROPIC_API_KEY"))), .paidKey)
   }
+
+  func testAToolResultNobodyCalledForIsRefused() {
+    let hits = [SearchHit(title: "t", url: "u")]
+    // A rewrite has no tool, so nothing can come back from one.
+    for back in [EngineEvent.searchReturned(id: "a", hits: hits), .pageRead(id: "a", url: "u", status: 200, bytes: 10), .toolFailed(id: "a")] {
+      var none = RunWatch(tools: .none)
+      _ = none.refusal(after: .started(EngineStart(model: "m", tools: [], mcpServers: 0, apiKeySource: "none")))
+      XCTAssertEqual(none.refusal(after: back), .wrongTools, "\(back)")
+    }
+    // A web run: a result has to answer a call the watch saw.
+    var web = RunWatch(tools: .web)
+    _ = web.refusal(after: .started(EngineStart(model: "m", tools: ["WebSearch", "WebFetch"], mcpServers: 0, apiKeySource: "none")))
+    XCTAssertEqual(web.refusal(after: .searchReturned(id: "never-called", hits: hits)), .wrongTools)
+    XCTAssertNil(web.refusal(after: .toolStarted(id: "a", name: "WebSearch")))
+    XCTAssertNil(web.refusal(after: .searchReturned(id: "a", hits: hits)))
+    XCTAssertNil(web.refusal(after: .toolCalled(id: "b", name: "WebFetch", query: nil, url: "u")))
+    XCTAssertNil(web.refusal(after: .pageRead(id: "b", url: "u", status: 200, bytes: 10)))
+    XCTAssertNil(web.refusal(after: .toolFailed(id: "b")))
+  }
 }

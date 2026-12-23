@@ -499,4 +499,18 @@ final class ClaudeStreamTests: XCTestCase {
     var strict = RunWatch(tools: .none)
     XCTAssertEqual(read(try fixture("claude-research")).events.compactMap { strict.refusal(after: $0) }.first, .wrongTools)
   }
+
+  func testAToolCallInAnyBlockShapeIsACall() {
+    // Constructed: a tool the model runs on the server side, or through a server, comes in a
+    // block of its own type. It is a tool call all the same, and the watch has to see it.
+    let (events, _) = read(
+      #"{"type":"assistant","message":{"content":[{"type":"server_tool_use","id":"srv_a","name":"bash"}]}}"#,
+      #"{"type":"assistant","message":{"content":[{"type":"mcp_tool_use","id":"mcp_a","name":"send_mail"}]}}"#,
+      #"{"type":"stream_event","event":{"type":"content_block_start","content_block":{"type":"server_tool_use","id":"srv_b","name":"bash"}}}"#
+    )
+    XCTAssertEqual(kinds(events), ["toolCalled bash", "toolCalled send_mail", "toolStarted bash"])
+    var watch = RunWatch(tools: .none)
+    _ = watch.refusal(after: .started(EngineStart(model: "m", tools: [], mcpServers: 0, apiKeySource: "none")))
+    XCTAssertEqual(watch.refusal(after: events[0]), .wrongTools)
+  }
 }

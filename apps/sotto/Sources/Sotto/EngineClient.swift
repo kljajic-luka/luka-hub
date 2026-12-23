@@ -42,18 +42,29 @@ final class EngineClient {
       return stopped
     }
 
-    func stop() {
+    /// Asks the run to go and, a moment later, ends whatever is left of it. `atOnce` leaves
+    /// out the moment: for a run Sotto refused, which is owed none.
+    func stop(atOnce: Bool = false) {
       lock.lock()
       stopped = true
       lock.unlock()
-      guard process.isRunning else { return }
-      process.terminate()
-      // A process that does not go when asked is ended for good a moment later, so a run
-      // Sotto stopped can never go on searching and reading.
-      let process = process
-      DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + Self.grace) {
-        if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+      if process.isRunning { process.terminate() }
+      if atOnce {
+        end()
+      } else {
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + Self.grace) { [self] in end() }
       }
+    }
+
+    /// Ends the run for good. The CLI is started as the leader of a process group of its own,
+    /// so the signal goes to the group: a helper it started, or one that does not go when
+    /// asked, cannot search, read or hold the pipe after Sotto stopped the run.
+    func end() {
+      let pid = process.processIdentifier
+      // Zero would name Sotto's own group. A run that never started has nothing to end.
+      guard pid > 1 else { return }
+      kill(-pid, SIGKILL)
+      if process.isRunning { kill(pid, SIGKILL) }
     }
 
     static let grace: TimeInterval = 2
@@ -66,6 +77,9 @@ final class EngineClient {
   ///   finds no project, no instructions file and nothing of Luka's to read.
   init(workFolder: URL) {
     self.workFolder = workFolder
+    // A run that ends before it has read its text closes the pipe under the write. That is an
+    // error to the write and must not be a signal that ends Sotto.
+    signal(SIGPIPE, SIG_IGN)
   }
 
   var isRunning: Bool { !runs.isEmpty }
@@ -121,7 +135,10 @@ final class EngineClient {
     // the last line (the result) can never arrive after the verdict.
     DispatchQueue.global(qos: .userInitiated).async { [weak self] in
       let handle = output.fileHandleForReading
-      while true {
+      // The result line is the run's last word. A process that lingers after it, or a helper
+      // that holds the pipe open, is not waited for.
+      var ended = false
+      while !ended {
         let data = handle.availableData
         if data.isEmpty { break }
         let events = run.parser.feed(data)
@@ -132,7 +149,7 @@ final class EngineClient {
         for event in events where run.refusal == nil {
           guard let refusal = run.watch.refusal(after: event) else { continue }
           run.refusal = refusal
-          run.stop()
+          run.stop(atOnce: true)
           DispatchQueue.main.async {
             guard let self, self.runs[card] === run else { return }
             self.runs[card] = nil
@@ -141,17 +158,24 @@ final class EngineClient {
           }
         }
         if !events.isEmpty, run.refusal == nil {
-          DispatchQueue.main.async { events.forEach { self?.onEvent?(card, $0) } }
+          // Only while this run is still the card's run: nothing of a stopped run arrives.
+          DispatchQueue.main.async {
+            guard let self, self.runs[card] === run else { return }
+            events.forEach { self.onEvent?(card, $0) }
+          }
         }
+        ended = events.contains { if case .finished = $0 { return true } else { return false } }
       }
       // The stream has ended, so everything the run had to say is here. Its exit is waited for
       // a moment and never without end: `waitUntilExit` was seen to hang on a process that had
       // long gone, which left a card working for ever. The result line decides the outcome, so
       // an exit code that did not arrive in time costs nothing.
-      let gone = exited.wait(timeout: .now() + 3) == .success
+      let gone = exited.wait(timeout: .now() + (ended ? 1 : 3)) == .success
       run.events += run.parser.finish()
       let exit: Int32? = run.wasStopped || !gone || run.process.isRunning ? nil : run.process.terminationStatus
       let outcome = ClaudeStream.outcome(events: run.events, exitCode: exit)
+      // Whatever is left of a run that has said its last word goes now.
+      if ended || !gone { run.end() }
       var refusal = run.refusal
       // An answer from a run whose first line never came was checked by nobody.
       if refusal == nil, case .answer = outcome, run.watch.unchecked { refusal = .wrongTools }
@@ -196,9 +220,9 @@ final class EngineClient {
   func stopAll() {
     let ending = Array(runs.values)
     for card in Array(runs.keys) { stop(card: card) }
-    guard ending.contains(where: { $0.process.isRunning }) else { return }
+    guard !ending.isEmpty else { return }
     usleep(200_000)
-    for run in ending where run.process.isRunning { kill(run.process.processIdentifier, SIGKILL) }
+    ending.forEach { $0.end() }
   }
 
   private func failStart(_ card: Int, _ failure: CardFailure) {

@@ -144,6 +144,8 @@ public enum EngineLaunch {
 public struct RunWatch {
   public let tools: EngineTools
   private var started = false
+  /// The calls the run made, by id. What comes back has to answer one of them.
+  private var called: Set<String> = []
 
   public init(tools: EngineTools) {
     self.tools = tools
@@ -161,14 +163,19 @@ public struct RunWatch {
     case .requesting, .rateLimit:
       // A status line. It says nothing the run did.
       return nil
-    case .toolStarted(_, let name), .toolCalled(_, let name, _, _):
+    case .toolStarted(let id, let name), .toolCalled(let id, let name, _, _):
       // A tool the run was not given, whatever its first line said.
+      called.insert(id)
       return started && tools.names.contains(name) ? nil : .wrongTools
+    case .searchReturned(let id, _), .pageRead(let id, _, _, _), .toolFailed(let id):
+      // Something came back from a tool. A run without tools has none, and a run with tools
+      // gets results only for calls it made.
+      return started && called.contains(id) ? nil : .wrongTools
     case .finished(let finish) where finish.isError:
       // A run that failed before it said how it started has done nothing. Its own error is
       // the better thing to show.
       return nil
-    case .textDelta, .messageText, .searchReturned, .pageRead, .toolFailed, .finished:
+    case .textDelta, .messageText, .finished:
       return started ? nil : .wrongTools
     }
   }

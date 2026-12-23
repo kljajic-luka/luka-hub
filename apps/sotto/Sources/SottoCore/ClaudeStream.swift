@@ -342,7 +342,7 @@ public enum ClaudeStream {
       else { return [] }
       return [.textDelta(text)]
     case "content_block_start":
-      guard let block = event["content_block"] as? [String: Any], block["type"] as? String == "tool_use",
+      guard let block = event["content_block"] as? [String: Any], isToolCall(block),
         let id = block["id"] as? String
       else { return [] }
       return [.toolStarted(id: id, name: block["name"] as? String ?? "")]
@@ -359,16 +359,13 @@ public enum ClaudeStream {
     if line["is_api_error_message"] as? Bool == true { return [] }
     var events: [EngineEvent] = []
     for block in blocks(of: message) {
-      switch block["type"] as? String {
-      case "tool_use":
+      if isToolCall(block) {
         guard let id = block["id"] as? String else { continue }
         let input = block["input"] as? [String: Any]
         events.append(.toolCalled(id: id, name: block["name"] as? String ?? "", query: input?["query"] as? String, url: input?["url"] as? String))
-      case "text":
+      } else if block["type"] as? String == "text" {
         guard let text = block["text"] as? String, !text.isEmpty, !isFromHelper(line) else { continue }
         events.append(.messageText(text))
-      default:
-        continue
       }
     }
     return events
@@ -461,6 +458,12 @@ public enum ClaudeStream {
       apiErrorStatus: int(line["api_error_status"]),
       permissionDenials: (line["permission_denials"] as? [Any])?.count ?? 0
     )
+  }
+
+  /// A tool the model calls, in whatever kind of block: "tool_use", and the kinds for a tool
+  /// that runs on the server side or through a server. Each is a call the watch must see.
+  private static func isToolCall(_ block: [String: Any]) -> Bool {
+    (block["type"] as? String)?.hasSuffix("tool_use") ?? false
   }
 
   // MARK: - Small readers

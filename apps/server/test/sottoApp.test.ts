@@ -222,11 +222,13 @@ describe("Sotto: a direction leaves the Mac only through a ticket (ADR 0084 deci
     hold("the client names no flag of its own", !/"--?[A-Za-z]/.test(client));
     hold("the arguments come from the ticket", client.includes("run.process.arguments = EngineLaunch.arguments(settings: checked, systemPrompt: ticket.systemPrompt, tools: ticket.tools)\n"));
     hold("the watch has the ticket's tools", client.includes("let run = Run(tools: ticket.tools)\n") && client.includes("watch = RunWatch(tools: tools)\n") && (client.match(/RunWatch\(/g) ?? []).length === 1);
-    hold("a refusal stops the run", /guard let refusal = run\.watch\.refusal\(after: event\) else \{ continue \}\n\s*run\.refusal = refusal\n\s*run\.stop\(\)\n/.test(client));
+    hold("a refusal stops the run", /guard let refusal = run\.watch\.refusal\(after: event\) else \{ continue \}\n\s*run\.refusal = refusal\n\s*run\.stop\(atOnce: true\)\n/.test(client));
     hold("an answer nobody checked is refused", client.includes("if refusal == nil, case .answer = outcome, run.watch.unchecked { refusal = .wrongTools }"));
     hold("a refused run never answers", client.includes("if let refusal { self.onStartFailed?(card, refusal) } else { self.onDone?(card, outcome) }"));
     hold("the watch asks the first line", launch.includes("return EngineLaunch.refusal(of: start, given: tools)\n"));
     hold("a tool outside the set is refused", launch.includes("return started && tools.names.contains(name) ? nil : .wrongTools\n"));
+    hold("a result nobody called for is refused", launch.includes("return started && called.contains(id) ? nil : .wrongTools\n"));
+    hold("nothing of a stopped run arrives", client.includes("guard let self, self.runs[card] === run else { return }\n            events.forEach { self.onEvent?(card, $0) }"));
     hold("covers means within the set", launch.includes("Set(reported).isSubset(of: Set(names))\n"));
     hold("tools are set in two places", (cards.match(/(?:card|\])\.tools = /g) ?? []).length === 2);
     hold("only the asked line starts the second run", cards.includes("guard reply.outcomes.contains(where: { !$0.done && SottoPrompt.asksForTheWeb($0.reason) }) else { return nil }\n"));
@@ -257,10 +259,12 @@ describe("Sotto: a direction leaves the Mac only through a ticket (ADR 0084 deci
       // The check is asked about other tools than the ticket's, or not at all.
       ["watch", toolRules(launch, plant(client, "let run = Run(tools: ticket.tools)\n", "let run = Run(tools: .web)\n"), cards).join()],
       ["watch2", toolRules(plant(launch, "return EngineLaunch.refusal(of: start, given: tools)\n", "return nil\n"), client, cards).join()],
-      ["watch3", toolRules(launch, plant(client, "run.stop()\n          DispatchQueue.main.async {\n            guard let self, self.runs[card] === run", "DispatchQueue.main.async {\n            guard let self, self.runs[card] === run"), cards).join()],
+      ["watch3", toolRules(launch, plant(client, "run.stop(atOnce: true)\n", ""), cards).join()],
       ["unchecked", toolRules(launch, plant(client, "run.watch.unchecked { refusal = .wrongTools }", "false { refusal = .wrongTools }"), cards).join()],
       ["answer", toolRules(launch, plant(client, "if let refusal { self.onStartFailed?(card, refusal) } else { self.onDone?(card, outcome) }", "self.onDone?(card, outcome)"), cards).join()],
       ["tool", toolRules(plant(launch, "return started && tools.names.contains(name) ? nil : .wrongTools\n", "return nil\n"), client, cards).join()],
+      ["result", toolRules(plant(launch, "return started && called.contains(id) ? nil : .wrongTools\n", "return nil\n"), client, cards).join()],
+      ["late", toolRules(launch, plant(client, "guard let self, self.runs[card] === run else { return }\n            events.forEach { self.onEvent?(card, $0) }", "events.forEach { self?.onEvent?(card, $0) }"), cards).join()],
       ["covers", toolRules(plant(launch, "Set(reported).isSubset(of: Set(names))\n", "true\n"), client, cards).join()],
     ];
     for (const [name, broken] of plants) expect(broken, name).not.toBe("");
