@@ -300,7 +300,9 @@ public struct RemoteConnectorRun {
     }
   }
 
-  /// Builds the wire `RemoteCardPayload` from an `ActionSheet`.
+  /// Builds the wire `RemoteCardPayload` from an `ActionSheet`, ordering amber warning lines
+  /// first so the Mac's digest matches the phone's rendered order (including replies whose
+  /// `Answers` line is amber).
   public static func payload(from sheet: ActionSheet, cardId: Int) -> RemoteCardPayload {
     let kind: RemoteCardKind
     let verb: String
@@ -315,6 +317,7 @@ public struct RemoteConnectorRun {
       kind = .event
       verb = "Add"
     }
+    let orderedLines = sheet.lines.filter(\.amber) + sheet.lines.filter { !$0.amber }
     return RemoteCardPayload(
       cardId: cardId,
       kind: kind,
@@ -322,7 +325,7 @@ public struct RemoteConnectorRun {
       verb: verb,
       readingMs: readingMs(for: sheet),
       expiresInMs: RemoteProtocol.cardExpiresMs,
-      lines: sheet.lines.map { RemoteCardLine(label: $0.label, value: $0.value, amber: $0.amber) },
+      lines: orderedLines.map { RemoteCardLine(label: $0.label, value: $0.value, amber: $0.amber) },
       body: sheet.body,
       notes: sheet.notes,
       session: nil

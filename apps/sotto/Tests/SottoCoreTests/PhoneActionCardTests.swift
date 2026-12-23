@@ -437,4 +437,54 @@ final class PhoneActionCardTests: XCTestCase {
     }
     XCTAssertEqual(started.map(\.folder), [app.path])
   }
+
+  func testPhoneCardDigestMatchesMacReplyWithAmberAnswersLine() throws {
+    let date = Date(timeIntervalSince1970: 1_798_000_000)
+    let zone = TimeZone(identifier: "Europe/Berlin") ?? .current
+    let replyInput: [String: Any] = ["messageId": "m-190077", "to": ["pat@example.test"], "body": "Friday works."]
+    let canonical = try XCTUnwrap(ActionStream.canonical(replyInput))
+
+    var (run, _) = RemoteConnectorRun.open(
+      ask: ConnectorAsk(said: "reply to pat@example.test about Friday", rest: "", topic: .mail, needsScreen: false),
+      accounts: [.gmail: "sender@example.test"],
+      date: date,
+      zone: zone,
+      at: 100
+    )
+    _ = run.started(at: 100.1)
+    _ = run.event(.servers([ActionServerState(name: "claude.ai Gmail", status: "connected", source: "claudeai")]), at: 101)
+    _ = run.event(.started(EngineStart(model: "m", tools: ["mcp__claude_ai_Gmail__reply"], mcpServers: 1, apiKeySource: "none")), at: 101.1)
+
+    // Unstructured mail result containing the id -> ConnectorDeck resolves it as `.seen`
+    // (`AnsweredMail(from: nil, subject: nil)`), so `ActionSheet.answering` appends an amber
+    // "Answers" line at the END of `sheet.lines`. Both Mac and Phone must order amber lines first
+    // so the legitimate hold digest matches!
+    _ = run.event(
+      .call(request: "req-0", toolUse: "tu-0", tool: "mcp__claude_ai_Gmail__get_thread", server: "claude.ai Gmail", source: "claudeai", input: #"{"messageId":"m-190077","threadId":"t-190077"}"#),
+      at: 102
+    )
+    _ = run.event(.result(toolUse: "tu-0", text: "From: pat@example.test\nSubject: Friday?", isError: false), at: 102.2)
+
+    let held = run.event(
+      .call(request: "req-1", toolUse: "tu-1", tool: "mcp__claude_ai_Gmail__reply", server: "claude.ai Gmail", source: "claudeai", input: canonical),
+      at: 104
+    )
+    let cardLine = try XCTUnwrap(held.compactMap { effect -> RemoteLine? in
+      if case .say(let line) = effect, case .card = line { return line } else { return nil }
+    }.first)
+
+    let phoneCard = try XCTUnwrap(PhoneActionCard.decode(from: cardLine.data(version: 2)))
+    // Amber "Answers" line must already be FIRST in the wire lines and in orderedLines.
+    XCTAssertEqual(phoneCard.lines.first?.label, "Answers")
+    XCTAssertEqual(phoneCard.lines.first?.amber, true)
+    XCTAssertEqual(phoneCard.orderedLines, phoneCard.lines)
+
+    var presentation = PhoneActionPresentation()
+    presentation.show(card: phoneCard, at: 104)
+    guard case .sendAnswer(.hold(let cardId, let digest)) = presentation.completeHold().first else {
+      return XCTFail("expected hold answer")
+    }
+    let accepted = run.answer(.hold(cardId: cardId, digest: digest), at: 106.5)
+    XCTAssertTrue(accepted.contains(.allow(ActionTicket(card: 1, request: "req-1", input: canonical))))
+  }
 }

@@ -34,6 +34,12 @@ import Foundation
 ///   such as "answer this", which are refused immediately with `needsScreen`), and agent tasks.
 /// - A field the Mac does not know is left alone. It can never choose a model, a program or a folder.
 ///
+/// **Hub take event** (v2 only, SSE `event: take`, emitted by the hub relay right after `ready`):
+///
+///     {"takeId":"<opaque-random-id>","type":"take","v":2}
+///
+/// The phone uses `takeId` as the `:id` parameter when calling `POST /api/sotto/takes/:id/answer`.
+///
 /// **Steps**, as they happen, and none before the run really began. `pages` comes with `reading`.
 ///
 ///     {"label":"Sent to Claude","step":"sent","type":"step","v":1}

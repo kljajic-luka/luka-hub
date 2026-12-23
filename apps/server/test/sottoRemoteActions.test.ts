@@ -552,6 +552,7 @@ describe("protocol v2 interactive cards and answers", { timeout: 30_000 }, () =>
       { v: 2, type: "hold", cardId: 1, digest: DIGEST_A, extra: true },
       { v: 2, type: "cancel", cardId: 1, extra: "no" },
       { v: 2, type: "pickFolder", cardId: 1, folder: "" },
+      { v: 2, type: "pickFolder", cardId: 1, folder: "relative/path" },
       { v: 2, type: "pickFolder", cardId: 1, folder: "/ok\n{\"v\":2,\"type\":\"hold\"}" },
       { v: 2, type: "approve", cardId: 1 }
     ];

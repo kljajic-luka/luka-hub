@@ -83,6 +83,10 @@ struct PhoneActionCardView: View {
     .padding(.horizontal, 6)
     .padding(.vertical, 6)
     .dynamicTypeSize(Self.sizes)
+    .onChange(of: content) { _, _ in
+      cancelled = false
+      copied = false
+    }
   }
 
   private var cardBackground: some View {
@@ -120,7 +124,9 @@ struct PhoneActionCardView: View {
       ScrollView(.vertical, showsIndicators: true) {
         VStack(alignment: .leading, spacing: 8) {
           // 1. Amber warning lines ALWAYS render first, in distinct amber styling.
-          ForEach(Array(card.orderedLines.enumerated()), id: \.offset) { _, line in
+          //    When a session section is present, skip plain Session/Folder lines that
+          //    `sessionSection` renders directly so nothing is duplicated.
+          ForEach(Array(visibleLines(for: card).enumerated()), id: \.offset) { _, line in
             if line.amber {
               amberLineView(line)
             } else {
@@ -133,8 +139,8 @@ struct PhoneActionCardView: View {
             sessionSection(session, kind: card.kind, pendingFolder: pendingFolder)
           }
 
-          // 3. Full mail body / event description (never truncated).
-          if !card.body.isEmpty {
+          // 3. Full mail body / event description (never truncated; omit duplicate of session.prompt).
+          if !card.body.isEmpty, card.session == nil || card.body != card.session?.prompt {
             bodyBox(card.body, label: card.kind == .event ? "Details" : "Message")
           }
 
@@ -153,6 +159,11 @@ struct PhoneActionCardView: View {
 
       actionFooter(card, isSending: isSending)
     }
+  }
+
+  private func visibleLines(for card: PhoneActionCard) -> [PhoneActionCard.Line] {
+    guard card.session != nil else { return card.orderedLines }
+    return card.orderedLines.filter { $0.amber || ($0.label != "Session" && $0.label != "Folder") }
   }
 
   private func actionHeader(_ card: PhoneActionCard) -> some View {

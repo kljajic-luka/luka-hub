@@ -137,6 +137,49 @@ final class RemoteModeTests: XCTestCase {
     XCTAssertTrue(out.contains(#""state":"working""#), out)
   }
 
+  func testMalformedStdinAfterValidHoldDoesNotKillInFlightStart() throws {
+    let projectDir = Self.folder.appendingPathComponent("proj-\(UUID().uuidString)/luka-ai-hub")
+    try FileManager.default.createDirectory(at: projectDir, withIntermediateDirectories: true)
+
+    let slowAgentCLI = """
+      case "$1" in
+        auth)
+          echo '{"loggedIn":true,"authMethod":"claude.ai"}'
+          ;;
+        --bg)
+          cat > /dev/null
+          sleep 0.6
+          echo 'backgrounded · abcd1234 · sotto-session'
+          ;;
+      esac
+      """
+    let run = try start(
+      cli: slowAgentCLI,
+      takeLine: #"{"v":2,"text":"","directions":["have Claude fix the failing test in the hub"]}"#,
+      extraEnv: ["SOTTO_TEST_PROJECT": projectDir.path]
+    )
+    XCTAssertTrue(run.waitForOutput(#""type":"card""#))
+    guard let cardLine = run.lines().first(where: { $0.contains(#""type":"card""#) }),
+      let cardData = cardLine.data(using: .utf8),
+      let payload = try? JSONDecoder().decode(RemoteCardPayload.self, from: cardData)
+    else { return XCTFail("missing agent card line") }
+
+    usleep(800_000)
+    let digest = ActionCardDigest.compute(for: payload)
+    try run.send(#"{"v":2,"type":"hold","cardId":\#(payload.cardId),"digest":"\#(digest)"}"#)
+    XCTAssertTrue(run.waitForOutput(#""step":"sending""#))
+
+    // Malformed stdin line arrives while the start is already in flight: must be ignored,
+    // never killing the in-flight CLI or falsely emitting a refusal!
+    try run.send("not valid json")
+    XCTAssertTrue(run.waitForOutput(#""kind":"agentStarted""#))
+    XCTAssertTrue(run.waitForExit())
+    XCTAssertEqual(run.process.terminationStatus, 0)
+    let allOut = run.lines().joined(separator: "\n")
+    XCTAssertFalse(allOut.contains(#""type":"refused""#), "in-flight start must not emit refusal: \(allOut)")
+    XCTAssertTrue(allOut.contains(#""sessionId":"abcd1234""#), allOut)
+  }
+
   // MARK: - A run of the mode
 
   private final class Mode {

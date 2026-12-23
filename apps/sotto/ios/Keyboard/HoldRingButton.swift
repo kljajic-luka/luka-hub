@@ -216,9 +216,12 @@ struct HoldRingButton: View {
     stopTimer()
     guard !hold.isTerminal else { return }
     let interval: TimeInterval = hold.isHolding ? 0.016 : 0.05
-    timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { _ in
+    let next = Timer(timeInterval: interval, repeats: true) { _ in
       MainActor.assumeIsolated { tick() }
     }
+    // Common RunLoop modes keep the reading-time countdown running while scrolling long cards.
+    RunLoop.main.add(next, forMode: .common)
+    timer = next
   }
 
   private func stopTimer() {

@@ -418,7 +418,8 @@ public struct PhoneActionPresentation: Equatable, Sendable {
     /// Hold button is strictly hidden here.
     case pickingFolder(card: PhoneActionCard, pendingFolder: String?)
     /// Confirmable card (`send`, `draft`, `event`, or `agent` with a folder).
-    case confirming(card: PhoneActionCard, hold: PhoneActionHold)
+    /// `HoldRingButton` owns the live `PhoneActionHold` timer for this card.
+    case confirming(card: PhoneActionCard)
     /// Hold completed once; waiting for the Mac's terminal `result` or `error`.
     case sending(card: PhoneActionCard)
     /// Read-only answer (e.g. calendar question). Tap inserts at cursor, copies, or dismisses.
@@ -441,14 +442,9 @@ public struct PhoneActionPresentation: Equatable, Sendable {
   }
 
   /// Presents a protocol v2 `card` from the Mac.
-  public mutating func show(card: PhoneActionCard, at now: TimeInterval) {
+  public mutating func show(card: PhoneActionCard, at _: TimeInterval = 0) {
     if card.canConfirmWithHold {
-      let hold = PhoneActionHold(
-        shownAt: now,
-        readingMs: card.effectiveReadingMs,
-        expiresInMs: card.expiresInMs
-      )
-      state = .confirming(card: card, hold: hold)
+      state = .confirming(card: card)
     } else {
       state = .pickingFolder(card: card, pendingFolder: nil)
     }
@@ -482,7 +478,7 @@ public struct PhoneActionPresentation: Equatable, Sendable {
   /// `ActionCardDigest.compute(for:)` via `card.digest()`) and transitions to `.sending`
   /// so a second completion cannot send again.
   public mutating func completeHold(digest: (PhoneActionCard) -> String = { $0.digest() }) -> [Effect] {
-    guard case .confirming(let card, _) = state, card.canConfirmWithHold else { return [] }
+    guard case .confirming(let card) = state, card.canConfirmWithHold else { return [] }
     let hex = card.digest(using: digest)
     state = .sending(card: card)
     return [.sendAnswer(.hold(cardId: card.cardId, digest: hex))]
@@ -491,7 +487,7 @@ public struct PhoneActionPresentation: Equatable, Sendable {
   /// User tapped Cancel on an action or folder-picker card.
   public mutating func cancel() -> [Effect] {
     switch state {
-    case .pickingFolder(let card, _), .confirming(let card, _):
+    case .pickingFolder(let card, _), .confirming(let card):
       state = .hidden
       return [.sendAnswer(.cancel(cardId: card.cardId)), .dismiss]
     case .answer, .unsupported:

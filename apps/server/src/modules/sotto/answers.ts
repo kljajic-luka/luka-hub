@@ -64,6 +64,7 @@ export function validateAnswer(raw: Record<string, unknown>): AnswerValidation {
       if (
         typeof raw.folder !== "string" ||
         raw.folder.trim().length === 0 ||
+        !raw.folder.startsWith("/") ||
         raw.folder.length > MAX_FOLDER_CHARS ||
         /[\0\r\n]/.test(raw.folder)
       ) {

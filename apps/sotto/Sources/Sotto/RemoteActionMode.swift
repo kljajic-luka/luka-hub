@@ -92,8 +92,11 @@ final class RemoteActionDriver {
   func badAnswer(_ refusal: RemoteRefusal) {
     guard isActive else { return }
     if var run = connectorRun, !run.isEnded {
+      // Never kill or falsely refuse an in-flight send/draft/event that was already held.
+      if case .doing = run.card?.state { return }
       let effects = run.answer(.cancel(cardId: 1), at: now)
       connectorRun = run
+      guard !effects.isEmpty else { return }
       for effect in effects {
         switch effect {
         case .write(let card, let line): connectors.write(card: card, line: line)
@@ -103,8 +106,11 @@ final class RemoteActionDriver {
       }
       say?(.refused(refusal), RemoteProtocol.actionsVersion)
     } else if var run = agentRun, !run.isEnded {
-      _ = run.answer(.cancel(cardId: 1), at: now)
+      // Never kill or falsely refuse an in-flight agent start that was already held.
+      if case .starting = run.card?.state { return }
+      let effects = run.answer(.cancel(cardId: 1), at: now)
       agentRun = run
+      guard !effects.isEmpty else { return }
       say?(.refused(refusal), RemoteProtocol.actionsVersion)
     }
   }
@@ -241,21 +247,27 @@ enum RemoteSessionsMode {
   static func run() -> Never {
     watchForTheEnd()
     let bookFile = Settings.support.appendingPathComponent("agents.json")
-    var book = (try? Data(contentsOf: bookFile)).flatMap { try? JSONDecoder().decode(AgentBook.self, from: $0) } ?? AgentBook()
-    if book.entries.isEmpty {
-      emitAndExit(book)
+    let initial = loadBook(from: bookFile)
+    if initial.entries.isEmpty {
+      emitAndExit(initial)
     }
     DispatchQueue.main.asyncAfter(deadline: .now() + 14) {
-      emitAndExit(book)
+      emitAndExit(loadBook(from: bookFile))
     }
     agents.list(settings: Settings.engine) { sessions in
+      // Reload from disk right before merging so any session recorded while the CLI ran is kept.
+      var latest = loadBook(from: bookFile)
       if let sessions {
-        _ = book.merge(sessions, at: Date())
-        RemoteActionDriver.save(book, to: bookFile)
+        _ = latest.merge(sessions, at: Date())
+        RemoteActionDriver.save(latest, to: bookFile)
       }
-      emitAndExit(book)
+      emitAndExit(latest)
     }
     dispatchMain()
+  }
+
+  private static func loadBook(from file: URL) -> AgentBook {
+    (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(AgentBook.self, from: $0) } ?? AgentBook()
   }
 
   private static func emitAndExit(_ book: AgentBook) -> Never {
