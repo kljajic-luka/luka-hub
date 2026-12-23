@@ -59,6 +59,14 @@ enum GoldenRun {
     let ask = "Sotto, make this shorter, no wait, make it a prompt."
     let scope = TakeBack.scope(ask, spellings: [])
     guard Directions.split(scope.prefix + scope.input).directions == [Direction(said: "make it a prompt")] else { exit(65) }
+    let restarts = [
+      ("Can we ship in April? No no no, not that, in July, actually.", "Can we ship in July?"),
+      ("Arrive at eight, no, no, no, not that, at nine.", "Arrive at nine."),
+      ("Call on Friday. No no no, on Sunday.", "Call on Sunday.")
+    ]
+    for (input, expected) in restarts {
+      guard await TakeBackModel.edit(input, spellings: []) == expected else { exit(65) }
+    }
     TakeBackModel.warm()
     try? await Task.sleep(for: .seconds(1))
     var times = [Int]()
