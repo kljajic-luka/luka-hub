@@ -1,0 +1,169 @@
+import XCTest
+
+@testable import SottoCore
+
+final class DirectionsTests: XCTestCase {
+  private func said(_ transcript: String, spellings: [String] = []) -> [String] {
+    Directions.split(transcript, spellings: spellings).directions.map(\.said)
+  }
+
+  func testASentenceThatStartsWithTheNameIsADirection() {
+    let split = Directions.split("The build is green and the card is small. Sotto, make this tighter.")
+    XCTAssertEqual(split.text, "The build is green and the card is small.")
+    XCTAssertEqual(split.directions, [Direction(said: "make this tighter")])
+    XCTAssertFalse(split.isPlain)
+  }
+
+  func testTheNameInsideASentenceIsText() {
+    let planted = [
+      "The Sotto card should be small.",
+      "I think the Sotto card is ready.",
+      "We open the menu and Sotto shows the list.",
+      "Ask whether Sotto, the app, is running.",
+      "That is what I call Sotto."
+    ]
+    for line in planted {
+      let split = Directions.split(line)
+      XCTAssertTrue(split.isPlain, line)
+      XCTAssertEqual(split.text, line)
+    }
+  }
+
+  func testSootTheMascotIsNeverTheName() {
+    for line in ["Soot, the mascot, looks up.", "Soot is on the card.", "soot make this tighter.", "Draw Soot a little smaller."] {
+      XCTAssertTrue(Directions.split(line, spellings: ["soto"]).isPlain, line)
+    }
+  }
+
+  func testSoToIsNeverAccepted() {
+    // Not as written, and not through a settings file that lists it.
+    let lines = ["So, to make this work we need one more test.", "So to be clear, the card stays small.", "So to. Make this tighter."]
+    for line in lines {
+      XCTAssertTrue(Directions.split(line).isPlain, line)
+      XCTAssertTrue(Directions.split(line, spellings: ["so to", "so, to", "so-to", "so", "to"]).isPlain, line)
+    }
+    XCTAssertEqual(Directions.accepted(["so to", "So, to", "so-to", "to", "so", "Soto", " SOTO ", "s0to", "sotto"]), ["sotto", "soto"])
+  }
+
+  func testMeasuredSpellingsCountOnlyAtTheStart() {
+    XCTAssertEqual(said("It is late. Soto, make this tighter.", spellings: ["Soto"]), ["make this tighter"])
+    XCTAssertEqual(said("It is late. Soto, make this tighter."), [], "a spelling nobody measured")
+    XCTAssertEqual(said("We met in Soto last year.", spellings: ["Soto"]), [])
+  }
+
+  func testWithoutACommaOnlyAnAskIsADirection() {
+    // The speech model often writes no comma after the name.
+    XCTAssertEqual(said("Sotto make this tighter."), ["make this tighter"])
+    XCTAssertEqual(said("Sotto research dictation apps."), ["research dictation apps"])
+    XCTAssertEqual(said("Sotto can you make this shorter?"), ["can you make this shorter?"])
+    XCTAssertEqual(said("Sotto could you put this in Serbian."), ["could you put this in Serbian"])
+    XCTAssertEqual(said("Sotto what is the newest macOS called?"), ["what is the newest macOS called?"])
+    XCTAssertEqual(said("Sotto please fix the grammar."), ["please fix the grammar"])
+    // A question to Sotto, not about it.
+    XCTAssertEqual(said("Sotto is this too long?"), ["is this too long?"])
+    XCTAssertEqual(said("Sotto does this read well?"), ["does this read well?"])
+    XCTAssertEqual(said("Sotto should I cut the last line?"), ["should I cut the last line?"])
+    XCTAssertEqual(said("Sotto could we make this a list?"), ["could we make this a list?"])
+    // A written comma: the speech model heard a pause after the name.
+    XCTAssertEqual(said("Sotto, is this too long?"), ["is this too long?"])
+    XCTAssertEqual(said("Sotto, back this with sources."), ["back this with sources"])
+  }
+
+  func testASentenceAboutSottoNeverLeavesAsADirection() {
+    // Each of these once went to the engine with the sentence before it as the text.
+    let about = [
+      "Sotto card should be small.", "Sotto is a menu bar app.", "Sotto should never press Return.", "Sotto can land a card.",
+      "Sotto doesn’t send plain takes.", "Sotto and the hub share nothing.", "Sotto never presses Return.",
+      "Sotto types the result at the cursor.", "Sotto also keeps every take.", "Sotto only sends a take with a direction.",
+      "Sotto uses the local Claude CLI.", "Sotto still crashes on the second take.", "Sotto itself stays local.",
+      "Sotto just landed the wrong text.", "Sotto works well today.", "Sotto 03 is merged.", "Sotto slice three is merged.",
+      "Sotto research needs a fix.", "Sotto voce means quietly.", "Sotto check is failing.", "Sotto, the app I mean, is small.",
+      "Sotto, which lives in the menu bar, is small.", "Sotto, is a menu bar app.", "Sotto feels slow today."
+    ]
+    for line in about {
+      XCTAssertTrue(Directions.split(line).isPlain, line)
+      let take = "The landlord wants 900 euros by Friday. " + line
+      XCTAssertTrue(Directions.split(take).isPlain, take)
+    }
+  }
+
+  func testAFullStopInsideASentenceDoesNotStartOne() {
+    let lines = [
+      "I compared Wispr Flow vs. Sotto on speed.", "We tried a few apps, e.g. Sotto works well here.",
+      "The call is at 5 p.m. Sotto demo comes first.", "I asked Mr. Sotto for the invoice.", "Use U.S. Sotto pricing.",
+      "I was thinking... Sotto feels slow today.", "He asked \"why? Sotto feels slow\" twice.", "We open the menu and\nSotto shows the list."
+    ]
+    for line in lines { XCTAssertTrue(Directions.split(line).isPlain, line) }
+    // An abbreviation in front does not hide a real direction on its own line or after a real end.
+    XCTAssertEqual(said("We tried Handy, Flow etc. It was fine. Sotto, make this tighter."), ["make this tighter"])
+  }
+
+  func testAClosingMarkAfterTheFullStopStillEndsTheSentence() {
+    XCTAssertEqual(said("He said \"stop.\" Sotto, make this tighter."), ["make this tighter"])
+    XCTAssertEqual(said("(See the note.) Sotto, make this tighter."), ["make this tighter"])
+    XCTAssertEqual(said("I was thinking… Sotto, make this tighter."), ["make this tighter"])
+  }
+
+  func testOnlyANearMissOfTheNameIsASpelling() {
+    XCTAssertEqual(Directions.accepted(["also", "auto", "the", "and", "soot", "Soto", "sato", "photo"]), ["sotto", "soto", "sato"])
+    let listed = ["soot", "also"]
+    XCTAssertTrue(Directions.split("Soot looks up from the card. Soot, make him smaller.", spellings: listed).isPlain)
+    XCTAssertTrue(Directions.split("The build is green. Also, make the card small.", spellings: listed).isPlain)
+    XCTAssertEqual(Directions.distance("sotto", "soto"), 1)
+    XCTAssertEqual(Directions.distance("", "abc"), 3)
+    XCTAssertEqual(Directions.distance("abc", ""), 3)
+  }
+
+  func testALongerWordThatBeginsWithTheNameIsText() {
+    for line in ["Sotto's card is small.", "Sotto-like apps exist.", "Sottovoce means quietly.", "Sotto2 is not a thing."] {
+      XCTAssertTrue(Directions.split(line).isPlain, line)
+    }
+  }
+
+  func testTheNameAloneAsksForNothing() {
+    XCTAssertTrue(Directions.split("Sotto.").isPlain)
+    XCTAssertTrue(Directions.split("Sotto").isPlain)
+    XCTAssertTrue(Directions.split("Sotto, ...").isPlain)
+    XCTAssertEqual(Directions.split("Sotto. Make this tighter.").text, "Sotto. Make this tighter.")
+  }
+
+  func testEveryDirectionNeedsTheNameAgain() {
+    let split = Directions.split("First point. Sotto, make this tighter. Second point stays. Sotto: put it in Serbian! And this is text again.")
+    XCTAssertEqual(split.directions.map(\.said), ["make this tighter", "put it in Serbian!"])
+    XCTAssertEqual(split.text, "First point. Second point stays. And this is text again.")
+  }
+
+  func testADirectionRunsToTheEndOfItsSentenceOnly() {
+    let split = Directions.split("Sotto, make this tighter. The meeting is at 15:30 on Friday.")
+    XCTAssertEqual(split.directions.map(\.said), ["make this tighter"])
+    XCTAssertEqual(split.text, "The meeting is at 15:30 on Friday.")
+  }
+
+  func testCaseQuotesAndLineBreaks() {
+    XCTAssertEqual(said("sotto, make this tighter"), ["make this tighter"])
+    XCTAssertEqual(said("SOTTO, make this tighter."), ["make this tighter"])
+    XCTAssertEqual(said("\"Sotto, make this tighter.\""), ["make this tighter.\""], "the quote is the engine's to read")
+    let split = Directions.split("Line one\nSotto, shorten it\nLine two. Line three.")
+    XCTAssertEqual(split.directions.map(\.said), ["shorten it"])
+    XCTAssertEqual(split.text, "Line one\nLine two. Line three.")
+  }
+
+  func testNumbersAndAbbreviationsDoNotEndASentence() {
+    let split = Directions.split("Version 3.5 costs 12.50 euros. Sotto, check that.")
+    XCTAssertEqual(split.text, "Version 3.5 costs 12.50 euros.")
+    XCTAssertEqual(split.directions.map(\.said), ["check that"])
+  }
+
+  func testATakeWithNoNameIsUntouched() {
+    let text = "Nothing here asks for anything. It just lands."
+    XCTAssertEqual(Directions.split(text), TakeSplit(text: text, directions: []))
+    XCTAssertEqual(Directions.split(""), TakeSplit(text: "", directions: []))
+    XCTAssertEqual(Directions.split("  Spaces around.  ").text, "Spaces around.")
+  }
+
+  func testOnlyDirectionsLeaveNoText() {
+    let split = Directions.split("Sotto, what does a ticket to Belgrade cost?")
+    XCTAssertEqual(split.text, "")
+    XCTAssertEqual(split.directions.map(\.said), ["what does a ticket to Belgrade cost?"])
+  }
+}

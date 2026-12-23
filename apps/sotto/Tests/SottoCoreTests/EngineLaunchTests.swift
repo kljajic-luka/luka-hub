@@ -1,0 +1,125 @@
+import XCTest
+
+@testable import SottoCore
+
+final class EngineLaunchTests: XCTestCase {
+  private let planted: [String: String] = [
+    "HOME": "/Users/someone",
+    "USER": "someone",
+    "TMPDIR": "/tmp/x/",
+    "PATH": "/planted/bin:/usr/bin",
+    "ANTHROPIC_API_KEY": "planted-key",
+    "ANTHROPIC_AUTH_TOKEN": "planted-token",
+    "ANTHROPIC_BASE_URL": "planted-host",
+    "anthropic_api_key": "planted-lowercase",
+    "CLAUDE_CODE_OAUTH_TOKEN": "planted-oauth",
+    "CLAUDE_CODE_USE_BEDROCK": "1",
+    "CLAUDE_CODE_USE_VERTEX": "1",
+    "CLAUDE_CONFIG_DIR": "/planted/other-profile",
+    "PERSONAL_ANTHROPIC_API_KEY": "planted-personal",
+    "AWS_SECRET_ACCESS_KEY": "planted-aws",
+    "AWS_BEARER_TOKEN_BEDROCK": "planted-bedrock",
+    "GOOGLE_APPLICATION_CREDENTIALS": "/planted/creds.json",
+    "OPENAI_API_KEY": "planted-openai",
+    "GEMINI_API_KEY": "planted-gemini",
+    "XAI_API_KEY": "planted-xai",
+    "HTTPS_PROXY": "planted-proxy",
+    "NODE_OPTIONS": "--require /planted.js",
+    "DYLD_INSERT_LIBRARIES": "/planted.dylib"
+  ]
+
+  func testNoKeyTokenOrProviderSwitchReachesTheCLI() {
+    let env = EngineLaunch.environment(from: planted, configFolder: "/chosen/profile")
+    for (name, value) in env {
+      XCTAssertFalse(value.contains("planted"), "\(name) carried a planted value")
+    }
+    for name in planted.keys where !EngineLaunch.inherited.contains(name) && name != "PATH" && name != "CLAUDE_CONFIG_DIR" {
+      XCTAssertNil(env[name], "\(name) must not be inherited")
+    }
+    XCTAssertNil(env["ANTHROPIC_API_KEY"])
+    XCTAssertNil(env["ANTHROPIC_AUTH_TOKEN"])
+    XCTAssertNil(env["CLAUDE_CODE_OAUTH_TOKEN"])
+  }
+
+  func testTheEnvironmentIsAnAllowListNotARemoval() {
+    // A name nobody thought of: it must not get through either.
+    var base = planted
+    base["SOME_FUTURE_PROVIDER_TOKEN"] = "planted-future"
+    let env = EngineLaunch.environment(from: base, configFolder: "/chosen/profile")
+    let allowed = Set(EngineLaunch.inherited + ["PATH", "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "DISABLE_FEEDBACK_COMMAND", "CLAUDE_CODE_DISABLE_AUTO_MEMORY"])
+    XCTAssertTrue(Set(env.keys).isSubset(of: allowed), "unexpected: \(Set(env.keys).subtracting(allowed))")
+    XCTAssertFalse(EngineLaunch.inherited.contains { $0.uppercased().contains("ANTHROPIC") || $0.uppercased().contains("CLAUDE") || $0.uppercased().contains("KEY") || $0.uppercased().contains("TOKEN") })
+  }
+
+  func testTheChosenFolderAndAFixedPathWin() {
+    let env = EngineLaunch.environment(from: planted, configFolder: "/chosen/profile")
+    XCTAssertEqual(env["CLAUDE_CONFIG_DIR"], "/chosen/profile")
+    XCTAssertEqual(env["PATH"], "/usr/bin:/bin:/usr/sbin:/sbin")
+    XCTAssertEqual(env["HOME"], "/Users/someone")
+    XCTAssertEqual(env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"], "1")
+    XCTAssertEqual(env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"], "1")
+    XCTAssertEqual(env["DISABLE_FEEDBACK_COMMAND"], "1")
+  }
+
+  func testARunCannotBeGivenAFileShellOrSendingTool() {
+    // The command line is built from EngineTools alone, so this list is the whole allow-list.
+    XCTAssertEqual(EngineTools.allCases.map(\.rawValue), [""])
+    let forbidden = ["Bash", "Read", "Write", "Edit", "Glob", "Grep", "Task", "Agent", "NotebookEdit", "SendMessage", "mcp__"]
+    for tools in EngineTools.allCases {
+      let args = EngineLaunch.arguments(settings: EngineSettings(configFolder: "/p"), systemPrompt: "prompt", tools: tools)
+      let at = args.firstIndex(of: "--tools")!
+      for name in forbidden {
+        XCTAssertFalse(args[at + 1].contains(name), "\(name) in the tool list")
+      }
+      XCTAssertFalse(args.contains("--dangerously-skip-permissions"))
+      XCTAssertFalse(args.contains("--mcp-config"))
+      XCTAssertFalse(args.contains("--add-dir"))
+    }
+  }
+
+  func testTheArgumentsShutOutSettingsServersAndSessions() {
+    let args = EngineLaunch.arguments(settings: EngineSettings(configFolder: "/p"), systemPrompt: "the prompt", tools: .none)
+    XCTAssertEqual(args.first, "-p")
+    func value(_ flag: String) -> String? {
+      args.firstIndex(of: flag).map { args[$0 + 1] }
+    }
+    XCTAssertEqual(value("--output-format"), "stream-json")
+    XCTAssertEqual(value("--model"), "claude-sonnet-5-6")
+    XCTAssertEqual(value("--effort"), "low")
+    XCTAssertEqual(value("--system-prompt"), "the prompt")
+    XCTAssertEqual(value("--tools"), "")
+    XCTAssertEqual(value("--setting-sources"), "")
+    XCTAssertEqual(value("--permission-mode"), "dontAsk")
+    for flag in ["--strict-mcp-config", "--no-session-persistence", "--safe-mode", "--disable-slash-commands", "--include-partial-messages", "--verbose"] {
+      XCTAssertTrue(args.contains(flag), flag)
+    }
+  }
+
+  func testTheTakesTextIsNeverAnArgument() {
+    // The signature takes no text: this pins it, so a later change has to remove the test.
+    let args = EngineLaunch.arguments(settings: EngineSettings(configFolder: "/p"), systemPrompt: "prompt", tools: .none)
+    XCTAssertEqual(args.count, 23)
+  }
+
+  func testNoFolderChosenMeansNoRun() {
+    XCTAssertEqual(EngineSettings().checked(), .failure(.noConfigFolder))
+    XCTAssertEqual(EngineSettings(configFolder: "   ").checked(), .failure(.noConfigFolder))
+    XCTAssertEqual(EngineSettings(configFolder: "relative/folder").checked(), .failure(.noConfigFolder))
+    XCTAssertEqual(try? EngineSettings(configFolder: " /chosen/profile \n").checked().get().configFolder, "/chosen/profile")
+  }
+
+  func testAModelOrEffortCannotSmuggleAFlag() {
+    XCTAssertEqual(EngineSettings(configFolder: "/p", model: "--dangerously-skip-permissions").checked(), .failure(.badModel))
+    XCTAssertEqual(EngineSettings(configFolder: "/p", model: "sonnet --tools Bash").checked(), .failure(.badModel))
+    XCTAssertEqual(EngineSettings(configFolder: "/p", model: "").checked(), .failure(.badModel))
+    XCTAssertEqual(EngineSettings(configFolder: "/p", effort: "--tools").checked(), .failure(.badEffort))
+    XCTAssertEqual(try? EngineSettings(configFolder: "/p", model: "claude-haiku-5-5", effort: "HIGH").checked().get().effort, "high")
+    XCTAssertEqual(try? EngineSettings(configFolder: "/p", model: "claude-sonnet-5-6[1m]").checked().get().model, "claude-sonnet-5-6[1m]")
+  }
+
+  func testAChosenBinaryIsTheOnlyCandidate() {
+    XCTAssertEqual(EngineLaunch.binaryCandidates(setting: "/opt/tools/claude", home: "/Users/someone"), ["/opt/tools/claude"])
+    XCTAssertEqual(EngineLaunch.binaryCandidates(setting: "", home: "/Users/someone").first, "/Users/someone/.local/bin/claude")
+    XCTAssertEqual(EngineLaunch.binaryCandidates(setting: "claude", home: "/Users/someone").count, 3, "a bare name is not searched on a path somebody else set")
+  }
+}

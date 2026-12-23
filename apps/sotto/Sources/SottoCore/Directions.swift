@@ -1,0 +1,205 @@
+import Foundation
+
+/// One thing asked of Sotto inside a take: "make this tighter".
+public struct Direction: Equatable {
+  /// What was asked, without the name and without the closing full stop.
+  public let said: String
+
+  public init(said: String) {
+    self.said = said
+  }
+}
+
+/// A take, split by code into what Luka said and what he asked for.
+public struct TakeSplit: Equatable {
+  /// His words, with the directions taken out.
+  public let text: String
+  public let directions: [Direction]
+
+  /// A plain take: nothing was asked, so nothing leaves the Mac.
+  public var isPlain: Bool { directions.isEmpty }
+
+  public init(text: String, directions: [Direction]) {
+    self.text = text
+    self.directions = directions
+  }
+}
+
+/// Finds directions in a take (ADR 0083 decision 5, the plan's "The name").
+///
+/// A direction is a sentence that starts with the name. The name inside a sentence is text.
+/// Code decides this, never the engine: the engine gets the split and cannot move the line.
+public enum Directions {
+  public static let name = "Sotto"
+
+  /// What a direction opens with when the speech model wrote no comma after the name, which is
+  /// what it usually does. Only these make "Sotto ..." a direction: a sentence that merely
+  /// starts with the name ("Sotto never presses Return.", "Sotto works well today.") is Luka
+  /// talking about Sotto, and sending that to a cloud engine is the worst thing a split can do.
+  /// A direction this list misses lands as plain text, where he sees it at once.
+  static let asks: Set<String> = [
+    "make", "turn", "put", "write", "rewrite", "reword", "rephrase", "fix", "correct", "clean", "tidy", "polish", "shorten", "tighten", "trim", "cut",
+    "condense", "summarize", "summarise", "expand", "elaborate", "extend", "translate", "convert", "change", "format", "reformat", "structure",
+    "organize", "organise", "list", "number", "bullet", "add", "remove", "delete", "drop", "replace", "swap", "keep", "leave", "compare", "check",
+    "verify", "confirm", "research", "search", "look", "find", "google", "cite", "back", "explain", "describe", "define", "draft", "compose",
+    "reply", "respond", "answer", "tell", "give", "show", "suggest", "propose", "improve", "simplify", "soften", "sharpen", "say", "use", "try",
+    "help", "calculate", "count", "sort", "order", "group", "merge", "split", "join", "capitalize", "quote", "create", "generate", "finish",
+    "continue", "complete", "please"
+  ]
+  /// A direction that opens with one of these asks a question.
+  static let asking: Set<String> = ["what", "what's", "whats", "who", "who's", "whos", "whom", "whose", "when", "where", "where's", "which", "why", "how"]
+  /// "Sotto is small" is about Sotto. "Sotto is this too long?" is to Sotto: the word after
+  /// one of these has to be the one a question to somebody goes on with.
+  static let helping: Set<String> = [
+    "is", "isn't", "isnt", "was", "wasn't", "wasnt", "are", "aren't", "arent", "were", "has", "hasn't", "hasnt", "have", "had", "does", "doesn't",
+    "doesnt", "do", "did", "didn't", "didnt", "will", "won't", "wont", "would", "should", "shouldn't", "shouldnt", "could", "can", "can't", "cant",
+    "cannot", "might", "must", "may", "shall", "needs", "need", "gets", "got"
+  ]
+  static let addressed: Set<String> = ["you", "this", "that", "it", "i", "we", "these", "those", "there"]
+  /// After a written comma, these still read on about Sotto: "Sotto, the app I mean, is small."
+  static let aside: Set<String> = ["the", "which", "who", "whose", "as"]
+
+  /// Whether the words after the name ask Sotto for something. `spoken` says a comma or colon
+  /// was written after the name, which the speech model does only when it heard a pause.
+  static func asksForSomething(_ words: [String], spoken: Bool) -> Bool {
+    guard let first = words.first else { return false }
+    let second = words.count > 1 ? words[1] : ""
+    if helping.contains(first) { return addressed.contains(second) }
+    if spoken { return !aside.contains(first) }
+    if asking.contains(first) { return true }
+    // "Sotto research needs a fix.", "Sotto check is failing.": the word is a noun here.
+    return asks.contains(first) && !helping.contains(second)
+  }
+
+  /// The mascot. A speech model that writes the name this way cannot tell the two apart, so
+  /// no file can make it a spelling of the name.
+  static let mascot = "soot"
+
+  /// How many single-letter changes turn one word into the other.
+  static func distance(_ a: String, _ b: String) -> Int {
+    let a = Array(a), b = Array(b)
+    var row = Array(0...b.count)
+    for i in 0..<a.count {
+      var previous = row[0]
+      row[0] = i + 1
+      for j in 0..<b.count {
+        let keep = row[j + 1]
+        row[j + 1] = min(row[j + 1] + 1, row[j] + 1, previous + (a[i] == b[j] ? 0 : 1))
+        previous = keep
+      }
+    }
+    return row[b.count]
+  }
+
+  /// The spellings code accepts for the name: the name itself and the one-word spellings the
+  /// hearing test measured on this Mac. A spelling of two words is dropped, so "so to" can
+  /// never be accepted, whatever a settings file says. So is the mascot's name, and so is any
+  /// word that is not a near miss of the name: a file that lists "also" or "the" changes nothing.
+  public static func accepted(_ measured: [String] = []) -> [String] {
+    var out: [String] = []
+    let own = name.lowercased()
+    for spelling in [name] + measured {
+      let word = spelling.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+      guard word.count >= 3, word.unicodeScalars.allSatisfy({ $0.value >= 97 && $0.value <= 122 }), !out.contains(word) else { continue }
+      guard word != mascot, distance(word, own) <= 2 else { continue }
+      out.append(word)
+    }
+    return out
+  }
+
+  public static func split(_ transcript: String, spellings: [String] = [name]) -> TakeSplit {
+    let names = Set(accepted(spellings))
+    var text = ""
+    var directions: [Direction] = []
+    for piece in sentences(transcript) {
+      if let said = direction(in: piece.sentence, names: names) {
+        directions.append(Direction(said: said))
+        continue
+      }
+      if !text.isEmpty { text += piece.afterBreak ? "\n" : " " }
+      text += piece.sentence
+    }
+    return TakeSplit(text: text, directions: directions)
+  }
+
+  /// A text's sentences. A line break ends one too, since the speech model puts one between
+  /// segments. `afterBreak` says the sentence started a new line.
+  static func sentences(_ text: String) -> [(sentence: String, afterBreak: Bool)] {
+    var out: [(String, Bool)] = []
+    var current = ""
+    var afterBreak = false
+    var pendingBreak = false
+    var endsSentence = false
+    func close() {
+      let trimmed = current.trimmingCharacters(in: .whitespaces)
+      if !trimmed.isEmpty {
+        out.append((trimmed, afterBreak))
+        afterBreak = pendingBreak
+        pendingBreak = false
+      }
+      current = ""
+    }
+    for character in text {
+      if character.isNewline {
+        if current.trimmingCharacters(in: .whitespaces).isEmpty {
+          if out.isEmpty { continue }
+          afterBreak = true
+        } else {
+          pendingBreak = true
+          close()
+        }
+        endsSentence = false
+        continue
+      }
+      if character.isWhitespace, endsSentence {
+        // "vs. Sotto", "e.g. Sotto", "5 p.m. Sotto": the full stop belongs to the word.
+        if endsWithAbbreviation(current) {
+          current.append(character)
+        } else {
+          close()
+        }
+        endsSentence = false
+        continue
+      }
+      current.append(character)
+      if character == "." || character == "!" || character == "?" || character == "…" {
+        endsSentence = true
+      } else if !character.isWhitespace, !"\"'”’)]".contains(character) {
+        // A closing quote or bracket after the full stop is still the end: He said "stop."
+        endsSentence = false
+      }
+    }
+    close()
+    return out
+  }
+
+  static let abbreviations: Set<String> = ["e.g", "i.e", "etc", "vs", "approx", "mr", "mrs", "ms", "dr", "st", "no", "a.m", "p.m", "u.s", "u.k", "inc", "ltd", "fig", "cf", "ca", "jr", "sr", "prof"]
+
+  private static func endsWithAbbreviation(_ current: String) -> Bool {
+    guard current.hasSuffix("."), !current.hasSuffix("..") else { return false }
+    let word = current.dropLast().split(whereSeparator: { $0.isWhitespace }).last.map { $0.lowercased() } ?? ""
+    return abbreviations.contains(word.trimmingCharacters(in: CharacterSet(charactersIn: "(\"'“‘")))
+  }
+
+  /// What the sentence asks for when it starts with the name, or nil when it is text.
+  static func direction(in sentence: String, names: Set<String>) -> String? {
+    let start = sentence.drop { !$0.isLetter && !$0.isNumber }
+    let word = start.prefix { $0.isLetter }
+    guard names.contains(word.lowercased()) else { return nil }
+    var rest = start.dropFirst(word.count)
+    // "Sotto's card", "Sotto-like", "Sotto2": a longer word that only begins with the name.
+    guard let next = rest.first, next == "," || next == ":" || next.isWhitespace else { return nil }
+    let spoken = next == "," || next == ":"
+    rest = rest.drop { $0 == "," || $0 == ":" || $0.isWhitespace }
+    let words = rest.split(whereSeparator: { $0.isWhitespace }).prefix(2).map {
+      $0.lowercased().replacingOccurrences(of: "’", with: "'").trimmingCharacters(in: CharacterSet(charactersIn: ",.!?;:\"“”"))
+    }
+    guard asksForSomething(Array(words), spoken: spoken) else { return nil }
+    var said = rest.trimmingCharacters(in: .whitespaces)
+    while said.hasSuffix(".") { said.removeLast() }
+    said = said.trimmingCharacters(in: .whitespaces)
+    // The name alone asks for nothing.
+    guard said.contains(where: { $0.isLetter || $0.isNumber }) else { return nil }
+    return said
+  }
+}

@@ -57,6 +57,130 @@ describe("Sotto: a plain take never leaves the Mac (ADR 0083 decision 4)", () =>
   });
 });
 
+describe("Sotto: a direction leaves the Mac only through a ticket (ADR 0084 decision 6)", () => {
+  const read = (...parts: string[]) => withoutComments(fs.readFileSync(path.join(sources, ...parts), "utf8"));
+  const appFiles = () => swiftFiles(path.join(sources, "Sotto")).map((file) => ({ name: path.basename(file), text: withoutComments(fs.readFileSync(file, "utf8")) }));
+  /** Every place the app's own code starts an engine run, whatever the client is called there. */
+  const engineStarts = (text: string) => text.match(/\.start\(\s*ticket\b/g) ?? [];
+  /** The plain path: from the take being written down to the next section of the file. */
+  const plainPath = (app: string) => {
+    const from = app.indexOf("private func write(");
+    return app.slice(from, app.indexOf("private func startCards("));
+  };
+
+  it("starts a run in one place only, and only from a ticket", () => {
+    const app = read("Sotto", "App.swift");
+    expect(engineStarts(app)).toHaveLength(1);
+    expect(app).toMatch(/private func startRun\(_ ticket: RunTicket\) -> Bool \{\s*claude\.start\(ticket, settings: Settings\.engine\)\s*\}/);
+    // Only the engine client starts a process, and nothing else in the app does. The golden
+    // runner is the one other caller: it runs made-up cases from a file and no take.
+    for (const file of appFiles()) {
+      if (file.name !== "EngineClient.swift") expect(file.text, file.name).not.toMatch(/\bProcess\(\)|NSTask|posix_spawn|\bexecv/);
+      if (file.name === "GoldenRun.swift") expect(engineStarts(file.text), file.name).toHaveLength(1);
+      else if (file.name !== "App.swift") expect(engineStarts(file.text), file.name).toHaveLength(0);
+    }
+    const golden = read("Sotto", "GoldenRun.swift");
+    expect(golden).not.toMatch(/TakeStore|TakeRecord|Recorder|speech\./);
+  });
+
+  it("splits only what was said, and opens the undo window at this moment", () => {
+    const app = read("Sotto", "App.swift");
+    // Planted: `Directions.split("Sotto, tidy this. " + text, ...)` would send every plain take.
+    expect(app.match(/Directions\.split\(/g)).toHaveLength(2);
+    expect(plainPath(app)).toContain("Directions.split(text, spellings: Settings.nameSpellings)");
+    expect(app).toContain("Directions.split(CardPreview.sample)");
+    // Planted: `at: now - 2` would leave no time for Esc.
+    // The golden runner and the card preview open cards of their own, from made-up text.
+    const opens = app.match(/deck\.open\([^\n]*/g) ?? [];
+    expect(opens.map((line) => line.replace(/^.*?deck\.open/, "deck.open"))).toEqual(["deck.open(take: take, transcript: transcript, split: split, at: now)"]);
+    // The card's place is asked for before the window starts, never inside it.
+    const openCard = app.slice(app.indexOf("private func openCard("), app.indexOf("private func tryCard("));
+    expect(openCard.indexOf("aimCards()")).toBeGreaterThan(-1);
+    expect(openCard.indexOf("aimCards()")).toBeLessThan(openCard.indexOf("deck.open("));
+  });
+
+  it("opens no address but two panes of System Settings", () => {
+    // Planted: `Data(contentsOf: URL(string: "https:" + "//example.invalid/?q=" + text)!)`.
+    const allowed = /^URL\(string: "x-apple\.systempreferences:[A-Za-z0-9_.?]+"\)/;
+    let found = 0;
+    for (const file of swiftFiles(sources)) {
+      const text = withoutComments(fs.readFileSync(file, "utf8"));
+      for (const match of text.matchAll(/URL\(string:/g)) {
+        found += 1;
+        expect(text.slice(match.index, match.index + 120), path.basename(file)).toMatch(allowed);
+      }
+      for (const match of text.matchAll(/NSWorkspace\.shared\.open\(/g)) {
+        expect(text.slice(match.index + match[0].length, match.index + match[0].length + 120), path.basename(file)).toMatch(allowed);
+      }
+      expect(text, path.basename(file)).not.toMatch(/URLComponents|NSURL\(|openURL|open\(url/);
+    }
+    expect(found).toBe(2);
+    expect('Data(contentsOf: URL(string: "https:" + "//example.invalid/?q=" + text)!)'.slice(17)).not.toMatch(allowed);
+  });
+
+  it("cannot make a ticket outside the deck", () => {
+    // The app never builds one: the type's initialiser is not public, so this would not compile.
+    for (const file of appFiles()) expect(file.text, file.name).not.toMatch(/RunTicket\(/);
+    const core = swiftFiles(path.join(sources, "SottoCore")).map((file) => ({ name: path.basename(file), text: withoutComments(fs.readFileSync(file, "utf8")) }));
+    const makers = core.filter((file) => /RunTicket\(/.test(file.text)).map((file) => file.name);
+    expect(makers).toEqual(["Cards.swift"]);
+    const cards = read("SottoCore", "Cards.swift");
+    const ticket = cards.slice(cards.indexOf("public struct RunTicket"), cards.indexOf("public enum CardState"));
+    expect(ticket).toContain("init(card: Int, prompt: String");
+    expect(ticket).not.toMatch(/public\s+init/);
+    // One ticket per card, made where the undo window ends.
+    expect(cards.match(/RunTicket\(/g)).toHaveLength(1);
+    expect(cards.indexOf("now >= card.openedAt + Self.undoWindow")).toBeLessThan(cards.indexOf("RunTicket(card: card.id"));
+  });
+
+  it("catches a planted engine start on the plain path", () => {
+    const app = read("Sotto", "App.swift");
+    const plain = plainPath(app);
+    expect(plain).toContain("let focus = Inserter.focus()");
+    expect(plain).not.toMatch(/\bclaude\b|EngineClient|startRun\(|RunTicket/);
+    const landing = "let landing = Landing.text(text, after: focus.before)";
+    expect(plain).toContain(landing);
+    const planted = app.replace(landing, `claude.start(ticket, settings: Settings.engine)\n    ${landing}`);
+    expect(planted).not.toBe(app);
+    expect(engineStarts(planted)).toHaveLength(2);
+    expect(plainPath(planted)).toMatch(/\bclaude\b/);
+    // Under another name the call is still counted.
+    expect(engineStarts(app.replace(landing, `EngineClient(workFolder: folder).start(ticket, settings: Settings.engine)\n    ${landing}`))).toHaveLength(2);
+  });
+
+  it("gives the engine client text only: no audio, no take, no file of Luka's", () => {
+    const client = read("Sotto", "EngineClient.swift");
+    expect(client).not.toMatch(/\[Float\]|samples|AVFoundation|AVAudio|Wav\.|TakeStore|TakeRecord|Recorder/);
+    // Its whole input is the ticket's prompt, written to standard input.
+    expect(client.match(/fileHandleForWriting\.write\(/g)).toHaveLength(1);
+    // Planted: the bytes of a file under the takes folder appended to the message.
+    expect(client.match(/contentsOf:/g)).toEqual(["contentsOf:"]);
+    expect(client).toContain("write(contentsOf: message)");
+    expect(client).not.toMatch(/contentsOfFile|FileManager\.default\.contents|contentsOfDirectory/);
+    expect(client.match(/let message = [^\n]*/g)).toEqual(["let message = Data(ticket.prompt.utf8)"]);
+    expect(client).toContain("Data(ticket.prompt.utf8)");
+    expect(client).toContain("EngineLaunch.environment(from:");
+    expect(client).toContain("EngineLaunch.arguments(settings:");
+  });
+
+  it("reads no token and passes no key", () => {
+    for (const file of appFiles()) {
+      expect(file.text, file.name).not.toMatch(/ANTHROPIC_|API_KEY|apiKey|\.credentials|credentials\.json|auth\.json|Keychain|SecItem|oauth/i);
+    }
+    const launch = read("SottoCore", "EngineLaunch.swift");
+    expect(launch).not.toMatch(/ANTHROPIC_|API_KEY|\.credentials|auth\.json/);
+    expect(launch).not.toContain("--dangerously-skip-permissions");
+  });
+
+  it("opens a card only where code found a direction", () => {
+    const app = read("Sotto", "App.swift");
+    const plain = plainPath(app);
+    expect(plain.match(/openCard\(/g)).toHaveLength(1);
+    expect(plain.indexOf("Directions.split(")).toBeLessThan(plain.indexOf("if !split.isPlain"));
+    expect(plain.indexOf("if !split.isPlain")).toBeLessThan(plain.indexOf("openCard("));
+  });
+});
+
 describe("Sotto.app", () => {
   it("is a menu bar app that says why it wants the microphone", () => {
     const plist = sottoInfoPlist("1.2.3") as string;

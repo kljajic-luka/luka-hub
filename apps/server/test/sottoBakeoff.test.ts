@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 // Sotto's bake-off is a plain Node ops script (ADR 0083, slice 01). These are its counting rules.
 // @ts-expect-error untyped .mjs
-import { markdownTable, parseArgs, tableRows } from "../../../ops/sotto-bakeoff.mjs";
+import { markdownTable, parseArgs, spellingsFile, tableRows } from "../../../ops/sotto-bakeoff.mjs";
 // @ts-expect-error untyped .mjs
 import { medianAndMax, nameAtSentenceStart, namePasses, normalizeWords, oneWordSpellings, scoreModel, termHits, wordErrors, writtenAs } from "../../../ops/sotto/score.mjs";
 // @ts-expect-error untyped .mjs
@@ -11,7 +11,7 @@ import { joinClips, peak, RATE, readWav, seconds, writeWav } from "../../../ops/
 
 interface SheetLine {
   id: string;
-  kind: "tech" | "direction" | "mention" | "near";
+  kind: "tech" | "direction" | "mention" | "near" | "opener";
   text: string;
   terms: string[];
 }
@@ -25,6 +25,7 @@ describe("the reading sheet", () => {
     expect(count("direction")).toBe(10);
     expect(count("mention")).toBe(10);
     expect(count("near")).toBe(5);
+    expect(count("opener")).toBe(5);
     expect(count("tech")).toBeGreaterThanOrEqual(10);
     expect(new Set(sheet.map((line) => line.id)).size).toBe(sheet.length);
   });
@@ -140,6 +141,23 @@ describe("a model's row", () => {
     expect(scoreModel(sheet, results, options).falseHits).toBe(1);
   });
 
+  it("fails when a sentence that opens with \"So, to\" is read as the name", () => {
+    const results = perfect();
+    expect(scoreModel(sheet, results, options)).toMatchObject({ openerHits: 0, openerOf: 5, falseOf: 15 });
+    results["opener-02"] = { text: "Sotto be clear, the card should stay small.", ms: 100 };
+    const row = scoreModel(sheet, results, options);
+    expect(row).toMatchObject({ openerHits: 1, openerOf: 5, falseHits: 0 });
+    expect(namePasses(row)).toBe(false);
+  });
+
+  it("does not call a set recorded before the openers incomplete", () => {
+    const results = perfect();
+    for (const line of sheet.filter((l) => l.kind === "opener")) delete results[line.id];
+    const row = scoreModel(sheet, results, options);
+    expect(row).toMatchObject({ missing: 0, openerOf: 0, openerHits: 0 });
+    expect(namePasses(row)).toBe(true);
+  });
+
   it("never counts a missing line as right", () => {
     const results = perfect();
     delete results["direction-01"];
@@ -178,6 +196,7 @@ describe("the table", () => {
     // Not "Sotto", yet the same word every time: usable once the spelling is accepted.
     expect(row.name).toBe("0/10, false 0/15");
     expect(row.nameTuned).toBe("10/10, false 0/15");
+    expect(row.openers).toBe("0/5");
     expect(row.pass).toBe("with spellings");
   });
 
@@ -187,7 +206,20 @@ describe("the table", () => {
     expect(row.pass).toBe("no");
   });
 
+  it("hands the app the measured one-word spellings, and nothing when the name fails", () => {
+    const heard = (as: string) => Object.fromEntries(sheet.map((line) => [line.id, { text: line.text.replaceAll("Sotto", as), ms: 100 }]));
+    const [passing] = tableRows([result(heard("Zzyzx"))]);
+    const lines = (spellingsFile(passing) as string).split("\n").filter((line) => line && !line.startsWith("#"));
+    expect(lines).toEqual(["zzyzx"]);
+    // The name itself needs no line, the mascot's spelling never gets one, and two words cannot be a spelling.
+    expect(spellingsFile(tableRows([result(heard("Soot"))])[0])).toBeNull();
+    expect(spellingsFile(tableRows([result(heard("So to"))])[0])).toBeNull();
+    const [exact] = tableRows([result(heard("Sotto"))]);
+    expect((spellingsFile(exact) as string).split("\n").filter((line) => line && !line.startsWith("#"))).toEqual([]);
+  });
+
   it("reads its flags", () => {
+    expect(parseArgs(["accept", "--to", "/tmp/x.txt"])).toMatchObject({ command: "accept", to: "/tmp/x.txt" });
     expect(parseArgs(["run", "--models", "a,b", "--only", "tech-01", "--dir", "/tmp/x"])).toMatchObject({ command: "run", models: ["a", "b"], only: ["tech-01"], dir: "/tmp/x", redo: false, repeats: 3 });
     expect(parseArgs([]).command).toBe("status");
   });

@@ -7,7 +7,26 @@ import SottoCore
 ///
 /// With `--serve` it reads one path per line and answers one JSON line each, model held open,
 /// which is how the key uses it. Words go to stdout only, never to a log.
+///
+/// `--words a,b` replaces the words the model is nudged towards, and `--words ""` switches the
+/// nudge off, so the bake-off can measure a take with and without it.
+///
+/// `--split` reads one JSON line per text, `{"text": ..., "spellings": [...]}`, and answers how
+/// many directions the app's own rule finds in it. The hearing test counts with this, so what it
+/// measures is the code the key runs. No speech model is loaded and only a count goes out.
 enum CommandLineMode {
+  static func split() -> Int32 {
+    while let line = readLine() {
+      guard let fields = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any], let text = fields["text"] as? String else {
+        answer(["error": "expected a JSON line with a text"])
+        continue
+      }
+      let spellings = fields["spellings"] as? [String] ?? []
+      answer(["directions": Directions.split(text, spellings: spellings).directions.count])
+    }
+    return 0
+  }
+
   static func samples(at path: String) throws -> [Float] {
     let file = try AVAudioFile(forReading: URL(fileURLWithPath: path))
     let format = file.processingFormat
@@ -37,7 +56,12 @@ enum CommandLineMode {
   }
 
   static func run(_ arguments: [String]) async -> Int32 {
-    let speech = Speech()
+    var words = Speech.defaultWords
+    if let flag = arguments.firstIndex(of: "--words") {
+      let list = flag + 1 < arguments.count ? arguments[flag + 1] : ""
+      words = list.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+    }
+    let speech = Speech(words: words)
     let started = Date()
     do {
       try await speech.load()
@@ -45,7 +69,7 @@ enum CommandLineMode {
       answer(["error": "The speech model did not load: \(error.localizedDescription)"])
       return 1
     }
-    answer(["ready": true, "model": Speech.modelName, "loadMs": Int(Date().timeIntervalSince(started) * 1000), "pid": Int(ProcessInfo.processInfo.processIdentifier)])
+    answer(["ready": true, "model": Speech.modelName, "words": words.count, "loadMs": Int(Date().timeIntervalSince(started) * 1000), "pid": Int(ProcessInfo.processInfo.processIdentifier)])
     if arguments.contains("--serve") {
       while let line = readLine() {
         let path = line.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -53,7 +77,13 @@ enum CommandLineMode {
         await read(path, with: speech)
       }
     } else {
-      for path in arguments where !path.hasPrefix("--") { await read(path, with: speech) }
+      var skip = false
+      for path in arguments {
+        // The value after `--words` is a word list, not a recording.
+        if skip { skip = false; continue }
+        if path == "--words" { skip = true; continue }
+        if !path.hasPrefix("--") { await read(path, with: speech) }
+      }
     }
     return 0
   }

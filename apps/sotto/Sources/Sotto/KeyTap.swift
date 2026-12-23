@@ -15,6 +15,8 @@ final class KeyTap {
 
   private static let leftControlKey: Int64 = 59
   private static let escapeKey: Int64 = 53
+  private static let leftShiftKey: Int64 = 56
+  private static let rightShiftKey: Int64 = 60
   /// The left Control bit of the device-dependent modifier flags.
   private static let leftControlBit: UInt64 = 0x0000_0001
   private static let rightControlBit: UInt64 = 0x0000_2000
@@ -70,6 +72,12 @@ final class KeyTap {
       let key = event.getIntegerValueField(.keyboardEventKeycode)
       let flags = event.flags
       guard key == Self.leftControlKey else {
+        if key == Self.leftShiftKey || key == Self.rightShiftKey {
+          // Shift going down while the key is held turns the press into "land a card".
+          // Shift coming up says nothing: either key may be let go first.
+          if flags.contains(.maskShift) { _ = onEvent?(keyIsDown ? .shiftDown : .otherInput) }
+          return false
+        }
         // Another modifier went down or up.
         _ = onEvent?(.otherInput)
         return false
@@ -78,8 +86,12 @@ final class KeyTap {
       guard down != keyIsDown else { return false }
       keyIsDown = down
       if down {
-        let others = flags.contains(.maskShift) || flags.contains(.maskAlternate) || flags.contains(.maskCommand) || flags.rawValue & Self.rightControlBit != 0
-        _ = onEvent?(.keyDown(otherModifiers: others))
+        let others = flags.contains(.maskAlternate) || flags.contains(.maskCommand) || flags.rawValue & Self.rightControlBit != 0
+        if flags.contains(.maskShift), !others {
+          _ = onEvent?(.shiftKeyDown)
+        } else {
+          _ = onEvent?(.keyDown(otherModifiers: others || flags.contains(.maskShift)))
+        }
       } else {
         _ = onEvent?(.keyUp)
       }

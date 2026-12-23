@@ -92,12 +92,19 @@ final class Recorder {
   private func startEngine() throws {
     engine = AVAudioEngine()
     let input = engine.inputNode
-    let format = input.outputFormat(forBus: 0)
-    guard format.sampleRate > 0, format.channelCount > 0, let converter = AVAudioConverter(from: format, to: target) else {
+    // The device's own format says whether a microphone is there. The node's output format
+    // does not: with no microphone it still reports a default, and a tap then stops the app
+    // with an error Swift cannot catch.
+    let format = input.inputFormat(forBus: 0)
+    guard format.sampleRate > 0, format.channelCount > 0 else {
       throw NSError(domain: "sotto", code: 1, userInfo: [NSLocalizedDescriptionKey: "No microphone was found."])
     }
-    self.converter = converter
-    input.installTap(onBus: 0, bufferSize: 1600, format: format) { [weak self] buffer, _ in
+    converter = nil
+    // The tap names no format of its own. A device can change its format in the moment it opens
+    // (a headset switching to its microphone), and a tap asked for the old one stops the app with
+    // an error Swift cannot catch. So the tap takes what the device gives, and every piece of
+    // audio says which format it is in.
+    input.installTap(onBus: 0, bufferSize: 1600, format: nil) { [weak self] buffer, _ in
       self?.take(buffer)
     }
     engine.prepare()
@@ -115,11 +122,18 @@ final class Recorder {
     running = false
   }
 
+  /// The converter for the format this piece of audio came in. Only the audio thread calls it.
+  private func converter(for format: AVAudioFormat) -> AVAudioConverter? {
+    if let converter, converter.inputFormat == format { return converter }
+    converter = AVAudioConverter(from: format, to: target)
+    return converter
+  }
+
   private func take(_ buffer: AVAudioPCMBuffer) {
     lock.lock()
     let on = capturing
     lock.unlock()
-    guard on, let converter else { return }
+    guard on, let converter = converter(for: buffer.format) else { return }
     let ratio = target.sampleRate / buffer.format.sampleRate
     guard let out = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 32) else { return }
     var given = false

@@ -12,6 +12,10 @@ public enum TakeMode: String, Equatable, Sendable, Codable {
 public enum GestureEvent: Equatable, Sendable {
   /// The key went down. `otherModifiers` is true when Shift, Option, Command or another Control is held too.
   case keyDown(otherModifiers: Bool)
+  /// The key went down while Shift, and only Shift, was held.
+  case shiftKeyDown
+  /// Shift went down. It matters only while the key is down.
+  case shiftDown
   case keyUp
   /// Any other key, another modifier, or a mouse click.
   case otherInput
@@ -31,9 +35,12 @@ public enum GestureEffect: Equatable, Sendable {
   case finish(TakeMode)
   /// Esc. Nothing lands. The audio stays in the vault.
   case cancel
+  /// Shift plus the key, tapped: land the oldest ready card at the cursor.
+  case landCard
 }
 
-/// One key, three gestures: hold to talk, tap for hands-free, Esc to cancel.
+/// One key, three gestures: hold to talk, tap for hands-free, Esc to cancel. With Shift, a
+/// tap of the key lands a ready card instead.
 ///
 /// Pure and clock-free: every call carries its own time, so the tests replay exact timings.
 public struct KeyGesture: Equatable, Sendable {
@@ -41,6 +48,9 @@ public struct KeyGesture: Equatable, Sendable {
   public static let revealAfter: TimeInterval = 0.2
   /// A press shorter than this is a tap. Longer is talking while held.
   public static let holdAfter: TimeInterval = 0.3
+  /// Shift plus the key lands a card when the key comes up within this. A longer hold was the
+  /// start of some other shortcut that was given up.
+  public static let landWithin: TimeInterval = 1.0
 
   public enum Phase: Equatable, Sendable {
     case idle
@@ -51,6 +61,9 @@ public struct KeyGesture: Equatable, Sendable {
   }
 
   public private(set) var phase: Phase = .idle
+  /// Shift and the key are down together since this time, and nothing else has happened.
+  /// The key coming up lands a card. It runs beside the phase: a hands-free take goes on.
+  public private(set) var landArmedAt: TimeInterval?
 
   public init() {}
 
@@ -63,9 +76,37 @@ public struct KeyGesture: Equatable, Sendable {
   }
 
   public mutating func handle(_ event: GestureEvent, at now: TimeInterval) -> [GestureEffect] {
+    if let armedAt = landArmedAt {
+      // Landing waits for the key to come up. Any other key, a click or Esc means the two keys
+      // were the start of a shortcut (Control Shift Tab), and nothing lands.
+      landArmedAt = nil
+      switch event {
+      case .keyUp: return now - armedAt <= Self.landWithin ? [.landCard] : []
+      case .otherInput: return []
+      case .shiftDown, .shiftKeyDown, .keyDown: return []
+      case .escape: break
+      }
+    }
     switch (phase, event) {
+    case (.idle, .shiftKeyDown), (.locked(_, false), .shiftKeyDown):
+      // Shift plus the key never starts a take and never ends one.
+      landArmedAt = now
+      return []
+
+    case (.down(let since, _), .shiftDown):
+      // The key first, then Shift: the take that had started is thrown away. It lands a card
+      // only as a tap. Shift brushed late in a held take ends the take and types nothing.
+      phase = .idle
+      if now - since < Self.holdAfter { landArmedAt = now }
+      return [.discard]
+
+    case (.locked(let since, true), .shiftDown):
+      phase = .locked(since: since, stopDown: false)
+      landArmedAt = now
+      return []
+
     case (.idle, .keyDown(let otherModifiers)):
-      // Shift plus the key lands a ready card (a later slice). It never starts a take.
+      // With Option, Command or the other Control it is somebody else's shortcut.
       guard !otherModifiers else { return [] }
       phase = .down(since: now, revealed: false)
       return [.startCapture]
@@ -127,5 +168,6 @@ public struct KeyGesture: Equatable, Sendable {
   /// The take ended for a reason the key did not give: silence, the time limit, a failure.
   public mutating func reset() {
     phase = .idle
+    landArmedAt = nil
   }
 }

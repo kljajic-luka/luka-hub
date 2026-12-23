@@ -29,23 +29,34 @@ final class Recorder {
 
   func start() throws {
     let input = engine.inputNode
-    let inFormat = input.outputFormat(forBus: 0)
-    guard inFormat.sampleRate > 0, let converter = AVAudioConverter(from: inFormat, to: outFormat) else {
-      throw NSError(domain: "sotto", code: 1, userInfo: [NSLocalizedDescriptionKey: "No microphone input was found."])
+    // The device's own format says whether a microphone is there. The node's output format
+    // does not: with no microphone it still reports a default, and a tap then stops the
+    // recorder with an error Swift cannot catch.
+    let device = input.inputFormat(forBus: 0)
+    guard device.sampleRate > 0, device.channelCount > 0 else {
+      throw NSError(domain: "sotto", code: 1, userInfo: [NSLocalizedDescriptionKey: "This Mac sees no microphone right now. Connect or switch on the one you use, then run this again."])
     }
-    self.converter = converter
-    input.installTap(onBus: 0, bufferSize: 2048, format: inFormat) { [weak self] buffer, _ in
+    // No format of our own on the tap: a device that changes its format as it opens (a headset
+    // switching to its microphone) would stop the recorder with an error Swift cannot catch.
+    input.installTap(onBus: 0, bufferSize: 2048, format: nil) { [weak self] buffer, _ in
       self?.take(buffer)
     }
     engine.prepare()
     try engine.start()
   }
 
+  /// The converter for the format this piece of audio came in. Only the audio thread calls it.
+  private func converter(for format: AVAudioFormat) -> AVAudioConverter? {
+    if let converter, converter.inputFormat == format { return converter }
+    converter = AVAudioConverter(from: format, to: outFormat)
+    return converter
+  }
+
   private func take(_ buffer: AVAudioPCMBuffer) {
     lock.lock()
     let on = recording
     lock.unlock()
-    guard on, let converter else { return }
+    guard on, let converter = converter(for: buffer.format) else { return }
     let ratio = targetRate / buffer.format.sampleRate
     let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 16
     guard let out = AVAudioPCMBuffer(pcmFormat: outFormat, frameCapacity: capacity) else { return }

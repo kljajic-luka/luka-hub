@@ -16,6 +16,6 @@ let package = Package(
       dependencies: ["SottoCore", .product(name: "FluidAudio", package: "FluidAudio")],
       swiftSettings: [.swiftLanguageMode(.v5)]
     ),
-    .testTarget(name: "SottoCoreTests", dependencies: ["SottoCore"], swiftSettings: [.swiftLanguageMode(.v5)])
+    .testTarget(name: "SottoCoreTests", dependencies: ["SottoCore"], resources: [.copy("Fixtures")], swiftSettings: [.swiftLanguageMode(.v5)])
   ]
 )
