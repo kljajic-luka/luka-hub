@@ -10,6 +10,10 @@ public enum TakeOutcome: String, Codable, Sendable {
   case cancelled
   case silent
   case failed
+  /// A card was dropped with its ×. The take stays here.
+  case dropped
+  /// A ready card was not landed within ten minutes and moved to the menu's list.
+  case folded
 }
 
 /// One row per take, kept beside its audio (plan: "The log and the gate").
@@ -29,6 +33,29 @@ public struct TakeRecord: Codable, Equatable, Sendable {
   /// The front app's name. Stays on this Mac, to see where dictation is used.
   public var app: String?
   public var error: String?
+
+  // A take with a direction (ADR 0084). Counts and times: none of these fields holds words.
+  /// How many directions code found in the take. Nil or zero for a plain take.
+  public var directions: Int?
+  /// "claude" when the take was sent to the engine. Nil when nothing left the Mac.
+  public var engine: String?
+  public var engineModel: String?
+  /// Milliseconds the engine's run took, by its own count.
+  public var runMs: Int?
+  public var inputTokens: Int?
+  public var outputTokens: Int?
+  /// Esc inside the undo window: the take landed as plain text and nothing was sent.
+  public var undoUsed: Bool?
+  /// Directions the engine could not follow.
+  public var failedDirections: Int?
+  /// What the rewrite guard still found missing after its repairs.
+  public var guardLosses: Int?
+  /// Luka landed his own words although a rewrite was there.
+  public var usedOriginal: Bool?
+  /// Why a run gave no answer: a short fixed word such as "notSignedIn", never the engine's text.
+  public var runFailure: String?
+  /// Milliseconds from the end of the take to the card being ready.
+  public var readyMs: Int?
 
   public init(id: String, createdAt: Date, seconds: Double, mode: TakeMode, outcome: TakeOutcome = .recorded) {
     self.id = id
@@ -113,6 +140,17 @@ public struct TakeStore: Sendable {
 
   public func update(_ record: TakeRecord) throws {
     try encoder.encode(record).write(to: recordURL(record.id), options: [.atomic])
+  }
+
+  public func record(_ id: String) -> TakeRecord? {
+    try? decoder.decode(TakeRecord.self, from: Data(contentsOf: recordURL(id)))
+  }
+
+  /// Changes one take's record in place. A take that is gone is left alone.
+  public func change(_ id: String, _ body: (inout TakeRecord) -> Void) {
+    guard var found = record(id) else { return }
+    body(&found)
+    try? update(found)
   }
 
   /// Newest first.

@@ -83,9 +83,51 @@ final class KeyGestureTests: XCTestCase {
     XCTAssertEqual(run([(.escape, 0), (.otherInput, 1), (.keyUp, 2)]).1, [])
   }
 
-  func testShiftPlusTheKeyNeverStartsATake() {
+  func testAnotherModifierPlusTheKeyNeverStartsATake() {
     let (gesture, effects) = run([(.keyDown(otherModifiers: true), 0), (.keyUp, 0.1)])
     XCTAssertEqual(effects, [])
+    XCTAssertFalse(gesture.isRecording)
+  }
+
+  func testShiftPlusTheKeyTappedLandsACardAndNeverStartsATake() {
+    let (gesture, effects) = run([(.shiftKeyDown, 0), (.keyUp, 0.15)])
+    XCTAssertEqual(effects, [.landCard])
+    XCTAssertFalse(gesture.isRecording)
+    XCTAssertNil(gesture.landArmedAt)
+  }
+
+  func testTheKeyFirstThenShiftThrowsTheTakeAwayAndLands() {
+    let (gesture, effects) = run([(.keyDown(otherModifiers: false), 0), (.shiftDown, 0.1), (.keyUp, 0.3)])
+    XCTAssertEqual(effects, [.startCapture, .discard, .landCard])
+    XCTAssertFalse(gesture.isRecording)
+  }
+
+  func testAShortcutWithShiftAndTheKeyLandsNothing() {
+    // Control Shift Tab: another key before the key comes up.
+    XCTAssertEqual(run([(.shiftKeyDown, 0), (.otherInput, 0.1), (.keyUp, 0.2)]).1, [])
+    // A click.
+    XCTAssertEqual(run([(.shiftKeyDown, 0), (.otherInput, 0.05), (.keyUp, 0.1), (.keyUp, 0.2)]).1, [])
+    // Held too long to be a tap.
+    XCTAssertEqual(run([(.shiftKeyDown, 0), (.keyUp, 1.2)]).1, [])
+    // Esc in between.
+    XCTAssertEqual(run([(.shiftKeyDown, 0), (.escape, 0.1), (.keyUp, 0.2)]).1, [])
+  }
+
+  func testLandingACardDoesNotEndAHandsFreeTake() {
+    let (gesture, effects) = run([(.keyDown(otherModifiers: false), 0), (.keyUp, 0.1), (.shiftKeyDown, 3), (.keyUp, 3.1), (.keyDown(otherModifiers: false), 5), (.keyUp, 5.1)])
+    XCTAssertEqual(effects, [.startCapture, .reveal, .lock, .landCard, .finish(.handsFree)])
+    XCTAssertFalse(gesture.isRecording)
+  }
+
+  func testShiftAfterTheStopTapBeganLandsInsteadOfEnding() {
+    let (gesture, effects) = run([(.keyDown(otherModifiers: false), 0), (.keyUp, 0.1), (.keyDown(otherModifiers: false), 3), (.shiftDown, 3.05), (.keyUp, 3.2)])
+    XCTAssertEqual(effects, [.startCapture, .reveal, .lock, .landCard])
+    XCTAssertTrue(gesture.isRecording, "the take goes on")
+  }
+
+  func testEscWhileArmedStillCancelsARecording() {
+    let (gesture, effects) = run([(.keyDown(otherModifiers: false), 0), (.keyUp, 0.1), (.shiftKeyDown, 3), (.escape, 3.1)])
+    XCTAssertEqual(effects, [.startCapture, .reveal, .lock, .cancel])
     XCTAssertFalse(gesture.isRecording)
   }
 
@@ -96,5 +138,16 @@ final class KeyGestureTests: XCTestCase {
     gesture.reset()
     XCTAssertFalse(gesture.isRecording)
     XCTAssertEqual(gesture.handle(.keyDown(otherModifiers: false), at: 9), [.startCapture])
+  }
+
+  func testShiftBrushedLateInAHeldTakeLandsNothing() {
+    // He talks for eight seconds with the key held and touches Shift on the way out.
+    let (gesture, effects) = run([(.keyDown(otherModifiers: false), 0), (.shiftDown, 8.0), (.keyUp, 8.5)])
+    XCTAssertFalse(effects.contains(.landCard), "only a tap lands a card")
+    XCTAssertTrue(effects.contains(.discard))
+    XCTAssertFalse(gesture.isRecording)
+    // Just under the point where a press becomes a hold, it is still a tap.
+    let (_, tapped) = run([(.keyDown(otherModifiers: false), 0), (.shiftDown, KeyGesture.holdAfter - 0.01), (.keyUp, KeyGesture.holdAfter + 0.1)])
+    XCTAssertTrue(tapped.contains(.landCard))
   }
 }
