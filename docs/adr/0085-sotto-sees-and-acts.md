@@ -36,7 +36,16 @@ The one miss of the built-in model changed "don't" to "do not", which the rule i
 
 Checked with CLI 2.1.340: `claude --bg` starts a session, `claude agents --json` lists sessions and `claude attach` opens one. In print mode the connectors load after the first line, which reports no servers and no tools. The model found them through the CLI's tool search in one of five runs, the one with user settings only. A run with the default sources, which include those, found none, so this may be a matter of time and not of the flag.
 
-Not tested: holding a connector's call until the press, and starting a background session from an app.
+Two spikes on the same day, with made-up content and nothing sent, closed what was not tested.
+
+- **A connector's call can be held until the press.** A print run with `--permission-prompt-tool stdio` and `--permission-mode manual` writes every connector call, reads too, to standard output as a `can_use_tool` request with the tool's name, its server and the exact input. The run waits for the answer on standard input. A call held for 100 seconds and then refused left nothing behind. An allowed call ran once. An answer that carried a changed input ran the changed input, so the host sends back exactly what the card showed. A real Gmail draft and a real calendar read were held and refused.
+- **The connectors need a wait.** The first line reports no tools until the connectors have loaded, about two seconds. The host asks `mcp_status` until no server is pending and only then sends the take. After that the run sees all six servers.
+- **The switches that keep a run bare remove the connectors.** `--safe-mode` and `--strict-mcp-config` both do. The action launcher uses `--setting-sources ""`, `--tools ""` and `--disable-slash-commands` instead, and code refuses a server that is not a claude.ai connector.
+- **The hold is the SDK host's protocol,** not a documented contract of the CLI. A CLI update can change it, so a test holds the lines Sotto reads and writes.
+- **A background session starts from a small Swift program.** `claude --bg --name <name> --worktree <name> --permission-mode <mode>` in the project folder, the prompt on standard input, on the personal profile. It prints the session's id. `claude agents --json --all` gives each session's state: working, blocked, done, stopped or failed.
+- **A folder has to be trusted first.** In a folder where Luka never ran `claude`, the start fails and says so. Sotto shows that on the card and does not answer the question for him.
+- **The session inherits the starter's environment.** With Sotto's short search path the project's own hooks could not find `node`. Sotto reads the search path from the login shell once and passes it on with the same short list of other variables.
+- **Permission mode `auto`.** In `manual` the first tool call waits for Luka, so nothing finishes in the background. In `auto` a made-up task ran to done. By the CLI's documentation `auto` still stops before a force push, a new remote or a merge nobody approved, and the menu then shows the session as needing him. That was read, not tried.
 
 ## Not chosen
 

@@ -20,7 +20,7 @@ The numbers go on from the first plan. Order: 08 to 11 now, then 07 (the iPhone)
 |---|---|---|---|---|
 | 08 | Done. **Take-backs.** | A, Codex | On 40 new made-up lines: none of the 20 without a take-back changes, at least 18 of the 20 others are right, and a take with one lands within a second. | Fewer than 15 of 20 are right after two rounds. Then only fixed phrases such as "scratch that" work, in code. |
 | 09 | Done. **Sees the text on screen.** | A, Codex | "Sotto, make this shorter" replaces a selection in a native app, a browser and an Electron app. | An app gives no text through Accessibility. The card says so, and that app waits for pictures. |
-| 10 | **Agents.** | B, Claude | A spoken task starts a background session after the press, and the menu shows it working, needing him and done. | A session cannot start on the personal login from Sotto. |
+| 10 | Done. **Agents.** | B, Claude | A spoken task starts a background session after the press, and the menu shows it working, needing him and done. | A session cannot start on the personal login from Sotto. |
 | 11 | **Connectors.** | B, Claude | A calendar question is answered on the card. A mail to Luka's own address and an event for him alone go out after the press, exactly as shown. | The call cannot be held until the press. Then Sotto reads and saves drafts only, and never sends. |
 
 ## Who owns which file
