@@ -48,6 +48,10 @@ final class SettingsMenu: NSObject {
     if !AgentSettings.projects.isEmpty { projects.addItem(.separator()) }
     projects.addItem(toggle("Add a project\u{2026}", on: false, #selector(addProject)))
     menu.addItem(parent("Projects for Claude: \(AgentSettings.projects.isEmpty ? "none" : String(AgentSettings.projects.count))", projects))
+    // Off as Sotto ships: a session starts after Shift and the key.
+    let auto = toggle("Claude sessions start by themselves", on: AgentSettings.startsByItself, #selector(flipSessionStart))
+    auto.toolTip = "Off: a session starts when you press Shift and the key. On: it starts three seconds after its card shows, when the card knows the project. Esc drops it."
+    menu.addItem(auto)
 
     menu.addItem(toggle("Sounds", on: Settings.sounds, #selector(flipSounds)))
     switch SMAppService.mainApp.status {
@@ -115,6 +119,10 @@ final class SettingsMenu: NSObject {
 
   @objc private func removeProject(_ sender: NSMenuItem) {
     if let path = sender.representedObject as? String { AgentSettings.remove(path) }
+  }
+
+  @objc private func flipSessionStart() {
+    AgentSettings.startsByItself.toggle()
   }
 
   @objc private func flipSounds() {

@@ -5,9 +5,10 @@ import SottoCore
 /// Everything Sotto does beyond typing: a task handed to an agent today (ADR 0085).
 ///
 /// The app hands a take here right after code split it. When the take holds a task for an
-/// agent, a card opens and the take is not typed anywhere. The card starts nothing: only
-/// `press`, reached from Shift plus the key or the card's own button, gets a ticket from the
-/// deck, and only a ticket starts a session.
+/// agent, a card opens and the take is not typed anywhere. Only a ticket starts a session,
+/// and only the deck makes one: for the press, reached from Shift plus the key or the
+/// card's own button, or, when Luka switched it on in the menu, for a card whose three
+/// seconds have passed.
 final class ActionDesk: NSObject {
   private var deck = ActionDeck()
   private var book = AgentBook()
@@ -37,11 +38,14 @@ final class ActionDesk: NSObject {
   /// The folders a session may start in: the ones Luka picked in the menu. The self-test
   /// passes its own, so it never reads or changes his list.
   private let projects: () -> [AgentProject]
+  /// How a new card's session starts: after the press, unless Luka switched it in the menu.
+  private let starts: () -> AgentStart
 
   private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
-  init(support: URL, projects: @escaping () -> [AgentProject] = { AgentSettings.projects }) {
+  init(support: URL, projects: @escaping () -> [AgentProject] = { AgentSettings.projects }, starts: @escaping () -> AgentStart = { AgentSettings.startsByItself ? .auto : .press }) {
     self.projects = projects
+    self.starts = starts
     agents = AgentClient(workFolder: support.appendingPathComponent("agents", isDirectory: true))
     bookFile = support.appendingPathComponent("agents.json")
     super.init()
@@ -67,7 +71,7 @@ final class ActionDesk: NSObject {
   func open(take: String, heard: String, released: TimeInterval) -> Bool {
     guard let ask = AgentAsks.find(in: heard, spellings: Settings.nameSpellings) else { return false }
     hideCue()
-    let effects = deck.open(take: take, ask: ask, projects: projects(), windowTitle: Self.frontWindowTitle(), stamp: Int(Date().timeIntervalSince1970), at: now)
+    let effects = deck.open(take: take, ask: ask, projects: projects(), windowTitle: Self.frontWindowTitle(), stamp: Int(Date().timeIntervalSince1970), starts: starts(), at: now)
     if let card = deck.cards.last, card.take == take { self.released[card.id] = released }
     run(effects)
     return true
@@ -158,7 +162,7 @@ final class ActionDesk: NSObject {
       clock?.invalidate()
       clock = nil
     } else if clock == nil {
-      clock = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+      clock = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
         guard let self else { return }
         let effects = self.deck.tick(at: self.now)
         if effects.isEmpty { self.sync() } else { self.run(effects) }

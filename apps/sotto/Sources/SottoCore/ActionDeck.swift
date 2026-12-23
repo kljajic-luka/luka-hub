@@ -34,6 +34,16 @@ public enum FolderSource: String, Equatable {
   }
 }
 
+/// How a card's session starts. Luka chooses it in Sotto's menu, and a card keeps the way it
+/// was opened with.
+public enum AgentStart: String, Equatable, Sendable {
+  /// Shift plus the key, or the card's button. The way Sotto ships.
+  case press
+  /// By itself, once the card has been on screen for `ActionDeck.autoWindow` and he did not
+  /// drop it. Only a card that knows its folder starts this way.
+  case auto
+}
+
 public enum ActionState: Equatable {
   /// No folder is clear. The card offers the ones he picked in the menu.
   case asking
@@ -56,6 +66,8 @@ public struct ActionCard: Equatable, Identifiable {
   /// The whole message the session gets.
   public let prompt: String
   public let name: String
+  /// Whether it waits for the press or starts by itself.
+  public let starts: AgentStart
   public let choices: [AgentProject]
   public internal(set) var folder: AgentProject?
   public internal(set) var folderFrom: FolderSource?
@@ -87,8 +99,9 @@ public enum ActionEffect: Equatable {
 /// The cards that wait for a press, and the rules of the press.
 ///
 /// Pure: the app feeds it the clock and the keys and does what the returned effects say.
-/// Nothing here can start anything by itself. A card that is never pressed ends as text in
-/// Recent takes.
+/// A card opened to wait for the press never starts by itself: one that is never pressed
+/// ends as text in Recent takes. A card opened to start by itself does so when its window
+/// has passed (ADR 0085, "Sessions that start by themselves").
 public struct ActionDeck {
   /// The key does nothing for this long after a card showed or changed.
   public static let readFor: TimeInterval = 0.7
@@ -96,6 +109,8 @@ public struct ActionDeck {
   public static let escapeFor: TimeInterval = 15
   /// A card nobody pressed leaves after this.
   public static let expireAfter: TimeInterval = 600
+  /// How long a card that starts by itself stays on screen first. Esc in that time drops it.
+  public static let autoWindow: TimeInterval = 3
 
   /// Oldest first.
   public private(set) var cards: [ActionCard] = []
@@ -107,8 +122,9 @@ public struct ActionDeck {
 
   // MARK: A new take
 
-  /// Opens a card for a task. Nothing starts here, whatever the task says.
-  public mutating func open(take: String, ask: AgentAsk, projects: [AgentProject], windowTitle: String?, stamp: Int, at now: TimeInterval) -> [ActionEffect] {
+  /// Opens a card for a task. Nothing starts here, whatever the task says. `starts` is the
+  /// press unless the caller says otherwise, and the task cannot change it.
+  public mutating func open(take: String, ask: AgentAsk, projects: [AgentProject], windowTitle: String?, stamp: Int, starts: AgentStart = .press, at now: TimeInterval) -> [ActionEffect] {
     var folder: AgentProject?
     var from: FolderSource?
     switch AgentProjects.match(task: ask.task, rest: ask.rest, windowTitle: windowTitle, projects: projects) {
@@ -119,10 +135,11 @@ public struct ActionDeck {
     let state: ActionState = projects.isEmpty ? .failed(.noProjects) : folder == nil ? .asking : .waiting
     let card = ActionCard(
       id: nextID, take: take, task: AgentAsks.sentence(ask.task), rest: ask.rest, prompt: AgentAsks.prompt(for: ask),
-      name: AgentAsks.sessionName(for: ask.task, stamp: stamp), choices: projects, folder: folder, folderFrom: from, state: state, openedAt: now, shownAt: now)
+      name: AgentAsks.sessionName(for: ask.task, stamp: stamp), starts: starts, choices: projects, folder: folder, folderFrom: from, state: state, openedAt: now, shownAt: now)
     nextID += 1
     cards.append(card)
     switch state {
+    case .waiting where starts == .auto: return [.announce("Sotto starts a Claude session in \(folder?.name ?? "") in three seconds. Escape drops it.")]
     case .waiting: return [.announce("Sotto can start a Claude session in \(folder?.name ?? ""). Shift and the key starts it. Escape drops it.")]
     case .asking: return [.announce("Sotto can start a Claude session. Pick the project on the card.")]
     default: return [.announce("Sotto has no project to start a session in.")]
@@ -165,13 +182,28 @@ public struct ActionDeck {
     case .waiting, .failed: break
     }
     // Too soon to have been read.
-    guard now >= card.shownAt + Self.readFor, let folder = card.folder else { return [] }
+    guard now >= card.shownAt + Self.readFor, card.folder != nil else { return [] }
+    return start(index, at: now)
+  }
+
+  /// The one place a ticket is made. Two things reach it: the press, and the clock of a
+  /// card that was opened to start by itself.
+  private mutating func start(_ index: Int, at now: TimeInterval) -> [ActionEffect] {
+    let card = cards[index]
+    guard let folder = card.folder else { return [] }
     cards[index].state = .starting
     cards[index].shownAt = now
     return [.startAgent(AgentTicket(card: card.id, prompt: card.prompt, folder: folder.path, name: card.name)), .announce("Starting the session.")]
   }
 
-  /// He picked the folder on the card. The card then waits for the press like any other.
+  /// A card that starts when its window has passed: opened that way, with its folder known
+  /// and nothing wrong. A card that asks for a folder, or whose start failed, never does.
+  static func startsByItself(_ card: ActionCard) -> Bool {
+    card.starts == .auto && card.state == .waiting && card.folder != nil
+  }
+
+  /// He picked the folder on the card. The card then waits like any other: for the press, or
+  /// for its window when it starts by itself.
   public mutating func pick(card id: Int, folder: AgentProject, at now: TimeInterval) {
     guard let index = cards.firstIndex(where: { $0.id == id }), cards[index].isPending, cards[index].choices.contains(folder) else { return }
     cards[index].folder = folder
@@ -206,7 +238,8 @@ public struct ActionDeck {
     return [.closed(card, .started), .notice("Claude started · In Sotto's menu"), .announce("The session started. It is in Sotto's menu.")]
   }
 
-  /// The start failed. The card stays and says why. Nothing is tried again without a press.
+  /// The start failed. The card stays and says why. Nothing is tried again without a press,
+  /// also on a card that started by itself.
   public mutating func startFailed(card id: Int, _ failure: ActionFailure, at now: TimeInterval) -> [ActionEffect] {
     guard let index = cards.firstIndex(where: { $0.id == id }), cards[index].state == .starting else { return [] }
     cards[index].state = .failed(failure)
@@ -217,11 +250,14 @@ public struct ActionDeck {
   // MARK: Time
 
   public func nextDeadline() -> TimeInterval? {
-    cards.filter(\.isPending).map { $0.shownAt + Self.expireAfter }.min()
+    cards.filter(\.isPending).map { $0.shownAt + (Self.startsByItself($0) ? Self.autoWindow : Self.expireAfter) }.min()
   }
 
   public mutating func tick(at now: TimeInterval) -> [ActionEffect] {
     var effects: [ActionEffect] = []
+    for index in cards.indices where Self.startsByItself(cards[index]) && now >= cards[index].shownAt + Self.autoWindow {
+      effects += start(index, at: now)
+    }
     for card in cards where card.isPending && now >= card.shownAt + Self.expireAfter {
       cards.removeAll { $0.id == card.id }
       effects += [.closed(card, .expired), .notice("Card dropped · In Recent")]
@@ -246,6 +282,8 @@ public struct ActionFace: Equatable {
   public let keys: String?
   public let canPress: Bool
   public let busy: Bool
+  /// 1 down to 0 over the window of a card that starts by itself. Nil on any other card.
+  public let undoLeft: Double?
 
   /// - Parameters:
   ///   - keyed: the key is about this card. With two cards, only one of them says so.
@@ -254,6 +292,7 @@ public struct ActionFace: Equatable {
     folder = card.folder.map { AgentProjects.short($0.path, home: home) }
     folderNote = card.folderFrom?.note
     let esc = escapes && now < card.shownAt + ActionDeck.escapeFor ? " · Esc drops it" : ""
+    undoLeft = ActionDeck.startsByItself(card) ? max(0, min(1, 1 - (now - card.shownAt) / ActionDeck.autoWindow)) : nil
     switch card.state {
     case .asking:
       title = "Which project?"
@@ -261,6 +300,14 @@ public struct ActionFace: Equatable {
       hint = nil
       keys = esc.isEmpty ? nil : "Esc drops it"
       canPress = false
+      busy = false
+    case .waiting where card.starts == .auto:
+      // It says what will happen, not what he could do: the start is on its way.
+      title = "Starting a Claude session"
+      attention = false
+      hint = nil
+      keys = "Starts by itself\(esc)"
+      canPress = true
       busy = false
     case .waiting:
       title = "Start a Claude session?"

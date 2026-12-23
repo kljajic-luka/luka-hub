@@ -265,4 +265,97 @@ final class ActionDeckTests: XCTestCase {
     XCTAssertEqual(Set(all.map(\.word)).count, all.count)
     for failure in all { XCTAssertFalse(failure.title.isEmpty) }
   }
+
+  // MARK: Sessions that start by themselves (the switch in the menu)
+
+  private func auto(_ ask: AgentAsk? = nil, projects: [AgentProject]? = nil, window: String? = nil) -> (ActionDeck, [ActionEffect]) {
+    var deck = ActionDeck()
+    let effects = deck.open(take: "take-1", ask: ask ?? self.ask, projects: projects ?? [hub, app], windowTitle: window, stamp: 0, starts: .auto, at: 100)
+    return (deck, effects)
+  }
+
+  func testTheDefaultIsThePress() {
+    var deck = ActionDeck()
+    _ = deck.open(take: "take-1", ask: ask, projects: [hub, app], windowTitle: nil, stamp: 0, at: 100)
+    XCTAssertEqual(deck.cards[0].starts, .press)
+    XCTAssertNil(ActionFace(deck.cards[0], at: 101, key: "Left Control", home: "/Users/someone").undoLeft)
+  }
+
+  func testACardOpenedToStartByItselfStartsWhenItsWindowHasPassed() {
+    var (deck, effects) = auto()
+    XCTAssertEqual(starts(effects), [], "opening starts nothing, in either way")
+    XCTAssertEqual(starts(deck.tick(at: 100 + ActionDeck.autoWindow - 0.01)), [], "not before the window has passed")
+    let fired = deck.tick(at: 100 + ActionDeck.autoWindow)
+    XCTAssertEqual(starts(fired).map(\.folder), [hub.path])
+    XCTAssertEqual(starts(fired).map(\.prompt), [deck.cards[0].prompt])
+    XCTAssertEqual(deck.cards.map(\.state), [.starting])
+    XCTAssertEqual(starts(deck.tick(at: 200)), [], "once, never twice")
+    XCTAssertEqual(starts(deck.pressKey(at: 200)), [])
+  }
+
+  func testEscInTheWindowDropsItAndNothingStarts() {
+    var (deck, _) = auto()
+    let dropped = deck.escape(at: 101)
+    XCTAssertTrue(dropped.contains { if case .closed(_, .dropped) = $0 { return true } else { return false } })
+    var all: [ActionEffect] = []
+    for second in stride(from: 101.0, through: 200, by: 0.5) { all += deck.tick(at: second) }
+    XCTAssertEqual(starts(all), [])
+    var (crossed, _) = auto()
+    _ = crossed.drop(card: 1)
+    XCTAssertEqual(starts(crossed.tick(at: 200)), [])
+  }
+
+  func testThePressStartsItSoonerButNotTwice() {
+    var (deck, _) = auto()
+    XCTAssertEqual(starts(deck.pressKey(at: 100.3)), [], "too soon to have been read")
+    XCTAssertEqual(starts(deck.pressKey(at: 101)).count, 1)
+    XCTAssertEqual(starts(deck.tick(at: 100 + ActionDeck.autoWindow)), [], "the window finds it already on its way")
+  }
+
+  func testACardThatAsksForAFolderNeverStartsByItself() {
+    var (deck, _) = auto(AgentAsk(task: "fix the failing test", rest: ""))
+    XCTAssertEqual(deck.cards.map(\.state), [.asking])
+    var all: [ActionEffect] = []
+    for second in stride(from: 100.0, through: 400, by: 0.5) { all += deck.tick(at: second) }
+    XCTAssertEqual(starts(all), [], "never guess a folder: it waits for his pick")
+    // His pick gives it a folder and a fresh window.
+    deck.pick(card: 1, folder: app, at: 400)
+    XCTAssertEqual(starts(deck.tick(at: 400 + ActionDeck.autoWindow - 0.01)), [])
+    XCTAssertEqual(starts(deck.tick(at: 400 + ActionDeck.autoWindow)).map(\.folder), [app.path])
+  }
+
+  func testWithNoProjectNothingStarts() {
+    var (deck, _) = auto(projects: [])
+    XCTAssertEqual(starts(deck.tick(at: 500)), [])
+  }
+
+  func testAFailedStartIsNotTriedAgainByItself() {
+    var (deck, _) = auto()
+    _ = deck.tick(at: 100 + ActionDeck.autoWindow)
+    _ = deck.startFailed(card: 1, .notTrusted, at: 104)
+    var all: [ActionEffect] = []
+    for second in stride(from: 104.0, through: 400, by: 0.5) { all += deck.tick(at: second) }
+    XCTAssertEqual(starts(all), [], "after a failure only the press tries again")
+    XCTAssertEqual(starts(deck.press(card: 1, at: 401)).count, 1)
+  }
+
+  func testACardOpenedForThePressIsNotChangedByALaterOne() {
+    var deck = ActionDeck()
+    _ = deck.open(take: "take-1", ask: ask, projects: [hub, app], windowTitle: nil, stamp: 0, at: 100)
+    _ = deck.open(take: "take-2", ask: AgentAsk(task: "bump the version in Mali Ritam", rest: ""), projects: [hub, app], windowTitle: nil, stamp: 1, starts: .auto, at: 100)
+    let fired = deck.tick(at: 100 + ActionDeck.autoWindow)
+    XCTAssertEqual(starts(fired).map(\.folder), [app.path], "only the card that was opened to start by itself")
+    XCTAssertEqual(deck.cards.map(\.state), [.waiting, .starting])
+  }
+
+  func testTheFaceOfACardThatStartsByItself() {
+    let (deck, effects) = auto()
+    XCTAssertEqual(effects, [.announce("Sotto starts a Claude session in luka-ai-hub in three seconds. Escape drops it.")])
+    let face = ActionFace(deck.cards[0], at: 101.5, key: "Left Control", home: "/Users/someone")
+    XCTAssertEqual(face.title, "Starting a Claude session")
+    XCTAssertEqual(face.keys, "Starts by itself · Esc drops it")
+    XCTAssertEqual(face.undoLeft ?? 0, 0.5, accuracy: 0.001)
+    XCTAssertTrue(face.canPress)
+    XCTAssertEqual(deck.nextDeadline(), 100 + ActionDeck.autoWindow)
+  }
 }

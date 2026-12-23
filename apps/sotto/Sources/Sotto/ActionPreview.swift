@@ -12,9 +12,9 @@ enum ActionPreview {
   /// Every state of the card, with the clock each is drawn at.
   static func states() -> [(name: String, deck: ActionDeck, now: TimeInterval)] {
     var out: [(String, ActionDeck, TimeInterval)] = []
-    func opened(_ task: String, rest: String = "", window: String? = nil) -> ActionDeck {
+    func opened(_ task: String, rest: String = "", window: String? = nil, starts: AgentStart = .press) -> ActionDeck {
       var deck = ActionDeck()
-      _ = deck.open(take: "preview", ask: AgentAsk(task: task, rest: rest), projects: projects, windowTitle: window, stamp: 20_000, at: 0)
+      _ = deck.open(take: "preview", ask: AgentAsk(task: task, rest: rest), projects: projects, windowTitle: window, stamp: 20_000, starts: starts, at: 0)
       return deck
     }
     out.append(("20-waiting", opened("fix the failing upload test in the test project"), 1))
@@ -30,6 +30,7 @@ enum ActionPreview {
     var none = ActionDeck()
     _ = none.open(take: "preview", ask: AgentAsk(task: "fix the failing upload test", rest: ""), projects: [], windowTitle: nil, stamp: 20_000, at: 0)
     out.append(("26-no-projects", none, 1))
+    out.append(("27-starts-by-itself", opened("fix the failing upload test in the test project", starts: .auto), 1.2))
     return out
   }
 
@@ -70,7 +71,7 @@ enum ActionPreview {
     let app = NSApplication.shared
     app.setActivationPolicy(.accessory)
     let chosen = project.map { [AgentProject(path: $0)] } ?? []
-    let desk = ActionDesk(support: out.appendingPathComponent("support", isDirectory: true), projects: { chosen })
+    let desk = ActionDesk(support: out.appendingPathComponent("support", isDirectory: true), projects: { chosen }, starts: { .press })
     let take = project.map { sample.replacingOccurrences(of: "the test project", with: "the \(AgentProject(path: $0).name) project") } ?? sample
     var lines: [String] = []
     var last = ""
