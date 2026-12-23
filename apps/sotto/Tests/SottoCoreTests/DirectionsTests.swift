@@ -69,6 +69,30 @@ final class DirectionsTests: XCTestCase {
     XCTAssertEqual(said("Sotto, back this with sources."), ["back this with sources"])
   }
 
+  func testThePastFormOfAnAskIsTheAsk() {
+    // How the speech model writes "Sotto, check ..." said without a pause (2026-12-23).
+    XCTAssertEqual(said("Sotto checked the release notes."), ["check the release notes"])
+    XCTAssertEqual(said("Soto turned this into a checklist.", spellings: ["soto"]), ["turn this into a checklist"])
+    XCTAssertEqual(said("Sotto backed this with sources."), ["back this with sources"])
+    XCTAssertEqual(said("Sotto summarized the tradeoffs."), ["summarize the tradeoffs"])
+    XCTAssertEqual(said("Sotto translated that into Serbian."), ["translate that into Serbian"])
+    XCTAssertEqual(said("Sotto trimmed this."), ["trim this"])
+    XCTAssertEqual(said("Sotto tried a shorter one."), ["try a shorter one"])
+    XCTAssertEqual(said("Sotto added a list."), ["add a list"])
+    XCTAssertEqual(said("Sotto Checked, please."), ["check, please"])
+    // The web rule reads the ask and not the past form.
+    XCTAssertTrue(Directions.split("Sotto researched dictation apps.").directions[0].needsWeb)
+    XCTAssertTrue(Directions.split("Sotto looked up the price.").directions[0].needsWeb)
+    // Every ask that takes "ed" is found, and nothing that is no ask.
+    for word in ["landed", "crashed", "needed", "stopped", "red", "ed", "used-up", "checks", "uses", "checking"] {
+      XCTAssertNil(Directions.plainForm(word), word)
+    }
+    // Only right after the name at the start of a sentence.
+    for line in ["I checked the notes.", "The notes Sotto checked are fine.", "We saw that Sotto turned it off.", "Soot checked the notes.", "Sotto checks the notes.", "Sotto landed the wrong text.", "Sotto checked is a state."] {
+      XCTAssertTrue(Directions.split(line, spellings: ["soto"]).isPlain, line)
+    }
+  }
+
   func testASentenceAboutSottoNeverLeavesAsADirection() {
     // Each of these once went to the engine with the sentence before it as the text.
     let about = [

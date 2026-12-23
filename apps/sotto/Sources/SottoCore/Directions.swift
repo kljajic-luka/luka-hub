@@ -79,6 +79,21 @@ public enum Directions {
     return asks.contains(first) && !helping.contains(second)
   }
 
+  /// "Sotto, check the notes" said without a pause comes back as "Sotto checked the notes" (the
+  /// hearing test of 2026-12-23: five of ten directions). So the past form of an ask, right after
+  /// the name, is the ask. Luka's choice, with its cost: a sentence that really tells what Sotto
+  /// did ("Sotto checked the notes") opens a card too, and Esc in the undo window keeps it here.
+  /// The other form ("Sotto checks", "Sotto uses") stays text: the model does not write it for
+  /// an ask, and it is how one talks about Sotto.
+  static func plainForm(_ word: String) -> String? {
+    guard word.hasSuffix("ed") else { return nil }
+    let stem = String(word.dropLast(2))
+    var forms = [stem, stem + "e"]
+    if stem.hasSuffix("i") { forms.append(stem.dropLast() + "y") }
+    if let last = stem.last, stem.dropLast().last == last { forms.append(String(stem.dropLast())) }
+    return forms.first(where: asks.contains)
+  }
+
   /// The mascot. A speech model that writes the name this way cannot tell the two apart, so
   /// no file can make it a spelling of the name.
   static let mascot = "soot"
@@ -308,8 +323,13 @@ public enum Directions {
     guard let next = rest.first, next == "," || next == ":" || next.isWhitespace else { return nil }
     let spoken = next == "," || next == ":"
     rest = rest.drop { $0 == "," || $0 == ":" || $0.isWhitespace }
-    let words = rest.split(whereSeparator: { $0.isWhitespace }).prefix(2).map {
+    var words = rest.split(whereSeparator: { $0.isWhitespace }).prefix(2).map {
       $0.lowercased().replacingOccurrences(of: "’", with: "'").trimmingCharacters(in: CharacterSet(charactersIn: ",.!?;:\"“”"))
+    }
+    if let heard = words.first, let plain = plainForm(heard) {
+      // What goes on is the ask as he said it, so the engine and the web rule read a direction.
+      words[0] = plain
+      rest = plain + rest.dropFirst(heard.count)
     }
     guard asksForSomething(Array(words), spoken: spoken) else { return nil }
     var said = rest.trimmingCharacters(in: .whitespaces)
