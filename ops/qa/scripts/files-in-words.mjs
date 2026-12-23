@@ -161,7 +161,7 @@ export default async function filesInWords({ page, base, width, theme, assert, c
     await shot("focus");
     await page.evaluate(`(${REPLY}.querySelector("[data-file-name]").focus(), true)`);
     await page.press("Enter");
-    await until(`document.querySelector('[data-craft="inspector-item"], [data-craft="output-viewer"], [role="dialog"]')`, "Enter opens the file");
+    await until(`document.querySelector("[data-files-stage] h2")`, "Enter opens the file");
     await page.sleep(500);
     await shot("opened");
     await page.press("Escape");
