@@ -71,9 +71,10 @@ describe("Sotto: a plain take never leaves the Mac (ADR 0083 decision 4)", () =>
 
   it("never sends Return", () => {
     const inserter = withoutComments(fs.readFileSync(path.join(sources, "Sotto", "Inserter.swift"), "utf8"));
-    // Key code 36 is Return, 76 is Enter. Only V (9, for paste) and the no-key carrier (0) are posted.
+    // Key code 36 is Return, 76 is Enter. Only V (9, for paste), the no-key carrier (0) and, for
+    // an Undo that puts nothing back, Delete (51) are posted.
     const posted = [...inserter.matchAll(/post\(key: (\d+)/g)].map((m) => Number(m[1]));
-    expect(posted.sort()).toEqual([0, 9]);
+    expect(posted.sort()).toEqual([0, 51, 9]);
     expect(inserter).toContain('replacingOccurrences(of: "\\n", with: " ")');
   });
 });
