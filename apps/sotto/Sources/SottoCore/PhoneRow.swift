@@ -28,7 +28,9 @@ public struct PhoneSpot: Equatable, Sendable {
   ///   - now: where he is now, nil when the keyboard is out of view.
   public static func landing(spoken: PhoneSpot, now: PhoneSpot?) -> Landing {
     guard let now, now.showing == spoken.showing else { return .keep }
-    if let before = spoken.field, let after = now.field, before != after { return .keep }
+    // One name and one missing name is not known to be the same field. Two missing names are all
+    // iOS says, and then the keyboard that never left has to be enough.
+    guard now.field == spoken.field else { return .keep }
     return now.hasSelection ? .ask : .land
   }
 }
@@ -152,6 +154,16 @@ public struct PhoneRow: Equatable, Sendable {
   private var goneSince: TimeInterval?
 
   public init() {}
+
+  /// How long the keyboard waits between two looks at what the app wrote. The app signals each
+  /// change, but a signal can be lost. While an answer is due it looks at every tick, or the
+  /// row would give up on an app that did answer.
+  public var lookEvery: TimeInterval {
+    switch phase {
+    case .talking(_, _, false), .writing(_, _, nil, _): 0
+    default: 1
+    }
+  }
 
   private var handsFree: Bool {
     if case .locked = gesture.phase { return true }

@@ -42,6 +42,43 @@ final class PhoneDeskTests: XCTestCase {
     XCTAssertEqual(busy.asked(ask(.finish, 12, "b"), at: 12), [])
   }
 
+  func testATakeThatIsNotOnDiskYetIsNotDisturbed() {
+    // Planted: he presses again before the last take is written. A start here would take its place.
+    var desk = open()
+    _ = desk.asked(ask(.start, 10), at: 10)
+    _ = desk.asked(ask(.finish, 12), at: 12)
+    XCTAssertEqual(desk.asked(ask(.start, 12.1, "b"), at: 12.1), [.tell])
+    XCTAssertNil(desk.running)
+    XCTAssertEqual(desk.news, PhoneNews(take: "b", state: .refused))
+    // Another take's end is not this one's.
+    XCTAssertEqual(desk.saved(take: "b", how: .normal, record: "other", at: 12.2), [])
+    XCTAssertTrue(desk.isTaking)
+    XCTAssertEqual(desk.saved(take: "a", how: .normal, record: "r", at: 12.3), [.tell])
+    XCTAssertEqual(desk.news, PhoneNews(take: "a", state: .saved, record: "r"))
+    XCTAssertFalse(desk.isTaking)
+  }
+
+  func testAStartThatComesTwiceDoesNotRefuseItsOwnTake() {
+    var desk = open()
+    _ = desk.asked(ask(.start, 10), at: 10)
+    XCTAssertEqual(desk.asked(ask(.start, 10), at: 10.5), [.tell])
+    XCTAssertEqual(desk.news?.state, .listening)
+    XCTAssertEqual(desk.running?.began, 10)
+    _ = desk.asked(ask(.finish, 12), at: 12)
+    XCTAssertEqual(desk.asked(ask(.start, 10), at: 12.1), [.tell])
+    XCTAssertEqual(desk.news?.state, .listening, "nor while it is being saved")
+  }
+
+  func testAKeyboardSeenBeforeTheTakeIsNotGone() {
+    // The file still holds the time of the take before. The two seconds count from this start.
+    var desk = open()
+    _ = desk.asked(ask(.start, 100), at: 100)
+    desk.heard(anything: true, hearing: true, at: 100.1)
+    XCTAssertEqual(desk.tick(at: 100.2, keyboardSeen: 40, hearing: true), [])
+    XCTAssertEqual(desk.tick(at: 101.9, keyboardSeen: 40, hearing: true), [])
+    XCTAssertEqual(desk.tick(at: 102, keyboardSeen: 40, hearing: true), [.save(take: "a", how: .normal, mode: .held, until: 102)])
+  }
+
   func testATakeEndsWhenTheKeyboardIsGone() {
     // Planted: a keyboard iOS ended in the middle of a hands-free take. Without the rule the
     // microphone would go on being kept until the limit.

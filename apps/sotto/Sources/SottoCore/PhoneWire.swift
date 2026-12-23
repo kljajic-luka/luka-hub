@@ -132,6 +132,11 @@ public struct PhoneDesk: Equatable, Sendable {
 
   public var isTaking: Bool { running != nil || saving != nil }
 
+  /// How long the app waits between two looks at the asks. A signal can be lost, and the keyboard
+  /// gives up after `PhoneRow.answerWithin`: this and its own look have to fit in there. What he
+  /// says before the look is not kept, so it is short.
+  public var lookEvery: TimeInterval? { isTaking ? 0.1 : (hold.isOpen ? 0.25 : nil) }
+
   public mutating func setMinutes(_ minutes: Int) { hold.minutes = PhoneHold.minutes(minutes) }
 
   public mutating func opened(at now: TimeInterval) -> [Effect] {

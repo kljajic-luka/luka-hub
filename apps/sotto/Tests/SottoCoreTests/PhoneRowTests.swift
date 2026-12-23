@@ -123,6 +123,111 @@ final class PhoneRowTests: XCTestCase {
     XCTAssertEqual(row.face(at: 12), .ready)
   }
 
+  // MARK: Nothing of another take
+
+  func testNewsOfAnotherTakeChangesNothing() {
+    // Planted: an app that is late, or that still speaks of the take before.
+    for state in [PhoneNews.State.listening, .saved, .noSound, .cancelled, .failed] {
+      let other = PhoneStatus(at: 12, holding: true, news: PhoneNews(take: "b", state: state, record: "old"))
+      var asked = ready(at: 10)
+      _ = asked.press(at: 10, newTake: "a")
+      let before = asked.phase
+      XCTAssertEqual(asked.heard(other, at: 10.1, spot: notes), [], "\(state)")
+      XCTAssertEqual(asked.phase, before, "\(state): it is no answer to this take")
+
+      var talk = talking()
+      let talks = talk.phase
+      XCTAssertEqual(talk.heard(other, at: 12, spot: notes), [], "\(state)")
+      XCTAssertEqual(talk.phase, talks, "\(state): he goes on talking")
+
+      var write = talking()
+      _ = write.lift(at: 13, spot: notes)
+      let writes = write.phase
+      XCTAssertEqual(write.heard(other, at: 13.1, spot: notes), [], "\(state)")
+      XCTAssertEqual(write.phase, writes, "\(state): the words of the other take are not read")
+    }
+  }
+
+  func testWordsOfAnOlderTakeDoNotLand() {
+    var row = writing()
+    XCTAssertEqual(row.written("Old words.", record: "old", at: 13.5, spot: notes), [.keep(record: "old")])
+    XCTAssertEqual(row.face(at: 13.5), .writing, "the new take is still being written")
+    XCTAssertEqual(row.written("Tea.", record: "r", at: 13.6, spot: notes), [.land(record: "r", text: "Tea.")])
+  }
+
+  func testWritingDoesNotGoOnForEver() {
+    var row = writing()
+    XCTAssertEqual(row.tick(at: 72.9), [], "a minute from the end of the take")
+    XCTAssertEqual(row.tick(at: 73), [.keep(record: "r")])
+    XCTAssertEqual(row.line(at: 73), .notWritten)
+    XCTAssertEqual(row.written("Tea.", record: "r", at: 74, spot: notes), [.keep(record: "r")], "and it does not land after that")
+  }
+
+  // MARK: A signal that is lost
+
+  /// The keyboard and the app with every signal between them lost: each only looks from time to
+  /// time. Gives what he said that was not kept, or nil when the take did not start.
+  private func startsWithoutSignals(keyboardFirst: Double, appFirst: Double, keyboardEvery: ((PhoneRow) -> Double)? = nil, appEvery: ((PhoneDesk) -> Double)? = nil) -> Double? {
+    var row = PhoneRow()
+    var desk = PhoneDesk()
+    _ = desk.opened(at: 9)
+    _ = row.heard(desk.status(at: 9, microphoneAllowed: true), at: 9, spot: nil)
+    var asks = row.press(at: 10, newTake: "a").compactMap { effect -> PhoneAsk? in if case .ask(let ask) = effect { ask } else { nil } }
+    var written = desk.status(at: 9, microphoneAllowed: true)
+    var (nextTick, lastLook, nextApp) = (10 + keyboardFirst, 9.99, 10 + appFirst)
+    var kept: Double?
+    for step in 0...300 {
+      let now = 10 + Double(step) / 100
+      if now >= nextApp {
+        for ask in asks where desk.asked(ask, at: now).contains(.keep(from: 10)) { kept = now - 10 }
+        asks = []
+        written = desk.status(at: now, microphoneAllowed: true)
+        nextApp = now + (appEvery?(desk) ?? desk.lookEvery ?? 9)
+      }
+      if now >= nextTick {
+        if now - lastLook >= keyboardEvery?(row) ?? row.lookEvery {
+          lastLook = now
+          _ = row.heard(written, at: now, spot: notes)
+        }
+        _ = row.tick(at: now)
+        nextTick = now + 0.1
+      }
+      if case .talking(_, _, true) = row.phase { return kept }
+      if row.phase == .idle { return nil }
+    }
+    return nil
+  }
+
+  func testATakeStartsWhenEverySignalIsLost() throws {
+    var holding = PhoneDesk()
+    _ = holding.opened(at: 9)
+    // Wherever in its interval the app is when he presses.
+    let offsets = stride(from: 0.0, through: try XCTUnwrap(holding.lookEvery), by: 0.05)
+    for keyboard in [0.0, 0.05, 0.1] {
+      for app in offsets {
+        let lost = startsWithoutSignals(keyboardFirst: keyboard, appFirst: app)
+        XCTAssertNotNil(lost, "the row gave up on an app that was there: \(keyboard), \(app)")
+        XCTAssertLessThanOrEqual(lost ?? 9, 0.26)
+      }
+    }
+    // Planted: each side looks once a second, as the first version did.
+    XCTAssertNil(startsWithoutSignals(keyboardFirst: 0.1, appFirst: 0.2, keyboardEvery: { _ in 1 }))
+    XCTAssertNil(startsWithoutSignals(keyboardFirst: 0.1, appFirst: 0.9, appEvery: { _ in 1 }))
+  }
+
+  func testTheRowLooksOftenOnlyWhileAnAnswerIsDue() {
+    var row = ready(at: 10)
+    XCTAssertEqual(row.lookEvery, 1)
+    _ = row.press(at: 10, newTake: "a")
+    XCTAssertEqual(row.lookEvery, 0)
+    _ = tell(&row, .listening, 10.1)
+    XCTAssertEqual(row.lookEvery, 1)
+    _ = row.lift(at: 13, spot: notes)
+    XCTAssertEqual(row.lookEvery, 0, "the words wait for this one")
+    _ = tell(&row, .saved, 13.3, record: "r")
+    XCTAssertEqual(row.lookEvery, 1)
+  }
+
   func testAnAppThatIsEndedInTheMiddle() {
     var talk = talking()
     XCTAssertEqual(talk.tick(at: 16), [])
@@ -186,9 +291,11 @@ final class PhoneRowTests: XCTestCase {
       ("the keyboard is gone", nil),
       ("the keyboard came back in the same field", PhoneSpot(field: "notes", showing: 2)),
       ("it came back and the field has no name", PhoneSpot(field: nil, showing: 2)),
+      ("the field he is in now has no name", PhoneSpot(field: nil, showing: 1)),
       ("text is selected", PhoneSpot(field: "notes", showing: 1, hasSelection: true)),
     ]
-    return cases.filter { rule(notes, $0.1) == .land }.map(\.0)
+    let nameless = PhoneSpot(field: nil, showing: 1)
+    return cases.filter { rule(notes, $0.1) == .land }.map(\.0) + (rule(nameless, notes) == .land ? ["the field he spoke in had no name"] : [])
   }
 
   func testWordsLandOnlyWhereHeSpoke() {
@@ -199,8 +306,15 @@ final class PhoneRowTests: XCTestCase {
   }
 
   func testAPlantedRuleThatTypesAnywayIsCaught() {
-    XCTAssertEqual(wrongPlaces { _, _ in .land }.count, 5)
+    XCTAssertEqual(wrongPlaces { _, _ in .land }.count, 7)
     XCTAssertEqual(wrongPlaces { $1?.field == $0.field ? .land : .keep }, ["the keyboard came back in the same field", "text is selected"])
+    // The first version of the rule: names are compared only when both are there.
+    let bothNamed: Rule = { spoken, now in
+      guard let now, now.showing == spoken.showing else { return .keep }
+      if let before = spoken.field, let after = now.field, before != after { return .keep }
+      return now.hasSelection ? .ask : .land
+    }
+    XCTAssertEqual(wrongPlaces(bothNamed), ["the field he is in now has no name", "the field he spoke in had no name"])
   }
 
   func testTheRowKeepsTheWordsWhenThePlaceChanged() {
