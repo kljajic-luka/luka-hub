@@ -65,6 +65,17 @@ export default async function filesTouch({ page, width, theme, assert, control, 
     await until(HERE, `${path} opens (${JSON.stringify(await page.evaluate(`(() => { const r = ${tile(path)}?.getBoundingClientRect(); const x = r && document.elementFromPoint(r.left + r.width / 2, r.top + 60); return { top: r?.top, over: x?.className, stages: document.querySelectorAll(".file-stage").length }; })()`))})`);
     await settle();
   };
+  const spread = async (from, to, together = false) => {
+    if (!together) await fingers("touchStart", [middle[0] - from, middle[1]]);
+    await fingers("touchStart", [middle[0] - from, middle[1]], [middle[0] + from, middle[1]]);
+    for (let i = 1; i <= 8; i += 1) {
+      const by = from + ((to - from) * i) / 8;
+      await fingers("touchMove", [middle[0] - by, middle[1]], [middle[0] + by, middle[1]]);
+      await page.sleep(12);
+    }
+    await fingers("touchEnd");
+    await settle();
+  };
   const closed = async () => {
     await until(GONE, "the file closes");
     await settle();
@@ -87,7 +98,6 @@ export default async function filesTouch({ page, width, theme, assert, control, 
 
   await control(`${at}: a swipe follows the finger, can be turned around, and goes to the next file`, async () => {
     await open("lagoon.png");
-    const recording = record("swipe-pinch-close", { seconds: 6, fps: 25 });
     assert.deepEqual([await shown(), await said()], ["Lagoon", "Lagoon, picture, 1 of 4"]);
     await drag([300, 420], [[180, 424]], { up: false });
     if (still) assert.equal(await page.evaluate(`Number(getComputedStyle(${HERE}).opacity) < 0.8`), true, "it shows through");
@@ -108,7 +118,6 @@ export default async function filesTouch({ page, width, theme, assert, control, 
     await next();
     await settle();
     assert.deepEqual([await said(), (await matrix(track)).x], ["Page, design, 2 of 4", 0]);
-    await recording;
     await close();
   });
 
@@ -188,17 +197,6 @@ export default async function filesTouch({ page, width, theme, assert, control, 
 
   await control(`${at}: pinch, pan and double tap stay on the picture`, async () => {
     await open("lagoon.png");
-    const spread = async (from, to, together = false) => {
-      if (!together) await fingers("touchStart", [middle[0] - from, middle[1]]);
-      await fingers("touchStart", [middle[0] - from, middle[1]], [middle[0] + from, middle[1]]);
-      for (let i = 1; i <= 8; i += 1) {
-        const by = from + ((to - from) * i) / 8;
-        await fingers("touchMove", [middle[0] - by, middle[1]], [middle[0] + by, middle[1]]);
-        await page.sleep(12);
-      }
-      await fingers("touchEnd");
-      await settle();
-    };
     await spread(40, 120, true);
     const zoomed = await matrix(lift);
     assert.ok(zoomed.scale > 2.7 && zoomed.scale < 3.1, JSON.stringify(zoomed));
@@ -309,4 +307,18 @@ export default async function filesTouch({ page, width, theme, assert, control, 
       await close();
     });
   }
+
+  // For a pull request, with --record DIR.
+  let showing = null;
+  await open("lagoon.png", () => void (showing = record("open-swipe-pinch-close", { seconds: 7, fps: 25 })));
+  await next();
+  await settle();
+  await drag([60, 420], [[330, 420]]);
+  await settle();
+  await spread(40, 110);
+  await drag([300, 420], [[180, 380]]);
+  await settle();
+  await spread(110, 30);
+  await drag([200, 300], [[206, 330], [212, 560]]);
+  await showing;
 }
