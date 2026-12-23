@@ -52,7 +52,8 @@ public enum AgentAsks {
     var task: String?
     var rest: [String] = []
     for piece in Directions.sentences(transcript) {
-      guard let said = addressed(piece.sentence, names: names) else {
+      // "Atlas went down last night." starts with the name and asks for nothing.
+      guard let said = addressed(piece.sentence, names: names), self.task(in: said) != nil || Directions.direction(in: piece.sentence, names: names) != nil else {
         rest.append(piece.sentence)
         continue
       }

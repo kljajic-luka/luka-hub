@@ -42,13 +42,47 @@ final class DirectionsTests: XCTestCase {
       XCTAssertTrue(Directions.split(line).isPlain, line)
       XCTAssertTrue(Directions.split(line, spellings: ["so to", "so, to", "so-to", "so", "to"]).isPlain, line)
     }
-    XCTAssertEqual(Directions.accepted(["so to", "So, to", "so-to", "to", "so", "Soto", " SOTO ", "s0to", "sotto"]), ["sotto", "soto"])
+    XCTAssertEqual(Directions.accepted(["so to", "So, to", "so-to", "to", "so", "Soto", " SOTO ", "s0to", "sotto"]), ["atlas", "sotto", "soto"])
   }
 
   func testMeasuredSpellingsCountOnlyAtTheStart() {
     XCTAssertEqual(said("It is late. Soto, make this tighter.", spellings: ["Soto"]), ["make this tighter"])
     XCTAssertEqual(said("It is late. Soto, make this tighter."), [], "a spelling nobody measured")
     XCTAssertEqual(said("We met in Soto last year.", spellings: ["Soto"]), [])
+  }
+
+  // MARK: Atlas, the name he says (ADR 0088)
+
+  func testAtlasIsANameOnEveryDevice() {
+    // As the speech model writes it: with a comma, without one, in the past form, after a sentence.
+    XCTAssertEqual(said("Atlas, make this shorter."), ["make this shorter"])
+    XCTAssertEqual(said("Atlas put this in Serbian."), ["put this in Serbian"])
+    XCTAssertEqual(said("Atlas turned this into a list."), ["turn this into a list"])
+    XCTAssertEqual(said("We could meet on Friday. Atlas, make this more polite."), ["make this more polite"])
+    XCTAssertEqual(said("Sotto, make this shorter."), ["make this shorter"], "the old name still counts")
+    XCTAssertNotNil(AgentAsks.find(in: "Atlas, have Claude fix the failing test."))
+    XCTAssertNotNil(ActionAsks.find(in: "Atlas, when am I free on Thursday?"))
+  }
+
+  func testTalkAboutAnAtlasStaysText() {
+    for line in ["Atlas is the name we picked.", "Atlas has that feature already.", "Atlas does this for us.", "Atlas needs this by Friday.", "Atlas search is failing again.", "Atlas works well today.", "The atlas is on the shelf.", "Atlas, the book I mean, is heavy.", "Atlas's cover is torn.", "Atlases make good presents."] {
+      XCTAssertTrue(Directions.split(line).isPlain, line)
+    }
+    // Everyday words near it can not be made a spelling of it.
+    XCTAssertEqual(Directions.accepted(["also", "last", "at", "alas", "alias"]), ["atlas", "sotto"])
+  }
+
+  func testATakeAboutAtlasDoesNotHideTheAskBesideIt() {
+    XCTAssertEqual(AgentAsks.find(in: "Atlas went down last night. Atlas, have Claude find out why it failed.")?.rest, "Atlas went down last night.")
+    XCTAssertNotNil(ActionAsks.find(in: "Atlas went down last night. Sotto, when am I free on Thursday?"))
+    // Two asks in one take are still not clear enough.
+    XCTAssertNil(AgentAsks.find(in: "Atlas, make this shorter. Atlas, have Claude find out why it failed."))
+  }
+
+  func testAtlasCanBeTakenBackInsideASentence() {
+    XCTAssertEqual(TakeBack.checked("We deploy to Render on Friday.", original: "We deploy to Atlas, sorry, to Render on Friday."), "We deploy to Render on Friday.")
+    // The name of a direction is not his to lose.
+    XCTAssertEqual(TakeBack.checked("Make this shorter.", original: "Atlas, make this shorter."), "Atlas, make this shorter.")
   }
 
   func testWithoutACommaOnlyAnAskIsADirection() {
@@ -129,7 +163,7 @@ final class DirectionsTests: XCTestCase {
   }
 
   func testOnlyANearMissOfTheNameIsASpelling() {
-    XCTAssertEqual(Directions.accepted(["also", "auto", "the", "and", "soot", "Soto", "sato", "photo"]), ["sotto", "soto", "sato"])
+    XCTAssertEqual(Directions.accepted(["also", "auto", "the", "and", "soot", "Soto", "sato", "photo"]), ["atlas", "sotto", "soto", "sato"])
     let listed = ["soot", "also"]
     XCTAssertTrue(Directions.split("Soot looks up from the card. Soot, make him smaller.", spellings: listed).isPlain)
     XCTAssertTrue(Directions.split("The build is green. Also, make the card small.", spellings: listed).isPlain)

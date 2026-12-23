@@ -65,7 +65,8 @@ public enum ActionAsks {
     var found: (said: String, topic: ActionTopic, needsScreen: Bool)?
     var rest: [String] = []
     for piece in Directions.sentences(transcript) {
-      guard let said = AgentAsks.addressed(piece.sentence, names: names) else {
+      // "Atlas went down last night." starts with the name and asks for nothing.
+      guard let said = AgentAsks.addressed(piece.sentence, names: names), kind(of: said) != nil || Directions.direction(in: piece.sentence, names: names) != nil else {
         rest.append(piece.sentence)
         continue
       }
