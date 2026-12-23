@@ -178,7 +178,7 @@ Below them: Recent takes with Copy, and a line that says how many takes stayed o
 | Part | Place |
 |---|---|
 | The key, the recorder, the floating panel, landing | Sotto's own menu bar app ([ADR 0084](../adr/0084-sotto-speech-in-its-own-app.md)): the Swift package `apps/sotto`, built by `ops/build-sotto-app.mjs`. Rules without a screen or a microphone are in `apps/sotto/Sources/SottoCore` with tests. It is signed with the hub app's identity (`ops/mac-compile.mjs#pickSigningIdentity`), which keeps Accessibility and Microphone grants across rebuilds. |
-| Speech | Inside the app: `apps/sotto/Sources/Sotto/Speech.swift`. The hub's own mic keeps `apps/server/src/transcribe.ts` until slice 07. |
+| Speech | Inside the app: `apps/sotto/Sources/SottoModels/Speech.swift`. The hub's own mic keeps `apps/server/src/transcribe.ts` until slice 07. |
 | Takes and the vault | For the trial, Sotto's own folder on the Mac: `apps/sotto/Sources/SottoCore/TakeStore.swift`, one record per take with its outcome. The hub's `apps/server/src/voiceStore.ts#VoiceRecordingStore` is open (ADR 0084). |
 | Name spotting, the split into text and directions, the mask, the rewrite guard, the source guard | `apps/sotto/Sources/SottoCore`, pure functions with table tests. |
 | The engine run | Inside the app ([ADR 0084](../adr/0084-sotto-speech-in-its-own-app.md) decision 6): one streamed run of the local `claude` CLI with its own short system prompt and reading tools only. The parser of its event stream is in `SottoCore` with recorded fixtures. The hub's `apps/server/src/tidy/stream.ts#runTidyClean` is the pattern. |
