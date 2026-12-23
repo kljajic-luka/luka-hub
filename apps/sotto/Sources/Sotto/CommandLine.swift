@@ -88,3 +88,94 @@ enum CommandLineMode {
     return 0
   }
 }
+
+/// `Sotto --remote`: one take from the iPhone, run without the menu bar app (ADR 0086 decision 8).
+///
+/// The hub starts it. It says it is ready, reads the take as one line, and answers in lines until
+/// the last one, all in the form `RemoteProtocol` describes. The deck, the prompt, the guards, the
+/// launch and Luka's own engine settings are the app's: this only connects them to a pipe. It
+/// takes no other argument, writes nothing to a file and nothing to a log.
+enum RemoteMode {
+  /// A take follows at once. Whoever sends none is not the hub.
+  private static let patience: TimeInterval = 10
+  // Held here: this never returns, so nothing else keeps them alive.
+  private static let client = EngineClient(workFolder: Settings.support.appendingPathComponent("engine", isDirectory: true))
+  private static var watches: [DispatchSourceProtocol] = []
+  private static var remote: RemoteRun?
+  private static var started = Date()
+  private static var limit: TimeInterval = 0
+
+  /// Never returns: the engine answers on the main queue, so the main queue has to run.
+  static func run() -> Never {
+    watchForTheEnd()
+    client.onEvent = { card, event in
+      if let line = remote?.engine(event, card: card) { say(line) }
+    }
+    client.onDone = { card, outcome in
+      switch remote?.finished(card: card, outcome, seconds: Date().timeIntervalSince(started), limit: limit) {
+      case .start(let ticket): start(ticket)
+      case .say(let line): say(line)
+      case nil: leave(1)
+      }
+    }
+    client.onStartFailed = { card, failure in
+      if let line = remote?.startFailed(card: card, failure) { say(line) }
+    }
+    say(.ready)
+    DispatchQueue.global(qos: .userInitiated).async {
+      var input = RemoteInput()
+      while true {
+        switch input.feed(FileHandle.standardInput.availableData) {
+        case .more: continue
+        case .line(let line): return DispatchQueue.main.async { take(RemoteTake.read(line)) }
+        case .tooLong: return DispatchQueue.main.async { take(.failure(.tooLong)) }
+        }
+      }
+    }
+    DispatchQueue.main.asyncAfter(deadline: .now() + patience) { if remote == nil { leave(1) } }
+    dispatchMain()
+  }
+
+  private static func take(_ read: Result<RemoteTake, RemoteRefusal>) {
+    switch read {
+    case .failure(let refusal): say(.refused(refusal))
+    case .success(let take):
+      guard let (run, ticket) = RemoteRun.open(take) else { return say(.refused(.noDirection)) }
+      remote = run
+      start(ticket)
+    }
+  }
+
+  private static func start(_ ticket: RunTicket) {
+    started = Date()
+    limit = EngineClient.limit(for: ticket.tools)
+    // A start that failed answers through `onStartFailed`.
+    if client.start(ticket, settings: Settings.engine) { say(.step(.sent)) }
+  }
+
+  private static func say(_ line: RemoteLine) {
+    do { try FileHandle.standardOutput.write(contentsOf: line.data) } catch { leave(1) }
+    if line.isLast { leave(0) }
+  }
+
+  /// The phone went away, the hub's time limit passed, or the hub itself is gone: the CLI must
+  /// not go on for nobody. It has a process group of its own, so it does not end with this one.
+  private static func watchForTheEnd() {
+    let parent = getppid()
+    if parent <= 1 { leave(1) }
+    let gone = DispatchSource.makeProcessSource(identifier: parent, eventMask: .exit, queue: .main)
+    watches = [gone] + [SIGTERM, SIGINT, SIGHUP].map { number in
+      signal(number, SIG_IGN)
+      return DispatchSource.makeSignalSource(signal: number, queue: .main)
+    }
+    for watch in watches {
+      watch.setEventHandler { leave(1) }
+      watch.resume()
+    }
+  }
+
+  private static func leave(_ status: Int32) -> Never {
+    client.stopAll()
+    exit(status)
+  }
+}

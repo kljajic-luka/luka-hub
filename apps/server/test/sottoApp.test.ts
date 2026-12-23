@@ -95,14 +95,22 @@ describe("Sotto: a direction leaves the Mac only through a ticket (ADR 0084 deci
     expect(app).toMatch(/private func startRun\(_ ticket: RunTicket\) -> Bool \{\s*claude\.start\(ticket, settings: Settings\.engine\)\s*\}/);
     // Only the engine client starts a process for a direction. The agent client is the one
     // other file that starts one, and only from a pressed card (ADR 0085, held further down).
-    // The golden runner is the one other caller: it runs made-up cases from a file and no take.
+    // Two others call it: the golden runner, with made-up cases from a file and no take, and the
+    // remote mode, with a take from the iPhone that the deck made the ticket for (ADR 0086).
     for (const file of appFiles()) {
       if (!PROCESS_STARTERS.includes(file.name)) expect(file.text, file.name).not.toMatch(/\bProcess\(\)|NSTask|posix_spawn|\bexecv/);
-      if (file.name === "GoldenRun.swift") expect(engineStarts(file.text), file.name).toHaveLength(1);
+      if (file.name === "GoldenRun.swift" || file.name === "CommandLine.swift") expect(engineStarts(file.text), file.name).toHaveLength(1);
       else if (file.name !== "App.swift") expect(engineStarts(file.text), file.name).toHaveLength(0);
     }
     const golden = read("Sotto", "GoldenRun.swift");
     expect(golden).not.toMatch(/TakeStore|TakeRecord|Recorder|speech\./);
+    const commands = read("Sotto", "CommandLine.swift");
+    const remote = commands.slice(commands.indexOf("enum RemoteMode"));
+    expect(engineStarts(remote)).toHaveLength(1);
+    // Its tickets come from `RemoteRun`, which holds every rule, and it keeps and logs nothing.
+    expect(remote).toContain("RemoteTake.read(line)");
+    expect(remote).toContain("RemoteRun.open(take)");
+    expect(remote).not.toMatch(/TakeStore|TakeRecord|Recorder|Speech|NSLog|os_log|Logger|print\(|standardError|\.write\(to/);
   });
 
   it("splits only what was said, and opens the undo window at this moment", () => {
