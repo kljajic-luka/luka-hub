@@ -118,7 +118,7 @@ public struct EngineReply: Equatable {
 
   /// An answer longer than this is not read. No dictated text and no research block comes
   /// near it, and the patterns below should never be handed a text of any length.
-  static let longest = 200_000
+  static let longest = 60_000
 
   /// Reads an answer written in the form the prompt asks for. An answer with neither a
   /// result nor a block is not taken as text: a refusal, a chat line or an answer cut off half

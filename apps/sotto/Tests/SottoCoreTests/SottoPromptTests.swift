@@ -200,7 +200,7 @@ final class SottoPromptTests: XCTestCase {
 
   func testADegenerateAnswerIsReadFastOrNotAtAll() {
     let began = Date()
-    let openings = "<result>\nKept.\n</result>\n" + String(repeating: "<extra n=\"1\">\n<direction n=\"1\">", count: 4000)
+    let openings = "<result>\nKept.\n</result>\n" + String(repeating: "<extra n=\"1\">\n<direction n=\"1\">", count: 1700)
     XCTAssertEqual(EngineReply.parse(openings, directions: 1).text, "Kept.")
     let tooLong = "<result>\n" + String(repeating: "word ", count: 50_000) + "\n</result>"
     XCTAssertEqual(EngineReply.parse(tooLong, directions: 1).outcomes, [DirectionOutcome(done: false, reason: EngineReply.notInForm)])

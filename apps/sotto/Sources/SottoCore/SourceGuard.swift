@@ -34,21 +34,41 @@ public enum SourceGuard {
   /// The same, with the addresses that were taken out, each in one spelling. A card that
   /// checks its text and its blocks counts an address once, wherever it stood.
   public static func checked(_ text: String, seen: [String], own: String = "", prose: Bool = false) -> (GuardedSources, taken: Set<String>) {
+    // A block may come with Windows line ends. Prose is his text and stays as it is.
+    let text = prose ? text : text.replacingOccurrences(of: "\r\n", with: "\n")
     // What he said is his letter for letter, also an address the guard would let nobody
-    // else write ("http://localhost:3000").
-    let said = Set(found(in: own, names: .any).map(\.written))
-    // The longest first, for `whole`.
-    let known = (seen + said).sorted { $0.count > $1.count }
-    let allowed = Set(known.compactMap(key))
+    // else write ("http://localhost:3000"). He dictates, so an address may stand in his
+    // words spelled out: "example dot com slash pricing".
+    let spoken = own.replacingOccurrences(of: #"\s+dot\s+"#, with: ".", options: [.regularExpression, .caseInsensitive])
+      .replacingOccurrences(of: #"\s+slash\s+"#, with: "/", options: [.regularExpression, .caseInsensitive])
+    let said = Set((found(in: own, names: .said) + found(in: spoken, names: .said)).map(\.written))
+    let allowed = Set((seen + said).compactMap(key))
+    // A page's address may be written with its escapes or without them ("%E2%80%93" or the
+    // dash itself). That spelling helps to find where the address ends and allows nothing
+    // by itself: "%26" written out is another page. The longest first, for `whole`.
+    let known = (seen + seen.compactMap(\.removingPercentEncoding) + said).sorted { $0.count > $1.count }
     // The sites the run was on, and the ones he named.
     let sites = Set(allowed.map { String($0.prefix(while: { $0 != "/" && $0 != "?" })) })
     func judged(_ line: String, _ names: Names) -> [(at: Found, key: String?, ok: Bool)] {
-      found(in: line, names: names, known: known).compactMap { one in
-        let key = key(one.written)
-        let ok = (key.map(allowed.contains) ?? false) || said.contains(one.written)
+      found(in: line, names: names, known: known).compactMap { found in
+        var one = found
+        var key = key(one.written)
+        var ok = (key.map(allowed.contains) ?? false) || said.contains(one.written)
+        // A page whose address ends in a full stop, "_" or "!" ("wiki/Apple_Inc.") loses that
+        // end when the address is found. Put back, it may be the page the run saw.
+        var end = one.range.upperBound
+        var longer = one.written
+        while !ok, end < line.endIndex, "._!".contains(line[end]), longer.count < one.written.count + 3 {
+          longer.append(line[end])
+          end = line.index(after: end)
+          if let grown = Self.key(longer), allowed.contains(grown) {
+            (one, key, ok) = (Found(range: one.range.lowerBound..<end, written: longer, name: one.name), grown, true)
+          }
+        }
         // "example.com" alone, when the run was on that site, names the site. It is not a
-        // link to a page, so it is neither a source nor something to remove.
-        if !ok, one.name, let key, sites.contains(key) { return nil }
+        // link to a page, so it is neither a source nor something to remove. With a path, a
+        // query or a fragment it is a page, and the run has to have seen that page.
+        if !ok, one.name, let key, sites.contains(key), !one.written.contains(where: "/?#".contains) { return nil }
         return (one, key, ok)
       }
     }
@@ -66,7 +86,24 @@ public enum SourceGuard {
       if let heading, listed > 0, stayed == 0 { lines.remove(at: heading) }
       heading = nil
     }
-    for line in text.components(separatedBy: "\n") {
+    for var line in text.components(separatedBy: "\n") {
+      // A run of letters with no space that is longer than any address is not searched: the
+      // search would take seconds. One that looks like an address goes, the rest stays.
+      var held: [Substring] = []
+      if line.utf16.count > longestAddress, !line.contains(placeholder) {
+        let parts = line.split(separator: " ", omittingEmptySubsequences: false)
+        if parts.contains(where: { $0.utf16.count > longestAddress }) {
+          line = parts.compactMap { part -> String? in
+            guard part.utf16.count > longestAddress else { return String(part) }
+            if part.contains("://") || part.lowercased().hasPrefix("www.") {
+              removed.insert(String(part.prefix(120)))
+              return nil
+            }
+            held.append(part)
+            return String(placeholder)
+          }.joined(separator: " ")
+        }
+      }
       var inList = false
       if !prose, isSourcesHeading(line) {
         endList()
@@ -88,16 +125,18 @@ public enum SourceGuard {
       // or a line of the list under a "Sources" heading. A title with no address under it
       // would still read as a source. Any other line carries a finding and keeps its words.
       let source = inList || (!prose && startsWithSource(line))
-      var links = judged(line, prose ? .links : .common)
-      // On such a line a dotted name is the address, whatever it ends in.
-      if source, links.isEmpty { links = judged(line, .any) }
+      // On such a line a name of a site is the address, with a path behind it or not.
+      let links = judged(line, prose ? .links : source ? .source : .common)
       for link in links {
         if link.ok { kept.insert(link.key ?? link.at.written) } else { removed.insert(link.key ?? link.at.written) }
       }
       let bad = links.filter { !$0.ok }.map(\.at)
       var left: String? = line
       if !bad.isEmpty {
-        if source, bad.count == links.count {
+        // A source line names its page last. With a few words more behind the address
+        // ("says Pro is 15 dollars") it carries a finding, and only the link goes.
+        let behind = links.last.map { line[$0.at.range.upperBound...].split(whereSeparator: { !$0.isLetter && !$0.isNumber }).count } ?? 0
+        if source, bad.count == links.count, behind < 4 {
           left = nil
         } else {
           // A line that held nothing but the address, or a bullet and the address, has
@@ -108,7 +147,11 @@ public enum SourceGuard {
           left = rest.contains(where: { $0.isLetter || $0.isNumber }) && !onlyANumber ? cut : nil
         }
       }
-      guard let left else { continue }
+      guard var left else { continue }
+      for token in held {
+        guard let at = left.firstIndex(of: placeholder) else { break }
+        left.replaceSubrange(at...at, with: token)
+      }
       lines.append(left)
       if inList { stayed += 1 }
     }
@@ -117,6 +160,11 @@ public enum SourceGuard {
   }
 
   // MARK: - Addresses
+
+  /// No address is this long. A longer run of letters without a space is not searched.
+  private static let longestAddress = 2_000
+  /// Stands in for such a run while its line is searched.
+  private static let placeholder: Character = "\u{FFFC}"
 
   private struct Found {
     let range: Range<String.Index>
@@ -128,24 +176,23 @@ public enum SourceGuard {
   /// Which names without a scheme count as addresses.
   ///
   /// An address with a scheme is always found: "https://", "http:/", "ftp://", any "word://".
-  /// So is "//host" and a host that starts with "www.". These are `links`, and prose stops there.
+  /// So is a host that starts with "www.", "//host/path" and "login@host/path". These are
+  /// `links`, and prose stops there.
   ///
-  /// A block also looks for a bare name ("made-up.example/blog"). No list of all endings can
-  /// be kept offline, so the rule is `common`: a dotted name whose last part is two or more
-  /// letters in lower case, and that either ends in one of `endings` ("example.com") or is
-  /// followed by a slash and a path ("made-up.example/blog") and does not end like a file.
-  /// On a source line the rule is `any`: every such name that does not end like a file.
+  /// A name without any of that ("example.com") is far more often a word than a link: the
+  /// name of a product or a site ("socket.io", "Example.net costs 17 dollars"), code
+  /// ("java.net", "rect.width/2"), a file. Taking it out would eat the finding. No list of
+  /// all endings can be kept offline either. So a bare name is an address only when its
+  /// last part is one of `endings`, in lower case, and
+  /// - `common` (a line of a block): a path, a query or a fragment follows ("example.com/blog").
+  /// - `source` (a "Source:" line, or a line under a "Sources" heading): with or without one.
+  /// - `said` (his own words): any dotted name that does not end like a file. What he said
+  ///   is his, whatever it ends in.
   ///
-  /// What `common` catches: "example.com", "docs.example.org/start", "made-up.example/x",
-  /// "user@made-up.example/x" (a login in front of a path).
-  /// What it lets through: a bare name with a rare ending and no path ("made-up.example"), a
-  /// bare name that ends like a file ("notes.md/x", "site.app/x"), a name in upper case
-  /// ("EXAMPLE.COM"), a bare IP address, and a name right after a dot or a hyphen.
-  /// What it leaves alone on purpose: file names ("notes.md", "Cards.swift"), numbers ("5.6",
-  /// "v2.1.340", "1.0.dev"), "e.g.", "p.m.", "a.m./p.m.", "Node.js/Express", a sentence with no
-  /// space after its full stop ("works.Then"), code ("card.text"), paths ("apps/web/App.tsx")
-  /// and mail addresses.
-  private enum Names { case links, common, any }
+  /// What gets through on purpose: a bare name with no path in a finding ("According to
+  /// example.net, ..."), and a bare name with a rare ending ("made-up.example/blog"). Neither
+  /// is counted as a source. The prompt asks for full addresses, and those are always checked.
+  private enum Names { case links, common, source, said }
 
   private static let endings: Set<String> = ["com", "org", "net", "edu", "gov", "io", "ai", "dev", "co"]
   private static let fileEndings: Set<String> = [
@@ -170,17 +217,29 @@ public enum SourceGuard {
   private static func found(in text: String, names: Names, known: [String] = []) -> [Found] {
     let all = NSRange(text.startIndex..., in: text)
     var found: [Found] = []
+    var lastEnd = text.startIndex
     for match in scheme.matches(in: text, range: all) {
       guard let range = Range(match.range, in: text) else { continue }
       let name = text[range].prefix(while: { $0 != ":" }).lowercased()
       // "seehttps://": the address starts at "https", not at the word glued to it.
       let web = ["https", "http"].first(where: name.hasSuffix)
-      let start = web.map { text.index(range.lowerBound, offsetBy: name.count - $0.count) } ?? range.lowerBound
+      var start = web.map { text.index(range.lowerBound, offsetBy: name.count - $0.count) } ?? range.lowerBound
+      // "made-up.example?to=https://example.com": the address in front of the scheme is the
+      // address, and the seen one inside it is only part of it. What stands in front counts
+      // when it holds a mark an address is made of, and "see" glued to the scheme does not.
+      var front = start
+      while front > lastEnd, let before = Optional(text[text.index(before: front)]), !before.isWhitespace, !"([<{\"'`|·“‘«".contains(before) {
+        front = text.index(before: front)
+      }
+      if text[front..<start].contains(where: "./?=&#@%".contains) { start = front }
       var from = range.upperBound
       // "https:// example.com/x": one space after the scheme does not make it another thing.
       if web != nil, hostAhead.firstMatch(in: text, options: [.anchored], range: NSRange(from..., in: text)) != nil { from = text.index(after: from) }
       let end = end(of: text, from: from)
-      if end > from { found.append(Found(range: start..<end, written: String(text[start..<end]))) }
+      if end > from {
+        found.append(Found(range: start..<end, written: String(text[start..<end])))
+        lastEnd = end
+      }
     }
     for match in dotted.matches(in: text, range: all) {
       guard let range = Range(match.range, in: text), let host = Range(match.range(at: 3), in: text) else { continue }
@@ -188,21 +247,30 @@ public enum SourceGuard {
       let ending = labels[labels.count - 1]
       guard (ending.count > 1 && ending.allSatisfy(\.isLetter)) || ending.lowercased().hasPrefix("xn--") else { continue }
       let rest = text[range.upperBound...]
-      let path = rest.first == "/" && rest.dropFirst().first.map { $0.isLetter || $0.isNumber } == true
+      // A path, a query or a fragment behind the name, with something in it.
+      let tail = rest.first.map("/?#".contains) == true ? end(of: text, from: range.upperBound) : range.upperBound
+      let path = tail > range.upperBound && text.index(after: range.upperBound) < tail
       let slashes = match.range(at: 1).location != NSNotFound
       let login = match.range(at: 2).length > 0
       // With a login in front and no path behind, it is a mail address.
       if login, !path, !slashes { continue }
-      let link = slashes || (labels.count > 2 && labels[0].lowercased() == "www")
+      let known = endings.contains(ending)
+      // "//todo.fix" is a comment mark glued to a word. "//example.com" and "//made-up.example/x"
+      // are links, and so is a login in front of a path.
+      let link = (slashes && (known || path)) || (login && path) || (labels.count > 2 && labels[0].lowercased() == "www")
       var name = false
       if !link {
-        guard names != .links else { continue }
         let plain = ending == ending.lowercased() && !labels[labels.count - 2].allSatisfy(\.isNumber)
-        let common = endings.contains(ending) || (!fileEndings.contains(ending) && (path || names == .any))
-        guard plain, common else { continue }
+        guard plain else { continue }
+        switch names {
+        case .links: continue
+        case .common: guard known, path else { continue }
+        case .source: guard known else { continue }
+        case .said: guard known || !fileEndings.contains(ending) else { continue }
+        }
         name = !login
       }
-      let end = rest.first.map("/?#".contains) == true ? end(of: text, from: range.upperBound) : range.upperBound
+      let end = path ? tail : range.upperBound
       found.append(Found(range: range.lowerBound..<end, written: String(text[range.lowerBound..<end]), name: name))
     }
     found.sort { $0.range.lowerBound < $1.range.lowerBound }
@@ -247,10 +315,23 @@ public enum SourceGuard {
   /// nothing after it but closing punctuation, it is that address. This only ever makes an
   /// address longer. Cutting one down to a seen address would let the rest of it stay.
   private static func whole(_ one: Found, in text: String, known: [String]) -> Found {
-    let run = text[one.range.lowerBound...].prefix(while: { !$0.isWhitespace })
-    for address in known where address.count > one.written.count && run.hasPrefix(address) {
-      let after = run.dropFirst(address.count)
-      if after.allSatisfy(".,;:!?…*_'\")]}>’”»".contains) { return Found(range: one.range.lowerBound..<after.startIndex, written: address) }
+    // "http", "https" and "www." say nothing about which page it is, so the letters are
+    // compared from the name of the site on.
+    func site<S: StringProtocol>(_ address: S) -> S.SubSequence {
+      var rest = address[...]
+      if let scheme = rest.range(of: "https?:/+", options: [.regularExpression, .caseInsensitive, .anchored]) { rest = rest[scheme.upperBound...] }
+      if rest.lowercased().hasPrefix("www.") { rest = rest.dropFirst(4) }
+      return rest
+    }
+    let run = site(text[one.range.lowerBound...].prefix(while: { !$0.isWhitespace }))
+    let length = site(one.written).count
+    for address in known {
+      let letters = site(address)
+      guard letters.count > length, run.hasPrefix(letters) else { continue }
+      let after = run.dropFirst(letters.count)
+      if after.allSatisfy(".,;:!?…*_'\")]}>’”»".contains) {
+        return Found(range: one.range.lowerBound..<after.startIndex, written: String(text[one.range.lowerBound..<after.startIndex]), name: one.name)
+      }
     }
     return one
   }
@@ -343,8 +424,14 @@ public enum SourceGuard {
   }
 
   /// "Sources:", "**Sources**", "## Sources": a heading with the list under it.
+  /// A bullet needs its colon ("- Sources:"): "- Source" is an item of somebody's list. And
+  /// the word alone needs its capital: "source" on a line of its own is the end of "open
+  /// source", wrapped.
   private static func isSourcesHeading(_ line: String) -> Bool {
-    ["source", "sources", "source:", "sources:"].contains(bare(line))
+    let word = bare(line)
+    if word == "source:" || word == "sources:" { return true }
+    guard word == "source" || word == "sources", !isBullet(line) else { return false }
+    return line.first(where: \.isLetter)?.isUppercase == true
   }
 
   /// "Source: title · address", the form the prompt asks for.
@@ -382,7 +469,12 @@ public enum SourceGuard {
       out += cut.with
       at = cut.with.isEmpty ? close(&out, before: line[cut.range.upperBound...]) : cut.range.upperBound
     }
-    return out + line[at...]
+    out += line[at...]
+    // "(address, address)" leaves a pair of brackets with nothing in it.
+    for empty in ["()", "[]"] where !line.contains(empty) {
+      out = out.replacingOccurrences(of: " " + empty, with: "").replacingOccurrences(of: empty, with: "")
+    }
+    return out
   }
 
   /// "[title](address)" or "![title](address "name")" around an address.
