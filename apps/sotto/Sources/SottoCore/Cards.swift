@@ -212,6 +212,15 @@ public struct Card: Equatable, Identifiable {
     return ([base] + extras.map(\.block)).filter { !$0.isEmpty }.joined(separator: "\n\n")
   }
 
+  /// What the menu's list keeps when the card goes without landing. It is what would land,
+  /// with one exception: a rewrite the guard flagged is shown on the card with its warning,
+  /// and the list has no warning to show. There his own words stand in, and what a look-up or
+  /// research found still follows.
+  public var keptText: String {
+    guard state == .ready || state == .nowhere, hasRewrite, !useOriginal, lostCount > 0 else { return landingText }
+    return ([text] + extras.map(\.block)).filter { !$0.isEmpty }.joined(separator: "\n\n")
+  }
+
   /// Something of the engine's is in what lands.
   public var landsFromEngine: Bool {
     (state == .ready || state == .nowhere) && (hasRewrite && !useOriginal || !extras.isEmpty)

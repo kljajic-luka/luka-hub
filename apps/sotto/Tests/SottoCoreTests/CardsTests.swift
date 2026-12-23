@@ -696,6 +696,29 @@ final class CardsTests: XCTestCase {
     XCTAssertEqual(closed.map(\.state), [.working], "the app logs a run that was cut off from this")
   }
 
+  func testTheListKeepsWhatWouldLandButNoFlaggedRewrite() {
+    // A clean rewrite: the list keeps it.
+    var (clean, cleanTicket) = sent("So we should really ship it on Friday. Sotto, make this tighter.")
+    _ = clean.finished(card: cleanTicket.card, reply("Ship it on Friday."), at: 3)
+    XCTAssertEqual(clean.card(cleanTicket.card)?.keptText, "Ship it on Friday.")
+    // A rewrite that lost his "not" and a number shows its warning on the card. The list has
+    // none to show, so it keeps his words, and what the research found with them.
+    let words = "Do not push before 5 pm. The budget is 4200 euros."
+    var (deck, ticket) = sent("\(words) Sotto, fix the grammar. Sotto, research dictation apps.")
+    let id = ticket.card
+    searchAndRead(&deck, card: id)
+    let found = "Two apps lead.\nSource: Pricing · \(page)"
+    _ = deck.finished(card: id, answer(result: "Push before 5 pm. The budget is set.", extras: [(2, "Dictation apps", found)], lines: ["done", "done"]), at: 9)
+    let card = deck.card(id)!
+    XCTAssertGreaterThan(card.lostCount, 0)
+    XCTAssertTrue(card.landingText.hasPrefix("Push before 5 pm."), "the card still offers the rewrite, with its chip")
+    XCTAssertEqual(card.keptText, "\(words)\n\n[Sotto · Research]\n\(found)")
+    // His own words, once he chose them, and a failed card's words without the direction.
+    var (failed, failedTicket) = sent("Keep the focus in the list. Sotto, make this tighter.")
+    _ = failed.finished(card: failedTicket.card, .failed(.rateLimited, nil), at: 3)
+    XCTAssertEqual(failed.card(failedTicket.card)?.keptText, "Keep the focus in the list.")
+  }
+
   func testAWebRunThatFailsDoesNotRunAgain() {
     var (deck, ticket) = sent("Sotto, what does Wispr Flow cost?")
     XCTAssertEqual(ticket.tools, .web)

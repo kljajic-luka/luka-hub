@@ -191,8 +191,14 @@ final class EngineClient {
     run.stop()
   }
 
+  /// Sotto is quitting. Nothing is there a moment later to end a run that does not go when
+  /// asked, so each run gets a short moment and is then ended for good.
   func stopAll() {
+    let ending = Array(runs.values)
     for card in Array(runs.keys) { stop(card: card) }
+    guard ending.contains(where: { $0.process.isRunning }) else { return }
+    usleep(200_000)
+    for run in ending where run.process.isRunning { kill(run.process.processIdentifier, SIGKILL) }
   }
 
   private func failStart(_ card: Int, _ failure: CardFailure) {

@@ -43,6 +43,7 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private var deckTimer: Timer?
   private var faceTimer: Timer?
   /// When each card's take ended, to log how long it took to be ready and to land.
+  private var lastPrune = Date.distantPast
   private var cardReleased: [Int: TimeInterval] = [:]
   /// Where the text is being written, as last asked: the cards stay off it.
   private var cardCaret: CGRect?
@@ -77,7 +78,7 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     item.menu = menu
     statusItem = item
 
-    store.prune()
+    pruneIfDue()
     keyTap.onEvent = { [weak self] event in self?.handle(event) ?? false }
     recorder.onLoudness = { [weak self] loudness in self?.heard(loudness) }
     recorder.onFailure = { [weak self] message in self?.recorderFailed(message) }
@@ -251,6 +252,7 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
   @MainActor
   private func write(samples: [Float], mode: TakeMode, forced: TakeOutcome?, released: TimeInterval, wasRevealed: Bool) async {
+    pruneIfDue()
     // Saved before anything else happens to it (ADR 0083 boundaries).
     var record: TakeRecord?
     do {
@@ -453,6 +455,14 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
   }
 
+  /// Words leave after seven days also when Sotto stays open for weeks: the folder is
+  /// cleared at launch and then once a day, before a take is saved.
+  private func pruneIfDue() {
+    guard Date().timeIntervalSince(lastPrune) > 24 * 3600 else { return }
+    lastPrune = Date()
+    store.prune()
+  }
+
   private func aimCards() {
     let focus = Inserter.focus()
     cardCaret = focus.caret
@@ -492,18 +502,22 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         switch end {
         case .dropped:
           // How soon it was dropped is how the report tells a false trigger from a change of mind.
-          store.change(card.take) {
-            $0.outcome = .dropped
-            $0.dropMs = sinceRelease
+          // A card that found nowhere to type stays a take he tried to land: the × closes it
+          // and is no change of mind about the take.
+          if card.state != .nowhere {
+            store.change(card.take) {
+              $0.outcome = .dropped
+              $0.dropMs = sinceRelease
+            }
           }
           if card.state == .working { logCut(card) }
         case .folded:
           // The list keeps what the card would have landed, so a rewrite nobody landed in ten
-          // minutes is still there to copy.
-          let kept = card.landingText
+          // minutes is still there to copy. What he said stays in the row beside it.
+          let kept = card.keptText
           store.change(card.take) {
             $0.outcome = .folded
-            if !kept.isEmpty { $0.text = kept }
+            if !kept.isEmpty { $0.kept = kept }
           }
         case .landed, .keptLocal: break
         }
@@ -531,10 +545,12 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private func logRun(_ card: Card) {
     let ready = cardReleased[card.id].map { Int((now - $0) * 1000) }
     let since = card.sentAt.map { Int((now - $0) * 1000) }
+    let neverRan = card.failure == .noProfile || card.failure == .noCLI || card.failure == .badSetting
     store.change(card.take) {
       // A run with no result line (stopped, timed out) has no count of its own: the time
       // since the text was sent stands in. A run that never started has no time at all.
-      $0.runMs = card.finish != nil ? card.runMs : ($0.runs ?? 0) > 0 ? since : nil
+      // When a second run could not start, the first run's own count is the whole of it.
+      $0.runMs = card.finish != nil || neverRan ? card.runMs : ($0.runs ?? 0) > 0 ? since : nil
       $0.inputTokens = card.inputTokens
       $0.outputTokens = card.outputTokens
       $0.searches = card.searches
@@ -543,13 +559,15 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
       $0.linksRemoved = card.linksRemoved
       $0.failedDirections = card.failedDirections
       $0.guardLosses = card.lostCount
-      $0.readyMs = ready
+      // Only a card that got ready has a time to ready.
+      $0.readyMs = card.state == .ready ? ready : nil
       switch card.failure {
       case .engine(let failure)?: $0.runFailure = Self.word(for: failure)
       // These two runs did start and got the text before Sotto stopped them.
       case .wrongTools?: $0.runFailure = "wrongTools"
       case .paidKey?: $0.runFailure = "paidKey"
-      case .noProfile?, .noCLI?, .badSetting?: $0.runFailure = "notStarted"
+      // A first run may have ended before the one that could not start.
+      case .noProfile?, .noCLI?, .badSetting?: $0.runFailure = ($0.runs ?? 0) == 0 ? "notStarted" : "secondNotStarted"
       case nil: break
       }
     }
@@ -589,11 +607,11 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     guard !landing.isEmpty, let method = Inserter.insert(landing, into: focus) else {
       // The row says so like a plain take's does, and keeps what would have landed: the card
       // never folds from here, so the list is where the result outlives a quit.
-      let kept = card.landsFromEngine ? card.landingText : ""
+      let kept = card.keptText
       store.change(card.take) {
         $0.app = focus.appName
         $0.outcome = .nowhereToType
-        if !kept.isEmpty { $0.text = kept }
+        if !kept.isEmpty { $0.kept = kept }
       }
       run(deck.nowhereToType(card: id))
       return
@@ -603,11 +621,13 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     store.change(card.take) {
       $0.outcome = .landed
       $0.text = landing
+      $0.kept = nil
       $0.words = Landing.wordCount(landing)
       $0.landMs = landMs
       $0.insertedBy = method.rawValue
       $0.app = focus.appName
       $0.usedOriginal = card.hasRewrite && card.useOriginal
+      $0.fromEngine = fromEngine
     }
     cue.aim(at: focus.caret, on: focus.screen)
     cue.show(fromEngine ? .insertedFrom("Claude") : .inserted, for: 1.6)
@@ -726,12 +746,13 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
       }
     }
 
-    let recent = store.recent(limit: 8).filter { $0.text?.isEmpty == false }
+    let recent = store.recent(limit: 8).filter { ($0.kept ?? $0.text)?.isEmpty == false }
     if !recent.isEmpty {
       menu.addItem(.separator())
       line("Recent takes (click to copy)")
       for take in recent.prefix(5) {
-        let text = take.text ?? ""
+        // What a card kept for him comes before what he said: it is what he was waiting for.
+        let text = take.kept ?? take.text ?? ""
         let short = text.count > 56 ? String(text.prefix(56)) + "…" : text
         action(take.outcome == .nowhereToType ? "\(short)  (not typed)" : short, #selector(copyTake(_:)), text)
       }
@@ -798,10 +819,11 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // the list as a folded one does, and a run that is cut off is logged as far as it got.
     for card in deck.cards {
       if card.landsFromEngine {
-        let kept = card.landingText
+        let kept = card.keptText
         store.change(card.take) {
-          $0.outcome = .folded
-          $0.text = kept
+          // A card that found nowhere to type keeps saying so.
+          if card.state == .ready { $0.outcome = .folded }
+          $0.kept = kept
         }
       } else if card.state == .working {
         logCut(card)

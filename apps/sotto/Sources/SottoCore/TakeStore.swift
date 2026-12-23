@@ -24,6 +24,10 @@ public struct TakeRecord: Codable, Equatable, Sendable {
   public var mode: TakeMode
   public var outcome: TakeOutcome
   public var text: String?
+  /// What a card would have landed, kept when it left without landing: folded, nowhere to
+  /// type, or Sotto quit. The menu's list offers this, and `text` still holds what he said.
+  /// These are words, so they go with `text` after seven days.
+  public var kept: String?
   public var words: Int?
   /// Milliseconds from the end of the take to the text landing.
   public var landMs: Int?
@@ -52,6 +56,9 @@ public struct TakeRecord: Codable, Equatable, Sendable {
   public var guardLosses: Int?
   /// Luka landed his own words although a rewrite was there.
   public var usedOriginal: Bool?
+  /// Something of the engine's was in what landed: a rewrite or a block. False when a card
+  /// landed his own words only. The report's gate counts a direction as landed from this.
+  public var fromEngine: Bool?
   /// Why a run gave no answer: a short fixed word such as "notSignedIn", never the engine's text.
   public var runFailure: String?
   /// Milliseconds from the end of the take to the card being ready.
@@ -198,6 +205,7 @@ public struct TakeStore: Sendable {
       var numbers = record
       // Everything that holds words goes: what he said, what an error quoted, where he typed.
       numbers.text = nil
+      numbers.kept = nil
       numbers.error = nil
       numbers.app = nil
       numbers.numbersOnly = true

@@ -50,6 +50,7 @@ final class TakeStoreTests: XCTestCase {
     var old = try store.save(samples: [0], mode: .held, at: now.addingTimeInterval(-8 * 24 * 3600))
     old.outcome = .landed
     old.text = "Made-up words that must not outlive the week."
+    old.kept = "A made-up rewrite a card kept for the list."
     old.error = "an error that quoted a word"
     old.app = "Notes"
     old.words = 8
@@ -63,6 +64,7 @@ final class TakeStoreTests: XCTestCase {
     XCTAssertTrue(store.hasAudio(fresh.id))
     let kept = try XCTUnwrap(store.record(old.id))
     XCTAssertNil(kept.text)
+    XCTAssertNil(kept.kept, "what a card kept is words too")
     XCTAssertNil(kept.error)
     XCTAssertNil(kept.app)
     XCTAssertEqual(kept.numbersOnly, true)

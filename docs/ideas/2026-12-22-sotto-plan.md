@@ -191,7 +191,7 @@ One local row per take: when, how long, held or hands-free, plain or with a dire
 
 `npm run sotto:report` prints:
 
-- Takes with a direction per day, and the share that landed. **Gate: at least 5 a day and at least 70%, over 14 days.**
+- Takes with a direction per day, and the share that landed. **Gate: at least 5 a day and at least 70%, over 14 days.** The report reads 14 full days and shows today beside them. Landed means a direction was carried out and its result landed: a card that landed his own words only does not count.
 - False triggers: takes where the undo was used or the card was dropped within 5 seconds.
 - Median and slowest time to land for plain takes.
 - Accidental takes: hands-free takes that ended on the 4 second rule.
