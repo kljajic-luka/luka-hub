@@ -28,6 +28,8 @@ public enum TakeVerdict: Equatable, Sendable {
   case show(TakeCue)
   /// A hands-free take with no speech in its first seconds: an accidental tap. End it, land nothing.
   case endSilently
+  /// The microphone is open and sends no sound at all, not even the room: muted or gone.
+  case endNoSound
   /// The hub's limit for one take.
   case endAtLimit
 }
@@ -36,6 +38,9 @@ public enum TakeVerdict: Equatable, Sendable {
 public enum TakeClock {
   /// A hands-free take that starts silent ends here.
   public static let silentLockEnds: TimeInterval = 4
+  /// A take the microphone sent nothing for ends here and says so. A Bluetooth headset is
+  /// silent for about 0.4 s while it opens (measured on AirPods Max, 2026-12-23).
+  public static let noSoundEnds: TimeInterval = 2.5
   /// Silence this long, while held or after speech, shows the quiet cue.
   public static let quietAfter: TimeInterval = 6
   /// The cue gets small here.
@@ -46,8 +51,10 @@ public enum TakeClock {
   ///   - elapsed: seconds since the key went down.
   ///   - lastSpeech: seconds since the key went down at which speech was last heard, nil if never.
   ///   - hearing: sound is coming in now.
-  public static func verdict(elapsed: TimeInterval, mode: TakeMode, lastSpeech: TimeInterval?, hearing: Bool) -> TakeVerdict {
+  ///   - soundArrived: the microphone has sent anything at all in this take, the room included.
+  public static func verdict(elapsed: TimeInterval, mode: TakeMode, lastSpeech: TimeInterval?, hearing: Bool, soundArrived: Bool = true) -> TakeVerdict {
     if elapsed >= limit { return .endAtLimit }
+    if !soundArrived, elapsed >= noSoundEnds { return .endNoSound }
     if mode == .handsFree, lastSpeech == nil, !hearing, elapsed >= silentLockEnds { return .endSilently }
     let silentFor = hearing ? 0 : elapsed - (lastSpeech ?? 0)
     return .show(

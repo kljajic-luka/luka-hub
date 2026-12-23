@@ -8,6 +8,15 @@ final class TakeCueTests: XCTestCase {
     XCTAssertEqual(TakeClock.verdict(elapsed: 4, mode: .handsFree, lastSpeech: nil, hearing: false), .endSilently)
   }
 
+  func testATakeWithNoSoundAtAllEndsAndSaysSo() {
+    for mode in [TakeMode.held, .handsFree] {
+      XCTAssertEqual(TakeClock.verdict(elapsed: 2.5, mode: mode, lastSpeech: nil, hearing: false, soundArrived: false), .endNoSound)
+      // A Bluetooth headset is silent while it opens.
+      XCTAssertNotEqual(TakeClock.verdict(elapsed: 2.4, mode: mode, lastSpeech: nil, hearing: false, soundArrived: false), .endNoSound)
+      XCTAssertNotEqual(TakeClock.verdict(elapsed: 3, mode: mode, lastSpeech: nil, hearing: false, soundArrived: true), .endNoSound)
+    }
+  }
+
   func testSpeechKeepsAHandsFreeTakeAlive() {
     XCTAssertEqual(TakeClock.verdict(elapsed: 4, mode: .handsFree, lastSpeech: nil, hearing: true), .show(TakeCue(size: .full, hearing: true, locked: true, quiet: false)))
     XCTAssertEqual(TakeClock.verdict(elapsed: 9, mode: .handsFree, lastSpeech: 2, hearing: false), .show(TakeCue(size: .full, hearing: false, locked: true, quiet: true)))

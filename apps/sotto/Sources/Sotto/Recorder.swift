@@ -18,12 +18,19 @@ final class Recorder {
   var onLoudness: ((Float) -> Void)?
   /// The microphone failed to open. Called on the main queue.
   var onFailure: ((String) -> Void)?
+  /// The microphone went away in the middle of a take and did not come back. What was heard
+  /// until then is still here: end the take. Called on the main queue.
+  var onLost: (() -> Void)?
 
   private let queue = DispatchQueue(label: "sotto.recorder")
   private let lock = NSLock()
   private var engine = AVAudioEngine()
   private var converter: AVAudioConverter?
   private var running = false
+  /// What a stopped or changed device means for the take. Only the recorder's queue touches it.
+  private var life = MicrophoneLife()
+  /// The device changed under a running take: close it when the take is over.
+  private var stale = false
   private var capturing = false
   private var samples: [Float] = []
   private var coolDown: DispatchWorkItem?
@@ -31,9 +38,42 @@ final class Recorder {
   private let target = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: Double(Wav.sampleRate), channels: 1, interleaved: false)!
 
   init() {
-    // Another microphone was plugged in or chosen: open it fresh on the next take.
-    NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: nil, queue: nil) { [weak self] _ in
-      self?.queue.async { self?.stopEngine() }
+    // Another microphone was plugged in or chosen, or a headset switched to its microphone.
+    NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: nil, queue: nil) { [weak self] note in
+      let changed = note.object as? AVAudioEngine
+      self?.queue.async {
+        // An engine that was already replaced has nothing to say.
+        guard let self, self.running, changed === self.engine else { return }
+        self.follow(self.life.changed(capturing: self.isCapturing, alive: self.engine.isRunning))
+      }
+    }
+  }
+
+  private var isCapturing: Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    return capturing
+  }
+
+  /// Does what the rule said. The samples of the take stay: a reopened microphone goes on with it.
+  private func follow(_ step: MicrophoneLife.Step) {
+    switch step {
+    case .none: break
+    case .close: stopEngine()
+    case .closeAfterTake: stale = true
+    case .reopen:
+      closeEngine()
+      do {
+        try startEngine()
+      } catch {
+        queue.asyncAfter(deadline: .now() + 0.15) { [self] in
+          guard isCapturing, !running else { return }
+          follow(life.reopenFailed())
+        }
+      }
+    case .giveUp:
+      closeEngine()
+      DispatchQueue.main.async { [weak self] in self?.onLost?() }
     }
   }
 
@@ -44,7 +84,9 @@ final class Recorder {
     capturing = true
     lock.unlock()
     queue.async { [self] in
-      guard !running else { return }
+      // An engine macOS stopped by itself is not open, whatever this class believes.
+      guard life.begin(open: running, alive: engine.isRunning) == .reopen else { return }
+      closeEngine()
       do {
         try startEngine()
       } catch {
@@ -71,12 +113,18 @@ final class Recorder {
     queue.async { [self] in _ = stopCapturing(keepWarm: false) }
   }
 
+  /// The microphone sent nothing. Close it, so the next take opens it fresh.
+  func close() {
+    queue.async { [self] in stopEngine() }
+  }
+
   private func stopCapturing(keepWarm: Bool = true) -> [Float] {
     lock.lock()
     capturing = false
     let taken = samples
     samples.removeAll(keepingCapacity: true)
     lock.unlock()
+    if stale { stopEngine() }
     if keepWarm {
       let work = DispatchWorkItem { [weak self] in self?.stopEngine() }
       coolDown?.cancel()
@@ -116,7 +164,13 @@ final class Recorder {
     lock.lock()
     let busy = capturing
     lock.unlock()
-    guard running, !busy else { return }
+    guard !busy else { return }
+    closeEngine()
+  }
+
+  private func closeEngine() {
+    stale = false
+    guard running else { return }
     engine.inputNode.removeTap(onBus: 0)
     engine.stop()
     running = false
