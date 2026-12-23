@@ -110,6 +110,18 @@ export function roomFor(wanted: number, ownEnd: number) {
   return Math.max(0, wanted - ownEnd);
 }
 
+/**
+ * Where the thread stands so that a line keeps its height on the screen (ADR 0082 slice 06).
+ * `wanted` is how far down that is, before the thread's own limits. Past its end the rest is blank
+ * room below, and before its start blank room above.
+ */
+export function holdAt(wanted: number, viewport: number, content: number) {
+  return { scrollTop: Math.max(0, wanted), above: Math.max(0, -wanted), room: wanted > 0 ? Math.max(0, wanted + viewport - content) : 0 };
+}
+
+/** What keeps its height while the thread gets narrower or wider, and where it was at first. */
+type Held = { find: () => Element | null; top: number; pinned: boolean; at?: number };
+
 type Placement = { thread: string; key: string; row?: HTMLElement; placed?: boolean };
 /** `live`: a reply is streaming in this thread. `touch`: the native iPhone app, else `(hover: none)`. */
 type Follow = { live?: boolean; touch?: boolean };
@@ -129,6 +141,7 @@ export function useThreadScrollLock(threadKey: string | null, messageCount: numb
   const anchor = useRef<Anchor | null>(null);
   const onHistoryMount = useRef<() => void>(null);
   const downwardIntentUntil = useRef(0);
+  const held = useRef<Held | null>(null);
 
   const dispatch = useCallback((event: Parameters<typeof nextScrollLock>[1], distance?: number) => {
     const next = nextScrollLock(lock.current, event, distance);
@@ -138,6 +151,7 @@ export function useThreadScrollLock(threadKey: string | null, messageCount: numb
   }, []);
 
   const jumpToLatest = useCallback((moveFocus = false) => {
+    held.current = null;
     anchor.current = null;
     downwardIntentUntil.current = 0;
     dispatch("jump");
@@ -153,6 +167,7 @@ export function useThreadScrollLock(threadKey: string | null, messageCount: numb
     const start = { top: scrollRef.current?.scrollTop ?? 0, pinned: lock.current === "PINNED" };
     const next = { thread, key };
     placement.current = next;
+    held.current = null;
     anchor.current = null;
     downwardIntentUntil.current = 0;
     dispatch("jump");
@@ -179,6 +194,7 @@ export function useThreadScrollLock(threadKey: string | null, messageCount: numb
 
   // History navigation is a deliberate request to read a specific earlier turn.
   const navigateToHistory = useCallback((target: HTMLElement, block: ScrollLogicalPosition) => {
+    held.current = null;
     anchor.current = null;
     downwardIntentUntil.current = 0;
     target.scrollIntoView({ block, behavior: "instant" });
@@ -189,6 +205,28 @@ export function useThreadScrollLock(threadKey: string | null, messageCount: numb
     }
     else jumpToLatest();
   }, [dispatch, jumpToLatest]);
+
+  /**
+   * The element keeps its height on the screen until the reader scrolls or `letGo` is called, also
+   * when the thread around it gets another width. One out of sight is not held: then the thread
+   * keeps its own line, as for every other change. One that is held already is not measured again:
+   * in the middle of a drag it may stand a frame away from its place.
+   */
+  const holdInPlace = useCallback((find: Held["find"]) => {
+    if (held.current?.find === find) return;
+    const el = scrollRef.current;
+    const box = find()?.getBoundingClientRect();
+    if (!el || !box) return;
+    const view = el.getBoundingClientRect();
+    if (box.bottom <= view.top || box.top >= view.bottom) return;
+    held.current = { find, top: box.top - view.top, pinned: held.current?.pinned ?? lock.current === "PINNED" };
+  }, []);
+  const letGo = useCallback(() => {
+    if (!held.current) return;
+    held.current = null;
+    const el = scrollRef.current;
+    anchor.current = el && contentRef.current && lock.current !== "PINNED" ? findScrollAnchor(el, contentRef.current) : null;
+  }, []);
 
   useLayoutEffect(() => {
     const el = scrollRef.current;
@@ -224,6 +262,7 @@ export function useThreadScrollLock(threadKey: string | null, messageCount: numb
     // the anchor. Offsets are from the content's top, so scrolling itself never counts.
     const settleAnchor = () => {
       anchorFrame = 0;
+      if (held.current) return;
       if (lock.current === "PINNED") {
         anchor.current = null;
         return;
@@ -234,14 +273,55 @@ export function useThreadScrollLock(threadKey: string | null, messageCount: numb
         if (delta) {
           // scrollTop is quantized on some displays. Keep the fractional remainder
           // in layout so an expanding header cannot move the text by half a pixel.
-          const target = el.scrollTop + delta - (parseFloat(content.style.top) || 0);
+          const above = parseFloat(content.style.top) || 0;
+          const target = el.scrollTop + delta - above;
           el.scrollTop = target;
           const remainder = el.scrollTop - target;
-          content.style.top = Math.abs(remainder) < 1 ? remainder + "px" : "";
+          // Blank room above, left by a held picture, may stay as long as it is needed.
+          content.style.top = Math.abs(remainder) < 1 || (above >= 1 && remainder > 0) ? remainder + "px" : "";
           previousScrollTop = el.scrollTop;
         }
       }
       anchor.current = findScrollAnchor(el, content);
+    };
+    /** Blank room above goes as the reader scrolls down past it. Nothing on the screen moves. */
+    const foldRoomAbove = () => {
+      const above = parseFloat(content.style.top) || 0;
+      const by = Math.min(above, el.scrollTop);
+      if (above < 1 || by <= 0) return;
+      el.scrollTop -= by;
+      content.style.top = above > by ? above - by + "px" : "";
+    };
+    /** Puts the held element where it was. Null: it is not held, or it is gone from the thread. */
+    const keepHeld = (space: number): { space: number; place: () => void } | null => {
+      const h = held.current;
+      const node = h?.find();
+      if (!h || !node) {
+        held.current = null;
+        return null;
+      }
+      const view = topOf(el);
+      const shifted = el.scrollTop - (parseFloat(content.style.top) || 0);
+      const target = shifted + topOf(node) - view - h.top;
+      const end = content.getBoundingClientRect().bottom - view + shifted;
+      const at = holdAt(target, el.clientHeight, end);
+      wanted = at.room ? target : 0;
+      return {
+        space: Math.max(space, at.room),
+        place: () => {
+          stopGlide();
+          anchor.current = null;
+          heldWords = null;
+          el.scrollTop = at.scrollTop;
+          h.at = el.scrollTop;
+          previousScrollTop = el.scrollTop;
+          const rest = el.scrollTop - target;
+          content.style.top = rest ? rest + "px" : "";
+          // At the end again, it follows the end again.
+          if (end - target - el.clientHeight > BOTTOM_THRESHOLD) dispatch("upward-intent");
+          else if (h.pinned) dispatch("jump");
+        }
+      };
     };
     const touchMode = () => Boolean(followRef.current.touch) || matchMedia("(hover: none)").matches;
     // The glide (ADR 0073 F01 B): pinned growth eases to the end instead of a one-frame jump. The
@@ -345,6 +425,7 @@ export function useThreadScrollLock(threadKey: string | null, messageCount: numb
       setIntent("up");
     };
     const setIntent = (direction: ScrollIntent) => {
+      held.current = null;
       heldWords = null;
       downwardIntentUntil.current = direction === "down" ? performance.now() + 250 : 0;
       if (direction === "up") {
@@ -402,6 +483,7 @@ export function useThreadScrollLock(threadKey: string | null, messageCount: numb
       const top = el.scrollTop;
       // The reader went somewhere, or jumped to the end: the last words are no longer held.
       if (heldWords && Math.abs(top - wanted) > 1) heldWords = null;
+      if (held.current?.at !== undefined && Math.abs(top - held.current.at) > 1) held.current = null;
       if (scrollbarPointer !== undefined && top < previousScrollTop) setIntent("up");
       if ((performance.now() < downwardIntentUntil.current || scrollbarPointer !== undefined) && top > previousScrollTop &&
           mayRepin(touchMode(), Boolean(followRef.current.live))) {
@@ -412,7 +494,8 @@ export function useThreadScrollLock(threadKey: string | null, messageCount: numb
           pinElement(el);
         }
       }
-      previousScrollTop = top;
+      if (!held.current) foldRoomAbove();
+      previousScrollTop = el.scrollTop;
       if (lock.current !== "PINNED" && !anchorFrame) anchorFrame = requestAnimationFrame(settleAnchor);
     };
 
@@ -444,7 +527,9 @@ export function useThreadScrollLock(threadKey: string | null, messageCount: numb
       } else decision = undefined;
       const row = endOfRow();
       const reader = previousScrollTop;
-      if (wanted) {
+      const keeps = keepHeld(space);
+      if (keeps) space = keeps.space;
+      else if (wanted) {
         const given = parseFloat(el.style.getPropertyValue("--reply-space")) || 0;
         space = Math.max(space, roomFor(wanted, el.scrollHeight - el.clientHeight - given));
       }
@@ -456,7 +541,11 @@ export function useThreadScrollLock(threadKey: string | null, messageCount: numb
       }
       const undone = rollback.current !== null;
       rollback.current = null;
-      if (lock.current === "PINNED") {
+      if (keeps) {
+        keeps.place();
+        const last = row?.previousElementSibling?.lastElementChild;
+        lastWords = last ? { node: last, top: topOf(last) } : null;
+      } else if (lock.current === "PINNED") {
         content.style.top = "";
         if (heldWords && !placing && !undone) {
           stopGlide();
@@ -492,6 +581,7 @@ export function useThreadScrollLock(threadKey: string | null, messageCount: numb
       stopGlide();
       document.removeEventListener("selectionchange", onSelectionChange);
       anchor.current = null;
+      held.current = null;
       onHistoryMount.current = null;
       if (placement.current?.thread === threadKey) placement.current = null;
       rollback.current = null;
@@ -524,6 +614,6 @@ export function useThreadScrollLock(threadKey: string | null, messageCount: numb
     onHistoryMount,
     hasSavedPosition: !!threadKey && savedPositions.current.has(threadKey),
     scrollRef, contentRef, isPinned, jumpToLatest, placePrompt, saveScrollPosition, forgetScrollPosition,
-    navigateToHistory, preserveAnchorDuringToggle
+    navigateToHistory, preserveAnchorDuringToggle, holdInPlace, letGo
   };
 }
