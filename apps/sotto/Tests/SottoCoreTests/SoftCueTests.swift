@@ -103,6 +103,9 @@ final class SoftCueTests: XCTestCase {
       ("Send the map to Marko, no, Petar.", "Send the map to Petar."),
       ("Send the map to Marko, no, sorry, Petar.", "Send the map to Petar."),
       ("Lend Marko, no, actually Petar, the ladder.", "Lend Petar the ladder."),
+      ("Send the map to Marko, no, to Petar.", "Send the map to Petar."),
+      ("The boat leaves from Split, no, actually from Zadar.", "The boat leaves from Zadar."),
+      ("We go there by train, no, by bus.", "We go there by bus."),
       ("Hang the blue curtain, no, the grey curtain.", "Hang the grey curtain."),
       ("Sotto, make this formal, no, make it friendly.", "Sotto, make it friendly.")
     ]
@@ -121,11 +124,25 @@ final class SoftCueTests: XCTestCase {
       "Tea, no sugar.", "There is no Monday, no Tuesday, only work.", "Two said yes, two said no, three left.",
       "We have no bread, no, really.", "I like it, no, I love it.", "Rain on Monday. No, Tuesday was worse.",
       "She came at six. No, five people came.", "Nobody came on Monday, no, sorry, Tuesday.",
-      "He said no, Monday is fine.", "Bring tea, no, wait here."
+      "He said no, Monday is fine.", "Bring tea, no, wait here.",
+      // Planted (the review of this fix): each of these lost a word he meant.
+      "Is the party on Monday. No, Tuesday.", "I wonder if they open at six. No, seven.", "She asked whether it was Monday. No, Tuesday.",
+      "He thinks it's two. No, three.", "He shouted Marko, no, Petar.", "“It opens Monday.” “No, Tuesday.”", "\"It opens Monday.\" \"No, Tuesday.\"",
+      "I'm at the lake with Ana, no, Petar, come later.", "Monday, no, Tuesday, okay.", "For the picnic, Monday, no, Tuesday, fine.",
+      "I hardly swim on Monday, no, on Tuesday.", "I doubt it opens on Monday, no, on Tuesday.", "Any day except Monday, no, Tuesday."
     ]
     for line in plain where !TakeBack.detected(line) { XCTAssertFalse(TakeBack.wakes(line), "\(line) offers \(choices(line))") }
     // With no pause before it, the "no" is what he says and the cue stands alone, as before.
     XCTAssertEqual(choices("Say no, actually say yes."), ["Say no"])
+  }
+
+  /// Planted (the review of this fix): every start was tried against the whole sentence, and
+  /// 11,500 characters with no comma took 3.2 s. These took 2.1 s, and 0.05 s since.
+  func testALongTakeWithNoFullStopStaysQuick() {
+    let run = Array(repeating: "and then we walked along the river", count: 170).joined(separator: " ")
+    let start = ProcessInfo.processInfo.systemUptime
+    _ = TakeBack.wakes("\(run) no, actually the river \(run)") || TakeBack.wakes("\(run), no, the river \(run)")
+    XCTAssertLessThan(ProcessInfo.processInfo.systemUptime - start, 0.5)
   }
 
   /// Planted (the review of slice 12): code alone made "I'll be there at five minutes late." of

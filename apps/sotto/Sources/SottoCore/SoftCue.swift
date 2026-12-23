@@ -77,8 +77,6 @@ public struct SoftCue {
     if crosses {
       let before = text[..<start].lastIndex { !$0.isWhitespace && !".!?…\"'”’)".contains($0) }
       guard let before else { return nil }
-      // "Is it on Monday? No, Tuesday.": the "no" answers.
-      if refused, text[text.index(after: before)..<span.lowerBound].contains("?") { return nil }
       start = Self.sentenceStart(in: text, before: text.index(after: before))
     }
     let body = Self.afterName(in: text, from: start, spellings: spellings)
@@ -101,6 +99,13 @@ public struct SoftCue {
     }
     if Self.said.contains(last.plain) { return nil }
     if refused {
+      // "Is it on Monday? No, Tuesday.": the "no" answers. After a quote somebody else says it.
+      if text[last.range.upperBound..<span.lowerBound].contains(where: { "?\"“”„«»‘’'".contains($0) }) { return nil }
+      // Speech often drops the question mark: "Is it on Monday. No, Tuesday."
+      if crosses, Self.asking.contains(lead[0].plain) || lead.contains(where: { Self.reporting.contains($0.plain) }) { return nil }
+      // "He shouted Marko, no, Petar.": these are the words he heard.
+      if lead.count > 1, Self.said.contains(lead[lead.count - 2].plain) { return nil }
+      if tail.contains(where: { Self.agreeing.contains($0.plain) }) { return nil }
       // "Not on Monday, no, on Tuesday": the "no" says it again. "Monday, no, Tuesday, yes": it answers.
       if (lead + tail).contains(where: { Self.answers.contains($0.plain) }) { return nil }
       if lead.contains(where: { Self.denies.contains($0.plain) || $0.plain.hasSuffix("n't") }) { return nil }
@@ -157,7 +162,12 @@ public struct SoftCue {
         if kind == Self.kind(next) { return run }
       }
       // "Send it to Marko, no, Petar."
-      if refused, old.count == 1, clause.count == 1, Self.isName(old[0]), Self.isName(tail[0]), Self.kind(tail[0]) == nil { return run }
+      // More after the name is said to somebody: "I'm with Ana, no, Petar, come later."
+      if refused, old.count == 1, clause.count == 1, Self.isName(old[0]), Self.isName(tail[0]), Self.kind(tail[0]) == nil,
+        tail.count == 1 || Self.small.contains(tail[1].plain) || Self.articles.contains(tail[1].plain) { return run }
+      // "Send it to Marko, no, to Petar.": the same small word and one word, with nothing after them.
+      if refused, old.count == 2, tail.count == 2, Self.places.contains(old[0].plain), old[0].plain == tail[0].plain,
+        Self.kind(old[1]) == Self.kind(tail[1]), !Self.small.contains(old[1].plain), !Self.small.contains(tail[1].plain) { return run }
       // Both begin alike, end alike and have their days and numbers in the same places. "I like
       // tea, actually green tea" only ends so.
       guard clause.count >= old.count, let last = old.last, !Self.small.contains(last.plain) else { continue }
@@ -186,7 +196,7 @@ public struct SoftCue {
   /// The whole sentence, or about as many words as he gives back. More would be lost without a
   /// new one, and a long take would keep him waiting while every start was tried.
   private var cuts: [Int] {
-    lead.indices.filter { (lead.count - $0 <= clause.count + 1 || opensSentence($0)) && stands(in: $0) }
+    lead.indices.filter { (lead.count - $0 <= min(clause.count + 1, Self.furthest) || opensSentence($0)) && stands(in: $0) }
   }
 
   private func opensSentence(_ cut: Int) -> Bool {
@@ -404,8 +414,24 @@ public struct SoftCue {
   private static let dayparts: Set<String> = ["morning", "afternoon", "evening", "night", "am", "pm", "a.m", "p.m", "o'clock", "sharp"]
   /// After one of these a bare number is a time or a year.
   private static let clock: Set<String> = ["at", "since", "by", "until", "till", "before", "after", "past", "around"]
+  /// A correction inside a sentence reaches back this many words at most, so that a long take
+  /// with no full stop stays quick.
+  private static let furthest = 15
   private static let answers: Set<String> = ["yes", "no", "yeah", "maybe"]
-  private static let denies: Set<String> = ["not", "never", "without", "neither", "nor", "none", "nobody", "nothing", "cannot"]
+  private static let agreeing: Set<String> = ["okay", "ok", "fine", "sure", "good", "great", "perfect", "definitely", "exactly", "right"]
+  private static let denies: Set<String> = [
+    "not", "never", "without", "neither", "nor", "none", "nobody", "nothing", "cannot", "hardly", "barely", "rarely", "doubt", "except", "unless"
+  ]
+  /// A sentence that opens with one of these is a question.
+  private static let asking: Set<String> = [
+    "is", "are", "am", "was", "were", "do", "does", "did", "can", "could", "will", "would", "should", "shall", "has", "have", "had", "may", "might",
+    "isn't", "aren't", "wasn't", "doesn't", "don't", "didn't", "can't", "won't", "who", "what", "when", "where", "which", "why", "how"
+  ]
+  /// "He thinks it's two. No, three.": he says that somebody else is wrong.
+  private static let reporting: Set<String> = [
+    "whether", "if", "asked", "asks", "ask", "wonder", "wonders", "wondered", "said", "says", "say", "told", "wrote", "claims", "claimed",
+    "think", "thinks", "thought", "believe", "believes", "believed", "guess", "guessed"
+  ]
   private static let people: Set<String> = ["people", "persons", "guests", "kids", "children", "friends", "men", "women", "adults", "others"]
   private static let pointing: Set<String> = ["it", "them", "him"]
   /// Verbs that tell something new when they come after the new words. A list can never hold them
