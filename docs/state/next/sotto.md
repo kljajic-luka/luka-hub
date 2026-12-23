@@ -1,5 +1,3 @@
-Sotto: slice 02, the rest (trial fixes, settings rows, start at login), after three days of the trial, high effort; kickoff under "Kickoff: slice 02, the rest" in `docs/ideas/2026-12-22-sotto-plan.md`. The 14 days of the gate are read with `npm run sotto:report`.
+Sotto: close slice 02 once Luka has three days of use: read `npm run sotto:report`, fix what it shows, then slice 05, engines by name (kickoff still to write, high effort). The gate needs 14 full days in the same report.
 
-Open from slices 03 and 04, all need Luka: the name's hearing test (`npm run sotto:bakeoff -- record --only direction-03,mention-01,opener-01,opener-02,opener-03,opener-04,opener-05 --redo`, then `run`, `table` and `accept`), a rewrite landed by his own voice, and a research direction landed while he dictates another take.
-
-After slice 02: slice 05, engines by name.
+Open from slices 02 to 04, all need Luka and a microphone on the Mac mini: new recordings of the directions, because the rule that passes the hearing test was written on the old ones; a rewrite landed by his own voice; a look-up landed while he dictates another take; and the AirPods switching to their microphone in the middle of a take, which the fix for the empty takes was not tried on.

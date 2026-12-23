@@ -16,6 +16,13 @@ Accepted 2026-12-22 by Luka in the first build session with Claude Code (eight i
 7. **Sonnet 5.6 for every direction.** One model for rewrites and research. Chosen over a faster small model for rewrites. It is a setting, and a golden set of takes is scored before it changes.
 8. **Directions on a card come next, in one session.** Slices 03 and 04, one pull request each, before the rest of slice 02. The hearing test for the name opens that session. Acting beyond the text field, plugins, screen context and the iPhone stay the ambition and are kept for later.
 
+**Added 2026-12-23 (slice 02, Luka's answers):**
+
+9. **The name stays Sotto, and the past form of an ask is the ask.** On Luka's voice the model found the name in 10 of 10 directions, but wrote five of them as "Sotto checked the release notes", with no comma. Code read those as talk about Sotto. Now the "-ed" form right after the name counts, and the direction goes on in its plain form. The cost, chosen knowingly: a sentence that tells what Sotto did opens a card too, and Esc within 1.5 seconds keeps it on the Mac. "Sotto checks" and "Sotto uses" stay text. The custom-word model was not downloaded: it corrects how a listed word is spelled, and the name was not what failed.
+10. **Takes stay in Sotto's own folder and do not go to the hub's vault.** One copy of private audio, and Sotto works without the hub. This replaces the line in 0083's boundaries.
+11. **A microphone that sends nothing says so.** A take with no sound at all, not even the room, ends after 2.5 seconds with one line and is counted apart from an accidental tap.
+12. **The menu offers only what was measured.** For Sotto's model, that is the models that passed the golden set on the prompt in the code (`ops/sotto/golden-models.json`, held by a test). Today that is Sonnet 5.6 alone: Haiku 5.5 passed 11 of 15 and Opus 5.6 passed 13, with 14 needed. One run each. For speech there is one model until the bake-off measures another.
+
 ## Measured on the Mac mini (Apple M6, 16 GB)
 
 Synthetic voices (`say`), the reading sheet of `ops/sotto/sheet.mjs`, each model held open. Seconds from audio to text, median of three.
@@ -28,12 +35,14 @@ Synthetic voices (`say`), the reading sheet of `ops/sotto/sheet.mjs`, each model
 
 Luka's first real take: 34 seconds of audio, landed 683 ms after the key, through Accessibility.
 
-Not measured: accuracy on Luka's own voice, and the name. On the synthetic voices every model wrote the name with one spelling that is not "Sotto", found it in 10 of 10 directions once that spelling was accepted, and never in the 15 other lines. The hearing test on his voice still decides the name (0083 decision 6).
+**On Luka's voice (2026-12-23, 42 lines):** 10 of 10 directions, 0 of 15 other lines, 0 of 5 "So, to" lines, with one measured spelling besides the name. The rule of decision 9 was written after a first count of 5 of 10 on these same recordings, so new ones have to confirm it. Word errors: 13 of 123 on the technical lines, twice the synthetic voices. A pause after the name was no help: three of the five missed directions had none.
+
+Before that, on the synthetic voices every model wrote the name with one spelling that is not "Sotto", found it in 10 of 10 directions once that spelling was accepted, and never in the 15 other lines.
 
 ## What changes from earlier decisions
 
 - **0083 decision 13, "below the gate Sotto stays a hub feature":** the trial app comes early. It is a local build, nothing is published, and the two-week gate still decides whether Sotto becomes a product of its own.
-- **0083 boundaries, "every take is saved in the hub's recordings vault":** takes are saved first, as before, in Sotto's own folder on the Mac (`~/Library/Application Support/Sotto/takes`, seven days, the vault's retention). Whether they also go to the hub's vault is open.
+- **0083 boundaries, "every take is saved in the hub's recordings vault":** takes are saved first, as before, in Sotto's own folder on the Mac (`~/Library/Application Support/Sotto/takes`, seven days, the vault's retention). They do not go to the hub's vault (decision 10).
 - **The plan, "speech behind `apps/server/src/transcribe.ts`, one model setting for the key, the hub's mic and the iPhone":** not for now. The hub's own mic keeps Whisper. Slice 07 reopens it.
 - **0083 decision 2, measured against the old app in the first slice:** replaced by decision 5 above.
 - **The plan, "the engine run and its guards in the hub server":** replaced by decision 6. The hub's Tidy up code is the pattern and the source of test cases, not a dependency.
@@ -48,5 +57,5 @@ Not measured: accuracy on Luka's own voice, and the name. On the synthetic voice
 
 ## Open
 
-- **Custom words.** FluidAudio boosts a word list with a second small model (about 100 MB, not downloaded). It is how "Sotto" and names like SwiftUI or SQLite would be spelled right, also on live words. Slice 03 needs the answer, and the download needs Luka's yes.
+- **Custom words.** FluidAudio boosts a word list with a second small model (about 100 MB, not downloaded). It could spell names like SwiftUI or SQLite right, also on live words. The name itself does not need it (decision 9). The download needs Luka's yes.
 - **Serbian speech.** Parakeet Ultra lists Croatian and not Serbian. Untested.
