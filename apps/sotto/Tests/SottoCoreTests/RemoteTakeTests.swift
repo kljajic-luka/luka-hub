@@ -136,8 +136,9 @@ final class RemoteTakeTests: XCTestCase {
 
   func testOnlyThisVersionAndThisFormAreRead() {
     let ask = ["make this shorter"]
-    XCTAssertEqual(refusal(["v": 2, "directions": ask]), .wrongVersion)
-    XCTAssertEqual(refusal(["v": 2, "directions": "another form"]), .wrongVersion, "another version may have another form")
+    XCTAssertEqual(refusal(["v": 0, "directions": ask]), .wrongVersion)
+    XCTAssertEqual(refusal(["v": 3, "directions": ask]), .wrongVersion)
+    XCTAssertEqual(refusal(["v": 3, "directions": "another form"]), .wrongVersion, "another version may have another form")
     XCTAssertEqual(refusal(["v": "1", "directions": ask]), .unreadable)
     XCTAssertEqual(refusal(["directions": "make this shorter"]), .unreadable)
     XCTAssertEqual(refusal(["text": ["a", "list"], "directions": ask]), .unreadable)

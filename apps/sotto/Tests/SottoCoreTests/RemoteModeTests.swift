@@ -1,10 +1,14 @@
 import Foundation
 import XCTest
 
-/// `Sotto --remote` as a process: the CLI it started must never outlive it (ADR 0086 decision 8).
+@testable import SottoCore
+
+/// `Sotto --remote` and `Sotto --remote-sessions` as processes: the CLI started must never
+/// outlive Sotto, and v2 interactive cards / agent sessions work end-to-end (ADR 0086).
 ///
-/// The app target has no tests of its own, so the real `RemoteMode` and `EngineClient` are compiled
-/// here with settings that name a made-up CLI in a temporary folder. Luka's settings, his login
+/// The app target has no tests of its own, so the real `RemoteMode`, `RemoteActionDriver`,
+/// `RemoteSessionsMode`, `EngineClient`, `ActionClient`, and `AgentClient` are compiled here
+/// with settings that name a made-up CLI in a temporary folder. Luka's settings, his login
 /// and the real CLI are not touched. The planted cases take one line out and have to leave the
 /// CLI running, so a later edit that drops the line does not stay green.
 final class RemoteModeTests: XCTestCase {
@@ -71,17 +75,81 @@ final class RemoteModeTests: XCTestCase {
     XCTAssertFalse(isGone(cli))
   }
 
+  func testV2NeedsScreenRefusedWithoutStartingCLI() throws {
+    let run = try start(
+      cli: worksForEver,
+      takeLine: #"{"v":2,"text":"","directions":["answer this, I can do Friday"]}"#
+    )
+    XCTAssertTrue(run.waitForOutput(#""code":"needsScreen""#))
+    XCTAssertTrue(run.waitForExit())
+    XCTAssertEqual(run.process.terminationStatus, 0)
+    XCTAssertFalse(FileManager.default.fileExists(atPath: run.folder.appendingPathComponent("pid").path))
+  }
+
+  func testV2AgentHoldStartsSessionEvenWhenMacAutoStartIsOnAndRemoteSessionsListsIt() throws {
+    let projectDir = Self.folder.appendingPathComponent("proj-\(UUID().uuidString)/luka-ai-hub")
+    try FileManager.default.createDirectory(at: projectDir, withIntermediateDirectories: true)
+
+    let fakeAgentCLI = """
+      case "$1" in
+        auth)
+          echo '{"loggedIn":true,"authMethod":"claude.ai"}'
+          ;;
+        --bg)
+          cat > /dev/null
+          echo 'backgrounded · da889c3b · sotto-session'
+          ;;
+        agents)
+          echo '[{"kind":"background","id":"da889c3b","name":"sotto-fix-failing-test-hub-000","state":"working"}]'
+          ;;
+      esac
+      """
+    let run = try start(
+      cli: fakeAgentCLI,
+      takeLine: #"{"v":2,"text":"","directions":["have Claude fix the failing test in the hub"]}"#,
+      extraEnv: ["SOTTO_TEST_PROJECT": projectDir.path, "SOTTO_TEST_MAC_AUTO": "1"]
+    )
+    XCTAssertTrue(run.waitForOutput(#""type":"card""#))
+    guard let cardLine = run.lines().first(where: { $0.contains(#""type":"card""#) }),
+      let cardData = cardLine.data(using: .utf8),
+      let payload = try? JSONDecoder().decode(RemoteCardPayload.self, from: cardData)
+    else { return XCTFail("missing agent card line: \(run.lines())") }
+    XCTAssertEqual(payload.kind, .agent)
+    XCTAssertEqual(payload.readingMs, 700)
+
+    // Wait past reading time; Mac auto-start is on, yet nothing started without hold.
+    usleep(850_000)
+    XCTAssertTrue(run.process.isRunning)
+
+    let digest = ActionCardDigest.compute(for: payload)
+    try run.send(#"{"v":2,"type":"hold","cardId":\#(payload.cardId),"digest":"\#(digest)"}"#)
+    XCTAssertTrue(run.waitForOutput(#""kind":"agentStarted""#))
+    XCTAssertTrue(run.waitForExit())
+    XCTAssertEqual(run.process.terminationStatus, 0)
+
+    // Now run `--remote-sessions` against the same support folder and confirm it lists the session.
+    let sessionsRun = try startSessions(supportFolder: run.folder)
+    XCTAssertTrue(sessionsRun.waitForExit())
+    XCTAssertEqual(sessionsRun.process.terminationStatus, 0)
+    let out = sessionsRun.lines().joined(separator: "\n")
+    XCTAssertTrue(out.contains(#""type":"sessions""#), out)
+    XCTAssertTrue(out.contains(#""id":"da889c3b""#), out)
+    XCTAssertTrue(out.contains(#""state":"working""#), out)
+  }
+
   // MARK: - A run of the mode
 
   private final class Mode {
     let process = Process()
     let folder: URL
+    let input = Pipe()
     private let output = Pipe()
     private let lock = NSLock()
     private var text = ""
 
     init(folder: URL) {
       self.folder = folder
+      process.standardInput = input
       process.standardOutput = output
       process.standardError = FileHandle.nullDevice
       output.fileHandleForReading.readabilityHandler = { [weak self] handle in
@@ -100,6 +168,14 @@ final class RemoteModeTests: XCTestCase {
       return text
     }
 
+    func lines() -> [String] {
+      written.split(separator: "\n").map(String.init)
+    }
+
+    func send(_ line: String) throws {
+      try input.fileHandleForWriting.write(contentsOf: Data((line + "\n").utf8))
+    }
+
     func waitForOutput(_ part: String) -> Bool { until { self.written.contains(part) } }
     func waitForExit() -> Bool { until { !self.process.isRunning } }
 
@@ -115,7 +191,14 @@ final class RemoteModeTests: XCTestCase {
     }
   }
 
-  private func start(cli script: String, without line: String? = nil, in file: String = "", underAParent: Bool = false) throws -> Mode {
+  private func start(
+    cli script: String,
+    takeLine: String = #"{"v":1,"text":"The marmalade meeting could maybe move to Friday.","directions":["make this shorter"]}"#,
+    without line: String? = nil,
+    in file: String = "",
+    underAParent: Bool = false,
+    extraEnv: [String: String] = [:]
+  ) throws -> Mode {
     let binary = try Self.build(without: line, in: file)
     let folder = Self.folder.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -126,17 +209,30 @@ final class RemoteModeTests: XCTestCase {
     try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: cli.path)
 
     let mode = Mode(folder: folder)
-    let input = Pipe()
     mode.process.executableURL = underAParent ? URL(fileURLWithPath: "/bin/sh") : binary
     if underAParent { mode.process.arguments = ["-c", "exec 3<&0; \"$0\" <&3 & wait", binary.path] }
-    mode.process.environment = ["SOTTO_TEST_FOLDER": folder.path, "PATH": "/usr/bin:/bin"]
-    mode.process.standardInput = input
+    var env = ["SOTTO_TEST_FOLDER": folder.path, "PATH": "/usr/bin:/bin"]
+    for (k, v) in extraEnv { env[k] = v }
+    mode.process.environment = env
     try mode.process.run()
     cleanups.append {
       if mode.process.isRunning { kill(mode.process.processIdentifier, SIGKILL) }
       if let pid = mode.cli(), pid > 1 { kill(-pid, SIGKILL) }
     }
-    try input.fileHandleForWriting.write(contentsOf: Data(#"{"v":1,"text":"The marmalade meeting could maybe move to Friday.","directions":["make this shorter"]}"#.utf8 + [10]))
+    try mode.send(takeLine)
+    return mode
+  }
+
+  private func startSessions(supportFolder: URL) throws -> Mode {
+    let binary = try Self.build(without: nil, in: "")
+    let mode = Mode(folder: supportFolder)
+    mode.process.executableURL = binary
+    mode.process.arguments = ["--remote-sessions"]
+    mode.process.environment = ["SOTTO_TEST_FOLDER": supportFolder.path, "PATH": "/usr/bin:/bin"]
+    try mode.process.run()
+    cleanups.append {
+      if mode.process.isRunning { kill(mode.process.processIdentifier, SIGKILL) }
+    }
     return mode
   }
 
@@ -147,13 +243,13 @@ final class RemoteModeTests: XCTestCase {
     let folder = folder.appendingPathComponent("build-\(name)")
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     var files: [String: String] = [:]
-    for source in ["CommandLine.swift", "EngineClient.swift"] {
+    for source in ["CommandLine.swift", "EngineClient.swift", "ActionClient.swift", "AgentClient.swift", "RemoteActionMode.swift"] {
       var text = try String(contentsOf: sources.appendingPathComponent(source), encoding: .utf8)
       if let line, source == file {
         XCTAssertEqual(text.components(separatedBy: line).count, 2, "the planted line is not there once")
         text = text.replacingOccurrences(of: line, with: "")
       }
-      // The rest of this file needs the speech model.
+      // The rest of CommandLine.swift needs the speech model.
       if source == "CommandLine.swift" { text = "import Foundation\nimport SottoCore\n" + text[try XCTUnwrap(text.range(of: "enum RemoteMode {")).lowerBound...] }
       files[source] = text
     }
@@ -163,6 +259,24 @@ final class RemoteModeTests: XCTestCase {
       enum Settings {
         static let support = URL(fileURLWithPath: ProcessInfo.processInfo.environment["SOTTO_TEST_FOLDER"]!)
         static let engine = EngineSettings(binary: support.appendingPathComponent("claude").path, configFolder: support.path)
+      }
+      enum ActionSettings {
+        static var connectors = true
+        static var accounts: [ActionServer: String] = [.gmail: "me@example.net"]
+      }
+      enum AgentSettings {
+        static var projects: [AgentProject] {
+          if let path = ProcessInfo.processInfo.environment["SOTTO_TEST_PROJECT"], !path.isEmpty {
+            return [AgentProject(path: path)]
+          }
+          return []
+        }
+        static var startsByItself: Bool {
+          ProcessInfo.processInfo.environment["SOTTO_TEST_MAC_AUTO"] == "1"
+        }
+      }
+      if CommandLine.arguments.contains("--remote-sessions") {
+        RemoteSessionsMode.run()
       }
       RemoteMode.run()
       """

@@ -125,8 +125,11 @@ enum RemoteMode {
   private static let patience: TimeInterval = 10
   // Held here: this never returns, so nothing else keeps them alive.
   private static let client = EngineClient(workFolder: Settings.support.appendingPathComponent("engine", isDirectory: true))
+  private static let actions = RemoteActionDriver(support: Settings.support)
   private static var watches: [DispatchSourceProtocol] = []
   private static var remote: RemoteRun?
+  private static var receivedTake = false
+  private static var activeVersion = RemoteProtocol.version
   private static var started = Date()
   private static var limit: TimeInterval = 0
 
@@ -134,40 +137,85 @@ enum RemoteMode {
   static func run() -> Never {
     watchForTheEnd()
     client.onEvent = { card, event in
-      if let line = remote?.engine(event, card: card) { say(line) }
+      if let line = remote?.engine(event, card: card) { say(line, version: activeVersion) }
     }
     client.onDone = { card, outcome in
       switch remote?.finished(card: card, outcome, seconds: Date().timeIntervalSince(started), limit: limit) {
       case .start(let ticket): start(ticket)
-      case .say(let line): say(line)
+      case .say(let line): say(line, version: activeVersion)
       case nil: leave(1)
       }
     }
     client.onStartFailed = { card, failure in
-      if let line = remote?.startFailed(card: card, failure) { say(line) }
+      if let line = remote?.startFailed(card: card, failure) { say(line, version: activeVersion) }
     }
-    say(.ready)
+    actions.say = { line, version in say(line, version: version) }
+    say(.ready, version: RemoteProtocol.version)
     DispatchQueue.global(qos: .userInitiated).async {
-      var input = RemoteInput()
+      var reader = RemoteLineReader(limit: RemoteProtocol.lineBytes)
+      var sawTake = false
       while true {
-        switch input.feed(FileHandle.standardInput.availableData) {
-        case .more: continue
-        case .line(let line): return DispatchQueue.main.async { take(RemoteTake.read(line)) }
-        case .tooLong: return DispatchQueue.main.async { take(.failure(.tooLong)) }
+        let events = reader.feed(FileHandle.standardInput.availableData)
+        for event in events {
+          if !sawTake {
+            switch event {
+            case .tooLong:
+              sawTake = true
+              DispatchQueue.main.async { take(.failure(.tooLong), version: RemoteProtocol.version) }
+              return
+            case .line(let line):
+              sawTake = true
+              reader.limit = RemoteProtocol.answerBytes
+              let version = RemoteTake.responseVersion(for: line)
+              let parsed = RemoteTake.read(line)
+              DispatchQueue.main.async { take(parsed, version: version) }
+            case .closed:
+              sawTake = true
+              DispatchQueue.main.async { take(.failure(.unreadable), version: RemoteProtocol.version) }
+              return
+            }
+          } else {
+            switch event {
+            case .tooLong:
+              DispatchQueue.main.async { actions.badAnswer(.tooLong) }
+              return
+            case .line(let line):
+              let parsed = RemoteAnswer.read(line)
+              DispatchQueue.main.async {
+                switch parsed {
+                case .success(let answer): actions.answer(answer)
+                case .failure(let refusal): actions.badAnswer(refusal)
+                }
+              }
+            case .closed:
+              DispatchQueue.main.async { actions.stdinClosed() }
+              return
+            }
+          }
         }
       }
     }
-    DispatchQueue.main.asyncAfter(deadline: .now() + patience) { if remote == nil { leave(1) } }
+    DispatchQueue.main.asyncAfter(deadline: .now() + patience) { if !receivedTake { leave(1) } }
     dispatchMain()
   }
 
-  private static func take(_ read: Result<RemoteTake, RemoteRefusal>) {
+  private static func take(_ read: Result<RemoteTake, RemoteRefusal>, version: Int) {
+    receivedTake = true
+    activeVersion = version
     switch read {
-    case .failure(let refusal): say(.refused(refusal))
+    case .failure(let refusal): say(.refused(refusal), version: activeVersion)
     case .success(let take):
-      guard let (run, ticket) = RemoteRun.open(take) else { return say(.refused(.noDirection)) }
-      remote = run
-      start(ticket)
+      activeVersion = take.version
+      switch take.kind {
+      case .rewrite:
+        guard let (run, ticket) = RemoteRun.open(take) else { return say(.refused(.noDirection), version: activeVersion) }
+        remote = run
+        start(ticket)
+      case .connector(let ask):
+        actions.openConnector(ask)
+      case .agent(let ask):
+        actions.openAgent(ask)
+      }
     }
   }
 
@@ -175,11 +223,11 @@ enum RemoteMode {
     started = Date()
     limit = EngineClient.limit(for: ticket.tools)
     // A start that failed answers through `onStartFailed`.
-    if client.start(ticket, settings: Settings.engine) { say(.step(.sent)) }
+    if client.start(ticket, settings: Settings.engine) { say(.step(.sent), version: activeVersion) }
   }
 
-  private static func say(_ line: RemoteLine) {
-    do { try FileHandle.standardOutput.write(contentsOf: line.data) } catch { leave(1) }
+  private static func say(_ line: RemoteLine, version: Int) {
+    do { try FileHandle.standardOutput.write(contentsOf: line.data(version: version)) } catch { leave(1) }
     // The answer is out. A CLI that is slow to go gets one more second and is then ended, before
     // this process is: afterwards nobody would be there to do it. The hub waits three.
     if line.isLast { leave(0, patience: 1) }
@@ -202,6 +250,7 @@ enum RemoteMode {
   }
 
   private static func leave(_ status: Int32, patience: TimeInterval = 0.2) -> Never {
+    actions.stopAll()
     client.stopAll(patience: patience)
     exit(status)
   }
