@@ -65,14 +65,14 @@ const FIELDS = [
   "extras", "linksRemoved", "dropMs"
 ];
 // A take that asked Sotto to do something (ADR 0085): fixed words and a time, like the rest.
-FIELDS.push("action", "actionOutcome", "actionMs", "actionFailure");
+FIELDS.push("action", "actionOutcome", "actionMs", "actionFailure", "actionReads", "actionRefused", "actionAmber");
 
 /**
  * Takes that asked Sotto to do something (ADR 0085): each opened a card that waits for
  * Shift plus the key. Only a pressed card started anything.
  */
 export function actionNumbers(rows) {
-  const asked = rows.filter((row) => row.action);
+  const asked = rows.filter((row) => row.action === "agent");
   const started = asked.filter((row) => row.actionOutcome === "started");
   const times = started.map((row) => row.actionMs).filter(Number.isFinite).sort((a, b) => a - b);
   return {
@@ -82,6 +82,34 @@ export function actionNumbers(rows) {
     dropped: asked.filter((row) => row.actionOutcome === "dropped").length,
     expired: asked.filter((row) => row.actionOutcome === "expired").length,
     failedStarts: asked.filter((row) => row.actionFailure).length
+  };
+}
+
+/**
+ * Takes that asked for his mail, calendar or files (ADR 0085). An answer needs no press. A
+ * mail, a draft or an event ran only after Shift plus the key, and `unclear` counts the ones
+ * where Sotto could not tell whether it ran: those were never tried again.
+ */
+export function connectorNumbers(rows) {
+  const asked = rows.filter((row) => row.action === "connector");
+  const count = (...ends) => asked.filter((row) => ends.includes(row.actionOutcome)).length;
+  const pressed = asked.filter((row) => ["sent", "drafted", "added"].includes(row.actionOutcome));
+  const times = pressed.map((row) => row.actionMs).filter(Number.isFinite).sort((a, b) => a - b);
+  return {
+    cards: asked.length,
+    answered: count("answered", "landed"),
+    sent: count("sent"),
+    drafted: count("drafted"),
+    added: count("added"),
+    medianDoneMs: times.length ? times[Math.floor(times.length / 2)] : null,
+    keptLocal: count("kept"),
+    dropped: count("dropped"),
+    expired: count("expired"),
+    failed: asked.filter((row) => row.actionFailure).length,
+    unclear: asked.filter((row) => String(row.actionFailure ?? "").startsWith("unclear")).length,
+    withAmber: asked.filter((row) => row.actionAmber === true).length,
+    reads: asked.reduce((sum, row) => sum + (row.actionReads ?? 0), 0),
+    refusedCalls: asked.reduce((sum, row) => sum + (row.actionRefused ?? 0), 0)
   };
 }
 
@@ -274,6 +302,7 @@ export function report(rows, { now = new Date(), days = GATE.days, apps = false 
       linksRemoved: sum(sent, "linksRemoved")
     },
     actions: actionNumbers(shown),
+    connectors: connectorNumbers(shown),
     accidental: shown.filter(isAccidental).length,
     nowhereToType: shown.filter((r) => r.outcome === "nowhereToType").length,
     noSound: shown.filter(isNoSound).length,
@@ -317,6 +346,11 @@ export function lines(r) {
   out.push(`Web: ${r.cards.webRuns} runs, ${r.cards.searches} searches, ${r.cards.pagesRead} pages read, ${r.cards.linksRemoved} links removed by the source guard.`);
   if (r.actions?.cards) {
     out.push(`Actions: ${r.actions.cards} cards, ${r.actions.started} started a Claude session (median ${ms(r.actions.medianPressMs)} to the press), ${r.actions.dropped} dropped, ${r.actions.expired} never pressed, ${r.actions.failedStarts} with a failed start.`);
+  }
+  if (r.connectors?.cards) {
+    const c = r.connectors;
+    out.push(`Mail and calendar: ${c.cards} cards, ${c.answered} answered, ${c.sent} sent, ${c.drafted} drafts, ${c.added} events (median ${ms(c.medianDoneMs)} to done), ${c.keptLocal} undone, ${c.dropped} dropped, ${c.expired} never pressed, ${c.failed} failed (${c.unclear} unclear, never tried again).`);
+    out.push(`        ${c.reads} reading calls, ${c.refusedCalls} calls refused, ${c.withAmber} cards with an amber line.`);
   }
   out.push(`Accidental takes (hands-free, ended by the 4 second rule): ${r.accidental}. Nowhere to type: ${r.nowhereToType}. No sound from the microphone: ${r.noSound}. Not written down: ${r.failed}.`);
   const methods = Object.entries(r.insertMethods).sort((a, b) => b[1] - a[1]);

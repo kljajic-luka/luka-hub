@@ -38,6 +38,7 @@
     "brain": "node ops/brain/brain.mjs",
     "eval:handoff": "node ops/eval-handoff.mjs",
     "eval:tidy": "node ops/eval-tidy.mjs",
+    "sotto:actions-golden": "node ops/sotto-actions-golden.mjs",
     "sotto:bakeoff": "node ops/sotto-bakeoff.mjs",
     "sotto:golden": "node ops/sotto-golden.mjs",
     "sotto:report": "node ops/sotto-report.mjs",
