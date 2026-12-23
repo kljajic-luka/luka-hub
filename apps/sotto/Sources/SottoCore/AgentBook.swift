@@ -10,6 +10,8 @@ public struct AgentEntry: Codable, Equatable, Sendable {
   public var state: AgentState
   /// When `state` last changed.
   public var changedAt: Date
+  /// How many lists in a row did not have it.
+  public var missed: Int?
 }
 
 /// What changed in the list since it was last read, as far as Luka wants to hear of it.
@@ -56,15 +58,26 @@ public struct AgentBook: Codable, Equatable, Sendable {
   /// How many wait for him, for the menu bar.
   public var waiting: Int { entries.filter { $0.state == .needsYou }.count }
 
-  /// Takes in the CLI's list. A session that is gone from it was removed by hand and leaves
-  /// here too. Returns what he should hear of: only changes, and only once.
+  /// A session missing from this many lists in a row was removed by hand.
+  public static let goneAfter = 3
+
+  /// Takes in the CLI's list. A session that stays gone from it was removed by hand and
+  /// leaves here too. One list without it proves nothing: another profile, or a service
+  /// that is starting, gives an empty list too. Returns what he should hear of: only
+  /// changes, and only once.
   public mutating func merge(_ listed: [AgentSession], at now: Date) -> [AgentNews] {
     var news: [AgentNews] = []
     let byID = Dictionary(listed.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     entries = entries.compactMap { entry in
-      guard let session = byID[entry.id] else { return nil }
-      guard session.state != entry.state else { return entry }
-      var changed = entry
+      guard let session = byID[entry.id] else {
+        var absent = entry
+        absent.missed = (entry.missed ?? 0) + 1
+        return (absent.missed ?? 0) >= Self.goneAfter ? nil : absent
+      }
+      var seen = entry
+      seen.missed = nil
+      guard session.state != entry.state else { return seen }
+      var changed = seen
       changed.state = session.state
       changed.changedAt = now
       switch session.state {

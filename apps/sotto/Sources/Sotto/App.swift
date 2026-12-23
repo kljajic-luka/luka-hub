@@ -138,8 +138,6 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
   /// Returns true when the event (Esc during a take) should not reach the app in front.
   private func handle(_ event: GestureEvent) -> Bool {
-    // An action card that still has Esc is dropped by it, and nothing was started.
-    if event == .escape, !gesture.isRecording, actions.escape() { return true }
     if event == .escape {
       // Inside a card's undo window Esc keeps that take on this Mac. It is Sotto's key then,
       // and the app in front does not get it.
@@ -150,8 +148,13 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
       }
     }
     let wasShowing = revealed
+    let wasRecording = gesture.isRecording
     let effects = gesture.handle(event, at: now)
     apply(effects)
+    // An action card that still has Esc is dropped by it, and nothing was started. It comes
+    // after the undo window above, which keeps a take on this Mac, and after the gesture,
+    // so Esc also takes back a Shift plus key that is still held.
+    if event == .escape, !wasRecording, actions.escape() { return true }
     return event == .escape && wasShowing && effects.contains(.cancel)
   }
 

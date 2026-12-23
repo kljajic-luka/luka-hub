@@ -16,6 +16,11 @@ final class AgentClient {
   private let workFolder: URL
   /// His login shell's search path, asked once.
   private var searchPath: String?
+  /// The names a start was tried for. A second try asks the CLI first whether the first one
+  /// is there after all: the same work never starts twice.
+  private var tried: Set<String> = []
+  /// The search path used when the shell did not answer.
+  private var fallback: String?
 
   init(workFolder: URL) {
     self.workFolder = workFolder
@@ -44,7 +49,7 @@ final class AgentClient {
 
   private func start(_ ticket: AgentTicket, settings: EngineSettings) -> Result<String, ActionFailure> {
     let ready: Ready
-    switch prepare(settings) {
+    switch prepare(settings, forStart: true) {
     case .success(let found): ready = found
     case .failure(let failure): return .failure(failure)
     }
@@ -52,28 +57,37 @@ final class AgentClient {
     guard FileManager.default.fileExists(atPath: ticket.folder, isDirectory: &isFolder), isFolder.boolValue else { return .failure(.noFolder) }
     guard let arguments = AgentLaunch.startArguments(name: ticket.name) else { return .failure(.unclear) }
 
-    // The profile has to be on the Claude login before anything is handed to it.
-    let signIn = run(ready.binary, AgentLaunch.signInArguments, ready, folder: nil, input: nil, limit: 15)
+    let project = URL(fileURLWithPath: ticket.folder, isDirectory: true)
+    // The profile has to be on the Claude login before anything is handed to it. Asked in
+    // the project's folder, where the session will run, so the project's own settings count.
+    let signIn = run(ready.binary, AgentLaunch.signInArguments, ready, folder: project, input: nil, limit: 15)
     if let problem = AgentLaunch.signInProblem(status: signIn.out) { return .failure(problem) }
 
-    let started = run(ready.binary, arguments, ready, folder: URL(fileURLWithPath: ticket.folder, isDirectory: true), input: ticket.prompt, limit: 30)
+    // A second press for the same card: the first start may have worked after all.
+    if tried.contains(ticket.name) {
+      guard let found = listed(ready) else { return .failure(.unclear) }
+      if let session = found.first(where: { $0.name == ticket.name }) { return .success(session.id) }
+    }
+    tried.insert(ticket.name)
+    let started = run(ready.binary, arguments, ready, folder: project, input: ticket.prompt, limit: 30)
     if let id = AgentLaunch.startedID(in: started.out) { return .success(id) }
     let failure = AgentLaunch.startFailure(errors: started.errors)
     guard failure == .unclear else { return .failure(failure) }
     // The CLI said something Sotto does not know. Whether a session is there is asked, not
     // assumed: a second press must never start the same work twice.
-    let listed = run(ready.binary, AgentLaunch.listArguments, ready, folder: nil, input: nil, limit: 15)
-    if let session = AgentLaunch.sessions(in: listed.out)?.first(where: { $0.name == ticket.name }) { return .success(session.id) }
+    if let session = listed(ready)?.first(where: { $0.name == ticket.name }) { return .success(session.id) }
     return .failure(.unclear)
+  }
+
+  private func listed(_ ready: Ready) -> [AgentSession]? {
+    AgentLaunch.sessions(in: run(ready.binary, AgentLaunch.listArguments, ready, folder: nil, input: nil, limit: 15).out)
   }
 
   /// The CLI's list of background sessions, or nil when it could not be read. Answers on the main thread.
   func list(settings: EngineSettings, done: @escaping ([AgentSession]?) -> Void) {
     queue.async { [self] in
       var sessions: [AgentSession]?
-      if case .success(let ready) = prepare(settings) {
-        sessions = AgentLaunch.sessions(in: run(ready.binary, AgentLaunch.listArguments, ready, folder: nil, input: nil, limit: 15).out)
-      }
+      if case .success(let ready) = prepare(settings) { sessions = listed(ready) }
       DispatchQueue.main.async { done(sessions) }
     }
   }
@@ -84,9 +98,13 @@ final class AgentClient {
     queue.async { [self] in
       guard case .success(let ready) = prepare(settings), let script = AgentLaunch.attachScript(binary: ready.binary, configFolder: ready.configFolder, id: id) else { return }
       try? FileManager.default.createDirectory(at: workFolder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+      // One script at a time: the ones from earlier clicks go first.
+      for old in (try? FileManager.default.contentsOfDirectory(at: workFolder, includingPropertiesForKeys: nil)) ?? [] where old.pathExtension == "command" {
+        try? FileManager.default.removeItem(at: old)
+      }
       let file = workFolder.appendingPathComponent("open-\(id).command")
-      guard (try? Data(script.utf8).write(to: file, options: .atomic)) != nil else { return }
-      try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
+      // Made for him alone from its first moment.
+      guard FileManager.default.createFile(atPath: file.path, contents: Data(script.utf8), attributes: [.posixPermissions: 0o700]) else { return }
       _ = run(AgentLaunch.opener, AgentLaunch.terminalArguments(script: file.path), ready, folder: nil, input: nil, limit: 10)
     }
   }
@@ -94,26 +112,27 @@ final class AgentClient {
   // MARK: Getting ready
 
   /// The CLI, the profile and the environment of a call, or why there is none.
-  private func prepare(_ settings: EngineSettings) -> Result<Ready, ActionFailure> {
+  private func prepare(_ settings: EngineSettings, forStart: Bool = false) -> Result<Ready, ActionFailure> {
     let configFolder = settings.configFolder.trimmingCharacters(in: .whitespacesAndNewlines)
     var isFolder: ObjCBool = false
     guard configFolder.hasPrefix("/"), FileManager.default.fileExists(atPath: configFolder, isDirectory: &isFolder), isFolder.boolValue else { return .failure(.noProfile) }
     let candidates = EngineLaunch.binaryCandidates(setting: settings.binary, home: NSHomeDirectory())
     guard let binary = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else { return .failure(.noCLI) }
-    let environment = AgentLaunch.environment(from: ProcessInfo.processInfo.environment, configFolder: configFolder, path: loginPath())
+    let environment = AgentLaunch.environment(from: ProcessInfo.processInfo.environment, configFolder: configFolder, path: loginPath(forStart: forStart))
     return .success(Ready(binary: binary, environment: environment, configFolder: configFolder))
   }
 
   /// His login shell's search path. A session runs the project's own checks and hooks, and
   /// those need the tools he installed. Asked once, and only when a session is first needed.
-  private func loginPath() -> String {
+  private func loginPath(forStart: Bool) -> String {
     if let searchPath { return searchPath }
+    if !forStart, let fallback { return fallback }
     let shell = getpwuid(getuid()).flatMap { $0.pointee.pw_shell }.map { String(cString: $0) } ?? "/bin/zsh"
     let base = Ready(binary: shell, environment: AgentLaunch.environment(from: ProcessInfo.processInfo.environment, configFolder: "", path: EngineLaunch.path), configFolder: "")
     let asked = run(shell, AgentLaunch.shellArguments, base, folder: nil, input: nil, limit: 8)
     let path = AgentLaunch.searchPath(in: asked.out) ?? AgentLaunch.fallbackPath(home: NSHomeDirectory())
-    // A fallback is not kept: the next start asks the shell again.
-    if AgentLaunch.searchPath(in: asked.out) != nil { searchPath = path }
+    // A fallback is kept for a list, which needs no tools of his, and asked again for a start.
+    if AgentLaunch.searchPath(in: asked.out) != nil { searchPath = path } else { fallback = path }
     return path
   }
 

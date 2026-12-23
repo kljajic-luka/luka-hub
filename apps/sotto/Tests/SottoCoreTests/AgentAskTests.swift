@@ -94,3 +94,30 @@ final class AgentAskTests: XCTestCase {
     XCTAssertNotEqual(AgentAsks.sessionName(for: "fix the test", stamp: 1), AgentAsks.sessionName(for: "fix the test", stamp: 2))
   }
 }
+
+final class AgentAskReviewTests: XCTestCase {
+  func testASentenceAboutSottoIsNotATask() {
+    for take in [
+      "Sotto can have Claude fix the failing test.",
+      "Sotto will ask Claude to review the pull request.",
+      "Sotto could get Claude to write the release notes."
+    ] {
+      XCTAssertNil(AgentAsks.find(in: take), take)
+    }
+    XCTAssertNotNil(AgentAsks.find(in: "Sotto can you have Claude fix the failing test"))
+    XCTAssertNotNil(AgentAsks.find(in: "Sotto, can you have Claude fix the failing test"))
+    XCTAssertNotNil(AgentAsks.find(in: "Sotto have Claude fix the failing test"))
+  }
+
+  func testGetNeedsTo() {
+    XCTAssertNil(AgentAsks.find(in: "Sotto, get cloud storage prices for the three regions."))
+    XCTAssertEqual(AgentAsks.find(in: "Sotto, get Claude to fix the failing test.")?.task, "fix the failing test")
+  }
+
+  func testATakeTooLongToShowInFullIsNotATask() {
+    let long = Array(repeating: "This sentence is part of a long dictation about something else.", count: 25).joined(separator: " ")
+    XCTAssertGreaterThan(long.count, AgentAsks.longestRest)
+    XCTAssertNil(AgentAsks.find(in: long + " Sotto, have Claude fix the failing test."))
+    XCTAssertNotNil(AgentAsks.find(in: "It broke after the merge. Sotto, have Claude fix the failing test."))
+  }
+}

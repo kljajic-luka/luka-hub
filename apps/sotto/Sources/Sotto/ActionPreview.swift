@@ -94,10 +94,14 @@ enum ActionPreview {
       Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { _ in
         let elapsed = Date().timeIntervalSince(began)
         note("tick")
+        #if DEBUG
+        // Only a debug build can press for him. The app in Applications is a release build:
+        // there, nothing but his own key starts a session.
         if press, !pressed, elapsed > 1.5 {
           pressed = true
           note("pressed=\(desk.pressKey())")
         }
+        #endif
         let line = desk.stateLine
         let settled = press ? pressed && elapsed > 4 && !line.contains("starting") && !line.contains(":working") : elapsed > 4
         if settled || elapsed > 240 {

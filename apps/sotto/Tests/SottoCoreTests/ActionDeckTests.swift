@@ -109,7 +109,8 @@ final class ActionDeckTests: XCTestCase {
     var (deck, _) = opened(projects: [])
     XCTAssertEqual(deck.cards.map(\.state), [.failed(.noProjects)])
     XCTAssertEqual(starts(deck.pressKey(at: 105)), [])
-    XCTAssertTrue(deck.hasKey)
+    XCTAssertEqual(starts(deck.press(card: 1, at: 105)), [])
+    XCTAssertFalse(deck.hasKey, "it cannot start anything, so the key stays with the text cards")
   }
 
   // MARK: The keys
@@ -129,10 +130,47 @@ final class ActionDeckTests: XCTestCase {
     XCTAssertEqual(starts(deck.pressKey(at: 112)).map(\.card), [2])
   }
 
+  func testAPressRightAfterAnotherCardShowedOrStartedDoesNothing() {
+    var (deck, _) = opened()
+    _ = deck.open(take: "take-2", ask: AgentAsk(task: "bump the version in Mali Ritam", rest: ""), projects: [hub, app], windowTitle: nil, stamp: 1, at: 110)
+    XCTAssertEqual(deck.pressKey(at: 110.3), [], "the new card has not been read, so the key starts nothing, not even the old card")
+    XCTAssertEqual(starts(deck.pressKey(at: 111)).map(\.card), [1])
+    XCTAssertEqual(deck.pressKey(at: 111.2), [], "a second press right after the first does not start the next card")
+    XCTAssertEqual(starts(deck.pressKey(at: 112)).map(\.card), [2])
+  }
+
+  func testOnlyOneCardSaysTheKeyIsItsOwn() {
+    var (deck, _) = opened()
+    _ = deck.open(take: "take-2", ask: AgentAsk(task: "bump the version in Mali Ritam", rest: ""), projects: [hub, app], windowTitle: nil, stamp: 1, at: 110)
+    XCTAssertEqual(deck.keyCard, 1)
+    XCTAssertEqual(deck.escapeCard(at: 111), 2)
+    let faces = deck.cards.map { ActionFace($0, at: 111, key: "Left Control", home: "/Users/test", keyed: deck.keyCard == $0.id, escapes: deck.escapeCard(at: 111) == $0.id) }
+    XCTAssertEqual(faces.map(\.keys), ["Shift + Left Control starts it", "Esc drops it"])
+  }
+
+  func testACardThatCannotStartLeavesTheKeyToTheTextCards() {
+    var asking = ActionDeck()
+    _ = asking.open(take: "t", ask: AgentAsk(task: "fix the failing test", rest: ""), projects: [hub, app], windowTitle: nil, stamp: 1, at: 100)
+    XCTAssertEqual(asking.cards.first?.state, .asking)
+    XCTAssertFalse(asking.hasKey)
+    var empty = ActionDeck()
+    _ = empty.open(take: "t", ask: AgentAsk(task: "fix the failing test", rest: ""), projects: [], windowTitle: nil, stamp: 1, at: 100)
+    XCTAssertFalse(empty.hasKey)
+  }
+
+  func testAFolderNamedInTheRestOfTheTakeCounts() {
+    var deck = ActionDeck()
+    _ = deck.open(take: "t", ask: AgentAsk(task: "fix the failing test", rest: "The one in Mali Ritam."), projects: [hub, app], windowTitle: "luka-ai-hub", stamp: 1, at: 100)
+    XCTAssertEqual(deck.cards.first?.folder, app, "what he said wins over the window")
+    var two = ActionDeck()
+    _ = two.open(take: "t", ask: AgentAsk(task: "fix the failing test in the hub", rest: "The one in Mali Ritam."), projects: [hub, app], windowTitle: nil, stamp: 1, at: 100)
+    XCTAssertEqual(two.cards.first?.state, .asking, "two folders in one take: the card asks")
+  }
+
   func testEscIsTheCardsKeyForAWhileOnly() {
     var (deck, _) = opened()
-    XCTAssertTrue(deck.escapes(deck.cards[0], at: 114.9))
-    XCTAssertFalse(deck.escapes(deck.cards[0], at: 115))
+    XCTAssertEqual(deck.escapeCard(at: 114.9), 1)
+    XCTAssertNil(deck.escapeCard(at: 115))
     XCTAssertEqual(deck.escape(at: 115), [], "after that, Esc belongs to the app in front")
     XCTAssertEqual(deck.cards.count, 1)
     let card = deck.cards[0]

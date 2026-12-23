@@ -28,7 +28,7 @@ final class AgentProjectsTests: XCTestCase {
     XCTAssertEqual(match("bump the version in MaliRitam", both), .spoken(app))
     XCTAssertEqual(match("bump the Mali Ritam version", both), .spoken(app))
     XCTAssertEqual(match("fix the luka ai hub tests", both), .spoken(hub))
-    XCTAssertEqual(match("add a test for our hub", both), .spoken(hub))
+    XCTAssertEqual(match("add a test for our hub", both), .unclear, "\"for\" names who it is for as often as where")
   }
 
   func testAWordThatIsNotSaidAsAPlaceNamesNothing() {
@@ -68,5 +68,21 @@ final class AgentProjectsTests: XCTestCase {
     XCTAssertEqual(AgentProjects.short("/Users/someone/projects/luka-ai-hub", home: "/Users/someone"), "~/projects/luka-ai-hub")
     XCTAssertEqual(AgentProjects.short("/Users/someone", home: "/Users/someone"), "~")
     XCTAssertEqual(AgentProjects.short("/Users/someonelse/x", home: "/Users/someone"), "/Users/someonelse/x")
+  }
+}
+
+final class AgentProjectsReviewTests: XCTestCase {
+  private let hub = AgentProject(path: "/Users/test/projects/luka-ai-hub")
+  private let notes = AgentProject(path: "/Users/test/notes")
+
+  func testAWordAboutSomethingElseNamesNoFolder() {
+    XCTAssertEqual(AgentProjects.match(task: "write a note for Luka about the release", windowTitle: nil, projects: [hub, notes]), .unclear)
+    XCTAssertEqual(AgentProjects.match(task: "send the summary to the hub team", windowTitle: nil, projects: [hub, notes]), .unclear)
+    XCTAssertEqual(AgentProjects.match(task: "tidy up my notes about the launch", windowTitle: nil, projects: [hub, notes]), .unclear, "a folder of one word has to be said as a place")
+  }
+
+  func testAFolderOfOneWordSaidAsAPlace() {
+    XCTAssertEqual(AgentProjects.match(task: "fix the links in notes", windowTitle: nil, projects: [hub, notes]), .spoken(notes))
+    XCTAssertEqual(AgentProjects.match(task: "fix the links", windowTitle: "notes — index.md", projects: [hub, notes]), .window(notes))
   }
 }

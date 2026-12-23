@@ -45,7 +45,7 @@ final class AgentBookTests: XCTestCase {
 
   func testASessionRemovedByHandLeaves() {
     var book = book()
-    _ = book.merge([session("5d727d85", .working)], at: start.addingTimeInterval(90))
+    for step in 0..<AgentBook.goneAfter { _ = book.merge([session("5d727d85", .working)], at: start.addingTimeInterval(90 + Double(step))) }
     XCTAssertEqual(book.entries.map(\.id), ["5d727d85"])
   }
 
@@ -79,5 +79,21 @@ final class AgentBookTests: XCTestCase {
     _ = book.merge([session("da889c3b", .needsYou), session("5d727d85", .working)], at: start.addingTimeInterval(90))
     let again = try JSONDecoder().decode(AgentBook.self, from: JSONEncoder().encode(book))
     XCTAssertEqual(again, book)
+  }
+}
+
+final class AgentBookReviewTests: XCTestCase {
+  func testOneEmptyListDoesNotEmptyTheBook() {
+    var book = AgentBook()
+    let start = Date(timeIntervalSince1970: 1_000)
+    book.add(id: "0a1b2c3d", name: "sotto-fix-test-abc", project: "hub", at: start)
+    XCTAssertEqual(book.merge([], at: start.addingTimeInterval(10)), [])
+    XCTAssertEqual(book.entries.count, 1, "another profile or a starting service gives an empty list too")
+    XCTAssertEqual(book.merge([], at: start.addingTimeInterval(20)), [])
+    XCTAssertEqual(book.entries.count, 1)
+    _ = book.merge([AgentSession(id: "0a1b2c3d", name: "sotto-fix-test-abc", state: .working)], at: start.addingTimeInterval(30))
+    XCTAssertNil(book.entries.first?.missed, "seen again: the count starts over")
+    for step in 0..<AgentBook.goneAfter { _ = book.merge([], at: start.addingTimeInterval(40 + Double(step))) }
+    XCTAssertEqual(book.entries, [], "gone from three lists in a row: removed by hand")
   }
 }

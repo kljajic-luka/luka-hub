@@ -35,6 +35,12 @@ public enum AgentAsks {
   static let linking: Set<String> = ["that", "to", "which", "and", "for"]
   /// Words a direction may open with before it gets to its verb.
   static let openers: Set<String> = ["please", "can", "could", "would", "will", "you", "just", "now", "also", "kindly", "go", "and"]
+  /// With no comma after the name, these make a sentence about Sotto and not one to it.
+  static let aboutSotto: Set<String> = ["can", "could", "would", "will", "should", "may", "might", "must", "is", "was", "has", "had", "does", "did", "cannot", "can't", "won't"]
+  /// The longest task and the longest rest a card can show in full. A longer take is not a
+  /// task: what the card cannot show is never sent.
+  public static let longestTask = 400
+  public static let longestRest = 1200
   /// After "have Claude" these do not start a piece of work: "have Claude is", "have Claude's".
   static let notWork: Set<String> = ["is", "was", "has", "had", "are", "were", "will", "would", "should", "could", "can", "be", "been", "and", "or", "in", "on", "as"]
 
@@ -55,7 +61,9 @@ public enum AgentAsks {
       task = found
     }
     guard let task else { return nil }
-    return AgentAsk(task: task, rest: rest.joined(separator: " "))
+    let others = rest.joined(separator: " ")
+    guard task.count <= longestTask, others.count <= longestRest else { return nil }
+    return AgentAsk(task: task, rest: others)
   }
 
   /// What follows the name when the sentence starts with it, or nil when it does not.
@@ -66,7 +74,14 @@ public enum AgentAsks {
     let rest = start.dropFirst(word.count)
     // "Sotto's card", "Sotto2": a longer word that only begins with the name.
     guard let next = rest.first, next == "," || next == ":" || next.isWhitespace else { return nil }
-    return rest.drop { $0 == "," || $0 == ":" || $0.isWhitespace }.trimmingCharacters(in: .whitespaces)
+    let said = rest.drop { $0 == "," || $0 == ":" || $0.isWhitespace }.trimmingCharacters(in: .whitespaces)
+    // "Sotto can have Claude fix it" is a sentence about Sotto. "Sotto, can you ..." and
+    // "Sotto can you ..." are said to it.
+    if next.isWhitespace {
+      let words = said.split(whereSeparator: { $0.isWhitespace }).prefix(2).map { $0.lowercased() }
+      if let first = words.first, aboutSotto.contains(first), words.count < 2 || words[1] != "you" { return nil }
+    }
+    return said
   }
 
   /// The work in what was said to Sotto, or nil when it does not hand work to an agent.
@@ -79,7 +94,8 @@ public enum AgentAsks {
 
     var from: Int?
     if handing.contains(words[at]) || telling.contains(words[at]) {
-      let needsTo = telling.contains(words[at])
+      // "Get Claude to fix it". Without "to", "get cloud storage prices" is not a task.
+      let needsTo = telling.contains(words[at]) || words[at] == "get"
       var next = at + 1
       guard next < words.count, agentNames.contains(words[next]) else { return nil }
       next += 1

@@ -111,7 +111,7 @@ public struct ActionDeck {
   public mutating func open(take: String, ask: AgentAsk, projects: [AgentProject], windowTitle: String?, stamp: Int, at now: TimeInterval) -> [ActionEffect] {
     var folder: AgentProject?
     var from: FolderSource?
-    switch AgentProjects.match(task: ask.task, windowTitle: windowTitle, projects: projects) {
+    switch AgentProjects.match(task: ask.task, rest: ask.rest, windowTitle: windowTitle, projects: projects) {
     case .spoken(let project): (folder, from) = (project, .spoken)
     case .window(let project): (folder, from) = (project, .window)
     case .unclear: break
@@ -133,12 +133,25 @@ public struct ActionDeck {
 
   /// A card is on screen that the key belongs to. Shift plus the key then never lands text:
   /// with a card that starts something in view, a press is about that card or about nothing.
-  public var hasKey: Bool { cards.contains(where: \.isPending) }
+  public var hasKey: Bool { keyCard != nil }
 
-  /// Shift plus the key: the oldest card that is ready for it.
+  /// The card Shift plus the key is about: the oldest one a press can start. A card that
+  /// asks for a folder, or has none to offer, leaves the key to the text cards.
+  public var keyCard: Int? { cards.first(where: Self.canStart)?.id }
+
+  static func canStart(_ card: ActionCard) -> Bool {
+    switch card.state {
+    case .waiting: return card.folder != nil
+    case .failed(let failure): return failure != .noProjects && card.folder != nil
+    case .asking, .starting: return false
+    }
+  }
+
+  /// Shift plus the key. It does nothing for a moment after any card showed or changed: a
+  /// second press right after the first, or a press as a new card arrives, starts nothing.
   public mutating func pressKey(at now: TimeInterval) -> [ActionEffect] {
-    guard let card = cards.first(where: \.isPending) else { return [] }
-    return press(card: card.id, at: now)
+    guard let card = keyCard, let newest = cards.map(\.shownAt).max(), now >= newest + Self.readFor else { return [] }
+    return press(card: card, at: now)
   }
 
   /// The key, or the card's own button.
@@ -180,9 +193,9 @@ public struct ActionDeck {
     return drop(card: card.id)
   }
 
-  /// Whether Esc would drop this card now.
-  public func escapes(_ card: ActionCard, at now: TimeInterval) -> Bool {
-    card.isPending && now < card.shownAt + Self.escapeFor
+  /// The card Esc would drop now.
+  public func escapeCard(at now: TimeInterval) -> Int? {
+    cards.last(where: { $0.isPending && now < $0.shownAt + Self.escapeFor })?.id
   }
 
   // MARK: What became of a start
@@ -198,7 +211,7 @@ public struct ActionDeck {
     guard let index = cards.firstIndex(where: { $0.id == id }), cards[index].state == .starting else { return [] }
     cards[index].state = .failed(failure)
     cards[index].shownAt = now
-    return [.announce("\(failure.title). Nothing was started.")]
+    return [.announce(failure == .unclear ? "\(failure.title)." : "\(failure.title). Nothing was started.")]
   }
 
   // MARK: Time
@@ -234,10 +247,13 @@ public struct ActionFace: Equatable {
   public let canPress: Bool
   public let busy: Bool
 
-  public init(_ card: ActionCard, at now: TimeInterval, key: String, home: String) {
+  /// - Parameters:
+  ///   - keyed: the key is about this card. With two cards, only one of them says so.
+  ///   - escapes: Esc would drop this card.
+  public init(_ card: ActionCard, at now: TimeInterval, key: String, home: String, keyed: Bool = true, escapes: Bool = true) {
     folder = card.folder.map { AgentProjects.short($0.path, home: home) }
     folderNote = card.folderFrom?.note
-    let esc = now < card.shownAt + ActionDeck.escapeFor ? " · Esc drops it" : ""
+    let esc = escapes && now < card.shownAt + ActionDeck.escapeFor ? " · Esc drops it" : ""
     switch card.state {
     case .asking:
       title = "Which project?"
@@ -250,7 +266,7 @@ public struct ActionFace: Equatable {
       title = "Start a Claude session?"
       attention = false
       hint = nil
-      keys = "Shift + \(key) starts it\(esc)"
+      keys = keyed ? "Shift + \(key) starts it\(esc)" : esc.isEmpty ? nil : "Esc drops it"
       canPress = true
       busy = false
     case .starting:
@@ -265,7 +281,7 @@ public struct ActionFace: Equatable {
       attention = true
       hint = failure.hint
       canPress = failure != .noProjects && card.folder != nil
-      keys = canPress ? "Shift + \(key) tries again\(esc)" : esc.isEmpty ? nil : "Esc drops it"
+      keys = canPress && keyed ? "Shift + \(key) tries again\(esc)" : esc.isEmpty ? nil : "Esc drops it"
       busy = false
     }
   }

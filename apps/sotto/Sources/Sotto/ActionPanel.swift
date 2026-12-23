@@ -23,6 +23,9 @@ final class ActionStackModel: ObservableObject {
   @Published var now: TimeInterval = 0
   /// The key's name, for the card's last line.
   @Published var key = ""
+  /// The card Shift plus the key is about, and the one Esc would drop.
+  @Published var keyCard: Int?
+  @Published var escapeCard: Int?
 
   var press: (Int) -> Void = { _ in }
   var drop: (Int) -> Void = { _ in }
@@ -65,7 +68,6 @@ private struct ActionCardView: View {
         .font(.system(size: 12))
         .foregroundStyle(Tone.text)
         .lineSpacing(2.5)
-        .lineLimit(8)
         .fixedSize(horizontal: false, vertical: true)
         .padding(.vertical, 8)
         .accessibilityLabel("The task: \(card.task)")
@@ -74,7 +76,6 @@ private struct ActionCardView: View {
           .font(.system(size: 11))
           .foregroundStyle(Tone.row)
           .lineSpacing(2)
-          .lineLimit(5)
           .fixedSize(horizontal: false, vertical: true)
           .padding(.bottom, 8)
           .accessibilityLabel("Sent with it: \(card.rest)")
@@ -178,7 +179,7 @@ struct ActionStackView: View {
   var body: some View {
     VStack(spacing: 5) {
       ForEach(model.cards) { card in
-        ActionCardView(card: card, face: ActionFace(card, at: model.now, key: model.key, home: NSHomeDirectory()), model: model)
+        ActionCardView(card: card, face: ActionFace(card, at: model.now, key: model.key, home: NSHomeDirectory(), keyed: model.keyCard == card.id, escapes: model.escapeCard == card.id), model: model)
       }
     }
     .padding(2)
@@ -220,9 +221,11 @@ final class ActionPanel {
   }
 
   /// Shows these cards. `above` is the frame of the rewrite cards when they show: these go under them.
-  func show(_ cards: [ActionCard], now: TimeInterval, key: String, above: CGRect?) {
+  func show(_ cards: [ActionCard], now: TimeInterval, key: String, keyCard: Int?, escapeCard: Int?, above: CGRect?) {
     model.now = now
     model.key = key
+    model.keyCard = keyCard
+    model.escapeCard = escapeCard
     model.cards = cards
     guard !cards.isEmpty else {
       if panel.isVisible { panel.orderOut(nil) }

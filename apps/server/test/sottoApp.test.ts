@@ -329,6 +329,10 @@ describe("Sotto: nothing beyond typing starts without the press (ADR 0085 decisi
     hold("an asking card is not started", press.includes('case .asking: return [.announce("Pick the project first.")]'));
     hold("a card on its way is not started again", press.includes("case .starting: return []"));
     hold("a press too soon to have been read starts nothing", press.includes("guard now >= card.shownAt + Self.readFor, let folder = card.folder else { return [] }"));
+    hold("the read window is not zero", deck.includes("public static let readFor: TimeInterval = 0.7\n"));
+    hold("the key waits for the newest card to be read", deck.includes("guard let card = keyCard, let newest = cards.map(\\.shownAt).max(), now >= newest + Self.readFor else { return [] }\n    return press(card: card, at: now)"));
+    hold("a picked folder is read before it can start", /cards\[index\]\.state = \.waiting\n    cards\[index\]\.shownAt = now/.test(deck));
+    hold("the desk presses in one place", (desk.match(/pressKey\(/g) ?? []).length === 2 && desk.includes("func pressKey() -> Bool {\n    guard deck.hasKey else { return false }\n    run(deck.pressKey(at: now))"));
     hold("time starts nothing", !/startAgent|AgentTicket/.test(deck.slice(deck.indexOf("public mutating func tick("), deck.indexOf("public struct ActionFace"))));
     hold("opening starts nothing", !/startAgent|AgentTicket/.test(deck.slice(deck.indexOf("public mutating func open("), deck.indexOf("public var hasKey"))));
     hold("the key reaches the desk in one place", (app.match(/actions\.pressKey\(\)/g) ?? []).length === 1 && app.includes("case .landCard:\n        \n        if !actions.pressKey() { run(deck.landKey()) }"));
@@ -345,6 +349,7 @@ describe("Sotto: nothing beyond typing starts without the press (ADR 0085 decisi
     hold("the mode is auto", launch.includes('public static let permissionMode = "auto"\n') && launch.includes('return ["--bg", "--name", name, "--worktree", name, "--permission-mode", permissionMode]\n'));
     hold("a name is checked before it is an argument", launch.includes("guard isName(name) else { return nil }\n"));
     hold("only the Claude login starts a session", launch.includes('return fields["authMethod"] as? String == "claude.ai" ? nil : .paidKey\n'));
+    hold("no key is among the inherited variables", launch.includes('public static let inherited = EngineLaunch.inherited + ["SSH_AUTH_SOCK"]\n'));
     hold("the environment copies named variables only", launch.includes("for name in inherited {\n      if let value = base[name], !value.isEmpty { env[name] = value }\n    }\n    env[\"PATH\"] = path\n    env[\"CLAUDE_CONFIG_DIR\"] = configFolder\n    return env"));
     return broken;
   };
@@ -377,6 +382,12 @@ describe("Sotto: nothing beyond typing starts without the press (ADR 0085 decisi
       ["deck4", pressRules(app, desk, plant(deck, "case .starting: return []", "case .starting: break"), client, launch).join()],
       ["deck5", pressRules(app, desk, plant(deck, "prompt: card.prompt, folder: folder.path", "prompt: card.prompt + card.rest, folder: folder.path"), client, launch).join()],
       ["deck6", pressRules(app, desk, plant(deck, "\n  init(card: Int, prompt: String, folder: String, name: String)", "\n  public init(card: Int, prompt: String, folder: String, name: String)"), client, launch).join()],
+      ["deck7", pressRules(app, desk, plant(deck, "readFor: TimeInterval = 0.7", "readFor: TimeInterval = 0"), client, launch).join()],
+      ["deck8", pressRules(app, desk, plant(deck, ", let newest = cards.map(\\.shownAt).max(), now >= newest + Self.readFor else", " else"), client, launch).join()],
+      ["deck9", pressRules(app, desk, plant(deck, "cards[index].state = .waiting\n    cards[index].shownAt = now", "cards[index].state = .waiting"), client, launch).join()],
+      // The desk presses for him: when the clock ticks, or when he picks a folder.
+      ["desk", pressRules(app, plant(desk, "let effects = self.deck.tick(at: self.now)\n", "let effects = self.deck.tick(at: self.now)\n        _ = self.pressKey()\n"), deck, client, launch).join()],
+      ["desk2", pressRules(app, plant(desk, "self.deck.pick(card: card, folder: folder, at: self.now)\n", "self.deck.pick(card: card, folder: folder, at: self.now)\n      self.run(self.deck.pressKey(at: self.now + 1))\n"), deck, client, launch).join()],
       // The client adds a flag, sends something else, or skips the sign-in check.
       ["client", pressRules(app, desk, deck, plant(client, "process.arguments = arguments\n", 'process.arguments = arguments + ["--dangerously-skip-permissions"]\n'), launch).join()],
       ["client2", pressRules(app, desk, deck, plant(client, "input: ticket.prompt", "input: ticket.prompt + extra"), launch).join()],
@@ -387,6 +398,7 @@ describe("Sotto: nothing beyond typing starts without the press (ADR 0085 decisi
       ["launch2", pressRules(app, desk, deck, client, plant(launch, '"--permission-mode", permissionMode]', '"--permission-mode", permissionMode, "--dangerously-skip-permissions"]')).join()],
       ["launch3", pressRules(app, desk, deck, client, plant(launch, "guard isName(name) else { return nil }\n", "")).join()],
       ["launch4", pressRules(app, desk, deck, client, plant(launch, '== "claude.ai" ? nil : .paidKey', '== "claude.ai" ? nil : nil')).join()],
+      ["launch6", pressRules(app, desk, deck, client, plant(launch, 'EngineLaunch.inherited + ["SSH_AUTH_SOCK"]', 'EngineLaunch.inherited + ["SSH_AUTH_SOCK", "ANTHROPIC_API_KEY"]')).join()],
       ["launch5", pressRules(app, desk, deck, client, plant(launch, "for name in inherited {\n      if let value = base[name], !value.isEmpty { env[name] = value }\n    }", "var env = base")).join()],
     ];
     for (const [name, broken] of plants) expect(broken, name).not.toBe("");
@@ -410,7 +422,11 @@ describe("Sotto: nothing beyond typing starts without the press (ADR 0085 decisi
     const client = read("Sotto", "AgentClient.swift");
     // One place builds a process, and its program is the CLI, the login shell or the opener.
     expect(client.match(/\bProcess\(\)/g)).toHaveLength(1);
-    expect(client.match(/\brun\((?!_ )([^,\n]+),/g)?.map((call) => call.slice(4, -1)).sort()).toEqual(["AgentLaunch.opener", "ready.binary", "ready.binary", "ready.binary", "ready.binary", "shell"]);
+    expect(client.match(/\brun\((?!_ )([^,\n]+),/g)?.map((call) => call.slice(4, -1)).sort()).toEqual(["AgentLaunch.opener", "ready.binary", "ready.binary", "ready.binary", "shell"]);
+    // The press of the self-test is not in the app Luka runs: a release build has no such code.
+    const preview = read("Sotto", "ActionPreview.swift");
+    expect(preview.match(/pressKey\(\)/g)).toHaveLength(1);
+    expect(preview).toMatch(/#if DEBUG\n(?:(?!#endif)[\s\S])*desk\.pressKey\(\)(?:(?!#if)[\s\S])*#endif/);
     const launch = read("SottoCore", "AgentLaunch.swift");
     expect(launch).toContain('public static let opener = "/usr/bin/open"');
     expect(launch).toContain('["-a", "Terminal", script]');
@@ -421,13 +437,34 @@ describe("Sotto: nothing beyond typing starts without the press (ADR 0085 decisi
 
   it("lists only the sessions Sotto started, and asks the CLI only while one works or the menu is open", () => {
     const book = read("SottoCore", "AgentBook.swift");
-    expect(book).toContain("guard let session = byID[entry.id] else { return nil }");
+    // An id the CLI does not list is never added, and one that stays gone leaves.
+    expect(book).toContain("return (absent.missed ?? 0) >= Self.goneAfter ? nil : absent");
+    expect(book).not.toMatch(/entries\.append\((?!AgentEntry\(id: id, name: name, project: project)/);
     const desk = read("Sotto", "ActionDesk.swift");
     // Planted: `self.askSoon(after: 10)` without the two conditions polls for ever.
-    expect(desk).toContain("if self.menuOpen { self.askSoon(after: 3) } else if self.book.hasWork { self.askSoon(after: 10) }");
+    expect(desk).toContain("if self.menuOpen { self.askSoon(after: max(3, self.unanswered == 0 ? 3 : wait)) } else if self.book.hasWork { self.askSoon(after: wait) }");
+    // A CLI that gives no list is asked less often each time, up to five minutes apart.
+    expect(desk).toContain("let wait = min(300, 10 * pow(2, Double(min(self.unanswered, 5))))");
+    expect(desk).toContain("if !book.hasWork {\n      poll?.invalidate()");
     expect(desk.match(/askSoon\(after:/g)).toHaveLength(4);
     expect(desk).toContain("if book.hasWork { askSoon(after: 2) }");
     expect(desk).toContain("guard !asking, !book.entries.isEmpty else { return }");
+  });
+
+  it("keeps a take on this Mac before it drops an action card, and shows all of what a session is told", () => {
+    const app = read("Sotto", "App.swift");
+    const handle = app.slice(app.indexOf("private func handle(_ event: GestureEvent)"), app.indexOf("private func apply("));
+    // Planted: `actions.escape()` first would send a rewrite he meant to keep here.
+    expect(handle.indexOf("deck.escape(at: now)")).toBeGreaterThan(0);
+    expect(handle.indexOf("deck.escape(at: now)")).toBeLessThan(handle.indexOf("gesture.handle(event, at: now)"));
+    expect(handle.indexOf("gesture.handle(event, at: now)")).toBeLessThan(handle.indexOf("actions.escape()"));
+    // The card cuts nothing off: what it cannot show in full is never a task.
+    const panel = read("Sotto", "ActionPanel.swift");
+    const words = panel.slice(panel.indexOf("Text(card.task)"), panel.indexOf("if card.state == .asking"));
+    expect(words).toContain("Text(card.rest)");
+    expect(words).not.toContain("lineLimit(");
+    const ask = read("SottoCore", "AgentAsk.swift");
+    expect(ask).toContain("guard task.count <= longestTask, others.count <= longestRest else { return nil }");
   });
 
   it("keeps the window's title and the task out of every file it writes", () => {

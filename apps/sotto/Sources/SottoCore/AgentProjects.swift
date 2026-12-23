@@ -28,7 +28,7 @@ public enum FolderMatch: Equatable {
 /// Matches a task to one of the folders Luka picked (the kickoff: "Never guess a folder").
 public enum AgentProjects {
   /// "In the hub", "on the hub": the word after one of these names a place.
-  static let placing: Set<String> = ["in", "on", "inside", "into", "for", "at", "to", "of"]
+  static let placing: Set<String> = ["in", "on", "inside", "into"]
   /// "The hub repo": the word before one of these names a place.
   static let placeWords: Set<String> = ["repo", "repository", "project", "folder", "app", "codebase", "checkout"]
   static let skipped: Set<String> = ["the", "my", "our", "this"]
@@ -66,6 +66,9 @@ public enum AgentProjects {
   /// name written as one word or as two ("Mali Ritam" for MaliRitam).
   static func namesInFull(_ words: [String], _ project: AgentProject) -> Bool {
     let name = project.words
+    // A name of one word ("notes") is a word he may say about anything. It has to be said
+    // as a place.
+    guard name.count > 1 else { return false }
     if holds(words, run: name) { return true }
     let squeezed = name.joined()
     guard squeezed.count >= 3 else { return false }
@@ -87,15 +90,22 @@ public enum AgentProjects {
     return false
   }
 
-  public static func match(task: String, windowTitle: String?, projects: [AgentProject]) -> FolderMatch {
-    let said = words(of: task)
-    let spoken = projects.filter { namesInFull(said, $0) || namesAsPlace(said, $0, among: projects) }
+  /// `rest` is what else he said in the take: a folder named there counts, and one that
+  /// differs from the task's makes it unclear.
+  public static func match(task: String, rest: String = "", windowTitle: String?, projects: [AgentProject]) -> FolderMatch {
+    let spoken = projects.filter { project in
+      [task, rest].contains { text in
+        let said = words(of: text)
+        return namesInFull(said, project) || namesAsPlace(said, project, among: projects)
+      }
+    }
     if spoken.count == 1 { return .spoken(spoken[0]) }
     // Two were named: asking is the only honest answer, whatever the window says.
     if spoken.count > 1 { return .unclear }
     guard let windowTitle else { return .unclear }
+    // A window's title is the folder's name as it is written, so one word is enough there.
     let title = words(of: windowTitle)
-    let shown = projects.filter { namesInFull(title, $0) }
+    let shown = projects.filter { holds(title, run: $0.words) || namesInFull(title, $0) }
     return shown.count == 1 ? .window(shown[0]) : .unclear
   }
 

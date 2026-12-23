@@ -25,7 +25,7 @@ public enum ActionFailure: Error, Equatable {
     case .notSignedIn: return "Claude is not signed in"
     case .notTrusted: return "Open this folder in Claude once"
     case .noFolder: return "The folder is not there"
-    case .unclear: return "The session did not start"
+    case .unclear: return "Sotto cannot tell whether it started"
     }
   }
 
@@ -36,7 +36,7 @@ public enum ActionFailure: Error, Equatable {
     case .noProfile: return "In Sotto's menu, at the bottom."
     case .notTrusted: return "Run claude in it in a terminal and accept the folder. Then press again."
     case .paidKey: return "Sotto starts sessions on the Claude login only."
-    case .unclear: return "Nothing was started. Press again to try once more."
+    case .unclear: return "Look in Sotto's menu. A second press checks first and never starts it twice."
     case .noCLI, .notSignedIn, .noFolder: return nil
     }
   }

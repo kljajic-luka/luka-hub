@@ -19,6 +19,8 @@ final class ActionDesk: NSObject {
   /// Asks the CLI how the sessions stand. It runs only while one works or the menu is open.
   private var poll: Timer?
   private var asking = false
+  /// How many times in a row the CLI gave no list.
+  private var unanswered = 0
   private var menuOpen = false
   private var rows: [String: NSMenuItem] = [:]
   /// When each card's take ended, to log how long the press took.
@@ -151,7 +153,7 @@ final class ActionDesk: NSObject {
   }
 
   private func sync() {
-    panel.show(deck.cards, now: now, key: Settings.key.label, above: cardsFrame())
+    panel.show(deck.cards, now: now, key: Settings.key.label, keyCard: deck.keyCard, escapeCard: deck.escapeCard(at: now), above: cardsFrame())
     if deck.cards.isEmpty {
       clock?.invalidate()
       clock = nil
@@ -168,12 +170,17 @@ final class ActionDesk: NSObject {
 
   private func save() {
     try? FileManager.default.createDirectory(at: bookFile.deletingLastPathComponent(), withIntermediateDirectories: true)
-    if let data = try? JSONEncoder().encode(book) { try? data.write(to: bookFile, options: .atomic) }
+    guard let data = try? JSONEncoder().encode(book), (try? data.write(to: bookFile, options: .atomic)) != nil else { return }
+    // Session names are made of his words. The file is his alone.
+    try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: bookFile.path)
   }
 
   private func askSoon(after delay: TimeInterval) {
     poll?.invalidate()
-    poll = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in self?.ask() }
+    let timer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in self?.ask() }
+    // In the common modes, so it also fires while the menu is open.
+    RunLoop.main.add(timer, forMode: .common)
+    poll = timer
   }
 
   /// Asks the CLI how Sotto's sessions stand, and again later only while one of them works
@@ -184,6 +191,7 @@ final class ActionDesk: NSObject {
     agents.list(settings: Settings.engine) { [weak self] sessions in
       guard let self else { return }
       self.asking = false
+      self.unanswered = sessions == nil ? self.unanswered + 1 : 0
       if let sessions {
         let news = self.book.merge(sessions, at: Date())
         self.save()
@@ -194,7 +202,9 @@ final class ActionDesk: NSObject {
         }
         for entry in self.book.entries { self.rows[entry.id]?.title = AgentBook.title(of: entry) }
       }
-      if self.menuOpen { self.askSoon(after: 3) } else if self.book.hasWork { self.askSoon(after: 10) }
+      // A CLI that does not answer is asked less and less often, never every few seconds for ever.
+      let wait = min(300, 10 * pow(2, Double(min(self.unanswered, 5))))
+      if self.menuOpen { self.askSoon(after: max(3, self.unanswered == 0 ? 3 : wait)) } else if self.book.hasWork { self.askSoon(after: wait) }
     }
   }
 
@@ -239,6 +249,11 @@ final class ActionDesk: NSObject {
   func menuClosed() {
     menuOpen = false
     rows = [:]
+    // With the menu closed and nothing working, Sotto asks nothing.
+    if !book.hasWork {
+      poll?.invalidate()
+      poll = nil
+    }
   }
 
   @objc private func openSession(_ sender: NSMenuItem) {
