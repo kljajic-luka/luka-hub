@@ -22,6 +22,7 @@ Accepted 2026-12-22 by Luka in the first build session with Claude Code (eight i
 10. **Takes stay in Sotto's own folder and do not go to the hub's vault.** One copy of private audio, and Sotto works without the hub. This replaces the line in 0083's boundaries.
 11. **A microphone that sends nothing says so.** A take with no sound at all, not even the room, ends after 2.5 seconds with one line and is counted apart from an accidental tap.
 12. **The menu offers only what was measured.** For Sotto's model, that is the models that passed the golden set on the prompt in the code (`ops/sotto/golden-models.json`, held by a test). Today that is Sonnet 5.6 alone: Haiku 5.5 passed 11 of 15 and Opus 5.6 passed 13, with 14 needed. One run each. For speech there is one model until the bake-off measures another.
+13. **No waiting before building on.** The three days of use that would close slice 02 are dropped (Luka, 2026-12-23), and so is the plan's rule that acting beyond the text field waits for the 14-day gate. The report keeps counting beside the work. The gate still decides only whether Sotto becomes a product of its own (0083 decision 13).
 
 ## Measured on the Mac mini (Apple M6, 16 GB)
 

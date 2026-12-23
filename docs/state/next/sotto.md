@@ -1,3 +1,3 @@
-Sotto: close slice 02 once Luka has three days of use: read `npm run sotto:report`, fix what it shows, then slice 05, engines by name (kickoff still to write, high effort). The gate needs 14 full days in the same report.
+Sotto: plan the ambitious MVP with Luka and write its first kickoff: words he takes back while talking, what is on screen, work handed to agents, his connectors, the iPhone.
 
-Open from slices 02 to 04, all need Luka and a microphone on the Mac mini: new recordings of the directions, because the rule that passes the hearing test was written on the old ones; a rewrite landed by his own voice; a look-up landed while he dictates another take; and the AirPods switching to their microphone in the middle of a take, which the fix for the empty takes was not tried on.
+Not verified from slices 02 to 04, all need Luka and a microphone on the Mac mini: new recordings of the directions, because the rule that passes the hearing test was written on the old ones; a rewrite landed by his own voice; a second take dictated while a look-up runs; and the AirPods switching to their microphone in the middle of a take.

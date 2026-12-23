@@ -1,1 +1,0 @@
-Luka: use Sotto instead of the old dictation app for three days (hold Left Control to talk, tap it for hands-free, Esc cancels; the key, sounds and start at login are in its menu). Quit Sotto from its menu bar icon to go back. Slice 02 of Sotto closes on how that went.
