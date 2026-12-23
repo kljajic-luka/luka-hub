@@ -84,14 +84,22 @@ public struct TakeRecord: Codable, Equatable, Sendable {
   public var numbersOnly: Bool?
 
   // A take that asks Sotto to do something (ADR 0085). Fixed words and times, never his words.
-  /// "agent" when the take opened a card that can start a session.
+  /// "agent" when the take opened a card that can start a session, "connector" when it asked
+  /// for his mail, calendar or files.
   public var action: String?
-  /// How the card left: "started", "dropped" or "expired".
+  /// How the card left: "started", "dropped" or "expired", and for a connector card also
+  /// "kept", "answered", "landed", "sent", "drafted", "added" or "failed".
   public var actionOutcome: String?
   /// Milliseconds from the end of the take to the card leaving.
   public var actionMs: Int?
   /// Why a start failed: a short fixed word such as "notTrusted".
   public var actionFailure: String?
+  /// How many calls a connector run made that only read.
+  public var actionReads: Int?
+  /// How many calls Sotto refused in that run.
+  public var actionRefused: Int?
+  /// The card had an amber line: an address he did not say, or an account Sotto does not know.
+  public var actionAmber: Bool?
 
   public init(id: String, createdAt: Date, seconds: Double, mode: TakeMode, outcome: TakeOutcome = .recorded) {
     self.id = id
