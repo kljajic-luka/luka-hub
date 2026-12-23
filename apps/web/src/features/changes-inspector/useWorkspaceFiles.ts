@@ -11,6 +11,7 @@ import type { ActiveThreadRun } from "../../utils/threadSessions.ts";
 import { createOpenGate, filesInScope, scopeKey } from "../../utils/fileScope.ts";
 import type { InspectorView } from "../../utils/inspectorPrefs.ts";
 import { captureReturnPoint, consumeReplyClick, type InspectorItemTarget, type InspectorReturnPoint } from "../../utils/inspectorSource.ts";
+import type { FromWall } from "../../shared/types/stage.ts";
 import type { ReplyOpenOrigin } from "./useChangesReview.ts";
 
 type ReplyClick = ReturnType<typeof consumeReplyClick>;
@@ -40,13 +41,15 @@ export interface UseWorkspaceFilesInputs {
   setFromReply?: (value: SetStateAction<boolean>) => void;
   returnPointRef?: RefObject<InspectorReturnPoint | null>;
   clearInspectorSource?: () => void;
+  /** The stage (ADR 0082 slice 06). It takes a file from anywhere but a sheet that lies over the page. */
+  stage?: { takes: (button: HTMLElement | null) => boolean; open: (file: RunOutputRecord, button: HTMLElement | null, wall?: FromWall) => void };
 }
 
 export function useWorkspaceFiles({
   setMarkdownFile, changesRef, openChanges, showToast, activeThreadId, filesThreadId, activeWorkspaceId,
   setPreviewOutput, setOutputs, messagesByThreadRef, updateThreadMessages, runsByThread, messagesByThread, outputs,
   inspectorLayoutMode = "sheet", inspectorOpen = false, inspectorView = "overview",
-  setInspectorItem, setInspectorItemExpanded, setTransientInspectorOpen, setFromReply, returnPointRef, clearInspectorSource
+  setInspectorItem, setInspectorItemExpanded, setTransientInspectorOpen, setFromReply, returnPointRef, clearInspectorSource, stage
 }: UseWorkspaceFilesInputs) {
   // A file opened from one thread does not stay open over another, and one still on its way
   // (the hub is checking it exists) does not open there either (ADR 0075 F40).
@@ -79,7 +82,9 @@ export function useWorkspaceFiles({
   const [gate] = useState(createOpenGate);
 
   /** The one viewer for a saved file: beside the thread on the Mac, over it on a phone. */
-  const showOutput = useCallback((out: RunOutputRecord, replyClick: ReplyClick, button?: HTMLElement) => {
+  const showOutput = useCallback((out: RunOutputRecord, replyClick: ReplyClick, button?: HTMLElement, wall?: FromWall) => {
+    const opener = button ?? replyClick?.element ?? null;
+    if (stage?.takes(opener)) return stage.open(out, opener, wall);
     if (inspectorLayoutMode !== "sheet" && replyClick && setInspectorItem) {
       openReplyItem(
         { kind: "report", output: out, workspaceId: activeWorkspaceId, threadId: activeThreadId, mode: "rendered", scrollTop: 0 },
@@ -89,7 +94,7 @@ export function useWorkspaceFiles({
       return;
     }
     setPreviewOutput(out);
-  }, [inspectorLayoutMode, activeWorkspaceId, activeThreadId, openReplyItem, setInspectorItem, setPreviewOutput]);
+  }, [inspectorLayoutMode, activeWorkspaceId, activeThreadId, openReplyItem, setInspectorItem, setPreviewOutput, stage?.takes, stage?.open]);
 
   /** A path into a run's outputs opens only what the hub saved for this thread (ADR 0082). */
   const openOutputTarget = useCallback(async (target: OutputTarget, replyClick: ReplyClick) => {
@@ -147,12 +152,12 @@ export function useWorkspaceFiles({
 
   // What opened the phone's viewer gets the focus back when it closes.
   const previewOpener = useRef<HTMLButtonElement | null>(null);
-  const openOutputPreview = useCallback(async (out: RunOutputRecord, button?: HTMLButtonElement) => {
+  const openOutputPreview = useCallback(async (out: RunOutputRecord, button?: HTMLButtonElement, wall?: FromWall) => {
     if (out.missing || out.generating) return;
     previewOpener.current = button ?? null;
     const replyClick = consumeReplyClick();
     const stillHere = gate.begin(scopeRef.current);
-    if (await outputAvailable(out.id) && stillHere(scopeRef.current)) showOutput(out, replyClick, button);
+    if (await outputAvailable(out.id) && stillHere(scopeRef.current)) showOutput(out, replyClick, button, wall);
   }, [gate, showOutput]);
   useEffect(() => {
     const missing = (event: Event) => {

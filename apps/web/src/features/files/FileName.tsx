@@ -3,7 +3,7 @@ import { Clock, FileText, Film, Image as ImageIcon, Paperclip, PanelsTopLeft, ty
 import { useContext, type ReactNode } from "react";
 import type { RunOutputRecord as Output } from "../../shared/types/messages.ts";
 import { FAMILY } from "./families.ts";
-import { InReplyContext, ThreadFilesContext } from "./filesContext.ts";
+import { InReplyContext, OpenFileContext, ThreadFilesContext } from "./filesContext.ts";
 import { namedFile } from "./placement.ts";
 import { Still } from "./Still.tsx";
 
@@ -30,6 +30,7 @@ function Tiny({ file }: { file: Output | null }) {
 export function FileName({ path, label, after, children }: { path: string; label: string; after: string; children: ReactNode }) {
   const reply = useContext(InReplyContext);
   const thread = useContext(ThreadFilesContext);
+  const onStage = useContext(OpenFileContext)?.id;
   const named = reply && namedFile(path, reply);
   if (!named) return <>{children}{after}</>;
   const { target } = named;
@@ -50,6 +51,7 @@ export function FileName({ path, label, after, children }: { path: string; label
           data-file-name={state}
           aria-label={state === "making" ? `${said}, not ready yet` : said}
           title={target?.relPath}
+          aria-current={(file && file.id === onStage) || undefined}
           onClick={(event) => (file && state === "ready" ? reply.open(file, event.currentTarget) : reply.openPath(path))}
           className="file-name"
         >

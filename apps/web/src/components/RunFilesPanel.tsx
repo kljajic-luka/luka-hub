@@ -2,33 +2,18 @@ import * as Dialog from "@radix-ui/react-dialog";
 import type { OutputTotals } from "@luka-ai-hub/core/runOutputs";
 import { X } from "lucide-react";
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { fetchOutputs, outputAvailable } from "../api.ts";
+import { outputAvailable } from "../api.ts";
+import { useRunFiles } from "../hooks/useRunFiles.ts";
 import type { RunOutputRecord as Output } from "../types.ts";
-import { OutputDelete, outputRuns } from "../utils/outputCollections.ts";
+import { OutputDelete } from "../utils/outputCollections.ts";
 import { OutputPreviewModal } from "./OutputPreviewModal.tsx";
 
-/** Every saved file of a run whose reply keeps only the ones it draws. */
-function useRunFiles(drawn: Output[], runId: string | undefined) {
-  const [all, setAll] = useState<Output[] | null>(null);
-  const [failed, setFailed] = useState(false);
-  const [attempt, setAttempt] = useState(0);
-  useEffect(() => {
-    if (!runId) return;
-    let stale = false;
-    setFailed(false);
-    fetchOutputs({ runId }).then(
-      list => { if (!stale) setAll(outputRuns(list, false)[0]?.outputs ?? []); },
-      () => { if (!stale) setFailed(true); }
-    );
-    return () => { stale = true; };
-  }, [runId, attempt]);
-  if (!runId) return { files: drawn };
-  return { files: all ?? [], loading: !all && !failed, retry: failed ? () => setAttempt(n => n + 1) : undefined };
-}
-
-/** A run's files over the thread. `children` draws the list, and `show` opens one of them here. */
-export function RunFilesPanel({ drawn, totals, label, trigger, close, children }: {
-  drawn: Output[]; totals?: OutputTotals; label: string; trigger: HTMLButtonElement | null; close: () => void;
+/**
+ * A run's files over the thread. `children` draws the list, and `show` opens one of them here.
+ * `at`: the file the reader comes back from, by its path.
+ */
+export function RunFilesPanel({ drawn, totals, label, trigger, at, close, children }: {
+  drawn: Output[]; totals?: OutputTotals; label: string; trigger: () => HTMLElement | null; at?: string | null; close: () => void;
   children: (files: Output[], show: (file: Output, button?: HTMLButtonElement) => void) => ReactNode;
 }) {
   const remove = useContext(OutputDelete);
@@ -51,6 +36,19 @@ export function RunFilesPanel({ drawn, totals, label, trigger, close, children }
     }
     return () => { request.current++; };
   }, [preview]);
+
+  const back = useRef(at);
+  useEffect(() => {
+    if (!back.current || !files.length) return;
+    // After the dialog has put the focus on its first button.
+    const frame = requestAnimationFrame(() => {
+      const row = list.current?.querySelector<HTMLElement>(`[data-output-path="${CSS.escape(back.current ?? "")}"]`);
+      back.current = null;
+      row?.scrollIntoView({ block: "center" });
+      (row?.matches("button") ? row : row?.querySelector("button"))?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [files]);
 
   async function show(file: Output, button?: HTMLButtonElement) {
     const ticket = ++request.current;

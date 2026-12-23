@@ -1,9 +1,10 @@
 import { countFamilies, folder, outputFamily, type FamilyCounts, type OutputFamily, type OutputTotals } from "@luka-ai-hub/core/runOutputs";
 import { ChevronRight } from "lucide-react";
-import { lazy, Suspense, useRef, useState } from "react";
+import { lazy, Suspense, useContext, useRef, useState } from "react";
 import type { RunOutputRecord as Output } from "../../shared/types/messages.ts";
 import { FileIcon, saysMissing } from "./FileName.tsx";
 import { Tile } from "./Figure.tsx";
+import { InReplyContext, OpenFileContext } from "./filesContext.ts";
 import { counted, FAMILIES, FAMILY, familyWords, number } from "./families.ts";
 import { boxesOf } from "./shape.ts";
 
@@ -21,17 +22,28 @@ export function LastLine({ files, totals, saved, total, kinds }: {
 }) {
   const [open, setOpen] = useState(false);
   const line = useRef<HTMLButtonElement>(null);
+  const reply = useContext(InReplyContext);
+  const stage = useContext(OpenFileContext);
+  // The wall gives way to a file on the stage. Escape there brings it back, at that file.
+  const left = useRef(false);
+  const [at, setAt] = useState<string | null>(null);
+  const show = (path: string | null) => {
+    left.current = false;
+    setAt(path);
+    setOpen(true);
+  };
+  const wall = { close: () => { left.current = true; setOpen(false); }, reopen: show };
   const label = filesLabel(saved, total);
   return (
     <>
-      <button type="button" ref={line} data-files-line aria-haspopup="dialog" aria-expanded={open} className="file-last-line" onClick={() => setOpen(true)}>
+      <button type="button" ref={line} data-files-line aria-haspopup="dialog" aria-expanded={open} className="file-last-line" onClick={() => show(null)}>
         <span className="shrink-0 font-medium text-fg">{label}</span>
         <span className="min-w-0 flex-1 truncate text-fg-3">{total === 1 && files[0] ? files[0].filename : familyWords(kinds)}</span>
         <ChevronRight aria-hidden className="h-4 w-4 shrink-0 text-fg-3" />
       </button>
       {open && <Suspense fallback={null}>
-        <RunFilesPanel drawn={files} totals={totals} label={label} trigger={line.current} close={() => setOpen(false)}>
-          {(all, show) => <Wall files={all} show={show} />}
+        <RunFilesPanel drawn={files} totals={totals} label={label} trigger={() => (left.current ? null : line.current)} at={at} close={() => setOpen(false)}>
+          {(all, here) => <Wall files={all} show={stage ? (file) => reply?.open(file, line.current ?? undefined, wall) : here} />}
         </RunFilesPanel>
       </Suspense>}
     </>

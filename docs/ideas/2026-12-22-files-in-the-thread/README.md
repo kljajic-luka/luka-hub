@@ -94,6 +94,12 @@ What slice 04 settled where the rules left room: a figure never splits a list, a
 
 What slice 05 settled: the text is no input of the row, so naming a file changes nothing there. The row shows the first 12 pictures and designs. Everything else is one box with the counts, where the first such file started. The strip never scrolls by itself. A file that is deleted closes its gap. At the end a reader who follows keeps the last words at the same height, not the bottom edge, and blank room fills what the thread lost. A failed run is stored without its words, so its files take their places twice: the focus goes along, and a motion under way ends at once.
 
+**The stage.** Slice 06 put it into the one right slot (`InspectorShell.tsx`), and in a window under 1100 px over the thread, between the title bar and the message box. `stage.ts` has the rules, `useStage.ts` keeps the open file and the keys, and `useThreadScrollLock.ts#holdInPlace` keeps the clicked picture at its height while every line above it gets another length.
+
+What slice 06 settled: the order is the reply's own, first the files it names, then the others, and it does not start over at the end. Below 800 px for the thread and the file together each gets half, and there is no edge to drag. Escape goes back one step (a question, the file, the wall it came from), also from the message box, where it closes the file before it stops a run. Close goes back to the thread. Going to a design with the arrow keys counts as opening it, so its page runs then, in the same sandbox. The inspector stays loaded under an open file, so a comment typed there is kept. Asking for the inspector closes the file. The iPhone app keeps the old preview until slice 07.
+
+Left out on purpose, because nobody had used the files yet (Luka, 2026-12-23): the dots for earlier versions and the before and after. They wait until he has used the stage. No route lists the versions yet.
+
 **Agents.** `buildTurnAugmentation` (`apps/server/src/distill.ts`) adds: link a file in the sentence about it, keep the same name for a new version, don't list files again at the end.
 
 ## Slices
@@ -107,9 +113,9 @@ One pull request each. Slices 02 to 08 sit behind one switch, `filesInReply`, of
 | 03 | **Still pictures.** Small copies, HTML posters, size and tint | Built 2026-12-22, switch off. A 22 MB design has a poster, a 3 MB picture loads as under 150 KB | No renderer passes offline: designs show their title instead |
 | 04 | **In the words.** Placement rules, file names, figures, queue, the last line and the wall | Built 2026-12-22, switch off. Every rule has a test, and nothing moves when a picture loads ([before and after](slice-04-before-after.png)) | |
 | 05 | **While it works.** The growing row, and the move into the reply | Built 2026-12-22, switch off. No box moves, no file is in two places in any frame, and a reconnect, a reload, a second window, a stop and a failure end with the same page | |
-| 06 | **The stage.** Right slot, kept place, versions, before and after | The clicked picture stays within 2 px, the draft is untouched | |
+| 06 | **The stage.** Right slot, kept place, arrow keys. Versions and before and after wait until it is used | Built 2026-12-23, switch off. The clicked picture moves 0 px on open, on resize and on close, and the draft is untouched | |
 | 07 | **iPhone.** Full size, swipe, pinch, the native message bar | Checked in the Simulator, then by Luka on his phone. Switch on | |
 | 08 | **Pick and point.** Chips and pins on the next message | One real message with a pin is understood on Claude, Codex and Antigravity | |
 | 09 | **Remove the old cards.** Old components, the switch, and the old rows in `docs/ui-spec.md` | The three old components are gone | Luka went back to the old cards in the first week |
 
-After slice 05, use it for a few days before 06. If Luka rarely opens a file any more because the reply already shows enough, make the stage smaller.
+Use 01 to 06 in the live hub for a few days before the versions and the before and after are built. If Luka rarely opens a file because the reply already shows enough, they are not needed.

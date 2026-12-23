@@ -3,7 +3,7 @@ import { useContext, useState, type CSSProperties } from "react";
 import type { RunOutputRecord as Output } from "../../shared/types/messages.ts";
 import { FileIcon } from "./FileName.tsx";
 import { FAMILY } from "./families.ts";
-import { InReplyContext } from "./filesContext.ts";
+import { InReplyContext, OpenFileContext } from "./filesContext.ts";
 import { boxesOf, type Box } from "./shape.ts";
 import { Still } from "./Still.tsx";
 
@@ -12,13 +12,14 @@ import { Still } from "./Still.tsx";
  * `picture`: the version to draw, when the file's own is not there yet.
  */
 export function Tile({ file, picture = file, loading, box, onOpen }: { file: Output; picture?: Output; loading?: "eager"; box: Box; onOpen: (file: Output, button: HTMLButtonElement) => void }) {
+  const open = useContext(OpenFileContext)?.id === file.id || undefined;
   const style = {
     "--ratio": box.ratio, ...(box.height ? { "--own-height": `${box.height}px` } : {}), ...(picture.tint ? { "--tint": picture.tint } : {})
   } as CSSProperties;
   const drawable = file.kind === "image" || (Boolean(picture.version) && picture.still !== false);
   const title = <span className="file-tile-title"><FileIcon file={file} className="h-5 w-5" />{file.title}</span>;
   return (
-    <button type="button" data-file-tile={file.relPath} aria-label={`Open ${file.title}, ${FAMILY[outputFamily(file)]}`} style={style}
+    <button type="button" data-file-tile={file.relPath} aria-current={open} aria-label={`Open ${file.title}, ${FAMILY[outputFamily(file)]}`} style={style}
       onClick={(event) => onOpen(file, event.currentTarget)} className="file-tile">
       {drawable ? <Still output={picture} alt="" loading={loading} className="file-tile-picture">{title}</Still> : title}
     </button>

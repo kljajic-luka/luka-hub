@@ -352,3 +352,59 @@
     min-height: 44px;
   }
 }
+
+/* The stage (slice 06): one open file, beside the thread or over it. */
+.file-stage {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--color-surface-canvas);
+}
+.file-stage[data-files-stage="over"] {
+  position: absolute;
+  inset: 0;
+  /* Under Soot's line on the message box, which reaches a little into the thread. */
+  z-index: 4;
+}
+.thread-scroller[inert] {
+  isolation: isolate;
+}
+/* Around a picture a trace of its own colour, so a light one has an edge in light and dark. */
+.file-stage-body {
+  padding: 24px;
+  background: color-mix(in oklab, var(--tint, var(--color-fg)) 8%, var(--color-surface-canvas));
+  outline-offset: -2px;
+}
+.file-stage[data-files-stage="over"] .file-stage-body {
+  padding: 12px;
+}
+.file-stage-nav {
+  display: flex;
+  grid-column: 2;
+  grid-row: 2;
+  align-items: center;
+  justify-self: end;
+  gap: 4px;
+  margin-top: 2px;
+  font-size: var(--text-meta);
+  color: var(--color-fg-3);
+}
+.file-stage-nav [aria-disabled] {
+  opacity: 0.35;
+  cursor: default;
+}
+/* The Mac app draws its own buttons in this corner. */
+:root[data-mac-chrome] .file-stage[data-files-stage="beside"] > .sticky {
+  padding-right: max(20px, var(--mac-inset-right));
+}
+/* The open file, back in the thread. */
+.file-tile[aria-current],
+.file-name[aria-current],
+[data-file-tile][aria-current] {
+  box-shadow: 0 0 0 2px var(--color-surface-canvas), 0 0 0 4px var(--color-accent-fg);
+}
+/* A drag over a page that is a file would end in that page. */
+:root[data-resizing] iframe {
+  pointer-events: none;
+}
