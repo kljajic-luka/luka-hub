@@ -7,6 +7,7 @@
  * What a drag means is tested in `apps/web/test/filesTouch.test.ts`. Safari's own fingers, the native
  * message bar and the back swipe of the app are in `apps/ios/LukaHubUITests/FilesUITests.swift`.
  */
+/* global console */
 const FIELD = 'textarea[aria-label="Message"]';
 const STAGE = "[data-files-stage]";
 const HERE = `document.querySelector("${STAGE} [data-here]")`;
@@ -51,7 +52,7 @@ export default async function filesTouch({ page, width, theme, assert, control, 
   const box = `document.querySelector('${FIELD}')`;
   const middle = [width / 2, 420];
   const next = () => drag([330, 420], [[60, 424]]);
-  const open = async (path) => {
+  const open = async (path, before) => {
     // As a reader who scrolled there: the thread follows its end until someone does.
     for (let i = 0; i < 4; i += 1) {
       const off = await page.evaluate(`(() => { const r = ${tile(path)}.getBoundingClientRect(); return Math.round(r.top + r.height / 2 - 400) || 0; })()`);
@@ -59,6 +60,7 @@ export default async function filesTouch({ page, width, theme, assert, control, 
       await page.wheel(width / 2, 300, off);
       await page.sleep(200);
     }
+    await before?.();
     await tap(tile(path));
     await until(HERE, `${path} opens (${JSON.stringify(await page.evaluate(`(() => { const r = ${tile(path)}?.getBoundingClientRect(); const x = r && document.elementFromPoint(r.left + r.width / 2, r.top + 60); return { top: r?.top, over: x?.className, stages: document.querySelectorAll(".file-stage").length }; })()`))})`);
     await settle();
@@ -107,6 +109,15 @@ export default async function filesTouch({ page, width, theme, assert, control, 
     await settle();
     assert.deepEqual([await said(), (await matrix(track)).x], ["Page, design, 2 of 4", 0]);
     await recording;
+    await close();
+  });
+
+  await control(`${at}: a design whose size is not known yet is as large as one with a size`, async () => {
+    await open("lagoon.png");
+    await next();
+    await settle();
+    const poster = await page.evaluate(`(() => { const picture = ${HERE}.querySelector(".file-picture"); if (!picture?.querySelector("img")) return null; const wide = () => Math.round(picture.querySelector("img").getBoundingClientRect().width); const known = wide(); picture.removeAttribute("data-sized"); return [known, wide()]; })()`);
+    if (poster) assert.ok(Math.abs(poster[0] - poster[1]) < 3 && poster[0] > width - 40, `${poster}`);
     await close();
   });
 
@@ -232,6 +243,35 @@ export default async function filesTouch({ page, width, theme, assert, control, 
     await settle();
     assert.equal(await page.evaluate(`document.querySelectorAll(".file-stage").length`), 0, "nothing is left of it");
     assert.deepEqual([await page.evaluate(state), await page.evaluate(`document.querySelector(".thread-scroller").scrollTop`)], [before, top]);
+  });
+
+  await control(`${at}: the picture comes from its place and goes back there, and the thread holds still`, async () => {
+    /** In each frame: the thread's height, and where the picture is between its small and its large place. */
+    const look = () => page.evaluate(`(window.__frames = [], (function look() {
+      const box = (el) => { const r = el?.getBoundingClientRect(); return r?.width ? { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width } : null; };
+      window.__frames.push({ height: document.querySelector(".thread-scroller").clientHeight, large: box(document.querySelector(".file-stage .file-picture")), small: box(${tile("lagoon.png")}.querySelector("img")) });
+      if (window.__frames.length < 60) requestAnimationFrame(look);
+    })(), true)`);
+    const frames = async () => {
+      await until(`window.__frames.length >= 60`, "the frames");
+      const all = await page.evaluate(`window.__frames`);
+      const heights = [...new Set(all.map((f) => f.height))];
+      // The button to the latest message has a row of 44 px, and is not there under a file.
+      assert.ok(Math.max(...heights) - Math.min(...heights) <= 44, `the thread's height: ${heights}`);
+      return all.filter((f) => f.large);
+    };
+    const far = ({ large, small }) => Math.hypot(large.x - small.x, large.y - small.y) + Math.abs(large.w - small.w);
+    await open("lagoon.png", look);
+    const came = await frames();
+    await look();
+    await page.evaluate(`(document.querySelector('${STAGE} button[aria-label="Close preview"]').click(), true)`);
+    const left = await frames();
+    await closed();
+    console.log(`  ${at}: from its place ${came.slice(0, 40).filter((_, i) => i % 5 === 0).map((f) => Math.round(far(f)))}, back ${left.filter((_, i) => i % 5 === 0).map((f) => Math.round(far(f)))} (${left.length} frames)`);
+    if (still) return assert.ok(left.length <= 3, "no travel");
+    assert.ok(far(came[0]) < far(came.at(-1)) / 2, "it starts near its place");
+    assert.ok(far(left.at(-1)) < 12, "and ends there");
+    assert.ok(new Set(left.map((f) => Math.round(far(f)))).size > 5, "in steps");
   });
 
   await control(`${at}: a drag from the left edge leaves the file, not the thread`, async () => {

@@ -33,7 +33,13 @@ final class FilesUITests: HubUITestCase {
     zero.withOffset(CGVector(dx: from.x, dy: from.y))
       .press(forDuration: 0.02, thenDragTo: zero.withOffset(CGVector(dx: to.x, dy: to.y)), withVelocity: speed, thenHoldForDuration: hold)
   }
-  private func swipe(_ from: CGFloat, _ to: CGFloat, at y: CGFloat = 330) { drag(CGPoint(x: from, y: y), CGPoint(x: to, y: y)) }
+  private func swipe(_ from: CGFloat, _ to: CGFloat, at y: CGFloat? = nil) { drag(CGPoint(x: from, y: y ?? middle), CGPoint(x: to, y: y ?? middle)) }
+  /// Where the file is, under the head. Large type and the keyboard leave less of it.
+  private var room: CGRect {
+    page.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS ' of 4'"))
+      .allElementsBoundByIndex.map(\.frame).max { $0.height < $1.height } ?? .zero
+  }
+  private var middle: CGFloat { room.midY }
 
   private func openThread() throws {
     try XCTSkipIf(ProcessInfo.processInfo.environment["QA_FILES"] == nil, "Run with --files.")
@@ -63,7 +69,7 @@ final class FilesUITests: HubUITestCase {
     shot("file-picture")
 
     // Slowly, not far enough: it goes back.
-    drag(CGPoint(x: 300, y: 330), CGPoint(x: 230, y: 330), .slow, hold: 0.3)
+    drag(CGPoint(x: 300, y: middle), CGPoint(x: 230, y: middle), .slow, hold: 0.3)
     shows("Lagoon, picture, 1 of 4")
     swipe(330, 60)
     shows("Page, design, 2 of 4")
@@ -72,18 +78,19 @@ final class FilesUITests: HubUITestCase {
     swipe(60, 330)
     shows("Lagoon, picture, 1 of 4")
 
-    app.pinch(withScale: 3, velocity: 3)
+    page.descendants(matching: .any).matching(NSPredicate(format: "label == 'Lagoon, picture, 1 of 4'"))
+      .allElementsBoundByIndex.max { $0.frame.height < $1.frame.height }?.pinch(withScale: 3, velocity: 3)
     idle(0.6)
     shot("file-zoomed")
     swipe(330, 60)
     idle(0.6)
     XCTAssertTrue(file("Lagoon, picture, 1 of 4").exists, "a zoomed picture pans")
-    app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 200, dy: 330)).doubleTap()
+    app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 200, dy: middle)).doubleTap()
     idle(0.6)
     shot("file-whole-again")
     swipe(330, 60)
     shows("Page, design, 2 of 4")
-    drag(CGPoint(x: 200, y: 250), CGPoint(x: 205, y: 560))
+    drag(CGPoint(x: 200, y: room.minY + 30), CGPoint(x: 205, y: room.minY + 330))
     closed()
     shot("file-closed")
     XCTAssertTrue(tile("Lagoon").exists)
@@ -92,6 +99,7 @@ final class FilesUITests: HubUITestCase {
   func test02_aPageRunsAndLetsASwipeThrough() throws {
     try openThread()
     open("Page", "Page, design, 2 of 4")
+    try XCTSkipIf(room.height < 400, "Large type leaves no room for this page's own scrolling.")
     let log = page.buttons["Log a feed"]
     XCTAssertTrue(log.waitForExistence(timeout: 10), "the tap that opened it runs it")
     log.tap()
@@ -127,12 +135,20 @@ final class FilesUITests: HubUITestCase {
     XCTAssertTrue(keyboard.exists, "the keyboard stays")
     XCTAssertEqual(fieldText, "A draft that stays")
     shot("file-with-keyboard")
-    swipe(330, 60, at: 250)
+    if room.height < 100 {
+      // Very large type: the project and engine rows leave no room for a finger. Close is there.
+      closeButton.tap()
+      closed()
+      XCTAssertTrue(keyboard.exists)
+      XCTAssertEqual(fieldText, "A draft that stays")
+      return clearField()
+    }
+    swipe(330, 60)
     shows("Page, design, 2 of 4")
     XCTAssertTrue(keyboard.exists, "also after a swipe")
     field.typeText(", and grows")
     XCTAssertEqual(fieldText, "A draft that stays, and grows")
-    drag(CGPoint(x: 200, y: 215), CGPoint(x: 200, y: 420))
+    drag(CGPoint(x: 200, y: room.minY + 12), CGPoint(x: 200, y: room.minY + 220))
     closed()
     XCTAssertTrue(keyboard.exists, "and after closing")
     XCTAssertEqual(fieldText, "A draft that stays, and grows")
@@ -142,10 +158,11 @@ final class FilesUITests: HubUITestCase {
   func test04_theBackSwipeLeavesTheFileFirst() throws {
     try openThread()
     open("Lagoon", "Lagoon, picture, 1 of 4")
-    drag(CGPoint(x: 2, y: 330), CGPoint(x: 70, y: 330), .slow, hold: 0.3)
+    drag(CGPoint(x: 2, y: middle), CGPoint(x: 70, y: middle), .slow, hold: 0.3)
     shows("Lagoon, picture, 1 of 4")
-    drag(CGPoint(x: 2, y: 330), CGPoint(x: 320, y: 330))
+    drag(CGPoint(x: 2, y: middle), CGPoint(x: 320, y: middle))
     closed()
+    shot("file-left-by-back-swipe")
     XCTAssertTrue(tile("Lagoon").exists, "the thread is still there")
     XCTAssertTrue(selected("thread"))
     // Without a file the same swipe leaves the thread, as before.
