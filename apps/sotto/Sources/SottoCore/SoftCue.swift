@@ -156,7 +156,8 @@ public struct SoftCue {
     for cut in cuts.reversed() where !opensSentence(cut) {
       let old = Array(lead[cut...])
       guard let rest = after(cut), Self.closes(rest) else { continue }
-      let run = String(input[old[0].range.lowerBound..<old[old.count - 1].range.upperBound])
+      let last = old[old.count - 1]
+      let run = String(input[old[0].range.lowerBound..<last.range.upperBound])
       if old.count == 1, let kind = Self.kind(old[0]) {
         let next = Self.places.contains(tail[0].plain) && tail.count > 1 ? tail[1] : tail[0]
         if kind == Self.kind(next) { return run }
@@ -165,20 +166,26 @@ public struct SoftCue {
       // More after the name is said to somebody: "I'm with Ana, no, Petar, come later."
       if refused, old.count == 1, clause.count == 1, Self.isName(old[0]), Self.isName(tail[0]), Self.kind(tail[0]) == nil,
         tail.count == 1 || Self.small.contains(tail[1].plain) || Self.articles.contains(tail[1].plain) { return run }
-      // "Send it to Marko, no, to Petar.": the same small word and one word, with nothing after them.
-      if refused, old.count == 2, tail.count == 2, Self.places.contains(old[0].plain), old[0].plain == tail[0].plain,
-        Self.kind(old[1]) == Self.kind(tail[1]), !Self.small.contains(old[1].plain), !Self.small.contains(tail[1].plain) { return run }
+      // "Send it to Marko, no, to Petar.", "in the morning, no, in the afternoon": the same small
+      // word, then one word on both sides, with nothing after them.
+      if refused, old.count == tail.count, Self.places.contains(old[0].plain), old[0].plain == tail[0].plain,
+        old.count == 2 || (old.count == 3 && Self.articles.contains(old[1].plain) && Self.articles.contains(tail[1].plain)),
+        let new = tail.last, Self.kind(last) == Self.kind(new), !Self.small.contains(last.plain), !Self.small.contains(new.plain) { return run }
       // Both begin alike, end alike and have their days and numbers in the same places. "I like
       // tea, actually green tea" only ends so.
-      guard clause.count >= old.count, let last = old.last, !Self.small.contains(last.plain) else { continue }
+      guard clause.count >= old.count, !Self.small.contains(last.plain) else { continue }
       let pairs = Array(zip(old, clause))
       if Self.alike(pairs[0]), Self.alike(pairs[pairs.count - 1]), pairs.allSatisfy({ Self.kind($0) == Self.kind($1) }) { return run }
     }
+    // "Send it by email. No, send it by post.": the same order again, and at least as long, so
+    // that nothing else he asked for goes with it.
+    if refused, lead.count <= tail.count, lead[0].plain == tail[0].plain, Directions.asks.contains(lead[0].plain) || Self.doing.contains(lead[0].plain),
+      let whole = cuts.first, whole == 0 { return choices.first }
     return named && lead[0].plain == tail[0].plain && Directions.asks.contains(lead[0].plain) ? choices.first : nil
   }
 
   private static func alike(_ pair: (Word, Word)) -> Bool {
-    pair.0.plain == pair.1.plain || (kind(pair.0) != nil && kind(pair.0) == kind(pair.1))
+    pair.0.plain == pair.1.plain || (kind(pair.0) != nil && kind(pair.0) == kind(pair.1)) || (dayparts.contains(pair.0.plain) && dayparts.contains(pair.1.plain))
   }
 
   /// The whole text without the words the model picked, or nil when it picked none of them.
@@ -333,7 +340,9 @@ public struct SoftCue {
       }
       let rest = clause[at...]
       // "Two of us", "six of the chairs": only where he counted so before.
-      if let next = rest.first, next.plain == "of", !gone.contains("of") { return nil }
+      if let next = rest.first, next.plain == "of", !gone.contains("of"), rest.count < 2 || Self.kind(rest[at + 1]) != .month { return nil }
+      // "Forty tickets yesterday", "six percent this year": when it was, after what he corrects.
+      if refused, let next = rest.first, Self.kind(next) == .day || ["this", "next", "last"].contains(next.plain), Self.closes(rest) { return rest }
       return rest.isEmpty || Self.joins(rest[at]) || (kind == .number && Self.loose.contains(rest[at].plain)) ? (Self.closes(rest) ? rest : nil) : nil
     }
 
@@ -380,7 +389,7 @@ public struct SoftCue {
   }
 
   /// Said with one of these he nearly always corrects himself.
-  private var strong: Bool { ["or rather", "i meant", "make that"].contains(cue) }
+  private var strong: Bool { refused || ["or rather", "i meant", "make that"].contains(cue) }
 
   /// "Close the front window. Sorry, close the back window.": the whole sentence starts again.
   private var opensAgain: Bool {

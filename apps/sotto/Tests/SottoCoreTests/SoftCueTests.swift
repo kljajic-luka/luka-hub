@@ -106,6 +106,11 @@ final class SoftCueTests: XCTestCase {
       ("Send the map to Marko, no, to Petar.", "Send the map to Petar."),
       ("The boat leaves from Split, no, actually from Zadar.", "The boat leaves from Zadar."),
       ("We go there by train, no, by bus.", "We go there by bus."),
+      ("Feed the goats in the evening, no, in the morning.", "Feed the goats in the morning."),
+      ("The fair is on the 3rd, no, the 4th of May.", "The fair is on the 4th of May."),
+      ("The aunts come on Sunday morning, no, Monday evening.", "The aunts come on Monday evening."),
+      ("They planted sixty trees, no, seventy trees yesterday.", "They planted seventy trees yesterday."),
+      ("Take the ferry. No, take the bridge.", "Take the bridge."),
       ("Hang the blue curtain, no, the grey curtain.", "Hang the grey curtain."),
       ("Sotto, make this formal, no, make it friendly.", "Sotto, make it friendly.")
     ]
@@ -129,6 +134,7 @@ final class SoftCueTests: XCTestCase {
       "Is the party on Monday. No, Tuesday.", "I wonder if they open at six. No, seven.", "She asked whether it was Monday. No, Tuesday.",
       "He thinks it's two. No, three.", "He shouted Marko, no, Petar.", "“It opens Monday.” “No, Tuesday.”", "\"It opens Monday.\" \"No, Tuesday.\"",
       "I'm at the lake with Ana, no, Petar, come later.", "Monday, no, Tuesday, okay.", "For the picnic, Monday, no, Tuesday, fine.",
+      "Take the ferry and call Ana from the boat. No, take the bridge.", "Take the bread. No, take care of it was his job.",
       "I hardly swim on Monday, no, on Tuesday.", "I doubt it opens on Monday, no, on Tuesday.", "Any day except Monday, no, Tuesday."
     ]
     for line in plain where !TakeBack.detected(line) { XCTAssertFalse(TakeBack.wakes(line), "\(line) offers \(choices(line))") }
