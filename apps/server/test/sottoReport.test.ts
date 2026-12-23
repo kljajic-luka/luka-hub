@@ -410,3 +410,40 @@ describe("Sotto report: takes that asked for an action (ADR 0085)", () => {
     expect(lines(r).join("\n")).not.toContain("Actions:");
   });
 });
+
+describe("Sotto report: takes that asked for mail, calendar or files (ADR 0085)", () => {
+  const ask = (daysAgo: number, fields: Partial<Row> = {}) => row(daysAgo, { outcome: "recorded", action: "connector", text: "CONNECTOR WORDS", ...fields });
+
+  it("counts what was answered, what ran after the press, and what was never tried again", () => {
+    const rows = [
+      ask(1, { actionOutcome: "answered", actionMs: 6200, actionReads: 2 }),
+      ask(1, { actionOutcome: "landed", actionMs: 9000, actionReads: 1 }),
+      ask(1, { actionOutcome: "sent", actionMs: 14_000, actionReads: 2, actionAmber: true }),
+      ask(2, { actionOutcome: "drafted", actionMs: 11_000, actionRefused: 1 }),
+      ask(2, { actionOutcome: "added", actionMs: 12_000 }),
+      ask(2, { actionOutcome: "kept", actionMs: 700, outcome: "dropped" }),
+      ask(3, { actionOutcome: "dropped", actionMs: 8000, outcome: "dropped", actionAmber: true }),
+      ask(3, { actionOutcome: "expired", actionMs: 600_000, outcome: "dropped" }),
+      ask(3, { actionOutcome: "failed", actionMs: 70_000, actionFailure: "unclear-send" }),
+      ask(3, { actionOutcome: "failed", actionMs: 21_000, actionFailure: "noConnectors" }),
+      row(1, { action: "agent", actionOutcome: "started", actionMs: 2000 }),
+    ];
+    const r = report(rows.map(numbers), { now });
+    expect(r.connectors).toEqual({
+      cards: 10, answered: 2, sent: 1, drafted: 1, added: 1, medianDoneMs: 12_000, keptLocal: 1, dropped: 1, expired: 1, failed: 2, unclear: 1, withAmber: 2, reads: 5, refusedCalls: 1,
+    });
+    // A session and a connector card are counted apart.
+    expect(r.actions.cards).toBe(1);
+    const text = lines(r).join("\n");
+    expect(text).toContain("Mail and calendar: 10 cards, 2 answered, 1 sent, 1 drafts, 1 events");
+    expect(text).toContain("2 failed (1 unclear, never tried again)");
+    expect(text).toContain("5 reading calls, 1 calls refused, 2 cards with an amber line.");
+    expect(text + JSON.stringify(r)).not.toContain("CONNECTOR WORDS");
+  });
+
+  it("says nothing about mail and calendar when there were no such takes", () => {
+    const r = report([plain(1, 400)].map(numbers), { now });
+    expect(r.connectors.cards).toBe(0);
+    expect(lines(r).join("\n")).not.toContain("Mail and calendar");
+  });
+});
