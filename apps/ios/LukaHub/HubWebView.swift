@@ -256,7 +256,8 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
   /// A thread too short to scroll has no scroller to carry the keyboard away: there, a
   /// plain downward drag on the page dismisses it.
   @objc private func onWatchedPan(_ gesture: UIPanGestureRecognizer) {
-    guard gesture.state == .ended, composer.isFocused, !pageHasScroller else { return }
+    // Over a file it is the file that goes down, and the keyboard stays.
+    guard gesture.state == .ended, composer.isFocused, !pageHasScroller, !nav.state.fileOpen else { return }
     let move = gesture.translation(in: webView)
     if move.y > 60, abs(move.x) < move.y { composer.blur() }
   }
