@@ -5,6 +5,7 @@ import { fileBody } from "../../infra/fileBody.js";
 import { HttpError } from "../../infra/http.js";
 import { markMissingOutputs, outputFileState, resolveOutputFilePath } from "../../outputs.js";
 import type { RunFiles } from "../../runFiles/service.js";
+import { TOUCH_TAG, TOUCH_TAIL } from "../../runFiles/touchScript.js";
 
 /** For what an agent made and a browser runs. */
 const SANDBOX = "sandbox allow-scripts; default-src 'self' 'unsafe-inline' data: blob:;";
@@ -71,8 +72,14 @@ export function registerOutputRoutes(
       ...(copy ? { etag: `"${kept!.contentHash}"` } : {})
     };
     if (record.mimeType.startsWith("text/html") || record.mimeType.startsWith("image/svg+xml")) headers["content-security-policy"] = SANDBOX;
+    // On a touch screen a page also tells the hub about a swipe it has no use for (ADR 0082 slice 07).
+    const touch = c.req.query("touch") !== undefined && record.kind === "mockup" && record.mimeType.startsWith("text/html");
+    if (touch) {
+      headers["cache-control"] = "private, no-cache";
+      if (copy) headers.etag = `"${kept!.contentHash}-${TOUCH_TAG}"`;
+    }
     try {
-      return await fileBody(c.req.raw, copy ?? absPath, headers);
+      return await fileBody(c.req.raw, copy ?? absPath, headers, touch ? TOUCH_TAIL : undefined);
     } catch {
       throw new HttpError(404, "Output file not found on disk");
     }
