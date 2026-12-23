@@ -74,6 +74,8 @@ final class FilesUITests: HubUITestCase {
     swipe(330, 60)
     shows("Page, design, 2 of 4")
     XCTAssertTrue(page.buttons["Run Page"].exists, "a swipe runs nothing")
+    let poster = page.images["Page"].firstMatch
+    if poster.exists { XCTAssertGreaterThan(poster.frame.width, app.frame.width * 0.8, "Safari draws the poster as large as the screen") }
     shot("file-page-asleep")
     swipe(60, 330)
     shows("Lagoon, picture, 1 of 4")

@@ -121,12 +121,10 @@ export default async function filesTouch({ page, width, theme, assert, control, 
     await close();
   });
 
-  await control(`${at}: a design whose size is not known yet is as large as one with a size`, async () => {
-    await open("lagoon.png");
-    await next();
-    await settle();
-    const poster = await page.evaluate(`(() => { const picture = ${HERE}.querySelector(".file-picture"); if (!picture?.querySelector("img")) return null; const wide = () => Math.round(picture.querySelector("img").getBoundingClientRect().width); const known = wide(); picture.removeAttribute("data-sized"); return [known, wide()]; })()`);
-    if (poster) assert.ok(Math.abs(poster[0] - poster[1]) < 3 && poster[0] > width - 40, `${poster}`);
+  await control(`${at}: a design is as large as its poster, also before that has come`, async () => {
+    await open("page.html");
+    const drawn = await page.evaluate(`(() => { const picture = ${HERE}.querySelector(".file-picture"); const img = picture?.querySelector("img"); if (!img?.naturalWidth) return null; const r = picture.getBoundingClientRect(); return [Math.round(r.width), Math.round((r.width / r.height) * 100), Math.round((img.naturalWidth / img.naturalHeight) * 100)]; })()`);
+    if (drawn) assert.ok(drawn[0] === width - 24 && Math.abs(drawn[1] - drawn[2]) < 2, `${drawn}`);
     await close();
   });
 
