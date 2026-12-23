@@ -2,12 +2,21 @@ import Foundation
 
 public enum TakeBack {
   private static let cue = try! NSRegularExpression(
-    pattern: #"\b(no[\s,!.]+no[\s,!.]+no|not[\s,]+that|scratch[\s,]+that|i[\s,]+mean|no[\s,!.]+wait|actually[\s,]+no)\b"#,
+    pattern: #"\b(no[\s,!.]+no[\s,!.]+(?:no|actually)|not[\s,]+that|scratch[\s,]+that|i[\s,]+mean|no[\s,!.]+wait|actually[\s,]+no)\b"#,
     options: .caseInsensitive)
+
+  private static func correction(in text: String, range: NSRange) -> NSTextCheckingResult? {
+    if let match = cue.firstMatch(in: text, range: range) { return match }
+    // Two bare "no"s need stronger evidence than three.
+    guard let days = changeDay.firstMatch(in: text, range: range) else { return nil }
+    return doubleNo.firstMatch(in: text, range: days.range)
+  }
+
+  private static let doubleNo = try! NSRegularExpression(pattern: #"\bno[,\s!.]+no\b"#, options: .caseInsensitive)
 
   public static func detected(_ text: String) -> Bool {
     let range = NSRange(text.startIndex..., in: text)
-    guard let match = cue.firstMatch(in: text, range: range), let span = Range(match.range, in: text) else { return false }
+    guard let match = correction(in: text, range: range), let span = Range(match.range, in: text) else { return false }
     let before = text[..<span.lowerBound].lowercased()
     let after = text[span.upperBound...].trimmingCharacters(in: .punctuationCharacters.union(.whitespacesAndNewlines))
     guard !after.isEmpty, before.contains(where: \.isLetter),
@@ -30,7 +39,21 @@ public enum TakeBack {
     pattern: #"\b(on|at|in|for|by|from|to)\s+[\p{L}\p{N}]+([?!.]?)[,\s]+no[,\s!.]+no[,\s!.]+no[,\s!.]+(?:not\s+that[,\s!.]+)?\1\s+([\p{L}\p{N}]+)(?:,?\s+actually)?([.!?]?)\s*$"#,
     options: .caseInsensitive)
 
+  // A day can be corrected without repeating a preposition. Require a day
+  // on both sides, so reported speech and unrelated uses of "no" stay intact.
+  private static let day = #"(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|today|tomorrow|yesterday)"#
+  private static let changeDay = try! NSRegularExpression(
+    pattern: #"\b"# + day + #"([?!.]?)[,\s]+no[,\s!.]+no[,\s!.]+(?:no[,\s!.]+)?(?:(?:actually|not\s+that)[,\s!.]+)?(?:on\s+)?("# + day + #")(?:,?\s+actually)?([.!?]?)\s*$"#,
+    options: .caseInsensitive)
+
   private static func restarted(_ text: String, cueAt cue: String.Index) -> (String, String)? {
+    if let match = changeDay.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+      let span = Range(match.range, in: text), span.contains(cue),
+      let first = Range(match.range(at: 1), in: text), let replacement = Range(match.range(at: 2), in: text),
+      let last = Range(match.range(at: 3), in: text) {
+      let ending = text[first] == "?" ? "?" : String(text[last])
+      return (String(text[..<span.lowerBound]), String(text[replacement]) + ending)
+    }
     guard let match = restart.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
       let span = Range(match.range, in: text), span.contains(cue),
       let preposition = Range(match.range(at: 1), in: text), let replacement = Range(match.range(at: 3), in: text),
@@ -42,7 +65,7 @@ public enum TakeBack {
   /// Give the editor only the sentence being corrected. A sentence starting with
   /// "scratch that" reaches back one sentence. Earlier paragraphs stay byte-for-byte.
   public static func scope(_ text: String, spellings: [String]) -> (prefix: String, input: String) {
-    guard let match = cue.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+    guard let match = correction(in: text, range: NSRange(text.startIndex..., in: text)),
       let span = Range(match.range, in: text) else { return ("", text) }
     if let fixed = restarted(text, cueAt: span.lowerBound) { return fixed }
     let lead = text[..<span.lowerBound]

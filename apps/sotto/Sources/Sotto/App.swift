@@ -371,6 +371,19 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
       cue.hide()
       return
     }
+    if let target = focus.insertionTarget, target.needsConfirmation, focus.facts.takesText {
+      close(.recorded) {
+        $0.text = text
+        $0.words = Landing.wordCount(text)
+      }
+      cue.hide()
+      guard let id = record?.id else { return }
+      aimCards()
+      let effects = deck.confirmInsertion(take: id, text: text, target: target, at: now)
+      if let card = deck.cards.last, card.take == id { cardReleased[card.id] = released }
+      run(effects)
+      return
+    }
     cue.aim(at: focus.caret, on: focus.screen)
     if let method = Inserter.insert(landing, into: focus) {
       let landMs = Int((now - released) * 1000)
@@ -662,6 +675,10 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private func land(card id: Int, text: String) {
     guard let card = deck.card(id) else { return }
     let focus = Inserter.focus()
+    if let target = card.confirmation, target != focus.insertionTarget {
+      run(deck.nowhereToType(card: id))
+      return
+    }
     if let screen = card.screen, !ScreenReader.matches(screen, focus: focus) {
       run(deck.nowhereToType(card: id))
       return
@@ -702,6 +719,14 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   /// Esc in the undo window: the whole take lands as a plain take and nothing was sent.
   private func landPlain(_ card: Card) {
     let focus = Inserter.focus()
+    if focus.insertionTarget?.needsConfirmation == true || card.screen?.selectedText != nil {
+      store.change(card.take) {
+        $0.outcome = .nowhereToType
+        $0.undoUsed = true
+      }
+      announce("Selection kept. Dictation is in Recent takes.")
+      return
+    }
     let landing = Landing.text(card.transcript, after: focus.before)
     if !landing.isEmpty, let method = Inserter.insert(landing, into: focus) {
       let landMs = cardReleased[card.id].map { Int((now - $0) * 1000) }

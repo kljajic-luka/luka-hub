@@ -38,6 +38,34 @@ enum GoldenRun {
     let found: [String]?
   }
 
+  /// A selection must survive silence, Esc, and a later direction. No ticket
+  /// is made for local dictation, even when Accessibility cannot supply a range.
+  private static func checkConfirmation() {
+    for length: Int? in [nil, 0, 12] {
+      var deck = CardDeck()
+      let target = InsertionTarget(process: 1, field: 2, location: 3, length: length)
+      let first = deck.confirmInsertion(take: "local", text: "Draft", target: target, at: 0)
+      if length == 0 {
+        guard first.isEmpty, deck.cards.isEmpty else { exit(65) }
+        continue
+      }
+      guard let card = deck.visible.first, card.screen == nil, card.directions.isEmpty,
+        card.state == .ready, deck.tick(at: 5).isEmpty,
+        deck.landKey() == [.land(card: card.id, text: "Draft")] else { exit(65) }
+      for effect in first + deck.escape(at: 6) {
+        switch effect {
+        case .land, .start, .landPlain: exit(65)
+        default: break
+        }
+      }
+      guard deck.cards.isEmpty else { exit(65) }
+      _ = deck.confirmInsertion(take: "other", text: "Draft", target: target, at: 7)
+      let ask = "Sotto, shorten this."
+      _ = deck.open(take: "edit", transcript: ask, split: Directions.split(ask), at: 8)
+      guard deck.landKey().isEmpty else { exit(65) }
+    }
+  }
+
   private static func scoreEdits(_ path: String) async {
     struct Cases: Decodable {
       let correct: [[String]]
@@ -62,11 +90,17 @@ enum GoldenRun {
     let restarts = [
       ("Can we ship in April? No no no, not that, in July, actually.", "Can we ship in July?"),
       ("Arrive at eight, no, no, no, not that, at nine.", "Arrive at nine."),
-      ("Call on Friday. No no no, on Sunday.", "Call on Sunday.")
+      ("Call on Friday. No no no, on Sunday.", "Call on Sunday."),
+      ("Can we launch Monday? No no, actually Friday.", "Can we launch Friday?"),
+      ("The shop opens on Sunday. No, no, actually, Saturday.", "The shop opens on Saturday."),
+      ("Deliver today, no no no, tomorrow.", "Deliver tomorrow."),
+      ("Visit Saturday, no no Sunday.", "Visit Sunday.")
     ]
     for (input, expected) in restarts {
       guard await TakeBackModel.edit(input, spellings: []) == expected else { exit(65) }
     }
+    guard !TakeBack.detected("She said no no actually that was fine."), !TakeBack.detected("They said no no yesterday.") else { exit(65) }
+    checkConfirmation()
     TakeBackModel.warm()
     try? await Task.sleep(for: .seconds(1))
     var times = [Int]()

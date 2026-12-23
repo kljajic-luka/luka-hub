@@ -5,6 +5,7 @@ import SottoCore
 /// Where the text would go right now, as far as Accessibility can tell.
 struct FocusTarget {
   var element: AXUIElement?
+  var insertionTarget: InsertionTarget?
   var facts: FocusFacts
   /// The character just before the cursor, when it can be read.
   var before: Character?
@@ -79,6 +80,9 @@ enum Inserter {
     let front = NSWorkspace.shared.frontmostApplication
     let screen = NSScreen.main
     var target = FocusTarget(element: nil, facts: FocusFacts(hasFocus: front != nil, selectionSettable: false, valueReadable: false, takesText: front != nil), before: nil, caret: nil, appName: front?.localizedName, screen: screen)
+    if let front {
+      target.insertionTarget = InsertionTarget(process: front.processIdentifier, field: nil, location: nil, length: nil)
+    }
     let system = AXUIElementCreateSystemWide()
     // Without this the first question waits out the system's own limit, several seconds, when
     // the app in front is busy.
@@ -97,14 +101,17 @@ enum Inserter {
     }
     let range = selectedRange(element)
     target.element = element
+    if let front {
+      target.insertionTarget = InsertionTarget(process: front.processIdentifier, field: CFHash(element), location: range?.location, length: range?.length)
+    }
     target.facts = FocusFacts(
       hasFocus: true,
       selectionSettable: settable(element, kAXSelectedTextAttribute) && range != nil,
-      valueReadable: characterCount(element) != nil,
+      valueReadable: range?.length == 0 ? characterCount(element) != nil : (attribute(element, kAXNumberOfCharactersAttribute) as NSNumber?) != nil,
       takesText: Landing.takesText(role: role, subrole: subrole)
     )
     if let range {
-      if range.location > 0, let value = parameterized(element, kAXStringForRangeParameterizedAttribute, CFRange(location: range.location - 1, length: 1)) as? String {
+      if range.length == 0, range.location > 0, let value = parameterized(element, kAXStringForRangeParameterizedAttribute, CFRange(location: range.location - 1, length: 1)) as? String {
         target.before = value.last
       }
       target.caret = caret(of: element, at: range)
