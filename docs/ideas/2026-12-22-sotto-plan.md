@@ -112,7 +112,7 @@ Guards in code, not in the prompt:
 - **Only reading tools.** The run may search and read the web. It cannot edit files, run commands or send anything.
 - **Prompt changes are gated.** A small golden set of takes is scored before Sotto's prompt, model or effort changes, as Tidy up does (`npm run eval:tidy`).
 
-Not in the first version: directions that act outside the text field, such as "send this to a hub thread". Sotto types text and nothing else. Reopened on 2026-12-23 ([ADR 0084](../adr/0084-sotto-speech-in-its-own-app.md) decision 13).
+Not in the first version: directions that act outside the text field, such as "send this to a hub thread". Sotto types text and nothing else. Reopened on 2026-12-23 ([ADR 0085](../adr/0085-sotto-sees-and-acts.md)).
 
 **Where this is going (Luka, 2026-12-22).** The ambition stays: one tap, then a voice agent that uses what is on screen, reaches plugins and connectors, acts beyond the text field, and works on the iPhone as well as the Mac. It is kept for after directions on a card work. Each step needs its own decision on what leaves the Mac and on a confirm step for actions.
 
@@ -201,6 +201,8 @@ One local row per take: when, how long, held or hands-free, plain or with a dire
 Below the gate, Sotto stays a hub feature and the standalone question is closed until something changes.
 
 ## Slices
+
+Slices 08 to 11 come next and are in [the MVP plan](2026-12-23-sotto-mvp-plan.md). Then 07, 05 and 06.
 
 One pull request each, in this order. Each is useful if the work stops after it.
 

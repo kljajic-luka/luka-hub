@@ -1,0 +1,46 @@
+# 0085. Sotto: takes back words, sees the screen and acts
+
+Accepted 2026-12-23 by Luka in a brainstorm with Claude Code (twelve interactive answers). Builds on [0083](0083-sotto-smart-dictation.md) and [0084](0084-sotto-speech-in-its-own-app.md). The slices and both kickoffs are in [the MVP plan](../ideas/2026-12-23-sotto-mvp-plan.md).
+
+Sotto dictates, rewrites and researches. The ambition was parked behind three days of use and a 14-day gate. Luka dropped the wait: he wants to talk to Sotto as to somebody in the next seat, who sees what he sees and does the work, without leaving the app he is in.
+
+## Decisions
+
+1. **The MVP has five new abilities.** Words he takes back, what is on screen, work handed to agents, his connectors, and the iPhone. The first four are on the Mac and come first. The iPhone follows in a session of its own.
+2. **Words he takes back leave the text, on the Mac.** After a phrase such as "no no no, not that", "scratch that" or "I mean", the Mac's built-in language model removes what was taken back. A take without such a phrase does not wait for it. Code accepts the answer only when it is his text with words removed: nothing added, changed or moved. Otherwise the text lands as he said it. The menu keeps the original.
+3. **A direction may use the text on screen.** The selected text, or else the visible text of the front window, masked first and sent only after the undo window. Never for a plain take, never from a password field. A picture of the window comes later and needs its own decision.
+4. **One key press before anything beyond typing.** The card shows exactly what will happen. Shift plus the key does it. What was shown is what runs, held in code.
+5. **Agent work starts as a Claude Code session,** in the background, in its own worktree, on the personal login. Sotto's menu lists its sessions as working, needing him or done, and a click opens one in Terminal.
+6. **Such a session may merge when the checks pass,** by the rules of the repository it works in. It never pushes to `main` and never runs with permissions bypassed.
+7. **Connectors may read, draft, add events, send and invite.** Reading needs no press beyond the name. Everything that changes something needs the press of decision 4. Gmail, Google Calendar, Drive, Sheets and Microsoft 365 are allowed: Luka confirmed that both accounts are his own. The card shows the address a mail leaves from and every full recipient address. Deleting is not allowed.
+8. **An answer meant for Luka stays on the card.** No spoken voice in the MVP. The key puts it at the cursor.
+9. **Two sessions build it side by side,** one on Codex and one on Claude, each on that vendor's most capable model (Luka's pick). They own different files.
+
+## What changes from earlier decisions
+
+- **0083 boundaries, "Sotto types text at the cursor and nothing else. It never sends a message":** lifted for a direction, behind the press of decision 4. A plain take still only types, and Sotto still never presses Return or clicks.
+- **0083 decision 4, "a plain take never leaves the Mac":** kept. This is why decision 2 runs on the Mac.
+- **0084 decision 6, "no case for files, a shell or sending":** kept for rewrites and research. Actions get their own launcher with its own allow-list.
+
+## Measured on the Mac mini, 2026-12-23
+
+Ten made-up lines: six with words taken back, four where nothing may change. One run each.
+
+| Model | Right | Median | Leaves the Mac |
+|---|---|---|---|
+| Built-in model, plain instructions | 2 of 10 | 0.24 s | No |
+| Built-in model, five examples in the instructions | 9 of 10 | 0.31 s | No |
+| Claude Haiku 5.5, a new CLI process per line | 9 of 10 | 1.9 s | Yes |
+
+The one miss of the built-in model changed "don't" to "do not", which the rule in decision 2 refuses. The examples were written after the first run had failed on these same lines, so new lines have to confirm it.
+
+Checked with CLI 2.1.340: `claude --bg` starts a session, `claude agents --json` lists sessions and `claude attach` opens one. In print mode the connectors load after the first line, which reports no servers and no tools. The model found them through the CLI's tool search in one of five runs, the one with user settings only. A run with the default sources, which include those, found none, so this may be a matter of time and not of the flag.
+
+Not tested: holding a connector's call until the press, and starting a background session from an app.
+
+## Not chosen
+
+- **Claude for the words he takes back.** Slower, no better on these lines, and it breaks 0083 decision 4.
+- **Cleaning every take** ("um", repeated words). Every take gets slower, with more chances to lose a word he meant.
+- **Agent work as a thread in the hub.** It would show on the iPhone and run on any engine, but Sotto would need the hub. Reopen with the iPhone slice.
+- **A spoken answer.** Talking over him and stopping it is a project of its own.
