@@ -64,6 +64,26 @@ const FIELDS = [
   "takenBack", "takeBackMs",
   "extras", "linksRemoved", "dropMs"
 ];
+// A take that asked Sotto to do something (ADR 0085): fixed words and a time, like the rest.
+FIELDS.push("action", "actionOutcome", "actionMs", "actionFailure");
+
+/**
+ * Takes that asked Sotto to do something (ADR 0085): each opened a card that waits for
+ * Shift plus the key. Only a pressed card started anything.
+ */
+export function actionNumbers(rows) {
+  const asked = rows.filter((row) => row.action);
+  const started = asked.filter((row) => row.actionOutcome === "started");
+  const times = started.map((row) => row.actionMs).filter(Number.isFinite).sort((a, b) => a - b);
+  return {
+    cards: asked.length,
+    started: started.length,
+    medianPressMs: times.length ? times[Math.floor(times.length / 2)] : null,
+    dropped: asked.filter((row) => row.actionOutcome === "dropped").length,
+    expired: asked.filter((row) => row.actionOutcome === "expired").length,
+    failedStarts: asked.filter((row) => row.actionFailure).length
+  };
+}
 
 /** A row without its words. `text` and `error` are dropped here, whatever the file holds. */
 export function numbers(row) {
@@ -253,6 +273,7 @@ export function report(rows, { now = new Date(), days = GATE.days, apps = false 
       pagesRead: sum(sent, "pagesRead"),
       linksRemoved: sum(sent, "linksRemoved")
     },
+    actions: actionNumbers(shown),
     accidental: shown.filter(isAccidental).length,
     nowhereToType: shown.filter((r) => r.outcome === "nowhereToType").length,
     noSound: shown.filter(isNoSound).length,
@@ -294,6 +315,9 @@ export function lines(r) {
   out.push(`Cards: ${r.cards.sent} sent to Claude, ready in median ${ms(r.cards.medianReadyMs)}, slowest ${ms(r.cards.slowestReadyMs)}. Run time median ${ms(r.cards.medianRunMs)}, slowest ${ms(r.cards.slowestRunMs)}. Tokens ${r.cards.inputTokens} in, ${r.cards.outputTokens} out; ${r.cards.noTokenCount} of the ${r.cards.sent} have no token count.`);
   out.push(`        ${r.cards.failedRuns} failed runs, ${r.cards.failedDirections} failed directions, ${r.cards.guardLosses} guard losses, ${r.cards.ownWords} landed as his own words, ${r.cards.dropped} dropped, ${r.cards.folded} folded.`);
   out.push(`Web: ${r.cards.webRuns} runs, ${r.cards.searches} searches, ${r.cards.pagesRead} pages read, ${r.cards.linksRemoved} links removed by the source guard.`);
+  if (r.actions?.cards) {
+    out.push(`Actions: ${r.actions.cards} cards, ${r.actions.started} started a Claude session (median ${ms(r.actions.medianPressMs)} to the press), ${r.actions.dropped} dropped, ${r.actions.expired} never pressed, ${r.actions.failedStarts} with a failed start.`);
+  }
   out.push(`Accidental takes (hands-free, ended by the 4 second rule): ${r.accidental}. Nowhere to type: ${r.nowhereToType}. No sound from the microphone: ${r.noSound}. Not written down: ${r.failed}.`);
   const methods = Object.entries(r.insertMethods).sort((a, b) => b[1] - a[1]);
   out.push(`Inserted by: ${methods.length ? methods.map(([name, count]) => `${name} ${count}`).join(", ") : "nothing yet"}.`);
