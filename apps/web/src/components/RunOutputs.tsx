@@ -59,7 +59,7 @@ export function Collection({ group }: { group: ReturnType<typeof presentRun> }) 
         <ChevronRight aria-hidden className="h-4 w-4 shrink-0 text-fg-3" />
       </button>
       {open && <Suspense fallback={null}>
-        <RunFilesPanel drawn={files} totals={totals} label={pending ? "Detected paths" : label} trigger={trigger.current} close={() => setOpen(false)}>
+        <RunFilesPanel drawn={files} totals={totals} label={pending ? "Detected paths" : label} trigger={() => trigger.current} close={() => setOpen(false)}>
           {(all, show) => all.map((file, i) => (
             <div key={file.relPath}>
               {(!i || folder(file) !== folder(all[i - 1]!)) && (folder(file) || i > 0) &&
