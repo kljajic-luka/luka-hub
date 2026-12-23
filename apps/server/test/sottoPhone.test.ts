@@ -1,6 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+// @ts-expect-error untyped .mjs
+import { APP_ID, BUNDLE_IDS, HOLD_MINUTES } from "../../../ops/sotto-iphone-install.mjs";
 
 /** Sotto on the iPhone (ADR 0086). The rules are table-tested in Swift. Here: what the sources may not do. */
 const sotto = path.resolve(__dirname, "../../../apps/sotto");
@@ -57,7 +59,7 @@ describe("Sotto on the iPhone: a take makes no network call (ADR 0086)", () => {
 
   it("catches a planted download on the keyboard's path", () => {
     const model = read(phone, "Keyboard", "KeyboardModel.swift");
-    const planted = model.replace("try? await speech.load(from: model)", "try? await ModelHub.download(.parakeetUltra, to: model)");
+    const planted = model.replace("try? await speech.load(from: folder)", "try? await ModelHub.download(.parakeetUltra, to: folder)");
     expect(planted).not.toBe(model);
     expect(DOWNLOAD.test(onPhone(planted))).toBe(true);
     // The Mac's own way to load fetches the model. Without the condition around it the keyboard would have it too.
@@ -107,6 +109,22 @@ describe("Sotto on the iPhone: what it types and keeps", () => {
     expect(save.slice(0, save.indexOf("store.save("))).not.toMatch(/tell\(|Signal\.post|Wire\.tell/);
   });
 
+  it("has one speech model in the keyboard's process, however often it is shown", () => {
+    const safe = (source: string) => {
+      const made = [...source.matchAll(/^.*\bSpeech\(\).*$/gm)].map((m) => m[0]);
+      return made.length === 1 && /\bstatic let\b/.test(made[0]) && /static let model = OneModel\(/.test(source);
+    };
+    const model = read(phone, "Keyboard", "KeyboardModel.swift");
+    expect(safe(model)).toBe(true);
+    // Planted: one for each showing, as it was. iOS shows the new keyboard before the old one is gone.
+    expect(safe(model.replace("private nonisolated static let speech", "private let speech"))).toBe(false);
+  });
+
+  it("looks for a lost signal as often as the rules say, on both sides", () => {
+    expect(read(phone, "Keyboard", "KeyboardModel.swift")).toMatch(/now - lastLook >= row\.lookEvery \{ look\(\) \}/);
+    expect(read(phone, "App", "Holder.swift")).toMatch(/let interval = desk\.lookEvery\n/);
+  });
+
   it("keeps the simulator's stand-ins out of an app for a phone", () => {
     for (const file of ["App/VoiceFile.swift", "Keyboard/Shown.swift"]) {
       expect(fs.readFileSync(path.join(phone, file), "utf8"), file).toMatch(/^#if targetEnvironment\(simulator\)\n[\s\S]*#endif\n$/);
@@ -129,6 +147,17 @@ describe("Sotto on the iPhone: the project", () => {
     const ids = [...project.matchAll(/PRODUCT_BUNDLE_IDENTIFIER: (\S+)/g)].map((m) => m[1]);
     expect(ids.slice(0, 2)).toEqual(["dev.lukakljajic.sotto.phone", "dev.lukakljajic.sotto.phone.keyboard"]);
     for (const target of ["App", "Keyboard"]) expect(plist(target, `${target}.entitlements`)).toContain("<string>group.dev.lukakljajic.sotto</string>");
+    // What the nightly install looks for is what this project makes.
+    const script = fs.readFileSync(path.join(sotto, "../../ops/sotto-iphone-install.mjs"), "utf8");
+    expect(BUNDLE_IDS).toEqual(ids.slice(0, 2));
+    expect(APP_ID).toBe(ids[0]);
+    for (const used of ['"SottoPhone.xcodeproj", "-scheme", "SottoPhone"', '"Release-iphoneos", "Sotto.app"', 'APP_GROUP = "group.dev.lukakljajic.sotto"', "env.SOTTO_TEAM = team"]) expect(script).toContain(used);
+  });
+
+  it("closes the microphone before the nightly install takes the phone for free", () => {
+    const choices = /choices = \[([\d, ]+)\]/.exec(read(sotto, "Sources", "SottoCore", "PhoneHold.swift"))?.[1].split(",").map(Number) ?? [];
+    expect(choices.length).toBeGreaterThan(0);
+    expect(Math.max(...choices)).toBeLessThan(HOLD_MINUTES);
   });
 
   it("has no signing team in the repository, and catches one", () => {

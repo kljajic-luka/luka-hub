@@ -145,13 +145,13 @@ final class Holder {
     Signal.post(.status)
   }
 
-  /// What the screen shows, and how often the clock runs: ten times a second only while a take does.
+  /// What the screen shows, and how often the clock runs.
   private func show() {
     let now = Place.now
     isHolding = desk.hold.isOpen
     ended = desk.hold.ended
     closesAt = desk.hold.closesAt.map { Date().addingTimeInterval($0 - now) }
-    let interval: TimeInterval? = desk.isTaking ? 0.1 : (desk.hold.isOpen ? 1 : nil)
+    let interval = desk.lookEvery
     isTaking = desk.isTaking
     guard timer?.timeInterval != interval else { return }
     timer?.invalidate()

@@ -66,9 +66,10 @@ private struct ReadyView: View {
         .foregroundStyle(.secondary)
         .multilineTextAlignment(.center)
       Spacer()
-      Button("Stay in Sotto") { home.showsReady = false }
-        .font(.body)
-        .padding(.bottom, 12)
+      Button { home.showsReady = false } label: {
+        Text("Stay in Sotto").font(.body).padding(.horizontal, 16).frame(minHeight: 44).contentShape(.rect)
+      }
+      .padding(.bottom, 1)
     }
     .padding(.horizontal, 32)
     .frame(maxWidth: .infinity)

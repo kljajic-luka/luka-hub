@@ -25,10 +25,19 @@ final class KeyboardModel: ObservableObject {
   private var isVisible = false
   private var timer: Timer?
   private var lastLook: TimeInterval = 0
-  private var listens = false
-  private let speech = Speech()
-  private var loading: Task<Bool, Never>?
   private let touch = UIImpactFeedbackGenerator(style: .light)
+  /// One for the whole process. Every showing is a new `KeyboardModel`.
+  private nonisolated static let speech = Speech()
+  private static let model = OneModel(
+    open: {
+      guard let folder = Place.model, (try? await speech.load(from: folder)) != nil else { return false }
+      FirstLoad.done()
+      return true
+    },
+    close: { await speech.unload() })
+  /// The keyboard that came into view last.
+  private static weak var latest: KeyboardModel?
+
   /// When the take that is being written down ended, for the log.
   private var released: TimeInterval = 0
 
@@ -39,16 +48,14 @@ final class KeyboardModel: ObservableObject {
   func appear(fullAccess: Bool, switchKey: Bool) {
     showing += 1
     isVisible = true
+    Self.latest = self
     showsSwitchKey = switchKey
     row.fullAccess = fullAccess
     row.modelThere = Place.model.map(Speech.isComplete(at:)) ?? false
     if fullAccess {
       Place.write(KeyboardSeen(at: Date()), to: KeyboardSeen.file)
       Signal.post(.keyboard)
-      if !listens {
-        listens = true
-        Signal.listen(.status) { [weak self] in MainActor.assumeIsolated { self?.look() } }
-      }
+      Signal.listen(.status) { [weak self] in MainActor.assumeIsolated { self?.look() } }
       if FirstLoad.isDue, row.modelThere { load() }
     }
     look()
@@ -71,10 +78,10 @@ final class KeyboardModel: ObservableObject {
 
   /// iOS is about to end the keyboard. The words matter more than a quick next take.
   func memoryIsShort() {
-    guard case .idle = row.phase else { return }
-    loading = nil
-    row.modelReady = false
-    Task { [speech] in await speech.unload() }
+    // One that is on its way out is warned too, while he may be talking to the next.
+    guard case .idle = (Self.latest ?? self).row.phase else { return }
+    Self.model.unload()
+    show()
   }
 
   /// Where the words would go now. Nil when the keyboard is out of view.
@@ -150,28 +157,27 @@ final class KeyboardModel: ObservableObject {
 
   /// Loads the model, or wakes one that is there. While he talks, so nothing waits at the end.
   private func load() {
-    guard loading == nil, let model = Place.model else {
-      Task { [speech] in await speech.warm() }
+    if Self.model.isReady {
+      Task { await Self.speech.warm() }
       return
     }
-    loading = Task { [weak self, speech] in
-      let ready = (try? await speech.load(from: model)) != nil
-      guard let self else { return ready }
-      if ready { FirstLoad.done() } else { self.loading = nil }
-      self.row.modelReady = ready
-      self.show()
-      return ready
+    Task { [weak self] in
+      await Self.model.load()
+      self?.show()
     }
   }
 
   private func read(_ record: String) {
-    if loading == nil { load() }
-    let loading = loading
-    Task { [weak self, speech] in
+    Task { [weak self] in
       guard let store = Place.takes else { return }
-      let ready = await loading?.value ?? false
-      let text = ready ? await TakeWriter.write(record, in: store, with: speech, outcome: .nowhereToType) : nil
-      if !ready { store.change(record) { $0.outcome = .failed } }
+      let text = await Self.model.use { ready in
+        self?.show()
+        guard ready else {
+          store.change(record) { $0.outcome = .failed }
+          return nil as String?
+        }
+        return await TakeWriter.write(record, in: store, with: Self.speech, outcome: .nowhereToType)
+      }
       guard let self else { return }
       self.run(self.row.written(text, record: record, at: Place.now, spot: self.spot))
     }
@@ -206,11 +212,12 @@ final class KeyboardModel: ObservableObject {
       let loudness = Gauge.level.read()
       levels = levels.dropFirst() + [loudness.map { now - $0.at < 0.5 ? $0.level : 0 } ?? 0]
     }
-    if now - lastLook >= 1 { look() }
+    if now - lastLook >= row.lookEvery { look() }
     run(row.tick(at: now))
   }
 
   private func show() {
+    row.modelReady = Self.model.isReady
     #if targetEnvironment(simulator)
     if let shown = Shown.now {
       (face, line, levels) = (shown.face, shown.line, shown.levels)

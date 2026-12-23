@@ -49,6 +49,11 @@ final class PhoneUITests: XCTestCase {
     XCTFail("no Sotto keyboard")
   }
 
+  /// Just inside the upper edge, where a button that only looks large does not answer.
+  private func atTheEdge(_ button: XCUIElement) -> XCUICoordinate {
+    button.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: 4))
+  }
+
   private var field: XCUIElement { own.descendants(matching: .any).matching(identifier: "sotto.try").firstMatch }
   private func text(_ field: XCUIElement) -> String { field.value as? String ?? "" }
   private func wait(_ seconds: TimeInterval, for done: () -> Bool) -> Bool {
@@ -102,7 +107,10 @@ final class PhoneUITests: XCTestCase {
     pill(own, "Tap to start Sotto").tap()
     XCTAssert(own.staticTexts["Ready"].waitForExistence(timeout: 10))
     picture("real-app-ready")
-    own.buttons["Stay in Sotto"].tap()
+    let stay = own.buttons["Stay in Sotto"]
+    XCTAssertGreaterThanOrEqual(stay.frame.height, 44)
+    atTheEdge(stay).tap()
+    XCTAssert(stay.waitForNonExistence(timeout: 5), "the edge of the button is the button too")
     field.tap()
     let talk = own.descendants(matching: .any).matching(identifier: "sotto.pill").firstMatch
     XCTAssert(pill(own, "Talk").waitForExistence(timeout: 10))
@@ -223,7 +231,8 @@ final class PhoneUITests: XCTestCase {
     XCTAssert(write.waitForExistence(timeout: 10))
     let words = own.staticTexts.matching(NSPredicate(format: "label CONTAINS 'late'"))
     let before = words.count
-    write.tap()
+    XCTAssertGreaterThanOrEqual(write.frame.height, 44)
+    atTheEdge(write).tap()
     XCTAssert(wait(60) { words.count > before })
     XCTAssert(own.staticTexts["Not typed"].firstMatch.exists)
     picture("real-read-by-the-app")

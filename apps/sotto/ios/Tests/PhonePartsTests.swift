@@ -61,6 +61,21 @@ final class PhonePartsTests: XCTestCase {
     XCTAssertEqual(Wire.takeAsks(), [])
   }
 
+  /// Every new keyboard in the process listens again. One signal is still one look.
+  @MainActor func testListeningAgainDoesNotMultiplyTheSignal() async throws {
+    final class Count: @unchecked Sendable { var first = 0, last = 0 }
+    let count = Count()
+    for _ in 0..<5 { Signal.listen(.status) { count.first += 1 } }
+    Signal.listen(.status) { count.last += 1 }
+    // What the app itself said when it started may still be on its way.
+    try await Task.sleep(for: .milliseconds(500))
+    count.last = 0
+    Signal.post(.status)
+    try await Task.sleep(for: .milliseconds(500))
+    XCTAssertEqual(count.last, 1)
+    XCTAssertEqual(count.first, 0, "the keyboard that is gone hears nothing")
+  }
+
   func testTheGaugeGivesBackWhatWasWritten() {
     Gauge.level.write(.init(at: 12.5, level: 0.75))
     XCTAssertEqual(Gauge.level.read()?.at, 12.5)

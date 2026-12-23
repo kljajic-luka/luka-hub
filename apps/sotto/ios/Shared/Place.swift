@@ -92,9 +92,11 @@ enum Signal: String {
 
   nonisolated(unsafe) private static var handlers: [String: @Sendable () -> Void] = [:]
 
-  /// One listener for each signal in a process. Call it once, on the main thread.
+  /// One listener for each signal in a process: a new one takes the place of the last. Call it on
+  /// the main thread. The system calls back once for every time it was told, so it is told once.
   static func listen(_ signal: Signal, _ run: @escaping @Sendable () -> Void) {
-    handlers[signal.name as String] = run
+    let isKnown = handlers.updateValue(run, forKey: signal.name as String) != nil
+    guard !isKnown else { return }
     CFNotificationCenterAddObserver(
       CFNotificationCenterGetDarwinNotifyCenter(), nil,
       { _, _, name, _, _ in
