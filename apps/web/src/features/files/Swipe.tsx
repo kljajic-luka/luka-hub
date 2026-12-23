@@ -1,23 +1,34 @@
+import { POSTER_SIZE } from "@luka-ai-hub/core/runOutputs";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { ReportText } from "../../components/OutputView.tsx";
 import { getOutputContentUrl, getOutputStillUrl, outputAvailable } from "../../shared/api/outputs.ts";
 import type { RunOutputRecord as Output } from "../../shared/types/messages.ts";
 import { FileIcon } from "./FileName.tsx";
 import { Still } from "./Still.tsx";
-import { arrive, depart, placeOf } from "./travel.ts";
+import { arrive, arrived, depart, placeOf } from "./travel.ts";
 import { typing, type useStage } from "./useStage.ts";
 import { useTouch } from "./useTouch.ts";
 
-/** The small picture is there at once, and the original comes over it. Both have the same place. */
-function Picture({ file, here, children }: { file: Output; here: boolean; children?: ReactNode }) {
-  const { width, height } = file;
+/**
+ * The small picture is there at once, and the original comes over it. Both have the same place.
+ * The original waits until the picture has stopped: to draw a large one takes longer than the way there.
+ */
+function Picture({ file, here, name = here ? file.title : "", children }: { file: Output; here: boolean; name?: string; children?: ReactNode }) {
+  // Never the size the browser reads from it: Safari can say 87 x 54 of a poster of 1280 x 800.
+  const { width, height } = file.kind === "mockup" ? POSTER_SIZE : file;
   const own = getOutputContentUrl(file);
   const small = getOutputStillUrl(file);
   const sized = Boolean(width && height);
+  const [still, setStill] = useState(false);
+  useEffect(() => {
+    if (!here) return setStill(false);
+    const timer = setTimeout(() => setStill(true), arrived());
+    return () => clearTimeout(timer);
+  }, [here]);
   return (
     <div className="file-picture" data-sized={sized || undefined} style={sized ? { "--w": width, "--ratio": width! / height! } as CSSProperties : undefined}>
-      {(sized || !here) && <Still output={file} alt="" className="" loading="eager">{children}</Still>}
-      {here && (!sized || small !== own) && <img src={own} alt={file.title} onError={() => void outputAvailable(file.id)} />}
+      {(sized || !here) && <Still output={file} alt={name} className="" loading="eager">{children}</Still>}
+      {here && (!sized || (still && small !== own)) && <img src={own} alt={sized ? "" : name} decoding="async" onError={() => void outputAvailable(file.id)} />}
     </div>
   );
 }
@@ -28,7 +39,7 @@ function Design({ file, runs, run }: { file: Output; runs: boolean; run: () => v
   const plate = <div className="file-plate"><FileIcon file={file} className="h-6 w-6" />{file.title}</div>;
   return (
     <>
-      {file.version && file.still !== false ? <Picture file={file} here={false}>{plate}</Picture> : plate}
+      {file.version && file.still !== false ? <Picture file={file} here={false} name={runs ? "" : file.title}>{plate}</Picture> : plate}
       {runs
         ? <iframe title={file.title} src={`${getOutputContentUrl(file)}${file.version ? "&" : "?"}touch`} sandbox="allow-scripts" onLoad={() => setThere(true)} data-there={there || undefined} className="file-page" />
         : <button type="button" onClick={run} aria-label={`Run ${file.title}`} className="file-run"><span className="btn btn-sm">Tap to run</span></button>}

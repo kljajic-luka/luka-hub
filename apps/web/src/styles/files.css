@@ -481,25 +481,21 @@
   width: min(100cqw - 24px, (100cqh - 24px) * var(--ratio), var(--w) * 1px);
   aspect-ratio: var(--ratio);
 }
+/* A picture without a size in its record. */
 .file-picture:not([data-sized]) {
-  display: grid;
-  place-items: center;
+  width: calc(100cqw - 24px);
+  height: calc(100cqh - 24px);
 }
-/* Its size is not known yet. Not in percent: the box around it has only its size to go by. */
 .file-picture > img {
-  grid-area: 1 / 1;
-  max-width: calc(100cqw - 24px);
-  max-height: calc(100cqh - 24px);
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
   border-radius: var(--radius-lg);
   -webkit-touch-callout: none;
 }
-.file-picture[data-sized] > img {
+.file-picture[data-sized] > * {
   position: absolute;
   inset: 0;
-  width: 100%;
-  max-width: none;
-  height: 100%;
-  max-height: none;
 }
 .file-plate {
   display: grid;

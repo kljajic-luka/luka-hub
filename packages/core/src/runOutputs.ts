@@ -1,3 +1,6 @@
+/** The page size at which the hub draws the poster of a design (ADR 0082). Its record has no size. */
+export const POSTER_SIZE = { width: 1280, height: 800 };
+
 /**
  * What the hub and the page both need to know about the files a run saved (ADR 0076, 0082):
  * their order, and which ones a reply draws. Pure, so the server can decide what a message

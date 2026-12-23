@@ -1,5 +1,5 @@
 import fs from "node:fs/promises";
-import { ATTACHMENT_IMAGE_MAX_PIXELS } from "@luka-ai-hub/core";
+import { ATTACHMENT_IMAGE_MAX_PIXELS, POSTER_SIZE } from "@luka-ai-hub/core";
 import { hasSystemScripts, type ImageRefusal, OSASCRIPT, runSystemScript } from "../attachments/images.js";
 import { IMAGE_SCRIPT } from "../attachments/imageScript.js";
 import { sandboxed, sealed } from "../attachments/isolated.js";
@@ -28,7 +28,7 @@ const MiB = 1024 * 1024;
 export const STILL_BYTES = 150 * 1024;
 const PICTURE = { stillEdge: 1280, stillShort: 640, stillMax: 4096, maxPixels: ATTACHMENT_IMAGE_MAX_PIXELS };
 /** `settleMs`: how long a page may draw itself after it has loaded. */
-const POSTER = { width: 1280, height: 800, loadMs: 5_000, settleMs: 800 };
+const POSTER = { ...POSTER_SIZE, loadMs: 5_000, settleMs: 800 };
 const MAX_PAGE_BYTES = 64 * MiB;
 const LIMITS = {
   picture: { timeoutMs: 20_000, maxRssBytes: 1024 * MiB, maxOutputBytes: MiB },

@@ -11,6 +11,8 @@ import { meets, partIn } from "./flight.ts";
 type Opener = () => HTMLElement | null;
 const easing = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || "ease-out";
 export const slide = () => ({ duration: durationToken("--dur-slide", 300) * 1000, easing: easing("--spring-slide") });
+/** When a picture that comes in is in its place. */
+export const arrived = () => (prefersReducedMotion() ? 0 : slide().duration + 60);
 const fade = () => ({ duration: durationToken("--dur-exit", 180) * 1000, easing: "ease-out" });
 
 const LIFT = "[data-here] .file-lift";
