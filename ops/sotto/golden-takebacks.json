@@ -1,0 +1,32 @@
+{
+  "correct": [
+    ["Pack the red, I mean, blue jacket.", "Pack the blue jacket."],
+    ["Call Dana, no wait, Morgan before dinner.", "Call Morgan before dinner."],
+    ["Order three, actually no, four chairs.", "Order four chairs."],
+    ["Send the draft. Scratch that, keep it here.", "Keep it here."],
+    ["The train leaves at nine, no no no, at ten.", "The train leaves at ten."],
+    ["Let's meet in May, not that, in June.", "Let's meet in June."],
+    ["Sotto, make this longer, no wait, make it a list.", "Sotto, make it a list."],
+    ["I live in Rome, I mean, Milan.", "I live in Milan."],
+    ["Use the big, actually no, small box.", "Use the small box."],
+    ["Write down thirteen, no no no, not that, thirty.", "Write down thirty."],
+    ["Cancel my ticket. Scratch that, change my seat.", "Change my seat."],
+    ["The code is 481, no wait, 418.", "The code is 418."],
+    ["Don't move the desk, I mean, the lamp.", "Don't move the lamp."],
+    ["Bring apples, no no no, pears for the trip.", "Bring pears for the trip."],
+    ["The show is on Sunday, actually no, Saturday.", "The show is on Saturday."],
+    ["We'll drive, no wait, walk home.", "We'll walk home."],
+    ["Put it upstairs, I mean, downstairs by the door.", "Put it downstairs by the door."],
+    ["I need paper, not that, cardboard.", "I need cardboard."],
+    ["Save a copy. Delete it. Scratch that, archive it.", "Save a copy. Archive it."],
+    ["Book a table for two, no no no, for five tonight.", "Book a table for five tonight."]
+  ],
+  "keep": [
+    "He said no no no and left", "Tell them no, not that version", "Do not delete the folder",
+    "I mean every word.", "It's not that simple.", "She says no, no, no when she is tired.",
+    "Please scratch that itch.", "No waiting here.", "Actually nobody came.", "We have no waiter.",
+    "Is that what I mean?", "What I mean is clear.", "There is actually no milk left.",
+    "He wrote scratch that on the board.", "I said no wait for me.", "The file is not that large.",
+    "Sotto works well today.", "Never replace 63 with 36.", "Wait, wait, wait.", "The answer is no."
+  ]
+}

@@ -1,0 +1,89 @@
+import Foundation
+
+public enum TakeBack {
+  private static let cue = try! NSRegularExpression(
+    pattern: #"\b(no[\s,!.]+no[\s,!.]+no|not[\s,]+that|scratch[\s,]+that|i[\s,]+mean|no[\s,!.]+wait|actually[\s,]+no)\b"#,
+    options: .caseInsensitive)
+
+  public static func detected(_ text: String) -> Bool {
+    let range = NSRange(text.startIndex..., in: text)
+    guard let match = cue.firstMatch(in: text, range: range), let span = Range(match.range, in: text) else { return false }
+    let before = text[..<span.lowerBound].lowercased()
+    let after = text[span.upperBound...].trimmingCharacters(in: .punctuationCharacters.union(.whitespacesAndNewlines))
+    guard !after.isEmpty, before.contains(where: \.isLetter),
+      before.range(of: #"\b(said|says|yelled|shouted|wrote|say|means?|word|phrase)[\s,:"“]*$"#, options: .regularExpression) == nil
+    else { return false }
+    // "Not that version" and "I mean it" often mean exactly what they say.
+    let phrase = text[span].lowercased()
+    if phrase.hasPrefix("not") || phrase.hasPrefix("i") {
+      return text[span.upperBound...].first?.isPunctuation == true
+    }
+    if phrase.hasPrefix("actually") || phrase.hasPrefix("scratch") {
+      return text[span.upperBound...].first?.isPunctuation == true || before.last(where: { !$0.isWhitespace })?.isPunctuation == true
+    }
+    return true
+  }
+
+  /// Give the editor only the sentence being corrected. A sentence starting with
+  /// "scratch that" reaches back one sentence. Earlier paragraphs stay byte-for-byte.
+  public static func scope(_ text: String, spellings: [String]) -> (prefix: String, input: String) {
+    guard let match = cue.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+      let span = Range(match.range, in: text) else { return ("", text) }
+    let lead = text[..<span.lowerBound]
+    let before = lead.dropLast(lead.reversed().prefix { $0.isWhitespace || ".!?".contains($0) }.count)
+    let start = before.indices.last { ".!?".contains(before[$0]) && before[before.index(after: $0)].isWhitespace }
+    let sentence = text[(start.map { text.index(after: $0) } ?? text.startIndex)...].drop(while: \.isWhitespace)
+    let name = sentence.prefix(while: \.isLetter)
+    var body = sentence
+    if Directions.accepted(spellings).contains(name.lowercased()),
+      let next = sentence.dropFirst(name.count).first, next == "," || next == ":" || next.isWhitespace {
+      body = sentence.dropFirst(name.count).drop { $0.isWhitespace || ",:".contains($0) }
+    }
+    let prefix = String(text[..<body.startIndex])
+    // Explicit restarts have an unambiguous cut. Only a further correction needs inference.
+    let tail = text[span.upperBound...].drop { $0.isWhitespace || ",:.".contains($0) }
+    let verb = body.prefix(while: \.isLetter).lowercased()
+    let repeatedAsk = Directions.asks.contains(verb) && tail.prefix(while: \.isLetter).lowercased() == verb
+    let scratch = text[span].lowercased() == "scratch that" && lead.last(where: { !$0.isWhitespace }) == "."
+    if !tail.isEmpty, scratch || repeatedAsk {
+      let input = scratch ? tail.prefix(1).uppercased() + tail.dropFirst() : String(tail)
+      return (prefix, input)
+    }
+    return (prefix, String(body))
+  }
+
+  /// Restore the spoken casing when a direction was edited as a standalone sentence.
+  public static func joined(prefix: String, input: String, answer: String) -> String {
+    guard !prefix.isEmpty, let first = input.first, first.isLowercase, answer.hasPrefix(first.uppercased()) else { return prefix + answer }
+    return prefix + String(first) + answer.dropFirst()
+  }
+
+  private static func tokens(_ text: String) -> [String] {
+    text.split { $0.isWhitespace || ",.!?;:…".contains($0) }.map(String.init)
+  }
+
+  public static func checked(_ answer: String, original: String, spellings: [String] = []) -> String {
+    let result = answer.trimmingCharacters(in: .whitespacesAndNewlines)
+    let source = tokens(original), kept = tokens(result)
+    guard !kept.isEmpty, kept.count < source.count, !detected(result) else { return original }
+    var cursor = 0
+    for word in kept {
+      let start = cursor
+      while cursor < source.count {
+        let next = source[cursor]
+        if next == word || (cursor > start && next.prefix(1).uppercased() + next.dropFirst() == word) { break }
+        cursor += 1
+      }
+      guard cursor < source.count else { return original }
+      cursor += 1
+    }
+    let names = Set(Directions.accepted(spellings))
+    func mentions(_ line: String) -> [String] {
+      line.lowercased().split { !$0.isLetter }.map(String.init).filter(names.contains)
+    }
+    guard mentions(original) == mentions(result),
+      Directions.split(original, spellings: spellings).directions.count == Directions.split(result, spellings: spellings).directions.count
+    else { return original }
+    return result
+  }
+}

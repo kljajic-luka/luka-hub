@@ -30,6 +30,9 @@ public struct TakeRecord: Codable, Equatable, Sendable {
   /// type, or Sotto quit. The menu's list offers this, and `text` still holds what he said.
   /// These are words, so they go with `text` after seven days.
   public var kept: String?
+  public var original: String?
+  public var takenBack: Int?
+  public var takeBackMs: Int?
   public var words: Int?
   /// Milliseconds from the end of the take to the text landing.
   public var landMs: Int?
@@ -208,6 +211,7 @@ public struct TakeStore: Sendable {
       // Everything that holds words goes: what he said, what an error quoted, where he typed.
       numbers.text = nil
       numbers.kept = nil
+      numbers.original = nil
       numbers.error = nil
       numbers.app = nil
       numbers.numbersOnly = true
