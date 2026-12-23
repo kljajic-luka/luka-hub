@@ -310,6 +310,7 @@ async function main() {
     alwaysEdit: config.alwaysEdit,
     attachmentsEnabled: config.attachmentsEnabled,
     filesInReply: config.filesInReply,
+    sottoRelay: config.sottoRelay,
     resolveAttachmentIdentities: createAttachmentIdentityResolver({
       claudeBin: config.claudeBin,
       claudeEnv: claudeIsolated
