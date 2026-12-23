@@ -161,7 +161,7 @@ enum Inserter {
   /// paste is not his typing, and a modifier alone (Sotto's key) is told apart.
   static func hands(at now: TimeInterval) -> HandTimes {
     func last(_ type: CGEventType) -> TimeInterval { now - CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: type) }
-    return HandTimes(key: last(.keyDown), click: max(last(.leftMouseDown), last(.rightMouseDown)), modifier: last(.flagsChanged))
+    return HandTimes(key: last(.keyDown), click: max(last(.leftMouseDown), last(.rightMouseDown), last(.otherMouseDown)), modifier: last(.flagsChanged))
   }
 
   /// The field's text at a place. Empty for an empty place, nil when the app does not say.

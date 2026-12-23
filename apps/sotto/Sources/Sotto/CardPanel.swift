@@ -26,6 +26,8 @@ final class CardStackModel: ObservableObject {
   @Published var now: TimeInterval = 0
   /// A take is being recorded: the mascot is at the cursor, so the cards show an icon instead.
   @Published var recording = false
+  /// The card that Shift plus the key is about. Nil also while an action card has the key.
+  @Published var keyCard: Int?
   /// The card whose Copy was just pressed.
   @Published var copied: Int?
 
@@ -59,7 +61,8 @@ private struct CardView: View {
   let card: Card
   let face: CardFace
   let front: Bool
-  /// Shift plus the key is about this card. With several cards only one of them says so.
+  /// Shift plus the key is about this card. Of all cards on screen, the action cards included,
+  /// only one says so.
   let keyed: Bool
   @ObservedObject var model: CardStackModel
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -343,7 +346,7 @@ struct CardStackView: View {
   var body: some View {
     VStack(spacing: 5) {
       ForEach(Array(model.cards.enumerated()), id: \.element.id) { index, card in
-        CardView(card: card, face: CardFace(card, at: model.now), front: index == 0, keyed: card.id == CardDeck.keyCard(of: model.cards), model: model)
+        CardView(card: card, face: CardFace(card, at: model.now), front: index == 0, keyed: card.id == model.keyCard, model: model)
       }
     }
     .padding(2)
@@ -386,10 +389,11 @@ final class CardPanel {
   }
 
   /// Shows these cards. `caret` is where the text is being written, so the cards stay off it.
-  func show(_ cards: [Card], now: TimeInterval, recording: Bool, caret: CGRect?, screen: NSScreen?) {
+  func show(_ cards: [Card], keyCard: Int?, now: TimeInterval, recording: Bool, caret: CGRect?, screen: NSScreen?) {
     model.now = now
     model.recording = recording
     model.cards = cards
+    model.keyCard = keyCard
     guard !cards.isEmpty else {
       if panel.isVisible { panel.orderOut(nil) }
       return

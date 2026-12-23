@@ -122,8 +122,9 @@ public struct LandingSpot: Equatable, Sendable {
   }
 }
 
-/// When a key and the mouse button last went down, and a modifier last changed, on the app's clock. It comes from macOS and
-/// not from the app in front, so it also holds where Accessibility is a moment behind.
+/// When a key and a mouse button last went down, and a modifier last changed, on the app's
+/// clock. It comes from macOS and not from the app in front, so it also holds where
+/// Accessibility is a moment behind.
 public struct HandTimes: Equatable, Sendable {
   public var key: TimeInterval
   public var click: TimeInterval
@@ -182,34 +183,35 @@ public enum UndoVerdict: Equatable, Sendable {
 }
 
 extension Landing {
-  /// A click this fresh may not have reached Accessibility yet.
-  public static let clickSettles: TimeInterval = 0.4
   /// A tap ends a hands-free take when the key goes down, and it comes up a moment later.
   public static let keyComesUp: TimeInterval = 0.5
 
   /// The place a take ended on, or nil when it cannot be told.
   ///
   /// Two readings: numbers only when the key came up, and the text around the cursor when the
-  /// card opens. Both have to show the same place with no key pressed between them. A Chromium
-  /// app gives nothing until it was asked once. Then the second reading counts alone, and only
-  /// when his hands did nothing at all in between.
+  /// card opens. Both have to show the same place with no key and no click between them. A
+  /// Chromium app gives nothing until it was asked once. Then the second reading counts alone,
+  /// and only when his hands did nothing at all in between.
   public static func placeOfTake(atRelease: LandingSpot?, releasedAt: TimeInterval, atCard: LandingSpot?, hands: HandTimes) -> LandingSpot? {
     guard let atRelease, let atCard, atCard.knowsTheCursor, atCard.around != nil else { return nil }
-    guard atRelease.target.process == atCard.target.process, hands.key < releasedAt else { return nil }
+    guard atRelease.target.process == atCard.target.process, hands.key < releasedAt, hands.click < releasedAt else { return nil }
     if atRelease.knowsTheCursor { return atRelease.samePlace(as: atCard) ? atCard : nil }
-    return hands.click < releasedAt && hands.modifier < releasedAt + keyComesUp ? atCard : nil
+    return hands.modifier < releasedAt + keyComesUp ? atCard : nil
   }
 
   /// Whether the cursor is where the take ended and the text there is untouched. Every fact has
   /// to be known and equal: one that is missing means no, and the card waits for the key.
-  public static func cursorStayed(from ended: LandingSpot?, releasedAt: TimeInterval?, to spot: LandingSpot?, hands: HandTimes, at now: TimeInterval) -> Bool {
+  public static func cursorStayed(from ended: LandingSpot?, releasedAt: TimeInterval?, to spot: LandingSpot?, hands: HandTimes) -> Bool {
     guard let ended, let releasedAt, let spot, ended.samePlace(as: spot) else { return false }
     // The numbers alone miss a word that was typed over by one of the same length.
     guard let before = ended.around, let around = spot.around, before.utf16.elementsEqual(around.utf16) else { return false }
     guard spot.canSelect else { return false }
     // He typed since, even if the cursor is back in the same place.
     guard hands.key < releasedAt else { return false }
-    return hands.click < now - clickSettles
+    // He clicked since. A chat app can keep one message box for every conversation, and two
+    // empty boxes look the same from here. A click on Sotto's own card counts too: macOS tells
+    // only when the last one was, not what else he clicked before it.
+    return hands.click < releasedAt
   }
 
   /// What became of `text` after it was inserted at `before`.

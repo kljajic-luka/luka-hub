@@ -47,7 +47,7 @@ final class LandsByItselfTests: XCTestCase {
   /// A deck whose one card landed by itself at second 4.
   private func landedDeck() -> (CardDeck, Int) {
     var (deck, id) = ready(on: spot())
-    _ = deck.stayed(card: id, on: spot(), hands: quiet, at: 4)
+    _ = deck.stayed(card: id, on: spot(), hands: quiet)
     _ = deck.landedByItself(card: id, undo: landed(), at: 4)
     return (deck, id)
   }
@@ -60,9 +60,9 @@ final class LandsByItselfTests: XCTestCase {
 
   func testACleanRewriteLandsAtOnceWhereTheTakeEnded() {
     var (deck, id) = ready(on: spot())
-    XCTAssertEqual(deck.stayed(card: id, on: spot(), hands: quiet, at: 4), [.land(card: id, text: tighter)])
+    XCTAssertEqual(deck.stayed(card: id, on: spot(), hands: quiet), [.land(card: id, text: tighter)])
     XCTAssertEqual(deck.landKey(), [], "it is on its way: the key must not land it a second time")
-    XCTAssertEqual(deck.stayed(card: id, on: spot(), hands: quiet, at: 4), [], "and it is asked once")
+    XCTAssertEqual(deck.stayed(card: id, on: spot(), hands: quiet), [], "and it is asked once")
     XCTAssertEqual(deck.landedByItself(card: id, undo: landed(), at: 4.1), [.announce("Landed. Shift plus Control to undo.")])
     let face = CardFace(deck.card(id)!, at: 5)
     XCTAssertEqual(face.title, "Landed")
@@ -73,6 +73,7 @@ final class LandsByItselfTests: XCTestCase {
 
   /// The planted case and its relatives: one fact is different or missing, and nothing lands.
   func testNothingLandsWhenAFactChangedOrIsMissing() {
+    let emptyBox = spot(location: 0, count: 0, around: "")
     let rows: [(String, LandingSpot?, LandingSpot?, HandTimes)] = [
       ("the cursor moved", spot(), spot(location: 5), quiet),
       ("he selected something", spot(), spot(length: 4), quiet),
@@ -83,6 +84,7 @@ final class LandsByItselfTests: XCTestCase {
       ("he typed over a word and came back: same place, same length", spot(), spot(around: "words before, other after"), quiet),
       ("he typed and deleted it again", spot(), spot(), HandTimes(key: 2, click: -100, modifier: 0)),
       ("he clicked a moment ago and the app may not have said so yet", spot(), spot(), HandTimes(key: -100, click: 3.9, modifier: 0)),
+      ("he clicked another conversation, whose empty box is the same field to the app", emptyBox, emptyBox, HandTimes(key: -100, click: 1, modifier: 0)),
       ("no focused field now", spot(), nil, quiet),
       ("no place at the end of the take", nil, spot(), quiet),
       ("the app gives no field, the same both times", spot(field: nil), spot(field: nil), quiet),
@@ -95,7 +97,7 @@ final class LandsByItselfTests: XCTestCase {
     ]
     for (name, ended, now, hands) in rows {
       var (deck, id) = ready(on: ended)
-      XCTAssertEqual(deck.stayed(card: id, on: now, hands: hands, at: 4), waits, name)
+      XCTAssertEqual(deck.stayed(card: id, on: now, hands: hands), waits, name)
       XCTAssertEqual(CardFace(deck.card(id)!, at: 4).footer, .insert(from: "Claude"), name)
       XCTAssertEqual(deck.landKey(), [.land(card: id, text: tighter)], "\(name): the key still lands it")
     }
@@ -105,22 +107,33 @@ final class LandsByItselfTests: XCTestCase {
   func testARuleThatOnlyLooksAtTheAppOrComparesTwoUnknownsIsWrong() {
     func onlyTheApp(_ ended: LandingSpot, _ now: LandingSpot) -> Bool { ended.target.process == now.target.process }
     XCTAssertTrue(onlyTheApp(spot(), spot(location: 5)))
-    XCTAssertFalse(Landing.cursorStayed(from: spot(), releasedAt: 0, to: spot(location: 5), hands: quiet, at: 4))
+    XCTAssertFalse(Landing.cursorStayed(from: spot(), releasedAt: 0, to: spot(location: 5), hands: quiet))
     func plainEquality(_ ended: LandingSpot, _ now: LandingSpot) -> Bool { ended == now }
     XCTAssertTrue(plainEquality(spot(field: nil), spot(field: nil)))
-    XCTAssertFalse(Landing.cursorStayed(from: spot(field: nil), releasedAt: 0, to: spot(field: nil), hands: quiet, at: 4))
+    XCTAssertFalse(Landing.cursorStayed(from: spot(field: nil), releasedAt: 0, to: spot(field: nil), hands: quiet))
+  }
+
+  func testAnEmptyBoxHeStayedInTakesTheResult() {
+    let emptyBox = spot(location: 0, count: 0, around: "")
+    var (deck, id) = ready(on: emptyBox)
+    // His click into the box came before the take ended.
+    let hands = HandTimes(key: -100, click: -2, modifier: 0)
+    XCTAssertEqual(deck.stayed(card: id, on: emptyBox, hands: hands), [.land(card: id, text: tighter)])
   }
 
   func testAnAccentWrittenAnotherWayIsAnotherText() {
     XCTAssertEqual("caf\u{e9}", "cafe\u{301}", "Swift calls these equal")
-    XCTAssertFalse(Landing.cursorStayed(from: spot(around: "caf\u{e9}"), releasedAt: 0, to: spot(around: "cafe\u{301}"), hands: quiet, at: 4))
+    XCTAssertFalse(Landing.cursorStayed(from: spot(around: "caf\u{e9}"), releasedAt: 0, to: spot(around: "cafe\u{301}"), hands: quiet))
   }
 
-  func testALossAFailedDirectionOrAFailedRunWaitsForTheKey() {
+  func testALossACutLinkAFailedDirectionOrAFailedRunWaitsForTheKey() {
+    // Put together here, so no line of the source holds a whole web address.
+    let link = "https" + ":" + "/" + "/" + "made-up.example/page"
     let numbers = "The timeout is 1500 milliseconds and the retry count is 3. Sotto, make this tighter."
     let two = "The card stays small. Sotto, make this tighter. Sotto, check what a ticket costs."
     let rows: [(String, String, EngineOutcome)] = [
       ("a lost number", numbers, reply("Timeout: 150 ms, 3 retries.")),
+      ("a link the run never saw, taken out of the rewrite", said, reply("Keep file list focus when the preview closes, see \(link) for more.")),
       ("a failed direction", two, reply("Card stays small.", ["done", "failed: needs a login"])),
       ("a failed run", said, .failed(.rateLimited, nil)),
       ("an empty answer", said, .answer("", finish())),
@@ -131,7 +144,7 @@ final class LandsByItselfTests: XCTestCase {
       let id = open(&deck, said: said, on: spot())
       let effects = deck.finished(card: id, outcome, at: 4)
       XCTAssertFalse(effects.contains(.landIfStill(card: id)), name)
-      XCTAssertFalse(lands(deck.stayed(card: id, on: spot(), hands: quiet, at: 4)), "\(name): also when somebody asks")
+      XCTAssertFalse(lands(deck.stayed(card: id, on: spot(), hands: quiet)), "\(name): also when somebody asks")
       XCTAssertEqual(CardDeck.keyCard(of: deck.visible), id, "\(name): the key has it")
     }
   }
@@ -141,7 +154,7 @@ final class LandsByItselfTests: XCTestCase {
     _ = deck.confirmInsertion(take: "plain", text: "Draft", target: InsertionTarget(process: 7, field: 70, location: 20, length: 5), at: 0)
     let id = deck.cards[0].id
     deck.mark(card: id, endedOn: spot(length: 5), releasedAt: 0)
-    XCTAssertFalse(lands(deck.stayed(card: id, on: spot(length: 5), hands: quiet, at: 1)))
+    XCTAssertFalse(lands(deck.stayed(card: id, on: spot(length: 5), hands: quiet)))
     for second in stride(from: 1.0, through: 599, by: 7) { XCTAssertEqual(deck.tick(at: second), []) }
     XCTAssertEqual(CardFace(deck.card(id)!, at: 2).title, "Replace selection?")
     XCTAssertEqual(deck.landKey(), [.land(card: id, text: "Draft")])
@@ -152,7 +165,7 @@ final class LandsByItselfTests: XCTestCase {
     let id = open(&deck, said: "We should price it like the others. Sotto, what does a Pro plan cost?", on: spot())
     _ = deck.finished(card: id, .answer("<extra n=\"1\" title=\"Pro plan\">\nPro costs 15 dollars a month.\n</extra>\n<direction n=\"1\">done</direction>", finish()), at: 40)
     let kind = deck.card(id)!.extras[0].kind
-    XCTAssertEqual(deck.stayed(card: id, on: spot(), hands: quiet, at: 40), [.land(card: id, text: "We should price it like the others.\n\n[Sotto · \(kind)]\nPro costs 15 dollars a month.")])
+    XCTAssertEqual(deck.stayed(card: id, on: spot(), hands: quiet), [.land(card: id, text: "We should price it like the others.\n\n[Sotto · \(kind)]\nPro costs 15 dollars a month.")])
   }
 
   func testNothingLandsInsideTheUndoWindowOrAfterEsc() {
@@ -160,10 +173,10 @@ final class LandsByItselfTests: XCTestCase {
     _ = deck.open(take: "t", transcript: said, split: Directions.split(said), at: 0)
     let id = deck.cards[0].id
     deck.mark(card: id, endedOn: spot(), releasedAt: 0)
-    XCTAssertEqual(deck.stayed(card: id, on: spot(), hands: quiet, at: 1), [])
+    XCTAssertEqual(deck.stayed(card: id, on: spot(), hands: quiet), [])
     _ = deck.escape(at: 1)
     XCTAssertEqual(deck.finished(card: id, reply(tighter), at: 4), [])
-    XCTAssertEqual(deck.stayed(card: id, on: spot(), hands: quiet, at: 4), [])
+    XCTAssertEqual(deck.stayed(card: id, on: spot(), hands: quiet), [])
   }
 
   func testASelectionIsReplacedOnlyWhenTheCardHoldsIt() {
@@ -179,10 +192,14 @@ final class LandsByItselfTests: XCTestCase {
       return (deck, id)
     }
     var (held, id) = card(holding: "A longer sentence that he selected.")
-    XCTAssertEqual(held.stayed(card: id, on: spot(length: 9), hands: quiet, at: 4), [.land(card: id, text: "Short.")])
+    XCTAssertEqual(held.stayed(card: id, on: spot(length: 9), hands: quiet), [.land(card: id, text: "Short.")])
     // Planted: the app did not give the selection at the take, only that there is one.
     var (unread, other) = card(holding: nil)
-    XCTAssertEqual(unread.stayed(card: other, on: spot(length: 9), hands: quiet, at: 4), waits)
+    XCTAssertEqual(unread.stayed(card: other, on: spot(length: 9), hands: quiet), waits)
+    // A picture in the selection: Undo has only the text and could not bring it back.
+    var (picture, third) = card(holding: "The chart shows growth. \u{FFFC} It goes on.")
+    XCTAssertEqual(picture.stayed(card: third, on: spot(length: 9), hands: quiet), waits)
+    XCTAssertEqual(picture.landKey(), [.land(card: third, text: "Short.")], "the key still replaces it")
   }
 
   // MARK: Where the take ended
@@ -194,7 +211,7 @@ final class LandsByItselfTests: XCTestCase {
       ("the same twice", numbers, spot(), quiet, true),
       ("the cursor moved while he waited for the words", numbers, spot(location: 5), quiet, false),
       ("a key went down in between", numbers, spot(), HandTimes(key: 10.2, click: 0, modifier: 10), false),
-      ("a click that left everything as it was", numbers, spot(), HandTimes(key: 0, click: 10.2, modifier: 10), true),
+      ("a click that left everything as it was: it may be another conversation", numbers, spot(), HandTimes(key: 0, click: 10.2, modifier: 10), false),
       ("nothing told at the end, then asked once: a Chromium app", silent, spot(), quiet, true),
       ("the same, and he clicked in between", silent, spot(), HandTimes(key: 0, click: 10.2, modifier: 10), false),
       ("the same, and he typed in between", silent, spot(), HandTimes(key: 10.2, click: 0, modifier: 10), false),
@@ -216,7 +233,7 @@ final class LandsByItselfTests: XCTestCase {
   func testATakeDictatedWhileTheRunWorksMovesTheCursor() {
     var (deck, id) = ready(on: spot())
     // His plain take landed in the same field: 12 characters more, and the cursor after them.
-    XCTAssertEqual(deck.stayed(card: id, on: spot(location: 32, count: 52), hands: quiet, at: 4), waits)
+    XCTAssertEqual(deck.stayed(card: id, on: spot(location: 32, count: 52), hands: quiet), waits)
   }
 
   func testOfTwoCardsFromOnePlaceOnlyTheFirstLands() {
@@ -224,15 +241,18 @@ final class LandsByItselfTests: XCTestCase {
     let first = open(&deck, take: "a", on: spot())
     let second = open(&deck, take: "b", on: spot(), at: 2)
     XCTAssertEqual(deck.finished(card: first, reply(tighter), at: 5).last, .landIfStill(card: first))
-    _ = deck.stayed(card: first, on: spot(), hands: quiet, at: 5)
+    _ = deck.stayed(card: first, on: spot(), hands: quiet)
     // The first is on its way and the field may still show the old place: the second waits.
     XCTAssertEqual(deck.finished(card: second, reply(tighter), at: 5.05).last, waits[0])
-    XCTAssertEqual(deck.stayed(card: second, on: spot(), hands: quiet, at: 5.05), waits)
+    XCTAssertEqual(deck.stayed(card: second, on: spot(), hands: quiet), waits)
+    XCTAssertEqual(deck.landKey(), [], "a press now must not write the second into the first")
+    XCTAssertNil(deck.keyCard, "and no button says it would")
     _ = deck.landedByItself(card: first, undo: landed(), at: 5.1)
     // The key is the landed card's Undo first, and only that card says so.
     XCTAssertEqual(CardDeck.keyCard(of: deck.visible), first)
     XCTAssertEqual(deck.landKey(), [.undo(card: first, landed())])
-    XCTAssertEqual(deck.landKey(), [], "one press, one Undo")
+    XCTAssertEqual(deck.landKey(), [], "one press, one Undo, and the second card does not land into it")
+    XCTAssertNil(deck.keyCard)
     _ = deck.undone(card: first)
     XCTAssertEqual(deck.landKey(), [.land(card: second, text: tighter)])
   }
@@ -242,7 +262,7 @@ final class LandsByItselfTests: XCTestCase {
     let after = spot(location: 65, count: 85)
     let second = open(&deck, take: "b", on: after, at: 5)
     XCTAssertEqual(deck.finished(card: second, reply(tighter), at: 8).last, .landIfStill(card: second))
-    XCTAssertEqual(deck.stayed(card: second, on: after, hands: quiet, at: 8), [.land(card: second, text: tighter)])
+    XCTAssertEqual(deck.stayed(card: second, on: after, hands: quiet), [.land(card: second, text: tighter)])
     let before = deck.card(first)!
     let mine = landed(start: 65, count: 130)
     XCTAssertEqual(deck.landedByItself(card: second, undo: mine, at: 8.1).first, .closed(before, .landed))
@@ -318,6 +338,22 @@ final class LandsByItselfTests: XCTestCase {
     XCTAssertTrue(deck.cards.isEmpty, "the key is free again")
   }
 
+  /// A mail waits on an action card: the press would send it, so nothing here says the key is Undo.
+  func testWhileAnActionCardHasTheKeyNoCardHereSaysItIsItsOwn() {
+    var (deck, id) = ready(on: spot())
+    deck.keyTaken = true
+    XCTAssertEqual(deck.stayed(card: id, on: nil, hands: quiet), [.announce("Card ready.")])
+    XCTAssertNil(deck.keyCard)
+    _ = deck.stayed(card: id, on: spot(), hands: quiet)
+    XCTAssertEqual(deck.landedByItself(card: id, undo: landed(), at: 4), [.announce("Landed.")])
+    XCTAssertNil(deck.keyCard)
+    XCTAssertEqual(CardFace(deck.card(id)!, at: 5).footer, .landed(from: "Claude", undo: true), "the button is there for a click")
+    deck.keyTaken = false
+    XCTAssertEqual(deck.keyCard, id, "the mail is gone, and the key is Undo")
+    deck.keyTaken = true
+    XCTAssertEqual(deck.pressUndo(card: id), [.undo(card: id, landed())])
+  }
+
   func testClosingALandedCardIsNoDroppedTake() {
     var (deck, id) = landedDeck()
     let card = deck.card(id)!
@@ -326,7 +362,7 @@ final class LandsByItselfTests: XCTestCase {
 
   func testALandedCardWithoutUndoDoesNotHoldTheKey() {
     var (deck, id) = ready(on: spot())
-    _ = deck.stayed(card: id, on: spot(), hands: quiet, at: 4)
+    _ = deck.stayed(card: id, on: spot(), hands: quiet)
     _ = deck.landedByItself(card: id, undo: nil, at: 5)
     XCTAssertEqual(CardFace(deck.card(id)!, at: 5).footer, .landed(from: "Claude", undo: false))
     XCTAssertEqual(deck.landKey(), [])
@@ -336,7 +372,7 @@ final class LandsByItselfTests: XCTestCase {
 
   func testAFieldThatTookNothingLeavesTheCardWaiting() {
     var (deck, id) = ready(on: spot())
-    _ = deck.stayed(card: id, on: spot(), hands: quiet, at: 4)
+    _ = deck.stayed(card: id, on: spot(), hands: quiet)
     XCTAssertEqual(CardFace(deck.card(id)!, at: 4).title, "Landing")
     XCTAssertEqual(deck.didNotLand(card: id), waits)
     XCTAssertEqual(deck.landKey(), [.land(card: id, text: tighter)])

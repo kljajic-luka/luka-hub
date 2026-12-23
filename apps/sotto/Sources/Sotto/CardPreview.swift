@@ -68,7 +68,7 @@ enum CardPreview {
       deck.mark(card: id, endedOn: place, releasedAt: 0)
       let text = "Keep file list focus when the preview closes. Timeout: 1500 ms."
       _ = deck.finished(card: id, answer(text), at: 3)
-      _ = deck.stayed(card: id, on: place, hands: quiet, at: 3)
+      _ = deck.stayed(card: id, on: place, hands: quiet)
       _ = deck.landedByItself(card: id, undo: LandedText(process: 1, field: 1, start: 0, text: text, count: text.utf16.count, original: words, wasSelected: false), at: 3)
       if open { deck.toggleOpen(card: id) }
       if waiting, let second = deck.cards.last { _ = deck.finished(card: second.id, answer(text), at: 4) }
@@ -77,6 +77,11 @@ enum CardPreview {
     out.append(("13-landed", landed(open: false), 5, false))
     out.append(("13-landed-open", landed(open: true), 5, false))
     out.append(("13-landed-and-one-waiting", landed(open: false, waiting: true), 5, false))
+
+    // A mail waits on an action card and has the key: Undo is there, and only a click does it.
+    var taken = landed(open: false)
+    taken.keyTaken = true
+    out.append(("13-landed-key-taken", taken, 5, false))
 
     var (nowhere, nowhereID) = sent()
     _ = nowhere.finished(card: nowhereID, answer("Keep file list focus when the preview closes. Timeout: 1500 ms."), at: 3)
@@ -132,6 +137,7 @@ enum CardPreview {
         let model = CardStackModel()
         model.cards = deck.visible
         model.now = now
+        model.keyCard = deck.keyCard
         model.recording = recording
         let host = NSHostingView(rootView: CardStackView(model: model).padding(8).background(Color(white: light ? 0.95 : 0.09)))
         host.appearance = NSAppearance(named: light ? .aqua : .darkAqua)

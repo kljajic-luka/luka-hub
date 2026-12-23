@@ -290,9 +290,10 @@ public struct Card: Equatable, Identifiable {
   public var isSettled: Bool { state == .ready || state == .nowhere || state == .landed }
 
   /// What came back is whole and answers a direction, so it may land with no press. A failed
-  /// direction, a loss, a failed run and plain words over a selection never do.
+  /// direction, a loss, a link that was taken out, a failed run and plain words over a selection
+  /// never do: a landed card is one line, and what it has to say about them would go unread.
   public var isClean: Bool {
-    state == .ready && confirmation == nil && !directions.isEmpty && failure == nil && !needsAttention && !useOriginal && canLand
+    state == .ready && confirmation == nil && !directions.isEmpty && failure == nil && !needsAttention && linksRemoved == 0 && !useOriginal && canLand
   }
 }
 
@@ -703,14 +704,15 @@ public struct CardDeck {
     let said: String
     switch card.state {
     case .failed: said = "\(card.failure?.title ?? "The run failed"). Your words are kept."
-    default: said = card.failedDirections > 0 ? "Card ready. \(card.failedDirections) direction\(card.failedDirections == 1 ? "" : "s") failed." : Self.readyLine
+    default: said = card.failedDirections > 0 ? "Card ready. \(card.failedDirections) direction\(card.failedDirections == 1 ? "" : "s") failed." : readyLine
     }
     // Whether it lands or waits is said once that is known.
     if canLandByItself(card) { return [.settled(card), .landIfStill(card: id)] }
     return [.settled(card), .announce(said)]
   }
 
-  private static let readyLine = "Card ready. Shift plus Control to insert."
+  /// Names the key only while it is this deck's.
+  private var readyLine: String { keyTaken ? "Card ready." : "Card ready. Shift plus Control to insert." }
 
   /// What the rewrite lost. Sotto reports and never repairs: the engine's answer is shown as
   /// it came, with a chip for each loss, and Luka restores his own words with one click (the
@@ -805,16 +807,19 @@ public struct CardDeck {
 
   /// The one rule for landing with no press: the result is clean, and the cursor is where the
   /// take ended. Everything else waits for Shift plus the key, and nothing is guessed.
-  func mayLandByItself(_ card: Card, on spot: LandingSpot?, hands: HandTimes, at now: TimeInterval) -> Bool {
+  func mayLandByItself(_ card: Card, on spot: LandingSpot?, hands: HandTimes) -> Bool {
     // A selection the card does not hold was never read, and the result would replace it unseen.
     guard (spot?.target.length == 0) == (card.screen?.selectedText == nil) else { return false }
-    return canLandByItself(card) && Landing.cursorStayed(from: card.ended, releasedAt: card.releasedAt, to: spot, hands: hands, at: now)
+    // A picture or a file in the selection shows here as this one character. Undo has only the
+    // text, so it could not bring it back.
+    guard card.screen?.selectedText?.contains("\u{FFFC}") != true else { return false }
+    return canLandByItself(card) && Landing.cursorStayed(from: card.ended, releasedAt: card.releasedAt, to: spot, hands: hands)
   }
 
   /// The app's answer to `landIfStill`: what has the cursor now.
-  public mutating func stayed(card id: Int, on spot: LandingSpot?, hands: HandTimes, at now: TimeInterval) -> [DeckEffect] {
+  public mutating func stayed(card id: Int, on spot: LandingSpot?, hands: HandTimes) -> [DeckEffect] {
     guard let card = card(id), card.state == .ready, !card.moving else { return [] }
-    guard mayLandByItself(card, on: spot, hands: hands, at: now) else { return [.announce(Self.readyLine)] }
+    guard mayLandByItself(card, on: spot, hands: hands) else { return [.announce(readyLine)] }
     change(id) { $0.moving = true }
     return [.land(card: id, text: card.landingText)]
   }
@@ -831,14 +836,14 @@ public struct CardDeck {
       $0.undo = undo
       if !$0.heldOpen { $0.open = false }
     }
-    return earlier + [.announce(undo == nil ? "Landed." : "Landed. Shift plus Control to undo.")]
+    return earlier + [.announce(undo == nil || keyTaken ? "Landed." : "Landed. Shift plus Control to undo.")]
   }
 
   /// The field did not take the text. The card waits for the key, like any ready card.
   public mutating func didNotLand(card id: Int) -> [DeckEffect] {
     guard let card = card(id), card.moving, card.state == .ready else { return [] }
     change(id) { $0.moving = false }
-    return [.announce(Self.readyLine)]
+    return [.announce(readyLine)]
   }
 
   /// The key or the button on a card that landed by itself.
@@ -890,7 +895,14 @@ public struct CardDeck {
     return (oldest(waiting.filter { $0.state == .ready }) ?? oldest(waiting))?.id
   }
 
-  /// Shift plus the key. Nothing waits: nothing happens.
+  /// An action card on screen has the key (`ActionDesk.hasKey`), so a press sends that mail or
+  /// starts that session. The app tells the deck, and no card here then says the key is its own.
+  public var keyTaken = false
+
+  /// The card that shows the key on its button. Its button works also while it does not.
+  public var keyCard: Int? { keyTaken ? nil : Self.keyCard(of: visible) }
+
+  /// Shift plus the key, when no action card has it. Nothing waits: nothing happens.
   public mutating func landKey() -> [DeckEffect] {
     guard let id = Self.keyCard(of: visible), let card = card(id) else { return [] }
     return card.state == .landed ? pressUndo(card: id) : [.land(card: id, text: card.landingText)]

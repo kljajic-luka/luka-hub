@@ -427,6 +427,11 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     actions.announce = { [weak self] text in self?.announce(text) }
     actions.hideCue = { [weak self] in self?.cue.hide() }
     actions.cardsFrame = { [weak self] in self?.cards.isVisible == true ? self?.cards.frame : nil }
+    actions.keyChanged = { [weak self] taken in
+      guard let self, self.deck.keyTaken != taken else { return }
+      self.deck.keyTaken = taken
+      self.syncCards()
+    }
     claude.onEvent = { [weak self] card, event in
       guard let self else { return }
       self.deck.engine(event, card: card)
@@ -802,7 +807,7 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let focus = Inserter.focus()
     let same = card.screen.map { ScreenReader.matches($0, focus: focus) } ?? true
     let spot = same && cardFields[id] != nil ? Inserter.spot(of: focus, around: true, like: cardFields[id]) : nil
-    run(deck.stayed(card: id, on: spot, hands: Inserter.hands(at: now), at: now))
+    run(deck.stayed(card: id, on: spot, hands: Inserter.hands(at: now)))
   }
 
   /// Shift plus the key, the button on the card, or `landIfStill`.
@@ -935,7 +940,7 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   /// due, one for what moves on a card (the undo bar, the elapsed time).
   private func syncCards() {
     let shown = deck.visible
-    cards.show(shown, now: now, recording: gesture.isRecording && revealed, caret: cardCaret, screen: cardScreen)
+    cards.show(shown, keyCard: deck.keyCard, now: now, recording: gesture.isRecording && revealed, caret: cardCaret, screen: cardScreen)
     statusItem?.button?.title = deck.waiting.isEmpty ? "" : " \(deck.waiting.count)"
 
     deckTimer?.invalidate()
