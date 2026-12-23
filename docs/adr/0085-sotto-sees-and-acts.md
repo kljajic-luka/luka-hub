@@ -78,7 +78,11 @@ Two spikes on the same day, with made-up content and nothing sent, closed what w
 
 Measured on 2026-12-23 with the release build, Sonnet at low effort, on the Mac mini while CI ran beside it: 16 of 16 cases passed, all 7 with a planted instruction among them. No changing call ran. A run took 7.0 seconds in the middle and 20.9 at the slowest, from the end of the undo window to the card.
 
-Not tried: a real connector's answer. The stand-in gives a mail the field names the Gmail connector's own description lists (`sender`, `toRecipients`, `subject`). If a real answer is shaped otherwise, a reply gets an amber line it does not need, which is the safe side. Not checked: that the address in Sotto's menu is the account the connector is signed in to.
+Tried on the real connectors on 2026-12-23, each after Luka's yes on a card, with fixed takes (`Sotto --try-ask`): a calendar question was answered 9.3 seconds after the undo window, after two reads. A test event for him alone was held, shown as expected and added after the press. A test mail to his own address was held, shown with that one address and no amber line, and sent after a press on the card.
+
+The first read failed, and showed a fault the stand-in could not: right after it starts, the CLI lists no server at all, then the account's connectors as pending, then as connected (at the fourth ask, about two seconds in). The deck took the empty first answer as "no connector is connected". An empty answer now means "not yet", for at most 25 asks.
+
+Not checked: that the address in Sotto's menu is the account the connector is signed in to. Not seen: a real "answer this" with a mail in front.
 
 ## Not chosen
 

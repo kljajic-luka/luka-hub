@@ -246,7 +246,8 @@ enum ActionPreview {
           #if DEBUG
           // Only a debug build can press for him, and only for the two fixed asks.
           if press, asExpected {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { note("pressed=\(desk.pressKey())") }
+            // After the time a mail has to be on the card, or the press does not count.
+            DispatchQueue.main.asyncAfter(deadline: .now() + ConnectorDeck.readForSending + 0.3) { note("pressed=\(desk.pressKey())") }
             pressed = true
           }
           #endif

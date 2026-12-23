@@ -78,6 +78,54 @@ final class ActionRunsTests: XCTestCase {
     XCTAssertEqual(deck.cards.map(\.state), [.working])
   }
 
+  /// The real CLI lists no server at all in its first answer, then the connectors as pending.
+  /// Found by the first real read on 2026-12-23, which ended as "no connector is connected".
+  func testAnEmptyFirstAnswerMeansNotYet() {
+    var deck = ConnectorDeck()
+    _ = deck.open(take: "take-1", ask: ConnectorAsk(said: "when am I free on Thursday?", rest: "", topic: .calendar, needsScreen: false), context: nil, accounts: [:], date: date, zone: zone, at: 100)
+    _ = deck.tick(at: 101.5)
+    _ = deck.started(card: 1, at: 101.6)
+    XCTAssertEqual(deck.event(card: 1, .servers([]), at: 101.8), [.askAgain(card: 1, after: 0.4)])
+    XCTAssertEqual(deck.cards.map(\.state), [.connecting], "nothing is sent and nothing has failed")
+    _ = deck.askAgain(card: 1)
+    XCTAssertEqual(deck.event(card: 1, .servers([ActionServerState(name: "claude.ai Gmail", status: "pending", source: "claudeai")]), at: 102.3), [.askAgain(card: 1, after: 0.4)])
+    _ = deck.askAgain(card: 1)
+    let sent = deck.event(card: 1, connected, at: 103)
+    XCTAssertTrue(writes(sent)[0].contains("when am I free on Thursday?"))
+    XCTAssertEqual(deck.cards.map(\.state), [.working])
+  }
+
+  func testALoginWithNoConnectorsFailsAfterTheLastAsk() {
+    var deck = ConnectorDeck()
+    _ = deck.open(take: "take-1", ask: ConnectorAsk(said: "when am I free on Thursday?", rest: "", topic: .calendar, needsScreen: false), context: nil, accounts: [:], date: date, zone: zone, at: 100)
+    _ = deck.tick(at: 101.5)
+    _ = deck.started(card: 1, at: 101.6)
+    for _ in 1..<ConnectorDeck.mostStatusAsks {
+      XCTAssertEqual(deck.event(card: 1, .servers([]), at: 102), [.askAgain(card: 1, after: 0.4)])
+      _ = deck.askAgain(card: 1)
+    }
+    let last = deck.event(card: 1, .servers([]), at: 112)
+    XCTAssertEqual(deck.cards.map(\.state), [.failed(.noConnectors)])
+    XCTAssertTrue(writes(last).isEmpty, "the take was never sent")
+  }
+
+  func testAConnectorThatStaysPendingDoesNotHoldTheOthersForEver() {
+    var deck = ConnectorDeck()
+    _ = deck.open(take: "take-1", ask: ConnectorAsk(said: "when am I free on Thursday?", rest: "", topic: .calendar, needsScreen: false), context: nil, accounts: [:], date: date, zone: zone, at: 100)
+    _ = deck.tick(at: 101.5)
+    _ = deck.started(card: 1, at: 101.6)
+    let mixed = ActionEvent.servers([
+      ActionServerState(name: "claude.ai Google Calendar", status: "connected", source: "claudeai"),
+      ActionServerState(name: "claude.ai Gmail", status: "pending", source: "claudeai")
+    ])
+    for _ in 1..<ConnectorDeck.mostStatusAsks {
+      XCTAssertEqual(deck.event(card: 1, mixed, at: 102), [.askAgain(card: 1, after: 0.4)])
+      _ = deck.askAgain(card: 1)
+    }
+    _ = deck.event(card: 1, mixed, at: 112)
+    XCTAssertEqual(deck.cards.map(\.state), [.working])
+  }
+
   func testAServerFromASettingsFileEndsTheRunBeforeTheTakeIsSent() {
     for servers in [
       [ActionServerState(name: "claude.ai Gmail", status: "connected", source: "claudeai"), ActionServerState(name: "notes", status: "connected", source: "project")],

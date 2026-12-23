@@ -289,6 +289,10 @@ public struct ConnectorDeck {
     fail(id, failure, at: now, stop: false)
   }
 
+  /// How often a run is asked for its servers before the answer counts as final: about ten
+  /// seconds. Measured on 2026-12-23: the connectors were all connected at the fourth ask.
+  public static let mostStatusAsks = 25
+
   /// The app's clock says it is time to ask about the servers again.
   public mutating func askAgain(card id: Int) -> [ConnectorEffect] {
     guard let index = index(id), cards[index].state == .connecting else { return [] }
@@ -305,7 +309,10 @@ public struct ConnectorDeck {
       guard cards[index].state == .connecting else { return [] }
       // A server from a settings file, or one this code cannot place: the take is not sent.
       guard servers.allSatisfy({ $0.source == trustedSource }) else { return fail(id, .wrongServers, at: now) }
-      if servers.contains(where: { $0.status == "pending" }) { return [.askAgain(card: id, after: 0.4)] }
+      // Right after it starts, the CLI lists no server at all for a moment, then lists the
+      // account's connectors as pending. Both mean "not yet", for a bounded time.
+      let notYet = servers.isEmpty || servers.contains(where: { $0.status == "pending" })
+      if notYet, cards[index].statusAsks < Self.mostStatusAsks { return [.askAgain(card: id, after: 0.4)] }
       guard servers.contains(where: { $0.status == "connected" }) else { return fail(id, .noConnectors, at: now) }
       cards[index].state = .working
       cards[index].shownAt = now
