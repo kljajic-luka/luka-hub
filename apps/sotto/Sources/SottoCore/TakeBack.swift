@@ -29,7 +29,9 @@ public enum TakeBack {
       guard cursor < source.count else { return original }
       cursor += 1
     }
-    let names = Set(Directions.accepted(spellings))
+    // "Atlas" is a word he can take back too: "We deploy to Atlas, sorry, to Render." Where it
+    // starts a direction, the count below holds it.
+    let names = Set(Directions.accepted(spellings)).subtracting([Directions.spokenName.lowercased()])
     func mentions(_ line: String) -> [String] {
       line.lowercased().split { !$0.isLetter }.map(String.init).filter(names.contains)
     }

@@ -39,6 +39,10 @@ public struct TakeSplit: Equatable {
 /// Code decides this, never the engine: the engine gets the split and cannot move the line.
 public enum Directions {
   public static let name = "Sotto"
+  /// The name he says (ADR 0088). The app stays Sotto, but the speech model writes that word in
+  /// too many ways, and one of them is "So to". An everyday word comes back as itself. "Sotto"
+  /// still counts, on every device.
+  public static let spokenName = "Atlas"
 
   /// What a direction opens with when the speech model wrote no comma after the name, which is
   /// what it usually does. Only these make "Sotto ..." a direction: a sentence that merely
@@ -70,10 +74,12 @@ public enum Directions {
 
   /// Whether the words after the name ask Sotto for something. `spoken` says a comma or colon
   /// was written after the name, which the speech model does only when it heard a pause.
-  static func asksForSomething(_ words: [String], spoken: Bool) -> Bool {
+  /// `question` says the sentence ends with a question mark: "Atlas has that feature already." is
+  /// about Atlas, "Atlas is this too long?" is to it.
+  static func asksForSomething(_ words: [String], spoken: Bool, question: Bool) -> Bool {
     guard let first = words.first else { return false }
     let second = words.count > 1 ? words[1] : ""
-    if helping.contains(first) { return addressed.contains(second) }
+    if helping.contains(first) { return addressed.contains(second) && (spoken || question || second == "you") }
     if spoken { return !aside.contains(first) }
     if asking.contains(first) { return true }
     // "Sotto research needs a fix.", "Sotto check is failing.": the word is a noun here.
@@ -224,17 +230,17 @@ public enum Directions {
     return words.contains("research") || words.contains("sources") || holds(words, anyOf: ["back this", "back it up", "back that up"])
   }
 
-  /// The spellings code accepts for the name: the name itself and the one-word spellings the
+  /// The spellings code accepts for the name: both names themselves and the one-word spellings the
   /// hearing test measured on this Mac. A spelling of two words is dropped, so "so to" can
   /// never be accepted, whatever a settings file says. So is the mascot's name, and so is any
   /// word that is not a near miss of the name: a file that lists "also" or "the" changes nothing.
   public static func accepted(_ measured: [String] = []) -> [String] {
     var out: [String] = []
-    let own = name.lowercased()
-    for spelling in [name] + measured {
+    for spelling in [spokenName, name] + measured {
       let word = spelling.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
       guard word.count >= 3, word.unicodeScalars.allSatisfy({ $0.value >= 97 && $0.value <= 122 }), !out.contains(word) else { continue }
-      guard word != mascot, distance(word, own) <= 2 else { continue }
+      // Only "Sotto" has near misses. One letter away from "Atlas" stands "alas".
+      guard word == spokenName.lowercased() || (word != mascot && distance(word, name.lowercased()) <= 2) else { continue }
       out.append(word)
     }
     return out
@@ -332,7 +338,7 @@ public enum Directions {
       words[0] = plain
       rest = plain + rest.dropFirst(heard.count)
     }
-    guard asksForSomething(Array(words), spoken: spoken) else { return nil }
+    guard asksForSomething(Array(words), spoken: spoken, question: rest.contains("?")) else { return nil }
     var said = rest.trimmingCharacters(in: .whitespaces)
     while said.hasSuffix(".") { said.removeLast() }
     said = said.trimmingCharacters(in: .whitespaces)
