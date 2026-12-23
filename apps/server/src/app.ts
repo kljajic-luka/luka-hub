@@ -28,6 +28,7 @@ import {
   registerBtwRoute, registerChatRoute, registerChatStreamRoute, registerGrokPackRoutes, registerGrokReplyRoutes,
   registerPlanRoutes, registerRoutingRoute, registerRunRoutes, registerUsageRoutes
 } from "./modules/runs/index.js";
+import { registerSottoRoutes } from "./modules/sotto/index.js";
 import { registerTelemetryRoutes } from "./modules/telemetry/index.js";
 import {
   registerAnswerRoute, registerFollowUpRoutes, registerQuotaWallRoutes, registerRetroRoutes, registerSayBackRoutes,
@@ -93,6 +94,7 @@ export function createAppServer(deps: AppServerDeps) {
   brain.registerLearningRoutes({ runs, createExecutionThread: t.createExecutionThread, prRunner: deps.prRunner });
   registerOutputRoutes(routeInfra, db, hub.runFiles);
   hub.voice.registerRoutes(routeInfra);
+  registerSottoRoutes(routeInfra, { enabled: Boolean(deps.sottoRelay) });
   // Subscription accounts: 5-hour / weekly usage and model + thinking pickers.
   registerAccountRoutes(routeInfra, {
     selections: hub.accountSelections, connection: deps.connection, onConnectionChanged: () => autoRun?.changed(true)
@@ -135,10 +137,7 @@ export function createAppServer(deps: AppServerDeps) {
     structuredErrors: [AttachmentStorageError], statusErrors: [QuestionConflict, CaptureHttpError, GitError, WriterBusy, WorkspaceSecurityError, RolePathError]
   });
   const stopStallWatch = startStallWatch(deps, hub);
-  const server = createManagedHttpServer(app, () => {
-    hub.stop();
-    stopStallWatch();
-  });
+  const server = createManagedHttpServer(app, () => { hub.stop(); stopStallWatch(); });
 
   return {
     app, server, db, workspaces, orchestrator: hub.orchestrator, adapterMap, runs, autoRun, updater, commands: hub.commands, proof: hub.proof,

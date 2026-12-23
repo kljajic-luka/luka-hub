@@ -71,9 +71,10 @@ describe("Sotto: a plain take never leaves the Mac (ADR 0083 decision 4)", () =>
 
   it("never sends Return", () => {
     const inserter = withoutComments(fs.readFileSync(path.join(sources, "Sotto", "Inserter.swift"), "utf8"));
-    // Key code 36 is Return, 76 is Enter. Only V (9, for paste) and the no-key carrier (0) are posted.
+    // Key code 36 is Return, 76 is Enter. Only V (9, for paste), the no-key carrier (0) and, for
+    // an Undo that puts nothing back, Delete (51) are posted.
     const posted = [...inserter.matchAll(/post\(key: (\d+)/g)].map((m) => Number(m[1]));
-    expect(posted.sort()).toEqual([0, 9]);
+    expect(posted.sort()).toEqual([0, 51, 9]);
     expect(inserter).toContain('replacingOccurrences(of: "\\n", with: " ")');
   });
 });
@@ -95,14 +96,49 @@ describe("Sotto: a direction leaves the Mac only through a ticket (ADR 0084 deci
     expect(app).toMatch(/private func startRun\(_ ticket: RunTicket\) -> Bool \{\s*claude\.start\(ticket, settings: Settings\.engine\)\s*\}/);
     // Only the engine client starts a process for a direction. The agent client is the one
     // other file that starts one, and only from a pressed card (ADR 0085, held further down).
-    // The golden runner is the one other caller: it runs made-up cases from a file and no take.
+    // Two others call it: the golden runner, with made-up cases from a file and no take, and the
+    // remote mode, with a take from the iPhone that the deck made the ticket for (ADR 0086).
     for (const file of appFiles()) {
       if (!PROCESS_STARTERS.includes(file.name)) expect(file.text, file.name).not.toMatch(/\bProcess\(\)|NSTask|posix_spawn|\bexecv/);
-      if (file.name === "GoldenRun.swift") expect(engineStarts(file.text), file.name).toHaveLength(1);
+      if (file.name === "GoldenRun.swift" || file.name === "CommandLine.swift") expect(engineStarts(file.text), file.name).toHaveLength(1);
       else if (file.name !== "App.swift") expect(engineStarts(file.text), file.name).toHaveLength(0);
     }
     const golden = read("Sotto", "GoldenRun.swift");
     expect(golden).not.toMatch(/TakeStore|TakeRecord|Recorder|speech\./);
+    const commands = read("Sotto", "CommandLine.swift");
+    const remote = commands.slice(commands.indexOf("enum RemoteMode"));
+    expect(engineStarts(remote)).toHaveLength(1);
+    // Its tickets come from `RemoteRun`, which holds every rule, and it keeps and logs nothing.
+    expect(remote).toContain("RemoteTake.read(line)");
+    expect(remote).toContain("RemoteRun.open(take)");
+    expect(remote).not.toMatch(/TakeStore|TakeRecord|Recorder|Speech|NSLog|os_log|Logger|print\(|standardError|\.write\(to/);
+  });
+
+  // The CLI has a process group of its own, so nothing but these lines ends it with the remote
+  // mode. `RemoteModeTests.swift` runs them against a made-up CLI, but not in CI.
+  const endRules = (commands: string, client: string): string[] => {
+    const remote = commands.slice(commands.indexOf("enum RemoteMode"));
+    const broken: string[] = [];
+    const hold = (name: string, ok: boolean) => {
+      if (!ok) broken.push(name);
+    };
+    hold("it watches before anything else", /static func run\(\) -> Never \{\s*watchForTheEnd\(\)\n/.test(remote));
+    hold("it watches the hub and the signals", remote.includes("makeProcessSource(identifier: parent, eventMask: .exit") && remote.includes("[SIGTERM, SIGINT, SIGHUP]") && remote.includes("watch.setEventHandler { leave(1) }"));
+    hold("it leaves in one way, after the runs", /client\.stopAll\(patience: patience\)\s*exit\(status\)/.test(remote) && (remote.match(/\bexit\(/g) ?? []).length === 1);
+    hold("a run is remembered until it is over", client.includes("unfinished.append(run)\n") && client.includes("unfinished.removeAll { $0.isOver }\n") && client.includes("let ending = unfinished.filter { !$0.isOver }\n") && client.includes("ending.forEach { $0.end() }\n"));
+    return broken;
+  };
+
+  it("leaves no CLI behind when the remote mode ends, each line against its planted change", () => {
+    const commands = read("Sotto", "CommandLine.swift");
+    const client = read("Sotto", "EngineClient.swift");
+    expect(endRules(commands, client)).toEqual([]);
+    const without = (text: string, line: string) => {
+      expect(text, line).toContain(line);
+      return text.replace(line, "");
+    };
+    for (const line of ["    watchForTheEnd()\n", "    client.stopAll(patience: patience)\n", "[gone] + [SIGTERM, SIGINT, SIGHUP]"]) expect(endRules(without(commands, line), client), line).toHaveLength(1);
+    for (const line of ["    unfinished.append(run)\n", "    ending.forEach { $0.end() }\n"]) expect(endRules(commands, without(client, line)), line).toHaveLength(1);
   });
 
   it("splits only what was said, and opens the undo window at this moment", () => {

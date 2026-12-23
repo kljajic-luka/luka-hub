@@ -44,6 +44,9 @@ final class ActionDesk: NSObject {
   var hideCue: () -> Void = {}
   /// The frame of the rewrite cards when they show, so these cards go under them.
   var cardsFrame: () -> CGRect? = { nil }
+  /// Told with every change here whether one of these cards has the key, so that no rewrite
+  /// card says the key is its own: a press for its Undo would send the mail.
+  var keyChanged: (Bool) -> Void = { _ in }
 
   /// The folders a session may start in: the ones Luka picked in the menu. The self-test
   /// passes its own, so it never reads or changes his list.
@@ -186,6 +189,9 @@ final class ActionDesk: NSObject {
   }
 
   // MARK: The keys
+
+  /// `pressKey` would be about one of these cards.
+  var hasKey: Bool { runs.hasKey || deck.hasKey }
 
   /// Shift plus the key. True when an action card has the key: the press was about that card,
   /// and no text lands.
@@ -331,6 +337,7 @@ final class ActionDesk: NSObject {
     panel.show(
       deck.cards, runs: shows ? runs.cards : [], now: now, key: Settings.key.label, keyCard: runKey == nil ? deck.keyCard : nil, escapeCard: runEscape == nil ? deck.escapeCard(at: now) : nil,
       runKey: runKey, runEscape: runEscape, above: cardsFrame())
+    keyChanged(hasKey)
     if deck.cards.isEmpty, runs.cards.isEmpty {
       clock?.invalidate()
       clock = nil
