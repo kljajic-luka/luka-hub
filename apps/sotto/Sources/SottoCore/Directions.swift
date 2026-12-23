@@ -22,6 +22,7 @@ public struct TakeSplit: Equatable {
   /// His words, with the directions taken out.
   public let text: String
   public let directions: [Direction]
+  public var screen: ScreenContext?
 
   /// A plain take: nothing was asked, so nothing leaves the Mac.
   public var isPlain: Bool { directions.isEmpty }

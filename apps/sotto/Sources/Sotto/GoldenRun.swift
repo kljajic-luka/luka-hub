@@ -12,6 +12,8 @@ enum GoldenRun {
     let id: String
     /// What was "said", directions included.
     let take: String
+    let selection: String?
+    let visible: String?
     /// Strings the result must still hold.
     let keep: [String]?
     /// Strings the result must not hold.
@@ -109,13 +111,19 @@ enum GoldenRun {
         exit(passed == cases.count ? 0 : 1)
       }
       let item = cases[index]
-      let split = Directions.split(item.take)
-      let effects = deck.open(take: item.id, transcript: item.take, split: split, at: 0) + deck.tick(at: CardDeck.undoWindow)
+      var split = Directions.split(item.take)
+      if item.selection != nil || item.visible != nil {
+        split.screen = ScreenContext(selectedText: item.selection, visibleText: item.visible)
+      }
+      let early = deck.open(take: item.id, transcript: item.take, split: split, at: 0) + deck.tick(at: CardDeck.undoWindow - 0.01)
+      for effect in early { if case .start = effect { exit(65) } }
+      let effects = deck.tick(at: CardDeck.undoWindow)
       guard let ticket = effects.compactMap({ effect -> RunTicket? in if case .start(let ticket) = effect { return ticket } else { return nil } }).first else {
         emit(["id": item.id, "pass": false, "why": "no direction found"])
         index += 1
         return next()
       }
+      guard !ticket.prompt.contains(token), ticket.prompt.components(separatedBy: "<directions>").count == 2 else { exit(65) }
       started = Date()
       firstTools = ticket.tools == .web ? "web" : "none"
       client.start(ticket, settings: settings)

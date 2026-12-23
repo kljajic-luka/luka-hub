@@ -341,8 +341,9 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     waiting.cancel()
 
     // Code decides whether anything was asked. A plain take goes on below and stays on this Mac.
-    let split = Directions.split(text, spellings: Settings.nameSpellings)
+    var split = Directions.split(text, spellings: Settings.nameSpellings)
     if !split.isPlain, let id = record?.id {
+      split.screen = await ScreenReader.read()
       close(.recorded) {
         $0.text = text
         $0.words = Landing.wordCount(split.text)
@@ -646,7 +647,11 @@ final class SottoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private func land(card id: Int, text: String) {
     guard let card = deck.card(id) else { return }
     let focus = Inserter.focus()
-    let landing = Landing.text(text, after: focus.before)
+    if let screen = card.screen, !ScreenReader.matches(screen, focus: focus) {
+      run(deck.nowhereToType(card: id))
+      return
+    }
+    let landing = card.screen?.selectedText == nil ? Landing.text(text, after: focus.before) : text
     guard !landing.isEmpty, let method = Inserter.insert(landing, into: focus) else {
       // The row says so like a plain take's does, and keeps what would have landed: the card
       // never folds from here, so the list is where the result outlives a quit.

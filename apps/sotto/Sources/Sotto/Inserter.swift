@@ -18,7 +18,7 @@ struct FocusTarget {
 /// paste that puts the old clipboard back, else as typed characters (plan: "Landing at the cursor").
 /// It never presses Return, never clicks and never sends anything.
 enum Inserter {
-  private static func attribute<T>(_ element: AXUIElement, _ name: String) -> T? {
+  static func attribute<T>(_ element: AXUIElement, _ name: String) -> T? {
     var value: CFTypeRef?
     guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else { return nil }
     return value as? T
@@ -29,14 +29,14 @@ enum Inserter {
     return AXUIElementIsAttributeSettable(element, name as CFString, &result) == .success && result.boolValue
   }
 
-  private static func selectedRange(_ element: AXUIElement) -> CFRange? {
+  static func selectedRange(_ element: AXUIElement, _ name: String = kAXSelectedTextRangeAttribute) -> CFRange? {
     var value: CFTypeRef?
-    guard AXUIElementCopyAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, &value) == .success, let value, CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
+    guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success, let value, CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
     var range = CFRange()
     return AXValueGetValue(value as! AXValue, .cfRange, &range) ? range : nil
   }
 
-  private static func parameterized(_ element: AXUIElement, _ name: String, _ range: CFRange) -> CFTypeRef? {
+  static func parameterized(_ element: AXUIElement, _ name: String, _ range: CFRange) -> CFTypeRef? {
     var range = range
     guard let parameter = AXValueCreate(.cfRange, &range) else { return nil }
     var value: CFTypeRef?
@@ -91,6 +91,10 @@ enum Inserter {
     AXUIElementSetMessagingTimeout(element, 0.25)
     let role: String? = attribute(element, kAXRoleAttribute)
     let subrole: String? = attribute(element, kAXSubroleAttribute)
+    guard role != nil, subrole != "AXSecureTextField", ScreenReader.safe(element) else {
+      target.facts.takesText = false
+      return target
+    }
     let range = selectedRange(element)
     target.element = element
     target.facts = FocusFacts(

@@ -133,6 +133,7 @@ public struct Card: Equatable, Identifiable {
   public let take: String
   /// Everything Luka said, directions included: what lands when he keeps the take local.
   public let transcript: String
+  public internal(set) var screen: ScreenContext? = nil
   /// His words with the directions taken out.
   public let text: String
   public let directions: [Direction]
@@ -238,6 +239,7 @@ public struct Card: Equatable, Identifiable {
   /// and the list has no warning to show. There his own words stand in, and what a look-up or
   /// research found still follows.
   public var keptText: String {
+    if screen?.selectedText != nil && (!landsFromEngine || lostCount > 0) { return "" }
     guard state == .ready || state == .nowhere, hasRewrite, !useOriginal, lostCount > 0 else { return landingText }
     return ([text] + extras.map(\.block)).filter { !$0.isEmpty }.joined(separator: "\n\n")
   }
@@ -315,7 +317,8 @@ public struct CardDeck {
   /// Opens a card for a take that holds a direction. A plain take gets no card, whoever asks.
   public mutating func open(take: String, transcript: String, split: TakeSplit, at now: TimeInterval) -> [DeckEffect] {
     guard !split.isPlain else { return [] }
-    let card = Card(id: nextID, take: take, transcript: transcript, text: split.text, directions: split.directions, openedAt: now)
+    var card = Card(id: nextID, take: take, transcript: transcript, text: split.screen?.selectedText ?? split.text, directions: split.directions, openedAt: now)
+    card.screen = split.screen
     nextID += 1
     cards.append(card)
     let count = split.directions.count
@@ -583,7 +586,13 @@ public struct CardDeck {
   /// as opposed to in a direction: the answer has to carry these.
   private static func message(for card: Card) -> (prompt: String, secrets: [String], inText: [Int]) {
     let parts = SecretsMask.mask([card.text] + card.directions.map(\.said), protecting: SottoPrompt.frame)
-    let prompt = SottoPrompt.user(text: parts[0].text, directions: parts.dropFirst().map { Direction(said: $0.text) })
+    // Window context is read-only. Never add its secrets to the reversible table.
+    let visible = card.screen?.visibleText.map {
+      SecretsMask.mask($0, protecting: SottoPrompt.frame).text
+        .replacingOccurrences(of: #"__SOTTO_SECRET_\d+__"#, with: "[hidden]", options: .regularExpression)
+    }
+    let prompt = SottoPrompt.user(text: parts[0].text, directions: parts.dropFirst().map { Direction(said: $0.text) },
+      selected: card.screen?.selectedText != nil, visible: visible)
     let secrets = parts[0].secrets
     return (prompt, secrets, secrets.indices.map { $0 + 1 }.filter { parts[0].text.contains(SecretsMask.placeholder($0)) })
   }
