@@ -27,8 +27,9 @@ final class VoiceFile {
     next = Int(samples.frameLength)
   }
 
-  /// He speaks when the take begins. Before it and after it the room is quiet.
-  func speak() { queue.async { self.next = 0 } }
+  /// He speaks a moment after the take begins, as a person does. Without that moment the first piece
+  /// counts as heard before the press, and the first word is cut. Before and after, the room is quiet.
+  func speak() { queue.async { self.next = -Int(self.samples.format.sampleRate * 0.2) } }
 
   /// Plays silence, so iOS lets the app go on in the background as it does for a real microphone.
   func play(on engine: AVAudioEngine) throws {
@@ -59,7 +60,7 @@ final class VoiceFile {
     guard let piece = AVAudioPCMBuffer(pcmFormat: samples.format, frameCapacity: AVAudioFrameCount(count)), let from = samples.floatChannelData?[0], let to = piece.floatChannelData?[0] else { return }
     piece.frameLength = AVAudioFrameCount(count)
     for i in 0..<count {
-      to[i] = next + i < Int(samples.frameLength) ? from[next + i] : 0.000_1
+      to[i] = (0..<Int(samples.frameLength)).contains(next + i) ? from[next + i] : 0.000_1
     }
     next += count
     deliver(piece, ProcessInfo.processInfo.systemUptime - Self.piece)

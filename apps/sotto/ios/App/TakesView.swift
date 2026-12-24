@@ -10,7 +10,7 @@ struct TakesSection: View {
   var body: some View {
     if !home.reader.takes.isEmpty {
       Section {
-        ForEach(home.reader.takes, id: \.id) { TakeRow(take: $0, reader: home.reader, holds: home.holder.isHolding) }
+        ForEach(home.reader.takes, id: \.id) { TakeRow(take: $0, reader: home.reader, again: home.again, holds: home.holder.isHolding) }
       } header: {
         Text("Recent takes")
       } footer: {
@@ -35,14 +35,22 @@ private struct SmallButton: ViewModifier {
 private struct TakeRow: View {
   let take: TakeRecord
   let reader: Reader
+  let again: Again
   let holds: Bool
   @State private var copied = false
+  @AppStorage(Place.timesKey, store: Place.settings) private var showsTimes = false
+
+  /// A result that did not land is what he wants to copy. His words stand below it.
+  private var text: String? { take.kept ?? take.text }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 6) {
-      if let text = take.text {
+      if let text {
         Text(text).textSelection(.enabled)
-        if let original = take.original {
+        if let before = PhoneNote.textBefore(take) {
+          Text("The text was: \(before)").font(.footnote).foregroundStyle(.secondary).textSelection(.enabled)
+        }
+        if let original = take.kept == nil ? take.original : take.text {
           Text("You said: \(original)").font(.footnote).foregroundStyle(.secondary).textSelection(.enabled)
         }
       } else {
@@ -50,9 +58,23 @@ private struct TakeRow: View {
       }
       HStack(spacing: 6) {
         Text(take.createdAt, format: .relative(presentation: .named))
-        if take.text != nil, take.outcome != .landed { Text("Not typed") }
+        if again.running == take.id {
+          Text(again.step ?? "")
+        } else if text != nil, take.outcome != .landed {
+          Text("Not typed")
+        } else if PhoneNote.needsALook(take) {
+          Text("Please check the text")
+        }
         Spacer()
-        if let text = take.text {
+        if let text {
+          if again.running == take.id {
+            ProgressView()
+          } else if PhoneNote.canTryAgain(take) {
+            Button("Try again") { again.start(take) { reader.refresh() } }
+              .modifier(SmallButton())
+              .disabled(again.running != nil)
+              .accessibilityHint("Sends this take to your Mac once more.")
+          }
           Button(copied ? "Copied" : "Copy") {
             UIPasteboard.general.string = text
             copied = true
@@ -73,6 +95,12 @@ private struct TakeRow: View {
       }
       .font(.footnote)
       .foregroundStyle(.secondary)
+      if again.running == nil, let failed = again.failed, failed.take == take.id {
+        Text(failed.why).font(.footnote).foregroundStyle(.secondary)
+      }
+      if showsTimes, let times = take.timesLine {
+        Text(times).font(.caption2).foregroundStyle(.secondary).accessibilityIdentifier("sotto.times")
+      }
     }
     .padding(.vertical, 2)
   }

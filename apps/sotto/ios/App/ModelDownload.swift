@@ -4,9 +4,10 @@ import Observation
 import SottoModels
 import UIKit
 
-/// Fetches the speech model, once, after a tap on "Download". This is the only network use of
-/// Sotto on the phone, and it happens inside FluidAudio. The file belongs to the app alone: the
-/// keyboard is built without it, so nothing on a take's path can reach it.
+/// Fetches the speech model, once, after a tap on "Download". Beside the line to his
+/// Mac (`MacLine`) this is the only network use of Sotto on the phone, and it happens inside
+/// FluidAudio. The file belongs to the app alone: the keyboard is built without it, so nothing on
+/// a take's path can reach it.
 @MainActor @Observable
 final class ModelDownload {
   enum State: Equatable {

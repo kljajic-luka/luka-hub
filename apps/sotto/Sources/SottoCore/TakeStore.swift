@@ -18,6 +18,23 @@ public enum TakeOutcome: String, Codable, Sendable {
   case folded
 }
 
+/// Milliseconds from the finger to each step of a take on the phone. Times only, never words.
+public struct TakeTimes: Codable, Equatable, Sendable {
+  /// The last piece of audio is there, and the take is on disk. The app writes these two.
+  public var audio: Int?
+  public var saved: Int?
+  /// The keyboard heard of it, has the samples, has the words, and has them corrected.
+  public var heard: Int?
+  public var samples: Int?
+  public var speech: Int?
+  public var corrected: Int?
+
+  public init(audio: Int? = nil, saved: Int? = nil) {
+    self.audio = audio
+    self.saved = saved
+  }
+}
+
 /// One row per take, kept beside its audio (plan: "The log and the gate").
 public struct TakeRecord: Codable, Equatable, Sendable {
   public var id: String
@@ -36,6 +53,8 @@ public struct TakeRecord: Codable, Equatable, Sendable {
   public var words: Int?
   /// Milliseconds from the end of the take to the text landing.
   public var landMs: Int?
+  /// Where those milliseconds went, on the phone.
+  public var times: TakeTimes?
   public var speechModel: String?
   /// "accessibility", "paste" or "typed".
   public var insertedBy: String?
@@ -49,6 +68,11 @@ public struct TakeRecord: Codable, Equatable, Sendable {
   /// "claude" when the take was sent to the engine. Nil when nothing left the Mac.
   public var engine: String?
   public var engineModel: String?
+  /// On the iPhone: the take came from the Ask button, so all of it is the direction.
+  public var asked: Bool?
+  /// On the iPhone: the text of the field a direction was about, for another try in the app. Words
+  /// too, so they go after seven days.
+  public var material: String?
   /// Milliseconds the engine's run took, by its own count.
   public var runMs: Int?
   public var inputTokens: Int?
@@ -107,6 +131,18 @@ public struct TakeRecord: Codable, Equatable, Sendable {
     self.seconds = seconds
     self.mode = mode
     self.outcome = outcome
+  }
+}
+
+extension TakeRecord {
+  /// The times of a take on the phone as one line, in the order the steps come. Nil when it has none.
+  public var timesLine: String? {
+    guard let times else { return nil }
+    let steps = [
+      ("audio", times.audio), ("saved", times.saved), ("heard", times.heard), ("samples", times.samples), ("words", times.speech), ("corrected", times.corrected),
+      ("answer", readyMs), ("typed", landMs),
+    ].compactMap { name, ms in ms.map { "\(name) \($0)" } }
+    return steps.isEmpty ? nil : steps.joined(separator: ", ") + " ms"
   }
 }
 
@@ -238,6 +274,7 @@ public struct TakeStore: Sendable {
       numbers.text = nil
       numbers.kept = nil
       numbers.original = nil
+      numbers.material = nil
       numbers.error = nil
       numbers.app = nil
       numbers.numbersOnly = true

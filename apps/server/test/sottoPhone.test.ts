@@ -32,10 +32,59 @@ const core = swift(path.join(sotto, "Sources", "SottoCore"));
 const keyboardPath = [...swift(path.join(phone, "Keyboard")), ...swift(path.join(phone, "Shared")), ...shared, ...core];
 
 describe("Sotto on the iPhone: a take makes no network call (ADR 0086)", () => {
-  it("has no network code of its own in the app, the keyboard or what they share", () => {
-    const files = [...swift(phone), ...shared];
-    expect(files.length).toBeGreaterThan(15);
-    for (const file of files) expect(NETWORK.exec(read(file))?.[0], name(file)).toBeUndefined();
+  // The UI tests ask the stand-in on this Mac how many takes it got. They are in no app.
+  const built = [...swift(path.join(phone, "App")), ...swift(path.join(phone, "Keyboard")), ...swift(path.join(phone, "Shared")), ...shared];
+  const LINE = "ios/Shared/MacLine.swift";
+
+  it("has network code in one file only, the line to his own Mac", () => {
+    expect(built.length).toBeGreaterThan(15);
+    // The empty field shows how an address looks. It is made up and never used.
+    const sample = '"https://your-mac.your-tailnet.ts.net"';
+    expect(built.filter((file) => NETWORK.test(read(file).replace(sample, '""'))).map(name)).toEqual([LINE]);
+    for (const file of core) expect(NETWORK.exec(read(file))?.[0], name(file)).toBeUndefined();
+  });
+
+  /** Who opens the line, and from where. */
+  const callers = (source: (file: string) => string) => built.filter((file) => name(file) !== LINE && /\bMacLine\s*(\(|\.\s*(init|check)\b)/.test(source(file))).map(name);
+  /** In the keyboard: made once, in `send`, which runs for `.send` alone. */
+  const onlyForADirection = (model: string) => {
+    const made = model.match(/\bMacLine\s*\(/g)?.length ?? 0;
+    const send = model.split("private func send(")[1]?.split("\n  }\n")[0] ?? "";
+    const calls = [...model.matchAll(/^.*(?<!func )\bsend\(.*$/gm)].map((m) => m[0].trim());
+    return made === 1 && /\bMacLine\s*\(/.test(send) && calls.length === 1 && calls[0] === "case .send(let record, let body): send(body, record: record)";
+  };
+
+  it("opens the line only for a direction, for another try and for the check", () => {
+    expect(callers(read)).toEqual(["ios/App/Again.swift", "ios/App/HomeView.swift", "ios/Keyboard/KeyboardModel.swift"]);
+    expect(onlyForADirection(read(phone, "Keyboard", "KeyboardModel.swift"))).toBe(true);
+    // The rules say `.send` in one place: when the undo window of a direction is over.
+    const says = core.flatMap((file) => [...read(file).matchAll(/^.*\.send\(record:.*$/gm)].map((m) => `${path.basename(file)} ${m[0].trim()}`));
+    expect(says).toEqual(["PhoneRun.swift return [.send(record: record, request.body), .note(record: record, .sent)]"]);
+    expect(read(sotto, "Sources", "SottoCore", "PhoneRun.swift")).toMatch(/case \.heard\(let since\) where now - since >= Self\.undoWindow:\n\s*stage = \.working\(PhoneCall\(at: now\)\)\n\s*return \[\.send\(/);
+    expect(read(phone, "App", "HomeView.swift").match(/MacLine\.\w+/g)).toEqual(["MacLine.check"]);
+  });
+
+  it("catches a plain take that is given a way to the Mac", () => {
+    const model = read(phone, "Keyboard", "KeyboardModel.swift");
+    for (const planted of [
+      model.replace("let took = Int(", "mac = MacLine(Data(text.utf8), to: Place.hub!) { _ in }\n    let took = Int("),
+      model.replace("case .read(let record): read(record)", "case .read(let record): read(record); send(Data(), record: record)"),
+    ]) {
+      expect(planted).not.toBe(model);
+      expect(onlyForADirection(planted)).toBe(false);
+    }
+    expect(callers((file) => (file.endsWith("TakeWriter.swift") ? `${read(file)}\nlet line = MacLine(body, to: hub) { _ in }` : read(file)))).toContain("ios/Shared/TakeWriter.swift");
+  });
+
+  it("sends no key, token or cookie, follows no redirect, and has no address in the code", () => {
+    const line = read(phone, "Shared", "MacLine.swift");
+    expect([...line.matchAll(/forHTTPHeaderField: "([^"]+)"/g)].map((m) => m[1])).toEqual(["Content-Type", "Accept"]);
+    expect(line).toContain("httpShouldSetCookies = false");
+    expect(line.match(/completionHandler\(nil\)/g)).toHaveLength(2);
+    for (const file of filesIn(phone, /\.(swift|plist|yml|mjs)$/)) {
+      const hosts = [...fs.readFileSync(file, "utf8").matchAll(/[\w-]+\.[\w-]+\.ts\.net/g)].map((m) => m[0]);
+      expect(hosts.filter((host) => host !== "your-mac.your-tailnet.ts.net"), name(file)).toEqual([]);
+    }
   });
 
   it("catches a planted call, however it is made", () => {
@@ -86,7 +135,9 @@ describe("Sotto on the iPhone: what it types and keeps", () => {
     expect(read(phone, "Keyboard", "KeyboardModel.swift")).toMatch(/func pressReturn\(\) \{ proxy\?\.insertText\("\\n"\) \}/);
     expect(keyboard.flatMap((file) => read(file).match(/model\.pressReturn/g) ?? [])).toHaveLength(1);
     // The words themselves are trimmed by the rule, so they cannot carry a return at the end.
-    expect(read(phone, "Keyboard", "KeyboardModel.swift")).toMatch(/let landing = Landing\.text\(text,[^\n]*\n\s*proxy\.insertText\(landing\)/);
+    const model = read(phone, "Keyboard", "KeyboardModel.swift");
+    expect(model.match(/insertText\(landing\)/g)).toHaveLength(1);
+    expect([...model.matchAll(/(?<!func )\bput\((.*)\)$/gm)].map((m) => m[1])).toEqual(["landing", "Landing.text(text, after: proxy.documentContextBeforeInput?.last)"]);
   });
 
   it("throws a piece of audio away before anything else when no take runs", () => {
@@ -118,6 +169,8 @@ describe("Sotto on the iPhone: what it types and keeps", () => {
     expect(safe(model)).toBe(true);
     // Planted: one for each showing, as it was. iOS shows the new keyboard before the old one is gone.
     expect(safe(model.replace("private nonisolated static let speech", "private let speech"))).toBe(false);
+    // Short of memory it goes whenever the rules say so, also while a take is with the Mac.
+    expect(model).toMatch(/func memoryIsShort\(\) \{\s*guard !\(Self\.latest \?\? self\)\.row\.needsModel else \{ return \}\s*Self\.model\.unload\(\)/);
   });
 
   it("looks for a lost signal as often as the rules say, on both sides", () => {
@@ -132,7 +185,7 @@ describe("Sotto on the iPhone: what it types and keeps", () => {
     const users = swift(phone).filter((file) => !/UITests|VoiceFile|Shown/.test(file));
     for (const file of users) {
       const real = read(file).replace(/#if targetEnvironment\(simulator\)[\s\S]*?#endif/g, "");
-      expect(/\bVoiceFile\b|\bShown\b|SOTTO_VOICE|SOTTO_SHOW/.exec(real)?.[0], name(file)).toBeUndefined();
+      expect(/\bVoiceFile\b|\bShown\b|SOTTO_VOICE|SOTTO_SHOW|SOTTO_HUB|SOTTO_TRIAL/.exec(real)?.[0], name(file)).toBeUndefined();
     }
   });
 });
@@ -173,11 +226,13 @@ describe("Sotto on the iPhone: the project", () => {
     expect(app).toMatch(/<key>NSMicrophoneUsageDescription<\/key>\s*<string>[^<]{20,}<\/string>/);
     expect(app).toMatch(/<key>UIBackgroundModes<\/key>\s*<array>\s*<string>audio<\/string>\s*<\/array>/);
     expect(app.match(/<key>NS\w+UsageDescription<\/key>/g)).toHaveLength(1);
+    // Plain http only on the machine itself, which is the simulator's stand-in. Never everywhere.
+    for (const target of ["App", "Keyboard"]) expect(plist(target, "Info.plist").match(/<key>NS(?:Allows|Exception)\w+<\/key>/g)).toEqual(["<key>NSAllowsLocalNetworking</key>"]);
     expect(plist("Keyboard", "Info.plist")).toMatch(/<key>RequestsOpenAccess<\/key>\s*<true\/>/);
   });
 
   it("says everything in plain words, with no em or en dash", () => {
-    for (const file of [...swift(phone), path.join(sotto, "Sources", "SottoCore", "PhoneRow.swift")]) {
+    for (const file of [...swift(phone), ...core.filter((file) => /\/Phone(?!Action)\w+\.swift$/.test(file))]) {
       expect(/[\u2013\u2014]/.test(fs.readFileSync(file, "utf8")), name(file)).toBe(false);
     }
   });

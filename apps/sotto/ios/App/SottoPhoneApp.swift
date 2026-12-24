@@ -2,7 +2,7 @@ import SottoCore
 import SwiftUI
 
 /// Sotto on the iPhone (ADR 0086). The app holds the microphone for its keyboard, keeps the
-/// takes and shows what is left to set up. It needs neither the hub nor the Mac.
+/// takes and shows what is left to set up. Only a take with a direction needs the hub and the Mac.
 @main
 struct SottoPhoneApp: App {
   @State private var home = Home()
@@ -26,6 +26,7 @@ final class Home {
   let holder = Holder.shared
   let download = ModelDownload()
   let reader = Reader()
+  let again = Again()
   let setup = Setup()
   /// The keyboard opened the app: one screen that says he can go back.
   var showsReady = false
@@ -33,6 +34,7 @@ final class Home {
   init() {
     #if targetEnvironment(simulator)
     Place.settings.set(ProcessInfo.processInfo.environment["SOTTO_SHOW"], forKey: "show")
+    if let hub = ProcessInfo.processInfo.environment["SOTTO_HUB"] { Place.settings.set(hub, forKey: Place.hubKey) }
     #endif
     Signal.listen(.keyboard) { [setup] in MainActor.assumeIsolated { setup.refresh() } }
   }
@@ -52,5 +54,8 @@ final class Home {
     if !showsReady { reader.readLeftOvers() }
   }
 
-  func wentAway() { showsReady = false }
+  func wentAway() {
+    showsReady = false
+    again.stop()
+  }
 }

@@ -18,6 +18,11 @@ enum Place {
   static var takes: TakeStore? { folder("takes").map { TakeStore(folder: $0) } }
   static var settings: UserDefaults { UserDefaults(suiteName: group) ?? .standard }
 
+  static let timesKey = "showsTimes"
+  static let hubKey = "hub"
+  /// The hub's address, as he set it in the app. There is none in the code.
+  static var hub: URL? { settings.string(forKey: hubKey).flatMap(PhoneHub.address) }
+
   /// None of it goes into a backup: a take must not leave the phone that way either, and the
   /// model can be downloaded again.
   private static func folder(_ name: String) -> URL? {
