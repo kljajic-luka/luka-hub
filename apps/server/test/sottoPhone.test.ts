@@ -45,23 +45,37 @@ describe("Sotto on the iPhone: a take makes no network call (ADR 0086)", () => {
   });
 
   /** Who opens the line, and from where. */
-  const callers = (source: (file: string) => string) => built.filter((file) => name(file) !== LINE && /\bMacLine\s*(\(|\.\s*(init|check)\b)/.test(source(file))).map(name);
-  /** In the keyboard: made once, in `send`, which runs for `.send` alone. */
+  const callers = (source: (file: string) => string) => built.filter((file) => name(file) !== LINE && /\bMacLine\s*(\(|\.\s*(init|check|answer|sessions)\b)/.test(source(file))).map(name);
+  /** In the keyboard: made once in `send` (`.send` alone); card answers only in `answerCard` (`.answerCard` alone). */
   const onlyForADirection = (model: string) => {
     const made = model.match(/\bMacLine\s*\(/g)?.length ?? 0;
     const send = model.split("private func send(")[1]?.split("\n  }\n")[0] ?? "";
     const calls = [...model.matchAll(/^.*(?<!func )\bsend\(.*$/gm)].map((m) => m[0].trim());
-    return made === 1 && /\bMacLine\s*\(/.test(send) && calls.length === 1 && calls[0] === "case .send(let record, let body): send(body, record: record)";
+    const answerDirect = model.match(/\bMacLine\.answer\s*\(/g)?.length ?? 0;
+    let answerOk = answerDirect === 0;
+    if (answerDirect === 1) {
+      const answerFn = model.split("private func answerCard(")[1]?.split("\n  }\n")[0] ?? "";
+      const answerCalls = [...model.matchAll(/^.*(?<!func )\banswerCard\(.*$/gm)].map((m) => m[0].trim());
+      answerOk = /\bMacLine\.answer\s*\(/.test(answerFn) && answerCalls.length === 1 && answerCalls[0].startsWith("case .answerCard(");
+    }
+    return made === 1 && /\bMacLine\s*\(/.test(send) && calls.length === 1 && calls[0] === "case .send(let record, let body): send(body, record: record)" && answerOk;
   };
 
-  it("opens the line only for a direction, for another try and for the check", () => {
-    expect(callers(read)).toEqual(["ios/App/Again.swift", "ios/App/HomeView.swift", "ios/Keyboard/KeyboardModel.swift"]);
+  it("opens the line only for a direction, for card answers, for sessions while open, for another try and for the check", () => {
+    const hasSessionsView = fs.existsSync(path.join(phone, "App", "SessionsView.swift"));
+    const expectedCallers = hasSessionsView
+      ? ["ios/App/Again.swift", "ios/App/HomeView.swift", "ios/App/SessionsView.swift", "ios/Keyboard/KeyboardModel.swift"]
+      : ["ios/App/Again.swift", "ios/App/HomeView.swift", "ios/Keyboard/KeyboardModel.swift"];
+    expect(callers(read)).toEqual(expectedCallers);
     expect(onlyForADirection(read(phone, "Keyboard", "KeyboardModel.swift"))).toBe(true);
     // The rules say `.send` in one place: when the undo window of a direction is over.
     const says = core.flatMap((file) => [...read(file).matchAll(/^.*\.send\(record:.*$/gm)].map((m) => `${path.basename(file)} ${m[0].trim()}`));
     expect(says).toEqual(["PhoneRun.swift return [.send(record: record, request.body), .note(record: record, .sent)]"]);
     expect(read(sotto, "Sources", "SottoCore", "PhoneRun.swift")).toMatch(/case \.heard\(let since\) where now - since >= Self\.undoWindow:\n\s*stage = \.working\(PhoneCall\(at: now\)\)\n\s*return \[\.send\(/);
     expect(read(phone, "App", "HomeView.swift").match(/MacLine\.\w+/g)).toEqual(["MacLine.check"]);
+    if (hasSessionsView) {
+      expect(read(phone, "App", "SessionsView.swift").match(/MacLine\.\w+/g)).toEqual(["MacLine.sessions"]);
+    }
   });
 
   it("catches a plain take that is given a way to the Mac", () => {

@@ -65,6 +65,8 @@ public enum PhoneFace: Equatable, Sendable {
   /// What he asked for is on the line, and is sent when the undo window is over.
   case asked
   case working
+  /// A protocol v2 action card, read-only answer, or unsupported notice is shown.
+  case card
   /// A result waits for his press.
   case putIn
 
@@ -83,6 +85,7 @@ public enum PhoneFace: Equatable, Sendable {
     case .keep: "Keep"
     case .asked: "Asking"
     case .working: "Working"
+    case .card: ""
     case .putIn: "Put it in"
     }
   }
@@ -131,6 +134,8 @@ public enum PhoneLine: Equatable, Sendable {
   case more
   case unsure
   case notUndone
+  /// A protocol v2 action finished (e.g. "Mail sent", "Claude started: ...").
+  case notice(String)
   /// - Parameter kept: his words did not land and wait in the app.
   case fault(PhoneFault, kept: Bool)
 
@@ -161,12 +166,20 @@ public enum PhoneLine: Equatable, Sendable {
     case .more: "Only the text iOS shows was changed."
     case .unsure: "Please check the text. The take is in Sotto."
     case .notUndone: "Not undone. The text changed."
+    case .notice(let summary): summary
     case .fault(let fault, let kept): kept ? "\(fault.text) Your words are in Sotto." : fault.text
     }
   }
 
   /// A line about something that is over leaves by itself. The others stay while they are true.
   public static let staysFor: TimeInterval = 5
+}
+
+/// Active interactive card shown in the keyboard extension (protocol v2, ADR 0086).
+public enum PhoneCardState: Equatable, Sendable {
+  case action(PhoneActionCard, shownAt: TimeInterval, pendingFolder: String?, isSending: Bool)
+  case answer(PhoneActionAnswer)
+  case unsupported(PhoneActionUnsupported)
 }
 
 /// The keyboard's row: one pill, the Mac's gesture, and what comes after it. The keyboard does
@@ -192,6 +205,8 @@ public struct PhoneRow: Equatable, Sendable {
     case keep(record: String)
     /// Send this take to the Mac. Only a run whose undo window is over says this.
     case send(record: String, Data)
+    /// Send a protocol v2 card answer (`hold`, `cancel`, or `pickFolder`) for an active take.
+    case answerCard(record: String, takeId: String, PhoneCardAnswer)
     /// Close the connection.
     case close
     /// This many characters before the cursor go.
@@ -231,10 +246,18 @@ public struct PhoneRow: Equatable, Sendable {
   public private(set) var run: PhoneRun?
   private var gesture = KeyGesture()
   private var problem: Problem?
+  /// Local unsupported notice (such as "answer this" refused before anything leaves the phone).
+  private var unsupportedNotice: PhoneActionUnsupported?
   /// The app did not answer, whatever its last status says.
   private var goneSince: TimeInterval?
 
   public init() {}
+
+  /// Active interactive action card, read-only answer, or unsupported notice, or nil for the slim row.
+  public var activeCard: PhoneCardState? {
+    if let runCard = run?.activeCard { return runCard }
+    return unsupportedNotice.map { .unsupported($0) }
+  }
 
   /// How long the keyboard waits between two looks at what the app wrote. The app signals each
   /// change, but a signal can be lost. While an answer is due it looks at every tick, or the
@@ -267,6 +290,7 @@ public struct PhoneRow: Equatable, Sendable {
 
   public func face(at now: TimeInterval) -> PhoneFace {
     guard fullAccess else { return .noFullAccess }
+    if unsupportedNotice != nil { return .card }
     switch phase {
     case .talking: return away ? .letGo : asks ? .asking(handsFree: handsFree) : .listening(handsFree: handsFree)
     case .writing: return modelReady ? .writing : .gettingReady
@@ -280,6 +304,7 @@ public struct PhoneRow: Equatable, Sendable {
 
   public func line(at now: TimeInterval) -> PhoneLine? {
     guard fullAccess else { return .fullAccess }
+    if unsupportedNotice != nil { return nil }
     if case .choosing = phase { return .selected }
     if case .writing = phase { return modelReady ? nil : .firstLoad }
     if case .talking = phase { return nil }
@@ -316,7 +341,7 @@ public struct PhoneRow: Equatable, Sendable {
     case .asking: return .down
     case .letGo: return asks ? .down : .waiting
     case .listening, .writing, .gettingReady: return .waiting
-    case .noFullAccess, .setupNotFinished, .needsApp, .replace, .keep, .asked, .working, .putIn: return .hidden
+    case .noFullAccess, .setupNotFinished, .needsApp, .replace, .keep, .asked, .working, .card, .putIn: return .hidden
     }
   }
 
@@ -362,6 +387,10 @@ public struct PhoneRow: Equatable, Sendable {
 
   /// The × of a hands-free take, and of words that wait for his press.
   public mutating func cancel(at now: TimeInterval) -> [Effect] {
+    if unsupportedNotice != nil {
+      unsupportedNotice = nil
+      return []
+    }
     if case .choosing(let record, _, _) = phase {
       phase = .idle
       return [.keep(record: record)]
@@ -470,6 +499,9 @@ public struct PhoneRow: Equatable, Sendable {
       run = PhoneRun(record: record, words: text, request: request, spoken: spoken, asks: asks, at: now)
       phase = .directing
       return [asked]
+    case .failure(.needsScreen):
+      unsupportedNotice = .needsScreen
+      return [.note(record: record, .failed(.needsScreen)), .keep(record: record)]
     case .failure(let fault): return notSent(fault, text, record: record, spoken: spoken, at: now, spot: spot)
     }
   }
@@ -511,6 +543,50 @@ public struct PhoneRow: Equatable, Sendable {
     guard canUndo else { return [] }
     problem = nil
     return direct(at: now) { $0.undo(spot, at: now) }
+  }
+
+  /// User picked a project folder on an `agentAskFolder` card.
+  public mutating func pickFolder(_ path: String, at now: TimeInterval) -> [Effect] {
+    direct(at: now) { $0.pickFolder(path) }
+  }
+
+  /// Hold-to-confirm completed on the current confirmable card. Single-use latch.
+  public mutating func confirmHold(digest: String, at now: TimeInterval) -> [Effect] {
+    direct(at: now) { $0.confirmHold(digest: digest) }
+  }
+
+  /// User cancelled an active card.
+  public mutating func cancelCard(at now: TimeInterval) -> [Effect] {
+    if unsupportedNotice != nil {
+      unsupportedNotice = nil
+      return []
+    }
+    return direct(at: now) { $0.cancelCard() }
+  }
+
+  /// Card reached its expiry time without a completed hold.
+  public mutating func expireCard(at now: TimeInterval) -> [Effect] {
+    direct(at: now) { $0.expireCard() }
+  }
+
+  /// User tapped Insert on a read-only calendar/mail/files answer card.
+  public mutating func insertAnswer(at now: TimeInterval) -> [Effect] {
+    direct(at: now) { $0.insertAnswer() }
+  }
+
+  /// User dismissed a read-only answer or unsupported notice card.
+  public mutating func dismissCard(at now: TimeInterval) -> [Effect] {
+    if unsupportedNotice != nil {
+      unsupportedNotice = nil
+      return []
+    }
+    return direct(at: now) { $0.dismissCard() }
+  }
+
+  /// Posting a protocol v2 card answer failed over HTTP.
+  public mutating func answerFailed(_ fault: PhoneFault, record: String, at now: TimeInterval) -> [Effect] {
+    guard run?.record == record else { return [] }
+    return direct(at: now) { $0.answerFailed(fault) }
   }
 
   /// The Mac said something about the take of this record. An older take's answer changes nothing.
@@ -559,6 +635,7 @@ public struct PhoneRow: Equatable, Sendable {
   /// lands later: `landing` sees another showing.
   public mutating func hidden(at now: TimeInterval) -> [Effect] {
     away = false
+    unsupportedNotice = nil
     switch phase {
     case .talking(let take, _, _):
       gesture.reset()
@@ -589,6 +666,7 @@ public struct PhoneRow: Equatable, Sendable {
       if effect == .startCapture {
         let take = newTake()
         problem = nil
+        unsupportedNotice = nil
         run = nil
         phase = .talking(take: take, since: now, answered: false)
         out += [.ask(PhoneAsk(take: take, kind: .start, at: now)), .warm]

@@ -1,3 +1,3 @@
-Sotto 16 and 17 (ADR 0086): mail, calendar and Claude sessions from the iPhone. The base is merged (#443). What is left is the phone's side on top of slice 14. Kickoff D in `docs/ideas/2026-12-23-sotto-mvp-plan.md`, already running in its own session.
+Sotto 05 and 06 (ADR 0083): engines by name and heard while talking. Slices 16 and 17 (mail, calendar and Claude sessions from the iPhone) are built and wait for Luka's morning checks in `docs/state/next/luka-sotto-iphone.md`.
 
-It builds on slice 14's phone client: `PhoneRow`, `PhoneRun`, `PhoneCall` and `PhoneDirection` in the core, `MacLine.swift` as the only file that opens a connection. Today `PhoneDirection` refuses a mail, calendar or Claude ask on the phone, on purpose. That refusal is what slices 16 and 17 replace.
+All iPhone slices (12 to 17) are now built in code on top of `PhoneRow`, `PhoneRun`, `PhoneCall`, `PhoneDirection`, `ActionCardDigest`, `RemoteAction`, `RemoteSessions`, and `MacLine.swift`. Next up for Sotto on the Mac: slice 05 (pick an engine by name) and slice 06 (heard while talking), from `docs/ideas/2026-12-22-sotto-plan.md`.

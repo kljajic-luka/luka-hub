@@ -3,11 +3,13 @@ import Foundation
 /// Why a direction from the iPhone gave no result. The raw word is what the take's record keeps.
 public enum PhoneFault: String, Error, CaseIterable, Sendable {
   // Found on the phone, before anything is sent.
-  case laterTask, laterMail, tooLong, nothing, partly, picture, unclear, noAsk, notOne, noAddress
+  case laterTask, laterMail, needsScreen, tooLong, nothing, partly, picture, unclear, noAsk, notOne, noAddress
   // The way to the Mac.
   case offline, wrongAddress, silent, lost, notKnown
   // What the hub and Sotto on the Mac answer.
   case switchedOff, busy, mismatch, notSignedIn, notSetUp, atLimit, timedOut, notAllowed, failed
+  // Protocol v2 action outcomes and setup checks.
+  case cancelled, expired, connectorsOff, changed, unclearOutcome, noProjects, noConnectors, notTrusted, noAccount
   /// He pressed the ×, or the keyboard went away.
   case stopped
 
@@ -15,6 +17,7 @@ public enum PhoneFault: String, Error, CaseIterable, Sendable {
     switch self {
     case .laterTask: "Tasks for Claude come later."
     case .laterMail: "Mail, calendar and files come later."
+    case .needsScreen: "A keyboard cannot see what is in front of you."
     case .tooLong: "Too long to send."
     case .nothing: "There is no text to work on."
     case .partly: "iOS shows only part of the selection."
@@ -37,6 +40,15 @@ public enum PhoneFault: String, Error, CaseIterable, Sendable {
     case .timedOut: "Claude took too long."
     case .notAllowed: "Your Mac stopped the run."
     case .failed: "That did not work."
+    case .cancelled: "Cancelled. Nothing was changed."
+    case .expired: "Timed out. Nothing was changed."
+    case .connectorsOff: "Mail, calendar and files are off on your Mac."
+    case .changed: "The card changed before it ran. Nothing was sent."
+    case .unclearOutcome: "What happened was not clear. Check your Mac before trying again."
+    case .noProjects: "Add a project folder in Sotto on your Mac."
+    case .noConnectors: "Connect mail or calendar in Claude on your Mac."
+    case .notTrusted: "Open Claude in that project on your Mac first."
+    case .noAccount: "Pick a sending address in Sotto on your Mac."
     case .stopped: "Stopped."
     }
   }
@@ -44,8 +56,11 @@ public enum PhoneFault: String, Error, CaseIterable, Sendable {
   /// The same take could work another time.
   public var canTryAgain: Bool {
     switch self {
-    case .laterTask, .laterMail, .tooLong, .nothing, .partly, .picture, .unclear, .noAsk, .notOne: false
-    default: true
+    case .laterTask, .laterMail, .needsScreen, .tooLong, .nothing, .partly, .picture, .unclear, .noAsk, .notOne,
+      .cancelled, .expired, .connectorsOff, .changed, .unclearOutcome, .noProjects, .noConnectors, .notTrusted, .noAccount:
+      false
+    default:
+      true
     }
   }
 
@@ -57,8 +72,10 @@ public enum PhoneFault: String, Error, CaseIterable, Sendable {
     case .badSplit: self = .unclear
     case .agentTask: self = .laterTask
     case .connectorAsk: self = .laterMail
-    // Version 2 only. A take from this keyboard is version 1 and never gets one of these.
-    case .needsScreen, .cancelled, .expired, .connectorsOff: self = .failed
+    case .needsScreen: self = .needsScreen
+    case .cancelled: self = .cancelled
+    case .expired: self = .expired
+    case .connectorsOff: self = .connectorsOff
     }
   }
 
@@ -72,7 +89,12 @@ public enum PhoneFault: String, Error, CaseIterable, Sendable {
     case .failed: self = .failed
     case .busy: self = .busy
     case .switchedOff: self = .switchedOff
-    case .changed, .unclear, .noProjects, .noConnectors, .notTrusted, .noAccount: self = .failed
+    case .changed: self = .changed
+    case .unclear: self = .unclearOutcome
+    case .noProjects: self = .noProjects
+    case .noConnectors: self = .noConnectors
+    case .notTrusted: self = .notTrusted
+    case .noAccount: self = .noAccount
     }
   }
 
@@ -119,6 +141,12 @@ public struct PhoneRequest: Equatable, Sendable {
     }
   }
 
+  /// Whether this request asks the Mac for a mail, calendar, files or Claude action rather than
+  /// a text rewrite.
+  public var isAction: Bool {
+    asked.count == 1 && PhoneDirection.isAction(asked[0])
+  }
+
   /// - Returns: nil for a plain take. A fault means his words land as he said them and nothing is sent.
   public static func make(_ transcript: String, selected: String, before: String) -> Result<PhoneRequest, PhoneFault>? {
     make(transcript) { shown(selected: selected, before: before) }
@@ -127,7 +155,12 @@ public struct PhoneRequest: Equatable, Sendable {
   /// A take from the Ask button: all of it is the direction. A fault means nothing is sent and
   /// nothing is typed.
   public static func ask(_ transcript: String, selected: String, before: String) -> Result<PhoneRequest, PhoneFault> {
-    PhoneDirection.read(transcript).flatMap { said in shown(selected: selected, before: before).flatMap { make(field: $0, asked: [said]) } }
+    PhoneDirection.read(transcript).flatMap { said in
+      if PhoneDirection.isAction(said) {
+        return make(.nothing, asked: [said])
+      }
+      return shown(selected: selected, before: before).flatMap { make(field: $0, asked: [said]) }
+    }
   }
 
   private static func shown(selected: String, before: String) -> Result<Work, PhoneFault> {
@@ -142,39 +175,111 @@ public struct PhoneRequest: Equatable, Sendable {
   /// about what iOS shows are not asked again: they would refuse two spaces of his own.
   public static func again(_ take: TakeRecord) -> Result<PhoneRequest, PhoneFault> {
     let field = take.material.map(Work.before) ?? .nothing
-    if take.asked == true { return PhoneDirection.read(take.text ?? "").flatMap { make(field: field, asked: [$0]) } }
+    if take.asked == true {
+      return PhoneDirection.read(take.text ?? "").flatMap { said in
+        PhoneDirection.isAction(said) ? make(.nothing, asked: [said]) : make(field: field, asked: [said])
+      }
+    }
     return make(take.text ?? "") { .success(field) } ?? .failure(.unclear)
   }
 
   /// - Parameter field: the text to work on when his own words are only the direction.
   private static func make(_ transcript: String, field: () -> Result<Work, PhoneFault>) -> Result<PhoneRequest, PhoneFault>? {
-    // Asked for every sentence to Sotto. "Sotto have Claude fix it" is no direction to the split,
-    // and still he hears that it comes later.
     let names = Set(Directions.accepted())
-    for said in Directions.sentences(transcript).compactMap({ AgentAsks.addressed($0.sentence, names: names) }) {
-      if AgentAsks.task(in: said) != nil { return .failure(.laterTask) }
-      if ActionAsks.kind(of: said) != nil { return .failure(.laterMail) }
+    var actionAsk: String?
+    var rest: [String] = []
+    var otherDirections = 0
+    for piece in Directions.sentences(transcript) {
+      guard let said = AgentAsks.addressed(piece.sentence, names: names) else {
+        rest.append(piece.sentence)
+        continue
+      }
+      if AgentAsks.task(in: said) != nil {
+        guard actionAsk == nil else { return .failure(.notOne) }
+        actionAsk = trimDot(said)
+        continue
+      }
+      if let found = ActionAsks.kind(of: said) {
+        if found.needsScreen { return .failure(.needsScreen) }
+        guard actionAsk == nil else { return .failure(.notOne) }
+        actionAsk = trimDot(said)
+        continue
+      }
+      // Behind a comma or colon ("Atlas, okay, mail Petra...", "Atlas, mailed Petra..."),
+      // small words or past-form verbs normalize into an action ask. Without punctuation
+      // ("Atlas mailed Petra..."), a sentence about Atlas stays plain text.
+      if hasPunctuationAfterName(piece.sentence, names: names), let matched = PhoneDirection.action(in: said) {
+        switch matched {
+        case .failure(let fault): return .failure(fault)
+        case .success(let normalized):
+          guard actionAsk == nil else { return .failure(.notOne) }
+          actionAsk = normalized
+          continue
+        }
+      }
+      if Directions.direction(in: piece.sentence, names: names) != nil {
+        otherDirections += 1
+      }
+      rest.append(piece.sentence)
     }
+    if let actionAsk {
+      // An agent task or connector ask must stand alone (no mixed rewrite direction).
+      guard otherDirections == 0 else { return .failure(.notOne) }
+      let context = rest.joined(separator: " ")
+      return make(hasWords(context) ? .words(context) : .nothing, asked: [actionAsk])
+    }
+
     let split = Directions.split(transcript)
     guard !split.isPlain else { return nil }
     let asked = split.directions.map(\.said)
-    // "Atlas, okay, mail Petra": the small words hide it from the Mac's rule too.
-    if let fault = asked.lazy.compactMap(PhoneDirection.later).first { return .failure(fault) }
+    if let fault = asked.lazy.compactMap({ said -> PhoneFault? in
+      if case .failure(let f) = PhoneDirection.action(in: said) { return f }
+      return nil
+    }).first {
+      return .failure(fault)
+    }
 
     if hasWords(split.text) { return make(.words(split.text), asked: asked) }
     return field().flatMap { make(field: $0, asked: asked) }
   }
 
+  private static func hasPunctuationAfterName(_ sentence: String, names: Set<String>) -> Bool {
+    let start = sentence.drop { !$0.isLetter && !$0.isNumber }
+    let word = start.prefix { $0.isLetter }
+    guard names.contains(word.lowercased()) else { return false }
+    let next = start.dropFirst(word.count).first
+    return next == "," || next == ":"
+  }
+
+  private static func trimDot(_ said: String) -> String {
+    var out = said.trimmingCharacters(in: .whitespacesAndNewlines)
+    while out.hasSuffix(".") { out.removeLast() }
+    let trimmed = out.trimmingCharacters(in: .whitespacesAndNewlines)
+    return PhoneDirection.isAction(trimmed) ? trimmed : said
+  }
+
   private static func make(field: Work, asked: [String]) -> Result<PhoneRequest, PhoneFault> {
+    if asked.count == 1, PhoneDirection.isAction(asked[0]) {
+      return make(.nothing, asked: asked)
+    }
     // One that makes a text is enough: "write a wish" and then "more formal".
     let goes = field != .nothing || (asked.contains(where: makesText) && !asked.contains(where: needsText))
     return goes ? make(field, asked: asked) : .failure(.nothing)
   }
 
   static func make(_ work: Work, asked: [String]) -> Result<PhoneRequest, PhoneFault> {
-    var fields: [String: Any] = ["v": RemoteProtocol.version]
+    let actionRequest = asked.count == 1 && PhoneDirection.isAction(asked[0])
+    var fields: [String: Any] = ["v": actionRequest ? RemoteProtocol.actionsVersion : RemoteProtocol.version]
+    let effectiveWork: Work
+    if actionRequest, case .selection = work {
+      effectiveWork = .nothing
+    } else if actionRequest, case .before = work {
+      effectiveWork = .nothing
+    } else {
+      effectiveWork = work
+    }
     let text: String
-    switch work {
+    switch effectiveWork {
     case .words(let words): text = words
     case .selection(let shown), .before(let shown):
       // iOS shows a picture as this one character. Undo has only the text and could not bring it back.
@@ -185,7 +290,7 @@ public struct PhoneRequest: Equatable, Sendable {
     // One list for all of it: the same value has the same number in his words and in the direction.
     let masked = SecretsMask.mask([text] + asked)
     fields["directions"] = masked.dropFirst().map(\.text)
-    switch work {
+    switch effectiveWork {
     case .words: fields["text"] = masked[0].text
     case .selection, .before: fields["material"] = masked[0].text
     case .nothing: break
@@ -193,7 +298,7 @@ public struct PhoneRequest: Equatable, Sendable {
     guard let body = try? JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys, .withoutEscapingSlashes]) else { return .failure(.failed) }
     // The Mac's own check, here first: its limits, its refusals, and on what is really sent.
     if case .failure(let refusal) = RemoteTake.read(body) { return .failure(PhoneFault(refusal)) }
-    return .success(PhoneRequest(work: work, asked: asked, body: body, secrets: masked[0].secrets, owed: RemoteTake.placeholders(in: masked[0].text)))
+    return .success(PhoneRequest(work: effectiveWork, asked: asked, body: body, secrets: masked[0].secrets, owed: RemoteTake.placeholders(in: masked[0].text)))
   }
 
   /// iOS shows at most 300 units in front of the cursor and cuts through a word for it. That word
@@ -264,16 +369,27 @@ public struct PhoneAnswer: Equatable, Sendable {
 
 /// One thing the phone hears from the Mac.
 public enum PhoneHeard: Equatable, Sendable {
+  /// The hub's opaque take identifier for protocol v2 answers (`POST /api/sotto/takes/:id/answer`).
+  case take(id: String)
   /// The label the Mac's own card shows.
   case step(String)
   case ping
+  /// An interactive protocol v2 action card waiting for folder selection, hold, or cancel.
+  case card(PhoneActionCard)
+  /// Terminal text rewrite result (v1 or v2 `kind: "rewrite"`).
   case answer(PhoneAnswer)
+  /// Terminal read-only answer (v2 `kind: "answer"`, e.g. calendar or mail lookup).
+  case actionAnswer(PhoneActionAnswer)
+  /// Terminal changing action completed (v2 `kind: "done"`, e.g. "Mail sent").
+  case actionDone(String)
+  /// Terminal Claude session started (v2 `kind: "agentStarted"`).
+  case agentStarted(sessionId: String, sessionName: String, folderName: String)
   case fault(PhoneFault)
 
   public var isLast: Bool {
     switch self {
-    case .step, .ping: false
-    case .answer, .fault: true
+    case .take, .step, .ping, .card: false
+    case .answer, .actionAnswer, .actionDone, .agentStarted, .fault: true
     }
   }
 }
@@ -339,18 +455,43 @@ public struct PhoneStream {
     return event == "ping" ? .ping : Self.line(json)
   }
 
-  /// One line of `RemoteProtocol`. What is not one of its lines ends the take.
+  /// One line of `RemoteProtocol` (v1 or v2). What is not one of its lines ends the take.
   static func line(_ json: Data) -> PhoneHeard {
     guard json.count <= RemoteProtocol.lineBytes, let fields = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any], let version = fields["v"] as? Int else { return .fault(.failed) }
-    guard version == RemoteProtocol.version else { return .fault(.mismatch) }
+    guard version == RemoteProtocol.version || version == RemoteProtocol.actionsVersion else { return .fault(.mismatch) }
     switch fields["type"] as? String {
+    case "take":
+      guard version == RemoteProtocol.actionsVersion, let id = fields["takeId"] as? String, !id.isEmpty else { return .fault(.failed) }
+      return .take(id: id)
     case "step":
       guard let label = fields["label"] as? String, !label.isEmpty else { return .fault(.failed) }
       return .step(String(label.map { $0.isNewline ? " " : $0 }.prefix(longestLabel)))
+    case "card":
+      guard version == RemoteProtocol.actionsVersion, let card = PhoneActionCard.decode(from: json) else { return .fault(.failed) }
+      return .card(card)
     case "result":
-      guard let text = fields["text"] as? String, let changed = fields["changed"] as? Bool, let lost = fields["lost"] as? Int else { return .fault(.failed) }
-      let done = (fields["directions"] as? [[String: Any]] ?? []).allSatisfy { $0["done"] as? Bool == true }
-      return .answer(PhoneAnswer(text: text, changed: changed, lost: lost, linksRemoved: fields["linksRemoved"] as? Int ?? 0, allDone: done))
+      let kind = fields["kind"] as? String
+      switch kind {
+      case nil, "rewrite":
+        guard let text = fields["text"] as? String, let changed = fields["changed"] as? Bool, let lost = fields["lost"] as? Int else { return .fault(.failed) }
+        let done = (fields["directions"] as? [[String: Any]] ?? []).allSatisfy { $0["done"] as? Bool == true }
+        return .answer(PhoneAnswer(text: text, changed: changed, lost: lost, linksRemoved: fields["linksRemoved"] as? Int ?? 0, allDone: done))
+      case "answer":
+        guard version == RemoteProtocol.actionsVersion, let answer = PhoneActionAnswer.decode(from: json) else { return .fault(.failed) }
+        return .actionAnswer(answer)
+      case "done":
+        guard version == RemoteProtocol.actionsVersion, let done = fields["done"] as? String, !done.isEmpty else { return .fault(.failed) }
+        return .actionDone(done)
+      case "agentStarted":
+        guard version == RemoteProtocol.actionsVersion,
+          let sessionId = fields["sessionId"] as? String, !sessionId.isEmpty,
+          let sessionName = fields["sessionName"] as? String, !sessionName.isEmpty
+        else { return .fault(.failed) }
+        let folderName = fields["folderName"] as? String ?? ""
+        return .agentStarted(sessionId: sessionId, sessionName: sessionName, folderName: folderName)
+      default:
+        return .fault(.failed)
+      }
     case "refused", "error": return .fault(fault(fields))
     default: return .fault(.failed)
     }
@@ -366,7 +507,12 @@ public struct PhoneStream {
   /// the protocol's own form is read for more.
   public static func fault(status: Int, isStream: Bool, body: Data) -> PhoneFault? {
     if status == 200 { return isStream ? nil : .wrongAddress }
-    if let fields = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any], fields["v"] as? Int == RemoteProtocol.version { return fault(fields) }
+    if let fields = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any],
+      let version = fields["v"] as? Int,
+      version == RemoteProtocol.version || version == RemoteProtocol.actionsVersion
+    {
+      return fault(fields)
+    }
     switch status {
     case 401: return .notKnown
     case 413: return .tooLong
@@ -383,8 +529,20 @@ public struct PhoneCall: Equatable, Sendable {
   /// The hub says something every 15 seconds.
   public static let quietFor: TimeInterval = 45
 
+  /// High-level event produced by a protocol v1/v2 stream line.
+  public enum Event: Equatable, Sendable {
+    case card(PhoneActionCard)
+    case rewrite(PhoneAnswer)
+    case actionAnswer(PhoneActionAnswer)
+    case actionDone(String)
+    case agentStarted(sessionId: String, sessionName: String, folderName: String)
+    case fault(PhoneFault)
+  }
+
   public let sent: TimeInterval
+  public private(set) var takeId: String?
   public private(set) var step: String?
+  private var heardProgress = false
   private var heardAt: TimeInterval
 
   public init(at now: TimeInterval) {
@@ -393,22 +551,52 @@ public struct PhoneCall: Equatable, Sendable {
   }
 
   public func overdue(at now: TimeInterval) -> PhoneFault? {
-    if step == nil { return now - sent >= Self.firstStepWithin ? .silent : nil }
+    if !heardProgress { return now - sent >= Self.firstStepWithin ? .silent : nil }
     return now - heardAt >= Self.quietFor ? .lost : nil
   }
 
-  /// - Returns: how the take ended, or nil while it goes on. What comes too late counts as nothing.
-  public mutating func take(_ heard: PhoneHeard, at now: TimeInterval) -> Result<PhoneAnswer, PhoneFault>? {
-    if let late = overdue(at: now) { return .failure(late) }
+  /// Protocol v1/v2 handler returning cards and terminal events, or nil while waiting for more.
+  public mutating func handle(_ heard: PhoneHeard, at now: TimeInterval) -> Event? {
+    if let late = overdue(at: now) { return .fault(late) }
     heardAt = now
     switch heard {
-    case .step(let label): step = label
-    case .ping: break
-    case .answer(let answer): return .success(answer)
+    case .take(let id):
+      takeId = id
+      return nil
+    case .step(let label):
+      step = label
+      heardProgress = true
+      return nil
+    case .ping:
+      return nil
+    case .card(let card):
+      heardProgress = true
+      return .card(card)
+    case .answer(let answer):
+      return .rewrite(answer)
+    case .actionAnswer(let answer):
+      return .actionAnswer(answer)
+    case .actionDone(let done):
+      return .actionDone(done)
+    case .agentStarted(let sessionId, let sessionName, let folderName):
+      return .agentStarted(sessionId: sessionId, sessionName: sessionName, folderName: folderName)
     // Whatever broke the line, there was one.
-    case .fault(.offline) where step != nil: return .failure(.lost)
-    case .fault(let fault): return .failure(fault)
+    case .fault(.offline) where heardProgress:
+      return .fault(.lost)
+    case .fault(let fault):
+      return .fault(fault)
     }
-    return nil
+  }
+
+  /// Compatibility helper for rewrite-only callers such as "Try again" in the app.
+  /// - Returns: how the take ended, or nil while it goes on. What comes too late counts as nothing.
+  public mutating func take(_ heard: PhoneHeard, at now: TimeInterval) -> Result<PhoneAnswer, PhoneFault>? {
+    guard let event = handle(heard, at: now) else { return nil }
+    switch event {
+    case .rewrite(let answer): return .success(answer)
+    case .actionAnswer(let answer): return .success(PhoneAnswer(text: answer.text))
+    case .fault(let fault): return .failure(fault)
+    case .card, .actionDone, .agentStarted: return .failure(.failed)
+    }
   }
 }

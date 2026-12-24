@@ -550,3 +550,23 @@ struct PhoneActionCardView: View {
     .accessibilityIdentifier("sotto.card.dismiss")
   }
 }
+
+extension PhoneCardState {
+  var viewContent: PhoneActionCardView.Content {
+    switch self {
+    case .action(let card, _, let pendingFolder, let isSending):
+      return .action(card, pendingFolder: pendingFolder, isSending: isSending)
+    case .answer(let answer):
+      return .answer(answer)
+    case .unsupported(let unsupported):
+      return .unsupported(unsupported)
+    }
+  }
+
+  var shownAt: TimeInterval {
+    switch self {
+    case .action(_, let shownAt, _, _): return shownAt
+    case .answer, .unsupported: return Place.now
+    }
+  }
+}

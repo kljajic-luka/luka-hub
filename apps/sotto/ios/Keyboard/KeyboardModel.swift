@@ -18,6 +18,8 @@ final class KeyboardModel: ObservableObject {
   @Published private(set) var canUndo = false
   /// The Ask button, and whether the take that runs is its own.
   @Published private(set) var askKey: PhoneRow.AskKey = .hidden
+  /// Active protocol v2 action card, read-only answer, or unsupported notice.
+  @Published private(set) var activeCard: PhoneCardState?
 
   nonisolated static let bars = 13
 
@@ -46,6 +48,8 @@ final class KeyboardModel: ObservableObject {
   private var released: TimeInterval = 0
   /// Open only while a take with a direction is with the Mac.
   private var mac: MacLine?
+  /// Last height reported to the view controller, so card growth and collapse always update it.
+  private var lastHeight: CGFloat = 0
 
   private var proxy: (any UITextDocumentProxy)? { owner?.textDocumentProxy }
 
@@ -117,6 +121,13 @@ final class KeyboardModel: ObservableObject {
   func keepWords() { run(row.keepWords(spot: here, at: Place.now)) }
   func putIn() { run(row.putIn(spot: here, at: Place.now)) }
   func undo() { run(row.undo(spot: here, at: Place.now)) }
+  func pickFolder(_ path: String) { run(row.pickFolder(path, at: Place.now)) }
+  func confirmHold(for card: PhoneActionCard) { run(row.confirmHold(digest: card.digest(), at: Place.now)) }
+  func cancelCard() { run(row.cancelCard(at: Place.now)) }
+  func expireCard() { run(row.expireCard(at: Place.now)) }
+  func insertAnswer() { run(row.insertAnswer(at: Place.now)) }
+  func copyAnswer(_ text: String) { UIPasteboard.general.string = text }
+  func dismissCard() { run(row.dismissCard(at: Place.now)) }
   func activate(asks: Bool) {
     let time = Place.now
     ended(at: time) { $0.activate(at: time, spot: here, asks: asks, newTake: UUID().uuidString) }
@@ -164,6 +175,7 @@ final class KeyboardModel: ObservableObject {
       case .land(let record, let text): land(text, record: record)
       case .keep: break  // The words are in the take's record already, and the app shows them.
       case .send(let record, let body): send(body, record: record)
+      case .answerCard(let record, let takeId, let answer): answerCard(answer, takeId: takeId, record: record)
       case .close:
         mac?.close()
         mac = nil
@@ -212,6 +224,16 @@ final class KeyboardModel: ObservableObject {
     mac = MacLine(body, to: hub) { [weak self] heard in
       guard let self else { return }
       self.run(self.row.answered(heard, record: record, at: Place.now, spot: self.spot))
+    }
+  }
+
+  /// Sends one card decision (hold, cancel, or folder pick) for an active take.
+  private func answerCard(_ answer: PhoneCardAnswer, takeId: String, record: String) {
+    guard let hub = Place.hub, let body = answer.encoded() else { return run(row.answerFailed(Place.hub == nil ? .noAddress : .failed, record: record, at: Place.now)) }
+    Task { [weak self] in
+      let fault = await MacLine.answer(body, takeId: takeId, to: hub)
+      guard let self, let fault else { return }
+      self.run(self.row.answerFailed(fault, record: record, at: Place.now))
     }
   }
 
@@ -268,20 +290,48 @@ final class KeyboardModel: ObservableObject {
     row.modelReady = Self.model.isReady
     #if targetEnvironment(simulator)
     if let shown = Shown.now {
-      (face, line, levels, canUndo, askKey) = (shown.face, shown.line, shown.levels, shown.canUndo, shown.askKey)
-      onHeight?(RowView.height(line: line != nil))
+      (face, line, levels, canUndo, askKey, activeCard) = (shown.face, shown.line, shown.levels, shown.canUndo, shown.askKey, shown.activeCard)
+      updateHeight(RowView.height(line: line != nil, card: activeCard))
       return
     }
     #endif
     let now = Place.now
-    let (newFace, newLine) = (row.face(at: now), row.line(at: now))
+    let (newFace, newLine, newCard) = (row.face(at: now), row.line(at: now), row.activeCard)
     if newFace != face { face = newFace }
     if row.canUndo != canUndo { canUndo = row.canUndo }
     if row.askKey(at: now) != askKey { askKey = row.askKey(at: now) }
-    guard newLine != line else { return }
-    line = newLine
-    onHeight?(RowView.height(line: newLine != nil))
-    if let newLine { UIAccessibility.post(notification: .announcement, argument: newLine.text) }
+    let cardChanged = newCard != activeCard
+    if cardChanged {
+      activeCard = newCard
+      if let newCard { announce(newCard) }
+    }
+    let lineChanged = newLine != line
+    if lineChanged {
+      line = newLine
+      if let newLine { UIAccessibility.post(notification: .announcement, argument: newLine.text) }
+    }
+    if cardChanged || lineChanged || lastHeight == 0 {
+      updateHeight(RowView.height(line: newLine != nil, card: newCard))
+    }
+  }
+
+  private func updateHeight(_ value: CGFloat) {
+    guard value != lastHeight else { return }
+    lastHeight = value
+    onHeight?(value)
+  }
+
+  private func announce(_ card: PhoneCardState) {
+    switch card {
+    case .action(let action, _, _, false):
+      UIAccessibility.post(notification: .announcement, argument: action.title)
+    case .answer(let answer):
+      UIAccessibility.post(notification: .announcement, argument: "Answer. \(answer.text)")
+    case .unsupported(let unsupported):
+      UIAccessibility.post(notification: .announcement, argument: unsupported.message)
+    case .action(_, _, _, true):
+      break
+    }
   }
 
   /// Fifty times a second while the field is being changed, ten times while a take runs, twice a second to see that the app is still there.

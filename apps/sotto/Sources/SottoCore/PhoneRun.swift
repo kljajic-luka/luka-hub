@@ -117,6 +117,8 @@ public enum PhoneNote: Equatable, Sendable {
   case sent
   case failed(PhoneFault)
   case result(String)
+  /// A protocol v2 mail, calendar or Claude action finished on the Mac.
+  case acted(String)
   /// The Mac had nothing to change.
   case unchanged
   /// The field is about to lose `was`. Both texts are in the record before the first delete, so
@@ -147,6 +149,10 @@ public enum PhoneNote: Equatable, Sendable {
     case .result(let text):
       take.kept = text
       take.runFailure = nil
+    case .acted(let summary):
+      take.kept = summary
+      take.runFailure = nil
+      take.material = nil
     case .unchanged:
       take.runFailure = nil
       take.material = nil
@@ -170,8 +176,13 @@ public enum PhoneNote: Equatable, Sendable {
   }
 
   /// "Try again" in the app: the Mac gave no result, and it could the next time.
+  /// Never retries mail, calendar or Claude actions from the app list.
   public static func canTryAgain(_ take: TakeRecord) -> Bool {
-    take.text != nil && take.kept == nil && take.runFailure.flatMap(PhoneFault.init(rawValue:))?.canTryAgain == true
+    guard take.text != nil, take.kept == nil,
+      take.runFailure.flatMap(PhoneFault.init(rawValue:))?.canTryAgain == true
+    else { return false }
+    if case .success(let request) = PhoneRequest.again(take), request.isAction { return false }
+    return true
   }
 
   /// The text of the field as it was, for the app's list: beside a result that is not known to
@@ -199,6 +210,12 @@ public struct PhoneRun: Equatable, Sendable {
     /// Keep is on the row.
     case heard(since: TimeInterval)
     case working(PhoneCall)
+    /// Protocol v2 action card waiting for folder selection, hold-to-confirm, or cancel.
+    case card(PhoneActionCard, shownAt: TimeInterval, pendingFolder: String?, decided: Bool, call: PhoneCall)
+    /// Protocol v2 read-only answer (calendar, mail or files). Lands only on tap.
+    case actionAnswer(PhoneActionAnswer)
+    /// Protocol v2 unsupported request such as "answer this" (`needsScreen`).
+    case actionUnsupported(PhoneActionUnsupported)
     /// It waits for his press.
     case ready(String, why: PhoneLine)
     /// Without a `Landed` there is no Undo after it.
@@ -251,6 +268,7 @@ public struct PhoneRun: Equatable, Sendable {
     switch stage {
     case .heard: asks ? .asked : .keep
     case .working, .landing, .undoing: .working
+    case .card, .actionAnswer, .actionUnsupported: .card
     case .ready: .putIn
     case .landed, .over: nil
     }
@@ -260,10 +278,33 @@ public struct PhoneRun: Equatable, Sendable {
     switch stage {
     case .heard: asks ? .asks(request.asked.joined(separator: ". ")) : .heard
     case .working(let call): call.step.map { .step($0) } ?? .sending
+    case .card, .actionAnswer, .actionUnsupported: nil
     case .ready(_, let why): why
     case .landing: .landing
     case .undoing: .undoing
     case .landed, .over: nil
+    }
+  }
+
+  /// Active interactive card state for `PhoneActionCardView`, or nil when showing the slim row.
+  public var activeCard: PhoneCardState? {
+    switch stage {
+    case .card(let card, let shownAt, let pendingFolder, let decided, _):
+      .action(card, shownAt: shownAt, pendingFolder: pendingFolder, isSending: decided)
+    case .actionAnswer(let answer):
+      .answer(answer)
+    case .actionUnsupported(let unsupported):
+      .unsupported(unsupported)
+    case .heard, .working, .ready, .landing, .landed, .undoing, .over:
+      nil
+    }
+  }
+
+  /// Active hub take identifier for protocol v2 answers, once received from `event: take`.
+  public var takeId: String? {
+    switch stage {
+    case .working(let call), .card(_, _, _, _, let call): call.takeId
+    default: nil
     }
   }
 
@@ -290,8 +331,12 @@ public struct PhoneRun: Equatable, Sendable {
     switch stage {
     case .heard where asks, .working:
       stage = .over
-      said = .fault(.stopped, kept: true)
+      said = .fault(.stopped, kept: !asks && !request.isAction)
       return [.close, .note(record: record, .failed(.stopped)), .keep(record: record)]
+    case .card:
+      return cancelCard()
+    case .actionAnswer, .actionUnsupported:
+      return dismissCard()
     case .ready:
       stage = .over
       return [.keep(record: record)]
@@ -301,13 +346,101 @@ public struct PhoneRun: Equatable, Sendable {
 
   /// The keyboard leaves the screen.
   mutating func hidden() -> [PhoneRow.Effect] {
-    defer { stage = .over }
-    switch stage {
-    case .heard, .working: return [.close, .note(record: record, .failed(.stopped)), .keep(record: record)]
-    case .ready: return [.keep(record: record)]
-    case .landing, .undoing: return [.note(record: record, .unsure), .keep(record: record)]
-    case .landed, .over: return []
+    let current = stage
+    stage = .over
+    switch current {
+    case .heard, .working:
+      return [.close, .note(record: record, .failed(.stopped)), .keep(record: record)]
+    case .card(let card, _, _, false, let call):
+      let sendCancel: [PhoneRow.Effect] = call.takeId.map { [.answerCard(record: record, takeId: $0, .cancel(cardId: card.cardId))] } ?? []
+      return sendCancel + [.close, .note(record: record, .failed(.cancelled)), .keep(record: record)]
+    case .card(_, _, _, true, _):
+      // Hold was already posted: stop waiting without offering a retry.
+      return [.close, .note(record: record, .failed(.unclearOutcome)), .keep(record: record)]
+    case .actionAnswer, .actionUnsupported, .ready:
+      return [.keep(record: record)]
+    case .landing, .undoing:
+      return [.note(record: record, .unsure), .keep(record: record)]
+    case .landed, .over:
+      return []
     }
+  }
+
+  // MARK: Protocol v2 action card hand
+
+  /// User picked a project folder on an `agentAskFolder` card. Validates against `card.folderChoices`,
+  /// ignores duplicate taps while waiting for the Mac, and never enables hold locally.
+  mutating func pickFolder(_ path: String) -> [PhoneRow.Effect] {
+    guard case .card(let card, let shownAt, nil, false, let call) = stage,
+      card.kind == .agentAskFolder,
+      card.folderChoices.contains(where: { $0.path == path }),
+      let takeId = call.takeId
+    else { return [] }
+    stage = .card(card, shownAt: shownAt, pendingFolder: path, decided: false, call: call)
+    return [.answerCard(record: record, takeId: takeId, .pickFolder(cardId: card.cardId, folder: path))]
+  }
+
+  /// Hold-to-confirm completed on the current confirmable card. Single-use latch: any second or
+  /// late hold is ignored in code.
+  mutating func confirmHold(digest: String) -> [PhoneRow.Effect] {
+    guard case .card(let card, let shownAt, _, false, let call) = stage,
+      card.canConfirmWithHold,
+      ActionCardDigest.isHexDigest(digest),
+      let takeId = call.takeId
+    else { return [] }
+    stage = .card(card, shownAt: shownAt, pendingFolder: nil, decided: true, call: call)
+    return [.answerCard(record: record, takeId: takeId, .hold(cardId: card.cardId, digest: digest))]
+  }
+
+  /// User cancelled an active card. If hold was already posted, cancel does nothing.
+  mutating func cancelCard() -> [PhoneRow.Effect] {
+    switch stage {
+    case .card(let card, _, _, false, let call):
+      stage = .over
+      said = .fault(.cancelled, kept: false)
+      let sendCancel: [PhoneRow.Effect] = call.takeId.map { [.answerCard(record: record, takeId: $0, .cancel(cardId: card.cardId))] } ?? []
+      return sendCancel + [.close, .note(record: record, .failed(.cancelled)), .keep(record: record)]
+    case .actionAnswer, .actionUnsupported:
+      return dismissCard()
+    case .card(_, _, _, true, _), .heard, .working, .ready, .landing, .landed, .undoing, .over:
+      return []
+    }
+  }
+
+  /// Card reached its expiry time without a completed hold.
+  mutating func expireCard() -> [PhoneRow.Effect] {
+    guard case .card(let card, _, _, false, let call) = stage else { return [] }
+    stage = .over
+    said = .fault(.expired, kept: false)
+    let sendCancel: [PhoneRow.Effect] = call.takeId.map { [.answerCard(record: record, takeId: $0, .cancel(cardId: card.cardId))] } ?? []
+    return sendCancel + [.close, .note(record: record, .failed(.expired)), .keep(record: record)]
+  }
+
+  /// User tapped Insert on a read-only answer card. Never called automatically.
+  mutating func insertAnswer() -> [PhoneRow.Effect] {
+    guard case .actionAnswer(let answer) = stage else { return [] }
+    stage = .over
+    return [.land(record: record, text: answer.text)]
+  }
+
+  /// User dismissed a read-only answer or unsupported notice card.
+  mutating func dismissCard() -> [PhoneRow.Effect] {
+    switch stage {
+    case .actionAnswer, .actionUnsupported:
+      stage = .over
+      return [.keep(record: record)]
+    default:
+      return []
+    }
+  }
+
+  /// Posting a protocol v2 answer (`hold` or `pickFolder`) failed over HTTP.
+  mutating func answerFailed(_ fault: PhoneFault) -> [PhoneRow.Effect] {
+    guard case .card(_, _, _, let decided, _) = stage else { return [] }
+    stage = .over
+    let finalFault: PhoneFault = decided ? .unclearOutcome : fault
+    said = .fault(finalFault, kept: false)
+    return [.close, .note(record: record, .failed(finalFault)), .keep(record: record)]
   }
 
   /// "Put it in": at the cursor, wherever that is now. Nothing is deleted for it.
@@ -352,6 +485,14 @@ public struct PhoneRun: Equatable, Sendable {
       return [.send(record: record, request.body), .note(record: record, .sent)]
     case .working(let call):
       return call.overdue(at: now).map { fail($0, spot) } ?? []
+    case .card(let card, let shownAt, _, let decided, let call):
+      if !decided, card.expiresInMs > 0, now - shownAt >= TimeInterval(card.expiresInMs) / 1000.0 {
+        return expireCard()
+      }
+      if let late = call.overdue(at: now) {
+        return fail(decided ? .unclearOutcome : late, spot)
+      }
+      return []
     default: return look(spot, at: now)
     }
   }
@@ -393,7 +534,7 @@ public struct PhoneRun: Equatable, Sendable {
         run.settle(writing.typed, .undone, nil, spot, at: now)
         return []
       }
-    case .heard, .working, .ready, .over: return []
+    case .heard, .working, .card, .actionAnswer, .actionUnsupported, .ready, .over: return []
     }
   }
 
@@ -418,24 +559,67 @@ public struct PhoneRun: Equatable, Sendable {
   // MARK: What the Mac says
 
   mutating func heard(_ heard: PhoneHeard, _ spot: PhoneSpot?, at now: TimeInterval) -> [PhoneRow.Effect] {
-    guard case .working(var call) = stage else { return [] }
-    let end = call.take(heard, at: now)
-    stage = .working(call)
-    switch end {
-    case nil: return []
-    case .failure(let fault): return fail(fault, spot)
-    case .success(let answer): return [.close] + settle(answer, spot, at: now)
+    switch stage {
+    case .working(var call):
+      let event = call.handle(heard, at: now)
+      stage = .working(call)
+      return applyEvent(event, call: call, decided: false, spot: spot, at: now)
+    case .card(let card, let shownAt, let pendingFolder, let decided, var call):
+      let event = call.handle(heard, at: now)
+      stage = .card(card, shownAt: shownAt, pendingFolder: pendingFolder, decided: decided, call: call)
+      return applyEvent(event, call: call, decided: decided, spot: spot, at: now)
+    default:
+      return []
     }
   }
 
-  /// His words as he said them, if he is where he was. Not over a selection, and never an ask:
-  /// they stay in the app.
+  private mutating func applyEvent(_ event: PhoneCall.Event?, call: PhoneCall, decided: Bool, spot: PhoneSpot?, at now: TimeInterval) -> [PhoneRow.Effect] {
+    guard let event else { return [] }
+    switch event {
+    case .card(let card):
+      // Once hold has been posted for this take, never present another card.
+      guard !decided else { return [] }
+      // Without a hub takeId the phone cannot answer hold, cancel, or folder pick.
+      guard call.takeId != nil else { return fail(.failed, spot) }
+      stage = .card(card, shownAt: now, pendingFolder: nil, decided: false, call: call)
+      return []
+    case .rewrite(let answer):
+      return [.close] + settle(answer, spot, at: now)
+    case .actionAnswer(let answer):
+      // Read-only calendar, mail or files answer: never auto-lands into the text field.
+      stage = .actionAnswer(answer)
+      return [.close, .note(record: record, .result(answer.text))]
+    case .actionDone(let done):
+      stage = .over
+      said = .notice(done)
+      return [.close, .note(record: record, .acted(done))]
+    case .agentStarted(_, let sessionName, let folderName):
+      let summary = folderName.isEmpty ? "Claude started: \(sessionName)" : "Claude started in \(folderName): \(sessionName)"
+      stage = .over
+      said = .notice(summary)
+      return [.close, .note(record: record, .acted(summary))]
+    case .fault(.needsScreen):
+      stage = .actionUnsupported(.needsScreen)
+      return [.close, .note(record: record, .failed(.needsScreen)), .keep(record: record)]
+    case .fault(let fault):
+      return fail(decided && fault == .lost ? .unclearOutcome : fault, spot)
+    }
+  }
+
+  /// His words as he said them, if he is where he was. Not over a selection, never an ask, and
+  /// never a mail/calendar/Claude action: they stay in the app.
   private mutating func fail(_ fault: PhoneFault, _ spot: PhoneSpot?) -> [PhoneRow.Effect] {
     stage = .over
-    let lands = !asks && spoken.isSame(as: spot) && !spoken.hasSelection
-    said = .fault(fault, kept: !lands)
+    let lands = !asks && !request.isAction && spoken.isSame(as: spot) && !spoken.hasSelection
+    let showKept = !lands && !request.isAction && !Self.selfContainedFaults.contains(fault)
+    said = .fault(fault, kept: showKept)
     return [.close, .note(record: record, .failed(fault)), lands ? .land(record: record, text: words) : .keep(record: record)]
   }
+
+  private static let selfContainedFaults: Set<PhoneFault> = [
+    .needsScreen, .cancelled, .expired, .connectorsOff, .changed, .unclearOutcome,
+    .noProjects, .noConnectors, .notTrusted, .noAccount
+  ]
 
   private mutating func settle(_ answer: PhoneAnswer, _ spot: PhoneSpot?, at now: TimeInterval) -> [PhoneRow.Effect] {
     let (text, isClean) = request.result(answer)

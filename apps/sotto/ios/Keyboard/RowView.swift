@@ -16,11 +16,37 @@ struct RowView: View {
 
   static func height(line: Bool) -> CGFloat { gap * 2 + key + (line ? lineHeight : 0) }
 
+  static func height(line: Bool, card: PhoneCardState?) -> CGFloat {
+    if let card { return PhoneActionCardView.preferredHeight(for: card.viewContent) }
+    return height(line: line)
+  }
+
   private var canCancel: Bool { model.face.canCancel }
   /// On a phone with a home button the row has one key more, and Undo stands where Ask does.
   private var showsAsk: Bool { model.askKey != .hidden && !(model.canUndo && model.showsSwitchKey) }
 
   var body: some View {
+    Group {
+      if let activeCard = model.activeCard {
+        PhoneActionCardView(
+          content: activeCard.viewContent,
+          shownAt: activeCard.shownAt,
+          onHoldComplete: { model.confirmHold(for: $0) },
+          onCancel: model.cancelCard,
+          onPickFolder: model.pickFolder,
+          onInsertAnswer: { _ in model.insertAnswer() },
+          onCopyAnswer: model.copyAnswer,
+          onDismiss: model.dismissCard,
+          onExpire: model.expireCard
+        )
+      } else {
+        slimRow
+      }
+    }
+    .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: model.activeCard != nil)
+  }
+
+  private var slimRow: some View {
     VStack(spacing: 0) {
       if let line = model.line {
         Text(line.text)
@@ -130,7 +156,7 @@ struct PillFace: View {
   private var isAccent: Bool {
     switch face {
     case .ready, .listening, .asking, .writing, .gettingReady, .replace, .asked, .working, .putIn: true
-    case .noFullAccess, .setupNotFinished, .needsApp, .letGo, .keep: false
+    case .noFullAccess, .setupNotFinished, .needsApp, .letGo, .keep, .card: false
     }
   }
 
@@ -168,7 +194,7 @@ struct PillFace: View {
       case .setupNotFinished:
         Image(systemName: "arrow.up.forward").foregroundStyle(.blue)
         title
-      case .noFullAccess, .letGo, .replace, .keep, .putIn:
+      case .noFullAccess, .letGo, .replace, .keep, .putIn, .card:
         title
       }
     }

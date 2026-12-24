@@ -13,7 +13,22 @@ public enum PhoneDirection {
     while let rest = dropping(front, from: said) { said = rest }
     guard said.contains(where: { $0.isLetter || $0.isNumber }) else { return .failure(.noAsk) }
     let sentences = Directions.sentences(said).map(\.sentence)
-    if let fault = sentences.lazy.compactMap(later).first { return .failure(fault) }
+    // "Answer this. I can do Friday." or "Answer this, I can do Friday." is refused on the phone
+    // before anything leaves: a keyboard cannot see what is in front of him.
+    if sentences.contains(where: { action(in: $0) == .failure(.needsScreen) }) {
+      return .failure(.needsScreen)
+    }
+    if sentences.count == 1, let matched = action(in: sentences[0]) {
+      guard case .success(let normalized) = matched else { return matched }
+      guard normalized.utf16.count <= RemoteProtocol.longestDirection,
+        normalized.count <= AgentAsks.longestTask
+      else { return .failure(.tooLong) }
+      guard Directions.sentences(normalized).count == 1 else { return .failure(.notOne) }
+      return .success(normalized)
+    }
+    if sentences.count > 1, sentences.contains(where: { action(in: $0) != nil }) {
+      return .failure(.notOne)
+    }
     // The way `RemoteTake.read` reads it on the Mac. The past form the speech model writes and the
     // closing full stop are its business too.
     let split = Directions.split("\(Directions.name), \(said)")
@@ -23,17 +38,36 @@ public enum PhoneDirection {
     return .success(one)
   }
 
-  // MARK: What comes later
+  // MARK: Actions (mail, calendar, files, Claude)
 
-  /// Whether a direction hands work to Claude or asks for his mail, calendar or files. The Mac's
-  /// rules look at the first word, so they are asked again behind whatever may stand in front of
-  /// it. Too much found costs him a line on the row. Too little sends his text for nothing.
-  static func later(_ said: String) -> PhoneFault? {
+  /// Whether a normalized direction is an agent task or connector ask in protocol v2.
+  static func isAction(_ said: String) -> Bool {
+    AgentAsks.task(in: said) != nil || ActionAsks.kind(of: said) != nil
+  }
+
+  /// Recognizes a mail, calendar, files or Claude ask, normalizing leading small words, a near
+  /// wake word, or a past-form verb into the canonical sentence `RemoteTake.read` (v2) accepts.
+  /// Returns `.failure(.needsScreen)` for screen-dependent asks such as "answer this", and `nil`
+  /// for plain text or rewrite/research directions.
+  static func action(in said: String) -> Result<String, PhoneFault>? {
     for start in starts(of: said) {
-      if AgentAsks.task(in: start) != nil { return .laterTask }
-      if ActionAsks.kind(of: start) != nil { return .laterMail }
+      if AgentAsks.task(in: start) != nil {
+        let trimmed = trimDot(start)
+        return .success(AgentAsks.task(in: trimmed) != nil ? trimmed : start)
+      }
+      if let found = ActionAsks.kind(of: start) {
+        if found.needsScreen { return .failure(.needsScreen) }
+        let trimmed = trimDot(start)
+        return .success(ActionAsks.kind(of: trimmed) != nil ? trimmed : start)
+      }
     }
     return nil
+  }
+
+  private static func trimDot(_ said: String) -> String {
+    var out = said.trimmingCharacters(in: .whitespacesAndNewlines)
+    while out.hasSuffix(".") { out.removeLast() }
+    return out.trimmingCharacters(in: .whitespacesAndNewlines)
   }
 
   /// Sounds and small words before he gets to the ask. They say nothing, so they are not sent.
