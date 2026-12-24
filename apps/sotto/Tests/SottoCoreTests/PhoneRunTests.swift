@@ -123,6 +123,7 @@ private struct Desk {
         believed.delete(count, at: now)
         field.delete(count, at: now)
       case .send(_, let body): bodies.append(body)
+      case .answerCard: break
       case .close: closed = true
       case .keep:
         kept = true
@@ -737,12 +738,25 @@ final class PhoneRunTests: XCTestCase {
     }
   }
 
-  /// Without a comma the split sees no direction in some of these. He still hears that it comes later.
-  func testWhatComesLaterIsSaidWithoutACommaToo() {
-    for (said, fault) in [
-      ("Sotto email Petra that Friday works.", PhoneFault.laterMail), ("Sotto when am I free on Thursday?", .laterMail),
-      ("Sotto what's on my calendar tomorrow?", .laterMail), ("Sotto have Claude fix the failing upload test.", .laterTask),
-    ] { XCTAssertEqual(PhoneRequest.make(said, selected: "", before: "The kettle is on."), .failure(fault), said) }
+  /// Without a comma the split sees no direction in some of these. Protocol v2 still turns them
+  /// into valid action requests without leaking unrelated field text.
+  func testActionsAreRecognizedWithoutACommaToo() throws {
+    for (said, isAgent) in [
+      ("Sotto email Petra that Friday works.", false),
+      ("Sotto when am I free on Thursday?", false),
+      ("Sotto what's on my calendar tomorrow?", false),
+      ("Sotto have Claude fix the failing upload test.", true),
+    ] {
+      let request = try XCTUnwrap(PhoneRequest.make(said, selected: "", before: "The kettle is on.")).get()
+      XCTAssertTrue(request.isAction, said)
+      XCTAssertNil(request.material, said)
+      let take = try RemoteTake.read(request.body).get()
+      if isAgent {
+        if case .agent = take.kind {} else { XCTFail("expected agent take for \(said)") }
+      } else {
+        if case .connector = take.kind {} else { XCTFail("expected connector take for \(said)") }
+      }
+    }
   }
 
   /// The Mac counts what was lost. The phone counts too, with its own list.

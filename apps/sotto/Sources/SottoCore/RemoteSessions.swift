@@ -1,8 +1,23 @@
 import Foundation
 
+/// Parsed state of a Claude session listed for the iPhone app (ADR 0086 decision 10).
+public enum RemoteSessionState: String, Codable, Equatable, Sendable, CaseIterable {
+  case working
+  case needsMe
+  case done
+
+  public var label: String {
+    switch self {
+    case .working: return "Working"
+    case .needsMe: return "Needs you"
+    case .done: return "Done"
+    }
+  }
+}
+
 /// One Claude session row serialized by `Sotto --remote-sessions` for the iPhone app
 /// (ADR 0086 decision 10).
-public struct RemoteSessionRow: Codable, Equatable, Sendable {
+public struct RemoteSessionRow: Codable, Equatable, Sendable, Identifiable {
   public let id: String
   public let name: String
   /// Short project folder name (never the full home directory path).
@@ -19,9 +34,15 @@ public struct RemoteSessionRow: Codable, Equatable, Sendable {
     self.state = state
     self.updatedAt = updatedAt
   }
+
+  public var parsedState: RemoteSessionState {
+    RemoteSessionState(rawValue: state) ?? .done
+  }
 }
 
-/// Formats Sotto's own Claude sessions (`AgentBook`) into the protocol v2 sessions JSON line.
+public typealias RemoteSessionEntry = RemoteSessionRow
+
+/// Formats and decodes Sotto's own Claude sessions (`AgentBook`) for the protocol v2 sessions line.
 public enum RemoteSessions {
   public static func stateString(for state: AgentState) -> String {
     switch state {
@@ -59,5 +80,19 @@ public enum RemoteSessions {
     let fallback = Data(#"{"sessions":[],"type":"sessions","v":2}"#.utf8)
     let json = (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes])) ?? fallback
     return json + Data("\n".utf8)
+  }
+
+  /// Decodes a protocol v2 sessions response from `GET /api/sotto/sessions`.
+  public static func decode(from data: Data) -> [RemoteSessionRow]? {
+    struct Envelope: Decodable {
+      let v: Int
+      let type: String
+      let sessions: [RemoteSessionRow]
+    }
+    guard let envelope = try? JSONDecoder().decode(Envelope.self, from: data),
+      envelope.v == RemoteProtocol.actionsVersion,
+      envelope.type == "sessions"
+    else { return nil }
+    return envelope.sessions
   }
 }

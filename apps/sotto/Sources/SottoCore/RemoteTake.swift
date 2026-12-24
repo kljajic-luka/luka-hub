@@ -254,8 +254,11 @@ public struct RemoteTake: Equatable {
       return readRewrite(version: version.v, text: text, material: material, asked: asked)
     }
 
-    // Version 2: any hidden direction inside `text` is a bad split.
-    guard addressed.isEmpty, Directions.split(text).isPlain else { return .failure(.badSplit) }
+    // Version 2: any hidden direction or action ask inside `text` is a bad split, while plain
+    // sentences that only talk about Sotto or Atlas ("Sotto works well today.") stay text.
+    guard addressed.allSatisfy({ AgentAsks.task(in: $0) == nil && ActionAsks.kind(of: $0) == nil }),
+      Directions.split(text).isPlain
+    else { return .failure(.badSplit) }
     let hasAgent = asked.contains { AgentAsks.task(in: $0) != nil }
     let hasConnector = asked.contains { ActionAsks.kind(of: $0) != nil }
     if hasAgent || hasConnector {

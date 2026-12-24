@@ -35,29 +35,33 @@ final class PhoneAskTests: XCTestCase {
     ("", .failure(.noAsk)),
     ("Atlas.", .failure(.noAsk)),
     ("Sotto, ...", .failure(.noAsk)),
-    // Later.
-    ("Have Claude fix the failing upload test.", .failure(.laterTask)),
-    ("Atlas, have Claude fix the failing upload test.", .failure(.laterTask)),
-    ("Have Claude fix the failing upload test. It is red since Monday.", .failure(.laterTask)),
-    ("Mail Petra that Friday works.", .failure(.laterMail)),
-    ("When am I free on Thursday?", .failure(.laterMail)),
-    // A small word, the name twice, a name spelled wrong or the past form in front hides neither.
-    ("Okay, mail Petra that Friday works.", .failure(.laterMail)),
-    ("So mail Petra that Friday works.", .failure(.laterMail)),
-    ("Um, mail Petra that Friday works.", .failure(.laterMail)),
-    ("Hey Atlas, mail Petra that Friday works.", .failure(.laterMail)),
-    ("Let's maybe mail Petra that Friday works.", .failure(.laterMail)),
-    ("Hey, have Claude fix the failing test.", .failure(.laterTask)),
-    ("Atlas, Atlas, have Claude fix the failing test.", .failure(.laterTask)),
-    ("Atls, have Claude fix the failing test.", .failure(.laterTask)),
-    ("Atls have Claude fix the failing test.", .failure(.laterTask)),
-    ("Atls, what is on my calendar on Friday?", .failure(.laterMail)),
-    ("Mailed Petra that Friday works.", .failure(.laterMail)),
-    ("Sent Petra a mail that Friday works.", .failure(.laterMail)),
-    ("Invited Petra to lunch on Friday.", .failure(.laterMail)),
-    ("Asked Claude to fix the failing test.", .failure(.laterTask)),
-    ("Atls, okay, told Claude to fix the failing test.", .failure(.laterTask)),
-    ("Started a session that fixes the test.", .failure(.laterTask)),
+    // Mail, calendar, files and Claude asks (protocol v2).
+    ("Have Claude fix the failing upload test.", .success("Have Claude fix the failing upload test")),
+    ("Atlas, have Claude fix the failing upload test.", .success("have Claude fix the failing upload test")),
+    ("Have Claude fix the failing upload test. It is red since Monday.", .failure(.notOne)),
+    ("Mail Petra that Friday works.", .success("Mail Petra that Friday works")),
+    ("When am I free on Thursday?", .success("When am I free on Thursday?")),
+    // "Answer this" needs the screen, which a keyboard cannot see.
+    ("Answer this, I can do Friday.", .failure(.needsScreen)),
+    ("Answer this. I can do Friday.", .failure(.needsScreen)),
+    ("Draft a reply to this.", .failure(.needsScreen)),
+    // A small word, the name twice, a name spelled wrong or the past form in front normalizes cleanly.
+    ("Okay, mail Petra that Friday works.", .success("mail Petra that Friday works")),
+    ("So mail Petra that Friday works.", .success("mail Petra that Friday works")),
+    ("Um, mail Petra that Friday works.", .success("mail Petra that Friday works")),
+    ("Hey Atlas, mail Petra that Friday works.", .success("mail Petra that Friday works")),
+    ("Let's maybe mail Petra that Friday works.", .success("mail Petra that Friday works")),
+    ("Hey, have Claude fix the failing test.", .success("have Claude fix the failing test")),
+    ("Atlas, Atlas, have Claude fix the failing test.", .success("have Claude fix the failing test")),
+    ("Atls, have Claude fix the failing test.", .success("have Claude fix the failing test")),
+    ("Atls have Claude fix the failing test.", .success("have Claude fix the failing test")),
+    ("Atls, what is on my calendar on Friday?", .success("what is on my calendar on Friday?")),
+    ("Mailed Petra that Friday works.", .success("mail Petra that Friday works")),
+    ("Sent Petra a mail that Friday works.", .success("send Petra a mail that Friday works")),
+    ("Invited Petra to lunch on Friday.", .success("invite Petra to lunch on Friday")),
+    ("Asked Claude to fix the failing test.", .success("ask Claude to fix the failing test")),
+    ("Atls, okay, told Claude to fix the failing test.", .success("tell Claude to fix the failing test")),
+    ("Started a session that fixes the test.", .success("start a session that fixes the test")),
     // The same small words in front of an ask that may go are not part of it.
     ("Okay, make this shorter.", .success("make this shorter")),
     ("Hey Atlas, so, shortened this.", .success("shorten this")),
@@ -88,7 +92,7 @@ final class PhoneAskTests: XCTestCase {
       ("takes the first of two", { read($0.components(separatedBy: ". ")[0]) }, "Make this shorter. Put it in Serbian."),
       ("one long sentence", { read($0.replacingOccurrences(of: ". ", with: ", ")) }, "Make this shorter. Put it in Serbian."),
       ("anything is a direction", { text in read(text).flatMapError { $0 == .unclear ? .success(plain(text)) : .failure($0) } }, "The bakery opens at six."),
-      ("does not look for what comes later", { text in read(text).flatMapError { [.laterMail, .laterTask].contains($0) ? .success(plain(text)) : .failure($0) } }, "Mail Petra that Friday works."),
+      ("does not refuse needsScreen", { text in read(text).flatMapError { $0 == .needsScreen ? .success(plain(text)) : .failure($0) } }, "Answer this, I can do Friday."),
       ("the full stop counts", { $0.utf16.count > RemoteProtocol.longestDirection ? .failure(.tooLong) : read($0) }, longest(isPast: false)),
       ("no limit", { text in read(text).flatMapError { $0 == .tooLong ? .success(plain(text)) : .failure($0) } }, longest(isPast: true)),
     ]
@@ -96,11 +100,19 @@ final class PhoneAskTests: XCTestCase {
   }
 
   /// The pill's direction has the same small words behind the name. A sentence about Atlas is text.
-  func testWhatComesLaterIsFoundBehindTheNameToo() {
+  func testActionsAreFoundBehindTheNameToo() throws {
     for said in ["Atlas, okay, mail Petra that Friday works.", "Atlas, mailed Petra that Friday works.", "Atlas, so, mail Petra that Friday works."] {
-      XCTAssertEqual(PhoneRequest.make(said, selected: "", before: "The kettle is on."), .failure(.laterMail), said)
+      let request = try XCTUnwrap(PhoneRequest.make(said, selected: "", before: "The kettle is on.")).get()
+      XCTAssertTrue(request.isAction, said)
+      XCTAssertNil(request.material, "unrelated field text is never sent for mail actions")
+      let take = try RemoteTake.read(request.body).get()
+      guard case .connector(let ask) = take.kind else { return XCTFail(said) }
+      XCTAssertEqual(ask.topic, .mail)
     }
-    XCTAssertEqual(PhoneRequest.make("Atlas, hey, have Claude fix the failing test.", selected: "", before: "The kettle is on."), .failure(.laterTask))
+    let agent = try XCTUnwrap(PhoneRequest.make("Atlas, hey, have Claude fix the failing test.", selected: "", before: "The kettle is on.")).get()
+    XCTAssertTrue(agent.isAction)
+    if case .agent = try RemoteTake.read(agent.body).get().kind {} else { XCTFail("expected agent take") }
+    XCTAssertEqual(PhoneRequest.make("Atlas, answer this, I can do Friday.", selected: "", before: "The kettle is on."), .failure(.needsScreen))
     XCTAssertNil(PhoneRequest.make("Atlas mailed Petra that Friday works.", selected: "", before: "The kettle is on."))
   }
 
@@ -128,10 +140,19 @@ final class PhoneAskTests: XCTestCase {
     for case (let transcript, .success(let said)) in table {
       let request = try PhoneRequest.ask(transcript, selected: "", before: "The kettle is on.").get()
       let take = try RemoteTake.read(request.body).get()
-      XCTAssertEqual(take.directions.map(\.said), [said], transcript)
-      XCTAssertEqual(take.version, 1)
-      XCTAssertEqual(take.material, "The kettle is on.")
+      XCTAssertEqual(take.version, request.isAction ? RemoteProtocol.actionsVersion : RemoteProtocol.version, transcript)
       XCTAssertEqual(take.text, "", "nothing he says on Ask is words of his")
+      if request.isAction {
+        XCTAssertEqual(take.material, "", "field text is never sent for mail, calendar or Claude actions")
+        switch take.kind {
+        case .connector(let ask): XCTAssertEqual(ask.said, said, transcript)
+        case .agent: XCTAssertNotNil(AgentAsks.task(in: said), transcript)
+        case .rewrite: XCTFail("expected action take for \(transcript)")
+        }
+      } else {
+        XCTAssertEqual(take.directions.map(\.said), [said], transcript)
+        XCTAssertEqual(take.material, "The kettle is on.")
+      }
     }
   }
 
