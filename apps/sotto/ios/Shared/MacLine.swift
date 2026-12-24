@@ -21,7 +21,8 @@ enum PhoneHub {
 
 /// The line to his own Mac (ADR 0086 decision 8), and the only file of Sotto on the phone that
 /// opens a connection. The keyboard calls it for a take with a direction, after the undo window,
-/// and the app for "Try again" and "Check". A plain take does not come here.
+/// and to send one card answer (hold, cancel, or folder pick). The app calls it for "Try again",
+/// "Check", and the Claude sessions list while that list is open. A plain take does not come here.
 ///
 /// No key, token or cookie: his tailnet tells the hub who is asking. Nothing is written to disk
 /// and nothing is sent twice.
@@ -36,11 +37,7 @@ final class MacLine: NSObject, URLSessionDataDelegate {
   init(_ body: Data, to hub: URL, hear: @escaping @MainActor (PhoneHeard) -> Void) {
     self.hear = { heard in MainActor.assumeIsolated { hear(heard) } }
     super.init()
-    var request = URLRequest(url: hub.appendingPathComponent("api/sotto/takes"))
-    request.httpMethod = "POST"
-    request.httpBody = body
-    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-    request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+    let request = Self.postJSON(hub.appendingPathComponent("api/sotto/takes"), body: body, accept: "text/event-stream")
     let session = URLSession(configuration: Self.quiet(PhoneCall.quietFor), delegate: self, delegateQueue: .main)
     self.session = session
     session.dataTask(with: request).resume()
@@ -51,6 +48,59 @@ final class MacLine: NSObject, URLSessionDataDelegate {
     hear = nil
     session?.invalidateAndCancel()
     session = nil
+  }
+
+  /// Whether a `takeId` is a safe single URL path segment (ASCII letters, digits, hyphen, underscore).
+  static func isSafeTakeId(_ id: String) -> Bool {
+    guard !id.isEmpty, id.count <= 128 else { return false }
+    return id.unicodeScalars.allSatisfy { scalar in
+      (scalar.value >= 0x30 && scalar.value <= 0x39)
+        || (scalar.value >= 0x41 && scalar.value <= 0x5A)
+        || (scalar.value >= 0x61 && scalar.value <= 0x7A)
+        || scalar == "-" || scalar == "_"
+    }
+  }
+
+  /// Sends one card answer (`hold`, `cancel`, or `pickFolder`) for an active take.
+  /// Single-shot: never retries, follows no redirect, sends no cookies or auth headers.
+  static func answer(_ body: Data, takeId: String, to hub: URL) async -> PhoneFault? {
+    guard isSafeTakeId(takeId) else { return .failed }
+    guard body.count <= RemoteProtocol.answerBytes else { return .tooLong }
+    let url = hub
+      .appendingPathComponent("api/sotto/takes")
+      .appendingPathComponent(takeId)
+      .appendingPathComponent("answer")
+    let request = postJSON(url, body: body)
+    let session = URLSession(configuration: quiet(PhoneCall.firstStepWithin), delegate: Straight(), delegateQueue: nil)
+    defer { session.finishTasksAndInvalidate() }
+    do {
+      let (data, response) = try await session.data(for: request)
+      let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+      if status == 200 || status == 202 { return nil }
+      return PhoneStream.fault(status: status, isStream: false, body: data) ?? .failed
+    } catch {
+      return PhoneFault(network: (error as NSError).code)
+    }
+  }
+
+  /// Fetches Sotto's Claude sessions from the Mac. Called only while the sessions list is open.
+  static func sessions(from hub: URL) async -> Result<[RemoteSessionRow], PhoneFault> {
+    let url = hub.appendingPathComponent("api/sotto/sessions")
+    let session = URLSession(configuration: quiet(15), delegate: Straight(), delegateQueue: nil)
+    defer { session.finishTasksAndInvalidate() }
+    do {
+      let (data, response) = try await session.data(from: url)
+      let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+      guard status == 200 else {
+        return .failure(PhoneStream.fault(status: status, isStream: false, body: data) ?? .failed)
+      }
+      guard data.count <= RemoteProtocol.lineBytes,
+        let rows = RemoteSessions.decode(from: data)
+      else { return .failure(.failed) }
+      return .success(rows)
+    } catch {
+      return .failure(PhoneFault(network: (error as NSError).code))
+    }
   }
 
   /// Whether the hub is there, and knows this phone. Nothing of his is sent.
@@ -65,6 +115,15 @@ final class MacLine: NSObject, URLSessionDataDelegate {
     } catch {
       return PhoneFault(network: (error as NSError).code)
     }
+  }
+
+  private static func postJSON(_ url: URL, body: Data, accept: String? = nil) -> URLRequest {
+    var request = URLRequest(url: url)
+    request.httpMethod = "POST"
+    request.httpBody = body
+    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    if let accept { request.setValue(accept, forHTTPHeaderField: "Accept") }
+    return request
   }
 
   private static func quiet(_ seconds: TimeInterval) -> URLSessionConfiguration {

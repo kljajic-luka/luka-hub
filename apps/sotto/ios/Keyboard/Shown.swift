@@ -10,6 +10,7 @@ struct Shown {
   var levels = [Double](repeating: 0, count: KeyboardModel.bars)
   var canUndo = false
   var askKey: PhoneRow.AskKey = .hidden
+  var activeCard: PhoneCardState? = nil
 
   static var now: Shown? {
     guard let name = Place.settings.string(forKey: "show") else { return nil }
@@ -42,6 +43,43 @@ struct Shown {
     case "ask-button-heard": return Shown(face: .asked, line: .asks("make this shorter and a little friendlier"))
     case "ask-button-not-one": return Shown(face: .ready, line: .fault(.notOne, kept: true), askKey: .ready)
     case "ask-button-undo": return Shown(face: .ready, canUndo: true, askKey: .ready)
+    case "action-mail":
+      let card = PhoneActionCard(
+        cardId: 1,
+        kind: .send,
+        title: "Send this mail?",
+        verb: "Send",
+        readingMs: PhoneActionHold.mailSendReadingMs,
+        lines: [
+          PhoneActionCard.Line(label: "Check", value: "recipient@example.test is not in what you said", amber: true),
+          PhoneActionCard.Line(label: "From", value: "sender@example.test · Gmail"),
+          PhoneActionCard.Line(label: "To", value: "recipient@example.test"),
+          PhoneActionCard.Line(label: "Subject", value: "Friday schedule"),
+        ],
+        body: "Friday afternoon works well for the demo."
+      )
+      return Shown(face: .card, activeCard: .action(card, shownAt: Place.now - 3, pendingFolder: nil, isSending: false))
+    case "action-folder":
+      let card = PhoneActionCard(
+        cardId: 2,
+        kind: .agentAskFolder,
+        title: "Which project?",
+        verb: "Start",
+        readingMs: 0,
+        session: PhoneActionCard.Session(
+          name: "fix-tests-1",
+          prompt: "Fix the failing parser test.",
+          choices: [
+            PhoneActionCard.FolderChoice(name: "demo-hub", path: "/tmp/demo-hub"),
+            PhoneActionCard.FolderChoice(name: "demo-app", path: "/tmp/demo-app"),
+          ]
+        )
+      )
+      return Shown(face: .card, activeCard: .action(card, shownAt: Place.now, pendingFolder: nil, isSending: false))
+    case "action-answer":
+      return Shown(face: .card, activeCard: .answer(PhoneActionAnswer(text: "You are free on Thursday from 13:00 to 16:00.", notes: ["Nothing was sent or changed."])))
+    case "action-needs-screen":
+      return Shown(face: .card, activeCard: .unsupported(.needsScreen))
     default: return nil
     }
   }

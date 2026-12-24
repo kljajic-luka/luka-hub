@@ -4,9 +4,12 @@ import SwiftUI
 
 struct HomeView: View {
   @Bindable var home: Home
+  @AppStorage(Place.hubKey, store: Place.settings) private var hubRaw = ""
   @State private var showsSettings = false
   @State private var trial = HomeView.trial
   @FocusState private var tries: Bool
+
+  private var hub: URL? { PhoneHub.address(hubRaw) }
 
   private static var trial: String {
     #if targetEnvironment(simulator)
@@ -17,7 +20,7 @@ struct HomeView: View {
 
   private var tryHint: String {
     let talk = "Hold the globe and choose Sotto. Then hold the pill and talk."
-    return Place.hub == nil ? talk : "\(talk) To change the text, hold the Ask button and say \"make this shorter\"."
+    return hub == nil ? talk : "\(talk) To change the text, hold the Ask button and say \"make this shorter\"."
   }
 
   private var isSetUp: Bool {
@@ -37,6 +40,28 @@ struct HomeView: View {
               .accessibilityIdentifier("sotto.try")
           } footer: {
             if tries { Text(tryHint) }
+          }
+        }
+        if let hub {
+          Section {
+            NavigationLink {
+              SessionsView(hub: hub)
+            } label: {
+              HStack(spacing: 12) {
+                Image(systemName: "terminal")
+                  .foregroundStyle(.blue)
+                  .frame(width: 24)
+                  .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                  Text("Claude sessions")
+                  Text("Working, needing you and done on your Mac")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                }
+              }
+              .frame(minHeight: 44, alignment: .leading)
+            }
+            .accessibilityIdentifier("sotto.sessions.link")
           }
         }
         TakesSection(home: home)
