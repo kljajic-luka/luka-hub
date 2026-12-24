@@ -8,6 +8,6 @@ What only he can see, in this order:
 4. The Mac asleep: with Ask the field stays as it is and the row says why. With the pill his words land as he said them.
 5. The nightly job that renews the seven day signature: a dry run of `ops/sotto-iphone-install.mjs` first, then one run by hand, then he starts the job.
 
-Known and not solved: iOS crashed the keyboard while starting it in three simulator runs, with none of Sotto's code in the report. If the keyboard ever vanishes on the phone, that moment's crash report is worth keeping.
+If the keyboard ever vanishes on the phone, keep that moment's crash report: see `sotto-keyboard-crash.md`.
 
 Left over from slices 02 to 04, also with his voice on the Mac: new recordings of the directions, a rewrite landed by his own voice, a second take while a look-up runs, and the AirPods switching to their microphone in the middle of a take.
