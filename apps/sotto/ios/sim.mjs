@@ -12,8 +12,10 @@
  * microphone and takes the real way from there: recorder, shared files, keyboard, speech model,
  * text field. The speech model is copied from this Mac (--model), so nothing is downloaded.
  * It never touches a real iPhone and needs no signing team.
+ *
+ * Takes with a direction go to `standin.mjs`: the hub's real relay on this Mac, with made-up answers.
  */
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -22,11 +24,18 @@ import { fileURLToPath } from "node:url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const APP = "dev.lukakljajic.sotto.phone";
-/** Made up. `thursday` holds something taken back, `long` is about half a minute. */
+/** Made up. `thursday` holds something taken back, `long` is about half a minute. `ask` and
+ * `only` are directions, by voices whose "Sotto" the speech model writes as the name. */
 const VOICES = {
   late: "Running ten minutes late, start without me.",
   thursday: "Let us meet on Thursday, actually Friday.",
   long: "The garden needs water twice a week in summer. The tomatoes stand by the wall, and the beans climb along the fence. Please close the small gate, because the neighbour's dog likes to visit. The key for the shed hangs behind the door. On Sunday we can pick the first plums, and then I will bake a cake for everyone. Bring a basket and an old shirt, it gets messy. If it rains, we stay inside and play cards until it stops.",
+  ask: ["Tessa", "The tram was late and I missed the start of the play. Sotto make this friendlier."],
+  only: ["Karen", "Sotto make this shorter."],
+  // For the Ask button, which needs no name.
+  shorter: "Make this shorter.",
+  list: ["Karen", "Turn this into a list."],
+  serbian: ["Moira", "Put this in Serbian."],
 };
 
 function parse(argv) {
@@ -70,7 +79,11 @@ function main() {
 
   const voices = path.join(out, "voices");
   fs.mkdirSync(voices, { recursive: true });
-  for (const [name, text] of Object.entries(VOICES)) sh("say", ["-v", "Samantha", "-o", path.join(voices, `${name}.wav`), "--data-format=LEI16@16000", text]);
+  for (const [name, said] of Object.entries(VOICES)) {
+    const [voice, text] = Array.isArray(said) ? said : ["Samantha", said];
+    sh("say", ["-v", voice, "-o", path.join(voices, `${name}.wav`), "--data-format=LEI16@16000", text]);
+  }
+  const standin = spawn(process.execPath, ["--experimental-transform-types", "--no-warnings", path.join(HERE, "standin.mjs")], { stdio: ["ignore", fs.openSync(path.join(out, "standin.log"), "w"), "inherit"] });
 
   const device = o.device ?? sim("create", `sotto-phone-${process.pid}`, "iPhone 17");
   let status = 1;
@@ -97,6 +110,7 @@ function main() {
     pictures(result, out, o.appearance);
     times(path.join(group, "takes"));
   } finally {
+    standin.kill();
     if (!o.device && !o.keep) {
       spawnSync("xcrun", ["simctl", "shutdown", device]);
       sim("delete", device);
@@ -111,7 +125,7 @@ function times(folder) {
   if (!fs.existsSync(folder)) return;
   for (const name of fs.readdirSync(folder).filter((file) => file.endsWith(".json")).sort()) {
     const take = JSON.parse(fs.readFileSync(path.join(folder, name), "utf8"));
-    console.log(`sotto-sim: take of ${take.seconds.toFixed(1)} s, ${take.mode}, ${take.outcome}, ${take.landMs ?? "-"} ms, ${take.words ?? 0} words${take.takenBack ? `, taken back in ${take.takeBackMs} ms` : ""}`);
+    console.log(`sotto-sim: take of ${take.seconds.toFixed(1)} s, ${take.mode}, ${take.outcome}, ${take.landMs ?? "-"} ms, ${take.directions ? `answer after ${take.readyMs ?? "-"} ms, ` : ""}${take.words ?? 0} words${take.times ? ` ${JSON.stringify(take.times)}` : ""}${take.takenBack ? `, taken back in ${take.takeBackMs} ms` : ""}`);
   }
 }
 

@@ -105,7 +105,7 @@ final class Holder {
         let elapsed = stop - started
         let tail = how == .normal && desk.hold.isOpen ? KeptAudio.tail : 0
         microphone.end(at: stop + tail) { [weak self] samples in
-          MainActor.assumeIsolated { self?.save(samples, take: take, how: how, mode: mode, elapsed: elapsed) }
+          MainActor.assumeIsolated { self?.save(samples, take: take, how: how, mode: mode, elapsed: elapsed, stop: stop) }
         }
       case .throwAway: microphone.throwAway()
       case .closeMicrophone: microphone.close()
@@ -116,7 +116,8 @@ final class Holder {
   }
 
   /// On disk first, and only then the keyboard hears of it.
-  private func save(_ samples: [Float], take: String, how: PhoneDesk.How, mode: TakeMode, elapsed: TimeInterval) {
+  private func save(_ samples: [Float], take: String, how: PhoneDesk.How, mode: TakeMode, elapsed: TimeInterval, stop: TimeInterval) {
+    let audio = Int((Place.now - stop) * 1000)
     var how = how
     if how == .normal, MicrophoneSound.isMissing(samples, after: elapsed) { how = .noSound }
     if how == .normal, samples.count <= Wav.sampleRate / 4 { how = .silent }
@@ -130,10 +131,9 @@ final class Holder {
         case .noSound: .noSound
         case .normal, .full: nil
         }
-      if let outcome {
-        record.outcome = outcome
-        try? store.update(record)
-      }
+      if let outcome { record.outcome = outcome }
+      record.times = TakeTimes(audio: audio, saved: Int((Place.now - stop) * 1000))
+      try? store.update(record)
     }
     saved += 1
     apply(desk.saved(take: take, how: how, record: id, at: Place.now))

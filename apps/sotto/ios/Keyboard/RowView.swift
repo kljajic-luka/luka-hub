@@ -2,7 +2,7 @@ import SottoCore
 import SwiftUI
 import UIKit
 
-/// The row: the key that changes keyboards where iOS asks for one, the pill, delete, return.
+/// The row: the key that changes keyboards where iOS asks for one, the pill, Ask, delete, return.
 /// System colours, and the pill is the only accent.
 struct RowView: View {
   @ObservedObject var model: KeyboardModel
@@ -16,7 +16,9 @@ struct RowView: View {
 
   static func height(line: Bool) -> CGFloat { gap * 2 + key + (line ? lineHeight : 0) }
 
-  private var canCancel: Bool { model.face == .listening(handsFree: true) || model.face == .replace }
+  private var canCancel: Bool { model.face.canCancel }
+  /// On a phone with a home button the row has one key more, and Undo stands where Ask does.
+  private var showsAsk: Bool { model.askKey != .hidden && !(model.canUndo && model.showsSwitchKey) }
 
   var body: some View {
     VStack(spacing: 0) {
@@ -41,12 +43,22 @@ struct RowView: View {
           SwitchKey(model: model)
             .frame(width: Self.key)
         }
+        if model.canUndo {
+          Button(action: model.undo) { KeyFace(title: "Undo") }
+            .buttonStyle(KeyStyle())
+            .frame(width: 58)
+        }
         pill
+        // The keys beside it are a little narrower with it, and the pill keeps its words.
+        if showsAsk {
+          AskKey(model: model)
+            .frame(width: Self.key)
+        }
         DeleteKey(model: model)
-          .frame(width: 52)
+          .frame(width: showsAsk ? Self.key : 52)
         Button(action: model.pressReturn) { KeyFace(symbol: model.returnTitle == nil ? "return" : nil, title: model.returnTitle) }
           .buttonStyle(KeyStyle())
-          .frame(width: model.returnTitle == nil ? 64 : 82)
+          .frame(width: model.returnTitle == nil ? (showsAsk ? 52 : 64) : (showsAsk ? 72 : 82))
           .disabled(!model.returnEnabled)
           .accessibilityLabel(model.returnTitle ?? "Return")
       }
@@ -57,6 +69,8 @@ struct RowView: View {
     .frame(maxHeight: .infinity, alignment: .bottom)
     .dynamicTypeSize(Self.sizes)
     .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: canCancel)
+    .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: model.canUndo)
+    .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: showsAsk)
   }
 
   @ViewBuilder private var pill: some View {
@@ -64,18 +78,28 @@ struct RowView: View {
       Link(destination: URL(string: model.face == .needsApp ? "sottophone://hold" : "sottophone://setup")!) { PillFace(face: model.face, levels: model.levels) }
         .accessibilityLabel(model.face.title)
         .accessibilityHint(model.line?.text ?? "Opens Sotto. Then come back here.")
-    } else if model.face == .replace {
-      Button(action: model.replace) { PillFace(face: model.face, levels: model.levels) }
+    } else if let press {
+      Button(action: press) { PillFace(face: model.face, levels: model.levels) }
         .buttonStyle(.plain)
     } else {
       PillFace(face: model.face, levels: model.levels)
-        .overlay { PillTouch(model: model).accessibilityHidden(true) }
+        .overlay { TalkTouch(model: model, asks: false).accessibilityHidden(true) }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(spoken)
         .accessibilityHint(hint)
         .accessibilityAddTraits(.isButton)
-        .accessibilityAction { model.activate() }
+        .accessibilityAction { model.activate(asks: false) }
         .accessibilityIdentifier("sotto.pill")
+    }
+  }
+
+  /// The faces that are one plain button.
+  private var press: (() -> Void)? {
+    switch model.face {
+    case .replace: model.replace
+    case .keep: model.keepWords
+    case .putIn: model.putIn
+    default: nil
     }
   }
 
@@ -83,6 +107,7 @@ struct RowView: View {
     switch model.face {
     case .ready: "Talk"
     case .listening: "Listening"
+    case .asking: "Ask, listening"
     default: model.face.title
     }
   }
@@ -90,7 +115,7 @@ struct RowView: View {
   private var hint: String {
     switch model.face {
     case .ready: "Double tap to start talking. Double tap again to finish."
-    case .listening: "Double tap to finish."
+    case .listening, .asking: "Double tap to finish."
     default: ""
     }
   }
@@ -104,8 +129,8 @@ struct PillFace: View {
 
   private var isAccent: Bool {
     switch face {
-    case .ready, .listening, .writing, .gettingReady, .replace: true
-    case .noFullAccess, .setupNotFinished, .needsApp, .letGo: false
+    case .ready, .listening, .asking, .writing, .gettingReady, .replace, .asked, .working, .putIn: true
+    case .noFullAccess, .setupNotFinished, .needsApp, .letGo, .keep: false
     }
   }
 
@@ -115,19 +140,35 @@ struct PillFace: View {
       case .listening(let handsFree):
         Bars(levels: levels, still: reduceMotion)
         if handsFree { Image(systemName: "stop.fill").font(.footnote) }
-      case .writing, .gettingReady:
+      case .asking(let handsFree):
+        title
+        // Fewer bars before the word gets smaller.
+        ViewThatFits(in: .horizontal) {
+          Bars(levels: levels, still: reduceMotion)
+          Bars(levels: levels.suffix(7), still: reduceMotion)
+        }
+        if handsFree { Image(systemName: "stop.fill").font(.footnote) }
+      case .asked:
+        Image(systemName: AskKey.symbol)
+        title
+      case .writing, .gettingReady, .working:
         ProgressView().tint(.white)
         title
       case .ready:
         Image(systemName: "mic.fill")
-        title
+        ViewThatFits(in: .horizontal) {
+          Text(face.title)
+          Text("Talk")
+        }
+        .lineLimit(1)
+        .minimumScaleFactor(0.7)
       case .needsApp:
         Image(systemName: "mic").foregroundStyle(.blue)
         title
       case .setupNotFinished:
         Image(systemName: "arrow.up.forward").foregroundStyle(.blue)
         title
-      case .noFullAccess, .letGo, .replace:
+      case .noFullAccess, .letGo, .replace, .keep, .putIn:
         title
       }
     }
@@ -149,6 +190,11 @@ struct PillFace: View {
 private struct Bars: View {
   let levels: [Double]
   let still: Bool
+
+  init(levels: some Sequence<Double>, still: Bool) {
+    self.levels = Array(levels)
+    self.still = still
+  }
 
   var body: some View {
     if still {
@@ -222,6 +268,33 @@ private struct DeleteKey: View {
   }
 }
 
+/// The pill's gesture on a key of its own: what he says here is a direction and needs no name.
+struct AskKey: View {
+  @ObservedObject var model: KeyboardModel
+  static let symbol = "wand.and.stars"
+
+  private var isDown: Bool { model.askKey == .down }
+
+  var body: some View {
+    Image(systemName: Self.symbol)
+      .font(.body.weight(.medium))
+      .foregroundStyle(isDown ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+      .background(isDown ? AnyShapeStyle(.blue) : AnyShapeStyle(Color.sottoKey), in: .rect(cornerRadius: 12, style: .continuous))
+      .shadow(color: .black.opacity(0.18), radius: 0, y: 1)
+      .opacity(model.askKey == .waiting ? 0.45 : 1)
+      .overlay { TalkTouch(model: model, asks: true).accessibilityHidden(true) }
+      .allowsHitTesting(model.askKey != .waiting)
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel("Ask Sotto")
+      .accessibilityHint(isDown ? "Double tap to finish." : "Double tap, say what to do with the text, and double tap again.")
+      .accessibilityAddTraits(isDown ? [.isButton, .isSelected] : .isButton)
+      .accessibilityAction { model.activate(asks: true) }
+      .accessibilityIdentifier("sotto.ask")
+      .disabled(model.askKey == .waiting)
+  }
+}
+
 /// iOS shows the list of keyboards from this key, so it needs the real events.
 private struct SwitchKey: View {
   let model: KeyboardModel
@@ -252,20 +325,23 @@ private struct SwitchTouch: UIViewRepresentable {
 
 // MARK: Touches
 
-/// The pill's finger. UIKit gives the time of the touch itself, and audio is kept from then.
-private struct PillTouch: UIViewRepresentable {
+/// The finger on the pill or on Ask. UIKit gives the time of the touch itself, and audio is kept
+/// from then.
+private struct TalkTouch: UIViewRepresentable {
   let model: KeyboardModel
+  let asks: Bool
 
   final class Finger: UIView {
     var model: KeyboardModel?
-    /// How far the finger may leave the pill before letting go means cancel.
+    var asks = false
+    /// How far the finger may leave it before letting go means cancel.
     private static let slack: CGFloat = 36
     private var finger: UITouch?
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
       guard finger == nil, let touch = touches.first else { return }
       finger = touch
-      model?.press(at: touch.timestamp)
+      model?.press(at: touch.timestamp, asks: asks)
     }
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
       guard let finger, touches.contains(finger) else { return }
@@ -286,6 +362,7 @@ private struct PillTouch: UIViewRepresentable {
   func makeUIView(context: Context) -> Finger {
     let view = Finger()
     view.model = model
+    view.asks = asks
     return view
   }
   func updateUIView(_ view: Finger, context: Context) {}

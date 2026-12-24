@@ -14,6 +14,10 @@ final class KeyboardModel: ObservableObject {
   @Published private(set) var showsSwitchKey = false
   @Published private(set) var returnTitle: String?
   @Published private(set) var returnEnabled = true
+  /// A result landed and can be taken back.
+  @Published private(set) var canUndo = false
+  /// The Ask button, and whether the take that runs is its own.
+  @Published private(set) var askKey: PhoneRow.AskKey = .hidden
 
   nonisolated static let bars = 13
 
@@ -38,8 +42,10 @@ final class KeyboardModel: ObservableObject {
   /// The keyboard that came into view last.
   private static weak var latest: KeyboardModel?
 
-  /// When the take that is being written down ended, for the log.
+  /// When the take that is being written down ended, for the record's times.
   private var released: TimeInterval = 0
+  /// Open only while a take with a direction is with the Mac.
+  private var mac: MacLine?
 
   private var proxy: (any UITextDocumentProxy)? { owner?.textDocumentProxy }
 
@@ -52,6 +58,7 @@ final class KeyboardModel: ObservableObject {
     showsSwitchKey = switchKey
     row.fullAccess = fullAccess
     row.modelThere = Place.model.map(Speech.isComplete(at:)) ?? false
+    row.hasAddress = Place.hub != nil
     if fullAccess {
       Place.write(KeyboardSeen(at: Date()), to: KeyboardSeen.file)
       Signal.post(.keyboard)
@@ -74,12 +81,13 @@ final class KeyboardModel: ObservableObject {
   func fieldChanged() {
     returnTitle = PhoneReturn.title(proxy?.returnKeyType?.rawValue ?? 0)
     returnEnabled = proxy?.enablesReturnKeyAutomatically == true ? proxy?.hasText == true : true
+    if row.run != nil { run(row.sees(spot, at: Place.now)) }
   }
 
   /// iOS is about to end the keyboard. The words matter more than a quick next take.
   func memoryIsShort() {
     // One that is on its way out is warned too, while he may be talking to the next.
-    guard case .idle = (Self.latest ?? self).row.phase else { return }
+    guard !(Self.latest ?? self).row.needsModel else { return }
     Self.model.unload()
     show()
   }
@@ -89,13 +97,15 @@ final class KeyboardModel: ObservableObject {
     guard isVisible, let proxy else { return nil }
     // Asked for by name: the property promises a value, and iOS sometimes has none.
     let field = (proxy as? NSObject)?.value(forKey: "documentIdentifier") as? UUID
-    return PhoneSpot(field: field?.uuidString, showing: showing, hasSelection: proxy.selectedText?.isEmpty == false)
+    return PhoneSpot(
+      field: field?.uuidString, showing: showing, hasSelection: proxy.selectedText?.isEmpty == false,
+      before: proxy.documentContextBeforeInput ?? "", selected: proxy.selectedText ?? "", after: proxy.documentContextAfterInput ?? "")
   }
   private var here: PhoneSpot { spot ?? PhoneSpot(field: nil, showing: -1) }
 
-  // MARK: The pill
+  // MARK: The pill and the Ask button
 
-  func press(at time: TimeInterval) { run(row.press(at: time, newTake: UUID().uuidString)) }
+  func press(at time: TimeInterval, asks: Bool) { run(row.press(at: time, asks: asks, newTake: UUID().uuidString)) }
   func slide(away: Bool) {
     row.slide(away: away)
     show()
@@ -104,14 +114,18 @@ final class KeyboardModel: ObservableObject {
   func touchLost(at time: TimeInterval) { ended(at: time) { $0.touchLost(at: time, spot: here) } }
   func cancel() { run(row.cancel(at: Place.now)) }
   func replace() { run(row.replace(spot: here, at: Place.now)) }
-  func activate() {
+  func keepWords() { run(row.keepWords(spot: here, at: Place.now)) }
+  func putIn() { run(row.putIn(spot: here, at: Place.now)) }
+  func undo() { run(row.undo(spot: here, at: Place.now)) }
+  func activate(asks: Bool) {
     let time = Place.now
-    ended(at: time) { $0.activate(at: time, spot: here, newTake: UUID().uuidString) }
+    ended(at: time) { $0.activate(at: time, spot: here, asks: asks, newTake: UUID().uuidString) }
   }
 
   private func ended(at time: TimeInterval, _ change: (inout PhoneRow) -> [PhoneRow.Effect]) {
+    let wasTalking = row.isTalking
     let effects = change(&row)
-    if case .writing = row.phase { released = time }
+    if wasTalking, !row.isTalking { released = time }
     run(effects)
   }
 
@@ -149,6 +163,13 @@ final class KeyboardModel: ObservableObject {
       case .read(let record): read(record)
       case .land(let record, let text): land(text, record: record)
       case .keep: break  // The words are in the take's record already, and the app shows them.
+      case .send(let record, let body): send(body, record: record)
+      case .close:
+        mac?.close()
+        mac = nil
+      case .delete(let count): for _ in 0..<count { proxy?.deleteBackward() }
+      case .type(let landing): put(landing)
+      case .note(let record, let note): write(note, record: record)
       }
     }
     show()
@@ -168,6 +189,7 @@ final class KeyboardModel: ObservableObject {
   }
 
   private func read(_ record: String) {
+    let released = released
     Task { [weak self] in
       guard let store = Place.takes else { return }
       let text = await Self.model.use { ready in
@@ -176,24 +198,47 @@ final class KeyboardModel: ObservableObject {
           store.change(record) { $0.outcome = .failed }
           return nil as String?
         }
-        return await TakeWriter.write(record, in: store, with: Self.speech, outcome: .nowhereToType)
+        return await TakeWriter.write(record, in: store, with: Self.speech, outcome: .nowhereToType, released: released)
       }
       guard let self else { return }
       self.run(self.row.written(text, record: record, at: Place.now, spot: self.spot))
     }
   }
 
+  /// The undo window is over: this take, and only this one, goes to his Mac.
+  private func send(_ body: Data, record: String) {
+    guard let hub = Place.hub else { return }
+    mac?.close()
+    mac = MacLine(body, to: hub) { [weak self] heard in
+      guard let self else { return }
+      self.run(self.row.answered(heard, record: record, at: Place.now, spot: self.spot))
+    }
+  }
+
+  private func write(_ note: PhoneNote, record: String) {
+    let took = Int((Place.now - released) * 1000)
+    Place.takes?.change(record) {
+      note.write(into: &$0)
+      if case .result = note { $0.readyMs = took }
+      if note == .typed { $0.landMs = took }
+    }
+  }
+
+  /// Every text that lands goes through here.
+  private func put(_ landing: String) {
+    proxy?.insertText(landing)
+    UIAccessibility.post(notification: .announcement, argument: landing)
+  }
+
   private func land(_ text: String, record: String) {
     guard let proxy else { return }
-    let landing = Landing.text(text, after: proxy.documentContextBeforeInput?.last)
-    proxy.insertText(landing)
+    put(Landing.text(text, after: proxy.documentContextBeforeInput?.last))
     let took = Int((Place.now - released) * 1000)
     Place.takes?.change(record) {
       $0.outcome = .landed
       $0.landMs = took
       $0.insertedBy = "keyboard"
     }
-    UIAccessibility.post(notification: .announcement, argument: landing)
   }
 
   // MARK: Looking
@@ -202,7 +247,9 @@ final class KeyboardModel: ObservableObject {
   private func look() {
     lastLook = Place.now
     guard isVisible, row.fullAccess, let status = Wire.status() else { return show() }
-    run(row.heard(status, at: Place.now, spot: spot))
+    // The app itself can end a take: a call came, or it was as long as a take can be.
+    let now = Place.now
+    ended(at: now) { $0.heard(status, at: now, spot: spot) }
   }
 
   private func tick() {
@@ -213,14 +260,15 @@ final class KeyboardModel: ObservableObject {
       levels = levels.dropFirst() + [loudness.map { now - $0.at < 0.5 ? $0.level : 0 } ?? 0]
     }
     if now - lastLook >= row.lookEvery { look() }
-    run(row.tick(at: now))
+    // The field is asked only when a take with a direction needs to know.
+    run(row.tick(at: now, spot: row.run == nil ? nil : spot))
   }
 
   private func show() {
     row.modelReady = Self.model.isReady
     #if targetEnvironment(simulator)
     if let shown = Shown.now {
-      (face, line, levels) = (shown.face, shown.line, shown.levels)
+      (face, line, levels, canUndo, askKey) = (shown.face, shown.line, shown.levels, shown.canUndo, shown.askKey)
       onHeight?(RowView.height(line: line != nil))
       return
     }
@@ -228,15 +276,17 @@ final class KeyboardModel: ObservableObject {
     let now = Place.now
     let (newFace, newLine) = (row.face(at: now), row.line(at: now))
     if newFace != face { face = newFace }
+    if row.canUndo != canUndo { canUndo = row.canUndo }
+    if row.askKey(at: now) != askKey { askKey = row.askKey(at: now) }
     guard newLine != line else { return }
     line = newLine
     onHeight?(RowView.height(line: newLine != nil))
     if let newLine { UIAccessibility.post(notification: .announcement, argument: newLine.text) }
   }
 
-  /// Ten times a second while a take runs, twice a second to see that the app is still there.
+  /// Fifty times a second while the field is being changed, ten times while a take runs, twice a second to see that the app is still there.
   private func setTimer() {
-    let interval: TimeInterval = if case .idle = row.phase { 0.5 } else { 0.1 }
+    let interval: TimeInterval = if row.run?.isWriting == true { 0.02 } else if case .idle = row.phase { 0.5 } else { 0.1 }
     guard isVisible, timer?.timeInterval != interval else { return }
     timer?.invalidate()
     timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in

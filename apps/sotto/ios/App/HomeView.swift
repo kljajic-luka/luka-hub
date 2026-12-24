@@ -5,8 +5,20 @@ import SwiftUI
 struct HomeView: View {
   @Bindable var home: Home
   @State private var showsSettings = false
-  @State private var trial = ""
+  @State private var trial = HomeView.trial
   @FocusState private var tries: Bool
+
+  private static var trial: String {
+    #if targetEnvironment(simulator)
+    if let text = ProcessInfo.processInfo.environment["SOTTO_TRIAL"] { return text }
+    #endif
+    return ""
+  }
+
+  private var tryHint: String {
+    let talk = "Hold the globe and choose Sotto. Then hold the pill and talk."
+    return Place.hub == nil ? talk : "\(talk) To change the text, hold the Ask button and say \"make this shorter\"."
+  }
 
   private var isSetUp: Bool {
     home.setup.keyboardAdded && home.setup.fullAccessSeen && home.holder.allowed == .granted && home.download.state == .ready
@@ -24,7 +36,7 @@ struct HomeView: View {
               .focused($tries)
               .accessibilityIdentifier("sotto.try")
           } footer: {
-            if tries { Text("Hold the globe and choose Sotto. Then hold the pill and talk.") }
+            if tries { Text(tryHint) }
           }
         }
         TakesSection(home: home)
@@ -40,7 +52,13 @@ struct HomeView: View {
       .fullScreenCover(isPresented: $home.showsReady) { ReadyView(home: home) }
       .onChange(of: home.holder.saved) { home.reader.refresh() }
       // The keyboard in this very app: the words arrive after the take was saved.
-      .onChange(of: trial) { home.reader.refresh() }
+      .onChange(of: trial) {
+        #if targetEnvironment(simulator)
+        // A field that takes no more than so many characters, as some apps have.
+        if let most = ProcessInfo.processInfo.environment["SOTTO_LIMIT"].flatMap(Int.init), trial.count > most { trial = String(trial.prefix(most)) }
+        #endif
+        home.reader.refresh()
+      }
       .onChange(of: home.holder.isHolding) { _, holds in if !holds { home.reader.readLeftOvers() } }
     }
   }
@@ -154,8 +172,55 @@ struct TextAndButton<Words: View, Action: View>: View {
   }
 }
 
+/// The hub's address, and in plain words what goes there and when.
+private struct MacSection: View {
+  @State private var typed = Place.settings.string(forKey: Place.hubKey) ?? ""
+  @State private var says: String?
+  @State private var isChecking = false
+
+  var body: some View {
+    Section {
+      TextField("https://your-mac.your-tailnet.ts.net", text: $typed)
+        .keyboardType(.URL)
+        .textInputAutocapitalization(.never)
+        .autocorrectionDisabled()
+        .accessibilityLabel("Address of your Mac")
+        .accessibilityIdentifier("sotto.hub")
+        .onChange(of: typed) {
+          says = nil
+          Place.settings.set(typed, forKey: Place.hubKey)
+        }
+      TextAndButton(alignment: .center) {
+        Text(says ?? "The address the Luka Hub app uses.")
+          .font(.footnote)
+          .foregroundStyle(.secondary)
+          .accessibilityIdentifier("sotto.hub.says")
+      } button: {
+        Button("Check") { check() }
+          .buttonStyle(.bordered)
+          .disabled(isChecking || typed.isEmpty)
+      }
+    } header: {
+      Text("Directions on your Mac")
+    } footer: {
+      Text("Hold the Ask button on the keyboard and say \"make this shorter\", or hold the pill and say \"Atlas, make this shorter\". That take goes to your own Mac, which asks Claude. It goes 1.5 seconds after it was written down, with the text it is about, and passwords and keys are hidden first. Any other take is never sent. \"Sotto\" works as the name too.")
+    }
+  }
+
+  private func check() {
+    guard let hub = Place.hub else { return says = "This is not an https address." }
+    isChecking = true
+    Task {
+      let fault = await MacLine.check(hub)
+      says = fault?.text ?? "Your Mac answers."
+      isChecking = false
+    }
+  }
+}
+
 struct SettingsView: View {
   @Bindable var home: Home
+  @AppStorage(Place.timesKey, store: Place.settings) private var showsTimes = false
   @Environment(\.dismiss) private var dismiss
 
   var body: some View {
@@ -177,7 +242,13 @@ struct SettingsView: View {
           LabeledContent("Speech model", value: home.download.state == .ready ? "On this phone" : "Not downloaded")
           LabeledContent("Takes are kept", value: "7 days")
         } footer: {
-          Text("Audio and words stay on this phone.")
+          Text("Audio stays on this phone. So do the words of every take, except one from the Ask button or one that asks Atlas for something.")
+        }
+        MacSection()
+        Section {
+          Toggle("Show times", isOn: $showsTimes)
+        } footer: {
+          Text("How long each step of a take took, under it in Recent takes.")
         }
       }
       .navigationTitle("Settings")

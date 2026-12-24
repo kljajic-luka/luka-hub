@@ -18,11 +18,28 @@ final class PhoneUITests: XCTestCase {
     add(shot)
   }
 
-  private func launch(voice: String? = nil, show: String? = nil) {
+  /// The ways the stand-in for the hub behaves, by its ports (`standin.mjs`).
+  private enum Hub: Int { case quick = 48611, slow, silent, off, long }
+
+  /// How many takes it got, and how long the last text was.
+  private func seen(_ hub: Hub) -> (takes: Int, units: Int) {
+    let data = (try? Data(contentsOf: URL(string: "http://127.0.0.1:\(hub.rawValue)/seen")!)) ?? Data()
+    let seen = (try? JSONDecoder().decode([String: Int].self, from: data)) ?? [:]
+    return (seen["takes"] ?? -1, seen["units"] ?? -1)
+  }
+
+  /// The direction it got last.
+  private func asked(_ hub: Hub) -> String { (try? String(contentsOf: URL(string: "http://127.0.0.1:\(hub.rawValue)/asked")!, encoding: .utf8)) ?? "" }
+
+  private func launch(voice: String? = nil, show: String? = nil, hub: Hub? = nil, noHub: Bool = false, trial: String? = nil, limit: Int? = nil) {
     own.terminate()
     own.launchEnvironment = [:]
     if let voice { own.launchEnvironment["SOTTO_VOICE"] = "\(environment["SOTTO_VOICES"] ?? "")/\(voice).wav" }
     if let show { own.launchEnvironment["SOTTO_SHOW"] = show }
+    if let hub { own.launchEnvironment["SOTTO_HUB"] = "http://127.0.0.1:\(hub.rawValue)" }
+    if noHub { own.launchEnvironment["SOTTO_HUB"] = "" }
+    if let trial { own.launchEnvironment["SOTTO_TRIAL"] = trial }
+    if let limit { own.launchEnvironment["SOTTO_LIMIT"] = "\(limit)" }
     own.launch()
   }
 
@@ -39,8 +56,16 @@ final class PhoneUITests: XCTestCase {
     if app.buttons["Continue"].waitForExistence(timeout: 1) { app.buttons["Continue"].tap() }
     for _ in 0..<4 {
       if app.buttons["Next keyboard"].firstMatch.waitForExistence(timeout: 6) {
+        // On a phone with a home button the list goes with the finger, so it slides to Sotto, the lowest row.
+        if app.frame.height < 700 {
+          let globe = app.buttons["Next keyboard"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+          globe.press(forDuration: 1.2, thenDragTo: globe.withOffset(CGVector(dx: -10, dy: -124)), withVelocity: .slow, thenHoldForDuration: 0.5)
+          if app.descendants(matching: .any).matching(identifier: "sotto.pill").firstMatch.waitForExistence(timeout: 10) { return }
+          continue
+        }
         app.buttons["Next keyboard"].firstMatch.press(forDuration: 1.2)
-        let row = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Sotto' AND elementType != 2")).allElementsBoundByIndex.last { $0.isHittable }
+        // Not the title at the top of Sotto's own screen.
+        let row = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Sotto' AND elementType != 2")).allElementsBoundByIndex.last { $0.isHittable && $0.frame.minY > 100 }
         row?.tap()
         if app.descendants(matching: .any).matching(identifier: "sotto.pill").firstMatch.waitForExistence(timeout: 10) || app.links.firstMatch.exists { return }
       }
@@ -71,14 +96,18 @@ final class PhoneUITests: XCTestCase {
     settings.terminate()
     settings.launch()
     func go(_ element: XCUIElement, _ name: String) {
-      XCTAssert(element.waitForExistence(timeout: 40), name)
+      // On a small phone the row is not there before it is scrolled to.
+      for _ in 0..<4 where !element.waitForExistence(timeout: 8) { settings.swipeUp(velocity: .slow) }
+      XCTAssert(element.waitForExistence(timeout: 8), name)
       for _ in 0..<5 where !element.isHittable { settings.swipeUp(velocity: .slow) }
       element.tap()
       sleep(2)
     }
     go(settings.staticTexts["General"].firstMatch, "General")
     let keyboard = settings.buttons["com.apple.settings.general.keyboard"].firstMatch
-    go(keyboard.exists ? keyboard : settings.staticTexts["Keyboard"].firstMatch, "Keyboard")
+    let named = settings.staticTexts["Keyboard"].firstMatch
+    for _ in 0..<3 where !(keyboard.waitForExistence(timeout: 3) || named.exists) { settings.swipeUp(velocity: .slow) }
+    go(keyboard.exists ? keyboard : named, "Keyboard")
     go(settings.buttons["KEYBOARDS"].firstMatch, "Keyboards")
     let ours = settings.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Sotto'")).firstMatch
     if !ours.waitForExistence(timeout: 3) {
@@ -130,11 +159,12 @@ final class PhoneUITests: XCTestCase {
   }
 
   /// Sotto is chosen and the app holds the microphone.
-  private func ready(voice: String) -> XCUIElement {
-    launch(voice: voice)
+  private func ready(voice: String, hub: Hub? = nil, trial: String? = nil, limit: Int? = nil) -> XCUIElement {
+    launch(voice: voice, hub: hub, trial: trial, limit: limit)
     XCTAssert(field.waitForExistence(timeout: 20))
     if own.buttons["Open the microphone"].exists { own.buttons["Open the microphone"].tap() }
-    field.tap()
+    // Behind the last letter, where he would go on.
+    field.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.95)).tap()
     let pill = own.descendants(matching: .any).matching(identifier: "sotto.pill").firstMatch
     if !pill.waitForExistence(timeout: 5) { choose(own) }
     XCTAssert(self.pill(own, "Talk").waitForExistence(timeout: 10))
@@ -267,6 +297,367 @@ final class PhoneUITests: XCTestCase {
     own.buttons["Settings"].tap()
     sleep(2)
     picture("app-settings")
+  }
+
+  // MARK: Takes with a direction (slice 14)
+
+  private var line: XCUIElement { own.descendants(matching: .any).matching(identifier: "sotto.line").firstMatch }
+
+  /// "... Sotto make this friendlier": one status line, and the result lands with no press.
+  func test12_aDirectionLandsByItselfAndUndoBringsHisWordsBack() {
+    let before = seen(.quick).takes
+    XCTAssertGreaterThanOrEqual(before, 0, "the stand-in runs")
+    let talk = ready(voice: "ask", hub: .quick)
+    talk.press(forDuration: 6)
+    let released = Date()
+    XCTAssert(own.buttons["Keep"].waitForExistence(timeout: 60))
+    XCTAssertEqual(seen(.quick).takes, before, "nothing leaves in the undo window")
+    XCTAssert(wait(10) { self.text(self.field) == "The tram was late." }, text(field))
+    print("LANDED after", Date().timeIntervalSince(released))
+    XCTAssertEqual(seen(.quick).takes, before + 1)
+    XCTAssert(own.buttons["Undo"].waitForExistence(timeout: 3))
+    picture("real-ask-undo")
+    own.buttons["Undo"].tap()
+    XCTAssert(wait(5) { self.text(self.field) == "The tram was late and I missed the start of the play." }, text(field))
+    XCTAssert(own.buttons["Undo"].waitForNonExistence(timeout: 3))
+    XCTAssertEqual(seen(.quick).takes, before + 1, "one take is sent once")
+  }
+
+  func test13_keepSendsNothingAndAPlainTakeNeitherDoes() {
+    let before = seen(.quick).takes
+    let talk = ready(voice: "ask", hub: .quick)
+    talk.press(forDuration: 6)
+    XCTAssert(own.buttons["Keep"].waitForExistence(timeout: 60))
+    own.buttons["Keep"].tap()
+    XCTAssert(wait(5) { self.text(self.field).contains("Sotto") }, text(field))
+    let plain = ready(voice: "late", hub: .quick)
+    plain.press(forDuration: 4)
+    XCTAssert(wait(60) { self.text(self.field).lowercased().contains("late") }, text(field))
+    sleep(4)
+    XCTAssertEqual(seen(.quick).takes, before)
+  }
+
+  /// The text in the field is what the direction is about.
+  func test14_theTextBeforeTheCursorIsRewrittenAndComesBack() {
+    let old = "We need rope 👨‍👩‍👧‍👦, a lamp and two buckets. Cafe\u{301} at six."
+    let talk = ready(voice: "only", hub: .quick, trial: old)
+    talk.press(forDuration: 3)
+    XCTAssert(wait(60) { self.text(self.field) == "We need rope 👨‍👩‍👧‍👦,." }, text(field))
+    XCTAssert(own.buttons["Undo"].waitForExistence(timeout: 3))
+    own.buttons["Undo"].tap()
+    XCTAssert(wait(5) { Array(self.text(self.field).utf16) == Array(old.utf16) }, text(field))
+  }
+
+  /// A long text: how much of it iOS shows, and that no more than that goes and comes back.
+  func test15_aLongTextBeforeTheCursor() {
+    let old = (1...60).map { "Line \($0) says that the garden needs water and the gate is open." }.joined(separator: " ")
+    let talk = ready(voice: "only", hub: .quick, trial: old)
+    talk.press(forDuration: 3)
+    XCTAssert(wait(60) { self.text(self.field) != old && self.own.buttons["Undo"].exists }, String(text(field).prefix(80)))
+    let (gone, came) = (seen(.quick).units, old.utf16.count - text(field).utf16.count)
+    XCTAssert([17, 18].contains(gone - came), "what it saw went, and no more: \(gone) \(came)")  // "Line 4 says that."
+    print("LANDED long: field", old.utf16.count, "shown", seen(.quick).units, "left", text(field).utf16.count)
+    own.buttons["Undo"].tap()
+    XCTAssert(wait(10) { self.text(self.field) == old }, String(text(field).suffix(80)))
+    sleep(2)
+    XCTAssertFalse(line.exists && line.label.contains("check"), line.exists ? line.label : "")
+  }
+
+  /// iOS shows only the last sentence. He hears that the one before it stays.
+  func test24_onlyTheLastSentenceIsChangedAndHeIsTold() {
+    let old = "The oven is warm. Bread needs flour, salt and a long rest on the shelf."
+    let talk = ready(voice: "only", hub: .quick, trial: old)
+    talk.press(forDuration: 3)
+    XCTAssert(wait(60) { self.text(self.field) == "The oven is warm. Bread needs flour, salt." }, text(field))
+    XCTAssert(wait(2) { self.line.exists && self.line.label == "Only the text iOS shows was changed." }, line.exists ? line.label : "no line")
+    picture("real-ask-more")
+    own.buttons["Undo"].tap()
+    XCTAssert(wait(5) { self.text(self.field) == old }, text(field))
+  }
+
+  /// iOS shows the first and the last sentence of a selection. So this one stays as it is.
+  func test16_aSelectionThatIOSDoesNotShowWhole() {
+    let long = (1...60).map { "Line \($0) says that the garden needs water and the gate is open." }.joined(separator: " ")
+    for old in ["The oven is warm. Bread needs flour, salt and a long rest. Call Ana.", long, String(repeating: "and then the garden needs water ", count: 60)] {
+      let before = seen(.quick).takes
+      let talk = ready(voice: "only", hub: .quick, trial: old)
+      selectAll()
+      talk.press(forDuration: 3)
+      XCTAssert(wait(60) { self.line.exists && self.line.label.contains("only part") }, line.exists ? line.label : "no line")
+      if old != long { picture("real-ask-partly") }
+      sleep(3)
+      XCTAssertEqual(seen(.quick).takes, before, "nothing is sent")
+      XCTAssertEqual(text(field), old, "nothing is replaced")
+    }
+  }
+
+  func test23_aSelectionIsReplacedAndComesBack() {
+    let old = "We need rope and a lamp and two buckets"
+    let talk = ready(voice: "only", hub: .quick, trial: old)
+    selectAll()
+    talk.press(forDuration: 3)
+    XCTAssert(wait(60) { self.text(self.field) == "We need rope and." }, text(field))
+    XCTAssert(own.buttons["Undo"].waitForExistence(timeout: 3))
+    own.buttons["Undo"].tap()
+    XCTAssert(wait(5) { self.text(self.field) == old }, text(field))
+  }
+
+  private func selectAll() {
+    field.press(forDuration: 1.2)
+    if !own.menuItems["Select All"].waitForExistence(timeout: 3) { field.tap() }
+    own.menuItems["Select All"].firstMatch.tap()
+    sleep(1)
+  }
+
+  /// He goes on while the Mac works. The result waits for his press.
+  func test17_aChangedFieldWaitsForAPress() {
+    let talk = ready(voice: "only", hub: .slow, trial: "The kettle is on and the tea is late.")
+    talk.press(forDuration: 3)
+    XCTAssert(own.buttons["Cancel"].waitForExistence(timeout: 60), "the × of a run")
+    XCTAssert(wait(5) { self.line.exists && self.line.label == "Sent to Claude" }, line.exists ? line.label : "no line")
+    picture("real-ask-working")
+    own.buttons["Delete"].firstMatch.tap()
+    XCTAssert(own.buttons["Put it in"].waitForExistence(timeout: 15))
+    XCTAssertEqual(text(field), "The kettle is on and the tea is late", "nothing lands by itself")
+    picture("real-ask-ready")
+    own.buttons["Put it in"].tap()
+    XCTAssert(wait(5) { self.text(self.field) == "The kettle is on and the tea is late The kettle is on." }, text(field))
+  }
+
+  /// The Mac says nothing. His words land, and the app has another try.
+  func test18_aSilentMacAndAnotherTry() {
+    let talk = ready(voice: "ask", hub: .silent)
+    talk.press(forDuration: 6)
+    XCTAssert(wait(70) { self.text(self.field).contains("Sotto make this friendlier") }, text(field))
+    XCTAssertEqual(line.label, "Your Mac did not answer.")
+    picture("real-ask-silent")
+    sleep(3)
+    XCTAssertEqual(text(field).components(separatedBy: "tram").count, 2, "once")
+    launch(hub: .quick)
+    let again = own.buttons["Try again"].firstMatch
+    XCTAssert(again.waitForExistence(timeout: 20))
+    picture("app-try-again")
+    again.tap()
+    XCTAssert(own.staticTexts["The tram was late."].waitForExistence(timeout: 15))
+    picture("app-result")
+  }
+
+  /// Two spaces of his own in the text: another try sends it all the same.
+  func test25_anotherTryWithTwoSpacesInTheText() {
+    let talk = ready(voice: "only", hub: .silent, trial: "We need rope  and a lamp and two buckets")
+    talk.press(forDuration: 3)
+    XCTAssert(wait(70) { self.line.exists && self.line.label == "Your Mac did not answer." }, line.exists ? line.label : "no line")
+    let before = seen(.quick).takes
+    launch(hub: .quick)
+    let again = own.buttons["Try again"].firstMatch
+    XCTAssert(again.waitForExistence(timeout: 20))
+    again.tap()
+    XCTAssert(own.staticTexts["We need rope and."].firstMatch.waitForExistence(timeout: 15))
+    XCTAssertEqual(seen(.quick).takes, before + 1)
+  }
+
+  /// The field cuts the result short. Without Undo, his own text and the whole result are in the app.
+  func test26_aFieldThatCutsTheResultShort() {
+    let old = "We need rope and a lamp and two buckets"
+    let new = "Rope is there. A lamp is here. Two buckets stand outside."
+    let talk = ready(voice: "only", hub: .long, trial: old, limit: 45)
+    talk.press(forDuration: 3)
+    XCTAssert(wait(60) { self.text(self.field) == String(new.prefix(45)) }, text(field))
+    XCTAssert(wait(3) { self.line.exists && self.line.label == "Please check the text. The take is in Sotto." }, line.exists ? line.label : "no line")
+    XCTAssertFalse(own.buttons["Undo"].exists)
+    picture("real-ask-unseen")
+    launch()
+    XCTAssert(own.staticTexts["The text was: \(old)"].firstMatch.waitForExistence(timeout: 20))
+    XCTAssert(own.staticTexts[new].firstMatch.exists)
+    XCTAssert(own.staticTexts["Please check the text"].firstMatch.exists)
+    picture("app-text-before")
+  }
+
+  /// The same result in a field that takes all of it: Undo stays, and he is not told to check.
+  func test27_aResultOfSeveralSentencesIsSeenToStay() {
+    let old = "The boat needs paint and a longer rope"
+    let talk = ready(voice: "only", hub: .long, trial: old)
+    talk.press(forDuration: 3)
+    XCTAssert(wait(60) { self.text(self.field) == "Rope is there. A lamp is here. Two buckets stand outside." }, text(field))
+    sleep(2)
+    XCTAssertFalse(line.exists && line.label.contains("check"), line.exists ? line.label : "")
+    XCTAssert(own.buttons["Undo"].exists)
+    own.buttons["Undo"].tap()
+    XCTAssert(wait(5) { self.text(self.field) == old }, text(field))
+    sleep(2)
+    XCTAssertFalse(line.exists && line.label.contains("check"), line.exists ? line.label : "")
+    launch()
+    XCTAssert(own.staticTexts["Recent takes"].waitForExistence(timeout: 20))
+    XCTAssertFalse(own.staticTexts["The text was: \(old)"].exists, "it is in the field again")
+  }
+
+  /// The × ends the run. The words stay in the app.
+  func test19_theCrossEndsARun() {
+    let talk = ready(voice: "only", hub: .slow, trial: "The kettle is on and the tea is late.")
+    talk.press(forDuration: 3)
+    XCTAssert(own.buttons["Cancel"].waitForExistence(timeout: 60))
+    sleep(1)
+    own.buttons["Cancel"].tap()
+    sleep(8)
+    XCTAssertEqual(text(field), "The kettle is on and the tea is late.")
+    XCTAssert(own.buttons["Try again"].firstMatch.exists || { launch(); return own.buttons["Try again"].firstMatch.waitForExistence(timeout: 10) }())
+  }
+
+  func test21_theAddressInTheSettings() {
+    launch(hub: .quick)
+    XCTAssert(own.buttons["Settings"].waitForExistence(timeout: 20))
+    own.buttons["Settings"].tap()
+    let says = own.staticTexts["sotto.hub.says"]
+    for _ in 0..<5 where !(own.buttons["Check"].exists && own.buttons["Check"].isHittable) { own.swipeUp() }
+    XCTAssert(own.buttons["Check"].waitForExistence(timeout: 5))
+    own.buttons["Check"].tap()
+    XCTAssert(wait(10) { says.label == "Your Mac answers." }, says.label)
+    picture("app-settings-mac")
+  }
+
+  // MARK: The Ask button
+
+  private var ask: XCUIElement { own.descendants(matching: .any).matching(identifier: "sotto.ask").firstMatch }
+
+  /// Three asks without a name. Each lands by itself, and Undo brings the text back.
+  func test28_asksWithoutANameLandByThemselves() {
+    let old = "We need rope and a lamp and two buckets"
+    for (voice, direction) in [("shorter", "Make this shorter"), ("list", "Turn this into a list"), ("serbian", "Put this in Serbian")] {
+      let before = seen(.quick).takes
+      _ = ready(voice: voice, hub: .quick, trial: old)
+      XCTAssertGreaterThanOrEqual(ask.frame.width, 44)
+      XCTAssertGreaterThanOrEqual(ask.frame.height, 44)
+      XCTAssertEqual(ask.label, "Ask Sotto")
+      ask.press(forDuration: 3)
+      let released = Date()
+      XCTAssert(wait(60) { self.line.exists && self.line.label == direction }, line.exists ? line.label : "the row shows what was heard")
+      XCTAssertEqual(seen(.quick).takes, before, "nothing leaves in the undo window")
+      XCTAssertFalse(own.buttons["Keep"].exists, "his words are never typed")
+      if voice == "shorter" { picture("real-ask-button-heard") }
+      XCTAssert(wait(10) { self.text(self.field) == "We need rope and." }, text(field))
+      print("LANDED ask", voice, "after", Date().timeIntervalSince(released))
+      XCTAssertEqual(seen(.quick).takes, before + 1)
+      XCTAssertEqual(asked(.quick), direction, "the Mac got it whole, without the full stop")
+      XCTAssert(own.buttons["Undo"].waitForExistence(timeout: 3))
+      if voice == "shorter" { picture("real-ask-button-undo") }
+      own.buttons["Undo"].tap()
+      XCTAssert(wait(5) { self.text(self.field) == old }, text(field))
+    }
+  }
+
+  /// The Mac says nothing. The field stays as it is, and the app has another try.
+  func test29_anAskAndASilentMac() {
+    let old = "We need rope and a lamp and two buckets"
+    _ = ready(voice: "shorter", hub: .silent, trial: old)
+    ask.press(forDuration: 3)
+    XCTAssert(wait(70) { self.line.exists && self.line.label == "Your Mac did not answer. Your words are in Sotto." }, line.exists ? line.label : "no line")
+    XCTAssertEqual(text(field), old)
+    sleep(2)
+    picture("real-ask-button-silent")
+    XCTAssertEqual(text(field), old)
+    launch(hub: .quick)
+    let again = own.buttons["Try again"].firstMatch
+    XCTAssert(again.waitForExistence(timeout: 20))
+    again.tap()
+    XCTAssert(own.staticTexts["We need rope and."].firstMatch.waitForExistence(timeout: 15))
+    XCTAssert(asked(.quick).lowercased().contains("shorter"), asked(.quick))
+  }
+
+  /// Hands-free, and the × while the row shows what was heard: nothing is sent, nothing is typed.
+  func test30_theCrossBeforeAnAskIsSent() {
+    let old = "We need rope and a lamp and two buckets"
+    let before = seen(.quick).takes
+    _ = ready(voice: "shorter", hub: .quick, trial: old)
+    ask.tap()
+    XCTAssert(own.buttons["Cancel"].waitForExistence(timeout: 3))
+    sleep(1)
+    picture("real-ask-button-hands-free")
+    sleep(1)
+    ask.tap()
+    XCTAssert(wait(60) { self.line.exists && self.line.label.lowercased().contains("shorter") }, line.exists ? line.label : "no line")
+    own.buttons["Cancel"].tap()
+    XCTAssert(wait(2) { self.line.exists && self.line.label == "Stopped. Your words are in Sotto." }, line.exists ? line.label : "no line")
+    sleep(3)
+    XCTAssertEqual(seen(.quick).takes, before)
+    XCTAssertEqual(text(field), old)
+  }
+
+  func test31_slidingOffTheAskButtonCancels() {
+    let old = "We need rope and a lamp and two buckets"
+    let before = seen(.quick).takes
+    _ = ready(voice: "shorter", hub: .quick, trial: old)
+    let from = ask.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    from.press(forDuration: 2, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -160)), withVelocity: .slow, thenHoldForDuration: 1)
+    sleep(5)
+    XCTAssertEqual(text(field), old)
+    XCTAssertEqual(seen(.quick).takes, before)
+    XCTAssert(pill(own, "Talk").exists)
+  }
+
+  /// Without the hub's address the row is as it was, and a take is typed.
+  func test32_noButtonWithoutAnAddress() {
+    launch(voice: "late", noHub: true)
+    XCTAssert(field.waitForExistence(timeout: 20))
+    if own.buttons["Open the microphone"].exists { own.buttons["Open the microphone"].tap() }
+    field.tap()
+    if !own.descendants(matching: .any).matching(identifier: "sotto.pill").firstMatch.waitForExistence(timeout: 5) { choose(own) }
+    XCTAssert(pill(own, "Talk").waitForExistence(timeout: 10))
+    sleep(1)
+    XCTAssertFalse(ask.exists)
+    picture("real-no-ask-button")
+    launch(hub: .quick)
+  }
+
+  /// The times of a take are in the list only when he asks for them.
+  func test33_theTimesOfATake() {
+    let talk = ready(voice: "late")
+    talk.press(forDuration: 4)
+    XCTAssert(wait(60) { self.text(self.field).lowercased().contains("late") }, text(field))
+    func times(_ on: Bool) {
+      launch()
+      XCTAssert(own.buttons["Settings"].waitForExistence(timeout: 20))
+      own.buttons["Settings"].tap()
+      let shows = own.switches["Show times"].firstMatch
+      for _ in 0..<6 where !(shows.exists && shows.isHittable) { own.swipeUp() }
+      XCTAssert(shows.waitForExistence(timeout: 5))
+      XCTAssertEqual(shows.value as? String, on ? "0" : "1", "off until he turns it on")
+      shows.switches.firstMatch.exists ? shows.switches.firstMatch.tap() : shows.tap()
+      XCTAssert(wait(3) { shows.value as? String == (on ? "1" : "0") })
+      own.buttons["Done"].tap()
+    }
+    let line = own.staticTexts.matching(identifier: "sotto.times").firstMatch
+    times(true)
+    XCTAssert(line.waitForExistence(timeout: 5))
+    XCTAssert(line.label.hasPrefix("audio ") && line.label.hasSuffix(" ms"), line.label)
+    picture("app-times")
+    times(false)
+    XCTAssert(line.waitForNonExistence(timeout: 5))
+  }
+
+  /// A picture of each state with the Ask button.
+  func test34_picturesOfTheAskButton() {
+    for state in ["ready", "talking", "listening", "hands-free", "let-go", "heard", "not-one", "undo"] {
+      launch(show: "ask-button-\(state)")
+      // Below the steps of the setup on a small phone.
+      if !field.waitForExistence(timeout: 5) { own.swipeUp() }
+      XCTAssert(field.waitForExistence(timeout: 20))
+      field.tap()
+      if !isSotto(own, wait: 2), own.buttons["Next keyboard"].exists, own.keys.count > 5 { choose(own) }
+      sleep(1)
+      picture("ask-button-\(state)")
+    }
+  }
+
+  /// A picture of each new state, in the app's own field.
+  func test22_picturesOfADirection() {
+    for state in ["ask-heard", "ask-working", "ask-ready", "ask-undo", "ask-silent", "ask-later"] {
+      launch(show: state)
+      XCTAssert(field.waitForExistence(timeout: 20))
+      field.tap()
+      if !isSotto(own, wait: 2), own.buttons["Next keyboard"].exists, own.keys.count > 5 { choose(own) }
+      sleep(1)
+      picture(state)
+    }
   }
 
   /// A picture of every state of the row, in the app's own field.

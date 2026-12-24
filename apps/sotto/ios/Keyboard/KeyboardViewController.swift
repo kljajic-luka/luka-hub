@@ -4,8 +4,8 @@ import UIKit
 
 /// Sotto's keyboard: one slim row (ADR 0086 decision 3).
 ///
-/// It types only what he said and what he presses. Return is never pressed for him, and nothing
-/// is ever sent.
+/// It types what he said, what came back for a direction and what he presses. Return is never
+/// pressed for him, and no message is ever sent.
 final class KeyboardViewController: UIInputViewController {
   private let model = KeyboardModel()
   private var height: NSLayoutConstraint?
@@ -49,6 +49,12 @@ final class KeyboardViewController: UIInputViewController {
 
   override func textDidChange(_ textInput: UITextInput?) {
     super.textDidChange(textInput)
+    model.fieldChanged()
+  }
+
+  /// Undo leaves when the cursor moves.
+  override func selectionDidChange(_ textInput: UITextInput?) {
+    super.selectionDidChange(textInput)
     model.fieldChanged()
   }
 

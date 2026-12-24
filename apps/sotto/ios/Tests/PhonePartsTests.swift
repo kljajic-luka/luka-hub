@@ -94,4 +94,11 @@ final class PhonePartsTests: XCTestCase {
     let folder = try XCTUnwrap(Place.takes?.folder)
     XCTAssertEqual(try folder.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
   }
+
+  func testTheAddress() {
+    for (typed, address) in [
+      ("https://your-mac.your-tailnet.ts.net", "https://your-mac.your-tailnet.ts.net"), (" your-mac.your-tailnet.ts.net/ ", "https://your-mac.your-tailnet.ts.net"), ("https://your-mac.your-tailnet.ts.net:8443/threads?a=1", "https://your-mac.your-tailnet.ts.net:8443"),
+      ("http://localhost:4100", "http://localhost:4100"), ("http://your-mac.your-tailnet.ts.net", nil), ("http://192.168.1.4", nil), ("ftp://your-mac.your-tailnet.ts.net", nil), ("https://me:word@your-mac.your-tailnet.ts.net", nil), ("", nil), ("https://", nil),
+    ] as [(String, String?)] { XCTAssertEqual(PhoneHub.address(typed)?.absoluteString, address, typed) }
+  }
 }

@@ -35,7 +35,7 @@ final class PhoneRowTests: XCTestCase {
     XCTAssertEqual(row.face(at: 10), .listening(handsFree: false))
     XCTAssertEqual(tell(&row, .listening, 10.02), [.tick])
     XCTAssertEqual(tell(&row, .listening, 10.1), [], "one tick")
-    XCTAssertEqual(row.lift(at: 13, spot: notes), [.tick, .ask(PhoneAsk(take: "a", kind: .finish, at: 13))])
+    XCTAssertEqual(row.lift(at: 13, spot: notes), [.tick, .ask(PhoneAsk(take: "a", kind: .finish, at: 13)), .warm])
     XCTAssertEqual(row.face(at: 13), .writing)
     XCTAssertEqual(tell(&row, .saved, 13.3, record: "r"), [.read(record: "r")])
     XCTAssertEqual(tell(&row, .saved, 13.4, record: "r"), [], "it is read once")
@@ -48,7 +48,7 @@ final class PhoneRowTests: XCTestCase {
     XCTAssertEqual(row.lift(at: 10.1, spot: notes), [.ask(PhoneAsk(take: "a", kind: .lock, at: 10.1))])
     XCTAssertEqual(row.face(at: 12), .listening(handsFree: true))
     XCTAssertEqual(row.press(at: 20, newTake: "b"), [])
-    XCTAssertEqual(row.lift(at: 20.1, spot: notes), [.tick, .ask(PhoneAsk(take: "a", kind: .finish, at: 20.1))])
+    XCTAssertEqual(row.lift(at: 20.1, spot: notes), [.tick, .ask(PhoneAsk(take: "a", kind: .finish, at: 20.1)), .warm])
   }
 
   func testVoiceOverStartsAndEndsWithADoubleTap() {
@@ -56,7 +56,7 @@ final class PhoneRowTests: XCTestCase {
     let start = row.activate(at: 10, spot: notes, newTake: "a")
     XCTAssertEqual(start, [.ask(PhoneAsk(take: "a", kind: .start, at: 10)), .warm, .ask(PhoneAsk(take: "a", kind: .lock, at: 10))])
     XCTAssertEqual(row.face(at: 11), .listening(handsFree: true))
-    XCTAssertEqual(row.activate(at: 15, spot: notes, newTake: "b"), [.tick, .ask(PhoneAsk(take: "a", kind: .finish, at: 15))])
+    XCTAssertEqual(row.activate(at: 15, spot: notes, newTake: "b"), [.tick, .ask(PhoneAsk(take: "a", kind: .finish, at: 15)), .warm])
   }
 
   func testTheWaysToCancel() {
@@ -88,7 +88,7 @@ final class PhoneRowTests: XCTestCase {
     var short = talking()
     XCTAssertEqual(short.touchLost(at: 10.1, spot: notes), [.ask(PhoneAsk(take: "a", kind: .discard, at: 10.1))])
     var long = talking()
-    XCTAssertEqual(long.touchLost(at: 14, spot: notes), [.tick, .ask(PhoneAsk(take: "a", kind: .finish, at: 14))], "what he said is kept")
+    XCTAssertEqual(long.touchLost(at: 14, spot: notes), [.tick, .ask(PhoneAsk(take: "a", kind: .finish, at: 14)), .warm], "what he said is kept")
   }
 
   func testWhatThePillShowsWhenNothingRuns() {

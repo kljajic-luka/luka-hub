@@ -8,11 +8,19 @@ public struct PhoneSpot: Equatable, Sendable {
   /// Counts up every time the keyboard comes into view.
   public var showing: Int
   public var hasSelection: Bool
+  /// What iOS shows of the text, for a take with a direction. It is often only a part. Kept in
+  /// memory, never written down.
+  public var before: String
+  public var selected: String
+  public var after: String
 
-  public init(field: String?, showing: Int, hasSelection: Bool = false) {
+  public init(field: String?, showing: Int, hasSelection: Bool = false, before: String = "", selected: String = "", after: String = "") {
     self.field = field
     self.showing = showing
-    self.hasSelection = hasSelection
+    self.hasSelection = hasSelection || !selected.isEmpty
+    self.before = before
+    self.selected = selected
+    self.after = after
   }
 
   public enum Landing: Equatable, Sendable {
@@ -43,6 +51,8 @@ public enum PhoneFace: Equatable, Sendable {
   case needsApp
   case ready
   case listening(handsFree: Bool)
+  /// The same, from the Ask button: what he says is a direction and is not typed.
+  case asking(handsFree: Bool)
   /// The finger left the pill. Letting go here cancels.
   case letGo
   case writing
@@ -50,6 +60,13 @@ public enum PhoneFace: Equatable, Sendable {
   case gettingReady
   /// The words are ready and text is selected.
   case replace
+  /// Sotto heard its name. Keep means: just my words, nothing is sent.
+  case keep
+  /// What he asked for is on the line, and is sent when the undo window is over.
+  case asked
+  case working
+  /// A result waits for his press.
+  case putIn
 
   public var title: String {
     switch self {
@@ -58,15 +75,29 @@ public enum PhoneFace: Equatable, Sendable {
     case .needsApp: "Tap to start Sotto"
     case .ready: "Hold to talk"
     case .listening(let handsFree): handsFree ? "Tap to finish" : "Listening"
+    case .asking: "Ask"
     case .letGo: "Let go to cancel"
     case .writing: "Writing"
     case .gettingReady: "Getting ready"
     case .replace: "Replace the selection"
+    case .keep: "Keep"
+    case .asked: "Asking"
+    case .working: "Working"
+    case .putIn: "Put it in"
     }
   }
 
   /// These faces are a link that opens the app.
   public var opensApp: Bool { self == .setupNotFinished || self == .needsApp }
+
+  /// The × stands on the row.
+  public var canCancel: Bool {
+    switch self {
+    case .listening(let handsFree), .asking(let handsFree): handsFree
+    case .replace, .asked, .working, .putIn: true
+    default: false
+    }
+  }
 }
 
 /// The one line the row grows by, for a status or an error.
@@ -83,6 +114,25 @@ public enum PhoneLine: Equatable, Sendable {
   case full
   case notStarted
   case selected
+  // A take with a direction.
+  case heard
+  /// What was heard on the Ask button.
+  case asks(String)
+  case sending
+  /// The Mac's own label for what it does now.
+  case step(String)
+  case landing
+  case undoing
+  /// The result is there and does not land by itself.
+  case moved
+  case check
+  case wouldReplace
+  case unchanged
+  case more
+  case unsure
+  case notUndone
+  /// - Parameter kept: his words did not land and wait in the app.
+  case fault(PhoneFault, kept: Bool)
 
   public var text: String {
     switch self {
@@ -98,6 +148,20 @@ public enum PhoneLine: Equatable, Sendable {
     case .full: "Five minutes is the longest take."
     case .notStarted: "Sotto was still busy. Try again."
     case .selected: "Your words would replace the selected text."
+    case .heard: "Sotto heard"
+    case .asks(let said): said.prefix(1).uppercased() + said.dropFirst()
+    case .sending: "Sending to your Mac"
+    case .step(let label): label
+    case .landing: "Putting it in"
+    case .undoing: "Putting it back"
+    case .moved: "Ready. The text changed meanwhile."
+    case .check: "Ready. Something may be missing."
+    case .wouldReplace: "Ready. It would replace the selected text."
+    case .unchanged: "Nothing was changed."
+    case .more: "Only the text iOS shows was changed."
+    case .unsure: "Please check the text. The take is in Sotto."
+    case .notUndone: "Not undone. The text changed."
+    case .fault(let fault, let kept): kept ? "\(fault.text) Your words are in Sotto." : fault.text
     }
   }
 
@@ -126,6 +190,15 @@ public struct PhoneRow: Equatable, Sendable {
     case land(record: String, text: String)
     /// The words stay in the app. Nothing is typed.
     case keep(record: String)
+    /// Send this take to the Mac. Only a run whose undo window is over says this.
+    case send(record: String, Data)
+    /// Close the connection.
+    case close
+    /// This many characters before the cursor go.
+    case delete(Int)
+    /// Type exactly this. `sees` is told what the field shows then.
+    case type(String)
+    case note(record: String, PhoneNote)
   }
 
   public enum Phase: Equatable, Sendable {
@@ -134,6 +207,8 @@ public struct PhoneRow: Equatable, Sendable {
     /// The take is over. `record` is nil until the app says it is on disk.
     case writing(take: String, since: TimeInterval, record: String?, spoken: PhoneSpot)
     case choosing(record: String, text: String, spoken: PhoneSpot)
+    /// A take with a direction, in `run`.
+    case directing
   }
 
   private struct Problem: Equatable {
@@ -145,9 +220,15 @@ public struct PhoneRow: Equatable, Sendable {
   public private(set) var status: PhoneStatus?
   public var fullAccess = true
   public var modelThere = true
+  /// The hub's address is set in the app.
+  public var hasAddress = true
   /// The speech model is in memory.
   public var modelReady = false
   public private(set) var away = false
+  /// The take that runs, or was the last, came from the Ask button. Decided when it starts.
+  public private(set) var asks = false
+  /// The take with a direction. It outlives `directing` while Undo is offered.
+  public private(set) var run: PhoneRun?
   private var gesture = KeyGesture()
   private var problem: Problem?
   /// The app did not answer, whatever its last status says.
@@ -165,6 +246,18 @@ public struct PhoneRow: Equatable, Sendable {
     }
   }
 
+  /// The speech model has work to do, or will have when he lets go. A run on the Mac is none of it.
+  public var needsModel: Bool {
+    switch phase {
+    case .talking, .writing: true
+    case .idle, .choosing, .directing: false
+    }
+  }
+
+  public var isTalking: Bool { if case .talking = phase { true } else { false } }
+
+  public var canUndo: Bool { phase == .idle && run?.canUndo == true }
+
   private var handsFree: Bool {
     if case .locked = gesture.phase { return true }
     return false
@@ -175,9 +268,10 @@ public struct PhoneRow: Equatable, Sendable {
   public func face(at now: TimeInterval) -> PhoneFace {
     guard fullAccess else { return .noFullAccess }
     switch phase {
-    case .talking: return away ? .letGo : .listening(handsFree: handsFree)
+    case .talking: return away ? .letGo : asks ? .asking(handsFree: handsFree) : .listening(handsFree: handsFree)
     case .writing: return modelReady ? .writing : .gettingReady
     case .choosing: return .replace
+    case .directing: return run?.face ?? .working
     case .idle: break
     }
     guard modelThere, status?.microphoneAllowed != false else { return .setupNotFinished }
@@ -189,6 +283,7 @@ public struct PhoneRow: Equatable, Sendable {
     if case .choosing = phase { return .selected }
     if case .writing = phase { return modelReady ? nil : .firstLoad }
     if case .talking = phase { return nil }
+    if case .directing = phase { return run?.line }
     if let problem, now < problem.until { return problem.line }
     guard face(at: now) == .needsApp else { return nil }
     switch status?.ended {
@@ -204,11 +299,38 @@ public struct PhoneRow: Equatable, Sendable {
     return goneSince.map { status.at > $0 } ?? true
   }
 
+  /// The Ask button. It is there when the hub's address is set, beside a pill that talks.
+  public enum AskKey: Equatable, Sendable {
+    case hidden
+    /// There and off, so the row does not move: another take runs.
+    case waiting
+    case ready
+    /// Its own take runs.
+    case down
+  }
+
+  public func askKey(at now: TimeInterval) -> AskKey {
+    guard hasAddress else { return .hidden }
+    switch face(at: now) {
+    case .ready: return .ready
+    case .asking: return .down
+    case .letGo: return asks ? .down : .waiting
+    case .listening, .writing, .gettingReady: return .waiting
+    case .noFullAccess, .setupNotFinished, .needsApp, .replace, .keep, .asked, .working, .putIn: return .hidden
+    }
+  }
+
   // MARK: The finger
 
-  public mutating func press(at now: TimeInterval, newTake: @autoclosure () -> String) -> [Effect] {
-    switch face(at: now) {
-    case .ready, .listening: break
+  /// - Parameter asks: the finger is on the Ask button. A take that runs stays what it is,
+  ///   whichever of the two ends it.
+  public mutating func press(at now: TimeInterval, asks: Bool = false, newTake: @autoclosure () -> String) -> [Effect] {
+    let face = face(at: now)
+    switch face {
+    case .ready:
+      guard !asks || hasAddress else { return [] }
+      self.asks = asks
+    case .listening, .asking: break
     default: return []
     }
     away = false
@@ -244,13 +366,15 @@ public struct PhoneRow: Equatable, Sendable {
       phase = .idle
       return [.keep(record: record)]
     }
+    if case .directing = phase { return direct(at: now) { $0.stop() } }
     return apply(gesture.handle(.escape, at: now), at: now, spot: nil)
   }
 
   /// VoiceOver's double tap: a hold is hard there, so it starts and ends a hands-free take.
-  public mutating func activate(at now: TimeInterval, spot: PhoneSpot, newTake: @autoclosure () -> String) -> [Effect] {
+  public mutating func activate(at now: TimeInterval, spot: PhoneSpot, asks: Bool = false, newTake: @autoclosure () -> String) -> [Effect] {
     if case .choosing = phase { return replace(spot: spot, at: now) }
-    let down = press(at: now, newTake: newTake())
+    if case .directing = phase { return [] }
+    let down = press(at: now, asks: asks, newTake: newTake())
     return down + lift(at: now, spot: spot)
   }
 
@@ -285,7 +409,7 @@ public struct PhoneRow: Equatable, Sendable {
         if news.full == true { say(.full, at: now) }
         guard let record = news.record else { phase = .idle; return [] }
         phase = .writing(take: take, since: now, record: record, spoken: spot ?? PhoneSpot(field: nil, showing: -1))
-        return [.tick, .read(record: record)]
+        return [.tick] + read(record)
       default: return over(news.state, at: now)
       }
     case .writing(let take, let since, let record, let spoken):
@@ -295,12 +419,14 @@ public struct PhoneRow: Equatable, Sendable {
       case .saved:
         guard let saved = news.record else { phase = .idle; return [] }
         phase = .writing(take: take, since: since, record: saved, spoken: spoken)
-        return [.read(record: saved)]
+        return read(saved)
       default: return over(news.state, at: now)
       }
-    case .idle, .choosing: return []
+    case .idle, .choosing, .directing: return []
     }
   }
+
+  private func read(_ record: String) -> [Effect] { (asks ? [.note(record: record, .askButton)] : []) + [.read(record: record)] }
 
   private mutating func over(_ state: PhoneNews.State, at now: TimeInterval) -> [Effect] {
     gesture.reset()
@@ -310,6 +436,7 @@ public struct PhoneRow: Equatable, Sendable {
     case .noSound: say(.noSound, at: now)
     case .failed: say(.notSaved, at: now)
     case .refused: say(.notStarted, at: now)
+    case .silent where asks: say(.fault(.noAsk, kept: false), at: now)
     case .cancelled, .silent, .saved, .listening: break
     }
     return []
@@ -325,7 +452,30 @@ public struct PhoneRow: Equatable, Sendable {
       say(.notWritten, at: now)
       return [.keep(record: record)]
     }
-    guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
+    guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+      if asks { say(.fault(.noAsk, kept: false), at: now) }
+      return []
+    }
+    // The place is the one at the end of the take, not where he is by now.
+    let made = asks ? PhoneRequest.ask(text, selected: spoken.selected, before: spoken.before) : PhoneRequest.make(text, selected: spoken.selected, before: spoken.before)
+    switch made {
+    case nil: return landWords(text, record: record, spoken: spoken, at: now, spot: spot)
+    case .success(let request):
+      let asked = Effect.note(record: record, .asked(directions: request.asked.count, material: request.material))
+      guard PhoneSpot.landing(spoken: spoken, now: spot) != .keep else {
+        say(.keptInApp, at: now)
+        return [asked, .note(record: record, .failed(.stopped)), .keep(record: record)]
+      }
+      guard hasAddress else { return [asked] + notSent(.noAddress, text, record: record, spoken: spoken, at: now, spot: spot) }
+      run = PhoneRun(record: record, words: text, request: request, spoken: spoken, asks: asks, at: now)
+      phase = .directing
+      return [asked]
+    case .failure(let fault): return notSent(fault, text, record: record, spoken: spoken, at: now, spot: spot)
+    }
+  }
+
+  /// A plain take, and the words of one he chose to keep.
+  private mutating func landWords(_ text: String, record: String, spoken: PhoneSpot, at now: TimeInterval, spot: PhoneSpot?) -> [Effect] {
     switch PhoneSpot.landing(spoken: spoken, now: spot) {
     case .land: return [.land(record: record, text: text)]
     case .ask:
@@ -337,11 +487,56 @@ public struct PhoneRow: Equatable, Sendable {
     }
   }
 
+  /// The phone itself says no. His words land at once, but never over a selection, and an ask
+  /// is never typed.
+  private mutating func notSent(_ fault: PhoneFault, _ text: String, record: String, spoken: PhoneSpot, at now: TimeInterval, spot: PhoneSpot?) -> [Effect] {
+    let lands = !asks && PhoneSpot.landing(spoken: spoken, now: spot) == .land
+    say(.fault(fault, kept: !lands), at: now)
+    return [.note(record: record, .failed(fault)), lands ? .land(record: record, text: text) : .keep(record: record)]
+  }
+
+  // MARK: A take with a direction
+
+  /// "Keep", in the undo window.
+  public mutating func keepWords(spot: PhoneSpot, at now: TimeInterval) -> [Effect] {
+    guard case .directing = phase, let kept = run, run?.keep() == true else { return [] }
+    run = nil
+    phase = .idle
+    return [.note(record: kept.record, .kept)] + landWords(kept.words, record: kept.record, spoken: kept.spoken, at: now, spot: spot)
+  }
+
+  public mutating func putIn(spot: PhoneSpot, at now: TimeInterval) -> [Effect] { direct(at: now) { $0.putIn(spot, at: now) } }
+
+  public mutating func undo(spot: PhoneSpot, at now: TimeInterval) -> [Effect] {
+    guard canUndo else { return [] }
+    problem = nil
+    return direct(at: now) { $0.undo(spot, at: now) }
+  }
+
+  /// The Mac said something about the take of this record. An older take's answer changes nothing.
+  public mutating func answered(_ heard: PhoneHeard, record: String, at now: TimeInterval, spot: PhoneSpot?) -> [Effect] {
+    guard run?.record == record else { return [] }
+    return direct(at: now) { $0.heard(heard, spot, at: now) }
+  }
+
+  /// The field changed, or it is time to look again.
+  public mutating func sees(_ spot: PhoneSpot?, at now: TimeInterval) -> [Effect] { direct(at: now) { $0.look(spot, at: now) } }
+
+  private mutating func direct(at now: TimeInterval, _ change: (inout PhoneRun) -> [Effect]) -> [Effect] {
+    guard var changed = run else { return [] }
+    let effects = change(&changed)
+    if let line = changed.takeLine() { say(line, at: now) }
+    run = changed.stage == .over ? nil : changed
+    // Beside Undo the pill is there for the next take.
+    phase = changed.face == nil ? .idle : .directing
+    return effects
+  }
+
   // MARK: Time
 
   /// Call a few times a second while the keyboard is in view.
-  public mutating func tick(at now: TimeInterval) -> [Effect] {
-    let effects = apply(gesture.tick(at: now), at: now, spot: nil)
+  public mutating func tick(at now: TimeInterval, spot: PhoneSpot? = nil) -> [Effect] {
+    let effects = direct(at: now) { $0.tick(spot, at: now) } + apply(gesture.tick(at: now), at: now, spot: nil)
     switch phase {
     case .talking(let take, let since, false) where now - since >= Self.answerWithin:
       gone(at: now)
@@ -372,7 +567,7 @@ public struct PhoneRow: Equatable, Sendable {
     case .choosing(let record, _, _):
       phase = .idle
       return [.keep(record: record)]
-    case .idle, .writing: return []
+    case .idle, .writing, .directing: return direct(at: now) { $0.hidden() }
     }
   }
 
@@ -394,6 +589,7 @@ public struct PhoneRow: Equatable, Sendable {
       if effect == .startCapture {
         let take = newTake()
         problem = nil
+        run = nil
         phase = .talking(take: take, since: now, answered: false)
         out += [.ask(PhoneAsk(take: take, kind: .start, at: now)), .warm]
         continue
@@ -403,7 +599,8 @@ public struct PhoneRow: Equatable, Sendable {
       case .lock: out.append(.ask(PhoneAsk(take: take, kind: .lock, at: now)))
       case .finish:
         phase = .writing(take: take, since: now, record: nil, spoken: spot ?? PhoneSpot(field: nil, showing: -1))
-        out += [.tick, .ask(PhoneAsk(take: take, kind: .finish, at: now))]
+        // The models may have gone cold while he talked. The app hears of the end first.
+        out += [.tick, .ask(PhoneAsk(take: take, kind: .finish, at: now)), .warm]
       case .cancel:
         phase = .idle
         out += [.tick, .ask(PhoneAsk(take: take, kind: .cancel, at: now))]
