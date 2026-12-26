@@ -1,0 +1,1 @@
+Keep-warm: answer the enable-or-park card per engine. No engine met the 3% gate on 2026-12-26 (0% idle rereads for Claude and Codex); park is recommended. Numbers in section 9 of `docs/ideas/2026-12-12-agents-usage-auto-runs-plan.md`.
