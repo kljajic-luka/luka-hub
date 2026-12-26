@@ -2,7 +2,7 @@
 
 - Date: 2026-12-12
 - Author: Claude Code, with Luka (9 interactive answers)
-- Status: **Approved by Luka on 2026-12-12 (9 answers, then the plan itself; ADR 0057). Slices a, b, b2, c, d and e are built (b2, Codex starts ahead, was added by Luka's answer on 2026-12-12); slice f's smoke tests are recorded (2026-12-13, section 9); its gate, terms check and enable-or-park cards wait for 14 days of usage numbers (from 2026-12-26).** The slice protocol and the slice a build spec were added the same day, so each slice can run on its own.
+- Status: **Approved by Luka on 2026-12-12 (9 answers, then the plan itself; ADR 0057). Slices a, b, b2, c, d and e are built (b2, Codex starts ahead, was added by Luka's answer on 2026-12-12); slice f's smoke tests are recorded (2026-12-13, section 9); its gate and terms were checked on 2026-12-26 (section 9): no engine meets the 3% gate; the enable-or-park cards wait for Luka.** The slice protocol and the slice a build spec were added the same day, so each slice can run on its own.
 - Report: [docs/research/2026-12-12-agents-usage-auto-runs](../research/2026-12-12-agents-usage-auto-runs/ledger.md) (rows AU01 to AU22)
 - Builds on: ADR 0036 (handoff), ADR 0012 (capacity switcher), ADR 0008 (usage bars), ADR 0031 to 0035 and 0053 (auto runs)
 - Shares parts with: [the window kickoff idea](2026-12-12-subscription-window-kickoff.md) (PR #192)
@@ -192,6 +192,15 @@ Added on 2026-12-12 from slice b's numbers and Luka's answer (ledger AU04).
 
   What these runs do not show: Claude was timed with the 5-minute lifetime, not the 1-hour one the hub's threads use. The Codex pause is one clean run of each kind; a run before it was thrown out, because `~/.codex/config.toml` and the bundled skills changed during the pause and the prompt grew with them. How long Codex really stays warm is unknown, but this thread outlived the hub's 25-minute window (`WARM_WINDOW_SEC` in `handoff/router.ts`), which may be too short. Slice c's numbers can settle it for free: look at resumed Codex turns after more than 25 idle minutes.
 - **Gate to enable, per engine:** the smoke test passes, 14 days of slice c data show idle-expiry rereads at 3% or more of that engine's input-side spend, and the plan terms have been reread.
+- **The gate, measured on 2026-12-26** (live meter read-only, `usage_events` from 2026-12-12 21:17 to 2026-12-26 05:38 UTC, `kind = 'thread'`):
+
+| Engine | Chat turns (resumed) | Longest idle before a resumed turn | Resumed turns read under half from cache | Idle-expiry rereads, share of input-side tokens | Smoke test | Gate |
+|---|---|---|---|---|---|---|
+| Claude | 40 (26) | 46 minutes (98% from cache) | 1, cause `model` (a switch to Sonnet), none from idle | 0 of 235.2M (0%) | passed again on 2.1.358: ping 99.9% from cache, parent untouched, next turn 99.9% | not met |
+| Codex | 33 (26), all but two on one evening (2026-12-20) | 4.5 minutes | none | 0 of 45.9M (0%) | 0.175.0 unchanged, not rerun | not met: no resumed turn after 25 idle minutes, so the open question above has no sample |
+| Antigravity | 3 (1) | 1.1 minutes | none | not measured as a window | never pinged | never pinged (rule) |
+
+  The terms, reread on 2026-12-26 (a reading, not legal advice): Anthropic's consumer terms (effective 2025-10-08, section 3) bar use "through automated or non-human means" outside an API key or explicit permission, and the Claude Code legal page bases plan limits on ordinary individual use; a ping the hub sends with nobody typing sits close to that line. OpenAI's terms (2026-01-01) have no automation ban, only rate-limit circumvention and credential sharing. Antigravity's additional terms (no date on the page) allow the unmodified harness through ACP, headless and as a subagent, ban its tokens in other software, say nothing about keep-alive, and a violation costs Antigravity access, not the Google account.
 - **Rules if enabled:** only threads over 100k tokens that are waiting on Luka; at most 2 pings per pause; stop at the first ping that reads under half from cache; a switch per engine in Usage; every ping counted in the meter and sent through the guard.
 
 ## Phases
@@ -234,7 +243,7 @@ Each slice ticks its own line in its pull request.
 - [x] c. Measure and clock
 - [x] d. Guards
 - [x] e. Engine chain and failover
-- [ ] f. Keep-warm, if justified (smoke tests done on 2026-12-13; the gate, the terms and the cards from 2026-12-26)
+- [ ] f. Keep-warm, if justified (smoke tests done on 2026-12-13, Claude again on 2026-12-26; gate and terms checked on 2026-12-26; the cards wait for Luka)
 
 ## How every slice runs
 
@@ -367,8 +376,8 @@ The architecture sections above are the spec. Each session starts with the check
 
 | Fact | As of | Recheck by |
 |---|---|---|
-| The ChatGPT trial ends; the Codex seat and the Send-to-Codex path depend on a plan. Slice b checked on 2026-12-12: signed in with ChatGPT, plan type `team`, personal workspace. Slice e's rehearsal ran a real Codex turn on that sign-in on 2026-12-13 | 2026-12-13 | 2026-12-25 |
-| Google's Antigravity terms and the reported suspensions of 3 to 10 December for ACP use. Slice e searched once on 2026-12-13 (news reports, not the terms page itself): Google is reported to have rewritten the terms in late November so that the unmodified harness may run through supported interfaces (ACP, as a subagent, headless), a violation costs access to the tool and not the Google account, and using its sign-in tokens inside other software stays banned. Nothing was found on the December reports. The hub runs the unmodified `agy` with each account's own sign-in and reads no token | 2026-12-13 | before slice f, at the terms page itself |
+| The ChatGPT trial ends; the Codex seat and the Send-to-Codex path depend on a plan. Slice b checked on 2026-12-12: signed in with ChatGPT, plan type `team`, personal workspace. Slice e's rehearsal ran a real Codex turn on that sign-in on 2026-12-13. On 2026-12-26 `codex login status` still says signed in with ChatGPT; the plan type was not read again | 2026-12-26 | 2027-01-26 |
+| Google's Antigravity terms and the reported suspensions of 3 to 10 December for ACP use. Slice e searched once on 2026-12-13 (news reports, not the terms page itself): Google is reported to have rewritten the terms in late November so that the unmodified harness may run through supported interfaces (ACP, as a subagent, headless), a violation costs access to the tool and not the Google account, and using its sign-in tokens inside other software stays banned. Nothing was found on the December reports. The hub runs the unmodified `agy` with each account's own sign-in and reads no token. Read at the terms page itself on 2026-12-26 (antigravity.google/terms, no date shown): the same three points hold, and keep-alive is not mentioned | 2026-12-26 | 2027-03-26 |
 | Antigravity's implicit cache gets a 5-minute minimum lifetime and a write fee | 2026-12-12 | 2027-01-12 |
 | Claude Code setting names, checked by slice d against the docs and the 2.1.340 binary: `autoContinueAtUsageLimit` (waits only in the interactive app, never in `-p`), `promptCacheTtl` ("5m" or "1h", env `CLAUDE_CODE_PROMPT_CACHE_TTL`) and `idleCompaction` exist. The status line gives `rate_limits.five_hour` and `seven_day`; its cache fields are still unverified. `--fork-session`, `--no-session-persistence`, `agy acp` and `codex app-server daemon` exist in the installed versions (2.1.340, 1.5.30, 0.175.0) | 2026-12-12 | before slice f |
 | What Claude Code prints at the limit in `-p` mode ("You've hit your session limit · resets 3:45pm", then a non-zero exit, no wait). Read from the docs and the 2.1.340 binary; Luka's own logs hold no real limit failure yet, so the first real one should be compared with `HARD_LIMIT` in `usageParser.ts` | 2026-12-12 | at the first real Claude limit, or 2027-03-12 |
