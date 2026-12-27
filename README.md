@@ -31,7 +31,7 @@ For manual Terminal development or a Safari Dock shortcut:
    PATH="$HOME/.local/bin:$PATH" \
    CLAUDE_CONFIG_DIR="$HOME/.claude-personal" \
    PERSONAL_GIT_NAME='Luka Kljajic' \
-   PERSONAL_GIT_EMAIL='luka.kljajic@outlook.com' \
+   PERSONAL_GIT_EMAIL='you@example.com' \
    HUB_WORKSPACE_ROOTS="$HOME/Desktop/MaliRitam" \
    npm run dev:server
    ```

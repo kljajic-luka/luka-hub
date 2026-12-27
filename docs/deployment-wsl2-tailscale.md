@@ -13,7 +13,7 @@ Before starting the server on any host:
 - **Git Identity**:
   ```bash
   git config --global user.name "Luka Kljajic"
-  git config --global user.email "luka.kljajic@outlook.com"
+  git config --global user.email "you@example.com"
   ```
 - **Claude Code (`claude` CLI)**: Sign in with Luka's personal Anthropic account (`claude`).
 - **Antigravity (`agy` CLI)**: Sign in with Luka's single personal Google AI Pro account (`agy`). Never rotate across multiple Google accounts (Google APIs ToS 2(d)).

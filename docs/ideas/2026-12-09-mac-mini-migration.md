@@ -32,7 +32,7 @@ Decisions (Luka, 2026-12-09):
 
 Needs Luka's call at cleanup time: **Warp**, **Google Chrome** (which profiles are signed in?), **uTorrent Web**.
 
-Personal git identities, which `git clone` does not bring along (they live in each repo's `.git/config`): hub and brain use `luka.kljajic@outlook.com`, MaliRitam uses `luka.kljajic.21@singimail.rs`. On the mini the global identity can simply be the personal one.
+Personal git identities, which `git clone` does not bring along (they live in each repo's `.git/config`): hub and brain use `you@example.com`, MaliRitam uses `you-app@example.com`. On the mini the global identity can simply be the personal one.
 
 ## The flow
 
@@ -61,9 +61,9 @@ Paste the [kickoff prompt](2026-12-09-mac-mini-migration-kickoff.md) into Claude
    gh repo clone kljajic-luka/luka-hub   ~/projects/luka-ai-hub
    gh repo clone kljajic-luka/MaliRitam  ~/projects/MaliRitam
    gh repo clone kljajic-luka/luka-brain ~/luka-brain
-   git -C ~/projects/luka-ai-hub config user.email luka.kljajic@outlook.com
-   git -C ~/luka-brain           config user.email luka.kljajic@outlook.com
-   git -C ~/projects/MaliRitam   config user.email luka.kljajic.21@singimail.rs
+   git -C ~/projects/luka-ai-hub config user.email you@example.com
+   git -C ~/luka-brain           config user.email you@example.com
+   git -C ~/projects/MaliRitam   config user.email you-app@example.com
    ```
    Set `user.name` the same way. (The GitHub repo is called `luka-hub`, the folder `luka-ai-hub`.)
 5. Shell: add `export CLAUDE_CONFIG_DIR="$HOME/.claude-personal"` and `export PATH="$HOME/.local/bin:$PATH"` to `~/.zshrc`. The mini has no work profile, so no per-folder wrapper is needed. Restart Claude Code with it and run `/login` once, so the CLI and the hub share one profile.
