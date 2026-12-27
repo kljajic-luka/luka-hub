@@ -190,7 +190,8 @@ export function checkLedgerReferences(root = ROOT) {
   return { id: "ledgers", pass: true, summary: "research ledgers ok (0 problems)" };
 }
 
-const MAIL = "[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)*\\.[A-Za-z]{2,}";
+// Braces and ")" catch an address built in code, such as name${n} followed by the domain.
+const MAIL = "[A-Za-z0-9._%+{})-]+@[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)*\\.[A-Za-z]{2,}";
 /** Domains kept for examples (RFC 2606), so an address there belongs to nobody. */
 const MADE_UP_DOMAIN = /(?:^|\.)(?:example\.(?:com|net|org)|example|invalid|localhost|test)$/i;
 const IMAGE_SCALE = /@\dx\.(?:png|jpe?g)$/i;

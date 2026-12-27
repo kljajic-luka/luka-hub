@@ -58,6 +58,12 @@ describe("no real mail address in this public repository", () => {
     expect(checkMailAddresses(root).pass).toBe(false);
   });
 
+  it("finds an address that code builds from a number", async () => {
+    const { checkMailAddresses } = await load();
+    const root = repo({ "a.ts": `const email = \`${address("name.${slot}", "mail-provider.com")}\`;\n` });
+    expect(checkMailAddresses(root).pass).toBe(false);
+  });
+
   it("lets made up addresses and look-alikes through", async () => {
     const { checkMailAddresses } = await load();
     const root = repo({

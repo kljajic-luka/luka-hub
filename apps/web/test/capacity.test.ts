@@ -65,7 +65,7 @@ function acct(
   return {
     slot,
     label: `A${slot}`,
-    email: opts.email ?? `luka.${slot}@gmail.com`,
+    email: opts.email ?? `a${slot}@example.com`,
     signedIn,
     active: opts.active ?? false,
     quota: {
