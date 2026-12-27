@@ -260,7 +260,7 @@ describe("capacity ranking across Google accounts (ADR 0013)", () => {
           claudePoolUsed: 0.6,
           accounts: [
             acct(1, { geminiUsed: 0.9, claudePoolUsed: 0.6, active: true }),
-            acct(2, { geminiUsed: 0.05, claudePoolUsed: 0.5, email: "two@gmail.com" }),
+            acct(2, { geminiUsed: 0.05, claudePoolUsed: 0.5, email: "second@example.com" }),
             acct(3, { geminiUsed: 0, claudePoolUsed: 0, signedIn: false })
           ]
         })
@@ -272,7 +272,7 @@ describe("capacity ranking across Google accounts (ADR 0013)", () => {
     expect(options.map((o) => o.id)).toEqual(["account:2", "agent:claude", "pool:Claude and GPT models"]);
     expect(options[0]).toMatchObject({ kind: "account_switch", label: "Switch to A2", account: 2, recommended: true });
     expect(options[0].model).toBeUndefined();
-    expect(options[0].detail).toBe("two@gmail.com · Gemini 95% 5h left · tries same conversation");
+    expect(options[0].detail).toBe("second@example.com · Gemini 95% 5h left · tries same conversation");
     // Signed-out and active accounts are never offered.
     expect(options.some((o) => o.account === 3 || o.account === 1)).toBe(false);
   });

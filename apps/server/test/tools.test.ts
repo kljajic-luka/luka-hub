@@ -44,7 +44,7 @@ describe("PersonalToolsMonitor", () => {
           return { stdout: "Luka Kljajic\n", stderr: "", exitCode: 0 };
         }
         if (cmd === "git" && args[2] === "user.email") {
-          return { stdout: "luka.kljajic@outlook.com\n", stderr: "", exitCode: 0 };
+          return { stdout: "owner@example.com\n", stderr: "", exitCode: 0 };
         }
         return { stdout: "", stderr: "", exitCode: 1 };
       }
@@ -91,7 +91,7 @@ describe("PersonalToolsMonitor", () => {
           return { stdout: "Luka\n", stderr: "", exitCode: 0 };
         }
         if (cmd === "git" && args[2] === "user.email") {
-          return { stdout: "luka@hireai.com\n", stderr: "", exitCode: 0 };
+          return { stdout: "worker@hireai.example.com\n", stderr: "", exitCode: 0 };
         }
         return { stdout: "", stderr: "", exitCode: 1 };
       }

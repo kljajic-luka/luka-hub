@@ -29,7 +29,7 @@ async function initTempRepo(opts: { name?: string; email?: string } = {}): Promi
   tempDirs.push(dir);
   await runGit(["init", "-b", "main"], { cwd: dir });
   await runGit(["config", "user.name", opts.name ?? "Luka Kljajic"], { cwd: dir });
-  await runGit(["config", "user.email", opts.email ?? "luka.kljajic@outlook.com"], { cwd: dir });
+  await runGit(["config", "user.email", opts.email ?? "owner@example.com"], { cwd: dir });
   await fs.writeFile(path.join(dir, "README.md"), "# Test Repo\n", "utf8");
   await runGit(["add", "README.md"], { cwd: dir });
   await runGit(["commit", "-m", "initial commit"], { cwd: dir });
@@ -101,14 +101,14 @@ describe("git worktree & safety helpers", () => {
   it("blocks company git identities and aborts merge conflicts cleanly", async () => {
     const repo = await initTempRepo({
       name: "Work User",
-      email: "luka@hireai.com"
+      email: "worker@hireai.example.com"
     });
 
     await expect(assertPersonalGitIdentity(repo)).rejects.toThrow(/Blocked company git identity/i);
 
     // Fix repo identity to personal
     await runGit(["config", "user.name", "Luka Kljajic"], { cwd: repo });
-    await runGit(["config", "user.email", "luka.kljajic@outlook.com"], { cwd: repo });
+    await runGit(["config", "user.email", "owner@example.com"], { cwd: repo });
 
     const wt = await ensureThreadWorktree({
       repoPath: repo,

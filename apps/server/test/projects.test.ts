@@ -125,7 +125,7 @@ describe("createProjectRepo", () => {
         projectsRoot,
         intention: "Tiny bakery",
         personalGitName: "Someone",
-        personalGitEmail: "someone@hireai.com"
+        personalGitEmail: "other@hireai.example.com"
       })
     ).rejects.toThrow(/company git identity/i);
     expect(await fs.readdir(projectsRoot)).toEqual([]);

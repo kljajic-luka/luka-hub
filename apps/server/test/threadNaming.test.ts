@@ -268,7 +268,7 @@ describe("thread names: end to end in a repo", () => {
     for (const dir of [hubDir, brainDir, repoPath]) await fs.mkdir(dir, { recursive: true });
     await runGit(["init", "-b", "main"], { cwd: repoPath });
     await runGit(["config", "user.name", "Luka Kljajic"], { cwd: repoPath });
-    await runGit(["config", "user.email", "luka.kljajic@outlook.com"], { cwd: repoPath });
+    await runGit(["config", "user.email", "owner@example.com"], { cwd: repoPath });
     await fs.writeFile(path.join(repoPath, "README.md"), "# Rhythm\n", "utf8");
     await runGit(["add", "README.md"], { cwd: repoPath });
     await runGit(["commit", "-m", "init"], { cwd: repoPath });
@@ -283,7 +283,7 @@ describe("thread names: end to end in a repo", () => {
       projectsRoot,
       alwaysEdit: true,
       personalGitName: "Luka Kljajic",
-      personalGitEmail: "luka.kljajic@outlook.com",
+      personalGitEmail: "owner@example.com",
       threadNaming: { adapter: namingAdapter, timeoutMs: 2_000 }
     });
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));

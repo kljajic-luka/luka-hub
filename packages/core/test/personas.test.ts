@@ -62,7 +62,7 @@ describe("role cards (ADR 0041)", () => {
     const roles = ["pm", "critic", "ops"];
     expect(detectRoleMention("what do you think, @critic?", roles)).toBe("critic");
     expect(detectRoleMention("@PM.", roles)).toBe("pm");
-    expect(detectRoleMention("mail me@ops.dev", roles)).toBeNull();
+    expect(detectRoleMention("mail me@ops.example.com", roles)).toBeNull();
     expect(detectRoleMention("install @ops/tooling", roles)).toBeNull();
     expect(detectRoleMention("ask @grok-pm", roles)).toBeNull();
     expect(detectRoleMention("the `@critic` handle", roles)).toBeNull();
