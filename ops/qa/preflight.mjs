@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 /* global console */
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
@@ -10,9 +11,9 @@ import { STATE_GENERATED_MARKER, STATE_ITEM_MAX_CHARS, STATE_ITEMS_DIR, STATE_SE
 /**
  * Fast repository preflight (engineering audit slice 1):
  * checks the session state (STATE.md and docs/state/), docs/LESSONS.md entry limit,
- * docs/research ledger references, the iPhone app's transport settings (ADR 0072) and the
- * one-way count of Calm UI branches (slice 20b) in
- * milliseconds without booting Vitest or TypeScript.
+ * docs/research ledger references, the iPhone app's transport settings (ADR 0072), the
+ * one-way count of Calm UI branches (slice 20b) and real mail addresses in this public
+ * repository in milliseconds without booting Vitest or TypeScript.
  *
  *   npm run preflight
  *   node ops/qa/preflight.mjs [--root DIR] [--json]
@@ -189,13 +190,51 @@ export function checkLedgerReferences(root = ROOT) {
   return { id: "ledgers", pass: true, summary: "research ledgers ok (0 problems)" };
 }
 
+const MAIL = "[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)*\\.[A-Za-z]{2,}";
+/** Domains kept for examples (RFC 2606), so an address there belongs to nobody. */
+const MADE_UP_DOMAIN = /(?:^|\.)(?:example\.(?:com|net|org)|example|invalid|localhost|test)$/i;
+const IMAGE_SCALE = /@\dx\.(?:png|jpe?g)$/i;
+const URL_SIGN_IN = /\/\/(?:[^\s/"'@]*:)?$/;
+
+function looksReal(line, { 0: found, index }) {
+  const [name, domain] = found.split("@");
+  if (MADE_UP_DOMAIN.test(domain) || IMAGE_SCALE.test(found)) return false;
+  if (URL_SIGN_IN.test(line.slice(0, index))) return false; // https://name@host
+  return !(name === "git" && line[index + found.length] === ":"); // git@host:owner/repo
+}
+
+/**
+ * This repository is public, so no file in it holds a real mail address. Reads text files that are
+ * tracked or about to be added, not the inside of pictures or archives. The message never repeats
+ * the address, because CI logs are public too.
+ */
+export function checkMailAddresses(root = ROOT) {
+  let found = "";
+  try {
+    found = execFileSync("git", ["grep", "--untracked", "--no-color", "-I", "-z", "-n", "-E", "-e", MAIL], { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 ** 2, stdio: ["ignore", "pipe", "pipe"] });
+  } catch (err) {
+    // Exit 1 is git's "no match". Anything else means nothing was searched.
+    if (err.status !== 1) return { id: "mail", pass: false, summary: "could not search for mail addresses", details: [`git grep failed in ${root}: run the check inside a git checkout`] };
+  }
+  const details = [];
+  for (const record of found.split("\n")) {
+    const [file, number, line] = record.split("\0");
+    if (line === undefined || ![...line.matchAll(new RegExp(MAIL, "g"))].some((m) => looksReal(line, m))) continue;
+    details.push(`${file}:${number}: use a made up address at example.com; this repository is public`);
+  }
+  return details.length
+    ? { id: "mail", pass: false, summary: `${details.length} line(s) hold a real-looking mail address`, details }
+    : { id: "mail", pass: true, summary: "no real mail address in the files" };
+}
+
 export function runPreflight(root = ROOT, opts = {}) {
   const results = [
     checkState(root, opts.stateMaxChars ?? STATE_MAX_CHARS),
     checkLessonsCap(root, opts.lessonsMax ?? LESSONS_MAX),
     checkLedgerReferences(root),
     checkIosTransport(root),
-    checkCalmBranches(root)
+    checkCalmBranches(root),
+    checkMailAddresses(root)
   ];
   const passed = results.filter((r) => r.pass).length;
   const failed = results.length - passed;
