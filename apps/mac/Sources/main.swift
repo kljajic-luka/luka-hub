@@ -17,6 +17,23 @@ private let hubAutoRunsURL = URL(string: "http://127.0.0.1:\(hubPort)/api/auto-r
 private let hubRestartExitCode: Int32 = 75
 private let maxLogBytes: UInt64 = 5 * 1024 * 1024
 
+/// Whose commits the hub makes comes from this Mac's own git settings, never from the code.
+private enum GitSettings {
+  static let globalEmail: String? = {
+    let git = Process()
+    git.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+    git.arguments = ["config", "--global", "user.email"]
+    let out = Pipe()
+    git.standardOutput = out
+    git.standardError = FileHandle.nullDevice
+    do { try git.run() } catch { return nil }
+    let data = out.fileHandleForReading.readDataToEndOfFile()
+    git.waitUntilExit()
+    let email = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+    return email.isEmpty ? nil : email
+  }()
+}
+
 private func loadHubEnvFile(repoRoot: String) -> [String: String] {
   var env = ProcessInfo.processInfo.environment
   let home = FileManager.default.homeDirectoryForCurrentUser.path
@@ -39,7 +56,6 @@ private func loadHubEnvFile(repoRoot: String) -> [String: String] {
   env["PATH"] = merged.joined(separator: ":")
   env["CLAUDE_CONFIG_DIR"] = env["CLAUDE_CONFIG_DIR"] ?? "\(home)/.claude-personal"
   env["PERSONAL_GIT_NAME"] = env["PERSONAL_GIT_NAME"] ?? "Luka Kljajic"
-  env["PERSONAL_GIT_EMAIL"] = env["PERSONAL_GIT_EMAIL"] ?? "luka.kljajic@outlook.com"
   env["HUB_WORKSPACE_ROOTS"] = env["HUB_WORKSPACE_ROOTS"] ?? "\(home)/Desktop/MaliRitam"
   env["LUKA_HUB_SUPERVISOR"] = "mac-app"
 
@@ -58,6 +74,9 @@ private func loadHubEnvFile(repoRoot: String) -> [String: String] {
         env[key] = val.replacingOccurrences(of: "$HOME", with: home)
       }
     }
+  }
+  if env["PERSONAL_GIT_EMAIL"] == nil, let email = GitSettings.globalEmail {
+    env["PERSONAL_GIT_EMAIL"] = email
   }
   return env
 }
