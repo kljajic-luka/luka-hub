@@ -42,7 +42,7 @@ You are the auditor for Luka's move from his work MacBook to this Mac mini. Luka
 
 For `~/projects/luka-ai-hub`, `~/projects/MaliRitam` and `~/luka-brain`:
 
-- `git remote -v`, `git status -sb`, `git fetch --all --prune`, current branch, `git rev-parse HEAD` against `origin/main`, `git config --local user.email` (hub and brain `luka.kljajic@outlook.com`, MaliRitam `luka.kljajic.21@singimail.rs`), `git fsck --no-dangling` exit code, `git stash list`.
+- `git remote -v`, `git status -sb`, `git fetch --all --prune`, current branch, `git rev-parse HEAD` against `origin/main`, `git config --local user.email` (hub and brain your personal address, written here as `you@example.com`; MaliRitam your app address, `you-app@example.com`), `git fsck --no-dangling` exit code, `git stash list`.
 - `git push --dry-run origin HEAD:refs/heads/mini-dry-run-check` works (proves write access without writing).
 - Remote branches. These nine MaliRitam backup branches must exist on origin: `docs/1-account-c-single-goal-push`, `docs/1-account-c-single-goal-push-2`, `docs/1-account-single-goal-execute-zajedno`, `feat/brainstorm-order-verify-everything-exists`, `feat/what-needs-be-finalized-today`, `fix/4-account-b-single-goal-execute`, `hub/okay-what-s-the-next-thing-we-sh-04cfdee3`, `ux/polish-pr2-rebased`, `test/verify-build1-core-and-app-tests`. Also the hub's `feat/new-mac-migration` (PR #58) and anything newer. Use `git ls-remote --heads origin` and show the counts.
 - Ask Luka to paste, from the MacBook, the output of `git -C <repo> for-each-ref --format='%(refname:short) %(objectname:short)' refs/heads` for each of the three repos, and compare every SHA against `git branch -r` / `git cat-file -e <sha>` here. Any branch whose commit is not on origin is a FAIL.

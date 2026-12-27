@@ -64,8 +64,8 @@ describe("routePrompt", () => {
     expect(decision.reason).toMatch(/quota\/cooldown/);
   });
 
-  it("does not treat email addresses like user@claude.ai as explicit overrides", () => {
-    const decision = routePrompt("Email user@claude.ai about the unit test build", {
+  it("does not treat email addresses like user@claude.example.com as explicit overrides", () => {
+    const decision = routePrompt("Email user@claude.example.com about the unit test build", {
       availableAgents: ["antigravity", "claude"]
     });
     expect(decision.explicitOverride).toBe(false);
@@ -158,7 +158,7 @@ describe("detectGrokMention", () => {
     expect(detectGrokMention("Check this:\n```\n@grok-pm inside fence\n```")).toBeNull();
     expect(detectGrokMention("Check this:\n~~~\n@grok critic inside tilde\n~~~")).toBeNull();
     expect(detectGrokMention("@grok-model explain quantum keys")).toBeNull();
-    expect(detectGrokMention("Email user@grok.ai about the build")).toBeNull();
+    expect(detectGrokMention("Email user@grok.example.com about the build")).toBeNull();
     expect(detectGrokMention("fix grok pm webhook routing in server.ts")).toBeNull();
     expect(
       detectGrokMention("@grok-pm hello", {

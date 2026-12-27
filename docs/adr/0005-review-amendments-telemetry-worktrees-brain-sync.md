@@ -30,7 +30,7 @@ Following review of `ADR-0003` and `ADR-0004` against real CLI capabilities (`cl
 - Remote creation and initial/subsequent pushes remain gated on Luka's explicit confirmation.
 
 ### 5. Personal Local Git Identity
-- Replaced the placeholder git identity (`Grok Bot (for Luka)` / `noreply@localhost`) in `.git/config` with `Luka Kljajic` (`luka.kljajic@outlook.com`), strictly personal and isolated from any work/HireAI/NebCore/NebGuard setup.
+- Replaced the placeholder git identity (`Grok Bot (for Luka)` / `noreply@localhost`) in `.git/config` with `Luka Kljajic` (`you@example.com`), strictly personal and isolated from any work/HireAI/NebCore/NebGuard setup.
 
 ## Consequences
 

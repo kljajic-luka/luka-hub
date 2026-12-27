@@ -39,7 +39,7 @@ class Agent implements AgentAdapter {
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => { while (cleanups.length) await cleanups.pop()!(); });
 
-const identity = ["-c", "user.name=Luka Kljajic", "-c", "user.email=luka.kljajic@outlook.com"];
+const identity = ["-c", "user.name=Luka Kljajic", "-c", "user.email=owner@example.com"];
 const git = (cwd: string, ...args: string[]) => execFileSync("git", [...identity, ...args], { cwd, encoding: "utf8" });
 const gate = () => { let open!: () => void; const p = new Promise<void>((r) => { open = r; }); return { p, open }; };
 
@@ -53,7 +53,7 @@ async function boot(root?: string, extra: Partial<AppServerDeps> = {}) {
     await fs.mkdir(path.join(base, "brain"), { recursive: true });
     git(repo, "init", "-qb", "main");
     git(repo, "config", "user.name", "Luka Kljajic");
-    git(repo, "config", "user.email", "luka.kljajic@outlook.com");
+    git(repo, "config", "user.email", "owner@example.com");
     for (const n of ["a", "b", "c", "d", "e"]) await fs.writeFile(path.join(repo, `${n}.ts`), `export const ${n} = 1;\n`);
     git(repo, "add", ".");
     git(repo, "commit", "-qm", "seed");
@@ -67,7 +67,7 @@ async function boot(root?: string, extra: Partial<AppServerDeps> = {}) {
   await fs.mkdir(hubDir, { recursive: true });
   const { server, db } = createAppServer({
     adapters: [claude, agy], contextStore: new RepoHubStore(hubDir), hubDir, dbPath: path.join(hubDir, "hub.db"),
-    brainDir: path.join(base, "brain"), projectsRoot, personalGitName: "Luka Kljajic", personalGitEmail: "luka.kljajic@outlook.com", ...extra
+    brainDir: path.join(base, "brain"), projectsRoot, personalGitName: "Luka Kljajic", personalGitEmail: "owner@example.com", ...extra
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   const addr = server.address() as { port: number };

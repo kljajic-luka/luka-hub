@@ -32,7 +32,7 @@ describe("persona selection (ADR 0041)", () => {
       role: "ops"
     });
     expect(detectComposerPersona("run `@pm` and\n```\n@critic\n```", ROLES)).toBeNull();
-    expect(detectComposerPersona("mail a@pm.dev or @ops/web or @pm.md", ROLES)).toBeNull();
+    expect(detectComposerPersona("mail a@pm.example.com or @ops/web or @pm.md", ROLES)).toBeNull();
     expect(detectComposerPersona("@grok-nobody hello", ROLES)).toBeNull();
   });
 

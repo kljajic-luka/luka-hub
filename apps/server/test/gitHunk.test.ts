@@ -22,7 +22,7 @@ async function repoWithTwoHunks(): Promise<string> {
   const git = (...args: string[]) => runGit(args, { cwd: dir });
   await git("init", "-b", "main");
   await git("config", "user.name", "Luka Kljajic");
-  await git("config", "user.email", "luka.kljajic@outlook.com");
+  await git("config", "user.email", "owner@example.com");
   await fs.writeFile(path.join(dir, "notes.txt"), ORIGINAL);
   await git("add", "notes.txt");
   await git("commit", "-m", "initial");

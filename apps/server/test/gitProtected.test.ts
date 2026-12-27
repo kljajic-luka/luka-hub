@@ -19,7 +19,7 @@ async function repo(tracked: Record<string, string> = {}): Promise<string> {
   tempDirs.push(dir);
   await runGit(["init", "-b", "main"], { cwd: dir });
   await runGit(["config", "user.name", "Luka Kljajic"], { cwd: dir });
-  await runGit(["config", "user.email", "luka.kljajic@outlook.com"], { cwd: dir });
+  await runGit(["config", "user.email", "owner@example.com"], { cwd: dir });
   await write(dir, { "README.md": "# Test\n", ...tracked });
   await runGit(["add", "-A"], { cwd: dir });
   await runGit(["commit", "-m", "initial"], { cwd: dir });

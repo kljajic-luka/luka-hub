@@ -793,7 +793,7 @@ describe("HTTP/SSE Hono server", () => {
     await fs.mkdir(repoPath, { recursive: true });
     await runGit(["init", "-b", "main"], { cwd: repoPath });
     await runGit(["config", "user.name", "Luka Kljajic"], { cwd: repoPath });
-    await runGit(["config", "user.email", "luka.kljajic@outlook.com"], { cwd: repoPath });
+    await runGit(["config", "user.email", "owner@example.com"], { cwd: repoPath });
     await fs.writeFile(path.join(repoPath, "app.ts"), "export const version = 1;\n", "utf8");
     await runGit(["add", "app.ts"], { cwd: repoPath });
     await runGit(["commit", "-m", "init app"], { cwd: repoPath });
@@ -975,7 +975,7 @@ describe("HTTP/SSE Hono server", () => {
           return { stdout: "Luka Kljajic\n", stderr: "", exitCode: 0 };
         }
         if (cmd === "git" && args[2] === "user.email") {
-          return { stdout: "luka.kljajic@outlook.com\n", stderr: "", exitCode: 0 };
+          return { stdout: "owner@example.com\n", stderr: "", exitCode: 0 };
         }
         return { stdout: "", stderr: "", exitCode: 1 };
       }
@@ -1112,7 +1112,7 @@ describe("HTTP/SSE Hono server", () => {
     // 4. Brain sync status + manual Markdown sync
     await runGit(["init", "-b", "main"], { cwd: brainDir });
     await runGit(["config", "user.name", "Luka Kljajic"], { cwd: brainDir });
-    await runGit(["config", "user.email", "luka.kljajic@outlook.com"], { cwd: brainDir });
+    await runGit(["config", "user.email", "owner@example.com"], { cwd: brainDir });
     await fs.writeFile(path.join(brainDir, "AGENTS.md"), "# Brain\n", "utf8");
     await runGit(["add", "AGENTS.md"], { cwd: brainDir });
     await runGit(["commit", "-m", "init brain"], { cwd: brainDir });
@@ -1335,7 +1335,7 @@ describe("HTTP/SSE Hono server", () => {
     const { baseUrl, projectsRoot, brainDir } = await startTestServer({
       alwaysEdit: true,
       personalGitName: "Luka Kljajic",
-      personalGitEmail: "luka.kljajic@outlook.com",
+      personalGitEmail: "owner@example.com",
       adapters: [new MockAdapter("claude", "Claude Code", false, true, capture)]
     });
 
@@ -1348,7 +1348,7 @@ describe("HTTP/SSE Hono server", () => {
     await fs.mkdir(repoPath, { recursive: true });
     await runGit(["init", "-b", "main"], { cwd: repoPath });
     await runGit(["config", "user.name", "Luka Kljajic"], { cwd: repoPath });
-    await runGit(["config", "user.email", "luka.kljajic@outlook.com"], { cwd: repoPath });
+    await runGit(["config", "user.email", "owner@example.com"], { cwd: repoPath });
     await fs.writeFile(path.join(repoPath, "README.md"), "# Maliritam\n", "utf8");
     await runGit(["add", "README.md"], { cwd: repoPath });
     await runGit(["commit", "-m", "init"], { cwd: repoPath });
@@ -1377,7 +1377,7 @@ describe("HTTP/SSE Hono server", () => {
     expect(chat.status).toBe(200);
     expect(received[0].executionMode).toBe("edit");
     expect(received[0].cwd).toContain(path.join(".hub", "worktrees", thread.id));
-    expect(received[0].gitIdentity?.email).toBe("luka.kljajic@outlook.com");
+    expect(received[0].gitIdentity?.email).toBe("owner@example.com");
 
     // No thread: one is created so the edit still gets its own worktree.
     const quick = await fetch(`${baseUrl}/api/chat`, {

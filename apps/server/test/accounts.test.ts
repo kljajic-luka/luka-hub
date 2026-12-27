@@ -351,14 +351,14 @@ describe("Google accounts (ADR 0013)", () => {
     await fs.mkdir(logDir, { recursive: true });
     await fs.writeFile(
       path.join(logDir, "cli.log"),
-      "I1206 server_oauth.go:226] OAuth: authenticated successfully as luka.two@gmail.com\n"
+      "I1206 server_oauth.go:226] OAuth: authenticated successfully as a3@example.com\n"
     );
 
     let snap = await service.refresh("antigravity");
     expect(snap.activeAccount).toBeNull();
     expect(snap.agyAccounts?.map((a) => [a.label, a.signedIn, a.active, a.email])).toEqual([
       ["A1", true, false, null],
-      ["A3", true, false, "luka.two@gmail.com"]
+      ["A3", true, false, "a3@example.com"]
     ]);
     expect(snap.agyAccounts?.[0]?.quota.groups[0]?.windows[0]?.usedFraction).toBeCloseTo(0.9);
     expect(snap.agyAccounts?.[1]?.quota.groups[0]?.windows[0]?.usedFraction).toBeCloseTo(0.1);
@@ -372,12 +372,12 @@ describe("Google accounts (ADR 0013)", () => {
     expect(homes).toContain(path.join(accountsDir, "3"));
     expect(JSON.parse(await fs.readFile(path.join(stateDir, "agy-accounts.json"), "utf8"))).toEqual({
       active: 3,
-      emails: { 3: "luka.two@gmail.com" }
+      emails: { 3: "a3@example.com" }
     });
     expect(make().activeAgySlot()).toBe(3);
     // agy rewrites its log on every run; the hub keeps the email it saw.
     await fs.writeFile(path.join(logDir, "cli.log"), "I1206 a run without a sign-in line\n");
-    expect((await make().snapshot("antigravity")).agyAccounts?.[1]?.email).toBe("luka.two@gmail.com");
+    expect((await make().snapshot("antigravity")).agyAccounts?.[1]?.email).toBe("a3@example.com");
     expect(service.prepareAgyTurn()).toBe(path.join(accountsDir, "3"));
 
     // A2 is retired (ADR 0053): it can't be picked or added again.
