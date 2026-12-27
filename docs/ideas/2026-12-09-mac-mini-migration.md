@@ -32,7 +32,7 @@ Decisions (Luka, 2026-12-09):
 
 Needs Luka's call at cleanup time: **Warp**, **Google Chrome** (which profiles are signed in?), **uTorrent Web**.
 
-Personal git identities, which `git clone` does not bring along (they live in each repo's `.git/config`): hub and brain use `you@example.com`, MaliRitam uses `you-app@example.com`. On the mini the global identity can simply be the personal one.
+Personal git identities, which `git clone` does not bring along (they live in each repo's `.git/config`): hub and brain use `you@example.com`, MaliRitam uses `you-app@example.com` (the example.com addresses in this note stand for your own). On the mini the global identity can simply be the personal one.
 
 ## The flow
 
